@@ -1973,6 +1973,108 @@ ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
         }
 
         [Test]
+        public void DamageTrackerKeepsTheLastBattlesNumbersAsThePast()
+        {
+            // Lane B472: a number alive when the last fight's updates stopped may still be listed when the next begins
+            // (a battle begun from the field empties the game's list; an event battle following one may not). The 9,999
+            // that ended the last fight must not be news in the next.
+            var d = new ModDamageTracker();
+            d.BeginUpdate(); d.EndUpdate(); // an empty first update: the first only remembers
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 0, 1), Is.True, "the hit that ends the fight");
+            d.EndUpdate();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 1, 1), Is.False, "the same number, older");
+            d.EndUpdate();
+            // The field: updates pass and nothing is observed
+            for (int i = 0; i < 5; i++) { d.BeginUpdate(); d.EndUpdate(inBattle: false); }
+            // The next battle: the same number, older still (it aged in updates the view never saw)
+            d.BattleStarted();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 3, 3), Is.False, "a number carried over from the last battle is no hit of this one");
+            d.EndUpdate();
+            // Nor is one first seen in these updates: no blow lands while a battle begins
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 9999, 0, 0, 0, 1), Is.False, "a battle's first updates announce nothing");
+            d.EndUpdate();
+            for (int i = 2; i < ModDamageTracker.BattleStartGraceUpdates; i++) { d.BeginUpdate(); d.EndUpdate(); }
+            Assert.That(d.InGrace, Is.False, "the fight is under way again");
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 0, 1), Is.True, "a real blow is news again");
+            d.EndUpdate();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 1, 1), Is.False, "the same number, older");
+            d.EndUpdate();
+        }
+
+        [Test]
+        public void DamageTrackerGraceIsCountedInGameUpdatesNotReads()
+        {
+            // Lane B472's review: the start grace is 30 game updates. At x8 one read can hold several of them, so
+            // counted in reads it ran for four times the game's second there (a real blow in it raised no event).
+            var d = new ModDamageTracker();
+            d.BeginUpdate(); d.Observe(22, 9999, 0, 0, 1, 1); d.EndUpdate();
+            d.BattleStarted();
+            // 29 reads of one update each: still in the grace
+            for (int i = 0; i < ModDamageTracker.BattleStartGraceUpdates - 1; i++)
+            {
+                d.BeginUpdate(); d.EndUpdate(inBattle: true, updates: 1);
+            }
+            Assert.That(d.InGrace, Is.True, "one update short of the grace");
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 500, 0, 0, 0, 1), Is.False, "in the grace nothing is news");
+            d.EndUpdate(inBattle: true, updates: 1);
+            Assert.That(d.InGrace, Is.False, "30 game updates: the grace is over");
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 777, 0, 0, 0, 1), Is.True, "a blow after it is news");
+            d.EndUpdate(inBattle: true, updates: 1);
+
+            // The same 30 game updates in 10 reads of 3 (x3 read at 10 fps): over as the game's time is, not by reads
+            var fast = new ModDamageTracker();
+            fast.BeginUpdate(); fast.Observe(22, 9999, 0, 0, 1, 1); fast.EndUpdate();
+            fast.BattleStarted();
+            for (int i = 0; i < ModDamageTracker.BattleStartGraceUpdates / 3; i++)
+            {
+                fast.BeginUpdate(); fast.EndUpdate(inBattle: true, updates: 3);
+            }
+            Assert.That(fast.InGrace, Is.False, "10 reads of 3 updates are the grace's 30 game updates");
+            fast.BeginUpdate();
+            Assert.That(fast.Observe(21, 9999, 0, 0, 0, 3), Is.True, "a young blow after the grace is news at x3");
+            fast.EndUpdate(inBattle: true, updates: 3);
+
+            // Out of battle the grace does not run on: the field's reads are not the battle's
+            var held = new ModDamageTracker();
+            held.BeginUpdate(); held.Observe(22, 9999, 0, 0, 1, 1); held.EndUpdate();
+            held.BattleStarted();
+            for (int i = 0; i < 100; i++) held.EndUpdate(inBattle: false, updates: 4);
+            Assert.That(held.InGrace, Is.True, "100 reads out of battle left the grace where it was");
+        }
+
+        [Test]
+        public void SlotHoldersTellAnotherMonsterInASlotFromTheSameOne()
+        {
+            var s = new SlotHolders();
+            Assert.That(s.Note(21, 140, false), Is.False, "first seen");
+            Assert.That(s.Note(21, 140, false), Is.False, "the same one, alive");
+            Assert.That(s.Note(21, 140, true), Is.False, "the same one, dead: its kill float stays");
+            Assert.That(s.Note(21, 140, false), Is.True, "back on its feet: a new target");
+            Assert.That(s.Note(21, 141, false), Is.True, "another monster in the slot");
+            Assert.That(s.Note(21, 141, false), Is.False);
+            Assert.That(s.Note(22, 141, false), Is.False, "another slot, first seen");
+            Assert.That(s.Note(3, 0, false), Is.False, "the party is not tracked");
+            Assert.That(s.Note(400, 5, false), Is.False, "no slot");
+            s.Reset();
+            Assert.That(s.Note(21, 140, false), Is.False, "a new battle: first seen again");
+            s.BeginUpdate();
+            Assert.That(s.Note(21, 140, false), Is.False, "the same one, still there");
+            s.EndUpdate();
+            s.BeginUpdate(); s.EndUpdate(); // it left the list
+            s.BeginUpdate();
+            Assert.That(s.Note(21, 140, false), Is.True, "the same kind back in the slot after leaving: a new target");
+            s.EndUpdate();
+        }
+
+        [Test]
         public void ABundledModLoadsAndThePlayersOwnWins()
         {
             string bundled = Path.Combine(_dir, ".bundled");

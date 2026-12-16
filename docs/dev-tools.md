@@ -1919,6 +1919,21 @@ and checks:
   optionally captures S seconds of consecutive 60 fps frames (`TAG-clip/0000.jpg...`);
 - `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
   alloc, main-thread work minus waits, render thread, and GPU frame time.
+- `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
+  [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
+  two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the
+  party strikes under Supercharge (F2) and AutoBattle (F4) until a number of `V` or more shows on an enemy (100) and the
+  battle is ended at once by a forced win while it is on screen, as a battle ended by its script or a flee is; the second
+  starts from the field (with `--number-ghost-reload` the developer save loads again first) at x1 with no party action in
+  it, and the check watches its first seconds and saves `a-hit.png`, `b-start.png`, `b-mid.png`, `b-menu.png` (and
+  `b-float.png` when a number or a float shows). FAIL when the game's own number or the bundled `boss-bars` shows a float
+  there before anyone has struck a blow: a number of the last battle. Pass `--trace-numbers` for the numbers' trace.
+- `--trace-numbers` (lane B472, `Runtime/Modding/DamageTrace.cs`): writes the damage path to the player log, each line
+  starting `ffx trace:`: `numbers` (the game's damage numbers of an update: battler `b`, value `v`, word `w`, colour
+  `c`, `age`, `life`), `damage` (the event raised for the mods), `rows` (the battler rows the mods see) and `float`
+  (each float a mod asks for: mod, group, channel, value, kind). `bu` is the update's distance from the battle's first
+  one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
+  the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
 `--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the

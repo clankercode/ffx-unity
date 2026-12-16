@@ -6,6 +6,8 @@
 // under its number since, and nothing once a new battle begins or the room changes (its review).
 // Lane B478: a word outlives its battle (it plays on over the results, and one is taken for 2.5 s after battle_end),
 // and a battle that ends keeps its places.
+// Lane B472: the next battle ends that word, with or without a frame out of battle between the two, and another
+// monster in a word's slot ends it too.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -995,6 +997,52 @@ namespace FFXU.Tests.EditMode
             Assert.That(kept, Is.True, "and 0.67 s of frames after it");
             for (int f = 0; f < 40 && kept; f++) { runtime.Now += 1.0 / 60.0; kept = runtime.Points(20, W, H, out _); }
             Assert.That(kept, Is.False, "the grace ran out: a hitch-free second after the fiend was last drawn");
+        }
+
+        // ---- lane B472: another battle, another monster in a slot --------------------------------------------------
+
+        [Test]
+        public void ANewBattleEndsTheLastBattlesWordWithOrWithoutAFrameOutOfBattle()
+        {
+            // Lane B478: the word plays on after its battle. Lane B472: the next battle ends it, also when no frame
+            // out of battle reached the view (two battles with the field's frames folded away); its own battle's end
+            // does not
+            using (var jumped = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED')")))
+            {
+                jumped.To(0.5);
+                Assert.That(LiveAndDrawn(jumped), Is.True);
+                jumped.View.SyncAndConsumeForTest(jumped.T, battle: true, map: -1, battleStarted: true);
+                Assert.That(jumped.View.LiveFloatWordCount, Is.Zero, "another battle began: the word goes");
+                jumped.Tick();
+                Assert.That(jumped.Letters("CAPTURED"), Is.Zero, "and nothing of it is drawn");
+            }
+            using (var between = WordPastTheBattle(0.5))
+            {
+                Assert.That(LiveAndDrawn(between), Is.True, "a battle's end does not end it (lane B478)");
+                between.Tick(battle: false); // a frame out of battle
+                Assert.That(LiveAndDrawn(between), Is.True, "nor does the next one");
+                between.Tick(battle: true); // then the next battle's first
+                Assert.That(between.View.LiveFloatWordCount, Is.Zero, "another battle began: the word goes");
+            }
+        }
+
+        [Test]
+        public void AWordOverASlotEndsWhenAnotherMonsterTakesIt()
+        {
+            // Lane B472: a float can outlive a death at x3, so a reinforcement can stand under it. What followed the
+            // slot's last holder goes when another monster is listed there; a word follows the same rule.
+            using (var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED')")))
+            {
+                rig.To(0.5);
+                Assert.That(LiveAndDrawn(rig), Is.True);
+                rig.View.BattlerReplaced(21);
+                rig.Tick();
+                Assert.That(LiveAndDrawn(rig), Is.True, "another slot's holder changed: the word stays");
+                rig.View.BattlerReplaced(20);
+                Assert.That(rig.View.LiveFloatWordCount, Is.Zero, "another monster in its slot: the word goes");
+                rig.Tick();
+                Assert.That(rig.Letters("CAPTURED"), Is.Zero, "and nothing of it is drawn");
+            }
         }
     }
 }

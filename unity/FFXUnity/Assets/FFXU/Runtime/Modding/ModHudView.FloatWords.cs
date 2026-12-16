@@ -296,6 +296,16 @@ namespace FFXU.Modding
             if (live > 0 && ModRuntime.WordTrace) NoteWord($"cleared {live} live word(s)");
         }
 
+        /// <summary>Lane B472: the live words over one battler go (another monster took its slot).</summary>
+        private void ClearBattlerWords(int battler)
+        {
+            for (int i = 0; i < _words.Length; i++)
+            {
+                var w = _words[i];
+                if (w != null && w.Live && w.Battler == battler) { w.Live = false; _liveWords--; }
+            }
+        }
+
         /// <summary>The word's battler on the canvas now; false when it is not drawn (then the word keeps its last place).</summary>
         private bool TryWordAnchor(int battler, ModHudWordAnchor anchor, out float ax, out float ay, out float reach)
         {
