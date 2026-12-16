@@ -268,7 +268,7 @@ namespace FFXU.Modding
                 foreach (var c in r.Cells) parts.Add(c.Text);
                 return string.Join(" | ", parts);
             }
-            page.Select(0, true);
+            page.HoverRowForTest(0); // the cursor on the checkbox row: the one Enter below is the press (Select's confirm would run it twice)
             yield return _input.Tap(Key.Enter);
             yield return Wait(() => StatusWindow() != null || ModActions.Note.Contains("stopped"), 3.0);
             var pwin = StatusWindow();
@@ -315,7 +315,7 @@ namespace FFXU.Modding
             yield return Wait(() => StatusWindow() == null && page.RowText(0) == "[ ] Show party status window", 3.0);
             if (StatusWindow() != null || page.RowText(0) != "[ ] Show party status window")
             { Finish(false, $"the window's [×]: row 0 reads '{page.RowText(0)}'"); yield break; }
-            page.Select(0, true);
+            page.HoverRowForTest(0); // the cursor on the checkbox row: the one Enter below is the press (Select's confirm would run it twice)
             yield return _input.Tap(Key.Enter);
             yield return Wait(() => StatusWindow() != null, 3.0);
             yield return WaitFrames(3);
