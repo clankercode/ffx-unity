@@ -691,7 +691,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             var cancelState = new WalkCancelState
             {
                 Enabled = Enabled,
-                PlayerControl = s.World.PlayerControl && hasPlayer && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0,
+                PlayerControl = SceneHold.PlayerControl(s.World) && hasPlayer && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0,
                 MenuOpen = menuOpen,
                 RoomChanged = false,
                 CameraFree = camMode == CameraMode.Free,
@@ -942,7 +942,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (!FfxuKeys.HotkeysFree(host) || host.StartupPackPending || GameInput.HoldAll) return false;
             var s = host.View.Current;
             if (s == null) return false;
-            if (!s.World.PlayerControl || s.World.Battle || s.World.Paused || s.World.MapChange || s.World.SceneLoading || s.World.MapLoading)
+            if (!SceneHold.PlayerControl(s.World) || s.World.Battle || s.World.Paused || s.World.MapChange || s.World.SceneLoading || s.World.MapLoading)
                 return false;
             if (!s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) return false;
             if (StateView3D.Instance == null || StateView3D.Instance.MapLevel != s.World.Level) return false;
