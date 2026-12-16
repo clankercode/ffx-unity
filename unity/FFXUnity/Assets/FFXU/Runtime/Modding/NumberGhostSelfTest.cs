@@ -98,7 +98,7 @@ namespace FFXU.Modding
             }
 
             int min = GameSettings.Int("number-ghost-min", 100);
-            string hit = "none", floatB = null, ghostB = null, numbersB = "none";
+            string hit = "none", floatB = null, ghostB = null, numbersB = "none", carriedB = null;
             bool sawHit = false;
             for (int k = 0; k < battles.Length; k++)
             {
@@ -178,6 +178,11 @@ namespace FFXU.Modding
                             hit = $"battler {num.Battler} value {num.Value} age {num.Age} life {num.Life} at update {s.Update} (bu {bu})";
                             Debug.Log($"ffx selftest number-ghost: the hit: {hit}");
                         }
+                        if (k == 1 && bu <= 2 && num.Age > 2 && carriedB == null)
+                        {
+                            carriedB = $"battler {num.Battler} value {num.Value} age {num.Age} life {num.Life} at bu {bu}";
+                            Debug.Log($"ffx selftest number-ghost: a number of the last battle listed in the second: {carriedB}");
+                        }
                         if (k == 1 && _numbersB.Count < 12)
                         {
                             string line = $"b={num.Battler} v={num.Value} age={num.Age} bu={bu}";
@@ -204,14 +209,17 @@ namespace FFXU.Modding
 
                     if (k == 1)
                     {
+                        // a ghost shows in the battle's first updates, before anyone has struck a blow (x1: 60 updates = 2 s);
+                        // later numbers and floats are the enemy's own blows, as the first run of this check read them
+                        bool early = bu < 60;
                         var hud = Ui.Instance != null ? Ui.Instance.BattleHud : null;
-                        if (ghostB == null && hud != null && hud.VisibleNumbers > 0
+                        if (early && ghostB == null && hud != null && hud.VisibleNumbers > 0
                             && hud.PopInfo(0, out int gb, out string gtext, out _, out _, out _, out _))
                         {
                             ghostB = $"{gtext} over battler {gb} at update {s.Update} (bu {bu})";
                             Debug.Log($"ffx selftest number-ghost: the game's own number drawn in the second battle: {ghostB}");
                         }
-                        if (floatB == null && mods.HudView.TryFindLiveFloat(ModId, mods.HudView.AnimNow, out var sample))
+                        if (early && floatB == null && mods.HudView.TryFindLiveFloat(ModId, mods.HudView.AnimNow, out var sample))
                         {
                             floatB = $"{sample.Kind} {sample.Value} at update {s.Update} (bu {bu})";
                             Debug.Log($"ffx selftest number-ghost: a float in the second battle: {floatB}");
@@ -231,8 +239,8 @@ namespace FFXU.Modding
             }
 
             bool pass = sawHit && floatB == null && ghostB == null;
-            Debug.Log($"ffx selftest number-ghost: hit: {hit}; second battle's numbers: {numbersB}; the game's own drawn: {ghostB ?? "none"}; floats: {floatB ?? "none"}; pictures: {_shots}");
-            Finish(pass, pass ? "no number and no float before a blow in the second battle"
+            Debug.Log($"ffx selftest number-ghost: hit: {hit}; carried into the second battle: {carriedB ?? "none"}; second battle's numbers: {numbersB}; the game's own drawn: {ghostB ?? "none"}; floats: {floatB ?? "none"}; pictures: {_shots}");
+            Finish(pass, pass ? $"no number and no float before a blow in the second battle (carried into it: {carriedB ?? "none"})"
                 : ghostB != null ? $"a number of the last battle drawn in the second: {ghostB}"
                 : floatB != null ? $"a float with no blow behind it in the second battle: {floatB}"
                 : "no hit in the first battle");
