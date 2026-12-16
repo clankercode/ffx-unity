@@ -2928,6 +2928,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (follow-up).
      Result:
 
+420. **Gagazet cave lights keep their pace at ×3** (B423 flicker-at-speed, a91061ef5). Gagazet cave (mtgz07) with
+     "Flickering lights at normal speed" on: play at ×3 for a minute and switch between ×1 and ×3 a few times. The
+     crystal lights keep their slow ~2 s glow and never turn into a fast flicker. The Besaid temple and the Classic
+     braziers also keep their ×1 pace at ×3.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
