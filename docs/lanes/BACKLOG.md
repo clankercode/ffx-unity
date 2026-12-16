@@ -4300,3 +4300,28 @@ Batch 94 post-land: compile ok, EditMode 327/352 (25 skipped, 0 failed). Owner c
 5. Frame 0 of a `--md-clip-view` clip is still the game camera.
 6. About 1 KB/frame of GC on kino07 predates the lane: find its owner.
 7. `--fps-cap=60` self-test clips record at 42.6-53.2 fps on x-left; `--md-victory --md-clip` writes no clip folder.
+
+## B482 battle-outfit-models: LANDED dc5479319 (lane 6a700482e)
+Opus-high review: land with follow-ups (off-hand grip blend 65b5073b8; KO ragdoll capsules on collapsed parts
+b783fef1e). Owner check 428. Follow-ups:
+1. Finger curl on the grip: the off hand lands on the line but keeps its shown finger pose.
+2. Green show-through at Rikku's left forearm under the targe (w098): targe/sleeve geometry (sleeve-cut mask or
+   push-out), same in Classic x2_c026 and FFX c107; not the collapse.
+3. HD battle models for the other characters.
+4. Classic stays on low models by design; FFX-2 swaps hold and grip the same way there.
+5. Bench noise: a third round would tighten the main-work number.
+6. `--md-low-hp` setup can KO the target (Rikku 0/360): give it an HP floor; KO run as its own step.
+7. Overdrive with the off-hand grip not run live: check once a devsave with a full gauge exists.
+
+## B486 battle-grid-rows: LANDED 889795d23 (lane eb6a3dfbb)
+Sonnet-medium review: land with follow-ups, no fixes. Cause: B441's hidden `_measure` label in a wrapping
+`MenuList.Root`; `HomeMeasure` keeps it in `Root.parent`. Owner check 429. Follow-ups:
+1. B441's target-row height check at 631×1343 UI 75 % still fails (43.1 vs 45.6 px, `CheckStagedTargetNames`):
+   B441's wrapping target row body, not this lane's cause; own lane.
+2. The shop (`SetColumns`, no `FitLongLabels`) was never checked live.
+
+## B450 exe-icon: LANDED 352b50083 (lane 6fdc990b2)
+Sonnet-medium review: land with follow-ups (docs fix 510922cd2); `render.sh` reproduces both PNGs byte-for-byte;
+inputs are scripts only. Owner check 395. Follow-ups:
+1. Windows exe icon and Linux window/taskbar icon in a real build: owner check 395.
+2. `ConfigureSplash` runs only via `tools/unity.sh configure-splash`; builds read the committed asset.

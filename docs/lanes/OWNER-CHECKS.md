@@ -2767,7 +2767,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with Load pressed mid-animation should finish on its own first.
      Result:
 
-395. **Window and taskbar icon** (B450 exe-icon). The icon is the final art (night sea, coloured light trails,
+395. **Window and taskbar icon** (B450 exe-icon, 352b50083). The icon is the final art (night sea, coloured light trails,
      FFXU lettering). In a build with it, look at the game's window title-bar icon, its taskbar entry, and the
      exe's icon in a file manager. All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
      window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
@@ -2987,6 +2987,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      through the back panel, and both waist sprays settle back within about a second of each stop. In battle (idle,
      attack, victory pose) the dress stays outside her legs. Her hair sways gently when she turns, like her usual
      outfit. In a busy room with several cloth characters (Luca or Kilika) the frame rate matches the dress off.
+     Result:
+
+428. **Yuna and Rikku in high detail in battle** (B482 battle-outfit-models, dc5479319). Remastered, a battle with
+     Yuna and Rikku (any outfit: FFX, FFX-2, wedding). Both are the high-detail models. Yuna's two hands sit on the
+     staff with no gap; when she casts or uses an item her off hand eases off instead of snapping. FFX-2 Rikku has
+     her claw on her forearm and keeps her shield. Let Rikku be KO'd: she falls as a ragdoll, claw still on. F7 to
+     Classic: the game's own battle models, FFX-2 swaps still holding their weapons. Known: a little green sleeve
+     shows through under the shield on her left forearm (follow-up).
+     Result:
+
+429. **Battle menu grids have normal row heights** (B486 battle-grid-rows, 889795d23). In a battle at a narrow window
+     (about 631×1343) at UI 75 %, then at a normal window: open Special, Skill and Item and the main command list.
+     Rows are normal height and the highlight stays inside the panel. Pick a target: long names show whole.
      Result:
 
 ## Done
