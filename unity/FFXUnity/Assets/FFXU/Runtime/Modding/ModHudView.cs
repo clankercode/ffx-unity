@@ -260,6 +260,7 @@ namespace FFXU.Modding
         private double _lastWallNow = double.NaN;
         private double _animNow;
         private bool _wasBattle;
+        private bool _overResults; // lane B478: the layer sits over the battle results for a word still playing
         private int _lastMap = -1;
         private float _canvasW, _canvasH;
         private bool _canvasHadContent, _frontHadContent;
@@ -330,13 +331,16 @@ namespace FFXU.Modding
         private void HandleTransitions(bool battle, int map)
         {
             bool leftBattle = _wasBattle && !battle;
+            bool battleBegan = battle && !_wasBattle;
             bool mapChanged = _lastMap >= 0 && map > 0 && map != _lastMap;
             _wasBattle = battle;
             if (map > 0) _lastMap = map;
+            // Lane B478: a word outlives its battle (the last capture is worded as the battle ends, and plays on over
+            // the results); it goes when another battle begins or the room changes
+            if (battleBegan || mapChanged) ClearFloatWords();
             if (!leftBattle && !mapChanged) return;
 
             _detached.ClearBattleOnly();
-            ClearFloatWords(); // lane B412: a word plays over a fiend in this battle only
             foreach (var gs in _groups.Values)
             {
                 if (IsBattleOnly(gs.Model.Show))
@@ -354,10 +358,28 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>
+        /// Lane B478: while a word plays on after its battle, the view's layer sits just over the battle results'
+        /// backdrop (the results' glass paints over everything under the game's UI tier), and goes back under the
+        /// game's UI when none is left. The backdrop comes up a few frames after the battle's flag, so it is asked
+        /// for until it is there; nothing moves on the other frames.
+        /// </summary>
+        private void PlaceWordsLayer(bool battle)
+        {
+            bool over = !battle && _liveWords > 0;
+            if (over && !_overResults) _overResults = UiOrder.PlaceOverResults(_rootLayer);
+            else if (!over && _overResults)
+            {
+                _overResults = false;
+                UiOrder.PlaceUnderGameUi(_rootLayer);
+            }
+        }
+
         internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null)
         {
             if (!Attach()) return;
             HandleTransitions(battle, s.World.Map);
+            PlaceWordsLayer(battle);
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
@@ -569,7 +591,7 @@ namespace FFXU.Modding
             DrawBadgeRows(battle, gameMenu, hidden, scale, animNow, dt, hasBossBand, bossBand, hudCount);
 
             // Pass 3c (lane B412): float words over their battlers (their ring is on the canvas, their net over the labels)
-            DrawFloatWords(hidden, battle, scale, animNow, dt);
+            DrawFloatWords(hidden, scale, animNow, dt);
 
             // Pass 4: draw detached floats that outlived removed bars/groups
             if (!hidden)
@@ -3063,6 +3085,7 @@ namespace FFXU.Modding
             _canvasW = canvasW;
             _canvasH = canvasH;
             HandleTransitions(battle, map);
+            PlaceWordsLayer(battle);
             double animNow = AdvanceClock(now, false, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
@@ -3098,7 +3121,7 @@ namespace FFXU.Modding
                 gs.Shown = true;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
-            DrawFloatWords(false, battle, scale, animNow, dt);
+            DrawFloatWords(false, scale, animNow, dt);
             for (int i = 0; i < _labels.Count; i++)
                 if (!_labels[i].Used && _labels[i].Container.style.display != DisplayStyle.None)
                     _labels[i].Container.style.display = DisplayStyle.None;

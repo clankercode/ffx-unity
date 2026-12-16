@@ -213,7 +213,7 @@ namespace FFXU.Modding
                 var t = list[i];
                 if (t.Seq <= _lastWordSeq) continue;
                 _lastWordSeq = t.Seq;
-                if (battle && _host.Find(t.ModId) is { Running: true } mod) StartWord(t, mod.HudClearSeq, now);
+                if ((battle || _host.BattleTail) && _host.Find(t.ModId) is { Running: true } mod) StartWord(t, mod.HudClearSeq, now);
                 else if (ModRuntime.WordTrace) NoteWord($"not started '{t.Text}'@{t.Battler}: {(battle ? "its mod stopped" : "not in a battle")}");
             }
             _host.ClearConsumedWords(_lastWordSeq);
@@ -287,7 +287,7 @@ namespace FFXU.Modding
             return true;
         }
 
-        /// <summary>Clears every live word (the battle ended, the view goes away).</summary>
+        /// <summary>Clears every live word (another battle began, the room changed, the view goes away).</summary>
         private void ClearFloatWords()
         {
             int live = _liveWords;
@@ -316,10 +316,11 @@ namespace FFXU.Modding
         private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
         /// <summary>
-        /// Pass 3c (lane B412): follows and draws the live float words. Words outlive nothing: one whose mod stopped or
-        /// cleared its HUD, or whose time is up, ends here. Returns whether any is still live.
+        /// Pass 3c (lane B412): follows and draws the live float words. A word ends when its time is up or its mod
+        /// stopped or cleared its HUD; it outlives the battle it was floated in (lane B478). Returns whether any is
+        /// still live.
         /// </summary>
-        private bool DrawFloatWords(bool hidden, bool battle, float scale, double now, double dt)
+        private bool DrawFloatWords(bool hidden, float scale, double now, double dt)
         {
             if (_liveWords == 0) return false;
             bool any = false;
@@ -345,7 +346,7 @@ namespace FFXU.Modding
                     continue;
                 }
                 any = true;
-                if (hidden || !battle) continue;
+                if (hidden) continue; // lane B478: a live word is drawn on after its battle, over the results
                 if (now - w.Start < HudFloatWordAnim.TrackSec && TryWordAnchor(w.Battler, w.Anchor, out float ax, out float ay, out _))
                 {
                     w.Ax += (ax - w.Ax) * follow;

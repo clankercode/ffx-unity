@@ -238,6 +238,25 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B478: moves layer <paramref name="e"/> just over the battle results backdrop, when it is not already
+        /// after it: the results' glass paints over everything under the game's UI tier, and a word that plays on
+        /// after its battle must be read over it. Still under the game's safe area and the front tier. False when the
+        /// root has no backdrop yet, or nothing moved.
+        /// </summary>
+        internal static bool PlaceOverResults(VisualElement e)
+        {
+            var root = e?.parent;
+            if (root == null) return false;
+            VisualElement backdrop = null;
+            for (int i = 0; i < root.childCount; i++)
+                if (root[i].name == "battle-results-backdrop") { backdrop = root[i]; break; }
+            if (backdrop == null) return false;
+            int at = root.IndexOf(e);
+            if (at < 0 || at > root.IndexOf(backdrop)) return false;
+            return PlaceAfter(e, backdrop);
+        }
+
+        /// <summary>
         /// Brings a layer on top of its siblings only when it is not there already (a move rebuilds the subtree's render data;
         /// a layer that is already last costs nothing).
         /// </summary>

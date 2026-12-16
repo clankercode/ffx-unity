@@ -20,6 +20,18 @@ namespace FFXU.Modding
         private readonly List<ModHudWordTrigger> _hudWords = new List<ModHudWordTrigger>(MaxHudWords);
         private long _hudWordSeq;
 
+        /// <summary>Lane B478: how long after battle_end a float word is still taken (a mod words the battle's last capture then).</summary>
+        internal const double BattleTailSeconds = 2.5;
+        private double _battleTailUntil = double.NegativeInfinity;
+
+        /// <summary>
+        /// Lane B478: true from battle_end until <see cref="BattleTailSeconds"/> have passed, a battle began or the
+        /// room changed. A capture and the end of its battle can reach a mod in one read, and the word comes with
+        /// battle_end, the battle's flag already down.
+        /// </summary>
+        internal bool BattleTail => _clock() < _battleTailUntil;
+        private void BeginBattleTail() => _battleTailUntil = _clock() + BattleTailSeconds;
+        private void EndBattleTail() => _battleTailUntil = double.NegativeInfinity;
 
         /// <summary>
         /// Lane B478: told every event the host fires (the runtime's <c>--float-word-trace</c> lists them beside the
@@ -74,10 +86,12 @@ namespace FFXU.Modding
                 glow = WordNumber(spec, "glow", glow, 0, 2.0, fn);
             }
 
-            // A word plays over a battler in a battle and ends with it. Outside a battle there is nothing to float
-            // over, so nothing is queued and no HUD view is made only to drop it. The arguments are checked first,
-            // as always: a bad one stops the mod wherever it floats.
-            if (!_state.Battle) return DynValue.False;
+            // A word plays over a battler in a battle, and after the battle it plays on to the end of its time (lane
+            // B478). It is taken in a battle and for BattleTailSeconds after battle_end (a mod words the battle's last
+            // capture as the battle ends). Later, outside a battle, there is nothing to float over, so nothing is
+            // queued and no HUD view is made only to drop it. The arguments are checked first, as always: a bad one
+            // stops the mod wherever it floats.
+            if (!_state.Battle && !BattleTail) return DynValue.False;
 
             var w = new ModHudWordTrigger
             {
