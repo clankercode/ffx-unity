@@ -909,5 +909,51 @@ namespace FFXU.Tests.EditMode
             Assert.That(host2.HudWords.Count, Is.EqualTo(1));
             Assert.That(host2.HudWords[0].Style, Is.EqualTo(ModHudWordStyle.Net));
         }
+        // ---- lane B478: the battle's last capture -----------------------------------------------------------------
+
+        [Test]
+        public void TheLastCaptureOfABattleIsWordedWhenTheBattleEndsInTheSameUpdate()
+        {
+            // The capture and the end of its battle can reach the mod in one go (one long frame folds the game's
+            // last updates). battle_end came with the mod forgetting the fiends it tracked, and nothing was worded.
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            _state.Battlers.Clear();
+            ArenaCount(13, 4);
+            _state.Battle = false;
+            _state.Update = 2;
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
+
+            // A last fiend that died uncaptured says nothing
+            var quiet = LoadCaptureHelper();
+            EnterBattle(quiet, 21, 16, 5);
+            _state.Battlers.Clear();
+            _state.Battle = false;
+            _state.Update = 2;
+            quiet.Fire(ModEvent.BattleEnd);
+            Assert.That(quiet.HudWords.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FloatWordIsTakenFromBattleEndUntilTheNextBattleBegins()
+        {
+            _state.Battle = false;
+            WriteMod("tail", 32, "local n = 0\nffxu.on('update', function() n = n + 1; ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED'))) end)\n"
+                + "ffxu.on('battle_end', function() ffxu.log('end:' .. tostring(ffxu.float_word(21, 'CAPTURED'))) end)\n");
+            var host = CreateHost();
+            Assert.That(host.Find("tail").Running, Is.True, host.Find("tail").Error);
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.LogsByMod["tail"].GetRange(1, 2), Is.EqualTo(new[] { "end:true", "true" }),
+                "as the battle ends, its last words are still taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(2));
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "tail"), Is.EqualTo("false"), "the next battle began: outside a battle nothing is queued again");
+        }
     }
 }
