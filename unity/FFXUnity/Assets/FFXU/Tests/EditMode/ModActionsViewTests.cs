@@ -1669,12 +1669,15 @@ namespace FFXU.Tests
                 Assert.That(UssProperty(rule, "text-overflow"), Is.EqualTo("ellipsis"), selector + " says so with an ellipsis");
                 Assert.That(UssProperty(rule, "flex-shrink"), Is.EqualTo("0"), selector + " is never squeezed");
                 float px = Px(UssProperty(rule, "font-size"));
-                Assert.That(px, Is.GreaterThan(0f), selector + " names its type size");
-                Assert.That(px, Is.LessThan(rows), selector + " is set smaller than the rows' type");
+                // a fixed height, not smaller text: 13 px read badly at 1280x720 (lead review)
+                Assert.That(px, Is.GreaterThanOrEqualTo(15f), selector + " stays readable");
+                Assert.That(px, Is.LessThanOrEqualTo(rows), selector + " is no bigger than the rows' type");
+                Assert.That(Px(UssProperty(rule, "height")), Is.GreaterThanOrEqualTo(px * 1.3f), selector + " fits one line");
             }
             string description = UssRule(uss, ".pc-mods-description");
             Assert.That(UssProperty(description, "white-space"), Is.Not.Null.And.Not.EqualTo("nowrap"), "the description wraps");
-            Assert.That(Px(UssProperty(description, "height")), Is.GreaterThanOrEqualTo(36f), "the description holds two lines");
+            float d = Px(UssProperty(description, "font-size"));
+            Assert.That(Px(UssProperty(description, "height")), Is.GreaterThanOrEqualTo(d * 2.6f), "the description holds two lines");
         }
 
         /// <summary>

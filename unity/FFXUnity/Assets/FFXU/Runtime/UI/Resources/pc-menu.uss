@@ -119,12 +119,12 @@ Button.pc-report-btn:active { background-color: #346a72; }
    does not fit is cut with an ellipsis. Both were as high as their text, so the list grew and shrank as the pointer went
    from a two-line description to a one-line one (the owner, build 203). */
 .pc-mods-description {
-    height: 38px; margin: 8px 0 0 0; padding: 0; font-size: 13px;
+    height: 44px; margin: 8px 0 0 0; padding: 0; font-size: 16px;
     color: #ace0d4; white-space: normal; overflow: hidden; text-overflow: ellipsis;
     flex-shrink: 0;
 }
 .pc-mods-note {
-    height: 18px; margin: 4px 0 0 0; padding: 0; font-size: 12px;
+    height: 22px; margin: 4px 0 0 0; padding: 0; font-size: 15px;
     color: #f1e9cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     flex-shrink: 0;
 }
