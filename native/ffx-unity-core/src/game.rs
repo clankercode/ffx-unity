@@ -369,6 +369,12 @@ impl Game {
         ))
         .map_err(|_| "another native platform is already installed")?;
         let _ = BRIDGE.set(Arc::clone(&bridge));
+        // lane B470: the player's levels set before the bridge was there reach FFXU's own mix too
+        for (k, level) in crate::media::levels().iter().enumerate() {
+            if let Some(v) = *level {
+                bridge.audio.set_level(k, v);
+            }
+        }
         let shared = Arc::new(Mutex::new(None));
         let outcome = Arc::new(Mutex::new(None));
         let (shared_thread, outcome_thread, bridge_thread) = (
@@ -579,6 +585,8 @@ impl Game {
         d["audio_bus_held"] = json!(st.buses.iter().map(|b| b.held).collect::<Vec<_>>());
         d["audio_bus_level_in"] = json!(st.buses.iter().map(|b| b.level_in).collect::<Vec<_>>());
         d["audio_bus_level_out"] = json!(st.buses.iter().map(|b| b.level_out).collect::<Vec<_>>());
+        // lane B470: each bus as the device got it, after the player's levels (level_out is before them)
+        d["audio_bus_level_heard"] = json!(self.bridge.audio.bus_output_levels());
         d["audio_bus_worst_quiet"] = json!(st.buses.iter().map(|b| b.worst_quiet).collect::<Vec<_>>());
         d["audio_bus_dropped"] = json!(st.buses.iter().map(|b| b.dropped).collect::<Vec<_>>());
         d["audio_bus_sum_checked"] = json!(st.bus_sum.0);

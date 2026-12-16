@@ -170,7 +170,42 @@ pub fn set_volume(kind: i32, level: i32) -> bool {
     };
     a.levels[k] = Some(v);
     a.levels_pending = true;
+    drop(a);
+    // lane B470: at once in FFXU's own mix, which goes on while the game is held (the Esc menu, Settings): the game's
+    // own settings command waits for its next update
+    if let Some(b) = crate::game::BRIDGE.get() {
+        b.audio.set_level(k, v);
+    }
     true
+}
+
+/// Lane B470: the levels the game's own settings commands get. With the mix one bus at a time
+/// ([`crate::buses::enabled`]) the player's Music, Voice and Sound effects levels are FFXU's mix's
+/// ([`crate::platform::AudioQueue::set_level`]), so the game keeps those at 100 and nothing scales twice; Master and
+/// the whole-mix mode take the player's levels as they are.
+fn game_levels(levels: [Option<u32>; 4]) -> [Option<u32>; 4] {
+    game_levels_in(levels, crate::buses::enabled())
+}
+
+fn game_levels_in(levels: [Option<u32>; 4], bus_mode: bool) -> [Option<u32>; 4] {
+    if !bus_mode {
+        return levels;
+    }
+    let mut out = levels;
+    for (k, level) in out.iter_mut().enumerate() {
+        if k > 0 && crate::buses::LEVEL_OF_BUS.contains(&Some(k)) && level.is_some() {
+            *level = Some(100);
+        }
+    }
+    out
+}
+
+/// Lane B470: the mix's mode changed (`ffxu_audio_set_buses`): the game's settings get the levels for it at the next
+/// update.
+pub fn levels_mode_changed() {
+    if let Ok(mut a) = audio().lock() {
+        a.levels_pending = true;
+    }
 }
 
 /// The player's own levels (master, music, voice, sound effects; `None`:
@@ -388,7 +423,7 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
     let mut after: Vec<(u32, u32)> = Vec::new();
     let mut levels = [None; 4];
     if let Ok(mut s) = audio().lock() {
-        levels = s.levels;
+        levels = game_levels(s.levels);
         let ev = |kind, action, id, args3: [u32; 3], replaced| AudioEvent {
             kind,
             action,
@@ -552,7 +587,7 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
             // the settings' volumes: master (also the movies'), music, voice, sound
             // effects; the player's own level replaces the game's, a hold stays on top
             0x42..=0x45 => {
-                call.stack[1] = level_value(&s.levels, (s.music_muted, s.voice_muted), cmd, || a);
+                call.stack[1] = level_value(&levels, (s.music_muted, s.voice_muted), cmd, || a);
                 event = Some(ev(SETTINGS_KIND, VOLUME, cmd, [a, 0, 0], false));
             }
             _ => {}
@@ -610,7 +645,7 @@ fn main_loop(e: &mut Exec, args: &Args) -> Ret {
     let mut track: Option<(u32, u32)> = None;
     let mut levels = [None; 4];
     if let Ok(mut s) = audio().lock() {
-        levels = s.levels;
+        levels = game_levels(s.levels);
         let mgr_up = e.mem().read::<u32>(FMOD_MANAGER) != 0;
         if s.pending {
             s.pending = false;
@@ -633,10 +668,10 @@ fn main_loop(e: &mut Exec, args: &Args) -> Ret {
         if s.levels_pending && mgr_up {
             s.levels_pending = false;
             let held = (s.music_muted, s.voice_muted);
-            for (k, level) in s.levels.iter().enumerate() {
+            for (k, level) in levels.iter().enumerate() {
                 if level.is_some() && !holds.iter().any(|h| h.0 == LEVEL_COMMANDS[k]) {
                     let cmd = LEVEL_COMMANDS[k];
-                    holds.push((cmd, level_value(&s.levels, held, cmd, || 0)));
+                    holds.push((cmd, level_value(&levels, held, cmd, || 0)));
                 }
             }
         }
@@ -1994,6 +2029,21 @@ mod tests {
         assert!(!set_volume(-1, 50));
         assert!(!set_volume(0, 101));
         assert!(!set_volume(0, -1));
+    }
+
+    /// Lane B470: with the mix one bus at a time, the game's own Music, Voice and Sound effects commands keep 100 (the
+    /// player's level is FFXU's mix's, applied while the game is held too), so nothing scales twice; Master and the
+    /// whole-mix mode keep the player's levels as before.
+    #[test]
+    fn bus_mode_keeps_the_game_levels_at_full_and_master_its_own() {
+        let levels = [Some(80), Some(0), Some(40), None];
+        assert_eq!(game_levels_in(levels, true), [Some(80), Some(100), Some(100), None]);
+        assert_eq!(game_levels_in(levels, false), levels);
+        // a replacement's hold stays on top of the full level
+        let held = game_levels_in(levels, true);
+        assert_eq!(level_value(&held, (true, false), 0x43, || 100), 0);
+        assert_eq!(level_value(&held, (false, false), 0x43, || 7), 100);
+        assert_eq!(level_value(&held, (false, false), 0x45, || 7), 7);
     }
 
     #[test]
