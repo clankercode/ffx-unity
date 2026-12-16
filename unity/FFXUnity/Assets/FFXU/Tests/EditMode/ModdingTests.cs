@@ -1521,7 +1521,7 @@ end)", Toml("lt", 9));
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
             Assert.That(ModManifest.CurrentApi, Is.EqualTo(40),
-                "40 is mod-authors (B487; 38/39 are other lanes); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
+                "40 is mod-authors (B487; 39 is B484's); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
                 " 34 room-flags (B445); 33 auto-sale-marks (B449); 32 capture-float (B412);" +
                 " 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }
