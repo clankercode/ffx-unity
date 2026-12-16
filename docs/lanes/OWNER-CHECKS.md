@@ -3034,6 +3034,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      look exactly as before.
      Result:
 
+435. **Walk as another character** (B483 walk-model-mod, 830f4f634). Esc › Mods › Walking model: pick Yuna, Auron
+     or Rikku, or Yuna's wedding dress. Walk in Besaid in Classic, Remastered and Remastered HD: feet on the ground,
+     Rikku's strips hang. Change rooms: the choice stays. Talk to someone and let a cutscene start: at the first camera
+     cut Tidus comes back with no blank frame, and your pick returns when you have control. In battle, blitzball and
+     mini-games (Jecht Shot, chocobo races, lightning dodge) you see Tidus. Turn the mod off: Tidus comes back at once.
+     Result:
+
+436. **Bridges cast their deck shadow; indoor rooms unchanged** (B474 bridge-shadow, 219bc8ff6). Remastered, shadows
+     on. Cross the Highroad/Oldroad bridge (mihn05): the path under it now shows a full deck shadow with plank gaps,
+     not just the struts. Indoor rooms (Bevelle, Djose temple, the Zanarkand dome corridor) look as before, with no
+     new dark bands from ceiling beams. Town squares with awnings (Luca) and caves (Cavern of the Stolen Fayth) gain
+     at most small shadows under overhangs. Classic is unchanged.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
