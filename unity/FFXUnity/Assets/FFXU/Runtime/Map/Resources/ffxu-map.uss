@@ -72,3 +72,33 @@ Button.map-close:hover { background-color: rgba(39, 83, 91, 0.9); border-color: 
 Button.map-close:hover .map-hint { color: #f1e9cd; }
 Button.map-close:active { background-color: rgba(52, 106, 114, 0.95); }
 Button.map-close .map-hint { margin: 0; }
+
+/* Developer tools are children of the clipped map chrome, never a new screen. */
+.map-dev-key {
+    position: absolute; right: 25px; bottom: 57px; color: #f3c787; font-size: 13px;
+    padding: 4px 10px; background-color: rgba(7, 24, 31, .85); border-radius: 7px;
+}
+.map-dev {
+    position: absolute; background-color: rgba(6, 24, 32, .95); padding: 15px 12px 10px 12px;
+    border-width: 1px; border-color: rgba(132, 200, 186, .54); border-radius: 17px;
+}
+.map-dev .map-kicker { margin-left: 8px; height: 20px; }
+.map-dev-close { position: absolute; top: 3px; right: 12px; font-size: 23px; color: #cfe3de; }
+.map-dev-coords { color: #aecbc7; font-size: 12px; margin: 0 0 9px 8px; padding: 0; height: 20px; }
+.map-dev-row {
+    height: 38px; margin: 1px 0; padding: 0 10px; border-radius: 8px; -unity-text-align: middle-left;
+    font-size: 15px; color: #eaf5ef; border-width: 1px; border-color: rgba(0,0,0,0);
+}
+.map-dev-row.chosen { color: #ffe3a6; border-color: rgba(243,199,135,.52); background-color: rgba(243,199,135,.12); }
+.map-dev-action { position: absolute; right: 9px; top: 10px; font-size: 10px; color: #84c8ba; letter-spacing: 1px; }
+.map-dev-track { position: absolute; top: 8px; right: 10px; width: 38px; height: 20px; border-radius: 10px; background-color: #446169; }
+.map-dev-track.on { background-color: #69d9bd; }
+.map-dev-knob { position: absolute; top: 3px; width: 14px; height: 14px; background-color: #eaf5ef; border-radius: 7px; }
+.map-dev-track.on .map-dev-knob { background-color: #0c3438; }
+.map-dev-tip { margin: 9px 0 0 0; padding: 0; font-size: 12px; -unity-text-align: middle-center; color: #a7cfc9; }
+.map-dev-ring { position: absolute; border-width: 2px; border-radius: 50%; align-items: center; justify-content: center; background-color: rgba(6,24,32,.22); }
+.map-dev-ghost { width: 30px; height: 30px; }
+.map-dev-readout {
+    position: absolute; width: 232px; height: 32px; font-size: 13px; -unity-text-align: middle-center;
+    margin: 0; padding: 0; border-radius: 8px; background-color: rgba(5,18,24,.95);
+}
