@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -314,9 +315,26 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class GameStoppedView : VisualElement
     {
-        private const string KeyboardHelp = "[Arrows] Select    [PgUp/PgDn] Scroll    [Enter] Confirm    [Esc] Menu    [F10] Settings    [Insert] Bug report";
-        private const string XboxHelp = "[D-pad] Select    [R stick] Scroll    [A] Confirm    [View] Menu";
-        private const string PlayStationHelp = "[D-pad] Select    [R stick] Scroll    [×] Confirm    [Share] Menu";
+        /// <summary>Lane B453: the key help as key badges (keyboard, Xbox-style pad, PlayStation pad), built once (was a
+        /// "[Arrows] Select    [Enter] Confirm" text line).</summary>
+        private static readonly KeyHint[][] Hints =
+        {
+            new[]
+            {
+                new KeyHint("Arrows", "Select"), new KeyHint("PgUp / PgDn", "Scroll"), new KeyHint(KeyBadgeRow.Enter, "Confirm"),
+                new KeyHint(KeyBadgeRow.Esc, "Menu"), new KeyHint("F10", "Settings"), new KeyHint("Insert", "Bug report"),
+            },
+            new[]
+            {
+                new KeyHint(KeyBadgeRow.DPad, "Select"), new KeyHint("R stick", "Scroll"),
+                new KeyHint(KeyBadgeRow.PadSouth(false), "Confirm"), new KeyHint(ButtonGlyphs.PadName(0x20, false), "Menu"),
+            },
+            new[]
+            {
+                new KeyHint(KeyBadgeRow.DPad, "Select"), new KeyHint("R stick", "Scroll"),
+                new KeyHint(KeyBadgeRow.PadSouth(true), "Confirm"), new KeyHint(ButtonGlyphs.PadName(0x20, true), "Menu"),
+            },
+        };
 
         /// <summary>Below this layer height (panel units) the four actions sit two by two (lane B266).</summary>
         internal const float CompactHeight = 600f;
@@ -324,7 +342,8 @@ namespace FFXU.Runtime.UI
 
         private readonly VisualElement _panel, _actionsBox;
         private readonly ScrollView _detailBox;
-        private readonly Label _headline, _detail, _status, _help;
+        private readonly Label _headline, _detail, _status;
+        private readonly KeyBadgeRow _help;
         private readonly Button[] _buttons;
         private int _cursor;
         private bool _open, _classic, _pad, _playStation, _compact;
@@ -340,7 +359,7 @@ namespace FFXU.Runtime.UI
         internal string HeadlineText => _headline.text;
         internal string DetailText => _detail.text;
         internal string StatusText => _status.text;
-        internal string HelpText => _help.text;
+        internal string HelpText => _help.Text;
         internal int ButtonCount => _buttons.Length;
         internal string ButtonText(int index) => index >= 0 && index < _buttons.Length ? _buttons[index].text : "";
         /// <summary>The actions sit two by two (a short layer: a short window or a large UI scale).</summary>
@@ -457,13 +476,12 @@ namespace FFXU.Runtime.UI
             _status.style.flexShrink = 0;
             _panel.Add(_status);
 
-            _help = new Label(KeyboardHelp) { name = "game-stopped-help", enableRichText = false, pickingMode = PickingMode.Ignore };
-            _help.style.fontSize = 14;
-            _help.style.paddingTop = 8;
-            _help.style.borderTopWidth = 1;
-            _help.style.whiteSpace = WhiteSpace.Normal;
-            _help.style.flexShrink = 0;
-            _panel.Add(_help);
+            _help = new KeyBadgeRow(_panel, "game-stopped-help", 6);
+            _help.Root.name = "game-stopped-help";
+            _help.Root.style.paddingTop = 8;
+            _help.Root.style.borderTopWidth = 1;
+            _help.Root.style.flexShrink = 0;
+            _help.Show(Hints[0]);
 
             RegisterCallback<GeometryChangedEvent>(e => SetCompact(e.newRect.height > 0 && e.newRect.height < CompactHeight));
             SyncLook(false);
@@ -512,8 +530,8 @@ namespace FFXU.Runtime.UI
                 SetBorder(_detailBox, new Color(0.45f, 0.52f, 0.75f, 0.8f));
                 _detail.style.color = new Color(0.86f, 0.91f, 1f, 1f);
                 _status.style.color = new Color(1f, 0.88f, 0.52f, 1f);
-                _help.style.color = new Color(0.75f, 0.84f, 0.98f, 1f);
-                _help.style.borderTopColor = new Color(0.45f, 0.52f, 0.75f, 0.7f);
+                _help.Root.style.color = new Color(0.75f, 0.84f, 0.98f, 1f);
+                _help.Root.style.borderTopColor = new Color(0.45f, 0.52f, 0.75f, 0.7f);
             }
             else
             {
@@ -526,8 +544,8 @@ namespace FFXU.Runtime.UI
                 SetBorder(_detailBox, new Color(0.298f, 0.467f, 0.478f, 0.85f));
                 _detail.style.color = new Color(0.812f, 0.890f, 0.867f, 1f);
                 _status.style.color = new Color(0.953f, 0.780f, 0.529f, 1f);
-                _help.style.color = new Color(0.675f, 0.878f, 0.831f, 1f);
-                _help.style.borderTopColor = new Color(0.298f, 0.467f, 0.478f, 0.85f);
+                _help.Root.style.color = new Color(0.675f, 0.878f, 0.831f, 1f);
+                _help.Root.style.borderTopColor = new Color(0.298f, 0.467f, 0.478f, 0.85f);
             }
             UpdateSelectionVisuals();
         }
@@ -601,7 +619,7 @@ namespace FFXU.Runtime.UI
 
         private void UpdateHelp()
         {
-            _help.text = _pad ? (_playStation ? PlayStationHelp : XboxHelp) : KeyboardHelp;
+            _help.Show(Hints[_pad ? _playStation ? 2 : 1 : 0]);
         }
 
         private void UpdateSelectionVisuals()

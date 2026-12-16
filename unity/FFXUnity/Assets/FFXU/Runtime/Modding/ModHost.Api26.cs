@@ -44,6 +44,7 @@ namespace FFXU.Modding
             save.Set("party", DynValue.NewCallback((c, a) => SaveReadParty(m), "party"));
             save.Set("omega", DynValue.NewCallback((c, a) => SaveReadOmega(m), "omega"));
             save.Set("ronso", DynValue.NewCallback((c, a) => SaveReadRonso(m), "ronso"));
+            if (m.Manifest.Api >= 34) Api34Save(m, save); // lane B445 (room-flags)
             if (m.Manifest.Api >= 36) Api36Save(m, save); // lane B457
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
@@ -453,6 +454,10 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "unlocked_after", DataType.Boolean);
                 CopyIfPresent(result, t, "save_offset", DataType.Number);
                 CopyIfPresent(result, t, "bit_mask", DataType.Number);
+                CopyIfPresent(result, t, "map", DataType.Number); // lane B445 (set_room_flag)
+                CopyIfPresent(result, t, "value_before", DataType.Number);
+                CopyIfPresent(result, t, "value_after", DataType.Number);
+                CopyIfPresent(result, t, "reloaded", DataType.Boolean);
                 CopyIfPresent(result, t, "item", DataType.Number); // lane B457
                 CopyIfPresent(result, t, "count_before", DataType.Number);
                 CopyIfPresent(result, t, "count_after", DataType.Number);
@@ -553,6 +558,8 @@ namespace FFXU.Modding
                     bool after = (bool?)result["unlocked_after"] == true;
                     return after ? $"{name} unlocked" : $"{name} locked";
                 }
+                case "set_room_flag": // lane B445
+                    return RoomFlagSummary(result, compact);
                 case "set_item_count":
                 case "set_key_item":
                 case "set_primer":

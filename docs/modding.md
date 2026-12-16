@@ -773,10 +773,11 @@ end)
 `StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
 `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
-list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED** over a fiend that
-dies captured (`ffxu.float_word`: a soft ring closing in, or a net drawing shut, by its setting *Captured effect*). It
-redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work. It is off by default;
-Settings › Mods turns it on.
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
+dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
+soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
+It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1612,7 +1613,12 @@ shown in Cinzel, upper case. The optional `spec` table:
   Either way the arguments are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
-  screen when it starts is dropped: there is nothing to float over.
+  screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
+  last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
+  (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
+  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
+  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
+  apart by this.
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
@@ -1624,11 +1630,16 @@ shown in Cinzel, upper case. The optional `spec` table:
 
 ### The bundled mod: Capture helper
 
-The bundled `capture-helper` uses it to say **CAPTURED** when a fiend dies captured. The game counts a capture as
+The bundled `capture-helper` uses it to say **CAPTURED 7/10** when a fiend dies captured (lane B452: the count after
+the capture over `ffxu.state.arena.max`). The game counts a capture as
 the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
 knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
 the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
-`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture.
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture. Which capture it was: a row owes one word for
+each capture not yet said, so its count is compared with both the dying fiend's count when it was last seen alive and
+the last count a word named. Two of a kind at 5 taken in one hit (5 to 7) say 6/10 and then 7/10, in battler order;
+a kind captured twice in one battle gets its word each time; the capture that fills a row says 10/10. A float word
+takes 16 characters at most (`CAPTURED 10/10` is 14): longer or unusable numbers give the word alone.
 
 Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
 (`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
@@ -1659,10 +1670,28 @@ or by the results gear exchange, when a piece won takes a held piece's place wit
 where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
 A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
 
+## API version 34
+
+`api = 34` in `mod.toml` (lane B445, room-flags). Everything in API 1 to 33 stays; a mod at `api = 33` or lower sees
+none of the API 34 additions.
+
+A room's event script decides whether a door, gate or lift is open by testing a byte of the save block. Some of those
+bytes are one-way: the room sets them (a gate slams behind the player in Via Purifico, map 198) and nothing in the room
+ever clears them, so the room places the object closed on every later visit. API 34 lists the running room's flags as
+FFXU reads them from the room's own script, and lets a cheat mod set one.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.room_flags()` | Read-only table, or `nil` with no game loaded: `{ ready, map, event, entrance, reason, flags }`. `ready` is false (with `reason`) when no field event script is running or it can't be read. `flags[i]` is `{ save_offset, var_offset, label, value, one_way, values, readers, writers }`: `save_offset` is the byte's offset in the save block (`g_SaveData`), `label` names the map groups it moves (`"Map group 8"`: the group a worker binds with `WorkerSetType4`, the meshes' `m_groupID`, not their object id) or the workers that test it, `values` the values the script compares it with, `one_way` is true when the room sets it and never clears it. `readers[j]` is `{ worker, kind, object, when, effects }` (`object` is the worker's map group, `nil` for a worker with none; `effects` names the door calls in the guarded code, such as `"SetPos"` or `"IdSetMapTable 48=1"`); `writers[j]` is `{ worker, kind, value }` (`value` is `nil` for a computed value). Only flags that guard a door, gate, lift or map-table call are listed, and only the room's own: a story counter or story flag another room's script also reads or writes (Mi'ihen's save + 0x285, Bikanel's + 0xc83, ...) is left out, since setting it could break the story there. |
+| `ffxu.cheats.save_set_room_flag(map, save_offset, value [, reload] [, done])` | Cheat (`cheats = true`, Allow cheat mods on). Writes `value` (`-128..255`) to one listed flag of room `map` at the next frame boundary. Refused when the game is in another room, `save_offset` is not one of the room's listed flags, or it is a story byte other rooms share. With `reload = true` the room is re-entered by the entrance in the save block, so its scripts place the object anew (when the room cannot reload now, during a fade, a dialog or an effect, nothing is written and `done` gets the error); otherwise the change shows the next time the room loads. `done(r)` gets `{ ok, op = "set_room_flag", map, save_offset, label, value_before, value_after, changed, reloaded, reload_needed }` or `{ ok = false, error }`. Like every save edit, it changes the running game; the next in-game save keeps it. |
+
+The bundled mod *Room Flags* (`StreamingAssets/mods/room-flags`, off until enabled, `cheats = true`) shows these on the
+Esc › Mods page: one row a flag with *Set v* and *Set v & reload* buttons for the values the script tests.
+
 ## API version 36
 
-`api = 36` in `mod.toml` (lane B457, save-editor-4: items, key items and Al Bhed Primers). Everything in API 1 to 33
-stays; a mod at `api = 35` or lower sees none of the API 36 additions. (34 and 35 belong to other lanes.)
+`api = 36` in `mod.toml` (lane B457, save-editor-4: items, key items and Al Bhed Primers). Everything in API 1 to 35
+stays; a mod at `api = 35` or lower sees none of the API 36 additions. (35 is lane B422's.)
 
 ### More of the save block, read-only
 
@@ -1779,7 +1808,11 @@ end)
   the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
   rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
   counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
-  0 B over 120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper ... --capture-kill`
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
+  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
+  capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
   (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
