@@ -4450,3 +4450,7 @@ Lead saw the start and hit pictures right. Owner check 440. Follow-ups:
    then listed for up to a second.
 5. Boss bars: a "kill" float for a fiend that leaves with damage on it in the same battle.
 6. No live ×3 run; the event-started battle path was read in the game's source only.
+7. Release 224 failed on the rule test `BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding`: the
+   self-test in FFXU.Modding called `FfxGame.RequestBattleWin`. Lead fix 321b4d2c6 routes it through
+   `SelfTestInput.RequestBattleWinForSelfTest` (Runtime). Batch 106's filter lacked `BattleUiTests`: a lane that
+   adds a self-test calling the game should add it to its post-land filter.
