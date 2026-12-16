@@ -259,12 +259,11 @@ namespace FFXU.Runtime.UI
             if (i >= 0) LetGo(i);
         }
 
-        /// <summary>For the checks: every element is let go.</summary>
+        /// <summary>Every element is let go (the panel's own end; and for the checks): each is shown its owner's way
+        /// again first, as <see cref="Unbind"/> does one (review: one left hidden stayed hidden, nobody left to show it).</summary>
         internal static void Clear()
         {
-            for (int i = 0; i < Slots.Count; i++)
-                if (Slots[i].Attached != null) Slots[i].Element.UnregisterCallback(Slots[i].Attached);
-            Slots.Clear();
+            for (int i = Slots.Count - 1; i >= 0; i--) LetGo(i);
         }
 
         private static int IndexOf(VisualElement element)

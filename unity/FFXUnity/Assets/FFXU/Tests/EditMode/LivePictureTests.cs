@@ -359,6 +359,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ClearingEverySlotShowsEachElementItsOwnWayAgain()
+        {
+            // the panel's own end lets every picture go: an element this class hid is not left hidden with nobody to show it
+            var image = On(new Image());
+            LivePicture.Show(image, _a);
+            Object.DestroyImmediate(_a);
+            LivePicture.Tick(T0);
+            Assert.That(image.style.visibility.value, Is.EqualTo(Visibility.Hidden), "hidden while its texture was gone");
+            LivePicture.Clear();
+            Assert.That(OwnVisibilityOnly(image), Is.True, "let go: no hiding of this class's is left on it");
+            LivePicture.Show(image, _b); // its owner shows a picture again: a new slot
+            Assert.That(Drawn(image), Is.SameAs(_b));
+            Assert.That(OwnVisibilityOnly(image), Is.True);
+        }
+
+        [Test]
         public void APictureShownAgainAfterItsDozenAsksIsAskedForAgainWhenItGoesOnceMore()
         {
             // its dozen ran out while it was gone; then its maker made the same texture live again (released, made anew)
