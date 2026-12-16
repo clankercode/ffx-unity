@@ -13,7 +13,8 @@
 //!   bit `n & 0xf` of `u16` word `n >> 4`. Held goes through `MsImportantSet` and no longer held through
 //!   `MsImportantReset`, the game's own two routines. The catalogue is read from the kernel's `important` table (`0xa000`
 //!   on, until the record whose byte `+0x10` is `0xff`, the rule of `TkCalcImportantListMax`). [`STORY_KEY_ITEMS`]
-//!   lists the key items an event script asks for with a constant id (native `0x0160`); removing one needs `confirm`.
+//!   lists the key items an event script asks for with a constant id (native `0x0160`) and [`ENGINE_KEY_ITEMS`] the
+//!   ones the game's own Aeons menu asks for; removing one of either needs `confirm`.
 //! - **Al Bhed primers** ([`read_primers_json`], [`apply_set_primer`]): a primer is a key item (`0xa004 + letter`) and a
 //!   letter bit (`g_SaveData + 0x3d10`, the word the Al Bhed text reads). Known goes through `TkMsImportantSet`, the
 //!   pickup's own routine (the key item, then `TOSetCollectBit`); unknown is `MsImportantReset` with the letter bit
@@ -69,10 +70,17 @@ pub const STORY_KEY_ITEMS: &[u16] = &[
     0xa030, 0xa031, 0xa032, 0xa033,
 ];
 
-/// Whether removing key item `id` asks for a second press.
+/// The key items the game's own code asks for (`MsImportantGet` with a constant id, outside the scripts): Summoner's
+/// Soul, Aeon's Soul and record `0xa022` open the Aeons menu's Customize and Learn rows (`MenuSummon_Open`) and the
+/// grow list (`TkMn2BuildItemList` kind 3). No script asks for them, but each is a one-time pickup: releasing one hides
+/// a menu the player cannot get back, so it asks for a second press too. The test
+/// `key_items_the_aeons_menu_checks_need_a_second_press` runs the game's menu routine and checks this list.
+pub const ENGINE_KEY_ITEMS: &[u16] = &[0xa01e, 0xa01f, 0xa022];
+
+/// Whether removing key item `id` asks for a second press: a shipped script or the game's own code asks for it.
 #[must_use]
 pub fn is_story_critical(id: u16) -> bool {
-    STORY_KEY_ITEMS.contains(&id)
+    STORY_KEY_ITEMS.contains(&id) || ENGINE_KEY_ITEMS.contains(&id)
 }
 
 /// Whether `item` is an item of the inventory (`0x2000..=0x206f`, what `MsSaveItemUse` and `grant_item` take).
@@ -871,6 +879,37 @@ mod tests {
         assert!(!is_story_critical(0xa07f));
     }
 
+    /// The game's own Aeons menu (`MenuSummon_Open`, Triangle › Aeons) asks `MsImportantGet` for Summoner's Soul and
+    /// Aeon's Soul (and `0xa022`) to show its Customize and Learn rows: no script asks for them, but releasing one hides
+    /// a menu the player cannot get back, so each needs the confirm press too.
+    #[test]
+    fn key_items_the_aeons_menu_checks_need_a_second_press() {
+        let mut mem = VecMem::new(0x0040_0000, 0x0200_0000);
+        let important = mem.rebase(0x0079_0800);
+        let mut asked = Vec::new();
+        let mut call = |_: &mut VecMem, f: u32, args: &[u32]| {
+            if f == important {
+                asked.push(args[0]);
+            }
+            0
+        };
+        let mut remap = |_: &mut VecMem, _: bool, v: f32| f64::from(v);
+        ffx_menu::tk::bridge::menu_summon_open(&mut mem, 0x0100_0000, 0x0100_0100, &mut remap, &mut call);
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(asked, [0xa01e, 0xa01f, 0xa022], "the key items the Aeons menu checks");
+        for id in asked {
+            let id = u16::try_from(id).expect("a key item id");
+            assert!(is_story_critical(id), "0x{id:04x}: the game checks it");
+            let mut b = InvBackend::new();
+            apply_edit(&mut b, &SaveEdit::SetKeyItem { id, held: true, confirm: false }).expect("hold");
+            let err = apply_edit(&mut b, &SaveEdit::SetKeyItem { id, held: false, confirm: false }).expect_err("first press");
+            assert_eq!(err, STORY_CONFIRM);
+        }
+        // Jecht's Sphere (0xa020) is asked for by no script and no game routine: it releases in one press
+        assert!(!is_story_critical(0xa020));
+    }
+
     #[test]
     fn primer_learn_and_forget_write_its_key_item_bit_and_its_letter_bit_only() {
         let mut b = InvBackend::new();
@@ -1138,9 +1177,10 @@ mod tests {
 
     // ---- Game-gated: the shipped scripts, tables and the developers' saves ------------------------------------------------
 
-    /// Every key item an event script asks for with a constant id, sorted: `pushimm`/`pushc` then `func 0x0160`
-    /// (`Native_0160`: `MsImportantGet`). Also how many asks had no constant id and how many scripts were read.
-    fn key_items_scripts_ask_for(importer: &ffx_import::Importer) -> (Vec<u16>, usize, usize) {
+    /// Every key item a shipped script asks for with a constant id, sorted: `pushimm`/`pushc` then `func 0x0160`
+    /// (`Native_0160`: `MsImportantGet`). Also how many asks had no constant id and how many scripts were read
+    /// (event scripts, then battle and monster scripts).
+    fn key_items_scripts_ask_for(importer: &ffx_import::Importer) -> (Vec<u16>, usize, [usize; 3]) {
         use ffx_script::opcode::by_name;
         use ffx_script::{Container, Instr, Script};
         let func = by_name("func").unwrap();
@@ -1158,19 +1198,23 @@ mod tests {
             }
         };
         let mut asked = Vec::new();
-        let (mut unresolved, mut files) = (0, 0);
-        for path in importer.list("ffx_ps2/ffx/master/jppc/event/obj/") {
-            if !path.ends_with(".ebp") {
-                continue;
-            }
-            let Some(name) = path.rsplit('/').next().and_then(|n| n.strip_suffix(".ebp")) else { continue };
+        let (mut unresolved, mut files) = (0, [0usize; 3]);
+        let kinds = [
+            ("ffx_ps2/ffx/master/jppc/event/obj/", ".ebp"),
+            ("ffx_ps2/ffx/master/jppc/battle/btl/", ".bin"),
+            ("ffx_ps2/ffx/master/jppc/battle/mon/", ".bin"),
+        ];
+        for (kind, path) in kinds.iter().flat_map(|&(dir, ext)| {
+            importer.list(dir).into_iter().filter(move |p| p.ends_with(ext)).map(move |p| (dir, p))
+        }) {
+            let Some(name) = path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(n, _)| n) else { continue };
             // the regional copies (`cn_`, `psv_`, `psvcn_`) and `test39` are not the shipped game's scripts
             if name.starts_with("cn_") || name.starts_with("psv_") || name.starts_with("psvcn_") || name == "test39" {
                 continue;
             }
             let Ok(raw) = importer.read(&path) else { continue };
             let Ok(c) = Container::parse(raw) else { continue };
-            files += 1;
+            files[kinds.iter().position(|k| k.0 == kind).unwrap_or(0)] += 1;
             let s = &c.script;
             for (w_idx, w) in s.workers().iter().enumerate() {
                 let Ok(code) = s.decode(w.range.clone()) else { continue };
@@ -1190,8 +1234,8 @@ mod tests {
         (asked, unresolved, files)
     }
 
-    /// Game-gated census: `STORY_KEY_ITEMS` is exactly the set of key items the shipped event scripts ask for with a
-    /// constant id.
+    /// Game-gated census: `STORY_KEY_ITEMS` is exactly the set of key items the shipped scripts ask for with a
+    /// constant id: the event scripts (the battle and monster scripts ask for none).
     #[test]
     fn story_key_items_match_shipped_scripts() {
         let Some(dir) = crate::test_support::game_dir("save_editor::items::story_key_items_match_shipped_scripts")
@@ -1201,7 +1245,7 @@ mod tests {
         let importer = ffx_import::Importer::open(&dir).expect("open importer");
         let (asked, unresolved, files) = key_items_scripts_ask_for(&importer);
         let asked: Vec<u16> = asked.into_iter().map(|n| KEY_ITEM_FIRST + n).collect();
-        assert!(files >= 320, "read {files} event scripts");
+        assert!(files[0] >= 320 && files[1] >= 800 && files[2] >= 350, "read {files:?} event, battle and monster scripts");
         let mut listed = STORY_KEY_ITEMS.to_vec();
         listed.sort_unstable();
         listed.dedup();
