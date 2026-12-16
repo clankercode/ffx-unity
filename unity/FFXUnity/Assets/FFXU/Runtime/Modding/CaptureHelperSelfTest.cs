@@ -549,22 +549,24 @@ namespace FFXU.Modding
                 var lastWord = all && deadSet.Count < rowBefore.Count ? null
                     : deadOrder.Count > 0 ? WordOver(words, deadOrder[deadOrder.Count - 1]) : null;
 
-                // Stills straight from the screen while no clip runs (a clip takes the screen itself, at the end of each frame)
+                // Stills straight from the screen while no clip runs (a clip takes the screen itself, at the end of each frame).
+                // A word's age is read on the view's clock, the one its start is on: that clock stands still while the game
+                // is paused, so against real time the stills came early and said a wrong alpha (lane B478's review)
                 if (clip == null)
                 {
-                    if (all && lastWord != null && lastStill < WordStillAges.Length && now - lastWord.Start >= WordStillAges[lastStill])
+                    if (all && lastWord != null && lastStill < WordStillAges.Length && view.AnimNow - lastWord.Start >= WordStillAges[lastStill])
                     {
                         string name = $"{tag}-last-{lastStill + 1}";
                         ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
-                        stills.Add($"{name}.png: {WordStillNames[lastStill]} (the battle's last fiend's word, age {now - lastWord.Start:F2} s; {WordPlace(mods, lastWord.Start, now)})");
+                        stills.Add($"{name}.png: {WordStillNames[lastStill]} (the battle's last fiend's word, age {view.AnimNow - lastWord.Start:F2} s; {WordPlace(mods, lastWord.Start, view.AnimNow)})");
                         lastStill++;
                     }
-                    else if (!all && words.Count > 0 && wordStill < WordStillAges.Length && now - words[0].Start >= WordStillAges[wordStill])
+                    else if (!all && words.Count > 0 && wordStill < WordStillAges.Length && view.AnimNow - words[0].Start >= WordStillAges[wordStill])
                     {
                         string name = $"{tag}-captured-{wordStill + 1}";
                         ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
-                        string at = WordPlace(mods, words[0].Start, now);
-                        stills.Add($"{name}.png: {WordStillNames[wordStill]} (word age {now - words[0].Start:F2} s; {at})");
+                        string at = WordPlace(mods, words[0].Start, view.AnimNow);
+                        stills.Add($"{name}.png: {WordStillNames[wordStill]} (word age {view.AnimNow - words[0].Start:F2} s; {at})");
                         wordStill++;
                     }
                     if (all && battleEnded && lastWord != null && lastWord.LastAt == now)
@@ -575,14 +577,14 @@ namespace FFXU.Modding
                             endShot = true;
                             string name = $"{tag}-last-end";
                             ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
-                            stills.Add($"{name}.png: the battle has ended and the last fiend's word is still playing (word age {lastWord.LastAge:F2} s; {WordPlace(mods, lastWord.Start, now)})");
+                            stills.Add($"{name}.png: the battle has ended and the last fiend's word is still playing (word age {lastWord.LastAge:F2} s; {WordPlace(mods, lastWord.Start, view.AnimNow)})");
                         }
                         else if (!endShot2 && now >= battleEndAt + 0.6)
                         {
                             endShot2 = true;
                             string name = $"{tag}-last-end2";
                             ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
-                            stills.Add($"{name}.png: {Secs(battleEndAt, now)} after the battle ended, the last fiend's word still playing (word age {lastWord.LastAge:F2} s; {WordPlace(mods, lastWord.Start, now)})");
+                            stills.Add($"{name}.png: {Secs(battleEndAt, now)} after the battle ended, the last fiend's word still playing (word age {lastWord.LastAge:F2} s; {WordPlace(mods, lastWord.Start, view.AnimNow)})");
                         }
                     }
                     if (sawOverkill && overkillStill < OverkillStillAges.Length && now - overkillStart >= OverkillStillAges[overkillStill])
@@ -795,6 +797,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>Where the word is at <paramref name="t"/> (canvas pixels, alpha, rise): what a still of that moment holds.</summary>
+        /// <summary>Where the word is on the view's clock at <paramref name="t"/> (the clock its start is on), or that it is no longer live.</summary>
         private static string WordPlace(ModRuntime mods, double wordStart, double t)
         {
             var view = mods.HudView;
