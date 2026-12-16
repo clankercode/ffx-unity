@@ -1470,6 +1470,8 @@ namespace FFXU.Runtime.UI
         {
             if (!_open) return;
             _dirty = true;
+            // a Controls key capture: Back stops it, as Esc does, and the page stays
+            if (_page == Page.Options && _options.CaptureBinding(true, Key.None, 0)) return;
             if (_page == Page.Mods) { if (!_mods.Back()) Back(); return; }
             if (_page == Page.Quit) LeftQuit?.Invoke();
             Back();
@@ -1509,7 +1511,10 @@ namespace FFXU.Runtime.UI
             if (index == 0) { LeaveToHome(); return; }
             switch (_page)
             {
-                case Page.Options: while (_options.Back()) { } break; // "Settings": the category list
+                case Page.Options: // "Settings": the category list, any key capture stopped first
+                    _options.CaptureBinding(true, Key.None, 0);
+                    while (_options.Back()) { }
+                    break;
                 case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 case Page.Mods:
                     if (_modsFromOptions && index == 1) { LeaveMods(); break; } // "Settings", at the Mod actions row
