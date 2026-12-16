@@ -2877,6 +2877,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      then click ← Back: the rebinding stops. On a 4:3 window "Go to" appears in the left column.
      Result:
 
+413. **Grant AP & Spheres: Party Status window** (B422 grant-party-window, b0aa79d51, your request). In Settings › Mods
+     turn on "Grant AP & Spheres" (and "Allow cheat mods"). Open Esc › Mods › Grant AP & Spheres and tick "Show party
+     status window": a Party Status table (S.Lv, S.Lv total, AP now / next with a bar) opens. It stays readable over
+     the Esc menu (no page text showing through), in the field and in battle. Drag it, close it with [×], tick the box
+     again: it reopens where you left it. Grant some AP: the rows update, and the mod's page shows the whole result in
+     its output box under the rows. Should the dragged spot be kept after you quit the game?
+     Result:
+
+414. **Yuna's sphere at the Mi'ihen agency plays as a scene** (B444 sphere-playback-control, e50bb3b54, your report).
+     Watch the sphere: WASD and clicks do nothing, the game's camera frames the scene, the room map stays off, a bug
+     report says cutscene, and walking in the field afterwards works. If you can, play it on a 120 Hz or faster
+     display: that is the case the review fix covers.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

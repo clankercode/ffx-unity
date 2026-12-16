@@ -67,6 +67,23 @@ namespace FFXU.Tests
             "{\"cmd\":12403,\"unlocked\":false,\"starting\":false,\"save_offset\":15726,\"bit_mask\":8}" +
             "]}";
 
+        private const string SampleItemsJson =
+            "{\"capacity\":112,\"used\":3,\"free\":109,\"first_free\":3,\"held\":[" +
+            "{\"slot\":0,\"item\":8192,\"count\":5},{\"slot\":1,\"item\":8193,\"count\":0},{\"slot\":2,\"item\":8204,\"count\":99}" +
+            "],\"ids\":[8192,8193,8194,8204]}";
+
+        private const string SampleKeyItemsJson =
+            "{\"total\":52,\"held\":2,\"items\":[" +
+            "{\"id\":40960,\"held\":true,\"story\":false},{\"id\":40961,\"held\":false,\"story\":false}," +
+            "{\"id\":40963,\"held\":true,\"story\":true},{\"id\":40966,\"held\":false,\"story\":true}" +
+            "]}";
+
+        private const string SamplePrimersJson =
+            "{\"known_mask\":3,\"known_count\":2,\"counter\":2,\"primers\":[" +
+            "{\"n\":1,\"item\":40964,\"known\":true,\"held\":true},{\"n\":2,\"item\":40965,\"known\":true,\"held\":true}," +
+            "{\"n\":3,\"item\":40966,\"known\":false,\"held\":false}" +
+            "]}";
+
         private sealed class FakeSaveServices : IModServices, IModCheats, IModItemCheats, IModSaveEditor
         {
             public bool Allowed;
@@ -74,6 +91,9 @@ namespace FFXU.Tests
             public string PartyJson = SamplePartyJson;
             public string OmegaJson = SampleOmegaJson;
             public string RonsoJson = SampleRonsoJson;
+            public string ItemsJson = SampleItemsJson;
+            public string KeyItemsJson = SampleKeyItemsJson;
+            public string PrimersJson = SamplePrimersJson;
             public string ApplyRefusal;
             public readonly List<string> Applied = new List<string>();
             public readonly Dictionary<long, string> Answers = new Dictionary<long, string>();
@@ -120,6 +140,9 @@ namespace FFXU.Tests
                 if (section == "party") { json = PartyJson; return true; }
                 if (section == "omega") { json = OmegaJson; return true; }
                 if (section == "ronso") { json = RonsoJson; return true; }
+                if (section == "items") { json = ItemsJson; return true; }
+                if (section == "key_items") { json = KeyItemsJson; return true; }
+                if (section == "primers") { json = PrimersJson; return true; }
                 json = "";
                 return false;
             }
@@ -280,7 +303,7 @@ namespace FFXU.Tests
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             var manifest = ModManifest.Parse(tomlText, "save-editor", out string err);
             Assert.That(manifest, Is.Not.Null, err);
-            Assert.That(manifest.Api, Is.EqualTo(26));
+            Assert.That(manifest.Api, Is.EqualTo(36));
             Assert.That(manifest.Enabled, Is.False, "bundled save-editor must be opt-in (enabled = false)");
             Assert.That(manifest.Cheats, Is.True, "bundled save-editor must declare cheats = true");
 
@@ -294,7 +317,7 @@ namespace FFXU.Tests
             var mod = host.Find("save-editor");
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(mod.Sections, Has.Count.EqualTo(6));
+            Assert.That(mod.Sections, Has.Count.EqualTo(7));
             Assert.That(mod.Actions.Count, Is.LessThanOrEqualTo(ModHost.MaxActions));
 
             // Verify edit sections require cheats while status + omega-progress do not
@@ -306,6 +329,7 @@ namespace FFXU.Tests
             Assert.That(byId["omega-minigame"].RequiresCheats, Is.True);
             Assert.That(byId["omega-chests"].RequiresCheats, Is.True);
             Assert.That(byId["omega-progress"].RequiresCheats, Is.False);
+            Assert.That(byId["items-key-primers"].RequiresCheats, Is.True);
 
             // Publish into ModActionsView with cheats OFF: edit sections must be collapsed & greyed (locked)
             _uiHost = new GameObject("SaveEditorViewTest");
@@ -326,6 +350,8 @@ namespace FFXU.Tests
             Assert.That(page.IsSectionCollapsed("omega-minigame"), Is.True);
             Assert.That(page.IsSectionLocked("omega-chests"), Is.True);
             Assert.That(page.IsSectionCollapsed("omega-chests"), Is.True);
+            Assert.That(page.IsSectionLocked("items-key-primers"), Is.True);
+            Assert.That(page.IsSectionCollapsed("items-key-primers"), Is.True);
             Assert.That(page.IsSectionLocked("status"), Is.False);
             Assert.That(page.IsSectionCollapsed("status"), Is.False);
 
@@ -497,6 +523,8 @@ namespace FFXU.Tests
                 ("Kimahri cannot leave during this event", "Save Editor: Kimahri locked by event"),
                 ("Kimahri is not available to join the party", "Save Editor: Kimahri not joined"),
                 (ModHost.CheatsOff, "Save Editor: cheats are off"),
+                (ModHost.SaveItemsFull, "Save Editor: inventory full"),
+                (ModHost.SaveKeyItemConfirm, "Save Editor: press again to confirm"),
             };
             foreach (var (reason, expected) in cases)
             {
@@ -504,6 +532,153 @@ namespace FFXU.Tests
                 Assert.That(toast, Is.EqualTo(expected), reason);
                 Assert.That(ModHost.ToastWidth(toast, bold: true), Is.LessThanOrEqualTo(376f), toast);
             }
+        }
+
+        [Test]
+        public void Api36IsGatedAndOlderModsDoNotSeeTheLists()
+        {
+            WriteMod("old35",
+                "ffxu.log('old=' .. tostring(ffxu.save.items) .. ',' .. tostring(ffxu.cheats.save_set_primer) .. ','"
+                + " .. tostring(ffxu.data.key_item_name))\n", 35);
+            WriteMod("new36",
+                "ffxu.log('new=' .. type(ffxu.save.items) .. ',' .. type(ffxu.save.key_items) .. ',' .. type(ffxu.save.primers) .. ','"
+                + " .. type(ffxu.cheats.save_set_item_count) .. ',' .. type(ffxu.cheats.save_set_key_item) .. ','"
+                + " .. type(ffxu.cheats.save_set_primer) .. ',' .. type(ffxu.data.key_item_name))\n", 36, cheats: true);
+
+            var host = Load();
+            foreach (string id in new[] { "old35", "new36" })
+                Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "old35" && l.Text == "old=nil,nil,nil"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(
+                l => l.Mod == "new36" && l.Text == "new=function,function,function,function,function,function,function"));
+        }
+
+        [Test]
+        public void SaveListTablesAreNilWithoutGameAndReadOnlyWhenLoaded()
+        {
+            _services.GameLoaded = false;
+            WriteMod("lists",
+                "ffxu.log('nogame=' .. tostring(ffxu.save.items()) .. ',' .. tostring(ffxu.save.key_items()) .. ','"
+                + " .. tostring(ffxu.save.primers()) .. ',' .. tostring(ffxu.data.key_item_name(0xa001)))\n" +
+                "ffxu.on('map_loaded', function()\n" +
+                "  local i, k, p = ffxu.save.items(), ffxu.save.key_items(), ffxu.save.primers()\n" +
+                "  ffxu.log('items=' .. i.capacity .. ',' .. i.used .. ',' .. i.free .. ',' .. tostring(i.first_free) .. ',' .. #i.held .. ','"
+                + " .. i.held[1].slot .. ',' .. i.held[1].item .. ',' .. i.held[3].count .. ',' .. #i.ids .. ',' .. i.ids[4])\n" +
+                "  ffxu.log('keys=' .. k.total .. ',' .. k.held .. ',' .. #k.items .. ',' .. k.items[3].id .. ','"
+                + " .. tostring(k.items[1].held) .. ',' .. tostring(k.items[4].story))\n" +
+                "  ffxu.log('primers=' .. p.known_mask .. ',' .. p.known_count .. ',' .. p.counter .. ',' .. #p.primers .. ','"
+                + " .. p.primers[3].n .. ',' .. p.primers[3].item .. ',' .. tostring(p.primers[1].known) .. ',' .. tostring(p.primers[3].held))\n" +
+                "  local n1, r1 = ffxu.data.key_item_name(0xa001)\n" +
+                "  local n2, r2 = ffxu.data.key_item_name(0x2000)\n" +
+                "  ffxu.log('names=' .. tostring(n1) .. ',' .. tostring(r1) .. ',' .. tostring(n2) .. ',' .. tostring(r2))\n" +
+                "  local ok1 = pcall(function() i.held[1].count = 1 end)\n" +
+                "  local ok2 = pcall(function() k.items[1].held = true end)\n" +
+                "  local ok3 = pcall(function() p.primers[1].known = true end)\n" +
+                "  ffxu.log('ro=' .. tostring(ok1) .. ',' .. tostring(ok2) .. ',' .. tostring(ok3))\n" +
+                "end)\n", 36);
+
+            var host = Load();
+            var mod = host.Find("lists");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(
+                l => l.Text == "nogame=nil,nil,nil,Cmd-a001"));
+
+            _services.GameLoaded = true;
+            host.Fire(ModEvent.MapLoaded);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "items=112,3,109,3,3,0,8192,99,4,8204"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "keys=52,2,4,40963,true,true"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "primers=3,2,2,3,3,40966,true,false"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "names=Cmd-a001,nil,nil,key item must be 0xa000..0xa07f"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "ro=false,false,false"));
+        }
+
+        [Test]
+        public void Slice4CheatCallsQueueTypedEditsAndAnswerCallbacks()
+        {
+            _services.Allowed = true;
+            WriteMod("editor36",
+                "ffxu.menu.action('a1', 'A1', function()\n" +
+                "  ffxu.cheats.save_set_item_count(0x2000, 7, function(r)\n" +
+                "    ffxu.log('cb1=' .. tostring(r.ok) .. ':' .. tostring(r.name) .. ':' .. r.count_before .. ':' .. r.count_after .. ':' .. tostring(r.changed))\n" +
+                "  end)\n" +
+                "end)\n" +
+                "ffxu.menu.action('a2', 'A2', function()\n" +
+                "  ffxu.cheats.save_set_key_item(0xa003, false, true, function(r)\n" +
+                "    ffxu.log('cb2=' .. tostring(r.ok) .. ':' .. tostring(r.name) .. ':' .. tostring(r.held_before) .. ':' .. tostring(r.held_after) .. ':' .. tostring(r.story))\n" +
+                "  end)\n" +
+                "end)\n" +
+                "ffxu.menu.action('a3', 'A3', function()\n" +
+                "  ffxu.cheats.save_set_primer(3, true, function(r)\n" +
+                "    ffxu.log('cb3=' .. tostring(r.ok) .. ':' .. r.n .. ':' .. tostring(r.known_before) .. ':' .. tostring(r.known_after) .. ':' .. r.known_count)\n" +
+                "  end)\n" +
+                "end)\n" +
+                "ffxu.menu.action('a4', 'A4', function()\n" +
+                "  ffxu.cheats.save_set_key_item(0xa001, true, function(r) ffxu.log('cb4=' .. tostring(r.ok) .. ':' .. tostring(r.error)) end)\n" +
+                "end)\n" +
+                "ffxu.menu.action('bad', 'Bad', function()\n" +
+                "  local ok1, e1 = pcall(ffxu.cheats.save_set_item_count, 0x2000, 100)\n" +
+                "  local ok2, e2 = pcall(ffxu.cheats.save_set_item_count, 0x1fff, 1)\n" +
+                "  local ok3, e3 = pcall(ffxu.cheats.save_set_key_item, 0xa003, 'yes')\n" +
+                "  local ok4, e4 = pcall(ffxu.cheats.save_set_primer, 27, true)\n" +
+                "  local ok5, e5 = pcall(ffxu.cheats.save_set_primer, 1.5, true)\n" +
+                "  ffxu.log('bad=' .. tostring(ok1) .. ',' .. tostring(ok2) .. ',' .. tostring(ok3) .. ',' .. tostring(ok4) .. ',' .. tostring(ok5)"
+                + " .. ':' .. tostring(e1):gsub('.*argument 2 must be.*', 'count') .. ',' .. tostring(e4):gsub('.*argument 1 must be.*', 'primer'))\n" +
+                "end)\n", 36, cheats: true);
+
+            var host = Load();
+            var mod = host.Find("editor36");
+            Assert.That(mod.Running, Is.True, mod.Error);
+
+            Assert.That(host.RunAction("editor36", "a1"), Is.Null);
+            Assert.That(_services.Applied, Has.Count.EqualTo(1));
+            Assert.That(_services.Applied[0], Is.EqualTo("{\"op\":\"set_item_count\",\"item\":8192,\"count\":7}"));
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_item_count\",\"item\":8192,\"count_before\":5,\"count_after\":7,\"changed\":true,\"slot\":0,\"slot_before\":0}";
+            host.PollCheats();
+            Assert.That(host.PendingGrants, Is.EqualTo(0));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "cb1=true:Cmd-2000:5:7:true"));
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor36" && !t.Error && t.Text.Contains("Cmd-2000 ×5 → ×7")));
+
+            Assert.That(host.RunAction("editor36", "a2"), Is.Null);
+            Assert.That(_services.Applied[1], Is.EqualTo("{\"op\":\"set_key_item\",\"item\":40963,\"held\":false,\"confirm\":true}"));
+            _services.Answers[2] = "{\"ok\":false,\"op\":\"set_key_item\",\"item\":40963,\"held_before\":true,\"held_after\":true,\"changed\":false,\"story\":true,\"error\":\"the game refused\"}";
+            host.PollCheats();
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "cb2=false:Cmd-a003:true:true:true"));
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor36" && t.Error && t.Text.Contains("the game refused")));
+
+            Assert.That(host.RunAction("editor36", "a3"), Is.Null);
+            Assert.That(_services.Applied[2], Is.EqualTo("{\"op\":\"set_primer\",\"n\":3,\"known\":true}"));
+            _services.Answers[3] = "{\"ok\":true,\"op\":\"set_primer\",\"n\":3,\"item\":40966,\"known_before\":false,\"known_after\":true,\"held_before\":false,\"held_after\":true,\"changed\":true,\"known_count\":3}";
+            host.PollCheats();
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "cb3=true:3:false:true:3"));
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor36" && !t.Error && t.Text.Contains("Primer III learned")));
+
+            Assert.That(host.RunAction("editor36", "a4"), Is.Null);
+            Assert.That(_services.Applied[3], Is.EqualTo("{\"op\":\"set_key_item\",\"item\":40961,\"held\":true,\"confirm\":false}"));
+            _services.Answers[4] = "{\"ok\":true,\"op\":\"set_key_item\",\"item\":40961,\"held_before\":false,\"held_after\":true,\"changed\":true,\"story\":false}";
+            host.PollCheats();
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor36" && !t.Error && t.Text.Contains("Cmd-a001 held")));
+
+            // Bad arguments throw inside the pcall: nothing reaches the queue.
+            Assert.That(host.RunAction("editor36", "bad"), Is.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(_services.Applied, Has.Count.EqualTo(4));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "bad=false,false,false,false,false:count,primer"));
+
+            // A native refusal (no ticket) toasts its short form and queues nothing.
+            _services.ApplyRefusal = ModHost.SaveKeyItemConfirm;
+            Assert.That(host.RunAction("editor36", "a4"), Is.Null);
+            Assert.That(_services.Applied, Has.Count.EqualTo(4));
+            Assert.That(host.RefusedCheat("editor36"), Is.EqualTo(ModHost.SaveKeyItemConfirm));
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(
+                t => t.Mod == "editor36" && t.Error && t.Text.Contains("press again to confirm")));
+
+            // Allow cheat mods OFF: every API 36 edit is refused before any native call.
+            _services.ApplyRefusal = null;
+            _services.Allowed = false;
+            Assert.That(host.RunAction("editor36", "a3"), Is.Null);
+            Assert.That(_services.Applied, Has.Count.EqualTo(4));
+            Assert.That(host.RefusedCheat("editor36"), Is.EqualTo(ModHost.CheatsOff));
         }
 
         private static void PublishFromMod(ModHost.Mod mod, bool cheatsAllowed)

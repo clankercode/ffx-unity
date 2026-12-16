@@ -75,7 +75,7 @@ namespace FFXU.Tests
                     ffxu.log(string.format('%s %s %s', tostring(ffxu.map_markers), tostring(ffxu.jecht_spheres),
                         tostring(ffxu.map_markers == nil and ffxu.jecht_spheres == nil)))
                 end)
-            ", Toml("old36", 37));
+            ", Toml("old36", 36));
 
             Write("new37", @"
                 ffxu.on('update', function()

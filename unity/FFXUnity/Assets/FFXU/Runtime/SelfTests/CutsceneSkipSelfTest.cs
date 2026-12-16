@@ -92,6 +92,9 @@ namespace FFXU.Runtime
         private double _unfocusedAt, _restoredAt;
         private uint _unfocusedUpdate;
         private int _unfocusedFrame;
+        // Lane B456: the game's update and Unity's frame the skip started at (the restart's failure line says how far it ran).
+        private uint _skipStartUpdate;
+        private int _skipStartFrame;
         private int _skipLimit;
         private string? _unfocusedLine;
         private string _finalState = "";
@@ -576,6 +579,78 @@ namespace FFXU.Runtime
         private static bool InScene(GameHost host) =>
             host.View.Current is { } s && !s.World.PlayerControl && !s.World.Battle;
 
+        /// <summary>
+        /// Lane B456: why a skip cannot start now, rule by rule, for a failure line. The scene's rules are
+        /// <see cref="CutsceneSkip"/>'s own (the clauses of <see cref="CutsceneSkip.CanStartInEngine"/>, in its order),
+        /// read beside what blocks the chord itself (<c>PauseView.TriggerCutsceneSkip</c>'s refusals: the PC menu, a
+        /// captor of the host's input, an FFXU screen that holds it, the game's save screen, the cloister skip) and a
+        /// movie. Empty when nothing keeps a skip from starting.
+        /// </summary>
+        internal static string StartRefusals(Snapshot? s, bool pauseOpen, bool captured, bool claimed, bool saveScreen,
+            bool cloisterSkip, bool movieActive, int minigame)
+        {
+            if (s == null) return "no snapshot";
+            var why = new StringBuilder(96);
+            void Say(bool refused, string rule)
+            {
+                if (!refused) return;
+                if (why.Length > 0) why.Append(", ");
+                why.Append(rule);
+            }
+            Say(pauseOpen, "the PC menu is open");
+            Say(captured, "another screen holds the host's input");
+            Say(claimed, "an FFXU screen holds the input");
+            Say(saveScreen, "the game's save screen is up");
+            Say(cloisterSkip, "the cloister skip runs");
+            Say(movieActive, "a movie plays");
+            var w = s.World;
+            Say(w.PlayerControl, "the player has control");
+            Say(w.Battle, "a battle runs");
+            Say(w.Paused, "the game is paused");
+            Say(CutsceneSkip.IsTitleOrBootMap(w.Map), $"map {w.Map} is the title's or the opening's");
+            CutsceneSkip.StopReason notScene = CutsceneSkip.NotCutsceneReason(s);
+            Say(notScene != CutsceneSkip.StopReason.None, $"room {w.Map} or event {w.Event} is not a cutscene ({notScene})");
+            Say(CutsceneSkip.MinigameLoop(minigame), $"a mini-game's loop runs (marker {minigame})");
+            Say(CutsceneSkip.HasBlockingMenu(s), $"a menu is up (slots 0x{s.Menus.MainMask:x})");
+            Say(CutsceneSkip.HasChoice(s), "a choice is up");
+            return why.ToString();
+        }
+
+        private static string NothingIfEmpty(string why) => why.Length > 0 ? why : "nothing";
+
+        /// <summary>
+        /// Lane B456: whether the cutscene-skip self-check may cancel and restart the skip in this frame: the scene is
+        /// the one the developer save opens in, the player has no control, and the skip's own start rule lets it.
+        /// </summary>
+        internal static bool RestartReady(bool inTheScene, bool playerControl, bool startable) =>
+            inTheScene && !playerControl && startable;
+
+        /// <summary>Lane B456: how long the cancel and the restart may wait for such a frame.</summary>
+        internal const double RestartWaitSeconds = 3;
+
+        /// <summary>B456 review: what the cancel-and-restart step does in a frame.</summary>
+        internal enum RestartStep { Go, Wait, SkipEnded, Refused }
+
+        /// <summary>
+        /// B456 review: the restart wait's whole rule, so a test can plant a refusal. A frame the start rule takes: go. Else
+        /// the skip must still run (one that ended by itself fails at once), and a refusal that outlasts
+        /// <see cref="RestartWaitSeconds"/> fails: a late frame is waited for, a refused restart is never passed.
+        /// </summary>
+        internal static RestartStep RestartWait(bool ready, bool skipping, double waited) =>
+            ready ? RestartStep.Go
+            : !skipping ? RestartStep.SkipEnded
+            : waited > RestartWaitSeconds ? RestartStep.Refused
+            : RestartStep.Wait;
+
+        /// <summary>Lane B456: when the wait for a startable frame began (-1: not waiting).</summary>
+        private double _restartWaitAt = -1;
+
+        /// <summary>Lane B456: <see cref="StartRefusals"/> read from the live game, with the skip button's mini-game marker.</summary>
+        private static string StartRefusals(GameHost host, Snapshot? s) => StartRefusals(s,
+            Ui.Instance?.Pause is { Blocking: true }, host.Captured, PcMenuRouting.Claimed, host.Game?.SaveScreen != 0,
+            Ui.Instance?.Cloister is { SkipActive: true }, Media.MovieView.Instance is { IsActive: true },
+            SkipCutsceneButton.MinigameReason(host.Game));
+
         private void TickSkip(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {
             switch (_phase)
@@ -585,7 +660,7 @@ namespace FFXU.Runtime
                     // and the skip starts when its own rule lets it (nothing it refuses lies over the scene).
                     if (SkipMovieBeforeScene(now)) return;
                     bool inScene = InTheScene(ui, s);
-                    if (inScene && !s.World.PlayerControl && CutsceneSkip.CanStartInEngine(s, false, false))
+                    if (RestartReady(inScene, s.World.PlayerControl, CutsceneSkip.CanStartInEngine(s, false, false)))
                     {
                         game.SetSpeed(TestBaseSpeed);
                         _sceneStarted = now;
@@ -594,9 +669,10 @@ namespace FFXU.Runtime
                             || !ui.Pause.SkipNoticeShown || ui.Pause.SkipNotice != "Skipping…"
                             || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
                         {
-                            Finish(false, $"start failed: result={start} skipping={ui.Pause.Skipping} notice={ui.Pause.SkipNoticeShown}/'{ui.Pause.SkipNotice}' speed={game.Speed} captured={host.Captured} claimed={PcMenuRouting.Claimed} saveScreen={game.SaveScreen} ({Describe(s)})");
+                            Finish(false, $"start failed: result={start} skipping={ui.Pause.Skipping} notice={ui.Pause.SkipNoticeShown}/'{ui.Pause.SkipNotice}' speed={game.Speed} captured={host.Captured} claimed={PcMenuRouting.Claimed} saveScreen={game.SaveScreen} ({Describe(s)}); kept from starting: {NothingIfEmpty(StartRefusals(host, s))}");
                             return;
                         }
+                        _skipStartUpdate = s.Update; _skipStartFrame = Time.frameCount;
                         if (_unfocused && !LoseFocusForUnfocused(host, s, now)) return;
                         _phase = _talkWorker >= 0 ? 2 : 1;
                         return;
@@ -615,6 +691,26 @@ namespace FFXU.Runtime
                     }
                     return;
                 case 1:
+                    // Lane B456: the cancel and the restart wait for a frame the scene takes a skip in again (phase 0's
+                    // rule). The frame after the start can differ from the start's: a moment's control inside the scene,
+                    // or a menu the running skip taps through (it stops on control only after 15 updates), and a start
+                    // is refused there while the skip still runs: the restart came back Ignored about one run in three.
+                    // Waiting keeps the skip on, so the scene goes on as a player's own skip takes it.
+                    bool ready = RestartReady(InTheScene(ui, s), s.World.PlayerControl, CutsceneSkip.CanStartInEngine(s, false, false));
+                    if (!ready && _restartWaitAt < 0) _restartWaitAt = now;
+                    switch (RestartWait(ready, ui.Pause.Skipping, ready ? 0 : now - _restartWaitAt))
+                    {
+                        case RestartStep.SkipEnded:
+                            Finish(false, $"the skip ended by itself {unchecked(s.Update - _skipStartUpdate)} game updates and "
+                                + $"{Time.frameCount - _skipStartFrame} frames after the start, before the cancel ({Describe(s)})");
+                            return;
+                        case RestartStep.Refused:
+                            Finish(false, $"the scene took no restart within {RestartWaitSeconds:F0}s after the start "
+                                + $"({now - _sceneStarted:F2}s in; kept from starting: {NothingIfEmpty(StartRefusals(host, s))}; {Describe(s)})");
+                            return;
+                        case RestartStep.Wait:
+                            return;
+                    }
                     // Verify cancel + speed restoration, then restart skip.
                     if (!ui.Pause.CancelCutsceneSkipForTest(game))
                     { Finish(false, "cancel returned false while skipping"); return; }
@@ -623,7 +719,13 @@ namespace FFXU.Runtime
                     var restart = ui.Pause.TriggerCutsceneSkipForTest(host, game);
                     if (restart != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
                         || !ui.Pause.SkipNoticeShown || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
-                    { Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} speed={game.Speed}"); return; }
+                    {
+                        // Lane B456: the line says which rule kept the restart (a plain "Ignored" sent two lanes guessing)
+                        // and how far the scene ran since the start: game updates, Unity frames and wall time.
+                        Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} notice={ui.Pause.SkipNoticeShown} speed={game.Speed}; "
+                            + $"{unchecked(s.Update - _skipStartUpdate)} game updates and {Time.frameCount - _skipStartFrame} frames, {now - _sceneStarted:F3} s after the start; "
+                            + $"kept from starting: {NothingIfEmpty(StartRefusals(host, s))} ({Describe(s)})"); return;
+                    }
                     if (_unfocused && (host.Focused || !host.AutoInputHeld))
                     { Finish(false, $"--skip-unfocused: after the restart focused={host.Focused} autoInput={host.AutoInputHeld}"); return; }
                     // The PASS line describes the restarted skip (its taps are counted from here too).

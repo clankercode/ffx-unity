@@ -1348,10 +1348,14 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 36`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
-Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
-and greyed while **Allow cheat mods** is off.
+Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
+(API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
+with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
+to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
+budget, and a handler over it stops its mod.
 
 ## API version 27
 
@@ -1770,12 +1774,61 @@ end, { description = "A window with the party's sphere levels and AP.", checked 
 Its checkbox row opens the **Party Status** window: a table (Member, S.Lv, S.Lv total, AP to next S.Lv) from
 `ffxu.party.progress()`, set again on `party_changed`; draggable, `closable`, `remember`, and shown in the field, in
 battle and over the Esc menu (`StreamingAssets/mods/grant-ap/main.lua`, section 6).
+## API version 36
+
+`api = 36` in `mod.toml` (lane B457, save-editor-4: items, key items and Al Bhed Primers). Everything in API 1 to 35
+stays; a mod at `api = 35` or lower sees none of the API 36 additions. (35 is lane B422's.)
+
+### More of the save block, read-only
+
+`ffxu.save.items()`, `ffxu.save.key_items()` and `ffxu.save.primers()` read the running game's save block the way
+`ffxu.save.party()` does (API 26): a read-only table, `nil` with no game loaded.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.items()` | `{ capacity, used, free, first_free, held, ids }`. `held` is the bag in the game's order: `{ slot (0-based), item, count }` for each slot in use. `free` counts the slots the game treats as free and `first_free` is the first of them (`nil` when the bag is full). `ids` lists the 112 item ids, `0x2000..0x206f`. |
+| `ffxu.save.key_items()` | `{ total, held, items }`: every key item of the loaded game's catalogue in id order, each `{ id (0xa000 on), held, story }`. `story` is true for the key items a shipped event script asks for by id (the celestial weapons' items and the Magus Sisters') and for the ones the game's own Aeons menu asks for (Summoner's Soul and Aeon's Soul, which show its Customize and Learn rows): releasing one takes a second press. Al Bhed Primers are key items too (`0xa004..0xa01d`). |
+| `ffxu.save.primers()` | `{ known_mask, known_count, counter, primers }`: the 26 Al Bhed Primers, `primers[n] = { n (1..26), item, known, held }`. `known` is the letter the player has learned (the bit the Primer Helper reads) and `held` its key item. `counter` is the save's own count of primers picked up, which the editor leaves alone. |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: each call is refused while **Allow cheat mods** is off,
+in a battle, a cutscene or a locked menu, and runs at the next frame boundary; the edit lands in the running game and
+in its next in-game save. A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs
+when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_item_count(item, count[, done])` | Sets item `0x2000..0x206f` to `count` (0..99) by the game's own `MsSaveItemUse`: a held item's count changes, a missing item goes to the first free slot (refused with "the inventory is full" when there is none), and count 0 removes it the way using the last one does. `result`: `ok, op, item, count_before, count_after, changed, added, removed, slot, slot_before`. |
+| `ffxu.cheats.save_set_key_item(item, held[, confirm][, done])` | Holds or releases key item `item` (`0xa000` on). Releasing one with `story = true` is refused with "a key item the game checks for: press again to confirm" unless `confirm` is true, so a mod asks the player twice. `result`: `ok, op, item, held_before, held_after, changed, story`. |
+| `ffxu.cheats.save_set_primer(n, known[, done])` | Primer `n` (1..26): learning holds its key item by the game's own `TkMsImportantSet` and its letter; forgetting releases both. The Primer Helper follows at once through `primers_changed`. `result`: `ok, op, n, item, known_before, known_after, held_before, held_after, changed, known_count`. |
+
+Every `result` also has `name`: the item's or key item's name in the player's language, the one the toast shows.
+
+### `ffxu.data.key_item_name`
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.data.key_item_name(id)` | The game's name of key item `id` (`0xa000` + the kernel key item table index) in the player's language, like `ffxu.data.item_name` (API 29); `nil, reason` with no game loaded, for an id outside `0xa000..0xa07f`, or for a blank catalogue record. Not cheat-gated: it reads the game's text, nothing of the save. |
+
+The bundled **Save Editor** mod's **Items, Key Items & Primers** section (under "The bundled mod: Save Editor") is
+built on these calls.
+
+Tests: EditMode `SaveEditorTests` (the API 36 gate, read-only tables, the typed edit queue and its answers, refusal
+toasts, the bundled mod's 7 sections, 0 B between events) and `NativeExports` (no new export); native rule tests in
+`save_editor/items.rs` (exact bytes for an item count, an add and a removal, a key item bit, a primer bit and its
+letter, the game's own item routine on the developers' saves, the catalogue walk against the shipped kernel table,
+the story list rebuilt from the shipped event and battle scripts, and the key items the game's own Aeons menu routine
+asks for). Live: `--selftest-save-editor-lists --devsave=108 --mods`
+opens the window from Esc › Mods, sets a count, adds and removes an item, holds a key item, releases a story key item
+on the second press, toggles a primer and watches the Primer Helper's window follow, then saves in game, reloads and
+checks that every edit stayed.
 
 ## API version 37
 
-`api = 37` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 35 stays; a mod at `api = 35` or lower
-sees none of the API 37 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window; API 36 is
-lane B457's, save-editor-4.)
+`api = 37` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 36 stays; a mod at `api = 36` or lower
+sees none of the API 37 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window; API 36
+is lane B457's, save-editor-4.)
 
 A mod can put its own markers on the minimap and the room map, and can read the Jecht Spheres the rooms' event
 scripts place. Both tables are read-only.
@@ -1901,7 +1954,7 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
-- EditMode `ModdingTests` (`ModdingApi37Tests.cs`) and native `jecht_spheres` tests (API 37, lane B436): API 35
+- EditMode `ModdingTests` (`ModdingApi37Tests.cs`) and native `jecht_spheres` tests (API 37, lane B436): API 36
   isolation; `set` (a replace, each icon, a named and a `#rrggbb` colour, the size clamp, `done`), `list` rows
   (read-only, kept until a marker changes), `remove`, `clear`; 18 refusals with nothing kept; each mod's markers its
   own, the map draws only the room's, and they go when the mod stops; 16 a mod and 64 over every mod; `here()` and
