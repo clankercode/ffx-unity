@@ -1341,10 +1341,12 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 36`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
-Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
-and greyed while **Allow cheat mods** is off.
+Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
+(API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
+with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
+to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off.
 
 ## API version 27
 
@@ -1654,6 +1656,46 @@ the player has unmarked a piece of its kind. Gear arrives in a free slot (a drop
 or by the results gear exchange, when a piece won takes a held piece's place with the inventory full. A piece changed
 where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
 A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
+
+## API version 36
+
+`api = 36` in `mod.toml` (lane B457, save-editor-4: items, key items and Al Bhed Primers). Everything in API 1 to 33
+stays; a mod at `api = 35` or lower sees none of the API 36 additions. (34 and 35 belong to other lanes.)
+
+### More of the save block, read-only
+
+`ffxu.save.items()`, `ffxu.save.key_items()` and `ffxu.save.primers()` read the running game's save block the way
+`ffxu.save.party()` does (API 26): a read-only table, `nil` with no game loaded.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.items()` | `{ capacity, used, free, first_free, held, ids }`. `held` is the bag in the game's order: `{ slot (0-based), item, count }` for each slot in use. `free` counts the slots the game treats as free and `first_free` is the first of them (`nil` when the bag is full). `ids` lists the 112 item ids, `0x2000..0x206f`. |
+| `ffxu.save.key_items()` | `{ total, held, items }`: every key item of the loaded game's catalogue in id order, each `{ id (0xa000 on), held, story }`. `story` is true for the key items a shipped event script asks for by id (the celestial weapons' items and the Magus Sisters'): releasing one takes a second press. Al Bhed Primers are key items too (`0xa004..0xa01d`). |
+| `ffxu.save.primers()` | `{ known_mask, known_count, counter, primers }`: the 26 Al Bhed Primers, `primers[n] = { n (1..26), item, known, held }`. `known` is the letter the player has learned (the bit the Primer Helper reads) and `held` its key item. `counter` is the save's own count of primers picked up, which the editor leaves alone. |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: each call is refused while **Allow cheat mods** is off,
+in a battle, a cutscene or a locked menu, and runs at the next frame boundary; the edit lands in the running game and
+in its next in-game save. A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs
+when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_item_count(item, count[, done])` | Sets item `0x2000..0x206f` to `count` (0..99) by the game's own `MsSaveItemUse`: a held item's count changes, a missing item goes to the first free slot (refused with "the inventory is full" when there is none), and count 0 removes it the way using the last one does. `result`: `ok, op, item, count_before, count_after, changed, added, removed, slot, slot_before`. |
+| `ffxu.cheats.save_set_key_item(item, held[, confirm][, done])` | Holds or releases key item `item` (`0xa000` on). Releasing one with `story = true` is refused with "a key item the game checks for: press again to confirm" unless `confirm` is true, so a mod asks the player twice. `result`: `ok, op, item, held_before, held_after, changed, story`. |
+| `ffxu.cheats.save_set_primer(n, known[, done])` | Primer `n` (1..26): learning holds its key item by the game's own `TkMsImportantSet` and its letter; forgetting releases both. The Primer Helper follows at once through `primers_changed`. `result`: `ok, op, n, item, known_before, known_after, held_before, held_after, changed, known_count`. |
+
+Every `result` also has `name`: the item's or key item's name in the player's language, the one the toast shows.
+
+### `ffxu.data.key_item_name`
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.data.key_item_name(id)` | The game's name of key item `id` (`0xa000` + the kernel key item table index) in the player's language, like `ffxu.data.item_name` (API 29); `nil, reason` with no game loaded, for an id outside `0xa000..0xa07f`, or for a blank catalogue record. Not cheat-gated: it reads the game's text, nothing of the save. |
+
+The bundled **Save Editor** mod's **Items, Key Items & Primers** section (under "The bundled mod: Save Editor") is
+built on these calls.
 
 ## Live reload
 

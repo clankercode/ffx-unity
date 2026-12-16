@@ -1,8 +1,9 @@
--- Save Editor (FFXU's own Lua mod, API 26, slice 1):
+-- Save Editor (FFXU's own Lua mod, API 36; slices 1 and 4):
 -- Edits the running game's save block (g_SaveData, written by the next in-game save); never edits .dat files on disk.
 -- Sections are organized so later slices (attributes, gear, items/key items/primers, blitzball) add sections cleanly.
 -- Edit sections declare `cheats = true` so Esc › Mods keeps them collapsed and greyed while "Allow cheat mods" is off.
--- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() only on load, map_loaded, edit callback, or Refresh.
+-- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() / items() / key_items() / primers() only on load,
+-- map_loaded, edit callback, Refresh, or a click in the slice 4 window.
 
 local DEFAULT_PARTY = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local RONSO_FIRST = 0x3068
@@ -313,6 +314,243 @@ local function register_omega_rows(omega)
   })
 end
 
+-- ---- Slice 4 (API 36, lane B457): items, key items and primers -------------------------------------------------
+-- Esc › Mods holds 32 entries at most and the three lists have 112, 51 and 26, so one row here opens a window over
+-- the game. Every window hides under the Esc menu, so it shows once the menu is closed. Names are the game's own text
+-- (ffxu.data.item_name / key_item_name), cached until the next map loads. No per-frame work: the window is drawn on
+-- open, on tab and card clicks, and when an edit is answered (refresh() draws it too).
+
+local NUMERALS = {
+  "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII",
+  "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI",
+}
+local LISTS_WINDOW = "save-editor-lists"
+local PRIMER_FIRST, PRIMER_LAST = 0xa004, 0xa01d -- Al Bhed Primers are key items 4..29 of the game's list
+local lists = { open = false, tab = "items", item = nil, confirm_key = nil }
+local lists_busy = false -- one edit at a time: the next press waits for the edit's answer
+local item_names, key_names = {}, {}
+local lists_edited -- set below refresh(): re-reads every section and draws the window
+local draw_lists
+
+local function item_label(id)
+  local name = item_names[id]
+  if name == nil then
+    name = ffxu.data.item_name(id)
+    item_names[id] = name or false
+  end
+  return name or string.format("item 0x%04x", id)
+end
+
+local function key_label(id)
+  local name = key_names[id]
+  if name == nil then
+    name = ffxu.data.key_item_name(id)
+    key_names[id] = name or false
+  end
+  return name or nil -- nil: the catalogue record has no name
+end
+
+local function queue_edit(queued)
+  -- The host refused before queueing (cheats off, a bad argument): no callback will come, so unlock and redraw now.
+  if not queued then
+    lists_busy = false
+    draw_lists()
+  end
+end
+
+local function answered()
+  lists_busy = false
+  lists_edited()
+end
+
+local function step_item(step)
+  local id = lists.item
+  if id == nil or lists_busy then return end
+  local count = 0
+  local inv = ffxu.save.items()
+  if inv then
+    for _, h in ipairs(inv.held) do
+      if h.item == id then count = h.count end
+    end
+  end
+  local target
+  if step == "+1" then target = count + 1
+  elseif step == "-1" then target = count - 1
+  elseif step == "+10" then target = count + 10
+  elseif step == "-10" then target = count - 10
+  elseif step == "99" then target = 99
+  else target = 0 end
+  if target < 0 then target = 0 end
+  if target > 99 then target = 99 end
+  if target == count then return end
+  lists_busy = true
+  queue_edit(ffxu.cheats.save_set_item_count(id, target, answered))
+end
+
+local function toggle_key(k)
+  if k == nil or lists_busy then return end
+  local want = not k.held
+  local confirm = lists.confirm_key == k.id
+  -- Releasing a key item a script asks for needs a second press: the first is refused by the game and arms this.
+  lists.confirm_key = (not want and k.story and not confirm) and k.id or nil
+  lists_busy = true
+  queue_edit(ffxu.cheats.save_set_key_item(k.id, want, confirm, answered))
+end
+
+local function toggle_primer(p)
+  if p == nil or lists_busy then return end
+  lists_busy = true
+  queue_edit(ffxu.cheats.save_set_primer(p.n, not p.known, answered))
+end
+
+draw_lists = function()
+  if not lists.open then return end
+  local items = {
+    { "tabs", {
+      { id = "items", label = "Items", active = lists.tab == "items" },
+      { id = "key_items", label = "Key Items", active = lists.tab == "key_items" },
+      { id = "primers", label = "Primers", active = lists.tab == "primers" },
+    }, on_click = function(id)
+      lists.tab = id
+      lists.confirm_key = nil
+      draw_lists()
+    end },
+  }
+  local cards, selected, line = {}, 0, "No game loaded"
+  if lists.tab == "items" then
+    local inv = ffxu.save.items()
+    local order, held_by_item, in_order = {}, {}, {}
+    if inv then
+      for _, h in ipairs(inv.held) do
+        held_by_item[h.item] = h
+        order[#order + 1] = h.item
+      end
+      for _, id in ipairs(inv.ids) do
+        if held_by_item[id] == nil then order[#order + 1] = id end
+      end
+      for _, id in ipairs(order) do in_order[id] = true end
+      if not in_order[lists.item] then lists.item = order[1] end
+      for i, id in ipairs(order) do
+        local h = held_by_item[id]
+        if h then
+          cards[#cards + 1] = { badge = "x" .. h.count, badge_color = "accent", title = item_label(id), sub = "bag slot " .. (h.slot + 1) }
+        else
+          cards[#cards + 1] = { badge = "-", title = item_label(id), sub = "not in the bag: +1 adds it", muted = true }
+        end
+        if id == lists.item then selected = i end
+      end
+      line = string.format("%d of %d bag slots used. Click an item, then a step: 0 removes it the way the game does.",
+        inv.used, inv.capacity)
+    end
+    items[#items + 1] = { "text", line, size = 14, color = "muted" }
+    if #cards > 0 then
+      items[#items + 1] = { "cards", cards, id = "list", max_height = 380, selected = selected,
+        on_select = function(row) lists.item = order[row]; draw_lists() end }
+      items[#items + 1] = { "tabs", {
+        { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
+        { id = "+10", label = "+10" }, { id = "99", label = "Set 99" }, { id = "0", label = "Remove" },
+      }, on_click = step_item }
+    end
+  elseif lists.tab == "key_items" then
+    local keys = ffxu.save.key_items()
+    local list, held = {}, 0
+    if keys then
+      for _, k in ipairs(keys.items) do
+        if (k.id < PRIMER_FIRST or k.id > PRIMER_LAST) and key_label(k.id) ~= nil then list[#list + 1] = k end
+      end
+    end
+    for _, k in ipairs(list) do
+      local card = { badge = k.held and "Held" or "-", badge_color = k.held and "accent" or nil, title = key_label(k.id) }
+      if k.held then held = held + 1 end
+      if k.story then
+        card.mark = "game checks"
+        card.mark_color = "gold"
+        card.sub = k.held and "the game asks for it: press twice to release" or "the game asks for it later"
+      end
+      if lists.confirm_key == k.id then card.sub = "press again to release"; card.highlight = true end
+      cards[#cards + 1] = card
+    end
+    if #list > 0 then
+      line = string.format("%d key items held (Al Bhed Primers have their own tab). Click one to hold or release it.", held)
+    end
+    items[#items + 1] = { "text", line, size = 14, color = "muted" }
+    if #cards > 0 then
+      items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
+        on_select = function(row) toggle_key(list[row]) end }
+    end
+  else
+    local p = ffxu.save.primers()
+    local list = {}
+    if p then
+      for _, pr in ipairs(p.primers) do list[#list + 1] = pr end
+      line = string.format("%d of 26 letters known. Click a primer to learn or forget its letter: the Primer Helper follows.", p.known_count)
+    end
+    for _, pr in ipairs(list) do
+      cards[#cards + 1] = {
+        badge = pr.known and "Known" or "-",
+        badge_color = pr.known and "accent" or nil,
+        title = key_label(pr.item) or ("Al Bhed Primer " .. NUMERALS[pr.n]),
+        highlight = pr.known,
+      }
+    end
+    items[#items + 1] = { "text", line, size = 14, color = "muted" }
+    if #cards > 0 then
+      items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
+        on_select = function(row) toggle_primer(list[row]) end }
+    end
+  end
+  items[#items + 1] = { "button", "Close", on_click = function()
+    lists.open = false
+    ffxu.ui.close(LISTS_WINDOW)
+  end }
+  ffxu.ui.window(LISTS_WINDOW, {
+    title = "Save Editor",
+    anchor = "center",
+    width = 440,
+    draggable = true,
+    collapsible = true,
+    show = "field",
+    items = items,
+  })
+end
+
+local function open_lists(tab)
+  lists.open = true
+  lists.tab = tab
+  lists.confirm_key = nil
+  draw_lists()
+end
+
+ffxu.menu.section("items-key-primers", "Items, Key Items & Primers", {
+  collapsed = false,
+  cheats = true,
+  description = "Items (0-99 each, the game's 112 bag slots), key items and Al Bhed Primers, in a window over the game.",
+})
+
+ffxu.menu.row("lists", "Items · Key Items · Primers", {
+  {
+    id = "items",
+    label = "Items",
+    fn = function() open_lists("items") end,
+    description = "Every item with its count, in bag order (opens a window over the game: leave this menu to see it).",
+  },
+  {
+    id = "key-items",
+    label = "Key Items",
+    fn = function() open_lists("key_items") end,
+    description = "Every key item: click one to hold or release it. Ones a script asks for release on a second press.",
+  },
+  {
+    id = "primers",
+    label = "Primers",
+    fn = function() open_lists("primers") end,
+    description = "Al Bhed Primers I..XXVI: click one to learn or forget its letter. The Primer Helper follows at once.",
+  },
+}, {
+  section = "items-key-primers",
+  description = "Edits the running game's save block (saved on your next in-game save).",
+})
+
 refresh = function()
   local party = ffxu.save.party()
   local ronso = ffxu.save.ronso()
@@ -325,12 +563,18 @@ refresh = function()
   register_party_rows(party)
   register_ronso_rows(ronso)
   register_omega_rows(omega)
+  if lists.open then draw_lists() end -- slice 4: an answered edit redraws its window
+end
+
+lists_edited = function()
+  refresh()
 end
 
 refresh()
 
 -- Refresh when a save loads, a room changes, a battle ends (e.g. Lancet), or Esc opens; no per-frame listener.
 ffxu.on("map_loaded", function()
+  item_names, key_names = {}, {} -- the game's text can change with a load
   refresh()
 end)
 
