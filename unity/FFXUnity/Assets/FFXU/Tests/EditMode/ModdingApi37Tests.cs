@@ -421,8 +421,10 @@ namespace FFXU.Tests
             Assert.That(mod.Running, Is.True, mod.Error);
             Assert.That(mod.Bundled, Is.True);
             Assert.That(mod.Manifest.Enabled, Is.True, "on by default, as the other helper mods are");
-            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(1), "Settings › Mods: Collected spheres");
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(2), "Settings › Mods: Collected spheres, Count window");
             Assert.That(mod.DeclaredSettings[0].Choices, Is.EqualTo(new[] { "dim", "hide" }));
+            Assert.That(mod.DeclaredSettings[1].Key, Is.EqualTo("count_window"));
+            Assert.That(mod.DeclaredSettings[1].DefaultValue, Is.EqualTo(true), "the count window is on by default");
             Assert.That(host.Markers.Markers.Count, Is.EqualTo(0), "nothing before the first update");
             Assert.That(Serves(host.Markers), Is.False);
 
@@ -470,7 +472,7 @@ namespace FFXU.Tests
             Assert.That(Serves(host.Markers), Is.False);
             Assert.That(host.SetModSettingValue("jecht-spheres", "collected", "dim"), Is.True);
             Assert.That(host.Markers.CountForMod("jecht-spheres"), Is.EqualTo(1), "Dimmed again: it is back");
-            Assert.That(services.ProgressReads, Is.EqualTo(4));
+            Assert.That(services.ProgressReads, Is.EqualTo(5), "one read for each change of the setting");
 
             // a new room with no sphere to take: no marker and no watch
             services.Taken = false;
@@ -480,7 +482,7 @@ namespace FFXU.Tests
             Assert.That(host.Markers.Markers.Count, Is.EqualTo(0), "a room with no sphere has no marker");
             Assert.That(services.Asked[services.Asked.Count - 1], Is.EqualTo(7), "the new room's script is the one read");
             Assert.That(mod.HandlerCount, Is.EqualTo(1));
-            Assert.That(services.ProgressReads, Is.EqualTo(4), "a room without a sphere reads no count");
+            Assert.That(services.ProgressReads, Is.EqualTo(6), "a room without a sphere reads the count once, for the window");
 
             // the room's script is still being read: nothing is marked until an update reads it
             services.Answer = -2;

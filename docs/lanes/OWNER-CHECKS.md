@@ -2942,6 +2942,32 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      real-time shadow does not change.
      Result:
 
+422. **Key badges in plain help lines** (B465 plain-label-key-icons, cb629badb). Help lines show key badges, not `[X]`:
+     the battle Trigger/Reels help ("Press ○ at the right time!") and the menu's "△: Display Status". Check both looks
+     (F7) and a pad. The badge sits on the text line and follows the device, and a colon or full stop after it has a
+     small gap (message windows too). Classic badges are square and Remastered badges are rounded. FFXU's own Esc menu
+     key row should look as before.
+     Result:
+
+423. **Jecht Sphere count in every room** (B477 jecht-sphere-count, 6f94da04c). Load any save: the bottom-left title
+     shows `Jecht Spheres: n/9` in every room; a click unfolds it; Settings › Mods › Jecht Spheres › Count window
+     hides it. Esc › Mods shows the same count. Take a sphere: the toast `Jecht Sphere n/9` appears and the title
+     counts up.
+     Result:
+
+424. **Music, Voice and Effects sliders act at once** (B470 audio-volumes, 8b03706a5). In the field (e.g. Besaid),
+     open Esc › Settings and move Music to 0, then mute it: the music goes silent at once with the menu still open,
+     and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
+     and Sound effects: each changes only its own sounds, at once.
+     Result:
+
+425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
+     (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
+     on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
+     name's line and end inside the list, and no row changes shape by itself. Then KO a fighter beside the command
+     menu: the camera steps back until the body lies clear of the menu without widening the view.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

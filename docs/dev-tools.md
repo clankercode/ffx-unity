@@ -439,6 +439,15 @@ tools/xleft.sh fetch <stamp>/data/r5
   with a part held up: lowest part more than 3% of its size (+0.25) above the floor, or any part's bottom more than
   35%. `--ragdoll-shove=N` throws each drawing-only KO sideways along the camera's right (N body sizes a second), so
   it lands out of the shot and the framing can be seen keeping it in view (`--ko-framing=off` to compare).
+- Lane B441: the KO framing keeps a lying body a modest margin inside the frame and clear of the command menu: an
+  eighth of the body's own size (`KoFraming.MarginFor`: 2.25 units for a fighter of the usual 18), taken from the
+  bodies' real bounds. Before it was 8 % of the frame at every edge (lane B425), with at most three body sizes of
+  step back and then a wider shot. In the shot the tests take for the owner's (18.2 degrees, about 188 units to the
+  party, a fighter of the usual 18) that was 8.6 units across the view's sides and 4.8 above its bottom, and the
+  rule went the whole 54 units back and widened the view by 6 to 24 %, which left a body beside the command menu
+  12 to 14 units clear of it. For the same bodies the rule now steps back 16 to 38 units, unwidened, and leaves
+  them 2.25 units clear (`KoFramingMarginTests` keeps a copy of the old rule for that comparison). A `census:`
+  line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
 - `--ragdoll-verify` (lane B278) checks every ragdoll body, capsule, joint and the floor before each physics step and logs the first bad value with its owner (`ffx ragdolls: verify: <model>#<slot> body <n> (bone <name>): at (NaN, ...)`, at most 24 a session). Off, it costs nothing. The guard itself (`RagdollGuard`) is always on: a rig PhysX can't take is dropped and the fighter keeps the game's own pose (`ffx ragdolls: ... left to the game's own pose`). `--ragdoll-guard=off` turns it off, only to reproduce a crash with `--ragdoll-verify`.
 
 ## Shadows check
@@ -1121,6 +1130,48 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 
 ```
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
+```
+
+## Volume sliders and buses (lane B470)
+
+FFXU mixes the game's sound one bus at a time (lane B24). Each bus is scaled by one of the player's sliders in FFXU's
+own mix (`AudioQueue::fill_at`, on Unity's audio thread), so a slider or mute applies at once, also while the game is
+held by the Esc menu or Settings. The game's own volume commands (0x43-0x45) stay at 100 in this mode, so nothing scales
+twice. A level change ramps over 5 ms. Master scales everything after the buses (`GameAudio.Gain`, above).
+
+| Bus | What plays on it | Slider |
+|---|---|---|
+| music | every event of `sound_pc/music/` and `music_ps2/` (178 events) | Music |
+| ambience | the sound effects' looping events in their `loop` group (1,894) | Sound effects |
+| voice | `voice/` (18,112 events) and the Shout bank | Voice |
+| effects | all other sound effects: `nonloop` (13,104) and the `loop` group's one-shots (74) | Sound effects |
+| movie | the game's own movie stream | Master only |
+
+The counts are the native census (`buses::level_census`, 1,260 FEV projects). It fails when a music-like sound
+(a music folder, or a group named for music or BGM) lands on a bus that the Music slider does not reach. Replacement
+tracks (F8, Unity clips) use the same levels: `AudioReplacementView` reads the player's levels
+(`ffxu_audio_holds` → `levels`) and reapplies them when Settings changes one, without waiting for a game update.
+Movies has its own slider for a replacement movie's soundtrack (`MovieView.Volume`).
+
+Whole-mix mode (`--media-whole-mix`, no buses) keeps the old path: the game's 0x43-0x45 commands carry the levels,
+applied at the game's next update.
+
+`--selftest-audio-volumes --audio --devsave=N [--audio-volumes-seconds=2] [--audio-volumes-cutscene]` waits for audible
+music, then sets Music full / 0 / muted / full through the Audio page's apply path, first with the Esc menu open on
+Settings › Audio and then in play. It logs the music bus at the mix output for each (`ffx audio-volumes:` lines) and
+passes when 0 and muted are under 2% of full and full comes back. The mix output per bus is the state's
+`audio_bus_level_heard` (`FfxGame.State.AudioBusLevelHeard`), after the player's levels; `audio_bus_level_out` is the
+bus before them (the stretch's output, which the stall checks use), logged as `in=`. With `--battle=F,G,N` it asks for
+that battle once the field has control (the flag alone starts no battle) and measures the battle's music.
+
+A headless run is always muted (`--mute`), so this check runs as a GPU run on x-left:
+
+```
+tools/xleft.sh run --timeout 240 -- --devsave=73 --language=en --audio --selftest-audio-volumes --selftest-timeout=200
+tools/xleft.sh run --timeout 280 -- --devsave=22 --language=en --audio --selftest-audio-volumes \
+  --audio-volumes-cutscene --selftest-timeout=240
+tools/xleft.sh run --timeout 280 -- --devsave=7 --language=en --audio --selftest-audio-volumes --battle=8,0,4 \
+  --selftest-timeout=240
 ```
 
 ## In the background (lanes B61, B69, B81)

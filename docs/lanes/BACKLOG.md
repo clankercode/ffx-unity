@@ -3913,6 +3913,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
   after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
   tests once and pass on a clean rerun.
+  Seen again 2026-12-16 in batch 89's post-land (1 of 303, B477 jecht-sphere-count); passed alone (1/1).
 - B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
   White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
   Owner check 384. No follow-ups.
@@ -4194,4 +4195,70 @@ measured, whole-flag match, edge tests); 48/48, post-land OK. No owner check. Fo
 4. Not tried live or under IL2CPP: the first build should show the rates line after a FAIL line, IL2CPP too.
 5. After adding a self-test, run the review's `quitters.py` beside the guard test; the three shared flag lists match by
    prefix inside `BackgroundPolicy.IsCheckRun`.
+
+## B465 plain-label-key-icons: LANDED cb629badb (lane 9a45c4ccc)
+
+Plain labels set through `Ui.Text` (help lines, results, Scan, tutorials) paint the game's key codes as badges, sharing
+B403's `KeyRunText` wrap and placement; only `{0b:xx}` spans recorded by `MessageView.Clean` become badges, so FFXU's
+own `[Esc]`/`[F7]` text and mod text stay text. Opus-high review: land with follow-ups, 3 fixes (two-generation
+registry so held help texts keep their keys + 0-alloc repeats; content-wide labels keep their line; thin space before
+`: . , ; ! ?` after a key, both paths); 149/149. Owner check 422. Follow-ups:
+1. A label that sets `.text` directly (not `Ui.Text`) would still show `[X]`; the census found none.
+2. A label set once and never again does not repaint its badges on F7 or a device switch until its view sets it
+   again: a static look/device revision checked in the paint callback (MarkDirtyRepaint on change) would fix it.
+
+## B477 jecht-sphere-count: LANDED 6f94da04c (lane 0e9a3bdb8)
+
+The bundled Jecht Spheres mod shows the count in every room: a folded field window `Jecht Spheres: n/9` (bottom
+left, on by default, Settings › Mods › Count window), an Esc › Mods action that reads it again, and a toast
+`Jecht Sphere n/9` when a sphere is taken. Lua only; reads on room load, the 16-update watch and setting changes.
+MiniMax-M4 lane; lead review: land with follow-ups (M4 quota ran out after the report). 296/296; batch 89 post-land
+302/303, the one failure the known reload flake above, 1/1 alone. Owner check 423. Follow-ups:
+1. A window closed by hand stays away until the count changes or the room reloads (`shown` keeps its title).
+2. A save loaded in a sphere room holding exactly one more sphere than the last read is toasted.
+3. Name the areas still to visit once the API gives a sphere's room name (B400 completionist can share it).
+
+## B468 native-flake-besaid: LANDED b65ecb85e (lane fbc407b2b)
+
+glm-5.4 lane; glm-5.4 review: land with follow-ups, 5 fix commits (tests and `native/README.md` only). Cause: arrival
+waits met inside the answering update; `landed()` is now anchored on a counter read after the request. Full native
+1013/0/4 twice in review; batch 90 post-land native 1013/0/4 (27 result lines) + EditMode 36/36. No owner check
+(tests only). Follow-ups:
+1. `map` and `story` in `ffxu_state` name the new place up to one update before the jump.
+2. Audit the C# self-tests' arrival waits for the same unanchored read.
+3. The rule assumes the jump runs in the answering update's step; measured for a developer save only.
+
+## B470 audio-volumes: LANDED 8b03706a5 (lane 0d04acf04)
+
+The player's Music/Voice/Effects level now lives in FFXU's mixer on the audio thread (5 ms ramp); in bus mode the
+game's 0x43-0x45 level commands get 100 and its save/config bytes stay as written. Opus-high review: land with
+follow-ups, 1 self-test fix 59539bd58 (the live check now starts its own battle); Garuda battle live PASS (Music 0
+and mute 0.00000). Batch 91 post-land: native 1019/0/4 (rebuilt + installed), EditMode 291/292 (1 skip). Owner
+check 424. Follow-ups:
+1. A bus/whole-mix mode switch leaves levels wrong until the game's next level update (only `--media-whole-mix`
+   switches today): apply the player level in the whole-mix path too, or force the FMOD levels on the switch.
+2. The census copies upstream's private `project_bus`/`event_bus`; make them public in the carried patch and call
+   them.
+3. Under `FFXU_VIRTUAL_CLOCK=1`/world-audit the sliders have no effect (whole mix pushed while bus mode is on): gate
+   bus mode on the real clock, or push buses there too.
+4. No mix-time counter for the audio thread (`fill_at` mean and p99): add one before the next mixer change.
+5. Map 334 (mihn02) not run itself (map 267 covers the path); rename `audio_bus_level_out` beside
+   `audio_bus_level_heard`.
+
+## B441 battle-small-4: LANDED b0ce424c9 (lane d00dbc436)
+
+glm54 review: land with follow-ups, 3 fixes (layout loop on long names, 1920x1080 UI 100% long name at 18 px on one
+line, new list rows first laid out at the two-line size) + a KO framing comparison test; lead checked the UI 100%
+picture. Batch 92 post-land: compile ok, EditMode 136/138 (2 skipped). Owner check 425. Follow-ups:
+1. Several fighters KO'd at once: the margin and widening limit come from the first lying body's size; take the
+   largest body down.
+2. Blue sticks on KO'd battlers (also in pictures before this lane and in build 213): for a ragdoll/cloth lane.
+3. The name-width estimate is optimistic about letter-spacing, so long names often take one step down after layout;
+   correct the term or accept.
+4. A UI-scale change with long names settles over more than one layout pass (bounded, no error).
+5. `MenuList._measure` is a child of `Root`: a list that indexes `Root`'s children by row must not turn on
+   `FitLongLabels` (none does today).
+6. Under a hidden strip root the chips keep `display: flex` (from B424).
+7. The self-test flips each row's text at each present, resetting the kept step-down (one extra layout pass).
+8. Not verified live: 1920x1080 itself (x-left is 1861x1024), frame cost, KO framing live.
 

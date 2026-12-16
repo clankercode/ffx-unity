@@ -1,6 +1,7 @@
 // FFXU (lane B424, battle-ui-small): live verification self-test capturing all 5 brief items on developer saves
 // at 16:9 85% and 150% UI scale: Mods page version tags, Sphere Grid White/Black Magic headers, 2-column battle
 // item list counts & long names, 2-row status chips + bottom-left hover tooltip, and Scan of Rikku ("Yunie").
+// Lane B441 adds one still: Target rows whose names and HP lines a row has to wrap for, staged in the game's own place.
 #nullable enable
 using System;
 using System.Collections;
@@ -387,6 +388,39 @@ namespace FFXU.Runtime.SelfTests
                 battle.StatusTooltip.Hide();
             }
 
+            // ---- 3b'. Target rows whose parts wrap (lane B441), staged in the game's own place: the owner's fiend of build 202
+            // with its HP and five statuses, and the game's longest English name with its widest HP line and fifteen statuses.
+            // The rows are laid out by the game's own code from here (the names, HP lines and chips go in as the game's do).
+            // Each name whole, its HP whole under it, its chips one row inside the row, and the rows one height. ----
+            _stageHoverChipIdx = -1;
+            _stageChipMasks = false;
+            battle.StagedTargets = (
+                new string?[] { "Seymour Natus", "Geneaux's Tentacle A", null },
+                new string?[] { "HP 22001 / 36000", "HP 1296208 / 1300000", null },
+                new[] { FiveBuffs, FifteenStatuses, 0UL });
+            // The rows take a few frames to settle (a chip row is re-packed from the room the layout gives it): the check
+            // is asked each frame from the 8th, and fails at the 90th with the rows as then laid out.
+            string wrong = "";
+            int frames = 0;
+            for (int f = 1; f <= 90; f++)
+            {
+                yield return null;
+                if (f < 8) continue;
+                frames = f;
+                wrong = CheckStagedTargetNames(battle);
+                if (wrong.Length == 0) break;
+            }
+            if (wrong.Length > 0)
+            {
+                battle.StagedTargets = null;
+                Finish(false, $"Target rows with long names after {frames} frames: {wrong}{DescribeTargetRows(battle)}");
+                yield break;
+            }
+            Debug.Log($"ffx battle-ui-small: target rows with long names ok after {frames} frames: names whole, HP under them, chips one row, rows one height ({battle.Targets.ShownRows} rows)");
+            yield return Capture("06b-target-names");
+            battle.StagedTargets = null;
+            for (int i = 0; i < 4; i++) yield return null;
+
             _stageChipMasks = false;
             yield return TapUntil(host, Cancel, () => !battle.TargetOpen, "close target list", 0.3, 6.0);
             if (_done) yield break;
@@ -493,6 +527,101 @@ namespace FFXU.Runtime.SelfTests
             yield return Capture("07-battle-scan");
 
             Finish(true, "all 5 battle-ui-small stills captured and verified");
+        }
+
+        /// <summary>
+        /// Lane B441: what is wrong with the Target list as laid out ("" where nothing is): a name cut or outside its row, an HP
+        /// line cut, over its name or outside the row, a chip outside its row or over the HP, chips on two lines under a name
+        /// their HP is under, or rows of different heights.
+        /// </summary>
+        private static string CheckStagedTargetNames(BattleMenuView battle)
+        {
+            var s = new System.Text.StringBuilder();
+            var list = battle.Targets;
+            float tallest = 0f, shortest = float.MaxValue;
+            int measured = 0;
+            for (int i = 0; i < list.ShownRows; i++)
+            {
+                var row = list.RowElement(i);
+                var label = row?.Q<Label>(className: "ui-row-label");
+                if (row == null || label == null || label.text.Length == 0) continue;
+                measured++;
+                Rect rb = row.worldBound;
+                tallest = Mathf.Max(tallest, rb.height);
+                shortest = Mathf.Min(shortest, rb.height);
+                float need = label.MeasureTextSize(label.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                if (need > label.contentRect.width + 1.5f)
+                    s.Append($"row {i} '{label.text}' is cut (needs {need:F0} px, has {label.contentRect.width:F0}); ");
+                if (label.worldBound.xMin < rb.xMin - .5f || label.worldBound.xMax > rb.xMax + .5f) s.Append($"row {i}'s name ends outside its row; ");
+                var count = row.Q<Label>(className: "ui-count");
+                Rect hp = Rect.zero;
+                bool hpShown = false, hpUnder = false;
+                if (count != null && count.text.Length > 0 && count.style.display.value == DisplayStyle.Flex)
+                {
+                    hpShown = true;
+                    hp = count.worldBound;
+                    float hpNeed = count.MeasureTextSize(count.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                    if (hpNeed > count.contentRect.width + 1f) s.Append($"row {i}'s HP is cut (needs {hpNeed:F0} px, has {count.contentRect.width:F0}); ");
+                    if (hp.xMax > rb.xMax + .5f || hp.yMax > rb.yMax + .75f || hp.yMin < rb.yMin - .75f) s.Append($"row {i}'s HP ends outside its row; ");
+                    hpUnder = hp.yMin >= label.worldBound.yMax - .5f;
+                    if (!hpUnder && hp.xMin < label.worldBound.xMax - .5f) s.Append($"row {i}'s HP lies over its name; ");
+                }
+                var strip = battle.TargetStatusStripAt(i);
+                if (strip == null) continue;
+                float top = float.PositiveInfinity, bottom = float.NegativeInfinity;
+                for (int c = 0; c < strip.Root.childCount; c++)
+                {
+                    var chip = strip.Root[c];
+                    if (chip.style.display.value == DisplayStyle.None) continue;
+                    Rect cr = chip.worldBound;
+                    top = Mathf.Min(top, cr.yMin);
+                    bottom = Mathf.Max(bottom, cr.yMin);
+                    if (cr.xMax > rb.xMax + .75f || cr.yMax > rb.yMax + .75f || cr.yMin < rb.yMin - .75f)
+                        s.Append($"chip '{((Label)chip).text}' of row {i} ends outside its row; ");
+                    if (hpShown && cr.Overlaps(hp)) s.Append($"chip '{((Label)chip).text}' of row {i} lies over the HP; ");
+                }
+                if (hpUnder && bottom - top > 1.5f) s.Append($"row {i}'s chips lie on two lines under its name (tops {top:F0}, {bottom:F0}); ");
+            }
+            if (measured > 1 && tallest - shortest > 2.5f)
+                s.Append($"rows of different heights ({shortest:F1} and {tallest:F1} px); ");
+            return s.ToString();
+        }
+
+        /// <summary>
+        /// Lane B441: the Target rows as laid out, for a failure's message: the screen and the UI scale, and for each row
+        /// its own place in the panel (y from, to), its chip strip's limit and count, and every part in its body with its
+        /// text, its classes and its rect in its parent's room (x, y, width x height).
+        /// </summary>
+        private static string DescribeTargetRows(BattleMenuView battle)
+        {
+            var s = new System.Text.StringBuilder();
+            s.Append($" [{Screen.width}x{Screen.height}; UI scale {UserSettings.Current.UiScale:0.##}]");
+            var list = battle.Targets;
+            for (int i = 0; i < list.ShownRows; i++)
+            {
+                var row = list.RowElement(i);
+                if (row == null) continue;
+                var strip = battle.TargetStatusStripAt(i);
+                s.Append($" row {i} y {row.worldBound.yMin:0.#}-{row.worldBound.yMax:0.#}");
+                if (strip != null) s.Append($" (limit {strip.RowLimit}, {strip.ShownChipCount} shown, {strip.HiddenCount} hidden, packed for {strip.PackedWidth:0.#} px)");
+                for (int c = 0; c < row.childCount; c++) DescribePart(s, row[c], 1);
+                s.Append(';');
+            }
+            return s.ToString();
+        }
+
+        private static void DescribePart(System.Text.StringBuilder s, VisualElement el, int depth)
+        {
+            if (depth > 4) return;
+            bool hidden = el.style.display.value == DisplayStyle.None;
+            if (hidden && depth > 2) return;
+            Rect r = el.layout;
+            s.Append($" <{(el is Label l ? $"label '{l.text}' (needs {l.MeasureTextSize(l.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x:0.#})" : el.GetType().Name)}");
+            foreach (string cls in el.GetClasses()) s.Append('.').Append(cls);
+            s.Append($" {r.x:0.#},{r.y:0.#} {r.width:0.#}x{r.height:0.#}");
+            if (hidden) s.Append(", hidden");
+            s.Append('>');
+            for (int c = 0; c < el.childCount; c++) DescribePart(s, el[c], depth + 1);
         }
 
         private IEnumerator OpenTopCommand(GameHost host, BattleMenuView battle, string labelPrefix)

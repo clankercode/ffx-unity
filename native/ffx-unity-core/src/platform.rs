@@ -367,6 +367,24 @@ struct BusRing {
     /// Frames of the pause fade-out still to hand out (then silence), and of the fade-in on resume.
     fade_out: usize,
     fade_in: usize,
+    /// Lane B470: the player's level on this bus as last handed out (0..1; `None` before the first frame, which takes
+    /// the level as it is): a change ramps over [`PAUSE_FADE`] frames for a full swing, so a slider never clicks.
+    gain: Option<f32>,
+}
+
+/// Lane B470: the most the player's level on a bus moves in one frame (a full swing in [`PAUSE_FADE`] frames, 5 ms).
+#[allow(clippy::cast_precision_loss)] // small
+const GAIN_STEP: f32 = 1.0 / PAUSE_FADE as f32;
+
+/// The level one frame on from `g` toward `target`, by at most [`GAIN_STEP`].
+fn gain_toward(g: f32, target: f32) -> f32 {
+    if (g - target).abs() <= GAIN_STEP {
+        target
+    } else if g < target {
+        g + GAIN_STEP
+    } else {
+        g - GAIN_STEP
+    }
 }
 
 impl BusRing {
@@ -552,6 +570,9 @@ pub struct AudioQueue {
     /// The RMS (f32 bits) of the last fill: what the device got, whole mix and per bus.
     output_level: AtomicU32,
     bus_output_level: [AtomicU32; crate::buses::COUNT],
+    /// Lane B470: the player's level on each bus as a cut, 100 less the percent (0, the default: full), so the level
+    /// reaches the sound in FFXU's own mix, which goes on while the game is held (the Esc menu, Settings).
+    level_cut: [AtomicU32; crate::buses::COUNT],
     /// The time-stretch at the game's speed (B18), on the feeder's thread only: pushes go through it.
     stretch: Mutex<StretchState>,
 }
@@ -899,6 +920,35 @@ impl AudioQueue {
     #[must_use]
     pub fn output_level(&self) -> f32 {
         f32::from_bits(self.output_level.load(Ordering::Relaxed))
+    }
+
+    /// Lane B470: the player's level of `kind` (`media::LEVEL_COMMANDS` order: 1 Music, 2 Voice, 3 Sound effects;
+    /// 0 Master and others are no bus's) to `percent` (0..100) on every bus it scales ([`crate::buses::LEVEL_OF_BUS`]),
+    /// from the next frame the device takes, game held or not. False for a kind no bus follows.
+    pub fn set_level(&self, kind: usize, percent: u32) -> bool {
+        let cut = 100 - percent.min(100);
+        let mut any = false;
+        for (b, of) in crate::buses::LEVEL_OF_BUS.iter().enumerate() {
+            if *of == Some(kind) {
+                self.level_cut[b].store(cut, Ordering::Release);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// The player's level on each bus (0..1).
+    #[must_use]
+    pub fn bus_levels(&self) -> [f32; crate::buses::COUNT] {
+        #[allow(clippy::cast_precision_loss)] // 0..100
+        std::array::from_fn(|b| (100 - self.level_cut[b].load(Ordering::Acquire).min(100)) as f32 / 100.0)
+    }
+
+    /// The RMS of each bus in the last fill, after the player's levels and the pauses: what the device got of it
+    /// (the state's `audio_bus_level_heard`; `level_out` is the stretch's, before the player's levels).
+    #[must_use]
+    pub fn bus_output_levels(&self) -> [f32; crate::buses::COUNT] {
+        std::array::from_fn(|b| f32::from_bits(self.bus_output_level[b].load(Ordering::Relaxed)))
     }
 
     /// The player's pause (all buses) on or off: fades out over [`PAUSE_FADE`] frames and holds where it
@@ -1348,13 +1398,19 @@ impl AudioQueue {
         if mask == crate::buses::ALL_MASK {
             out.fill(0.0);
             let mut max_n = 0usize;
-            for ring in &mut r.buses {
+            let targets = self.bus_levels();
+            for (ring, target) in r.buses.iter_mut().zip(targets) {
                 let fade = ring.fade_out;
                 let m = fade.min(frames).min(ring.frames());
+                let mut g = ring.gain.unwrap_or(target);
                 #[allow(clippy::cast_precision_loss)] // small
                 for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * m)).enumerate() {
-                    *d += s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+                    if i % 2 == 0 {
+                        g = gain_toward(g, target);
+                    }
+                    *d += g * s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
                 }
+                ring.gain = Some(g);
                 ring.fade_out = fade - m;
                 max_n = max_n.max(m);
             }
@@ -1378,14 +1434,21 @@ impl AudioQueue {
         }
         out.fill(0.0);
         let mut bus_rms = [0.0f32; crate::buses::COUNT];
+        // lane B470: the player's level on each bus, here in FFXU's own mix (it goes on while the game is held)
+        let targets = self.bus_levels();
         for (b, (ring, rms_slot)) in r.buses.iter_mut().zip(&mut bus_rms).enumerate() {
+            let target = targets[b];
+            let mut g = ring.gain.unwrap_or(target);
             if (mask & (1u32 << b)) != 0 {
                 let fade = ring.fade_out;
                 let m = fade.min(frames).min(ring.frames());
                 let mut sum_sq = 0.0f32;
                 #[allow(clippy::cast_precision_loss)] // small
                 for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * m)).enumerate() {
-                    let v = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+                    if i % 2 == 0 {
+                        g = gain_toward(g, target);
+                    }
+                    let v = g * s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
                     *d += v;
                     sum_sq += v * v;
                 }
@@ -1400,7 +1463,10 @@ impl AudioQueue {
                 #[allow(clippy::cast_precision_loss)] // small
                 for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * n)).enumerate() {
                     let k = i / 2;
-                    let v = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
+                    if i % 2 == 0 {
+                        g = gain_toward(g, target);
+                    }
+                    let v = g * if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
                     *d += v;
                     sum_sq += v * v;
                 }
@@ -1410,6 +1476,7 @@ impl AudioQueue {
                     *rms_slot = (sum_sq / out.len() as f32).sqrt();
                 }
             }
+            ring.gain = Some(g);
         }
         drop(r);
         self.pulled.fetch_add(n as u64, Ordering::Relaxed);
@@ -2607,6 +2674,103 @@ mod tests {
         assert_eq!(q.fill(&mut back), PAUSE_FADE + 32);
         assert!((back[0] - (0.4 + 0.4 / PAUSE_FADE as f32)).abs() < 1e-4, "fade-in starts smoothly from 0.4, got {}", back[0]);
         assert!((back[2 * PAUSE_FADE] - 0.8).abs() < 1e-5, "all five buses return to 0.8, got {}", back[2 * PAUSE_FADE]);
+    }
+
+    /// Lane B470: the player's level set before a track starts (the Music slider at 0, then a room's music starts)
+    /// holds on that track's first frame and after: the level is FFXU's mix's, not a command the game may re-send.
+    #[test]
+    fn a_level_set_before_a_track_starts_still_holds_after_it_starts() {
+        use crate::buses::{AMBIENCE, EFFECTS, MOVIE, MUSIC, VOICE};
+        let q = running_queue();
+        assert!(q.set_level(1, 0), "Music has a bus");
+        let levels = [0.3, 0.1, 0.2, 0.15, 0.05];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut out = [0.0f32; 512];
+        assert_eq!(q.fill(&mut out), 256);
+        for f in out.as_chunks::<2>().0 {
+            assert!((f[0] - 0.5).abs() < 1e-5, "music at 0 from its first frame: the rest sum to 0.5, got {}", f[0]);
+        }
+        let heard = q.bus_output_levels();
+        assert!(heard[MUSIC] == 0.0, "the music bus is silent: {heard:?}");
+        assert!(heard[AMBIENCE] > 0.09 && heard[VOICE] > 0.19 && heard[EFFECTS] > 0.14 && heard[MOVIE] > 0.04,
+            "the other buses play on: {heard:?}");
+        // more of the track (the game goes on pushing it): still silent
+        for _ in 0..2 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        assert_eq!(q.fill(&mut out), 256);
+        assert!((out[0] - 0.5).abs() < 1e-5 && q.bus_output_levels()[MUSIC] == 0.0, "music stays at 0: {}", out[0]);
+    }
+
+    /// Lane B470 (owner reports bvyt09, mihn02): the Music level and mute changed in the Esc menu's Settings, where
+    /// the game is held and pushes nothing, reach the music that plays on at once (over a click-free 5 ms ramp).
+    #[test]
+    fn a_level_changed_while_the_game_is_held_applies_at_once() {
+        use crate::buses::{MUSIC, NON_MUSIC_MASK};
+        let q = running_queue();
+        let levels = [0.4, 0.0, 0.2, 0.15, 0.05];
+        for _ in 0..6 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut out = [0.0f32; 64];
+        q.fill(&mut out);
+        // the Esc menu: the game is held, the music plays on (B356)
+        q.set_paused_buses(NON_MUSIC_MASK);
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        let mut held = [0.0f32; 256];
+        q.fill(&mut held);
+        assert!((held[254] - 0.4).abs() < 1e-5, "music plays on in the menu: {}", held[254]);
+        // Settings › Audio › Music to half, then mute: nothing pushed (the game is held)
+        assert!(q.set_level(1, 50));
+        let mut ramp = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut ramp);
+        for w in ramp.as_chunks::<2>().0.windows(2) {
+            assert!((w[1][0] - w[0][0]).abs() <= 0.4 * GAIN_STEP + 1e-6, "no step over the ramp: {w:?}");
+        }
+        q.fill(&mut held);
+        assert!((held[254] - 0.2).abs() < 1e-5, "music at half: {}", held[254]);
+        assert!(q.set_level(1, 0));
+        q.fill(&mut ramp);
+        q.fill(&mut held);
+        assert!(held[254].abs() < 1e-6, "music muted in the menu: {}", held[254]);
+        assert!(q.bus_output_levels()[MUSIC] < 1e-6, "the music bus's output is silent");
+        // back to full on closing the menu: the level holds through the resume
+        assert!(q.set_level(1, 100));
+        q.set_paused_buses(0);
+        for _ in 0..2 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut back = [0.0f32; 2048];
+        q.fill(&mut back);
+        assert!((back[2046] - 0.8).abs() < 1e-4, "every bus back at full after the menu: {}", back[2046]);
+    }
+
+    /// Lane B470: each slider reaches every bus it names, and only those ([`crate::buses::LEVEL_OF_BUS`]): Sound
+    /// effects the effects and the ambience (the looping effects), Voice the voices, Music the music; Master is
+    /// Unity's and no bus's here; the movie's stream follows only Master.
+    #[test]
+    fn each_level_reaches_the_buses_it_names() {
+        use crate::buses::{AMBIENCE, COUNT, EFFECTS, MOVIE, MUSIC, VOICE};
+        let q = AudioQueue::default();
+        assert!(!q.set_level(0, 0), "Master is no bus's level here");
+        assert!(!q.set_level(9, 0), "no such level");
+        assert!(q.set_level(3, 25));
+        assert!(q.set_level(2, 60));
+        let l = q.bus_levels();
+        assert_eq!(l, [1.0, 0.25, 0.6, 0.25, 1.0], "{l:?}");
+        assert!(q.set_level(1, 0));
+        let l = q.bus_levels();
+        assert_eq!((l[MUSIC], l[AMBIENCE], l[VOICE], l[EFFECTS], l[MOVIE]), (0.0, 0.25, 0.6, 0.25, 1.0));
+        assert_eq!(l.len(), COUNT);
+        assert!(q.set_level(1, 250), "a level over 100 is full");
+        assert!((q.bus_levels()[MUSIC] - 1.0).abs() < f32::EPSILON);
     }
 
     /// Lane B356: toggling a partial bus pause mid-fade carries the held buses' gain without a step, and music never dips.
