@@ -19,6 +19,9 @@ float ffxu_camera_near(ffxu_game *g);
  * (cap at least 16) and returns 16, or 0 before the game runs or without room. */
 int32_t ffxu_walk_kind_map(ffxu_game *g, uint32_t *out, uint32_t cap);
 
+/* Developer room map: accepts only live open floor in the same held room. */
+int32_t ffxu_map_place(ffxu_game *g, uint32_t room, int32_t triangle, float x, float z);
+
 /* Lane B183: one active field minimap destination marker (AtelGetGuideMapActorInfo
  * with flag 0x2000 and worker +0x36 bit 11 set), in field space (y down). */
 typedef struct {
