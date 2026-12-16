@@ -770,6 +770,172 @@ namespace FFXU.Tests
             }
         }
 
+        [Test]
+        public void AListRowShowsWhatTheModLastMadeAtTheNextSyncAndOpen()
+        {
+            // Review B485: Settings › Mods reads a card's list row each time it syncs the card: when the page opens or
+            // opens again, and whenever a mod's state changes on it (ModsPage.NotifyCardStateChanged). The lane's card
+            // held those reads back for "500 ms" counted on a clock of seconds (the page passes
+            // Time.realtimeSinceStartup), so for 500 s after its first read the checklist kept its old lines: a sphere
+            // taken, the page opened again, the same n / 10. The times here are seconds, as the page's are.
+            const string id = "list-ten";
+            var host = WriteListMod(3, Path.Combine(_tempDir, "mods-list-sync"), id);
+            var model = ListCard(host, id);
+            ModsPage.SetCards(new[] { model }, Array.Empty<ModsPage.Row>(), "1 running");
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+            var card = options.ModCardsForTest[0];
+            card.SetExpanded(true, 1.0, animate: false);
+            options.Tick(true, 1.1);
+            var entry = card.ActiveSettings[1];
+            Assert.That(entry.List, Is.Not.Null, "the list row is the card's second setting");
+            Assert.That(entry.ListTexts.Count, Is.EqualTo(10), "ten lines");
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("3 / 10"));
+
+            // the mod ran (an update handler found one more): the next sync shows it, a tenth of a second after a read
+            host.Fire(ModEvent.Update);
+            ModsPage.NotifyCardStateChanged();
+            options.Tick(true, 1.2);
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("4 / 10"), "the sync after the mod ran");
+            Assert.That(entry.ListBoxes[3].ClassListContains("pc-mod-list-box-on"), Is.True, "the fourth is found");
+            Assert.That(entry.ListBoxes[4].ClassListContains("pc-mod-list-box-on"), Is.False, "the fifth is not");
+
+            // and so does opening the page again: the page closed, the mod ran, the page opens a minute later
+            options.Hide();
+            host.Fire(ModEvent.Update);
+            options.Show(null, null);
+            options.Tick(true, 61.0);
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("5 / 10"), "a page opened again reads the list again");
+            Assert.That(entry.ListBoxes[4].ClassListContains("pc-mod-list-box-on"), Is.True, "the fifth is found");
+            Assert.That(entry.ListBoxes[5].ClassListContains("pc-mod-list-box-on"), Is.False, "the sixth is not");
+
+            // at rest the lines stay as they are through sync after sync (the mod is not asked: ModdingApi42Tests)
+            for (int i = 0; i < 5; i++)
+            {
+                ModsPage.NotifyCardStateChanged();
+                options.Tick(true, 61.1 + i);
+            }
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("5 / 10"));
+            Assert.That(entry.ListTexts[9].text, Is.EqualTo("Mt. Gagazet"), "the same lines");
+
+            // While the lines stay as they are nothing is made for the row. The page syncs a card when it opens or a
+            // mod's state changes on it, never per frame, so a frame of the page with the list shown costs nothing; and
+            // the host gives the rows the card already has, so a sync of the card at rest builds nothing.
+            for (int i = 0; i < 5; i++) options.Tick(true, 62.0 + i); // the last sync's animation ends
+            Assert.That(Allocations.Least(() => options.Tick(true, 67.0)), Is.Zero,
+                "a frame of the Mods page with a list row shown must allocate nothing");
+            Allocations.None("a card with a list row synced again while its lines are the same",
+                () => card.SyncFromModel(model, 67.0, false));
+            host.UnloadAll();
+        }
+
+        /// <summary>
+        /// Review B485: a mod of API 42 made as the bundled Jecht Spheres is for the card: a bool row; a list row with
+        /// the ten areas, the first FOUND found and "FOUND / 10" at its right; an update handler that finds one more.
+        /// </summary>
+        private const string ListModLua = @"
+local AREAS = { 'Besaid', 'S.S. Liki', 'Luca', ""Mi'ihen Highroad"", 'Mushroom Rock Road', 'Moonflow', 'Thunder Plains',
+  'Macalania Woods - South', 'Macalania Woods - Spring', 'Mt. Gagazet' }
+local found = FOUND
+ffxu.ui.settings({
+  { key = 'counter', label = 'Count window', kind = 'bool', default = false },
+  { key = 'spheres', label = 'Jecht Spheres', kind = 'list', empty = 'No game is running: there is nothing to count yet.',
+    summary = function() return found .. ' / 10' end,
+    rows = function()
+      local rows = {}
+      for i = 1, #AREAS do rows[i] = { text = AREAS[i], found = i <= found } end
+      return rows
+    end },
+})
+ffxu.on('update', function() found = math.min(found + 1, 10) end)
+";
+
+        private ModHost WriteListMod(int found, string modsDir, string id)
+        {
+            string modDir = Path.Combine(modsDir, id);
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"" + id + "\"\nname = \"Jecht Spheres\"\nversion = \"1.2.0\"\napi = 42\nenabled = true\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"), ListModLua.Replace("FOUND", found.ToString()));
+            var host = new ModHost(new StubServices(), new ModState(), _ => null);
+            host.LoadAll(modsDir);
+            Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            return host;
+        }
+
+        /// <summary>The mod's card as ModRuntime fills it (its list row reads through the host).</summary>
+        private static ModsPage.ModCard ListCard(ModHost host, string id)
+        {
+            var def = host.Find(id).DeclaredSettings[1];
+            return new ModsPage.ModCard
+            {
+                Id = id,
+                Name = "Jecht Spheres",
+                Version = "1.2.0",
+                IsEnabled = () => true,
+                IsRunning = () => true,
+                Settings = new[]
+                {
+                    new ModsPage.ModSetting
+                    {
+                        Key = "counter", Label = "Count window", Kind = ModsPage.SettingKind.Bool,
+                        Labels = new[] { "Off", "On" }, ReadIndex = () => 0,
+                    },
+                    new ModsPage.ModSetting
+                    {
+                        Key = def.Key, Label = def.Label, Kind = ModsPage.SettingKind.List,
+                        ReadList = () => host.ReadModSettingList(id, def.Key),
+                    },
+                },
+            };
+        }
+
+        [Test]
+        public void TwoListsShowTheSameLinesWhenTheirRowsSayTheSame()
+        {
+            // Review B485: a list row keeps what it drew while two reads give the same lines
+            // (ModsPage.ModSettingList.SameLinesAs). The host gives the same array and the same strings again, which is
+            // told apart at once; another reader may give new ones that say the same.
+            ModsPage.ModSettingList Make() => new ModsPage.ModSettingList
+            {
+                Rows = new[]
+                {
+                    new ModsPage.ModSettingRow { Text = "Besaid", Found = true },
+                    new ModsPage.ModSettingRow { Text = "Luca", Found = false },
+                },
+                Note = "",
+                Summary = "1 / 10",
+            };
+            var a = Make();
+            var copy = a;
+            Assert.That(a.SameLinesAs(copy), Is.True, "the same array and strings");
+            Assert.That(a.SameLinesAs(Make()), Is.True, "another array and strings that say the same");
+
+            var b = Make();
+            b.Rows[1] = new ModsPage.ModSettingRow { Text = "Luca", Found = true };
+            Assert.That(a.SameLinesAs(b), Is.False, "a row is found");
+            b = Make();
+            b.Rows[1] = new ModsPage.ModSettingRow { Text = "Djose", Found = false };
+            Assert.That(a.SameLinesAs(b), Is.False, "another text");
+            b = Make();
+            b.Rows = new[] { b.Rows[0] };
+            Assert.That(a.SameLinesAs(b), Is.False, "fewer rows");
+            b = Make();
+            b.Summary = "2 / 10";
+            Assert.That(a.SameLinesAs(b), Is.False, "another summary");
+            b = Make();
+            b.Note = "none";
+            Assert.That(a.SameLinesAs(b), Is.False, "another note");
+
+            b = default; // no rows and no note: what a row without a reader gives
+            Assert.That(b.SameLinesAs(default), Is.True, "nothing and nothing");
+            Assert.That(a.SameLinesAs(b), Is.False, "rows and nothing");
+            b.Note = "No game is running";
+            Assert.That(a.SameLinesAs(b), Is.False, "a note where there were rows");
+        }
+
         private sealed class StubServices : IModServices
         {
             public void Log(string modId, string text, bool error) { }

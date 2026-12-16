@@ -135,6 +135,7 @@ namespace FFXU.Modding
             m.Budget.Begin(EventBudgetMs);
             try
             {
+                m.Runs++; // review B485: the mod's own code ran
                 co.Resume();
                 if (m.Budget.Tripped) { Fail(m, Describe(m, null, "task")); return true; }
                 return co.State == CoroutineState.Dead;
