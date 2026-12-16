@@ -4013,3 +4013,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
   right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
   the battle start).
+- B454 scrollto-safe LANDED a8ffdd42d (65cf9e4c9; glm54-medium review: land with follow-ups, 2 fixes: ModActionsView.Tick
+  follows the cursor's row after a rebuild instead of dropping the re-scroll; the bare-ScrollTo scan reads all of
+  Assets/FFXU, skips comments, tests itself). From the owner's build 208 log (5 ArgumentExceptions). Batch 69 POSTLAND
+  OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
+  view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
+  next frame.
