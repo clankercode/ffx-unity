@@ -20,7 +20,7 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class ModWindows
     {
-        internal static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
+        internal static readonly Color Back = new Color32(13, 36, 45, 235), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
             TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
             BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
@@ -42,6 +42,8 @@ namespace FFXU.Modding
             internal readonly List<int> CardScrollVersions = new List<int>();
             internal bool Shown;
             internal bool FrameClassic;
+            /// <summary>Lead review B422: the frame was last applied opaque (on the Esc menu's layer).</summary>
+            internal bool FrameOpaque;
             /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
@@ -208,10 +210,12 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
+                    bool opaque = targetLayer == _overPc;
+                    if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
+                        v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
@@ -275,10 +279,12 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
+                    bool opaque = targetLayer == _overPc;
+                    if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
+                        v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
@@ -586,7 +592,8 @@ namespace FFXU.Modding
             }
             var hints = w.Follow >= 0 || w.AvoidHud || w.Draggable ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+            v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
+            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, v.FrameOpaque);
             v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             if (w.MaxHeight > 0f)
@@ -1757,7 +1764,10 @@ namespace FFXU.Modding
     public static class ModWindowFrame
     {
         /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
-        public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false)
+        /// <param name="opaque">Lead review B422: the window is over FFXU's Esc menu (a "pc_menu" window there): its panel
+        /// is opaque in both looks, since the HUD glass let a quarter of the page's text show through its rows.</param>
+        public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false,
+            bool opaque = false)
         {
             var st = root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -1779,7 +1789,7 @@ namespace FFXU.Modding
                 root.RemoveFromClassList("ui-panel");
                 root.AddToClassList("blitz-card");
                 root.EnableInClassList("blitz-card-classic", classic);
-                st.backgroundColor = new StyleColor(StyleKeyword.Null);
+                st.backgroundColor = opaque ? (classic ? Color.black : (Color)new Color32(8, 20, 40, 255)) : new StyleColor(StyleKeyword.Null);
                 st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
                 st.minWidth = width > 0 ? auto : new StyleLength(170);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
@@ -1792,14 +1802,14 @@ namespace FFXU.Modding
                 root.AddToClassList("ui-panel");
                 if (classic)
                 {
-                    st.backgroundColor = new Color(0f, 0f, 0f, 0.78f);
+                    st.backgroundColor = opaque ? Color.black : new Color(0f, 0f, 0f, 0.78f);
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new Color(1f, 1f, 1f, 0.65f);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = 1f;
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 0f;
                 }
                 else
                 {
-                    st.backgroundColor = ModWindows.Back;
+                    st.backgroundColor = opaque ? ModWindows.BackOpaque : ModWindows.Back;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new StyleColor(StyleKeyword.Null);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);

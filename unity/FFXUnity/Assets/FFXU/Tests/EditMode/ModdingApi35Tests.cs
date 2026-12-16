@@ -455,6 +455,10 @@ namespace FFXU.Tests
                 Assert.That(pcRoot.style.display.value, Is.EqualTo(DisplayStyle.Flex), "over the menu");
                 Assert.That(fieldRoot.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(pcRoot.parent, Is.SameAs(pcLayer), "on the Esc menu's own layer, over the menu");
+                // lead review B422: over the menu's page the HUD glass (alpha 235, blended in linear space) let a quarter
+                // of the page's text show through the window's rows: a window over the menu is opaque
+                Assert.That(pcRoot.style.backgroundColor.value.a, Is.EqualTo(1f), "opaque over the Esc menu");
+                Assert.That(fieldRoot.style.backgroundColor.value.a, Is.LessThan(1f), "HUD windows keep their glass");
                 // a movie plays: hidden too
                 views.SetPcMenu(true, true);
                 views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.2, paused: false);
@@ -465,6 +469,21 @@ namespace FFXU.Tests
                 Assert.That(pcRoot.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(fieldRoot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             }
+        }
+
+        // lead review B422: a padded window's frame over the Esc menu is opaque in both looks; on the HUD it keeps the
+        // look's glass
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Api35FrameOverTheMenuIsOpaqueInBothLooks(bool classic)
+        {
+            var root = new VisualElement();
+            ModWindowFrame.Apply(root, bare: false, 0f, ModWindowStyle.Default, classic, opaque: true);
+            Assert.That(root.style.backgroundColor.value.a, Is.EqualTo(1f), "over the menu");
+            ModWindowFrame.Apply(root, bare: false, 0f, ModWindowStyle.Default, classic, opaque: false);
+            Assert.That(root.style.backgroundColor.value.a, Is.LessThan(1f), "on the HUD");
+            ModWindowFrame.Apply(root, bare: false, 0f, ModWindowStyle.Blitz, classic, opaque: true);
+            Assert.That(root.style.backgroundColor.value.a, Is.EqualTo(1f), "a blitz card over the menu too");
         }
 
         // ---- 5. The party's progress ------------------------------------------------------------------------------------
