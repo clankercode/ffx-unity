@@ -241,8 +241,10 @@ fn play(out: &Path) {
     wait_for(g, 20, "park", || unsafe { ffxu_is_paused(g) } == 1);
     assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
 
-    // Lane B468: the answer comes before the jump's update resets the event frame (see `landed` in
-    // the library's tests): wait for a later update than the request's own too.
+    // Lane B468: the answer comes before the move. The save block names Besaid in the update that
+    // answers; the event frame is reset in that same update, whose end advances `updates` (see
+    // `landed` in the library's tests). The game is parked here, so no update runs between the
+    // read and the request: the read's update plus one is still at least the answering update.
     let asked = state(g)["updates"].as_u64().unwrap();
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     step_until(g, 4000, "devsave 7", || {

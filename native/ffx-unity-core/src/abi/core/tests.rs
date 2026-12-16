@@ -41,12 +41,17 @@ fn state(g: *mut Game) -> serde_json::Value {
     serde_json::from_str(&text(g, ffxu_state)).unwrap()
 }
 
-/// Lane B468: whether a move that answered in update `answered` (`updates` of the state read with
-/// its answer) has landed in `map`, with more than `frames` frames of its own scene. A developer
-/// save, a load or a map jump answers in the update that copies the save block or queues the jump;
-/// the update that resets the event frame runs after it. The state read with the answer already
-/// names the new map but still counts the old scene's frames, so map and frame alone can hold one
-/// update early. Without the answer at hand, pass the `updates` read before the request, plus one.
+/// Lane B468: whether a move that answered in update `answered` has landed in `map`, with more than
+/// `frames` frames of its own scene. A developer save, a load or a map jump answers in the update
+/// that copies the save block or queues the jump; that same update's step resets the event frame,
+/// and only the update's end advances `updates`. So the state read with the answer already names
+/// the new map but still counts the old scene's frames: map and frame alone can pass inside the
+/// answering update.
+///
+/// `answered` must be at least the update that answered, never less. Read `updates` with the
+/// answer, or right after the request and add one (the update that answers is that one or the
+/// next). A read from before the request is no anchor: under load the ask can be any number of
+/// updates late, and the wait passes inside the window again.
 fn landed(s: &serde_json::Value, map: u64, answered: u64, frames: u64) -> bool {
     s["map"] == map
         && s["updates"].as_u64().is_some_and(|n| n > answered)
@@ -60,13 +65,18 @@ fn a_move_lands_after_the_update_that_answered_it() {
     };
     // Read with developer save 7's answer: Besaid in the save block, the title's 54 frames still counted.
     assert!(!landed(&sample(0x46, 63, 54), 0x46, 63, 30));
-    // The jump's update is over: the counter belongs to Besaid now.
+    // The answering update is over and the counter belongs to Besaid: too early in its frames.
     assert!(!landed(&sample(0x46, 64, 0), 0x46, 63, 30));
     assert!(landed(&sample(0x46, 94, 31), 0x46, 63, 30));
     assert!(!landed(&sample(0x46, 94, 30), 0x46, 63, 30));
     assert!(!landed(&sample(0x17, 94, 31), 0x46, 63, 30));
-    // Asked without the answer: the request's own update may be the one that answers.
+    // Asked without the answer: read after the request, plus one. The request's own update may be
+    // the one that answers, so that update must not count as landed either.
     assert!(!landed(&sample(0x46, 63, 54), 0x46, 62 + 1, 30));
+    assert!(!landed(&sample(0x46, 63, 54), 0x46, 63 + 1, 30));
+    // A read from before the request is no anchor. Asked two updates after that read (a slow test
+    // thread), the window state passes it, with no save allowed there.
+    assert!(landed(&sample(0x46, 63, 54), 0x46, 60 + 1, 30));
 }
 
 fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
@@ -1053,7 +1063,8 @@ fn headless_real_clock_and_besaid_devsave() {
             }
         );
         assert_eq!(load_code, 1, "round {round}: {result}");
-        // Lane B468 (`landed`): the load answers before its jump's update resets the event frame.
+        // Lane B468 (`landed`): read with the load's answer. That update's step jumps and resets
+        // the event frame; only its end advances `updates`.
         let answered = state(g)["updates"].as_u64().unwrap();
         assert_eq!(unsafe { ffxu_save_book(g) }, book);
         if through_load_page {
@@ -1148,7 +1159,8 @@ fn headless_real_clock_and_besaid_devsave() {
         });
         eprintln!("B66 map jump 70 -> 17: {jump_reply}");
         assert!(jump_reply.contains("map jump queued: room 17"), "{jump_reply}");
-        // Lane B468 (`landed`): the jump is queued before the update that lands in room 17.
+        // Lane B468 (`landed`): read with the reply. The update that queued the jump is the one
+        // whose step lands in room 17; only its end advances `updates`.
         let answered = state(g)["updates"].as_u64().unwrap();
         wait_for(g, || landed(&state(g), 17, answered, 15));
         eprintln!("B66 arrived at room 17 (bsvr00)");
