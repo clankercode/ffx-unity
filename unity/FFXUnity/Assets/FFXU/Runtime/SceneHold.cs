@@ -49,7 +49,7 @@ namespace FFXU.Runtime
         private static ushort _map = ushort.MaxValue;
         private static string _level = "";
         private static bool _leaderSeen, _counting, _told;
-        private static uint _since, _roomFirst, _drawnRun;
+        private static uint _since, _roomFirst, _drawnRun, _drawnLast;
 
         /// <summary>The rule on one update's facts (see the class).</summary>
         internal static bool Rule(bool playerControl, bool battle, bool mapChange, bool gameMenu, int saveAvailability,
@@ -87,7 +87,10 @@ namespace FFXU.Runtime
                 _roomFirst = s.Update;
             }
             bool drawn = !w.MapChange && LeaderDrawn(s.Actors);
-            _drawnRun = drawn ? _drawnRun + 1 : 0;
+            // updates in a row, not frames: many frames show one update (a fast display, a held or paused game)
+            if (!drawn) _drawnRun = 0;
+            else if (_drawnRun == 0 || s.Update != _drawnLast) _drawnRun++;
+            _drawnLast = s.Update;
             if (!_leaderSeen && _drawnRun >= SeenUpdates)
             {
                 _leaderSeen = true;
