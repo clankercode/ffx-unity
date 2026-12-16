@@ -915,6 +915,46 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void OnlyTheWordIsDrawnOverTheResultsAndAModsFieldHudStaysUnderThem()
+        {
+            // A mod's field HUD (a counter, a timer) shares the mod HUD layer with the words. Over the results' glass it
+            // showed for the last moments of a word that outlived its battle and dropped back under the glass when the
+            // word ended (at x2 and faster). While the layer is over the results only the words are drawn.
+            const string backdrop = "battle-results-backdrop", fieldHud = "FIELDHUD";
+            bool fieldHudShown(Rig rig) => rig.View.TryGetActiveLabelForTest(fieldHud, false, out _, out _, out _);
+            var root = new VisualElement();
+            using (var rig = new Rig(this, Once(
+                "ffxu.draw.group('counter', { anchor = 'top', show = 'field', width = 200, height = 40 })\n" +
+                "    ffxu.draw.text('label', { group = 'counter', text = '" + fieldHud + "', font = 'cinzel', size = 24 })\n" +
+                "    ffxu.float_word(20, 'CAPTURED')"), root: root))
+            {
+                rig.To(0.5);
+                Assert.That(fieldHudShown(rig), Is.False, "in a battle a field HUD is not shown");
+                rig.Host.Fire(ModEvent.BattleEnd);
+                for (int f = 0; f < 30; f++) rig.Tick(battle: false); // the battle's flag is down and the results are not up yet
+                Assert.That(LiveAndDrawn(rig), Is.True, "the word plays on");
+                Assert.That(fieldHudShown(rig), Is.True, "in the field the mod's HUD shows");
+
+                root.Add(new VisualElement { name = backdrop }); // the results come up a few frames after the flag
+                rig.Tick(battle: false);
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(1), "the layer is over the results");
+                Assert.That(LiveAndDrawn(rig), Is.True, "and the word is drawn over them");
+                Assert.That(fieldHudShown(rig), Is.False, "the rest of the mod HUD is not: it stays under the results' glass");
+                int frames = 0;
+                while (rig.View.LiveFloatWordCount == 1 && frames++ < 240)
+                {
+                    rig.Tick(battle: false);
+                    if (root.IndexOf(rig.View.RootLayerForTest) == 1)
+                        Assert.That(fieldHudShown(rig), Is.False, "not while the layer is over the results");
+                }
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "the word's time is up");
+                rig.Tick(battle: false);
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(0), "the layer is under the game's UI tier again");
+                Assert.That(fieldHudShown(rig), Is.True, "the mod's HUD is drawn again, under the results");
+            }
+        }
+
+        [Test]
         public void AWordQueuedAsItsBattleEndsIsStartedAndPlaysOn()
         {
             // A mod words the battle's last capture in battle_end, with the battle's flag already down

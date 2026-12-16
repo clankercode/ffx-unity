@@ -955,5 +955,26 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.Update);
             Assert.That(Last(_services, "tail"), Is.EqualTo("false"), "the next battle began: outside a battle nothing is queued again");
         }
+
+        [Test]
+        public void FloatWordsGraceEndsWhenEveryModIsUnloaded()
+        {
+            // Mods off and on again, or all of them reloaded, within the 2.5 s after a battle: no mod that runs now saw
+            // that battle's end, so outside a battle a word is not taken again until the next battle (review of B478)
+            _state.Battle = false;
+            WriteMod("again", 32, "ffxu.on('update', function() ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED'))) end)\n");
+            var host = CreateHost();
+            Assert.That(host.Find("again").Running, Is.True, host.Find("again").Error);
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "again"), Is.EqualTo("true"), "the battle just ended: its last word is taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            host.UnloadAll();
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "no mod is left: no word waits");
+            host.LoadAll(_modsDir, _bundledDir);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "again"), Is.EqualTo("false"), "loaded again in the field: no word is taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(0));
+        }
     }
 }
