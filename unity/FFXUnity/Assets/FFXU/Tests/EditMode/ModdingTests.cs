@@ -1973,6 +1973,64 @@ ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
         }
 
         [Test]
+        public void DamageTrackerKeepsTheLastBattlesNumbersAsThePast()
+        {
+            // Lane B472: the game never clears its damage-number list between battles, so the 9,999 that ended the
+            // last fight is still listed when the next begins. It must not be news there.
+            var d = new ModDamageTracker();
+            d.BeginUpdate(); d.EndUpdate(); // an empty first update: the first only remembers
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 0, 1), Is.True, "the hit that ends the fight");
+            d.EndUpdate();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 1, 1), Is.False, "the same number, older");
+            d.EndUpdate();
+            // The field: updates pass and nothing is observed
+            for (int i = 0; i < 5; i++) { d.BeginUpdate(); d.EndUpdate(inBattle: false); }
+            // The next battle: the same number, older still (it aged in updates the view never saw)
+            d.BattleStarted();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 3, 3), Is.False, "a number carried over from the last battle is no hit of this one");
+            d.EndUpdate();
+            // Nor is one first seen in these updates: no blow lands while a battle begins
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 9999, 0, 0, 0, 1), Is.False, "a battle's first updates announce nothing");
+            d.EndUpdate();
+            for (int i = 2; i < ModDamageTracker.BattleStartGraceUpdates; i++) { d.BeginUpdate(); d.EndUpdate(); }
+            Assert.That(d.InGrace, Is.False, "the fight is under way again");
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 0, 1), Is.True, "a real blow is news again");
+            d.EndUpdate();
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 9999, 0, 0, 1, 1), Is.False, "the same number, older");
+            d.EndUpdate();
+        }
+
+        [Test]
+        public void SlotHoldersTellAnotherMonsterInASlotFromTheSameOne()
+        {
+            var s = new SlotHolders();
+            Assert.That(s.Note(21, 140, false), Is.False, "first seen");
+            Assert.That(s.Note(21, 140, false), Is.False, "the same one, alive");
+            Assert.That(s.Note(21, 140, true), Is.False, "the same one, dead: its kill float stays");
+            Assert.That(s.Note(21, 140, false), Is.True, "back on its feet: a new target");
+            Assert.That(s.Note(21, 141, false), Is.True, "another monster in the slot");
+            Assert.That(s.Note(21, 141, false), Is.False);
+            Assert.That(s.Note(22, 141, false), Is.False, "another slot, first seen");
+            Assert.That(s.Note(3, 0, false), Is.False, "the party is not tracked");
+            Assert.That(s.Note(400, 5, false), Is.False, "no slot");
+            s.Reset();
+            Assert.That(s.Note(21, 140, false), Is.False, "a new battle: first seen again");
+            s.BeginUpdate();
+            Assert.That(s.Note(21, 140, false), Is.False, "the same one, still there");
+            s.EndUpdate();
+            s.BeginUpdate(); s.EndUpdate(); // it left the list
+            s.BeginUpdate();
+            Assert.That(s.Note(21, 140, false), Is.True, "the same kind back in the slot after leaving: a new target");
+            s.EndUpdate();
+        }
+
+        [Test]
         public void ABundledModLoadsAndThePlayersOwnWins()
         {
             string bundled = Path.Combine(_dir, ".bundled");
