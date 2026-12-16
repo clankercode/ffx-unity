@@ -101,11 +101,15 @@ namespace FFXU.Runtime
             public int NextToRequest;
             public int LoadedCount;
             public bool Loading;
+            /// <summary>Lane B462: the bank's closed-eye frame (the <c>_anim_n1_</c> texture), or -1 if it has none.</summary>
+            public readonly int ClosedEye = -1;
 
             public ModelBank(string model, string?[] texturePaths, Dictionary<uint, int> targetToMaterial)
             {
                 Model = model;
                 TexturePaths = texturePaths;
+                for (int i = 0; i < texturePaths.Length && ClosedEye < 0; i++)
+                    if (texturePaths[i] is { } path && path.IndexOf("_anim_n1_", StringComparison.OrdinalIgnoreCase) >= 0) ClosedEye = i;
                 Textures = new Texture2D?[texturePaths.Length];
                 TargetToMaterial = targetToMaterial;
                 TargetMaterials = new HashSet<int>(targetToMaterial.Values);
@@ -139,6 +143,18 @@ namespace FFXU.Runtime
         private readonly MaterialPropertyBlock _block = new();
         private readonly List<Material> _sharedMaterialsScratch = new();
         private readonly Dictionary<ushort, string> _lastTraced = new();
+        /// <summary>
+        /// Lane B462: per slot, the eye target and rect the game last drew an eye-frame layer in (its UV-mode layer 0, the
+        /// baked MAYA eye rect). The game only sends layers while one shows (a blink, an expression), so the rect a KO'd
+        /// character's closed eye is drawn in is the one remembered from its last blink.
+        /// </summary>
+        private readonly Dictionary<ushort, (uint Key, Layer Rect)> _eyes = new();
+        private readonly TargetState _shut = new() { LayerCount = 1, Flags = FlagUvMode };
+        /// <summary>B462 review: the slots whose eye target showed the closed-eye frame at their last <see cref="Apply"/>.</summary>
+        private readonly HashSet<ushort> _shownShut = new();
+
+        /// <summary>B462 review (self-test eye lines): true when <paramref name="slot"/>'s closed-eye frame was drawn last.</summary>
+        internal bool ShowsClosedEye(ushort slot) => _shownShut.Contains(slot);
         private int _uploadRevision = 1;
 
         internal int ActiveSlotCount => _bySlot.Count;
@@ -290,15 +306,24 @@ namespace FFXU.Runtime
             return bank;
         }
 
-        /// <summary>Applies (or clears) active character texture animation layers on one actor's renderers.</summary>
+        /// <summary>The closed-eye frame of <paramref name="bank"/> (its <c>_anim_n1_</c> texture), or -1.</summary>
+        internal static int ClosedEye(ModelBank bank) => bank.ClosedEye;
+
+        /// <summary>
+        /// Applies (or clears) active character texture animation layers on one actor's renderers. Lane B462: while
+        /// <paramref name="closed"/> (the character is knocked out), its eye target shows the closed-eye frame in the eye
+        /// rect the game last drew its eyes in, whatever the game shows there meanwhile; nothing if the game never did.
+        /// </summary>
         internal void Apply(
             ushort slot,
             string gameModel,
             string visualModel,
             ClassicLibrary.Instance? instance,
             ClassicLibrary? library,
-            ref ulong appliedHash)
+            ref ulong appliedHash,
+            bool closed = false)
         {
+            _shownShut.Remove(slot);
             if (instance == null || instance.Parts.Count == 0) return;
 
             // Only apply when the visual model matches the game model whose Mat_CTA UV layout is running.
@@ -317,7 +342,20 @@ namespace FFXU.Runtime
                 return;
             }
 
-            if (!_bySlot.TryGetValue(slot, out var states) || states.Count == 0)
+            bool any = _bySlot.TryGetValue(slot, out var states) && states.Count > 0;
+            if (any) RememberEyes(slot, states!);
+            int shutMaterial = -1;
+            if (closed && bank.ClosedEye >= 0 && bank.Textures[bank.ClosedEye] != null && _eyes.TryGetValue(slot, out var eye)
+                && bank.TargetToMaterial.TryGetValue(eye.Key, out shutMaterial))
+            {
+                _shut.Mesh = (ushort)(eye.Key >> 16);
+                _shut.Mat = (ushort)eye.Key;
+                var r = eye.Rect;
+                _shut.Layers[0] = new Layer((ushort)bank.ClosedEye, r.Tx, r.Ty, r.Sx, r.Sy);
+            }
+            else shutMaterial = -1;
+            if (shutMaterial >= 0) _shownShut.Add(slot);
+            if (!any && shutMaterial < 0)
             {
                 if (appliedHash != 0) ClearInstance(instance, ref appliedHash, bank);
                 return;
@@ -333,7 +371,13 @@ namespace FFXU.Runtime
                 }
             }
 
-            ulong hash = ComputeHash(states, bank);
+            ulong hash = any ? ComputeHash(states!, bank) : 14695981039346656037UL ^ (ulong)_uploadRevision;
+            if (shutMaterial >= 0)
+            {
+                var l = _shut.Layers[0];
+                hash = Mix(Mix(Mix(Mix(Mix(hash, 0xC105EDu), (uint)shutMaterial), FloatBits(l.Tx)), FloatBits(l.Ty)), FloatBits(l.Sx));
+                hash = hash == 0 ? 1UL : hash;
+            }
             if (hash == appliedHash) return;
             appliedHash = hash;
 
@@ -347,7 +391,7 @@ namespace FFXU.Runtime
                 for (int sub = 0; sub < part.MaterialIndices.Length; sub++)
                 {
                     int gltfMat = part.MaterialIndices[sub];
-                    TargetState? matched = FindTargetForMaterial(states, bank, gltfMat);
+                    TargetState? matched = gltfMat == shutMaterial ? _shut : any ? FindTargetForMaterial(states!, bank, gltfMat) : null;
                     if (matched != null)
                     {
                         ApplyTargetToSubmesh(renderer, sub, matched, bank);
@@ -406,7 +450,17 @@ namespace FFXU.Runtime
             renderer.SetPropertyBlock(_block, submesh);
         }
 
-        internal void ClearSlot(ushort slot) => _lastTraced.Remove(slot);
+        internal void ClearSlot(ushort slot) { _lastTraced.Remove(slot); _eyes.Remove(slot); }
+
+        /// <summary>Lane B462: remembers where the game draws <paramref name="slot"/>'s eye frames (see <see cref="_eyes"/>).</summary>
+        private void RememberEyes(ushort slot, List<TargetState> states)
+        {
+            for (int i = 0; i < states.Count; i++)
+            {
+                var t = states[i];
+                if (t.IsUvMode && t.LayerCount > 0) { _eyes[slot] = (t.Key, t.Layers[0]); return; }
+            }
+        }
 
         internal bool HasActiveSlot(ushort slot) => _bySlot.TryGetValue(slot, out var list) && list.Count > 0;
 
@@ -584,6 +638,7 @@ namespace FFXU.Runtime
             _loadingBanks.Clear();
             _loads.Clear();
             _lastTraced.Clear();
+            _eyes.Clear();
             ActiveTargetCount = 0;
         }
     }
