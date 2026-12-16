@@ -717,7 +717,7 @@ end, "Gives Yuna 1,000 AP, paid as battle AP")
 
 ### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`api = 29`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+`StreamingAssets/mods/grant-ap` (`api = 35`, `cheats = true`, off by default) organizes its Esc › Mods actions into
 collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party); **Party
 Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
 `×1` and a `×99` button: **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
@@ -730,6 +730,12 @@ name of the sphere in the player's language (`ffxu.data.item_name`, [API 29](#ap
 with a game: before one is loaded the buttons read `item 0x2046 ×1`, and the mod asks again when a map loads or a menu
 opens. It refuses in battle before asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat
 mods too.
+
+Above the sections, a checkbox row **Show party status window** ([API 35](#api-version-35); not a cheat, so it works
+with cheat mods off too) opens the **Party Status** window: a table of each party member's S.Lv to spend, every S.Lv
+ever gained and the AP toward the next one with its bar. The numbers are the game's own party data, read again as AP
+is granted or won, so the window keeps up with a grant and with a battle. It stays over the Esc menu, its `[×]` closes
+it, and it reopens where it was dragged. Each grant's result is written whole in the page's Output box (API 35).
 
 ## API version 13
 
@@ -1684,6 +1690,88 @@ FFXU reads them from the room's own script, and lets a cheat mod set one.
 The bundled mod *Room Flags* (`StreamingAssets/mods/room-flags`, off until enabled, `cheats = true`) shows these on the
 Esc › Mods page: one row a flag with *Set v* and *Set v & reload* buttons for the values the script tests.
 
+## API version 35
+
+`api = 35` in `mod.toml` (lane B422, grant-party-window). Everything in API 1 to 34
+stays; a mod at `api = 34` or lower sees none of the API 35 additions.
+
+### The Output box on the Mods page
+
+Every mod's page in Esc › Mods has an **Output** box (lane B422), under its rows: what the mod's actions said, the
+newest last, up to 8 lines, each whole (2,000 characters at most, then "…"), in a smaller font, scrolling when there is
+more than fits. A line is added when an action answers something: what the mod said with `ffxu.ui.toast` while the menu
+was open (whole, where the toast's own row shows 120 characters), or the reason a refused action gives. A refusal, or a
+mod that stopped, is drawn in the error colour. **Clear** empties the box. A mod does nothing for it: older mods' pages
+have it too.
+
+### Windows over FFXU's Esc menu, a window's close box, and where it reopens (`ffxu.ui.window`)
+
+| In the window's table | What it does |
+| --- | --- |
+| `"pc_menu"` in `show` | The window shows while FFXU's Esc menu is open, over the menu. A movie, the map, a save screen, the game's own Esc menu, a name entry or the sphere screen hide it, as they hide the other windows. |
+| `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
+| `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
+| `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
+
+The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
+edge at the nearest and 48 px of it in view whatever its size.
+
+### The table item (`"table"`)
+
+```lua
+{ "table", columns, rows, id = "party", size = 13, max_height = 0 }
+```
+
+A grid with a head: a column a label, numbers to the right, a bar under a cell, a colour a row. `columns` is an array
+(at most 8): a string is a left-aligned column with that label; a table `{ label =, align = "left" | "center" | "right",
+width = }` says more (`width` in pixels; 0, the default, is as wide as the column's widest text). The first column takes
+the width the window has left and wraps its text there. `rows` is an array (at most 64) of rows; a row is an array of
+cells, one a column (more are dropped), with fields of its own: `color` (its text colour), `muted = true` (drawn dim)
+and `highlight = true` (a lighter background). A cell is:
+
+- a string, or a number (whole ones plain, the rest with up to two decimals);
+- a table `{ text =, color =, bar = }`: `text` (a string or a number), `color` the cell's own, and `bar` a number from
+  0 to 1: a bar under the cell, that full.
+
+A colour is a string: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a name from `ModColors.Names` (`"gold"`, `"muted"`, ...).
+`ffxu.ui.set(window, "party", rows)` sets the rows alone; the columns stay. Only what changed is drawn again: the same
+rows cost nothing per frame. `max_height` (pixels) scrolls a long table inside the window.
+
+### The party's progress, read-only (`ffxu.party.progress`)
+
+`ffxu.party.progress()` answers an array of the seven party members, read-only (`nil` and a reason with no game loaded):
+`{ index, name, joined, slv, slv_spent, slv_total, ap, ap_next }`. `index` is 0..6 and `name` is the save's own;
+`joined` is true for a member in the party now; `slv` is the sphere levels to spend and `slv_spent` the ones used on the
+grid (`slv_total` every one ever gained: their sum); `ap` is the AP toward the next sphere level and `ap_next` the AP
+that level needs (0 at the last one). They are the game's own party data, read when a mod asks: a mod keeps none of it.
+The table is the host's and is filled again at each call (copy what must outlive the call).
+
+`ffxu.on("party_changed", fn)`: `fn()`, with no arguments, in the frame the party's progress changed (AP gained, a
+sphere level spent or gained, a member joining) and once when a game loads. FFXU reads the party once a frame for it,
+and only while some mod handles the event.
+
+### Checkbox rows (`ffxu.menu.toggle`)
+
+`ffxu.menu.toggle(id, label, fn[, opts])`: a checkbox row on the mod's page, placed as `ffxu.menu.action` places a row
+(the rows without a section first, then each section's rows under its header), under the same rules for `id` and
+`label`; the same `id` registers it again. Confirm runs `fn` under the event budget; its answer (`true` or `false`) is
+the row's new state, and with no answer the state flips. `opts` holds `description`, `section` and `checked` (the state
+as it is registered: the mod's own, as the host keeps none across a reload).
+
+```lua
+local open = false
+ffxu.menu.toggle("status-window", "Show party status window", function()
+  open = not open
+  return open
+end, { description = "A window with the party's sphere levels and AP.", checked = open })
+```
+
+### The bundled mod: Grant AP & Spheres
+
+Its checkbox row opens the **Party Status** window: a table (Member, S.Lv, S.Lv total, AP to next S.Lv) from
+`ffxu.party.progress()`, set again on `party_changed`; draggable, `closable`, `remember`, and shown in the field, in
+battle and over the Esc menu (`StreamingAssets/mods/grant-ap/main.lua`, section 6).
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1724,6 +1812,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
+  table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
+  0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
+  player left it, inside the screen; a drag past the screen keeps the window in it; `pc_menu` windows over the Esc menu
+  alone; `ffxu.party.progress` (nil with no game, read-only, `party_changed` on a change only); checkbox rows; a
+  toast's whole text. The Mods page's output box: a long result whole (never cut with "…"), the newest last, the last
+  8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
+  counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
+  reads it again after a grant, drags it, and closes and reopens it in place.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
