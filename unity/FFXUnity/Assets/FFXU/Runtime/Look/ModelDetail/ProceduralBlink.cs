@@ -9,9 +9,10 @@ using UnityEngine;
 namespace FFXU.Runtime.Looks.ModelDetail
 {
     /// <summary>
-    /// Unlike <c>c00x</c> (which blinks via <c>txAn</c> eye-texture swaps) and <c>c107</c> Rikku (which also carries
-    /// <c>txAn</c>), high-detail cutscene models <c>c101</c>–<c>c106</c> and <c>c108</c> blink via upper-eyelid bones
-    /// rotated around local +X (~34 degrees, verified from <c>c102</c>'s resident blink motion).
+    /// Unlike <c>c00x</c> (which blinks via <c>txAn</c> eye-texture swaps), high-detail cutscene models
+    /// <c>c101</c>–<c>c108</c> blink via upper-eyelid bones rotated around local +X (~34 degrees, verified from
+    /// <c>c102</c>'s resident blink motion). Lane B462: <c>c107</c> Rikku was once left to a <c>txAn</c> that no code
+    /// drives on the swapped model; she has her lids now. A KO'd party member's lids shut (<see cref="Shut"/>).
     /// <para>
     /// Installed only on swapped <c>c00x -&gt; c10x</c> field instances (never on native cutscene <c>c10x</c> actors).
     /// On Auron (<c>c103</c>) and Lulu (<c>c106</c>), only the single visible eye's upper eyelid bone is driven
