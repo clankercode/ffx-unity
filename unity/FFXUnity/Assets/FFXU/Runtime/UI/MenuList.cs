@@ -83,6 +83,17 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal bool FitLongLabels { get; set; }
         /// <summary>
+        /// Lane B441: with <see cref="FitLongLabels"/>, for a list whose rows wrap (the stylesheet sends what has no room
+        /// beside the name under it): the name is fitted to the row beside its cursor alone, not to what is left of a
+        /// single line. Enabled on the battle Target list.
+        /// </summary>
+        internal bool WrapUnderName { get; set; }
+        /// <summary>
+        /// On a wrapping row's body while its name is shown on two lines (a tier of <see cref="BattleListRowFit"/> that
+        /// no name of the game's needs): the stylesheet gives it the height of those lines and of the HP's (lane B441).
+        /// </summary>
+        internal const string BodyTallClass = "ui-row-body-tall";
+        /// <summary>
         /// When true (default), moving the mouse over a row selects it immediately. Set false (lanes B70/B85/B102)
         /// for views where hover highlights visually via CSS only and clicks select/confirm.
         /// </summary>
@@ -250,6 +261,12 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// The element a row's parts (its name, cursor, count and whatever is added to it) are children of: for a list
+        /// that wraps (<see cref="WrapUnderName"/>) the row's body, where they wrap; else the row.
+        /// </summary>
+        internal VisualElement RowHost(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Host : null;
+
         internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
         internal int RowIcon(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows ? _rows[i].Icon.IconIndex : -1;
@@ -291,7 +308,7 @@ namespace FFXU.Runtime.UI
             while (_rows.Count < text.Count)
             {
                 int i = _rows.Count;
-                var row = new Row(Root, i);
+                var row = new Row(Root, i, WrapUnderName);
                 row.Text.enableRichText = RichText;
                 // A hover picks only when the pointer itself moves (lane B21): rows that move or change under a still
                 // pointer (a list opening, a help line growing) send it an enter but no move, so they don't pick.
@@ -354,9 +371,9 @@ namespace FFXU.Runtime.UI
                 if (icon >= 0 && row.Icon == null)
                 {
                     row.Icon = new ItemIconElement();
-                    int textIndex = row.Element.IndexOf(row.Text);
-                    if (textIndex >= 0) row.Element.Insert(textIndex, row.Icon);
-                    else row.Element.Add(row.Icon);
+                    int textIndex = row.Host.IndexOf(row.Text);
+                    if (textIndex >= 0) row.Host.Insert(textIndex, row.Icon);
+                    else row.Host.Add(row.Icon);
                 }
                 if (row.Icon != null) row.Icon.SetIcon(icon);
                 var gearMark = gearMarks != null && i < gearMarks.Count ? gearMarks[i] : EquipmentMarks.EquipmentMark.None;
@@ -364,9 +381,9 @@ namespace FFXU.Runtime.UI
                 {
                     row.GearMark = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
                     row.GearMark.AddToClassList("ui-gear-mark");
-                    int textIndex = row.Element.IndexOf(row.Text);
-                    if (textIndex >= 0) row.Element.Insert(textIndex, row.GearMark);
-                    else row.Element.Add(row.GearMark);
+                    int textIndex = row.Host.IndexOf(row.Text);
+                    if (textIndex >= 0) row.Host.Insert(textIndex, row.GearMark);
+                    else row.Host.Add(row.GearMark);
                 }
                 if (row.GearMark != null)
                 {
@@ -380,7 +397,7 @@ namespace FFXU.Runtime.UI
                     }
                 }
                 string count = counts != null && i < counts.Count ? counts[i] : "";
-                if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Element, "ui-count"); }
+                if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Host, "ui-count"); }
                 if (row.Count != null) { Ui.Text(row.Count, count); Ui.Show(row.Count, count.Length > 0); }
                 Ui.Text(row.Mark, i == cursor ? "▸" : "");
                 row.Element.EnableInClassList("ui-row-selected", i == cursor);
@@ -413,27 +430,28 @@ namespace FFXU.Runtime.UI
             return w;
         }
 
-        private void UpdateRowLabelFit(Row row)
+        private void UpdateRowLabelFit(Row row) => UpdateRowLabelFit(row, out _);
+
+        /// <summary>As above; <paramref name="room"/>: the room the name has beside its cursor (NaN: none found).</summary>
+        private void UpdateRowLabelFit(Row row, out float room)
         {
+            room = float.NaN;
             string labelText = row.Text.text;
             if (string.IsNullOrEmpty(labelText))
             {
-                if (row.FitTier != LabelFitTier.Normal)
-                {
-                    row.FitTier = LabelFitTier.Normal;
-                    BattleListRowFit.ApplyTier(row.Text, LabelFitTier.Normal);
-                }
+                if (row.FitTier != LabelFitTier.Normal) ApplyFit(row, LabelFitTier.Normal);
                 return;
             }
             float rowInner = row.Element.contentRect.width;
             if (!float.IsFinite(rowInner) || rowInner <= 1f || row.Text.panel == null) return;
 
             float used = SiblingOuterWidth(row.Mark, 22f);
-            if (row.Icon != null && row.Icon.style.display.value != DisplayStyle.None)
+            // a wrapping row (<see cref="WrapUnderName"/>) sends these under the name when they have no room beside it
+            if (!WrapUnderName && row.Icon != null && row.Icon.style.display.value != DisplayStyle.None)
                 used += SiblingOuterWidth(row.Icon, 24f);
-            if (row.GearMark != null && row.GearMark.style.display.value != DisplayStyle.None)
+            if (!WrapUnderName && row.GearMark != null && row.GearMark.style.display.value != DisplayStyle.None)
                 used += SiblingOuterWidth(row.GearMark, 25f);
-            if (row.Count != null && row.Count.style.display.value != DisplayStyle.None)
+            if (!WrapUnderName && row.Count != null && row.Count.style.display.value != DisplayStyle.None)
             {
                 float cw = row.Count.layout.width;
                 if (!float.IsFinite(cw) || cw <= 0.1f) cw = 0f;
@@ -461,30 +479,59 @@ namespace FFXU.Runtime.UI
 
             float avail = rowInner - used - textExtra;
             if (avail <= 1f) return;
+            room = avail;
 
             float rawW = row.Text.MeasureTextSize(labelText, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
             float baseW = BattleListRowFit.NormalizeWidthToBase(row.Text, row.FitTier, rawW, labelText.Length);
             var want = BattleListRowFit.ChooseTier(avail, baseW, BattleListRowFit.BaseFontSize, labelText.Length);
-            if (want != row.FitTier)
-            {
-                row.FitTier = want;
-                BattleListRowFit.ApplyTier(row.Text, want);
-            }
+            if (want != row.FitTier) ApplyFit(row, want);
         }
 
+        /// <summary>
+        /// Shows <paramref name="tier"/> on a row's name. The layout keeps the row's old size until the styles are computed
+        /// again (the next layout), so <see cref="FitIsStale"/> holds until then.
+        /// </summary>
+        private static void ApplyFit(Row row, LabelFitTier tier)
+        {
+            row.FitTier = tier;
+            BattleListRowFit.ApplyTier(row.Text, tier);
+            row.FitShownSize = row.Text.resolvedStyle.fontSize;
+            row.Body?.EnableInClassList(BodyTallClass, tier == LabelFitTier.TwoLine);
+        }
+
+        /// <summary>
+        /// Whether a tier was applied since the styles were last computed: the name still measures at its old size, and a
+        /// decision taken from that would step down once more for the same lack of room (lane B441).
+        /// </summary>
+        private static bool FitIsStale(Row row)
+        {
+            float size = row.Text.resolvedStyle.fontSize;
+            return float.IsFinite(row.FitShownSize) && float.IsFinite(size) && System.Math.Abs(size - row.FitShownSize) < .01f;
+        }
+
+        /// <summary>
+        /// After a layout: a name the fit finds room for but the layout cuts all the same (its sizes are an estimate of the
+        /// font's) steps down one tier.
+        /// </summary>
         private void VerifyRowLabelFitAfterLayout(Row row)
         {
             if (row.FitTier >= LabelFitTier.TwoLine || row.Text.panel == null) return;
             string labelText = row.Text.text;
             if (string.IsNullOrEmpty(labelText)) return;
             float cw = row.Text.contentRect.width;
+            // lane B441: in a row that wraps (<see cref="WrapUnderName"/>) the name has a whole line to itself: whether it
+            // is cut is told by its own width against the room the fit takes (beside its cursor alone), not by the width
+            // the layout last gave its label. The fit is asked first, by that room, with the layout as laid out.
+            if (WrapUnderName)
+            {
+                var shown = row.FitTier;
+                UpdateRowLabelFit(row, out float room);
+                if (row.FitTier != shown || FitIsStale(row)) return;
+                cw = room;
+            }
             if (!float.IsFinite(cw) || cw <= 1f) return;
             float needed = row.Text.MeasureTextSize(labelText, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
-            if (needed > cw + 0.5f)
-            {
-                row.FitTier = (LabelFitTier)((int)row.FitTier + 1);
-                BattleListRowFit.ApplyTier(row.Text, row.FitTier);
-            }
+            if (needed > cw + 0.5f) ApplyFit(row, (LabelFitTier)((int)row.FitTier + 1));
         }
 
         /// <summary>Walks the game cursor directly to <paramref name="gameRow"/> (used by favourites-first layout navigation).</summary>
@@ -613,6 +660,15 @@ namespace FFXU.Runtime.UI
         private sealed class Row
         {
             internal readonly VisualElement Element;
+            /// <summary>
+            /// Where the row's parts lie when the list wraps (<see cref="WrapUnderName"/>): a body that wraps, holding the
+            /// height of a row of one line whatever its lines add up to (the stylesheet sizes it; lane B441). The layout
+            /// counts a wrapping element's min-height on every line of it (a two-line row came out twice as tall), so the
+            /// height is the body's own, not a min-height.
+            /// </summary>
+            internal readonly VisualElement? Body;
+            /// <summary>The element the row's parts are children of: <see cref="Body"/> where there is one, else the row.</summary>
+            internal VisualElement Host => Body ?? Element;
             internal readonly Label Mark, Text;
             internal ItemIconElement Icon;
             internal Label GearMark;
@@ -622,13 +678,21 @@ namespace FFXU.Runtime.UI
             internal string FitText = "", FitCount = "";
             internal bool FitIcon, FitGear;
             internal LabelFitTier FitTier;
-            internal Row(VisualElement parent, int index)
+            /// <summary>The name's resolved font size as last laid out when a tier was applied (<see cref="FitIsStale"/>).</summary>
+            internal float FitShownSize = float.NaN;
+            internal Row(VisualElement parent, int index, bool wrapped)
             {
                 Element = new VisualElement { name = "row-" + index };
                 Element.AddToClassList("ui-row");
                 parent.Add(Element);
-                Mark = Ui.Label(Element, "ui-cursor");
-                Text = Ui.Label(Element);
+                if (wrapped)
+                {
+                    Body = new VisualElement { name = "row-body", pickingMode = PickingMode.Ignore };
+                    Body.AddToClassList("ui-row-body");
+                    Element.Add(Body);
+                }
+                Mark = Ui.Label(Host, "ui-cursor");
+                Text = Ui.Label(Host);
                 Text.AddToClassList("ui-row-label");
             }
         }
