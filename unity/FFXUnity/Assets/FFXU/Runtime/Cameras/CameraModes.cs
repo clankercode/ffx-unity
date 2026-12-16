@@ -62,6 +62,16 @@ namespace FFXU.Runtime.Cameras
         public double CostMs { get; private set; }
         /// <summary>For the self-check: the third-person orbit's yaw (degrees, Unity's) and zoom.</summary>
         internal float OrbitYaw { get => _yaw; set => _yaw = value; }
+
+        /// <summary>Self-tests (lane B445): put the drawn free camera at <paramref name="position"/>, looking at <paramref name="target"/>.</summary>
+        internal void PlaceFreeForTest(Vector3 position, Vector3 target)
+        {
+            var look = Quaternion.LookRotation(target - position).eulerAngles;
+            _freePosition = position;
+            _yaw = Mathf.Repeat(look.y, 360);
+            _pitch = Mathf.Clamp(Normal(look.x), -89f, 89f);
+            _freeFromCamera = false;
+        }
         internal float Zoom { get => _zoom; set => _zoom = Mathf.Clamp(value, MinZoom, MaxZoom); }
         /// <summary>The walk mesh's floor field of the room is known (the boom's wall clamp works).</summary>
         internal bool HasWalls => _walk != null;

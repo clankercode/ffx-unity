@@ -19,10 +19,10 @@ namespace FFXU.Tests
         /// <summary>Via Purifico (map 198) as the native scan lists it: the slammed gate and the puzzle gate.</summary>
         private const string PurificoJson =
             "{\"ready\":true,\"map\":198,\"event\":\"bvyt0900\",\"entrance\":0,\"flags\":[" +
-            "{\"save_offset\":503,\"var_offset\":11,\"label\":\"Object 9\",\"value\":0,\"values\":[0,1],\"one_way\":true," +
+            "{\"save_offset\":503,\"var_offset\":11,\"label\":\"Map group 9\",\"value\":0,\"values\":[0,1],\"one_way\":true," +
             "\"readers\":[{\"worker\":22,\"kind\":\"Actor\",\"object\":9,\"when\":\"== 1\",\"effects\":[\"SetPos\",\"IdSetMapTable 49=0\"]}]," +
             "\"writers\":[{\"worker\":43,\"kind\":\"Logic\",\"value\":1}]}," +
-            "{\"save_offset\":504,\"var_offset\":12,\"label\":\"Object 8\",\"value\":1,\"values\":[0,1],\"one_way\":true," +
+            "{\"save_offset\":504,\"var_offset\":12,\"label\":\"Map group 8\",\"value\":1,\"values\":[0,1],\"one_way\":true," +
             "\"readers\":[{\"worker\":21,\"kind\":\"Actor\",\"object\":8,\"when\":\"== 1\",\"effects\":[\"SetPos\",\"IdSetMapTable 48=1\"]}," +
             "{\"worker\":65,\"kind\":\"LineSensor\",\"object\":null,\"when\":\"!= 1\",\"effects\":[\"IdSetMapTable 48=1\"]}]," +
             "\"writers\":[{\"worker\":65,\"kind\":\"LineSensor\",\"value\":1}]}" +
@@ -175,7 +175,7 @@ namespace FFXU.Tests
             Assert.That(mod.Running, Is.True, mod.Error);
             string all = string.Join("\n", _services.Logged);
             Assert.That(Logged("reader", "room=198 bvyt0900 e0 ready=true n=2"), Is.True, all);
-            Assert.That(Logged("reader", "flag=0x1f8 Object 8 v=1 oneway=true vals=0,1"), Is.True, all);
+            Assert.That(Logged("reader", "flag=0x1f8 Map group 8 v=1 oneway=true vals=0,1"), Is.True, all);
             Assert.That(Logged("reader", "reader=21 Actor obj=8 == 1 IdSetMapTable 48=1"), Is.True, all);
             Assert.That(Logged("reader", "sensor-obj=nil writer=65 LineSensor 1"), Is.True, all);
             Assert.That(Logged("reader", "ro=false,false,false"), Is.True, all);
@@ -210,12 +210,12 @@ namespace FFXU.Tests
             Assert.That(_services.Applied[0], Is.EqualTo("{\"op\":\"set_room_flag\",\"map\":198,\"save_offset\":504,\"value\":0,\"reload\":true}"));
             Assert.That(Logged("editor", "q=true:nil"), Is.True, string.Join("\n", _services.Logged));
 
-            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_room_flag\",\"map\":198,\"save_offset\":504,\"label\":\"Object 8\"," +
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_room_flag\",\"map\":198,\"save_offset\":504,\"label\":\"Map group 8\"," +
                 "\"value_before\":1,\"value_after\":0,\"changed\":true,\"reloaded\":true,\"reload_needed\":false}";
             host.PollCheats();
             Assert.That(host.PendingGrants, Is.EqualTo(0));
-            Assert.That(Logged("editor", "cb=true Object 8 1>0 reloaded=true"), Is.True, string.Join("\n", _services.Logged));
-            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor" && !t.Error && t.Text.Contains("Object 8 = 0")));
+            Assert.That(Logged("editor", "cb=true Map group 8 1>0 reloaded=true"), Is.True, string.Join("\n", _services.Logged));
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t => t.Mod == "editor" && !t.Error && t.Text.Contains("Map group 8 = 0")));
             Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "editor" && l.Text.Contains("save+0x1f8") && l.Text.Contains("room reloading")));
         }
 
@@ -270,7 +270,7 @@ namespace FFXU.Tests
 
             var gate = mod.Actions.FirstOrDefault(a => a.Id == "flag-1f8");
             Assert.That(gate, Is.Not.Null, string.Join(", ", mod.Actions.Select(a => a.Id)));
-            Assert.That(gate.Label, Is.EqualTo("Object 8 · save+0x1f8 = 1 · one-way"));
+            Assert.That(gate.Label, Is.EqualTo("Map group 8 · save+0x1f8 = 1 · one-way"));
             Assert.That(gate.SectionId, Is.EqualTo("flags"));
             Assert.That(gate.Buttons.ConvertAll(b => b.Id), Is.EqualTo(new[] { "set-0", "reload-0", "set-1", "reload-1" }));
             Assert.That(mod.Actions.Any(a => a.Id == "flag-1f7"), Is.True);
@@ -302,7 +302,7 @@ namespace FFXU.Tests
             {
                 if (i > 0) sb.Append(',');
                 sb.Append("{\"save_offset\":").Append(0x200 + i).Append(",\"var_offset\":").Append(0x14 + i)
-                  .Append(",\"label\":\"Object ").Append(i).Append("\",\"value\":0,\"values\":[0,1,2,3,4],\"one_way\":false,")
+                  .Append(",\"label\":\"Map group ").Append(i).Append("\",\"value\":0,\"values\":[0,1,2,3,4],\"one_way\":false,")
                   .Append("\"readers\":[{\"worker\":1,\"kind\":\"Actor\",\"object\":").Append(i)
                   .Append(",\"when\":\"== 1\",\"effects\":[\"SetPos\"]}],\"writers\":[]}");
             }

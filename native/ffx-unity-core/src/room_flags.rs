@@ -6,8 +6,8 @@
 //!
 //! Event scripts keep room progress in storage 0 variables, which live in the save block at
 //! `g_SaveData + 0x1ec + offset` (`docs/formats/save.md`). Some are set once and never cleared in that room: Via
-//! Purifico (`bvyt0900`, map 198) slams its first gate (worker 21, map object 8) when the player crosses line sensor
-//! 65, sets `v9` (`save + 0x1f8`) to 1, and from then on worker 21's entry 0 places the gate closed
+//! Purifico (`bvyt0900`, map 198) slams its first gate (worker 21, map group 8) when the player crosses line sensor
+//! 65, sets `v9` (`save + 0x1f8`) to 1, and from then on worker 21 (map group 8) places the gate closed
 //! (`SetPos y -0.1`, `IdSetMapTable(48, 1)`) every time the room loads. A player warped back to entrance 0 (B66
 //! room warp) is then outside a gate the game never reopens. That is the game's own state, not an FFXU write; this
 //! module finds every such flag in any room so a cheat page can show and set it.
@@ -45,7 +45,7 @@ const BLOCK_CODE: u32 = 0x30;
 const MAX_BLOCK_BYTES: u32 = 4 * 1024 * 1024;
 /// Variable types the edit may write: 0 `u8`, 1 `i8` (`AtelGetRealVarAdrs`).
 const BYTE_TYPES: [u32; 2] = [0, 1];
-/// `Native_0004_WorkerSetType4(id)`: binds a worker to map object `id`.
+/// `Native_0004_WorkerSetType4(id)`: binds a worker to map group `id` (the meshes' `m_groupID`).
 const NATIVE_MAP_OBJECT: u16 = 0x0004;
 
 /// Natives whose call under a flag test makes the flag a room flag: they move, open, close, hide or block things.
@@ -150,7 +150,7 @@ fn ops() -> &'static Ops {
 pub struct Reader {
     pub worker: u16,
     pub kind: u16,
-    /// The map object the worker is bound to (`WorkerSetType4` in entry 0).
+    /// The map group the worker is bound to (`WorkerSetType4` in entry 0; the meshes' `m_groupID`).
     pub object: Option<i32>,
     pub equal: bool,
     pub value: i32,
@@ -198,7 +198,8 @@ impl RoomFlag {
         v
     }
 
-    /// A short name: the map objects it moves, else the workers that test it.
+    /// A short name: the map groups it moves (`WorkerSetType4(id)` binds a worker to map group `id`, the meshes'
+    /// `m_groupID`, not their object id), else the workers that test it.
     #[must_use]
     pub fn label(&self) -> String {
         let mut objects: Vec<i32> = self.readers.iter().filter(|r| !r.effects.is_empty()).filter_map(|r| r.object).collect();
@@ -206,7 +207,7 @@ impl RoomFlag {
         objects.dedup();
         if !objects.is_empty() {
             let list: Vec<String> = objects.iter().map(i32::to_string).collect();
-            return format!("{} {}", if objects.len() == 1 { "Object" } else { "Objects" }, list.join(", "));
+            return format!("{} {}", if objects.len() == 1 { "Map group" } else { "Map groups" }, list.join(", "));
         }
         let mut workers: Vec<u16> = self.readers.iter().filter(|r| !r.effects.is_empty()).map(|r| r.worker).collect();
         workers.sort_unstable();
@@ -585,7 +586,7 @@ mod tests {
     /// Via Purifico's first two gates and the line sensor that slams the first one, as `bvyt0900` has them.
     fn via_purifico() -> Fake {
         let pushimm = |v: i32| ("pushimm", Some(v));
-        // worker 0: gate object 8, closed when v1 (storage 0 +0xc) == 1
+        // worker 0: gate in map group 8, closed when v1 (storage 0 +0xc) == 1
         let (gate8, gate8_labels) = asm(&[
             pushimm(8),
             ("func_facc", Some(0x0004)),
@@ -679,7 +680,7 @@ mod tests {
         assert_eq!(offsets, vec![0x1ec + 0xb, 0x1ec + 0xc], "only the two gate flags: {flags:#?}");
 
         let slam = find(&flags, 0x1f8).expect("gate 8 flag");
-        assert_eq!(slam.label(), "Object 8");
+        assert_eq!(slam.label(), "Map group 8");
         let gate = slam.readers.iter().find(|r| r.worker == 0).expect("gate 8 reads it");
         assert_eq!((gate.object, gate.equal, gate.value), (Some(8), true, 1));
         assert_eq!(gate.effects, vec!["SetPos".to_string(), "IdSetMapTable 48=1".to_string()]);
@@ -690,7 +691,7 @@ mod tests {
         assert_eq!(slam.values(), vec![0, 1]);
 
         let open = find(&flags, 0x1f7).expect("gate 9 flag");
-        assert_eq!(open.label(), "Object 9");
+        assert_eq!(open.label(), "Map group 9");
         assert_eq!(open.writers, vec![Writer { worker: 3, kind: 4, value: Some(1) }]);
         assert!(find(&flags, 0x1ec + 0x20).is_none(), "a flag without a door effect is not listed");
     }
@@ -723,7 +724,7 @@ mod tests {
         assert_eq!(j["var_offset"], 0xc);
         assert_eq!(j["value"], 1);
         assert_eq!(j["one_way"], true);
-        assert_eq!(j["label"], "Object 8");
+        assert_eq!(j["label"], "Map group 8");
         assert_eq!(j["values"], json!([0, 1]));
         assert_eq!(j["readers"][0]["when"], "== 1");
         assert_eq!(j["readers"][0]["kind"], "Actor");
@@ -731,7 +732,7 @@ mod tests {
     }
 
     /// Game-gated census: the shipped Via Purifico script (`bvyt0900`, map 198) lists its first gate's flag at
-    /// `save + 0x1f8` (worker 21, object 8, closed while it is 1, set once by line sensor 65) and the second gate's
+    /// `save + 0x1f8` (worker 21, map group 8, closed while it is 1, set once by line sensor 65) and the second gate's
     /// at `save + 0x1f7` (worker 22, object 9, opened while it is 1, set by worker 43).
     #[test]
     fn via_purifico_census_matches_the_shipped_script() {
@@ -749,7 +750,7 @@ mod tests {
         assert!(gate.effects.iter().any(|e| e == "IdSetMapTable 48=1"), "{gate:?}");
         assert_eq!(slam.writers, vec![Writer { worker: 65, kind: 5, value: Some(1) }]);
         assert!(slam.one_way());
-        assert_eq!(slam.label(), "Object 8");
+        assert_eq!(slam.label(), "Map group 8");
 
         let open = find(&flags, 0x1f7).expect("save+0x1f7 is listed");
         let gate9 = open.readers.iter().find(|r| r.worker == 22).expect("worker 22 tests it");
