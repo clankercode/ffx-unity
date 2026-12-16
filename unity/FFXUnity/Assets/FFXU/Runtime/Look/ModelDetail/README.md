@@ -45,8 +45,12 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
      game then runs no cloth for it) are driven by the C# cloth (`Effects/ClothFallback.cs`); when the game's cloth
      comes back the surface blends into it over 6 game updates. Census: `ClothFallbackTests.EveryPartyClothPartIsDriven`
      (147 parts over c001-c008/c101-c108, all driven), live check `--selftest-hd-sleeves`.
-  3. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c106` and `c108`
-     (`c107` Rikku already uses `txAn`; Auron `c103` and Lulu `c106` drive their single visible eye).
+  3. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c108`
+     (Auron `c103` and Lulu `c106` drive their single visible eye). `c107` was once left to `txAn`, which no code
+     drives, so her HD model did not blink in battle; lane B462 added her lids (elements 145/146). A KO'd party
+     member's lids shut over 0.35 s and stay shut until the revive (`ProceduralBlink.Shut`, set from
+     `Battle/KoEyes.cs`); the game's own `c00x` models show their closed-eye texture frame (`_anim_n1_`) in the eye
+     rect the game last drew (`CharacterTextureAnimations.Apply(closed:)`). Tests: `KoEyesTests`.
   4. **`HiddenParts` (`ModelDetailSettings.RemapHiddenPartsMask`):** maps `c001 -> c101` head/body bits and avoids
      forwarding incompatible arm/skirt/accessory toggle bits to `c102`–`c108`'s unified body model id.
   5. **Face self-shadowing (`Look/Shadows/Shadows.hlsl`):** adds receiver-side slope-scaled normal bias and
