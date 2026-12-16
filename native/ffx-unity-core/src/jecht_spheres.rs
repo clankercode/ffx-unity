@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Lane B436 (jecht-sphere-map): the Jecht Spheres placed in the rooms.
+//! Lane B436 (jecht-sphere-map; lane B485, jecht-sphere-ten): the ten Jecht Spheres.
 //!
-//! A Jecht Sphere is a type-1 worker whose `e0` sets the memory sphere's model (`SetModel 0x5045`) and keeps it
-//! hidden until the story is past a gate (`story_progress > 1450`, the scene at Lake Macalania) and its own bit of
-//! the save's sphere flags is still clear. Then it places the model (`setPosition` or `0x0126`, `x y z`) and shows
-//! it. Its talk entry asks (`0x013b`), sets the bit with an `or`, and changes into the sphere's memory scene, which
-//! counts the viewing up in the byte after the flags. So a room's spheres, their places and their bits all come from
-//! the room's own event script: nothing here is a list of spheres.
+//! Nine are placed in the rooms. A Jecht Sphere is a type-1 worker whose `e0` sets the memory sphere's model
+//! (`SetModel 0x5045`) and keeps it hidden until the story is past a gate (`story_progress > 1450`) and its own
+//! bit of the save's sphere flags is still clear. Then it places the model (`setPosition` or `0x0126`, `x y z`)
+//! and shows it. Its talk entry asks (`0x013b`), sets the bit with an `or`, and changes into the sphere's memory
+//! scene, which counts the viewing up in the byte after the flags. So a room's spheres, their places and their
+//! bits all come from the room's own event script: nothing here is a list of spheres.
 //!
-//! The flags are ATEL storage-0 `0xa90`, a `u8[2]` (`g_SaveData + 0xc7c`; the game's `JechtSpheresSeen`): the first
-//! byte is the eight spheres up to Macalania, bit 0 of the second is Mushroom Rock's, so the nine use bits 0..=8.
-//! The byte after them (`0xa93`, `JechtSpheresCollected`) counts the spheres watched. The byte between, `0xa92`,
-//! is not a sphere's: the Cid's ship scripts use it as a flag of their own (`cdsp0700` sets it, `cdsp0000` reads
-//! and clears it), so nothing is counted there. The game's tenth sphere is
-//! the recording Auron shows on the S.S. Winno (`swin0200`, story 380..400): no script sets a bit for it and no
-//! worker places it, so there is nothing to mark. The key item "Jecht's Sphere" (`0xa020`) is never granted by a
-//! script: the developers' saves hold it exactly once they have watched a sphere.
+//! The flags are ATEL storage-0 `0xa90`, a `u8[2]` (`g_SaveData + 0xc7c`): the first byte is the eight spheres
+//! up to Macalania, bit 0 of the second is Mushroom Rock's, so the nine use bits 0..=8. The byte after them
+//! (`0xa93`) counts the spheres watched. The byte between, `0xa92`, is not a sphere's: the Cid's ship scripts
+//! use it as a flag of their own (`cdsp0700` sets it, `cdsp0000` reads and clears it), so nothing is counted
+//! there.
+//!
+//! The tenth is the story's own: after the Spherimorph fight the woods' script (`mcfr0300`, Macalania Woods -
+//! Spring) sends the party into the Spring's memory (`mamm0300`, map 338) at story 1442, and that scene's exit
+//! writes [`TENTH_STORY`] and returns to the Spring. It sets no bit and counts no viewing, and neither does the
+//! S.S. Winno's own scene (`swin0200`, story 380..400): the game counts the tenth nowhere (its own engine rule
+//! fires at a watched count of 9, `TkInitScene`), so it is held by its story value, as players count it. The key
+//! item "Jecht's Sphere" (`0xa020`) is granted by no script: the developers' saves hold it once a placed sphere
+//! was watched.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -34,6 +39,10 @@ pub const FLAGS: u32 = 0xa90;
 const STORY: u32 = 0xa00;
 /// The bits the placed spheres use in [`FLAGS`], a byte each: the census pins them.
 pub const PLACED_MASK: [u8; 2] = [0xff, 0x01];
+/// The story value at which the tenth sphere is held: the one the Spring scene's own exit writes (`mamm0300`,
+/// Macalania Woods - Spring) when the story brought the party there. The placed nine wait behind the same value
+/// (`story_progress` greater than it).
+pub const TENTH_STORY: u16 = 1450;
 /// One Jecht Sphere a room's event script places, in the game's field space (y down).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Placed
@@ -168,6 +177,24 @@ pub(crate) fn total() -> u32
     PLACED_MASK[0].count_ones() + PLACED_MASK[1].count_ones()
 }
 
+/// The story's sphere: held once `story_progress` has reached [`TENTH_STORY`], the scene over.
+pub(crate) fn tenth(story: u16) -> bool
+{
+    story >= TENTH_STORY
+}
+
+/// Ten in all: the nine placed and the story's.
+pub(crate) fn all_total() -> u32
+{
+    total() + 1
+}
+
+/// How many of the ten a save holds: its placed bits and the story's sphere.
+pub(crate) fn held(bytes: [u8; 2], story: u16) -> u32
+{
+    taken(bytes) + u32::from(tenth(story))
+}
+
 enum Room
 {
     Reading,
@@ -224,8 +251,12 @@ mod tests
 {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{FLAGS, PLACED_MASK, SET_MODEL, SPHERE_MODEL, STORY, int, is, native, saved, taken, total, worker};
+    use super::{
+        FLAGS, PLACED_MASK, SET_MODEL, SPHERE_MODEL, STORY, TENTH_STORY, all_total, held, int, is, native, saved, scan, taken,
+        tenth, total, worker,
+    };
     use ffx_script::opcode::by_name;
+    use ffx_script::{Instr, Script};
 
     /// The byte after the flags: how many spheres were watched.
     const WATCHED: u32 = 0xa93;
@@ -386,7 +417,8 @@ mod tests
     }
 
     /// The developers' saves: the bits are set when a sphere is taken, the watched byte counts them, the key item
-    /// comes with the first, and no save holds a sphere before the story gate. Pins where the bytes are.
+    /// comes with the first placed one, and no save holds a placed sphere before the story gate; some saves sit
+    /// before the Spring scene and some after it. Pins where the bytes are.
     #[test]
     fn the_developers_saves_agree_with_the_scripts()
     {
@@ -395,6 +427,7 @@ mod tests
         let (flags, watched, story) = (FLAGS + STORAGE0 + GAMEDATA, WATCHED + STORAGE0 + GAMEDATA, STORY + STORAGE0 + GAMEDATA);
         assert_eq!((flags, watched, story), (0xcbc, 0xcbf, 0xc2c), "the bytes in a save file");
         let mut reads = 0;
+        let (mut before, mut after, mut bare) = (0, 0, 0);
         for n in 1..=110u16 {
             let Ok(b) = importer.read(&format!("ffx_data/gamedata/ps3data/savesforviewer/{n}")) else { continue };
             reads += 1;
@@ -405,11 +438,26 @@ mod tests
             let item_at = at(KEY_ITEMS + GAMEDATA) + (usize::from(JECHT_SPHERE_ITEM & 0xfff) / 8);
             let item = (b[item_at] >> (JECHT_SPHERE_ITEM & 7)) & 1 != 0;
             let taken = taken(bytes);
+            let story = u16_at(story);
             assert_eq!(u32::from(seen), taken, "save {n}: the watched byte counts the taken spheres");
-            assert_eq!(item, seen >= 1, "save {n}: the key item comes with the first sphere");
-            assert!(u16_at(story) > 1450 || taken == 0, "save {n}: a sphere before the story gate");
+            assert_eq!(item, seen >= 1, "save {n}: the key item comes with the first placed sphere");
+            assert!(story > TENTH_STORY || taken == 0, "save {n}: a placed sphere before the story gate");
+            assert!(held(bytes, story) <= all_total(), "save {n}: ten at the most");
+            if tenth(story) {
+                after += 1;
+                if taken == 0 {
+                    bare += 1;
+                }
+            } else {
+                before += 1;
+                assert!(!item, "save {n}: the key item before any sphere");
+            }
         }
-        assert!(reads > 60, "read {reads} developer saves");
+        // the rule is exercised by real saves: some before the Spring scene, some after it
+        assert!(before > 0 && after > 0, "developer saves before the scene {before}, after it {after}");
+        if let Some(out) = std::env::var_os("FFXU_JECHT_SAVES") {
+            std::fs::write(out, format!("saves {reads}: before the Spring scene {before}, after it {after}, after it with no placed sphere {bare}\n")).expect("write the saves' count");
+        }
     }
 
     /// The flag read on its own: one bit per placed sphere, the nine bits the scripts use, nothing else counted.
@@ -424,5 +472,145 @@ mod tests
         assert_eq!(taken([0, 0xfe]), 0);
         assert_eq!(taken([0x81, 0x01]), 3);
         assert_eq!(taken([0xd2, 0x00]), 4);
+    }
+
+    /// The story's sphere: held once `story_progress` has reached the value the Spring scene's own exit writes.
+    #[test]
+    fn the_tenth_is_held_once_the_spring_scene_is_over()
+    {
+        assert_eq!(TENTH_STORY, 1450);
+        assert!(!tenth(0) && !tenth(1449), "not before the scene is over");
+        assert!(tenth(1450) && tenth(1455) && tenth(u16::MAX), "from the value its exit writes on");
+        assert_eq!(all_total(), 10);
+        // the placed bits stay what they were; the story's sphere adds one
+        assert_eq!(held([0, 0], 1449), 0);
+        assert_eq!(held([0, 0], 1450), 1, "right after the scene, before any placed sphere is taken");
+        assert_eq!(held(PLACED_MASK, 1449), 9);
+        assert_eq!(held(PLACED_MASK, 1450), 10);
+        assert_eq!(held([u8::MAX; 2], 1450), 10, "nothing else counts");
+        assert_eq!(held([0, 0xfe], 1450), 1, "the rest of the second byte is not a sphere's");
+    }
+
+    /// The event script `name`, with its map.
+    fn script(importer: &ffx_import::Importer, name: &str) -> Option<(u16, Script)>
+    {
+        let table = importer.map_table();
+        let e = table.levels.iter().flat_map(|l| l.events.iter()).find(|e| e.name.eq_ignore_ascii_case(name))?;
+        Some((e.map, ffx_script::Container::parse(importer.read(&e.script).ok()?).ok()?.script))
+    }
+
+    /// Every worker's code of a script.
+    fn code(s: &Script) -> Vec<Vec<Instr>>
+    {
+        s.workers().iter().filter_map(|w| s.decode(w.range.clone()).ok()).collect()
+    }
+
+    /// A change into map `map` (`pushimm MAP; pushimm N; func 0x010b / 0x0011`) in `code[range]`.
+    fn changes_into(s: &Script, w: usize, code: &[Instr], range: std::ops::Range<usize>, map: i32) -> bool
+    {
+        let end = range.end.min(code.len());
+        let start = range.start.min(end);
+        code[start..end].windows(3).any(|q| {
+            is("pushimm", &q[0]) && int(s, w, &q[0]) == Some(map) && is("pushimm", &q[1])
+                && matches!(native(&q[2]), Some(0x0011 | 0x010b))
+        })
+    }
+
+    /// A write of `value` to the story in `code[range]`: the index of its `popv`.
+    fn story_write(s: &Script, w: usize, code: &[Instr], range: std::ops::Range<usize>, value: i32) -> Option<usize>
+    {
+        let end = range.end.min(code.len());
+        let start = range.start.min(end).saturating_sub(1);
+        (start + 1..end).find(|&n| {
+            is("popv", &code[n]) && saved(s, w, &code[n]) == Some(STORY) && int(s, w, &code[n - 1]) == Some(value)
+        })
+    }
+
+    /// Whether any worker of the script reads or writes one of the spheres' bytes (the flags, the watched count).
+    fn touches_the_spheres(s: &Script) -> bool
+    {
+        for (w, code) in code(s).iter().enumerate() {
+            for i in code {
+                if ["pushv", "popv", "pushva", "popva"].iter().any(|o| is(o, i)) && matches!(saved(s, w, i), Some(FLAGS) | Some(WATCHED))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// From the game's own scripts: the woods (`mcfr0300`, the Spring) send the story into the Spring's memory
+    /// (`mamm0300`, map 338) at story 1442; that scene's exit writes [`TENTH_STORY`] and goes back to the Spring;
+    /// and [`TENTH_STORY`] is the gate every placed sphere waits behind. The scene sets no sphere bit and counts
+    /// no viewing, and the S.S. Winno's own scene (`swin0200`) stays at story 380..400: the game counts this sphere
+    /// nowhere, so it is held by its story value. Pins where the value comes from, so a new game version moves it
+    /// only on purpose.
+    #[test]
+    fn the_spring_scene_writes_the_gate_value_itself()
+    {
+        let test = "jecht_spheres::the_spring_scene_writes_the_gate_value_itself";
+        let Some(importer) = importer(test) else { return };
+        let (spring_map, spring) = script(&importer, "mamm0300").expect("the Spring's memory script");
+        let (woods_map, woods) = script(&importer, "mcfr0300").expect("the Spring's script");
+        assert_eq!((woods_map, spring_map), (248, 338));
+        let gate = i32::from(TENTH_STORY);
+
+        // the woods: story 1442 is written, then the party changes into the Spring's memory
+        let mut sent = 0;
+        for (w, code) in code(&woods).iter().enumerate() {
+            for n in 0..code.len() {
+                if story_write(&woods, w, code, n..n + 1, 1442).is_some()
+                    && changes_into(&woods, w, code, n + 1..n + 8, i32::from(spring_map))
+                {
+                    sent += 1;
+                }
+            }
+        }
+        assert_eq!(sent, 1, "the woods send the story into the Spring's memory at 1442");
+
+        // the scene's exit: it writes the gate value and goes back to the Spring
+        let mut exits = 0;
+        for (w, code) in code(&spring).iter().enumerate() {
+            for n in 0..code.len() {
+                if story_write(&spring, w, code, n..n + 1, gate).is_none() {
+                    continue;
+                }
+                exits += 1;
+                assert!(changes_into(&spring, w, code, n + 1..n + 8, i32::from(woods_map)), "the exit goes back to the Spring");
+                // the comparison sits after the write in the worker's code, reached by a jump round
+                assert!(
+                    code.iter().any(|i| int(&spring, w, i) == Some(1442)),
+                    "the exit checks the story it came with"
+                );
+            }
+        }
+        assert_eq!(exits, 1, "one exit writes the gate value");
+        assert!(!touches_the_spheres(&spring), "the scene sets no bit and counts no viewing");
+
+        // the placed nine wait behind that same value
+        let mut placed = 0;
+        for (name, ..) in PLACED {
+            let (_, s) = script(&importer, name).unwrap_or_else(|| panic!("the script {name}"));
+            for p in scan(&s) {
+                placed += 1;
+                assert_eq!(p.story, TENTH_STORY, "{name}: the sphere's gate");
+            }
+        }
+        assert_eq!(placed, 9);
+
+        // the S.S. Winno's own scene is no sphere's: story 380..400, far before the gate, and no bit
+        let (winno_map, winno) = script(&importer, "swin0200").expect("the S.S. Winno's script");
+        assert_eq!(winno_map, WINNO);
+        assert!(scan(&winno).is_empty());
+        assert!(!touches_the_spheres(&winno));
+        for (w, code) in code(&winno).iter().enumerate() {
+            for n in 1..code.len() {
+                if is("popv", &code[n]) && saved(&winno, w, &code[n]) == Some(STORY) {
+                    let value = int(&winno, w, &code[n - 1]).unwrap_or_default();
+                    assert!((380..=400).contains(&value), "the Winno scene writes story {value}");
+                }
+            }
+        }
     }
 }

@@ -3080,6 +3080,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      With Capture Helper on, a capture word still plays over the results and goes when the next battle begins.
      Result:
 
+441. **Jecht Spheres 1.2.0: ten spheres, a checklist, the count window off** (B485 jecht-sphere-ten, 51cfa2c39).
+     Settings > Mods > Jecht Spheres: no count window bottom left in the field. The card has *Collected spheres*,
+     *Count window* (Off) and a *Jecht Spheres* list with `n / 10` beside its label and ten lines in story order
+     (Besaid, S.S. Liki, Luca, Mi'ihen Highroad, Mushroom Rock Road, Moonflow, Thunder Plains, Macalania Woods -
+     South, Macalania Woods - Spring, Mt. Gagazet): a filled box for a sphere the save holds, a dimmed empty one for
+     the rest. Collect a sphere, close and reopen Settings > Mods: `n / 10` and that box must have moved. Turn *Count
+     window* On: the small window `Jecht Spheres: n/10` shows bottom left; its [x] closes it and *Count window* reads
+     Off again (saved). Esc > Mods > `Jecht Spheres: n/10 found` opens the same checklist; a second confirm closes it.
+     On the title screen the list says there is nothing to count yet. Had the window on under 1.1.0? Turn it on once
+     more. Host-wide: mod settings files now keep only what you set; any mod setting you changed must still be as you
+     left it.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

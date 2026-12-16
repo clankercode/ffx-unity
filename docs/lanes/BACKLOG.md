@@ -4454,3 +4454,16 @@ Lead saw the start and hit pictures right. Owner check 440. Follow-ups:
    self-test in FFXU.Modding called `FfxGame.RequestBattleWin`. Lead fix 321b4d2c6 routes it through
    `SelfTestInput.RequestBattleWinForSelfTest` (Runtime). Batch 106's filter lacked `BattleUiTests`: a lane that
    adds a self-test calling the game should add it to its post-land filter.
+
+## B485 jecht-sphere-ten: LANDED 51cfa2c39 (lane 67e5e3b35)
+glm54-high review: land with follow-ups, fix 1fd7ba97e (the checklist row's 500 "ms" throttle compared with a clock
+in seconds, so the list kept old lines for 500 s; the host now asks a list row again only after the mod's own code
+ran, 0 GC.Alloc at rest; failing first 3/3 on the lane's code) and layout test 67e5e3b35. Tenth sphere at story
+1450 read from the game's scripts; API 42; settings file keeps only rows the player set; `count_window` → `counter`
+without carry-over (agreed). Review 495/495. Owner check 441. Follow-ups:
+1. The Mods page's own sync allocates 4 GC.Alloc blocks a time from its "Lua mods" row (B62/B357; on events).
+2. The Esc > Mods checklist table wraps its first column; no layout test covers it.
+3. A mod setting's `description` is parsed and kept, but no view draws it, since B357.
+4. The card header's "N settings" counts the list row, which sets nothing.
+5. No self-test drives the menus: no live picture of the checklist; count window and [x] by EditMode only.
+6. A list row is asked every sync while its mod has an `update` handler (by design, documented).
