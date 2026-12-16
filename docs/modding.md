@@ -1914,11 +1914,24 @@ Collected spheres* says (*Dimmed*, the default; *Hidden*); a dimmed one is drawn
 edge (an opened chest is not pinned either), and always in the room map. Every marker follows the game's own
 *Minimap markers* setting: off hides them.
 
-It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of its setting. Two
-update handlers exist only while they have something to wait for, and go when it is over: while the room's script is
-still being read (one ask an update, 240 updates at most), and while the room shows a sphere the save does not hold
-yet (one count read every 16 updates, so a sphere taken in the room dims or leaves the map at once). In every other
-room nothing runs on an update.
+**The count** (lane B477). In every room the mod shows how many of the placed spheres the save holds (`n/9`; the
+S.S. Winno's sphere has no flag and is not counted):
+
+- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/9`; a click on the title
+  unfolds a bar and the note about the Winno's sphere, and that fold holds until the window is closed.
+  *Settings › Mods › Jecht Spheres › Count window* (on by default) takes the window away;
+- an Esc › Mods action `Jecht Spheres: n/9 found`, which reads the count again when confirmed and says it in a toast
+  (or why there is none);
+- a toast `Jecht Sphere n/9` when a sphere is taken: one more than the last read, after a room that showed a sphere
+  still to take (the watch below, or the next room's load when the pickup's scene leaves the room). A save that holds
+  more spheres is not a sphere taken, and the first read after the mod loads never toasts.
+
+It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of a setting. Each
+time, once the room's script has been read, the count is read once (for the window, the Esc › Mods line, the toast
+and the label of the markers). Two update handlers exist only while they have something to wait for, and go when it
+is over: while the room's script is still being read (one ask an update, 240 updates at most), and while the room
+shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
+and dims or leaves the map at once). In every other room nothing runs on an update.
 
 ## Live reload
 
@@ -1969,11 +1982,14 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
-- EditMode `ModdingTests` (`ModdingApi37Tests.cs`) and native `jecht_spheres` tests (API 37, lane B436): API 36
-  isolation; `set` (a replace, each icon, a named and a `#rrggbb` colour, the size clamp, `done`), `list` rows
-  (read-only, kept until a marker changes), `remove`, `clear`; 18 refusals with nothing kept; each mod's markers its
-  own, the map draws only the room's, and they go when the mod stops; 16 a mod and 64 over every mod; `here()` and
-  `progress()` with rows, `reading`, `none` and no game; the bundled mod: the star, its label, Dimmed and Hidden,
+- EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
+  (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
+  colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
+  refusals with nothing kept; each mod's markers its own, the map draws only the room's, and they go when the mod
+  stops; 16 a mod and 64 over every mod; `here()` and `progress()` with rows, `reading`, `none` and no game; the
+  bundled mod: the star, its label, Dimmed and Hidden, the count window and the Esc › Mods line in every room from
+  one read a room load, the toast when a sphere is taken (in its room, or when the pickup's scene leaves the room)
+  and none for a save that holds more spheres, the setting that shows and hides the window and the fold that holds,
   the count read every 16 updates only while the room has a sphere to take, the read's retry and its limit of 240
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
