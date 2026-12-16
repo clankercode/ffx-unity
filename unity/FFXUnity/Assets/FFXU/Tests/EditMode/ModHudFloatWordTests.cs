@@ -1,9 +1,11 @@
 // FFXU (lane B412, capture-float): EditMode tests for float words in the HUD view (mod API 32): the word condenses over
-// the middle of its battler, follows it, holds its place when the battler is gone, ends on time, at the battle's end and
-// when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
+// the middle of its battler, follows it, holds its place when the battler is gone, ends on time and when its mod
+// stops; the three styles draw what they should; nothing allocates while none plays or while one does.
 // Lane B452: through the runtime, a word over a battler that left the screen within the last second starts where the
 // battler was last drawn, and is dropped after that. The place is the battler's own: not another kind of fiend listed
-// under its number since, and nothing after the battle ends, the room changes or a new battle begins (its review).
+// under its number since, and nothing once a new battle begins or the room changes (its review).
+// Lane B478: a word outlives its battle (it plays on over the results, and one is taken for 2.5 s after battle_end),
+// and a battle that ends keeps its places.
 using System;
 using System.Collections.Generic;
 using System.IO;

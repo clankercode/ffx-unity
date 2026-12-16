@@ -8,8 +8,9 @@ namespace FFXU.Modding
     /// fiend that dies while one long frame runs (the hit's sound banks load) is gone from the battler list by the next
     /// frame, and a float word asked over it then has nothing to float over: within the grace it starts where the fiend
     /// was last drawn. The runtime forgets every place when a battle begins or the room changes (battler numbers start
-    /// over; a battle that ends keeps them, lane B478). A place belongs to the battler drawn there: it is not given to a fiend of another kind listed under the
-    /// same number since (the review of lane B452 found a word for such a fiend starting where the last one stood).
+    /// over; a battle that ends keeps them, lane B478). A place belongs to the battler drawn there: it is not given
+    /// to a fiend of another kind listed under the same number since (the review of lane B452 found a word for such
+    /// a fiend starting where the last one stood).
     /// Fixed storage: nothing is allocated after it is made. Public for the EditMode tests: the modding assembly
     /// shares no internals with them.
     /// </summary>

@@ -128,7 +128,7 @@ namespace FFXU.Modding
             internal uint Rgb;
             internal float Size, Spacing, Duration, Rise, X, Y, Scale, Glow;
             internal double Start;
-            /// <summary>Whether the word was drawn in the frame just drawn (false while the HUD is hidden or its battle is over).</summary>
+            /// <summary>Whether the word was drawn in the frame just drawn (false while the HUD is hidden).</summary>
             internal bool Drawn;
             /// <summary>Where the word is drawn (canvas pixels) and half its battler's drawn height when it started.</summary>
             internal float Ax, Ay, Reach;

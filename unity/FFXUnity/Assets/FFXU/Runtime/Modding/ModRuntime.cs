@@ -237,7 +237,7 @@ namespace FFXU.Modding
             if (_smoothMap < 0 || roomChanged) _smoothMap = map;
         }
 
-        /// <summary>Every smoothed anchor and every kept last drawn place (the battle or the room changed).</summary>
+        /// <summary>Every smoothed anchor and every kept last drawn place (a battle began, or the room changed).</summary>
         private void ForgetBattlerPlaces()
         {
             _anchorSmoother.Clear();

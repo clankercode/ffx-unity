@@ -19,6 +19,12 @@ namespace FFXU.Runtime.UI
     /// that small element's own render data. A front layer that must come over another front layer at its own open (a
     /// developer panel over another) uses <see cref="Forward"/>, which moves nothing when it is already on top.
     /// </para>
+    /// <para>
+    /// One layer leaves its place under the game's UI for a time (lane B478): a float word that outlives its battle must
+    /// be read while the battle results are up, and their glass paints over everything under the game's UI tier. So the
+    /// mod HUD layer goes just over the results' backdrop (<see cref="PlaceOverResults"/>) while such a word plays, still
+    /// under the safe area and the front tier, and <see cref="PlaceUnderGameUi"/> puts it back when the word has ended.
+    /// </para>
     /// </summary>
     internal static class UiOrder
     {
