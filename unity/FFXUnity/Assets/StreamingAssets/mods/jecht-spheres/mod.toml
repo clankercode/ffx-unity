@@ -10,6 +10,7 @@
 id = "jecht-spheres"
 name = "Jecht Spheres"
 version = "1.1.0"
+author = "FFXU"
 api = 37
 description = "Marks the Jecht Spheres of the room on the map, and shows how many are found."
 enabled = true

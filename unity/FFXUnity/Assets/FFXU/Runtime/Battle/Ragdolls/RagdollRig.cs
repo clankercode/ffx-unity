@@ -165,7 +165,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     axis = Vector3.up; part.Centre = Vector3.zero;
                 }
                 part.Turn = Quaternion.FromToRotation(Vector3.up, axis);
-                float scale = part.Fit.TransformVector(axis).magnitude;
+                float scale = part.Fit.TransformVector(axis).magnitude * Unshrink(part.Fit);
                 if (scale < 1e-6f || float.IsNaN(scale)) scale = 1;
                 worldSize = Mathf.Max(worldSize, plan.Size * scale / Mathf.Max(1e-6f, axis.magnitude));
                 Place(part, out var position, out var rotation);
@@ -476,10 +476,30 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
+        /// <summary>
+        /// Lane B482 review: how much a collapsed hidden part shrank <paramref name="fit"/> (1 when nothing above it is
+        /// collapsed). A bone shrunk to <see cref="StateView3D.BoneDriver.HiddenScale"/> (a swap's hidden forearm, a game
+        /// element hidden by a zero matrix) and the bones under it still fall with their body's own size and centre, not a
+        /// capsule of no size that refuses the whole rig. Only the capsule: the bone stays collapsed (what hides it).
+        /// Read each time (the rest pose in <see cref="RestPlaces"/> undoes the collapse for its reading). No allocation.
+        /// </summary>
+        internal static float Unshrink(Transform fit)
+        {
+            float grow = 1;
+            for (var t = fit; t != null; t = t.parent)
+            {
+                var s = t.localScale;
+                float most = Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+                if (most > 0 && most <= 1.5f * StateView3D.BoneDriver.HiddenScale) grow /= most;
+            }
+            return grow;
+        }
+
         /// <summary>Where a body is when its capsule's bone is where it is now.</summary>
         private static void Place(in Part part, out Vector3 position, out Quaternion rotation)
         {
-            position = part.Fit.TransformPoint(part.Centre);
+            var fit = part.Fit.position;
+            position = fit + (part.Fit.TransformPoint(part.Centre) - fit) * Unshrink(part.Fit);
             rotation = part.Fit.rotation * part.Turn;
         }
 

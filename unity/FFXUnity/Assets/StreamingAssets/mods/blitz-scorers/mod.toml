@@ -4,6 +4,7 @@
 id = "blitz-scorers"
 name = "Blitzball top scorers"
 version = "1.0.0"
+author = "FFXU"
 api = 21
 enabled = true
 description = "Shows current League or Tournament top scorers on the half-time card and in a compact bottom-right match window."
