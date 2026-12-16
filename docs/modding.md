@@ -1666,10 +1666,10 @@ or by the results gear exchange, when a piece won takes a held piece's place wit
 where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
 A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
 
-## API version 35
+## API version 36
 
-`api = 35` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 33 stays; a mod at `api = 33` or lower
-sees none of the API 35 additions. (API 34 is lane B445's, room-flags.)
+`api = 36` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 35 stays; a mod at `api = 35` or lower
+sees none of the API 36 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window.)
 
 A mod can put its own markers on the minimap and the room map, and can read the Jecht Spheres the rooms' event
 scripts place. Both tables are read-only.
@@ -1732,7 +1732,7 @@ table above says which room each is in.
 
 ### The bundled mod: Jecht Spheres
 
-`StreamingAssets/mods/jecht-spheres` (`api = 35`, on by default) marks with a star every sphere the current room's
+`StreamingAssets/mods/jecht-spheres` (`api = 36`, on by default) marks with a star every sphere the current room's
 event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
 placed spheres the save holds). A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods ›
 Jecht Spheres › Collected spheres* says (*Dimmed*, the default; *Hidden*).
@@ -1783,7 +1783,7 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests` (`ModdingApi35Tests.cs`) and native `jecht_spheres` tests (API 35, lane B436): API 34
+- EditMode `ModdingTests` (`ModdingApi36Tests.cs`) and native `jecht_spheres` tests (API 36, lane B436): API 35
   isolation; `set` (a replace, each icon, a named and a `#rrggbb` colour, the size clamp, `done`), `list` rows
   (read-only, kept until a marker changes), `remove`, `clear`; 18 refusals with nothing kept; each mod's markers its
   own, the map draws only the room's, and they go when the mod stops; 16 a mod and 64 over every mod; `here()` and

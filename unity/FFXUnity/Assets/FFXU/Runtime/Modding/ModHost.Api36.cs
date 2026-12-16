@@ -1,4 +1,4 @@
-// FFXU (lane B436, jecht-sphere-map): mod API version 35 — map markers a mod places (ffxu.map_markers: a star or
+// FFXU (lane B436, jecht-sphere-map): mod API version 36 — map markers a mod places (ffxu.map_markers: a star or
 // the game's own chest, save sphere, exit or primer icon in a room of the mod's choice, with a label and a state), and
 // what mods read of the Jecht Spheres the rooms' event scripts place (ffxu.jecht_spheres).
 #nullable enable
@@ -25,14 +25,14 @@ namespace FFXU.Modding
 
         private readonly ModMarkerRegistry _markers;
 
-        /// <summary>Lane B436 (API 35): every mod's map markers.</summary>
+        /// <summary>Lane B436 (API 36): every mod's map markers.</summary>
         public ModMarkerRegistry Markers => _markers;
 
         /// <summary>
-        /// Adds API 35's tables to the <c>ffxu</c> of a mod at API 35 or newer. Each mod has its own tables, so a
+        /// Adds API 36's tables to the <c>ffxu</c> of a mod at API 36 or newer. Each mod has its own tables, so a
         /// mod at API 33 or lower never sees them.
         /// </summary>
-        private void Api35(Mod m, Table ffxu)
+        private void Api36(Mod m, Table ffxu)
         {
             var script = m.Script;
             var markers = new Table(script);
@@ -49,7 +49,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>A stopped mod's markers go with it.</summary>
-        private void StopApi35(Mod m)
+        private void StopApi36(Mod m)
         {
             _markers.ClearMod(m.Id);
             m.MapMarkersValue = null;
@@ -241,7 +241,7 @@ namespace FFXU.Modding
             return DynValue.NewTuple(DynValue.NewNumber(taken), DynValue.NewNumber(total), DynValue.NewNumber(mask));
         }
 
-        /// <summary><c>nil, why</c>: how an API 35 read refuses.</summary>
+        /// <summary><c>nil, why</c>: how an API 36 read refuses.</summary>
         private static DynValue NilWhy(string fn, string why) =>
             DynValue.NewTuple(DynValue.Nil, DynValue.NewString($"{fn}: {why}"));
 

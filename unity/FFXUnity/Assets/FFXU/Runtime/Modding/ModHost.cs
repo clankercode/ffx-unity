@@ -621,7 +621,7 @@ end";
             if (m.Manifest.Api >= 30) Api30(m, ffxu); // lane B431 (29 grant-spheres)
             if (m.Manifest.Api >= 31) Api31(m, ffxu); // lane B432 (smart-autobattle)
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
-            if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B436 (33 B449's additions live in Api22 and the event gate)
+            if (m.Manifest.Api >= 36) Api36(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1037,7 +1037,7 @@ end";
             StopApi28(m); // lane B421
             StopApi30(m); // lane B431
             StopApi31(m); // lane B432
-            StopApi35(m); // lane B436
+            StopApi36(m); // lane B436
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
