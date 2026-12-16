@@ -626,7 +626,21 @@ namespace FFXU.Runtime
             inTheScene && !playerControl && startable;
 
         /// <summary>Lane B456: how long the cancel and the restart may wait for such a frame.</summary>
-        private const double RestartWaitSeconds = 3;
+        internal const double RestartWaitSeconds = 3;
+
+        /// <summary>B456 review: what the cancel-and-restart step does in a frame.</summary>
+        internal enum RestartStep { Go, Wait, SkipEnded, Refused }
+
+        /// <summary>
+        /// B456 review: the restart wait's whole rule, so a test can plant a refusal. A frame the start rule takes: go. Else
+        /// the skip must still run (one that ended by itself fails at once), and a refusal that outlasts
+        /// <see cref="RestartWaitSeconds"/> fails: a late frame is waited for, a refused restart is never passed.
+        /// </summary>
+        internal static RestartStep RestartWait(bool ready, bool skipping, double waited) =>
+            ready ? RestartStep.Go
+            : !skipping ? RestartStep.SkipEnded
+            : waited > RestartWaitSeconds ? RestartStep.Refused
+            : RestartStep.Wait;
 
         /// <summary>Lane B456: when the wait for a startable frame began (-1: not waiting).</summary>
         private double _restartWaitAt = -1;
@@ -682,22 +696,20 @@ namespace FFXU.Runtime
                     // or a menu the running skip taps through (it stops on control only after 15 updates), and a start
                     // is refused there while the skip still runs: the restart came back Ignored about one run in three.
                     // Waiting keeps the skip on, so the scene goes on as a player's own skip takes it.
-                    if (!RestartReady(InTheScene(ui, s), s.World.PlayerControl, CutsceneSkip.CanStartInEngine(s, false, false)))
+                    bool ready = RestartReady(InTheScene(ui, s), s.World.PlayerControl, CutsceneSkip.CanStartInEngine(s, false, false));
+                    if (!ready && _restartWaitAt < 0) _restartWaitAt = now;
+                    switch (RestartWait(ready, ui.Pause.Skipping, ready ? 0 : now - _restartWaitAt))
                     {
-                        if (!ui.Pause.Skipping)
-                        {
+                        case RestartStep.SkipEnded:
                             Finish(false, $"the skip ended by itself {unchecked(s.Update - _skipStartUpdate)} game updates and "
                                 + $"{Time.frameCount - _skipStartFrame} frames after the start, before the cancel ({Describe(s)})");
                             return;
-                        }
-                        if (_restartWaitAt < 0) _restartWaitAt = now;
-                        else if (now - _restartWaitAt > RestartWaitSeconds)
-                        {
+                        case RestartStep.Refused:
                             Finish(false, $"the scene took no restart within {RestartWaitSeconds:F0}s after the start "
                                 + $"({now - _sceneStarted:F2}s in; kept from starting: {NothingIfEmpty(StartRefusals(host, s))}; {Describe(s)})");
                             return;
-                        }
-                        return;
+                        case RestartStep.Wait:
+                            return;
                     }
                     // Verify cancel + speed restoration, then restart skip.
                     if (!ui.Pause.CancelCutsceneSkipForTest(game))
