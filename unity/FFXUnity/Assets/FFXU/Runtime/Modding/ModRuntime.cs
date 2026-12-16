@@ -2118,6 +2118,9 @@ namespace FFXU.Modding
             if (!_state.Battle)
             {
                 _lastAutoBattleTurnSeq = 0;
+                // Build 208: the flag was only ever set in a battle, so after one fought with F4 on it stayed true in the
+                // field and every game update went on fetching the record (and failing with it, see FfxGame.Battle.cs).
+                BattleData.AutoBattleWanted = false;
                 return;
             }
             // BattleData fetches the record only in frames that need it: with F4 off and nobody holding the
