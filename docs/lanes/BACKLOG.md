@@ -4156,3 +4156,28 @@ Follow-ups:
 2. The period estimator reads the 3 s playhead rhythm in some 10 s windows.
 3. `Replaced` follows the last owned draw of a pair; make it sticky if a partly replaced effect shows unowned draws at
    the wrong clock.
+
+## B459 airship-map-arrow: LANDED ba6d6abde (lane f7955df59)
+
+The route arrow card f176 has no texel at B336's 0.9 core cut, so its depth-less fringe pass was painted over by later
+blended draws. A blended two-pass card now keeps the B336 split only when at least 1 % of its drawn texels reach the
+core cut; otherwise it keeps the game's single depth-writing pass (census: 1,221 cards, 6 with no core plus token-core
+w074/w092/m020). Opus-high review: land with follow-ups, fix 2f63d540a (token-core rule); 129/129, live devsave 108
+both looks, sweep 3/3. Shadow casting unchanged. Owner check 421. Follow-ups:
+1. s022 and w074/w075/w092 have no live picture yet: look at one in a scene where they appear, both looks.
+2. m020 (Flame Flan) now one blended depth-writing pass: quick look in a battle, both looks.
+3. The airship self-test's 5 s stall limit is tight on a busy x-left (fails at the bridge before the map opens).
+
+## B467 selftest-rates: LANDED 019852b11 (lane 12c56af96)
+
+A failing self-test prints its game update and frame rates (since start and recent) after its FAIL line, so a starved
+box is told apart from a real failure. glm54-medium review: land with follow-ups, 3 fixes (all Quit-ending checks
+measured, whole-flag match, edge tests); 48/48, post-land OK. No owner check. Follow-ups:
+1. Runs ended by `tools/xleft.sh --timeout` (exit 124) print no FAIL or rates line: the tool could print the log's last
+   frame count or ask the player to quit.
+2. "Since start" begins ~0.3 s after the self-test's start; B456 follow-up 2 (timeouts in game updates) fixes the class.
+3. A flag given with a space (`--selftest-timeout 5`) is silently not read: warn "no value read for this flag".
+4. Not tried live or under IL2CPP: the first build should show the rates line after a FAIL line, IL2CPP too.
+5. After adding a self-test, run the review's `quitters.py` beside the guard test; the three shared flag lists match by
+   prefix inside `BackgroundPolicy.IsCheckRun`.
+

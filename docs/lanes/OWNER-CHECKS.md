@@ -2934,6 +2934,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      braziers also keep their ×1 pace at ×3.
      Result:
 
+421. **Airship map arrow whole over sea and land** (B459 airship-map-arrow, ba6d6abde). Board the airship and open the
+     destination map in both looks (F7). Move the cursor through the rows: the red arrow should be whole wherever it
+     sits, over sea or land. The same rule now also applies to models s022, w074, w075, w092 and m020 (Flame Flan):
+     where they appear, they should look as before, without parts that vanish behind water or effects. Their
+     real-time shadow does not change.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
