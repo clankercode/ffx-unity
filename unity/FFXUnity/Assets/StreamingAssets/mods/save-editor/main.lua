@@ -773,12 +773,12 @@ draw_attr = function()
           note = "Never above the maximum."
         elseif key == "max_hp" then
           row = { "row", "Max HP (before gear)", comma(s.base_max_hp), id = "value", highlight = true }
-          extra = { "row", "With the gear worn", comma(s.max_hp), id = "geared" }
+          extra = { "row", "In the game (with gear)", comma(s.max_hp), id = "geared" }
           note = string.format("Up to %s with what is worn (9,999, or 99,999 with Break HP Limit); %s at least.",
             comma(s.limit_max_hp), comma(s.min_max_hp))
         elseif key == "max_mp" then
           row = { "row", "Max MP (before gear)", comma(s.base_max_mp), id = "value", highlight = true }
-          extra = { "row", "With the gear worn", comma(s.max_mp), id = "geared" }
+          extra = { "row", "In the game (with gear)", comma(s.max_mp), id = "geared" }
           note = string.format("Up to %s with what is worn (999, or 9,999 with Break MP Limit); %s at least.",
             comma(s.limit_max_mp), comma(s.min_max_mp))
         elseif key == "ap" then
@@ -794,7 +794,7 @@ draw_attr = function()
           note = "The game's own counter, up to 99,999,999."
         else
           row = { "row", FULL[key] .. " (before gear)", comma(s["base_" .. key]), id = "value", highlight = true }
-          extra = { "row", "With the gear worn", comma(s[key]), id = "geared" }
+          extra = { "row", "In the game (with gear)", comma(s[key]), id = "geared" }
           note = string.format("255 at most, %s at least (%s).", comma(s["min_" .. key]),
             party and "the sphere grid gives it" or "Yuna's stats give it")
         end
