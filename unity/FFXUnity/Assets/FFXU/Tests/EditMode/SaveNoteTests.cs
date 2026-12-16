@@ -341,6 +341,7 @@ namespace FFXU.Tests.EditMode
             var memo = rows[0].Q<Label>(className: "save-row-note");
             Assert.That(memo, Is.Not.Null, "a row has a place for the note");
             Assert.That(memo!.text, Is.EqualTo("before evrae w/ yuna in party"));
+            Assert.That(memo.enableRichText, Is.False, "a note in the list is plain text too: no tag of it is read");
             Assert.That(memo.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(heading.text, Does.StartWith("Q-174"), "the name comes first");
             Assert.That(memo.worldBound.yMin, Is.GreaterThanOrEqualTo(heading.worldBound.yMax - 0.5f), "under the name");
