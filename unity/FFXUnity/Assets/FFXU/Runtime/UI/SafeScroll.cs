@@ -2,7 +2,9 @@
 // element was removed since it was picked, e.g. a row kept for a re-scroll on the next frame and then dropped by a
 // rebuild in that frame (owner's build 208 log: ModActionsView.Tick, five times). It also throws (a null reference
 // inside UI Toolkit) on a scroll view that is not on a panel. Every FFXU scroll goes through here; SafeScrollTests
-// fails on a bare ScrollTo call anywhere in the runtime.
+// fails on a bare ScrollTo call anywhere in FFXU's shipped code. Skipping is only right where the caller looks the
+// element up again on its own: a caller that keeps a row for a later scroll must follow the row's new element itself
+// (ModActionsView.Tick does).
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
