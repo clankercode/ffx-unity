@@ -3122,6 +3122,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        slot shows no gauge until the game shows its own.
      Result:
 
+445. **Next-page mark, Stolen card, chest gear exchange, one-height results, settings chips** (B461 ui-polish-5,
+     76f094720).
+     - A multi-page message (Calm Lands arena, nagi07): the small next-page triangle is as crisp as the text, has
+       its outline, and fades in and out gently instead of blinking. It still sits a little right of where the
+       last line ends (an older anchor, a follow-up).
+     - Battle results with a steal: "Stolen" is a card beside Items and Equipment in the panel's own colours,
+       each item with its thief under it; with many steals the card shows what fits and counts the rest.
+     - Open a chest with a full inventory right after a battle with a steal: the screen reads "Gear exchange"
+       and lists none of the last battle's steals.
+     - The results panel comes on screen at one size and never grows or shrinks afterwards. In the exchange,
+       moving the pointer down "Equipment held" changes only the text under the list; scrolling the list top to
+       bottom keeps one height; nothing slides or grows after the held list appears. The exchange panel is a
+       little taller than before (about 47 px at 1600×900), and the held column shows about 0.15 s later.
+     - Esc › Settings › Graphics, Classic look, at your window size: the chips beside Pyreflies and Path detail
+       sit on the same line as the name, like Foliage and Vines.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

@@ -4520,3 +4520,31 @@ Follow-ups:
 8. Native and encounters enemy Overdrive windows still follow the game's flag (hidden under summon magics).
 9. No allocation test for the plate name path.
 10. The lane's report counted 2479 tests for its filter; the prompt's filter selects 220. Use the prompt's filter.
+
+## B461 ui-polish-5: LANDED 76f094720 (lane 0c98a004d)
+glm54-high review: land with follow-ups at 02760db54. Fixes: chest-or-battle rule also counts gil and drops
+(8f06b70d7; the snapshot has no chest flag and the battle flag is already off on the results), the lane's never-run
+next-page mark tests fixed + a zero-alloc fade test (1bcdfd6c5), Stolen card and chip-row guards (07ee6e512), a
+hovered held row never resizes the panel (5f43f0aa8, tallest detail's height from a hidden twin), the exchange
+cross-fades only once its layout is final (b3ad05d6c), the results are whole on screen only once their height is
+final (f2278e36e), the live self-test reads a per-frame ring and hovers every row (02760db54). Review 489/490
+(1 skip); live devsave 79 both looks: 0.0 px change after the results and the held column are whole, 0.0 px under
+the pointer, held list 680.0 px at top/row 14/bottom. Lead judged the lane's chips before/after (beside the name at
+2725×1343), the mark frames (upright) and the three-thief Stolen card right. Owner check 445. Follow-ups:
+1. The next-page mark sits about 60 px right of the line end (B248's anchor); re-check against the game.
+2. A battle with no party rows, no gil and no drops (aeon-only, or a boss that gives nothing) still reads as a
+   chest's exchange: expose the game's chest flag `g_AtelMenuOtakaraFlag` (0x0132_70f0) in the snapshot (native
+   field + API bump) and use it.
+3. The mark's fade phase comes from the clock, not its own phase; its per-window texture is not released on
+   teardown.
+4. The chip census does not reproduce the owner's wrap at 2725×1343 (its guard is a planted long chip at small
+   sizes); make it reproduce the real case.
+5. The self-test's picture flip on OpenGL was not run live.
+6. The exchange panel is about 47 px taller (742.5 vs 695 px at 1600×900): the detail keeps the tallest detail's
+   height. The results' fade-in holds while late party rows join (about 0.3 s) and the held column shows about
+   0.15 s later. Not judged by eye.
+7. The frame ring costs four stores a tick while results are open; not benchmarked.
+8. `--gear-exchange-shots` wrote no readable picture in a headless run (unrooted folder lands in player data;
+   rooted folder stayed empty).
+9. The lane's filter left out `MessagePages`, so 4 of its 5 new mark tests never ran: lanes' filters must cover
+   every test file they add.
