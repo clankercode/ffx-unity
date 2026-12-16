@@ -1557,9 +1557,12 @@ namespace FFXU.Modding
         // continuous across every glyph edge (no crisp front fill and no hollow interior punch-out).
         public const int WatermarkRingCopies = 8;
         public const int WatermarkTotalCopies = 1 + WatermarkRingCopies;
-        public const float WatermarkInnerRing = 1.8f;
-        public const float WatermarkOuterRing = 3.3f;
-        public const float WatermarkBlurRatio = 0.09f;
+        // Lane B429 (dome06, owner: "soft but not blurry ... much blurrier"): B340's 0.09 em blur and 1.8/3.3 px rings
+        // left solid letters with soft edges. The blur is now 0.22 em and the rings spread 4.0/7.5 px (54 px text), so
+        // the words dissolve into a glow you read by shape, as the reference's watermark does.
+        public const float WatermarkInnerRing = 4.0f;
+        public const float WatermarkOuterRing = 7.5f;
+        public const float WatermarkBlurRatio = 0.22f;
         public const float WatermarkFaceAlphaRatio = 0.50f;
         public const float WatermarkCenterShadowAlpha = 0.46f;
         public const float WatermarkInnerShadowAlpha = 0.28f;

@@ -1670,6 +1670,31 @@ end)
             }
         }
 
+        // Lane B429 (dome06 Yunalesca, build 222): "The \"Final Form\" behind Yunalesca isn't blurry enough. It's soft
+        // but not blurry. It should be much blurrier." B340 blurred 0.09 em with rings at 1.8/3.3 px (54 px text), and its
+        // SDF spread (16 px padding at 64 pt = 0.25 em) capped how soft the shadow could get. The letters now dissolve:
+        // the blur is over twice B340's, the rings spread with it, and the SDF spread is wide enough to hold the blur.
+        [Test]
+        public void FinalFormWatermarkIsMuchBlurrierThanB340AndItsSdfHoldsTheBlur()
+        {
+            const float b340Ratio = 0.09f, b340Outer = 3.3f;
+            foreach (float size in new[] { HudHeraldStyle.WatermarkSize, HudHeraldStyle.WatermarkSize * (720f / 1080f),
+                         HudHeraldStyle.WatermarkSize * 2f })
+            {
+                float blur = HudHeraldStyle.WatermarkBlurRadius(size);
+                Assert.That(blur, Is.GreaterThanOrEqualTo(size * b340Ratio * 2.2f), $"{size:F0} px: blur {blur:F1} px");
+                HudHeraldStyle.WatermarkRingCopy(4, size, out float ox, out float oy, out _);
+                float outer = Mathf.Sqrt(ox * ox + oy * oy);
+                Assert.That(outer, Is.GreaterThanOrEqualTo(b340Outer * size / HudHeraldStyle.WatermarkSize * 2f),
+                    $"{size:F0} px: outer ring {outer:F1} px");
+                // the SDF's spread at this size (padding scaled from the sampling size) must cover the blur, or the
+                // shadow is cut off at the spread's edge and reads as a soft-edged solid letter
+                float spread = FFXU.Runtime.UI.ModFontRegistry.WatermarkAtlasPadding * size
+                    / FFXU.Runtime.UI.ModFontRegistry.WatermarkSamplingPointSize;
+                Assert.That(spread, Is.GreaterThanOrEqualTo(blur * 1.5f), $"{size:F0} px: SDF spread {spread:F1} px vs blur {blur:F1}");
+            }
+        }
+
         [Test]
         public void FinalFormWatermarkHasNoCrispFillMatchesReferenceBlurAndKeepsOverkillHalo()
         {
