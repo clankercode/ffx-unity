@@ -69,6 +69,9 @@ namespace FFXU.Tests
             {
                 Snap.World.Battle = true;
                 Speed = speed;
+                // lane B472: as in the game, the battle's first read lists no number (one listed there is the last
+                // battle's); the hits a test adds are born after it
+                Update();
             }
 
             /// <summary>The game's speed: 30 × it updates a second.</summary>
@@ -346,6 +349,41 @@ namespace FFXU.Tests
             rig.Snap.World.Battle = true;
             rig.Update();
             Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "no number of the last battle returns");
+        }
+
+        /// <summary>
+        /// Lane B472 (a grey old number under a foe nothing had hit): the game never clears its list between battles.
+        /// A number alive when the last battle's updates stopped is listed again in the next battle's first updates,
+        /// old and faded. The next battle draws none of it, at any age; its own numbers it draws.
+        /// </summary>
+        [TestCase(25, TestName = "AnOldNumberOfTheLastBattleIsNotDrawnInTheNext")]
+        [TestCase(2, TestName = "AYoungNumberOfTheLastBattleIsNotDrawnInTheNext")]
+        public void ANumberOfTheLastBattleIsNotDrawnInTheNext(int carriedAge)
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 9999));
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("9999"), "the hit shows in its battle");
+
+            // the battle's updates stop with the number on screen; the field, then the next battle lists it again
+            var carried = new BattleNumber { Style = 0, Life = Life, Battler = Foe, Value = 9999, Digits = 4, Age = (byte)carriedAge };
+            rig.Snap.World.Battle = false;
+            rig.Update();
+            rig.Snap.World.Battle = true;
+            rig.Snap.Effects.Numbers.Add(carried);
+            rig.Read();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "a number of the last battle is not this battle's");
+            carried.Age++;
+            rig.Read();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "still the last battle's while the game lists it");
+
+            // this battle's own blow shows, the same text or not
+            // the last battle's numbers age out as the game ages them, one an update; then a blow of this battle lands
+            for (int i = 0; i < Life; i++) rig.Update();
+            rig.Hits.Add(new Hit(rig.Snap.Update, Foe, 9999));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(1), "the last battle's numbers are gone, this battle's is drawn");
+            Assert.That(rig.TextAt(0), Is.EqualTo("9999"), "a new number is drawn");
         }
 
         [TestCase("map", TestName = "AnotherMapClearsEveryNumber")]
