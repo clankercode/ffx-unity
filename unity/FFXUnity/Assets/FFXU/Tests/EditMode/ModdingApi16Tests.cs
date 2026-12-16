@@ -326,7 +326,7 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             var m = host.Find("grant-ap");
             Assert.That(m, Is.Not.Null);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(m.Manifest.Api, Is.EqualTo(29), "cheats = true on a section is mod API 26 and ffxu.data.item_name is mod API 29");
+            Assert.That(m.Manifest.Api, Is.EqualTo(35), "cheats = true on a section is mod API 26, ffxu.data.item_name is mod API 29 and the status window is mod API 35 (lane B422)");
             Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
             // Lane B415 layout: Party AP (open), Party Members (collapsed), and the five sphere groups
             Assert.That(m.Sections.Count, Is.EqualTo(7));
@@ -344,7 +344,7 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             }
             // 1 party row + 7 character rows + basic row + all-4 row + magic row + 2 key rows
             // + 3 stat rows + 2 travel rows
-            Assert.That(m.Actions.Count, Is.EqualTo(18));
+            Assert.That(m.Actions.Count, Is.EqualTo(19)); // 18 rows and the status-window checkbox (lane B422)
 
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "next"), Is.Null);
             Assert.That(cheats.ApGrants, Is.EqualTo(new[] { (0x7fu, 0u) }));
@@ -689,7 +689,7 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 1, 1, 2, 2, 2, 2, 1 }));
             Assert.That(stat.Skip(2).All(r => !r.Label.EndsWith("…", StringComparison.Ordinal)), Is.True, "no other row is cut");
             Healthy();
-            Assert.That(m.Actions.Count, Is.EqualTo(26), "18 rows when names fit four to a row, plus the eight the width split adds here");
+            Assert.That(m.Actions.Count, Is.EqualTo(27), "18 rows when names fit four to a row, plus the eight the width split adds here, plus the status-window checkbox (lane B422)");
 
             // short names again (the game's language changed back): four to a row, and the four rows there is no
             // longer room for are removed
@@ -700,7 +700,7 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 4, 4, 3 }));
             Fits(stat, id => cheats.Names[id]);
             Assert.That(m.Actions.Any(a => a.Id == "sph-stat-row4"), Is.False, "a row with stale labels stays behind otherwise");
-            Assert.That(m.Actions.Count, Is.EqualTo(18), "the layout with names that fit four to a row");
+            Assert.That(m.Actions.Count, Is.EqualTo(19), "the layout with names that fit four to a row, and the status-window checkbox (lane B422)");
         }
 
         // lane B415 (review): the cheats-off lock is per section. airship-helper and primer-helper ask for cheats and

@@ -10,7 +10,7 @@ namespace FFXU.Modding
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards }
+    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table }
 
     /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
     public struct ModTabEntry
@@ -42,17 +42,56 @@ namespace FFXU.Modding
         public readonly List<ModCardChip> Chips = new List<ModCardChip>(4);
     }
 
+    /// <summary>API 35 (lane B422): one column of a <see cref="ModItemKind.Table"/> item.</summary>
+    public sealed class ModTableColumn
+    {
+        public string Label = "";
+        /// <summary>0 left, 1 centre, 2 right (numbers go right).</summary>
+        public int Align;
+        /// <summary>Its width in px; 0: as wide as its widest text, or what the table has left for its first column.</summary>
+        public int Width;
+
+        public bool SameAs(ModTableColumn o) => Label == o.Label && Align == o.Align && Width == o.Width;
+    }
+
+    /// <summary>API 35 (lane B422): one cell of a <see cref="ModItemKind.Table"/> row.</summary>
+    public struct ModTableCell
+    {
+        public string Text;
+        /// <summary>RGBA (0xRRGGBBAA); 0 for the row's colour.</summary>
+        public uint Color;
+        /// <summary>True: a bar under the text, filled to <see cref="Fill"/> (0..1).</summary>
+        public bool HasBar;
+        public double Fill;
+
+        public bool SameAs(in ModTableCell o) => Text == o.Text && Color == o.Color && HasBar == o.HasBar && Fill == o.Fill;
+    }
+
+    /// <summary>API 35 (lane B422): one row of a <see cref="ModItemKind.Table"/> item.</summary>
+    public sealed class ModTableRow
+    {
+        public readonly List<ModTableCell> Cells = new List<ModTableCell>(4);
+        /// <summary>The row's text colour (0 for the style's own).</summary>
+        public uint Color;
+        /// <summary>Drawn dim (a member who has not joined).</summary>
+        public bool Muted;
+        /// <summary>A tinted row.</summary>
+        public bool Highlight;
+    }
+
     /// <summary>API 21 (lane B384): window chrome style (<c>style</c> on <c>ffxu.ui.window</c>).</summary>
     public enum ModWindowStyle { Default = 0, Blitz = 1 }
 
     /// <summary>
     /// When a window shows (<c>show</c>): in the field, in a battle, while one of the game's own menus is open, or
     /// (API 17) beside the airship password screen (<see cref="Password"/>), or (API 18) on the compilation sphere's own
-    /// screen (<see cref="Sphere"/>; nothing else shows there). Every window hides under the Esc menu,
-    /// in movies, and while the map, the developer panel, a save screen or character/aeon name entry is up.
+    /// screen (<see cref="Sphere"/>; nothing else shows there), or (API 35, lane B422) over FFXU's Esc menu
+    /// (<see cref="PcMenu"/>: then, alone, with none of the others up). Every other window hides under the Esc menu,
+    /// in movies, and while the map, the developer panel, a save screen or character/aeon name entry is up; a
+    /// <see cref="PcMenu"/> window hides there too, except under the Esc menu.
     /// </summary>
     [Flags]
-    public enum ModShow { None = 0, Field = 1, Battle = 2, Menus = 4, Password = 8, Sphere = 16, Always = Field | Battle | Menus }
+    public enum ModShow { None = 0, Field = 1, Battle = 2, Menus = 4, Password = 8, Sphere = 16, PcMenu = 32, Always = Field | Battle | Menus }
 
     /// <summary>One element of a window. Fields that don't apply to its kind stay at their defaults.</summary>
     public sealed class ModItem
@@ -90,6 +129,9 @@ namespace FFXU.Modding
         public float ScrollDelta;
         public readonly List<ModTabEntry> Tabs = new List<ModTabEntry>();
         public readonly List<ModCardRow> Cards = new List<ModCardRow>();
+        /// <summary>API 35 (lane B422): Table columns and rows (Size is its font size, 0 for 13; MaxHeight scrolls it).</summary>
+        public readonly List<ModTableColumn> Columns = new List<ModTableColumn>(4);
+        public readonly List<ModTableRow> Table = new List<ModTableRow>(8);
         /// <summary>Button: on_click. List/Cards: on_select(i). Tabs: on_click(id). Section: on_toggle(collapsed).</summary>
         internal DynValue Handler;
         /// <summary>Changed since the view last drew it.</summary>
@@ -99,7 +141,7 @@ namespace FFXU.Modding
         {
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
-            ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Handler = null; Dirty = true;
+            ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
         }
     }
 
@@ -146,6 +188,16 @@ namespace FFXU.Modding
         /// <summary>API 28: optional maximum window height (clamped to viewport).</summary>
         public float MaxHeight;
         internal DynValue OnMove;
+        /// <summary>API 35 (lane B422): an [×] at the right end of the title bar closes the window (as <c>ffxu.ui.close</c>
+        /// does) and then calls <see cref="OnClose"/>. Needs a title; never on a bare window.</summary>
+        public bool Closable;
+        /// <summary>API 35: called after the player closed the window with its [×].</summary>
+        internal DynValue OnClose;
+        /// <summary>
+        /// API 35: the host keeps where the player last dropped the window, by its id, for as long as the mod runs, and
+        /// opens it there in place of its anchor and of an unchanged <c>drag_x</c>/<c>drag_y</c>. Needs <see cref="Draggable"/>.
+        /// </summary>
+        public bool Remember;
         /// <summary>The elements; the first <see cref="Count"/> are in use (the rest are kept to be reused).</summary>
         public readonly List<ModItem> Items = new List<ModItem>();
         public int Count;

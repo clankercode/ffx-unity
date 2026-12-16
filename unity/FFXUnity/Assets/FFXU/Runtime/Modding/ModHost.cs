@@ -35,6 +35,8 @@ namespace FFXU.Modding
         AutoBattleTurn, AutoBattleChanged,
         // API 33 (lane B449; 32 is lane B412's)
         EquipMarkChanged,
+        // API 35 (lane B422; 34 is lane B436's)
+        PartyChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -116,6 +118,11 @@ namespace FFXU.Modding
         /// <summary>Log lines a mod may write per second (the rest are dropped, with one line saying so).</summary>
         public const int LogLinesPerSecond = 50;
         public const int PanelLines = 16, PanelLineLength = 120, TitleLength = 64, ToastLength = 120;
+        /// <summary>
+        /// Lane B422: the most characters of a toast kept whole for the Mods page's output box (a toast's own row holds
+        /// <see cref="ToastLength"/>).
+        /// </summary>
+        public const int OutputLength = 2000;
         public const int MaxStringLength = 1 << 20, MaxUnpack = 8192, MaxCallDepth = 32, MaxSortDepth = 4;
         public const string SettingsFile = "settings.toml";
 
@@ -131,6 +138,7 @@ namespace FFXU.Modding
             "mix_used", "mix_changed",
             "autobattle_turn", "autobattle_changed",
             "equip_mark_changed",
+            "party_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -152,6 +160,8 @@ namespace FFXU.Modding
         private const int FirstApi31Event = (int)ModEvent.AutoBattleTurn;
         /// <summary>The first event of API 33 (lane B449).</summary>
         private const int FirstApi33Event = (int)ModEvent.EquipMarkChanged;
+        /// <summary>Lane B422: the first event of API 35.</summary>
+        private const int FirstApi35Event = (int)ModEvent.PartyChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -188,6 +198,8 @@ end";
             public string Error = "";
             /// <summary>Lane B379: its last toast as it was said, before the pickup feed's row cut it (the Mods page's note).</summary>
             public string ToastWhole = "";
+            /// <summary>Lane B422: its last toast whole, for the Mods page's output box (at most <see cref="OutputLength"/> characters).</summary>
+            public string ToastOutput = "";
             internal Script Script;
             internal readonly ModBudget Budget = new ModBudget();
             /// <summary>Calls left that get the load budget: a mod's first calls after (re)loading also pay one-time
@@ -596,7 +608,7 @@ end";
             {
                 if (m.Manifest.Api >= 2) UiCall(m, "toast");
                 string text = a.AsType(0, "toast", DataType.String).String;
-                Toast(m, ModToast(m.Name, text), false, Clip(text, ToastLength));
+                Toast(m, ModToast(m.Name, text), false, Clip(text, OutputLength)); // the whole of it: the output box (lane B422)
                 return DynValue.Nil;
             }, "toast"));
             BattlersTables(m); // lanes B91/B92: every mod
@@ -620,6 +632,7 @@ end";
             if (m.Manifest.Api >= 30) Api30(m, ffxu); // lane B431 (29 grant-spheres)
             if (m.Manifest.Api >= 31) Api31(m, ffxu); // lane B432 (smart-autobattle)
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
+            if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is lane B436's)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -823,6 +836,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi35Event && m.Manifest.Api < 35) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi33Event && m.Manifest.Api < 33) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 33 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi31Event && m.Manifest.Api < 31) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 31 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi28Event && m.Manifest.Api < 28) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
@@ -896,11 +910,18 @@ end";
         private void Toast(Mod m, string row, bool error, string whole = null)
         {
             m.ToastWhole = Clip(whole ?? row, ToastLength);
+            m.ToastOutput = Clip(whole ?? row, OutputLength); // lane B422: whole, for the Mods page's output box
             _services.Toast(m.Id, row, error);
         }
 
         /// <summary>A mod's last toast as it was said, before the pickup feed's row cut it; "" before its first one.</summary>
         public string ToastWhole(string modId) => Find(modId)?.ToastWhole ?? "";
+
+        /// <summary>
+        /// Lane B422: a mod's last toast whole, as it was said (at most <see cref="OutputLength"/> characters), for the Mods
+        /// page's output box; "" before its first one.
+        /// </summary>
+        public string ToastOutput(string modId) => Find(modId)?.ToastOutput ?? "";
 
         private static string Join(CallbackArguments a)
         {
@@ -967,17 +988,25 @@ end";
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
         }
 
-        private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
+        private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
+            Ask(m, fn, args, budgetMs, what);
+
+        /// <summary>
+        /// Lane B422: <see cref="Invoke"/> with the handler's answer: its first return value (nil when it gave none, or the
+        /// mod stopped on the way; the same failures stop it, under the same budget).
+        /// </summary>
+        private DynValue Ask(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
         {
             if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
             long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
             m.Budget.Begin(budgetMs);
             try
             {
-                m.Script.Call(fn, args);
+                var answer = m.Script.Call(fn, args);
                 if (m.Budget.Tripped) Fail(m, Describe(m, null, what));
                 else if (m.UiFrame == _frame && m.UiCalls > UiCallsPerFrame)
                     Fail(m, $"{what}: more than {UiCallsPerFrame} UI calls this frame (its UI budget)");
+                else return answer.ToScalar();
             }
             catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
             catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
@@ -990,6 +1019,7 @@ end";
                     if (dt > 0L) m.FrameTicks += dt;
                 }
             }
+            return DynValue.Nil;
         }
 
         /// <summary>Why a call failed. Lane B396: a call stopped for its time budget says so plainly (the page, the toast
@@ -1035,6 +1065,7 @@ end";
             StopApi28(m); // lane B421
             StopApi30(m); // lane B431
             StopApi31(m); // lane B432
+            StopApi35(m); // lane B422
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

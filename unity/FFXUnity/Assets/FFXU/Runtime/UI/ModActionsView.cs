@@ -22,7 +22,7 @@ namespace FFXU.Runtime.UI
         internal const int FilterAt = 12;
         internal enum Level { Mods, Actions, Filter, Logs }
 
-        private enum RowKind { SectionHeader, Action, ButtonRow }
+        private enum RowKind { SectionHeader, Action, ButtonRow, Toggle }
 
         private sealed class VisibleRow
         {
@@ -40,6 +40,7 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _list;
         private readonly VisualElement _rich;
         private readonly Label _empty, _description, _note;
+        private readonly ModOutputView _output;
         private readonly Action<int, bool> _select;
         private readonly List<string> _rows = new List<string>(), _counts = new List<string>();
         private readonly List<ModActionMatch> _found = new List<ModActionMatch>();
@@ -83,6 +84,13 @@ namespace FFXU.Runtime.UI
         internal bool FilterShown => _filterOn;
         internal string Description => _description.text;
         internal string NoteText => _note.text;
+        internal bool NoteShownForTest => _note.style.display.value != DisplayStyle.None;
+        internal bool OutputShown => _output.Shown;
+        internal int OutputLineCount => _output.LineCount;
+        internal string OutputLineText(int i) => _output.LineText(i);
+        internal bool OutputLineIsError(int i) => _output.LineIsError(i);
+        internal void OutputClearForTest() => _output.ClearForTest();
+        internal VisualElement OutputForTest => _output.Root;
         /// <summary>The filter box can take the keys (only between Tab or a click and leaving it).</summary>
         internal bool FilterFocusable => _filter.focusable;
         /// <summary>The live check's view of the box's keys: what has the focus, and whether the box can take it.</summary>
@@ -144,6 +152,9 @@ namespace FFXU.Runtime.UI
             _description.AddToClassList("pc-mods-description");
             _note = Ui.Label(_root, "ui-copy", "");
             _note.AddToClassList("pc-mods-note");
+            // lane B422: the output box (a mod's action results, whole), its own element between the rows and the description
+            _output = new ModOutputView(_root);
+            _root.Insert(_root.IndexOf(_description), _output.Root);
             // lane B435: Back and Resume under every page (the last stop of the ring: Navigate)
             _nav = new VisualElement { name = "pc-mod-nav", pickingMode = PickingMode.Ignore };
             _nav.AddToClassList("pc-mod-nav");
@@ -196,6 +207,7 @@ namespace FFXU.Runtime.UI
             _navOn = false;
             _logs.OuterFocus = false;
             _logs.Hide();
+            _output.Hide();
             BlurFilter();
             OptionsPanel.Move(_root, false);
         }
@@ -234,6 +246,9 @@ namespace FFXU.Runtime.UI
             }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
+            // lane B422: the mod's output box, and the one-line note gives way to it
+            _output.Tick();
+            Ui.Show(_note, !_output.Shown);
         }
 
         /// <summary>One frame's moves. <paramref name="toggle"/> (Tab) puts the keys in the filter box.</summary>
@@ -386,7 +401,7 @@ namespace FFXU.Runtime.UI
 
         private static void Run(ModActionGroup group, ModAction action, ModActionButton button)
         {
-            int before = ModActions.NoteVersion;
+            int before = ModActions.NoteVersion, outputBefore = ModActions.OutputVersion;
             string label = button != null ? $"{action.Label}: {button.Label}" : action.Label;
             Func<string> fn = button != null ? button.Run : action.Run;
             string why;
@@ -395,6 +410,15 @@ namespace FFXU.Runtime.UI
             if (why != null) ModActions.SetNote($"{group.Name}: {label}: {why}");
             // the action's own word (a mod toast while the menu is open, ModRuntime.Toast) stays; else what ran
             else if (ModActions.NoteVersion == before) ModActions.SetNote($"{group.Name}: {label}");
+            // lane B422: the same in the mod's output box (ModOutputView): its own word (a toast while the menu is open), else
+            // what ran. What went wrong after a toast takes that toast's line's place, so one action leaves one line.
+            bool toasted = ModActions.OutputVersion != outputBefore;
+            if (why != null)
+            {
+                if (toasted) ModActions.ReplaceLastOutput(group.ModId, $"{label}: {why}", true);
+                else ModActions.AddOutput(group.ModId, $"{label}: {why}", true);
+            }
+            else if (!toasted) ModActions.AddOutput(group.ModId, label, false);
         }
 
         private void OpenGroup(ModActionGroup group)
@@ -421,7 +445,7 @@ namespace FFXU.Runtime.UI
             if (group == null) return false;
             if (group.Sections.Count > 0) return true;
             for (int i = 0; i < group.Actions.Count; i++)
-                if (group.Actions[i].Buttons.Count > 0) return true;
+                if (group.Actions[i].Buttons.Count > 0 || group.Actions[i].Toggle) return true;
             return false;
         }
 
@@ -482,6 +506,7 @@ namespace FFXU.Runtime.UI
                     }
                     break;
                 case RowKind.Action:
+                case RowKind.Toggle:
                     if (row.Action != null) Run(_group, row.Action, null);
                     break;
                 case RowKind.ButtonRow:
@@ -522,6 +547,10 @@ namespace FFXU.Runtime.UI
                 _group = again;
                 if (again == null) _level = Level.Mods;
             }
+            // lane B422: the mod's output box on its own page only
+            if (_level == Level.Actions && _group != null) _output.Show(_group.ModId);
+            else _output.Hide();
+            Ui.Show(_note, !_output.Shown);
             if (_filterText.Trim().Length > 0) _level = Level.Filter;
             else if (_level == Level.Filter) _level = Level.Mods;
 
@@ -698,8 +727,21 @@ namespace FFXU.Runtime.UI
             }
             else
             {
-                var row = new VisualElement { name = "mod-action-" + action.Id };
+                // lane B422 (API 35): a checkbox row (ffxu.menu.toggle) is an action row with a drawn box and its tick
+                var row = new VisualElement { name = action.Toggle ? "mod-toggle-" + action.Id : "mod-action-" + action.Id };
                 row.AddToClassList("pc-mod-action-row");
+                if (action.Toggle)
+                {
+                    row.AddToClassList("pc-mod-toggle");
+                    if (action.Checked) row.AddToClassList("pc-mod-toggle-on");
+                    var box = new VisualElement { name = "pc-mod-toggle-box", pickingMode = PickingMode.Ignore };
+                    box.AddToClassList("pc-mod-toggle-box");
+                    var mark = new VisualElement { name = "pc-mod-toggle-mark", pickingMode = PickingMode.Ignore };
+                    mark.AddToClassList("pc-mod-toggle-mark");
+                    mark.style.display = action.Checked ? DisplayStyle.Flex : DisplayStyle.None;
+                    box.Add(mark);
+                    row.Add(box);
+                }
                 if (inSection) row.AddToClassList("pc-mod-in-section");
 
                 var label = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
@@ -717,9 +759,9 @@ namespace FFXU.Runtime.UI
 
                 _visible.Add(new VisibleRow
                 {
-                    Kind = RowKind.Action,
+                    Kind = action.Toggle ? RowKind.Toggle : RowKind.Action,
                     Action = action,
-                    Text = action.Label,
+                    Text = action.Toggle ? (action.Checked ? "[x] " : "[ ] ") + action.Label : action.Label,
                     Element = row,
                 });
             }
@@ -793,6 +835,7 @@ namespace FFXU.Runtime.UI
                     case RowKind.SectionHeader:
                         return r.Section != null ? r.Section.Description : "";
                     case RowKind.Action:
+                    case RowKind.Toggle:
                         return r.Action != null ? r.Action.Description : "";
                     case RowKind.ButtonRow:
                         if (r.Action == null || r.Action.Buttons.Count == 0) return "";

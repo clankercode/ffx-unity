@@ -27,7 +27,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModPartyProgress
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -457,6 +457,7 @@ namespace FFXU.Modding
             Look();
             Pickups();
             EquipMarks();
+            _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -465,6 +466,10 @@ namespace FFXU.Modding
             {
                 _windows.SetNameEntry(nameEntryOpen, passwordOpen);
                 _windows.SetSphere(_sphereOpen);
+                // lane B422: "pc_menu" windows stay over FFXU's Esc menu alone (a movie, the map, a save screen or the game's
+                // own Esc menu hides them with the rest)
+                _windows.SetPcMenu(pcMenu, _state.Movie || Runtime.RoomMap.MapView.Active || StateOverlay.FullOpen || escMenu
+                    || (GameHost.Instance?.Game?.SaveScreen > 0 && !_sphereOpen));
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _host.Badges.SyncBuiltIns(_state, _state.Classic);
@@ -1512,6 +1517,9 @@ namespace FFXU.Modding
             {
                 string whole = _host != null ? _host.ToastWhole(modId) : "";
                 ModActions.SetNote(whole.Length > 0 ? whole : text);
+                // lane B422: the same, whole, in the mod's output box (ModOutputView)
+                string said = _host != null ? _host.ToastOutput(modId) : "";
+                ModActions.AddOutput(modId, said.Length > 0 ? said : text, error);
             }
         }
 
@@ -1937,6 +1945,8 @@ namespace FFXU.Modding
                         Label = a.Label,
                         Description = a.Description,
                         SectionId = a.SectionId,
+                        Toggle = a.Toggle,
+                        Checked = a.Checked,
                         Run = a.Buttons.Count == 0 ? (Func<string>)(() => WhyNot(modId, () => _host.RunAction(modId, actionId))) : null,
                     };
                     foreach (var b in a.Buttons)
@@ -2514,6 +2524,38 @@ namespace FFXU.Modding
                     return 1;
                 default: return -1;
             }
+        }
+
+        private PartyApEntry[] _partyAp;
+
+        /// <summary>
+        /// Lane B422 (mod API 35): the party's progress for <c>ffxu.party.progress()</c>, read from the game's own party data
+        /// where it keeps it (the AP table of the party block), by index, into <paramref name="into"/> (the names as the save
+        /// has them). False when there is nothing to read. Allocates nothing while the names stay.
+        /// </summary>
+        public bool ReadPartyProgress(ModPartyProgress[] into)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || !s.Save.Valid)
+                return false;
+            _partyAp ??= new PartyApEntry[FfxGame.PartyApCount];
+            if (game.PartyApProgress(_partyAp) < 1) return false;
+            int n = Math.Min(into.Length, Math.Min(ModPartyProgress.Members, s.Save.Members.Count));
+            for (int i = 0; i < n; i++)
+            {
+                var p = s.Save.Members[i];
+                var e = _partyAp[i];
+                into[i] = new ModPartyProgress
+                {
+                    Index = i,
+                    Name = MemberName(game, i, p.Name),
+                    Joined = p.Joined,
+                    Slv = e.SlvAvailable,
+                    SlvSpent = e.SlvSpent,
+                    Ap = (int)Math.Min(e.ApTowardNext, int.MaxValue),
+                    ApNext = (int)Math.Min(e.NextSlvTotalAp, int.MaxValue),
+                };
+            }
+            return true;
         }
 
         public IReadOnlyList<ModMember> Members()
