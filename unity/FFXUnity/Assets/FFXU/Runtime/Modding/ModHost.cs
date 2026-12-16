@@ -988,6 +988,7 @@ end";
                 if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
+            EventFired?.Invoke(e);
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
