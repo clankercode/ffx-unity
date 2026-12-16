@@ -4099,3 +4099,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   POSTLAND OK. Owner check 414. Follow-ups: (1) gemm0100 sphere (ChrHide then ControlEnable) live; (2) headless sweep
   of every developer save for "scene hold: on"; (3) mouse look isn't suppressed (no effect today);
   (4) `PoseSelfTest.WatchClip` writes JPEG rows bottom first (upside-down clips; clip tool, B455 area).
+
+- **B456 skip-selftest-flakes LANDED cb840e876** (glm-5.4 lane; Opus-medium review: land with follow-ups, fixes
+  eeb9403ab the trace line no longer empties the game's answer queue, 341c24f87 the restart wait is a tested rule and a
+  planted refusal still fails). Cutscene-skip self-test restarts wait for a frame the skip's start rule takes; the
+  host-cost harness waits for `FieldBack` and fails at once on the game's refusal. Batch 80 POSTLAND OK 138/138.
+  Follow-ups: (1) **7b@4 third battle never taken**: `g_BtlExe` stays 1 for 600 updates with `BTL_STATUS` 0 on bsil00
+  after a battle that ended at ×2; either `MsBattleExe` returns without starting (set_index size 0 / read manager busy)
+  or `MsBattleProcess` never runs (exec frames 0). Next: a native probe on MsBattleExe entry/return + exec frames;
+  (2) save 72 skip self-test times out on wall time when the player draws at ~1.3 fps: budget in game updates, or
+  find the slow draw (one `--exclusive` run); (3) the `selftest-timeout` FAIL line should print updates/s and fps.
