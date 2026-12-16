@@ -17,17 +17,22 @@ namespace FFXU.Runtime.UI
     /// the Home page's picture shows, and Back to Home found its box as it left it (same size, same scale), so it never
     /// asked again.
     /// <list type="bullet">
-    /// <item><see cref="Show"/>: puts a texture on an element (<see cref="Image"/>, or any element's way of showing one).
-    /// One that is not live is never put there: the element is hidden, and its picture is asked again.</item>
+    /// <item><see cref="Show"/>: puts a texture on an element (an <see cref="Image"/>, or any element's own way of
+    /// showing one). One that is not <see cref="Live"/> is never put there: the element shows none, is hidden, and its
+    /// picture is asked again. (A destroyed texture is null to the engine, so an owner handing one is taken as showing
+    /// nothing on purpose: the element shows none, the same way.)</item>
     /// <item><see cref="Watch"/>: an element that draws its own mesh with the texture (a <c>generateVisualContent</c>
     /// element) says what it draws with now, and keeps <see cref="Live"/> at the mesh, so a dead texture never gets
     /// into it.</item>
     /// <item><see cref="Tick"/>, once a frame before the frame is drawn (<see cref="Application.onBeforeRender"/>, after
-    /// every maker's own update): a picture whose texture went is hidden at once and made again by its owner's
-    /// <c>redraw</c>; without one, or when that has nothing either, it stays hidden until its owner brings a live
-    /// texture (asked half a second apart, a dozen times at most).</item>
+    /// every maker's own update): a picture whose texture went has nothing left on its element, is hidden, and is made
+    /// again by its owner's <c>redraw</c>; without one, or when that has nothing either, it stays hidden until its owner brings a live
+    /// texture (asked half a second apart, a dozen times at most). An owner with a tick of its own asks right when it
+    /// shows the element again (<see cref="Check"/>).</item>
     /// </list>
-    /// Nothing is allocated on the frame's path: a slot is made once per element and kept until <see cref="Unbind"/>.
+    /// Nothing is allocated on the frame's path: a slot is made once per element and kept until <see cref="Unbind"/>;
+    /// an owner's each-frame call with the same live picture touches nothing. Owners pass a method, never a lambda made
+    /// per frame.
     /// </summary>
     internal static class LivePicture
     {
@@ -42,15 +47,16 @@ namespace FFXU.Runtime.UI
             internal Action<Texture?> Put = null!;
             /// <summary>The owner's way to make the picture again; null when only its maker's next frame can.</summary>
             internal Func<Texture?>? Redraw;
-            /// <summary>The texture the element was last given: a plain reference, so one that is destroyed is still
+            /// <summary>The texture the owner last asked for: a plain reference, so one that is destroyed is still
             /// told from "none".</summary>
             internal Texture? Texture;
-            /// <summary>The owner wants a picture: its texture is kept live.</summary>
-            internal bool Wanted, Hidden;
-            /// <summary>The owner's own inline way with the element's visibility when this class hid it (kept as it was,
-            /// keyword and value, and put back as it was).</summary>
-            /// <para>A texture that is not live is never left on an element either: it is taken off, so an element that
-            /// draws nothing without one already shows none, and this is for the rest (an owner's own way, a style sheet).</para>
+            /// <summary>It was found <see cref="Live"/> at the last look (the frame's, or when it was put).</summary>
+            internal bool KnownLive;
+            /// <summary>The owner wants this picture: its texture is kept live.</summary>
+            internal bool Wanted;
+            /// <summary>This class hid the element: <see cref="Own"/> is its own inline way with the visibility, to put
+            /// back (kept as it was, keyword and value).</summary>
+            internal bool Hidden;
             internal StyleEnum<Visibility> Own;
             internal int Tries;
             internal double NextTry;
@@ -69,7 +75,11 @@ namespace FFXU.Runtime.UI
         private static double Now => Time.realtimeSinceStartupAsDouble;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Install()
+        private static void Reset() => Slots.Clear();
+
+        /// <summary>Called from the first picture's owner, so on the main thread (<c>onBeforeRender</c> is the main
+        /// thread's).</summary>
+        private static void Hook()
         {
             if (_hooked) return;
             _hooked = true;
@@ -85,16 +95,22 @@ namespace FFXU.Runtime.UI
 
         /// <summary>For the checks: the elements that have a slot.</summary>
         internal static int Count => Slots.Count;
+        /// <summary>Slots are let go by their owners (<see cref="Unbind"/>); owners that never say (a battle's portraits, a
+        /// view's picture made each time it opens) are forgotten at this count: those whose element is in no panel (its
+        /// menu is shut, its screen gone: its owner says again when it shows it).</summary>
+        internal const int MaxSlots = 64;
 
         /// <summary>
         /// Shows <paramref name="texture"/> on the <see cref="Image"/>: true when it is on it. Null takes the picture off;
         /// a texture that is not <see cref="Live"/> is never put on (the picture is hidden and asked again).
         /// <paramref name="redraw"/> makes the picture again once its texture goes (kept from an earlier call when null).
+        /// Called again each frame with the same live picture, it does nothing.
         /// </summary>
         internal static bool Show(Image image, Texture? texture, Func<Texture?>? redraw = null)
         {
             int i = IndexOf(image);
-            if (i < 0) i = Add(image, t => image.image = t);
+            // nothing of a gone texture is left in the element's own picture either
+            if (i < 0) i = Add(image, t => { image.image = t; if (t == null) image.style.backgroundImage = StyleKeyword.None; });
             return Show(Slots[i], texture, redraw);
         }
 
@@ -137,18 +153,23 @@ namespace FFXU.Runtime.UI
             if (redraw != null) slot.Redraw = redraw;
             if (texture == null)
             {
-                // the owner shows nothing (the room has no map, the movie is off): not a picture to keep live
+                // the owner shows nothing on purpose (the room has no map, the movie is off): not a picture to keep live
                 slot.Wanted = false;
-                Put(slot, null);
+                if (slot.Hidden || !ReferenceEquals(slot.Texture, null)) Put(slot, null);
                 return false;
             }
             slot.Wanted = true;
-            if (!ReferenceEquals(slot.Texture, texture)) { slot.Tries = 0; slot.NextTry = 0; }
+            if (ReferenceEquals(slot.Texture, texture))
+            {
+                if (slot.KnownLive) return true; // the owner's each-frame call: the picture was looked at this frame already
+            }
+            else { slot.Tries = 0; slot.NextTry = 0; }
             if (!Live(texture))
             {
-                // nothing white: the element shows none (the slot keeps the dead one, to be told from a new one next time),
+                // nothing white: the element shows none (the slot keeps this texture, to be told from a new one next time),
                 // is hidden, and is asked again from now
-                slot.Put(null);
+                slot.Texture = texture;
+                slot.KnownLive = false;
                 Hide(slot);
                 return false;
             }
@@ -159,6 +180,7 @@ namespace FFXU.Runtime.UI
         private static void Put(Slot slot, Texture? texture)
         {
             slot.Texture = texture;
+            slot.KnownLive = texture != null;
             slot.Put(texture);
             if (slot.Hidden)
             {
@@ -170,7 +192,8 @@ namespace FFXU.Runtime.UI
 
         private static void Hide(Slot slot)
         {
-            if (slot.Hidden) return;
+            if (slot.Hidden) return; // once: nothing is set on the element again while it stays hidden
+            if (!ReferenceEquals(slot.Texture, null)) slot.Put(null); // nothing of a gone texture is left on the element
             slot.Hidden = true;
             var style = slot.Element.style;
             slot.Own = style.visibility;
@@ -183,7 +206,8 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Asks every picture whose texture went for it again: hidden first (nothing white while it is waited for),
-        /// then its owner's <c>redraw</c>; a live answer is shown at once.
+        /// then its owner's <c>redraw</c>; a live answer is shown at once. One that is live again by itself (a
+        /// RenderTexture released and made anew, or one that had no resource yet) is shown again unasked.
         /// </summary>
         internal static void Tick(double now)
         {
@@ -192,7 +216,18 @@ namespace FFXU.Runtime.UI
 
         private static void AskAgain(Slot slot, double now)
         {
-            if (!slot.Wanted || Live(slot.Texture) || slot.Tries >= Retries || now < slot.NextTry) return;
+            if (!slot.Wanted) return;
+            if (Live(slot.Texture))
+            {
+                if (slot.Hidden) Put(slot, slot.Texture);
+                return;
+            }
+            slot.KnownLive = false;
+            Hide(slot); // in a panel or out of one: nothing of it is left on the element
+            if (slot.Tries >= Retries || now < slot.NextTry) return;
+            // out of a panel (its menu is shut, its screen gone): its maker may be keeping the still for the page that
+            // opens next, so it is asked the moment the element is back in one
+            if (slot.Element.panel == null) return;
             slot.Tries++;
             slot.NextTry = now + RetrySeconds;
             Hide(slot);
@@ -204,10 +239,7 @@ namespace FFXU.Runtime.UI
         internal static void Unbind(VisualElement element)
         {
             int i = IndexOf(element);
-            if (i < 0) return;
-            Slot slot = Slots[i];
-            if (slot.Attached != null) element.UnregisterCallback(slot.Attached);
-            Slots.RemoveAt(i);
+            if (i >= 0) LetGo(i);
         }
 
         /// <summary>For the checks: every element is let go.</summary>
@@ -227,6 +259,10 @@ namespace FFXU.Runtime.UI
 
         private static int Add(VisualElement element, Action<Texture?> put)
         {
+            Hook();
+            if (Slots.Count >= MaxSlots)
+                for (int i = Slots.Count - 1; i >= 0; i--)
+                    if (Slots[i].Element.panel == null) LetGo(i);
             var slot = new Slot { Element = element, Put = put };
             // back in a panel after a while out of one: its texture may have gone meanwhile
             EventCallback<AttachToPanelEvent> attached = _ => AskAgain(slot, Now);
@@ -234,6 +270,20 @@ namespace FFXU.Runtime.UI
             element.RegisterCallback(attached);
             Slots.Add(slot);
             return Slots.Count - 1;
+        }
+
+        /// <summary>The slot is dropped: nothing is asked for its element again, and it is shown its owner's way again
+        /// (its owner says anew when it shows it next: a picture that is not <see cref="Live"/> is never put on).</summary>
+        private static void LetGo(int i)
+        {
+            Slot slot = Slots[i];
+            if (slot.Attached != null) slot.Element.UnregisterCallback(slot.Attached);
+            if (slot.Hidden)
+            {
+                slot.Hidden = false;
+                slot.Element.style.visibility = slot.Own;
+            }
+            Slots.RemoveAt(i);
         }
 
         private static void None(Texture? texture) { }
