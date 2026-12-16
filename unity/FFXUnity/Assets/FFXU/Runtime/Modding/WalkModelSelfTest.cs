@@ -159,14 +159,15 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// Writes the frame as <c>&lt;name&gt;.png</c>, taking it again (up to 6 times, 15 frames apart) while it reads back
-        /// near black, as a room's fade-in does for its first frames.
+        /// Writes the frame as <c>&lt;name&gt;.png</c>, taking it again (15 frames apart, for up to 5 s) while it reads back
+        /// near black, as a room's fade-in does for its first frames (a busy shared GPU stretched one past 90 frames).
         /// </summary>
         private IEnumerator Shot(string name)
         {
             Texture2D? rgba = null;
             double luma = 0;
-            for (int attempt = 0; attempt < 6; attempt++)
+            float until = Time.realtimeSinceStartup + 5f;
+            for (int attempt = 0; attempt == 0 || Time.realtimeSinceStartup < until; attempt++)
             {
                 if (rgba != null) { Destroy(rgba); for (int i = 0; i < 15; i++) yield return null; }
                 yield return new WaitForEndOfFrame();
