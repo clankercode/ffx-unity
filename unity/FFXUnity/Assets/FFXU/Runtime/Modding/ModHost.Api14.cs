@@ -110,6 +110,8 @@ namespace FFXU.Modding
             if (m.HudTexts.Count > 0) { foreach (var t in m.HudTexts) _hudTexts.Remove(t); m.HudTexts.Clear(); }
             for (int i = _hudFloats.Count - 1; i >= 0; i--)
                 if (_hudFloats[i].ModId == m.Id) _hudFloats.RemoveAt(i);
+            for (int i = _hudWords.Count - 1; i >= 0; i--) // lane B412: ffxu.draw.clear() and a stop drop waiting float words
+                if (_hudWords[i].ModId == m.Id) _hudWords.RemoveAt(i);
             HudVersion++;
         }
 
