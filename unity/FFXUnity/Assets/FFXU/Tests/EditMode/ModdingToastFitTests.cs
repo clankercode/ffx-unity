@@ -540,15 +540,13 @@ namespace FFXU.Tests
         /// The toasts a bundled mod builds at run time: by the mod's id and the literal its text starts with, what can
         /// follow it. Primer Helper says why its save scan was refused (the host's own words, <c>ModHost.Api18.cs</c>).
         /// </summary>
-        /// <summary>What the Jecht Spheres mod's count can be (lane B477): n of the 9 placed spheres, none to all.</summary>
-        private static readonly string[] JechtCounts = Enumerable.Range(0, 10).Select(n => n + "/9").ToArray();
+        /// <summary>What the Jecht Spheres mod's count can be (lane B477; ten since B485): n of the ten spheres, none to all.</summary>
+        private static readonly string[] JechtCounts = Enumerable.Range(0, 11).Select(n => n + "/10").ToArray();
 
         private static readonly Dictionary<(string Mod, string Start), string[]> DynamicToasts =
             new Dictionary<(string, string), string[]>
             {
                 [("jecht-spheres", "Jecht Sphere ")] = JechtCounts,
-                [("jecht-spheres", "Jecht Spheres: ")] = JechtCounts.Select(c => c + " found")
-                    .Concat(new[] { "no game is running" }).ToArray(),
                 [("primer-helper", "Primer Helper: ")] = new[]
                     { "a scan is already running", "primer data is not available in this FFXU", "the scan was refused" },
                 [("smart-autobattle", "Smarter Autobattle: profile ")] = new[] { "default", "steal-first", "boss-safe", "plain" },
@@ -707,7 +705,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(61), "the bundled toast texts this test reads");
+            Assert.That(texts, Is.EqualTo(51), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
 

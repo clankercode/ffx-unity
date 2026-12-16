@@ -1905,53 +1905,66 @@ worker that gives its actor the memory sphere's model (`SetModel 0x5045`), keeps
 `1450` (the scene at Lake Macalania) and its own bit of the save's sphere flags is clear, then places and shows it;
 its talk entry sets the bit and starts the memory scene. The census that proves it runs over every event script with
 the game (`native/ffx-unity-core/src/jecht_spheres.rs`): nine spheres on bits 0 to 8, 13 props in all, and no other
-script touches the two flag bytes. The game's tenth sphere is the recording Auron shows on the S.S. Winno
-(`swin0200`): no script sets a bit for it and no worker places it, so there is nothing to mark and it is not counted.
-The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
+script touches the two flag bytes. **The tenth** (lane B485, jecht-sphere-ten) is the one the story gives at Macalania
+Woods - Spring: `mcfr0300` (map 248) writes story 1442 and changes into the Spring's memory `mamm0300` (map 338), and
+that scene's exit writes story 1450 and returns to map 248. No script sets a bit for it and none counts a viewing (the
+game's own "all spheres" latch comes at 9), and the placed nine wait behind the same value (`story_progress` greater
+than 1450). So `progress()` counts it by its story value: held once `story_progress` is 1450 or more (API 42 below).
+The recording Auron shows on the S.S. Winno (`swin0200`, story 380 to 400) is not the tenth: it places no sphere and
+sets no bit. The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
 (`cdsp0700` sets it, `cdsp0000` reads and clears it). The key item *Jecht's Sphere* (`0xa020`) is never granted by
-a script: a save holds it exactly once a sphere was watched.
+a script: a save holds it exactly once a placed sphere was watched.
 
-| Bit | Event script | Map | x | y | z |
-| --- | --- | --- | --- | --- | --- |
-| 0 | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
-| 1 | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
-| 2 | `genk0600` | 235 | 186.859 | 0 | 13.668 |
-| 3 | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
-| 4 | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
-| 5 | `slik0300` | 154 | 10.986 | 0 | -7.824 |
-| 6 | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
-| 7 | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
-| 8 | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+| Bit | Area | Event script | Map | x | y | z |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | Besaid | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
+| 1 | Thunder Plains | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
+| 2 | Moonflow | `genk0600` | 235 | 186.859 | 0 | 13.668 |
+| 3 | Mi'ihen Highroad | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
+| 4 | Luca | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
+| 5 | S.S. Liki | `slik0300` | 154 | 10.986 | 0 | -7.824 |
+| 6 | Mt. Gagazet | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
+| 7 | Macalania Woods - South | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
+| 8 | Mushroom Rock Road | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+| the tenth | Macalania Woods - Spring | `mamm0300` (the story's: no bit, no prop) | 338 | - | - | - |
 
 A completionist mod (B400) reads the save's sphere flags through `progress()` rather than the save block itself: its
-count is `taken`/`total`, and `mask` says which bits are the placed spheres'. `here()` gives one room's spheres; the
-table above says which room each is in.
+count is `taken`/`total`, and `mask` says which bits are the placed spheres'. For a mod at API 42 or later the count is
+of the ten and a fourth answer says whether the story's sphere is held (API 42 below). `here()` gives one room's
+spheres; the table above says which room each is in.
 
 ### The bundled mod: Jecht Spheres
 
-`StreamingAssets/mods/jecht-spheres` (`api = 37`, on by default) marks with a star every sphere the current room's
-event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
-placed spheres the save holds). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
+`StreamingAssets/mods/jecht-spheres` (`api = 42`, on by default) marks with a star every sphere the current room's
+event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/10` (`n`: the
+spheres the save holds, of the ten; the markers stay the nine placed ones). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
 chest does. A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods › Jecht Spheres ›
 Collected spheres* says (*Dimmed*, the default; *Hidden*); a dimmed one is drawn only while it is inside the minimap's
 edge (an opened chest is not pinned either), and always in the room map. Every marker follows the game's own
 *Minimap markers* setting: off hides them.
 
-**The count** (lane B477). In every room the mod shows how many of the placed spheres the save holds (`n/9`; the
-S.S. Winno's sphere has no flag and is not counted):
+**The count** (lane B477; ten since lane B485). In every room the mod shows how many of the ten spheres the save
+holds (`n/10`: the nine the rooms place and the one the story gives at Macalania Woods):
 
-- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/9`; a click on the title
-  unfolds a bar and the note about the Winno's sphere, and that fold holds until the window is closed.
-  *Settings › Mods › Jecht Spheres › Count window* (on by default) takes the window away;
-- an Esc › Mods action `Jecht Spheres: n/9 found`, which reads the count again when confirmed and says it in a toast
-  (or why there is none);
-- a toast `Jecht Sphere n/9` when a sphere is taken: one more than the last read, after a room that showed a sphere
+- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/10`; a click on the title
+  unfolds a bar and a line saying that Macalania Woods's sphere comes with the story, and that fold holds until the
+  window is closed. It is **off by default**: *Settings › Mods › Jecht Spheres › Count window* turns it on, and the
+  window's `[×]` turns that setting off again (`close_setting`, API 41), so the card shows Off and the window stays
+  away until the setting is turned on once more. The row's key is `counter`; it was `count_window` while the window
+  was on by default (up to 1.1.0), and a saved file from then is not read as a choice for the new key, so every
+  player starts with the window off;
+- a checklist of all ten (lane B485), found or not, named by area, in the order the story reaches them: in the mod's
+  card under *Settings › Mods* (its `list` row, API 42 below) and in a window the Esc › Mods action
+  `Jecht Spheres: n/10 found` opens over the Esc menu when confirmed (`[x]` closes it; a second confirm closes it
+  too). With no game running both say so, instead of showing a list;
+- a toast `Jecht Sphere n/10` when a sphere is taken: one more than the last read, after a room that showed a sphere
   still to take (the watch below, or the next room's load when the pickup's scene leaves the room). A save that holds
   more spheres is not a sphere taken, and the first read after the mod loads never toasts.
 
 It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of a setting. Each
 time, once the room's script has been read, the count is read once (for the window, the Esc › Mods line, the toast
-and the label of the markers). Two update handlers exist only while they have something to wait for, and go when it
+and the label of the markers; the checklist is drawn from that read and reads nothing itself). Two update handlers
+exist only while they have something to wait for, and go when it
 is over: while the room's script is still being read (one ask an update, 240 updates at most), and while the room
 shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
 and dims or leaves the map at once). In every other room nothing runs on an update.
@@ -2101,6 +2114,76 @@ end
 ffxu.on("arena_region_changed", function() ffxu.ui.toast(next_one() or "this room's region is done") end)
 ```
 
+## API version 42
+
+`api = 42` in `mod.toml` (lane B485, jecht-sphere-ten). Everything in API 1 to 41 stays; a mod at `api = 41` or lower
+sees none of the API 42 additions. (API 41 is lane B473's, mods-requests-2.) Two additions, both made for the bundled
+Jecht Spheres mod, which now counts ten spheres.
+
+### `ffxu.jecht_spheres.progress()`: ten spheres, and whether the story's is held
+
+The game counts nine Jecht Spheres: the nine its rooms' event scripts place (API 37's census). The tenth is the one the
+story gives at Macalania Woods - Spring. No script sets a bit for it, so it is held once the story passed that scene:
+`story_progress` is 1450 or more, the value the scene's own exit writes. From API 42 `progress()` returns four values:
+
+```lua
+local taken, total, mask, tenth = ffxu.jecht_spheres.progress()
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `taken` | How many of the **ten** spheres the save holds: the placed ones and the story's. |
+| `total` | 10. |
+| `mask` | As before: bit `n` is set when placed sphere `n` is held (the table under API 37). The story's sphere has no bit. |
+| `tenth` | `true` once the save's story holds the tenth sphere, else `false`. A boolean, never a number. |
+
+Without a game it is still `nil, why`. A mod at API 37 to 41 keeps what it was promised: `taken` counts the placed nine
+alone, `total` is 9, and there is no fourth answer.
+
+### `ffxu.ui.settings`: the `list` row
+
+A fifth `kind`, `list` (after `bool`, `choice` and `int`): a read-only checklist in the mod's *Settings › Mods* card.
+It holds no value, is not saved, and has no cursor row: nothing on it can be chosen.
+
+```lua
+{
+  key = "spheres", label = "Jecht Spheres", kind = "list",
+  summary = function() return "7 / 10" end, -- optional: a short text at the right of the label
+  rows = function() -- the checklist
+    return { { text = "Besaid", found = true }, { text = "Luca", found = false } }
+  end,
+  empty = "No game is running: there is nothing to count yet.",
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `rows` | A function; needed. It returns an array of at most 16 rows, each a table `{ text = "...", found = true }` (`found` is `true`, `false` or left out, which is not found), in the order they are drawn: a small box, filled when found, then the text, dimmed when not found. It returns `nil` when there is nothing to list. |
+| `summary` | A function; optional. It returns one short line (32 characters at most), drawn at the right of the label. |
+| `empty` | A string; optional. The line drawn when `rows()` returns `nil` or an empty array, so the card never shows an empty list. Say why there: the bundled mod's is "No game is running: there is nothing to count yet." |
+
+`rows()` and `summary()` run like the mod's other handlers: under its event budget, and the same failures stop it. A
+`rows()` that returns anything but a table of `{ text, found }` rows (or `nil`) stops the mod, and the card shows the
+reason where the list would be. Both are called when the card makes the row, and again each time *Settings › Mods* syncs
+its cards: when it opens, and whenever a mod's state or settings change on it (a mod is loaded, switched on or off, or
+stops; a setting changes). The page does not poll a card that stays as it is, and the mod is asked again **only after
+its own code ran since the last call**: a handler, a task's slice, a menu action, a setting's `on_change`, another
+mod's `eval_condition` of its condition. So the list shows what the mod's code last made: keep what it needs in the
+mod's own variables, as the bundled mod keeps its last `progress()` read. A list that must follow something which
+changes without any of the mod's handlers running needs a handler for it (`update` runs once a game update). Keep the
+work out of both: a mod with an `update` handler is asked at every sync.
+
+`kind = "list"` in a mod below API 42 stops the mod when it loads: `ffxu.ui.settings: kind 'list' is mod API 42`.
+
+### The settings file keeps only what the player set
+
+`<data>/mod-settings/<id>.toml` (API 14) used to be written with every declared row's current value, so a row the player
+never touched was written too, and a default a mod changed later never reached that player. With API 42's host the file
+holds only the rows the player set (and those an older file already held); every other row keeps the mod's default.
+This is the host's doing and applies to every mod, whatever its `api`. When a default must reach everyone, change the
+row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
+`counter`, off).
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2177,6 +2260,13 @@ end)
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
   the scripts, and the flag read counts the placed bits only.
+- EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
+  42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
+  developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
+  to 41 promised it; the `list` row (rows, summary, the empty line; refused below API 42); the settings file keeps
+  only what the player set. The bundled mod: `n/10` with no S.S. Winno wording, the checklist of ten by area in the
+  card and in the window over the Esc menu (or the line that says there is no game), the count window off until the
+  player turns it on, and its `[×]` turning that setting off.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a

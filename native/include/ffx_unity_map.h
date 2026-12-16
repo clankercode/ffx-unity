@@ -82,9 +82,10 @@ typedef struct {
  * without the archive, -2 while the room's script is still being read (ask again). */
 int32_t ffxu_jecht_spheres(ffxu_game *g, uint16_t map, ffxu_jecht_sphere *out, uint32_t cap);
 
-/* Lane B436 (jecht-sphere-map): how many of the nine placed spheres the save holds (*taken), how many
- * are placed (*total) and which: bit n of *mask is sphere n's flag (n = 0..=8). Returns 1 on success, 0
- * before the game runs. */
-int32_t ffxu_jecht_sphere_progress(ffxu_game *g, int32_t *taken, int32_t *total, uint32_t *mask);
+/* Lane B436 (jecht-sphere-map; lane B485): how many of the ten spheres the save holds (*taken: the nine placed
+ * and the story's), how many there are (*total: 10), which placed ones (bit n of *mask is placed sphere n's flag,
+ * n = 0..=8) and whether the story's is held (*tenth: 1 once story_progress reached 1450, the value the Spring
+ * scene's own exit writes). Returns 1 on success, 0 before the game runs. */
+int32_t ffxu_jecht_sphere_progress(ffxu_game *g, int32_t *taken, int32_t *total, uint32_t *mask, int32_t *tenth);
 
 #endif
