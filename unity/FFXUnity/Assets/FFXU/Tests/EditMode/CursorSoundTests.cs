@@ -110,6 +110,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AQuietTapQueuedWhileTheKeyIsIdleIsFedQuiet()
+        {
+            var input = new GameInput();
+            Assert.That(input.TapUpdatesIfIdle(Down, 2, quiet: true, now: 1.0), Is.True, "the key is idle: queued");
+            Assert.That(input.TapUpdatesIfIdle(Down, 2, quiet: true, now: 1.0), Is.False, "the key is busy: nothing more is queued");
+            input.StepPacedTap(Down, 10, 1.02, focused: true, paused: false, out bool quiet);
+            Assert.That(quiet, Is.True, "the idle tap is fed quiet");
+        }
+
+        [Test]
         public void AClearedTapQueueForgetsItsQuietTaps()
         {
             var input = new GameInput();
