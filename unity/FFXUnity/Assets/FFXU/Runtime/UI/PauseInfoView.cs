@@ -23,7 +23,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _place, _info;
         private readonly Image _picture;
         private readonly Func<int, int, Texture?>? _draw;
-        private bool _pending, _waiting, _hidden;
+        private bool _pending, _waiting, _hidden, _asksDone;
         private int _retries, _drawnWidth, _drawnHeight, _drawnFogRevision = -1;
         private int _placedWindowW = -1, _placedWindowH = -1, _placeChecks;
         private float _drawnScale, _placedScale = -1f;
@@ -53,6 +53,9 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the map's box where the panel has it, in panel units (screen pixels: times
         /// <see cref="Ui.PanelScale"/>).</summary>
         internal Rect MapWorldBounds => _frame.worldBound;
+        /// <summary>For the checks: whether anything is drawn where the picture is (false while <see cref="LivePicture"/>
+        /// hid it, its texture being gone).</summary>
+        internal bool PictureVisible => _picture.resolvedStyle.visibility != Visibility.Hidden;
 
         internal PauseInfoView(VisualElement rail, VisualElement wordmark, Func<int, int, Texture?>? draw)
         {
@@ -122,9 +125,9 @@ namespace FFXU.Runtime.UI
             DrawHoldMs = 0;
             _pending = info.HasMap;
             _level = info.Level;
-            _retries = 0; _nextTry = 0;
+            _retries = 0; _nextTry = 0; _asksDone = false;
             if (!info.HasMap || info.Level != _drawnIn || _picture.image == null)
-                _picture.image = null; // in the same room the last still stays until this open's is drawn: no empty frame
+                LivePicture.Show(_picture, null); // in the same room the last still stays until this open's is drawn: no empty frame
             _hidden = options;
             if (!options)
             {
@@ -236,6 +239,9 @@ namespace FFXU.Runtime.UI
         internal void Tick(bool laidOut)
         {
             if (_hidden) return;
+            // lane B471: the still may have gone since the last frame (whatever else asks the room map for it frees the
+            // one this picture shows): the picture is taken off now, before this frame is drawn
+            LivePicture.Check(_picture);
             Place();
             if (!_pending && !laidOut) return;
             var box = _frame.layout;
@@ -243,6 +249,9 @@ namespace FFXU.Runtime.UI
             float scale = Ui.Instance?.PanelScale ?? 1f;
             int width = Even(box.width * scale), height = Even(box.height * scale);
             int fogRev = RoomMap.MapView.Instance?.FogUiRevision ?? 0;
+            // lane B471: the still the picture showed is gone, and the box is as it was drawn for (Back from a sub-page):
+            // asked for again, as at an open, until the map comes or the tries run out
+            if (!_pending && !_asksDone && Map is { } shown && !LivePicture.Live(shown)) { _pending = true; _retries = 0; _nextTry = 0; }
             if (!_pending)
             {
                 if (Mathf.Abs(width - _drawnWidth) <= 2 && Mathf.Abs(height - _drawnHeight) <= 2 && Mathf.Abs(scale - _drawnScale) < 0.01f && fogRev == _drawnFogRevision) return;
@@ -261,13 +270,14 @@ namespace FFXU.Runtime.UI
                 if (++_retries < Retries) { _nextTry = Time.realtimeSinceStartupAsDouble + RetrySeconds; return; }
                 _pending = false;
                 _frame.style.display = DisplayStyle.None; // the room's map never came: no empty frame either
+                _asksDone = true;
                 return;
             }
-            _pending = false;
+            _pending = false; _asksDone = false;
             Map = texture;
             _drawnIn = _level; _drawnWidth = width; _drawnHeight = height; _drawnScale = scale;
             _drawnFogRevision = RoomMap.MapView.Instance?.FogUiRevision ?? fogRev;
-            _picture.image = texture;
+            LivePicture.Show(_picture, texture); // lane B471: through the one door, never a freed still
         }
 
         /// <summary>A line as shown: "map 65 `klyt01`" and "Play time 1:02:03" never break inside themselves (a narrow rail

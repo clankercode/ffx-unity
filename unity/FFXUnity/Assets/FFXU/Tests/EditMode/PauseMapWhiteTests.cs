@@ -176,10 +176,10 @@ namespace FFXU.Tests.EditMode
                 root.Add(rail);
                 View = new PauseInfoView(rail, wordmark, (width, height) =>
                 {
+                    Draws++; // every ask, made or not (after the fix the picture's own keeper asks too)
                     if (Dry) return null;
-                    var still = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = $"still {Draws} ({width}x{height})" };
-                    if (Draws < _made.Length) _made[Draws] = still;
-                    Draws++;
+                    var still = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = $"still {Draws - 1} ({width}x{height})" };
+                    if (Draws - 1 < _made.Length) _made[Draws - 1] = still;
                     return still;
                 });
                 View.Show(new PlaceText("Highroad - Agency, Front - map 334 `mihn02`", "Play time 1:02:03 - Last saved 1 min ago", true, "/map/mihn/mihn02/"), false);
@@ -207,6 +207,7 @@ namespace FFXU.Tests.EditMode
             {
                 if (_panel is IDisposable d) d.Dispose();
                 if (_font != null) Object.DestroyImmediate(_font);
+                LivePicture.Clear();
                 for (int i = 0; i < _made.Length; i++)
                     if (_made[i] is { } still && still != null) Object.DestroyImmediate(still);
                 Object.DestroyImmediate(_owner);
