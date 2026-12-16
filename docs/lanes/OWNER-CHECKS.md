@@ -2968,6 +2968,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      menu: the camera steps back until the body lies clear of the menu without widening the view.
      Result:
 
+426. **No bands entering Agency Front** (B479 kami04-texture-flashes, 58c8923f4). From the Thunder Plains, enter
+     Agency Front (kami04) in both looks at ×1.5 and once at ×1: the first second inside shows no full-screen green or
+     violet bands, only the usual mist and lightning. Do the same entering kami00-kami03. If you still see one bright
+     frame on entering in Classic, say whether it is the whole room flashing bright before the fade-in (a known
+     follow-up) or coloured bands (this bug).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

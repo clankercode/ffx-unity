@@ -4262,3 +4262,19 @@ picture. Batch 92 post-land: compile ok, EditMode 136/138 (2 skipped). Owner che
 7. The self-test flips each row's text at each present, resetting the kept step-down (one extra layout pass).
 8. Not verified live: 1920x1080 itself (x-left is 1861x1024), frame cost, KO framing live.
 
+## B479 kami04-texture-flashes: LANDED 58c8923f4 (lane 20ae89fcf)
+
+Cause: kami04's mist sheets reuse unwritten vertex slots; the effect blend used them as blend starts, so one frame
+showed full-screen bands. Fix for every effect: `GrowthHold.WithholdUndrawn` (Build's own drawing rule). Opus-high
+review: land with follow-ups, 2 fixes (always-1x pop next to a withheld vertex deecc6671; census counts 2-frame
+flashes a8cf2532d); live 8/8, sweep 3/3, +0.027 ms. Batch 93 post-land: compile ok, EditMode 175/179 (4 skipped).
+Owner check 426. Follow-ups:
+1. Classic (and ×2 Remastered) jump entries draw the room at full brightness for 2 frames before the fade-in
+   (LoadingScreen / WarpWait timing).
+2. Room-entry census: start the spike window after `cover` clears in Classic.
+3. Lightning-aware census filter (skip frames where every cell is brighter).
+4. Census fails fast with a reason when no field room is reached or the devsave is missing (not 900 s then "0 of 0").
+5. A failed read-back drops the frame instead of storing a zero row.
+6. The census walker got stuck once in kami03 (walk Remastered ×1).
+7. docs/dev-tools.md: give the census's exit code 2 for a bad directory.
+
