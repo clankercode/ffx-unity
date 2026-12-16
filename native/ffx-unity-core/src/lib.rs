@@ -78,6 +78,7 @@ mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one pr
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
+mod jecht_spheres; // lane B436 (jecht-sphere-map): the Jecht Spheres placed in the rooms
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census

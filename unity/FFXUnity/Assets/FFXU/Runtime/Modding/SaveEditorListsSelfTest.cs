@@ -153,7 +153,7 @@ namespace FFXU.Modding
             yield return WaitFrames(6);
             int listsRow = FindRow(page, "Items · Key Items · Primers");
             yield return Shot("02-mods-cheats-on");
-            if (listsRow >= 0 && page.RowElementForTest(listsRow) != null) page.ScrollForTest.ScrollTo(page.RowElementForTest(listsRow));
+            if (listsRow >= 0) page.ScrollForTest.ScrollToIfChild(page.RowElementForTest(listsRow));
             yield return WaitFrames(6);
             if (listsRow < 0 || !page.ClickButtonForTest(listsRow, 0))
             { Finish(false, $"the Items button of the lists row did not take the click (row={listsRow}, rows={page.RowCount})"); yield break; }
