@@ -584,8 +584,9 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <list type="bullet">
         /// <item>For sale, set by the player or a mod: the piece's fingerprint goes on the remembered list (lane B449),
         /// so gear like it is marked when it arrives.</item>
-        /// <item>Favourite, or none on a piece that was for sale, set by the player or a mod: the fingerprint leaves
-        /// the list. Gear the player unmarked is not marked again.</item>
+        /// <item>Favourite, or none, set by the player or a mod on a piece of a kind that was for sale: the
+        /// fingerprint leaves the list, whatever other pieces of it are still marked. One piece unmarked says the
+        /// kind is not all for sale, and gear the player unmarked is not marked again.</item>
         /// <item>Set by the auto-sale watch: the list is left as it is.</item>
         /// </list>
         /// </summary>
@@ -612,8 +613,7 @@ namespace FFXU.Runtime.EquipmentMarks
                 if (reason != EquipmentMarkReason.Auto)
                 {
                     if (mark == EquipmentMark.ForSale) Remember(in gear.Fingerprint);
-                    else if ((mark == EquipmentMark.Favourite || wasForSale) && !AnotherMarkedForSale(in gear.Fingerprint, gear.Slot))
-                        Forget(in gear.Fingerprint);
+                    else if (mark == EquipmentMark.Favourite || wasForSale) Forget(in gear.Fingerprint);
                 }
 
                 if (mark == EquipmentMark.None)
@@ -636,20 +636,6 @@ namespace FFXU.Runtime.EquipmentMarks
                 EndBatch();
             }
             return mark;
-        }
-
-        /// <summary>
-        /// Lane B449: whether a piece other than <paramref name="slot"/> of this kind is still marked for sale. A kind
-        /// leaves the remembered list only when the last piece of it marked for sale is unmarked or made a favourite.
-        /// </summary>
-        private bool AnotherMarkedForSale(in GearFingerprint fingerprint, ushort slot)
-        {
-            for (int i = 0; i < _entries.Count; i++)
-            {
-                var e = _entries[i];
-                if (e.Slot != slot && e.Mark == EquipmentMark.ForSale && e.Fingerprint.Equals(fingerprint)) return true;
-            }
-            return false;
         }
 
         /// <summary>Whether gear like <paramref name="fingerprint"/> is on the remembered list.</summary>
