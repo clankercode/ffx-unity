@@ -2580,16 +2580,18 @@ namespace FFXU.Runtime
         {
             var cur = view.Current;
             if (cur == null) return;
-            bool paused = cur.World.Paused || cur.Menus.EscMenu;
+            // Lane B438: the strictly drawn game clock, as the party hair has it. A frame with no new game time (F12's
+            // hold, a held picture, a pause) holds the cloth; it used to step on wall-clock time there, so the cloth kept
+            // swinging under F12's "Pause updates" (owner: "toggling F12 seemed to change the physics").
+            bool paused = cur.World.Paused || cur.Menus.EscMenu || GameStateView.Frozen;
             double drawnTime = view.Previous is { } prev && !view.Cut
-                ? prev.GameTime + (cur.GameTime - prev.GameTime) * view.Alpha
+                ? prev.GameTime + (cur.GameTime - prev.GameTime) * Mathf.Clamp01(view.Alpha)
                 : cur.GameTime;
             float dt = 0f;
             if (!paused && !view.Cut && !double.IsNaN(_clothLastGameTime))
             {
                 double delta = drawnTime - _clothLastGameTime;
                 if (delta > 0.0 && delta < 0.25) dt = (float)delta;
-                else if (delta == 0.0) dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             }
             _clothLastGameTime = drawnTime;
             float alpha = view.Cut ? 1f : view.Alpha;
