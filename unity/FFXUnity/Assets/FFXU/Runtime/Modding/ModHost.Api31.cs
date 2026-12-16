@@ -555,6 +555,7 @@ namespace FFXU.Modding
 
             if (ReferenceEquals(owner, caller))
             {
+                owner.Runs++; // review B485: the owner's own code ran
                 var res = owner.Script.Call(cc.Fn, ctxArg);
                 return ExtractConditionReturn(res);
             }
@@ -566,6 +567,7 @@ namespace FFXU.Modding
                 owner.Budget.Begin(EventBudgetMs);
                 try
                 {
+                    owner.Runs++; // review B485: the owner's own code ran
                     var res = owner.Script.Call(cc.Fn, ctxArg);
                     if (owner.Budget.Tripped)
                     {

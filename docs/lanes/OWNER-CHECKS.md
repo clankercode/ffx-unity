@@ -3034,6 +3034,52 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      look exactly as before.
      Result:
 
+435. **Walk as another character** (B483 walk-model-mod, 830f4f634). Esc › Mods › Walking model: pick Yuna, Auron
+     or Rikku, or Yuna's wedding dress. Walk in Besaid in Classic, Remastered and Remastered HD: feet on the ground,
+     Rikku's strips hang. Change rooms: the choice stays. Talk to someone and let a cutscene start: at the first camera
+     cut Tidus comes back with no blank frame, and your pick returns when you have control. In battle, blitzball and
+     mini-games (Jecht Shot, chocobo races, lightning dodge) you see Tidus. Turn the mod off: Tidus comes back at once.
+     Result:
+
+436. **Bridges cast their deck shadow; indoor rooms unchanged** (B474 bridge-shadow, 219bc8ff6). Remastered, shadows
+     on. Cross the Highroad/Oldroad bridge (mihn05): the path under it now shows a full deck shadow with plank gaps,
+     not just the struts. Indoor rooms (Bevelle, Djose temple, the Zanarkand dome corridor) look as before, with no
+     new dark bands from ceiling beams. Town squares with awnings (Luca) and caves (Cavern of the Stolen Fayth) gain
+     at most small shadows under overhangs. Classic is unchanged.
+     Result:
+
+437. **The Esc menu's map preview is never a white box** (B471 pause-map-white, 22432c85d). During a cutscene, open
+     the Esc menu, go to Settings (or any sub-page), file two bug reports from there, then Back to Home: the room map
+     is drawn where it was, no white box. Do the same once after minimising and restoring the window while the menu is
+     open, and once on the field in any room with a map. Close and reopen the menu: the map is still there. File a bug
+     report from Home: the map in its screenshot is the one the page shows. Watch a movie and open the Aeons page: the
+     pictures draw as before, with no flash of an empty picture. If a map ever fails to come back, its frame is empty
+     after about 6 s, never white.
+     Result:
+
+438. **Notes on saves; Capture Helper "Captures here" window** (B473 mods-requests-2, 464cce83e). Esc › Saves,
+     highlight a save, Note: type a line and press Enter. It shows under the name in the list and in the details, and
+     that save is never cleaned up. Clear the box and press Enter to remove it; the save then rotates again unless
+     pinned. Settings › Mods › Capture helper: turn the mod on, then *Region window* on. In a region with arena fiends a
+     small **Captures here** window lists each fiend with `n/10` (dimmed at 10). Drag it where you like; it leaves in
+     towns and at the arena and comes back in the next region. Its [×] turns *Region window* off: the window stays away
+     until you turn the setting on again.
+     Result:
+
+439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
+     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
+     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
+     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
+     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
+     Result:
+
+440. **No grey leftover damage number under an enemy bar** (B472 gray-damage-ghost, 5ae9cb443). With boss bars on,
+     fight the Bevelle Warrior Monks again at ×3, with a 9,999 hit or a kill in the fight before. No grey "-9,999"
+     or other number under a monster nobody has hit, neither when a battle begins nor after a kill when the next
+     monster stands in that place; a blow's own number still rises under the right bar and is gone by the next battle.
+     With Capture Helper on, a capture word still plays over the results and goes when the next battle begins.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

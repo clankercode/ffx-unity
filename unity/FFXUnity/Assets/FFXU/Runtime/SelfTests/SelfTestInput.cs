@@ -84,6 +84,15 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Asks the core for a forced battle win on behalf of a self-test that lives outside FFXU.Runtime (lane B472's
+        /// number-ghost check is in FFXU.Modding, which must never reference <c>FfxGame.RequestBattleWin</c> itself:
+        /// BattleUiTests.BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding). Refused unless the run
+        /// asked for a self-test; the dev-build gate in <c>FfxGame</c> still applies on top.
+        /// </summary>
+        internal static bool RequestBattleWinForSelfTest(GameHost host, string[] args) =>
+            SelfTestRun(args) && host.Game.RequestBattleWin();
+
+        /// <summary>
         /// A run asked for a self-test: an argument <c>--selftest</c>, <c>--selftest-...</c> or <c>--selftest=...</c>.
         /// </summary>
         internal static bool SelfTestRun(string[] args)

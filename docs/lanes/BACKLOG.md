@@ -4367,3 +4367,90 @@ pitch at the game's rest and passes on only the game's turn from rest. Owner che
 2. No live walk/run clip of the heeled feet (idle stances only; the 30° turn is a unit test).
 3. Omega Ruins / nagi00_a not reached with dev saves (battle pictures are kami00_a).
 4. Optional mesh-measured sole anchor if an outfit's rest ever stands off its floor (none today, all within 0.04).
+
+## B483 walk-model-mod: LANDED 830f4f634 (lane b943360c3)
+Opus-high review: land with follow-ups, 3 fixes (leader kept drawn until the story's Tidus is posed, and Tidus made
+ready when control is lost; outfits worn by Tidus count as another character so loose cloth hangs; mini-games draw
+the story's leader). Lua API 38 (CurrentApi stays 40). 412/415, post-land 429/432 (3 skips). Owner check 435.
+Follow-ups:
+1. Mod A's pick is lost if mod B overrides it and then stops.
+2. The cutscene rule (Tidus back at the first camera cut) is weakly tested: no developer save flags a leader in a scene.
+3. Cost not re-measured; an outfit worn by Tidus now takes the costlier cross-character path.
+4. A small existing allocation in the model staging code while a model loads.
+
+## B474 bridge-shadow: LANDED 219bc8ff6 (lane df47c0885)
+Opus-high review: land with follow-ups, fix 67f883a2b (ceilings count towards the roof, so beams under one big
+ceiling no longer cast indoors: bvyt10, djyt01, dome01 and 39 census-roofed rooms; 2 new tests). Cut map surfaces
+cast; overhead triangles ShadowsOnly. 127/127, sweep 3/3 exact, post-land 134/134; cost +0.04-0.12 ms main, plan once
+per room load. Owner check 436. Follow-ups:
+1. No pictures of Bevelle, Djose or Kilika trials: developer save 7 arrives under an event; needs a dev save there.
+2. bsil00 now reads fully roofed from a few huge triangles (cast nothing before either); limit the whole-floor key
+   to near-level triangles.
+3. Cancelled plans' mesh copies are not released on quit.
+4. A per-room plan cache would save 25-126 ms of worker time per room entry.
+5. Shadows README line 57 is over 120 characters.
+
+## B437 option B (waits on the owner): hide actors behind painted counters
+B437 found genk06 matches the game (stall counter painted into the far backdrop at 10·z; NPC n057 in front in the
+game too). Option B, Remastered only: in the 24 rebuilt rooms with more than one 2D scene, draw the other scenes'
+foreground cut-outs as invisible depth-only cards (outlines within about 5 px). Start only if the owner says yes.
+
+## B471 pause-map-white: LANDED 22432c85d (lane f0cc1f079)
+glm54-high review: land with follow-ups, 5 fixes (per-Show closure alloc among them). Every RenderTexture-fed UI
+picture (15 callers) goes through one door, `LivePicture`: a dead texture is hidden at once and asked again every
+0.5 s (unscaled), at most 12 times. Live PASS on developer saves 22 and 7; the lead saw picture 05 show the map.
+Post-land rule test failed (the test destroyed its font directly); lead fix f6b54f31a, then 483/486 (3 skipped).
+Owner check 437. Follow-ups:
+1. Log old size, new size and caller at `MapRenderer.Ensure` to name the freeing caller next time.
+2. Minimise, a room change and a look switch with the menu open were not tested live.
+3. `MapView.KeepStill` can still remake the still while the menu is open; the door heals it at one extra draw.
+4. Two endings after the dozen asks (the rail hides its frame, the door only the picture); make them one.
+5. The door hides by inline `visibility`; an owner writing it on the same element would lose its value.
+6. The three self-tests' own displays are outside the door.
+7. Stale comment in `PauseMapWhiteTests.Rail` (~line 179); two Options-page self-test pictures measure nothing.
+8. `ModWindows.Picture` frees an edited picture file's old texture for every window showing it, while only the
+   rebuilt window gets the new one; seen only by reading. Routing it through the door would cover it.
+
+## B473 mods-requests-2: LANDED 464cce83e (lane 9ea46d6e9)
+glm54-high review: land with follow-ups, 1 fix (API 41 window field `close_setting`: the region window's [x] turns
+the mod's setting off, so the window stays away until the setting is on again) and 2 nits. Notes on saves (a noted
+save is never rotated) and the Capture Helper region window, mod API 41. Review 702/705; post-land 709/712 (3 skip).
+Owner check 438. Follow-ups:
+1. A general `ffxu.set_setting` would need a deferred `on_change`; nothing needs it yet.
+2. A noted quick save never pinned by hand shows "Pinned" and its Pin row stays disabled until the note is cleared.
+3. A hand-written mod `settings.toml` outranks the card's saved value: `window = true` there brings it back after [x].
+4. Characters outside the Basic Multilingual Plane (emoji) are dropped from a note without a word.
+5. The Saves list has no filter to search notes; a stale-row edit case; enemy-editor encounter edits apply at the next
+   room entry and name edits need a language change or restart; rooms spanning two areas take the lowest arena row.
+6. `--selftest-capture-helper=region` and docs/dev-tools.md don't cover the [x].
+7. Not run live after the review fixes; other languages, IL2CPP and windowed runs not run.
+
+## B437 npc-over-2d: LANDED c73ffc2c0 (lane 1d00ba318)
+Lead review: land with follow-ups; no behaviour change. Tests pin layer depth 10·z, far-first order and layer queues
+after the opaque world, and the genk06 depths from the game's cameras (n057 at 284.85, scene 0 backdrop at 2800,
+scene 1 counter cut-out at 247.7). Census of 78 rebuilt rooms in docs/rooms-3d-results.md. Post-land 182/184 (2 skip).
+Owner check 439 (option B yes/no; see "B437 option B" above). Follow-ups:
+1. Option B on a yes: depth-only cut-outs from other scenes, Remastered, 20 rooms.
+2. The order test checks FFXU's queue order, not the game's before-world flag (snapshot Layers.BeforeWorld).
+3. The census is static (from game files; per-room data in the lane's occlusion.json under .scratch/landed/); only
+   genk06 (save 48) and hiku00 (save 68) were checked live.
+4. Upstream `ViewProjection2` still untraced; 10·z comes from the shader.
+
+## B472 gray-damage-ghost: LANDED 5ae9cb443 (lane 3e74bbaaa)
+glm54-high review: land with follow-ups, fix 15964ec2c (battle-start grace counted in game updates, 30 at every
+speed; it was reads, so 45 updates at ×3 and up to 120 at ×8, and a real blow inside it raised no `damage` event).
+B478 merge in `HandleTransitions` is the union of both lanes, pinned by tests. Review 207/208; post-land 174/175.
+Lead saw the start and hit pictures right. Owner check 440. Follow-ups:
+1. The owner's trigger is not reproduced; both possible paths are closed. A bug report from a run started with
+   `--trace-numbers` would name the path.
+2. `battleStarted` is a one-frame flag; a host battle serial would make the start-of-battle clear sure.
+3. A self-test that plants the case (number listed at a battle's first update; kill float with a reinforcement
+   under it at ×3); the present one passes fixed and unfixed alike.
+4. Ghost read waits while the Esc menu is open at the battle's first read; a HUD built mid-battle hides numbers
+   then listed for up to a second.
+5. Boss bars: a "kill" float for a fiend that leaves with damage on it in the same battle.
+6. No live ×3 run; the event-started battle path was read in the game's source only.
+7. Release 224 failed on the rule test `BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding`: the
+   self-test in FFXU.Modding called `FfxGame.RequestBattleWin`. Lead fix 321b4d2c6 routes it through
+   `SelfTestInput.RequestBattleWinForSelfTest` (Runtime). Batch 106's filter lacked `BattleUiTests`: a lane that
+   adds a self-test calling the game should add it to its post-land filter.
