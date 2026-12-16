@@ -562,18 +562,21 @@ namespace FFXU.Runtime.UI
         {
             row.FitTier = tier;
             BattleListRowFit.ApplyTier(row.Text, tier);
-            row.FitShownSize = row.Text.resolvedStyle.fontSize;
             row.Body?.EnableInClassList(BodyTallClass, tier == LabelFitTier.TwoLine);
         }
 
         /// <summary>
         /// Whether a tier was applied since the styles were last computed: the name still measures at its old size, and a
-        /// decision taken from that would step down once more for the same lack of room (lane B441).
+        /// decision taken from that would step down once more for the same lack of room (lane B441). Told by the size the
+        /// label shows against its tier's own. Told by the size at the last applying (as the lane told it), a row whose
+        /// size was applied twice over with the same size showing (a present that sets one text and at once the same text
+        /// again) passed as still waiting for its styles for good, and its check after the layout never came: at UI
+        /// 100 % the game's longest Japanese name stayed at 20 px in a room 2 px narrower (lane B441's review).
         /// </summary>
         private static bool FitIsStale(Row row)
         {
             float size = row.Text.resolvedStyle.fontSize;
-            return float.IsFinite(row.FitShownSize) && float.IsFinite(size) && System.Math.Abs(size - row.FitShownSize) < .01f;
+            return !float.IsFinite(size) || System.Math.Abs(size - BattleListRowFit.FontSizeOf(row.FitTier)) > .01f;
         }
 
         /// <summary>
@@ -768,8 +771,6 @@ namespace FFXU.Runtime.UI
             /// </summary>
             internal LabelFitTier FitFloor;
             internal float FitFloorRoom;
-            /// <summary>The name's resolved font size as last laid out when a tier was applied (<see cref="FitIsStale"/>).</summary>
-            internal float FitShownSize = float.NaN;
             internal Row(VisualElement parent, int index, bool wrapped)
             {
                 Element = new VisualElement { name = "row-" + index };

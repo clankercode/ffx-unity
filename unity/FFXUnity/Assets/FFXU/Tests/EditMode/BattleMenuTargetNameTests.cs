@@ -1124,5 +1124,52 @@ namespace FFXU.Tests
                 }
             }
         }
+
+        // ---- lane B441 review: the check after a layout is never skipped ----
+
+        /// <summary>
+        /// (Review of lane B441.) A name the estimate finds room for but the layout has not (the estimate takes the
+        /// tiers' letter-spacing to narrow a name more than the font does) is one size smaller after the layout, at
+        /// every UI scale. The check after the layout once took a row for still waiting for its styles, for good: its
+        /// size had been applied twice over with the same size showing (a present that sets one text and at once the
+        /// same text again). So, from UI 85 %, where the game's longest Japanese name fits at 20 px, to UI 100 % the
+        /// name stayed at 20 px, 298 px wide in 297 px of room: on a line under its cursor, its HP and chips on a
+        /// third and the chips past the row's end. The lane's own test of the long name failed the same way.
+        /// </summary>
+        [Test]
+        public void ANameTooWideForItsRoomIsOneSizeSmallerHoweverOftenTheListIsShownAgain()
+        {
+            using var shown = new Shown();
+            if (!shown.Host.HasCjkFallbacks)
+                Assert.Ignore("no Japanese, Korean or Chinese font of the game's list is installed here");
+            var menu = shown.Menu;
+            const string longName = "ヘレティック・ヴァルファーレ A";
+            var names = new[] { "Dingo", longName, "Dingo", "Dingo" };
+            var hps = new[] { "", LongHp, "", "" };
+            ulong three = Mask(BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitSlow);
+            var statuses = new[] { 0UL, three, 0UL, 0UL };
+            shown.Show(names, hps, statuses, 1);
+            // at UI 85 % the name fits at 20 px; at 100 % the same row is 2 px short of room for it
+            shown.LayOut(1920, 1080, 0.85f);
+            var row85 = menu.Targets.RowElement(1)!;
+            Assert.That(TierOf(NameLabel(row85)), Is.EqualTo(LabelFitTier.Tight),
+                $"at UI 85 % the name fits at 20 px{Parts(row85)}");
+            for (int again = 0; again < 3; again++)
+            {
+                // the list as the game shows it again next update: its texts laid out, shown, laid out
+                shown.LayOut(1920, 1080, 1.0f);
+                var row = menu.Targets.RowElement(1)!;
+                var label = NameLabel(row);
+                var count = row.Q<Label>(className: "ui-count")!;
+                string where = $"shown again, {again} (1920x1080, UI 100 %)";
+                Assert.That(TierOf(label), Is.EqualTo(LabelFitTier.Compact),
+                    $"one size under what the estimate allows: 20 px is too wide for the room ({where}){Parts(row)}");
+                Assert.That(TextWidth(label, longName), Is.LessThanOrEqualTo(label.contentRect.width + 1.5f),
+                    $"the long name is whole ({where}){Parts(row)}");
+                Assert.That(Under(count.worldBound, label), Is.True, $"the HP is under the name ({where}){Parts(row)}");
+                var chips = shown.Chips(1, row, label, count, where);
+                Assert.That(chips, Is.Not.Empty, $"the chips show ({where}){Parts(row)}");
+            }
+        }
     }
 }
