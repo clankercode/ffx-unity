@@ -6,6 +6,7 @@
 id = "primer-helper"
 name = "Primer Helper"
 version = "1.0.0"
+author = "FFXU"
 api = 27
 enabled = true
 cheats = true              # learning requires Settings › Mods › "Allow cheat mods"; the readout itself needs no cheat
