@@ -1857,6 +1857,14 @@ The main thread reads the state in the frame of the key and writes no file: the 
 
 The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not listed before, each with its `report.md` header (the place, the mode, the build, the look and the text), and remembers them in `reports/.seen`. `--all` lists them again, `--dry` lists without remembering, `--new` prints the new folder names only, `--full` adds each whole report, `--saves` the copied saves' sizes, and folder names list those whatever their age. `--data` defaults to `$FFXU_DATA_DIR`.
 
+- `--selftest-esc-shell --devsave=7 --assume-focus --mods`: pictures of every Esc menu page in the window shell
+  (lane B453): Home, Saves, Special features, Rename characters, Quit, Mods, Settings › Display and Settings › Mods at
+  the first size and UI 100%, then Home, Settings › Mods and Mods at every other size, at UI 150% and in the Classic
+  look. `--esc-shell-sizes=WxH,...` (default `1920x1080,2520x1080,1440x1080`), `--esc-shell-shots=DIR` (default
+  `esc-shell-shots` under the data folder) and `--esc-shell-tag=TAG` (default `shell`) name the sizes, the folder and
+  the file prefix (`TAG-PAGE-WxH-SCALE.png`). Each page logs `ffx esc-shell: PAGE WxH scale S -> FILE | REPORT` with
+  the shell's layout checks (crumbs, Back/Close, badges, the foot's corners against the panel's: `ShellChecks`); a
+  `FAULT` in any fails the run. A page the save can't open is logged as skipped.
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
   B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
   (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two
