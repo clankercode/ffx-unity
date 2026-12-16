@@ -1678,9 +1678,10 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
   again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
   died (none dropped), it must read `CAPTURED n/10` with n the row's new count (lane B452), and its arena row's count
-  must go up by one; in `no-capture` no word may start and no count may
-  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
-  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  must go up by one; in `no-capture` no word may start and no count may move. The log says where the word started
+  against the fiend's head and the middle of its body (canvas pixels), or, for a fiend already gone from the screen,
+  where it was last drawn and how long before (lane B452: such a word still starts); then which arena rows moved,
+  and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
   (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
   `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
   away).

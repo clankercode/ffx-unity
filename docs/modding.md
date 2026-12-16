@@ -1609,7 +1609,9 @@ shown in Cinzel, upper case. The optional `spec` table:
   Either way the arguments are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
-  screen when it starts is dropped: there is nothing to float over.
+  screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
+  last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
+  (lane B452).
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
@@ -1697,7 +1699,9 @@ end)
   the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
   rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
   counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
-  0 B over 120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper ... --capture-kill`
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`). Live: `--selftest-capture-helper ... --capture-kill`
   (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent

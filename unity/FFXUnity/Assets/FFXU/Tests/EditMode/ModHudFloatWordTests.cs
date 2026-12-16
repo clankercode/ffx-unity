@@ -1,6 +1,8 @@
 // FFXU (lane B412, capture-float): EditMode tests for float words in the HUD view (mod API 32): the word condenses over
 // the middle of its battler, follows it, holds its place when the battler is gone, ends on time, at the battle's end and
 // when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
+// Lane B452: through the runtime, a word over a battler that left the screen within the last second starts where the
+// battler was last drawn, and is dropped after that.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -598,6 +600,123 @@ namespace FFXU.Tests.EditMode
             Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "no root drawn: the head, and the caller's default reach");
             ModRuntime.BattlerCentre(600f, 200f, true, 640f, 190f, out x, out y, out reach);
             Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "a root that is not below the head is no body to measure");
+        }
+
+        // ---- lane B452: a word over a battler that has just left the screen ----------------------------------------
+
+        /// <summary>Where battler 20 was last drawn on the test canvas: its head at (700, 240), its feet at (700, 600).</summary>
+        private static ModRuntime.SmoothHeadCache LastPlace() => new ModRuntime.SmoothHeadCache
+        {
+            Valid = true, X = 700f / W, Y = 240f / H, Depth = 39.6f, HasBody = true, BodyX = 700f / W, BodyY = (H - 600f) / H,
+        };
+
+        /// <summary>
+        /// The runtime with no game behind it (made as ModdingApi16Tests' runtime test makes one), and the time its
+        /// lookup for a word is asked at.
+        /// </summary>
+        private sealed class RuntimeRig : IDisposable
+        {
+            internal readonly ModRuntime Runtime;
+            internal double Now = 100.0;
+            internal RuntimeRig() => Runtime = new GameObject("mod runtime, last drawn place test").AddComponent<ModRuntime>();
+            /// <summary>Where a word over <paramref name="battler"/> goes now: the runtime's own lookup.</summary>
+            internal bool Points(int battler, float w, float h, out HudBattlerPoints pt) => Runtime.TryGetBattlerPointsForTest(battler, w, h, Now, out pt);
+            /// <summary>Battler <paramref name="battler"/> was last drawn at <paramref name="now"/> at <paramref name="head"/>.</summary>
+            internal void Remember(int battler, double now, in ModRuntime.SmoothHeadCache head) => Runtime.RememberDrawnHeadForTest(battler, now, head);
+            public void Dispose()
+            {
+                // as that test cleans up: the runtime's own host is unloaded by nothing here, and the cleanup must not
+                // hide a failure above
+                typeof(ModRuntime).GetField("_host", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(Runtime, null);
+                UnityEngine.Object.DestroyImmediate(Runtime.gameObject);
+                FFXU.Runtime.UI.ModActions.ResetForTest();
+            }
+        }
+
+        /// <summary>
+        /// One mod that floats CAPTURED 1/10 over battler 20 on its first update, and a view over it that asks the
+        /// runtime where battlers are. Its first update has run and the frame of it has been drawn.
+        /// </summary>
+        private ModHudView WordOverTheRuntime(RuntimeRig runtime)
+        {
+            var host = HostWith(Once("ffxu.float_word(20, 'CAPTURED 1/10', " + Hold + ")"));
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), W, H);
+            view.BattlerPointsForTest = runtime.Points;
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(runtime.Now, W, H);
+            return view;
+        }
+
+        [Test]
+        public void LastDrawnHeadsKeepEachBattlersPlaceForTheGraceAndNoLonger()
+        {
+            var last = new LastDrawnHeads();
+            Assert.That(last.TryGet(20, 10.0, out _), Is.False, "nothing was drawn yet");
+            last.Remember(20, 10.0, LastPlace());
+            last.Remember(21, 10.4, new ModRuntime.SmoothHeadCache { Valid = true, X = 0.1f, Y = 0.9f });
+            Assert.That(last.TryGet(20, 10.0 + LastDrawnHeads.GraceSeconds, out var head), Is.True, "the last moment of the grace");
+            Assert.That((head.X, head.Y, head.HasBody), Is.EqualTo((700f / W, 240f / H, true)), "the place it was drawn at, feet and all");
+            Assert.That(last.TryGet(20, 10.0 + LastDrawnHeads.GraceSeconds + 0.001, out _), Is.False, "after that there is nothing to float over");
+            Assert.That(last.TryGet(21, 10.0 + LastDrawnHeads.GraceSeconds, out var other), Is.True, "each battler has its own last frame");
+            Assert.That(other.X, Is.EqualTo(0.1f), "and its own place");
+            Assert.That(last.Age(20, 10.5), Is.EqualTo(0.5).Within(1e-9));
+            last.Remember(20, 12.0, LastPlace());
+            Assert.That(last.TryGet(20, 12.9, out _), Is.True, "drawn again: the grace starts over");
+            last.Clear();
+            Assert.That(last.TryGet(20, 12.9, out _), Is.False, "the battle or the room changed: nothing is kept");
+            Assert.That(double.IsNaN(last.Age(20, 12.9)), Is.True, "and nothing says when it was drawn");
+        }
+
+        [Test]
+        public void LastDrawnHeadsIgnoreANumberWithNoSlotAndATimeThatIsNotOne()
+        {
+            var last = new LastDrawnHeads();
+            Assert.That(() => last.Remember(OverheadAnchorSmoother.MaxBattlers, 1.0, LastPlace()), Throws.Nothing);
+            Assert.That(() => last.Remember(-1, 1.0, LastPlace()), Throws.Nothing);
+            Assert.That(last.TryGet(OverheadAnchorSmoother.MaxBattlers, 1.0, out _), Is.False);
+            Assert.That(last.TryGet(-1, 1.0, out _), Is.False);
+            last.Remember(20, 1.0, LastPlace());
+            Assert.That(last.TryGet(20, double.NaN, out _), Is.False, "no time to measure the grace by");
+        }
+
+        [Test]
+        public void AWordForAFiendThatLeftTheScreenAFrameAgoStartsWhereItWasLastDrawn()
+        {
+            // Measured live (windowed x-left, developer save 7): the hit's frame ran long (its sound banks load), the
+            // captured fiend was gone from the battler list by the next frame, and CAPTURED was dropped.
+            using var runtime = new RuntimeRig();
+            // the fiend's middle: 56% of the way from its head to its feet, and half its height around
+            var middle = (X: 700f, Y: 240f + 360f * 0.56f, Reach: 180f);
+            runtime.Remember(20, runtime.Now - 1.0 / 60.0, LastPlace());
+            var view = WordOverTheRuntime(runtime);
+            try
+            {
+                Assert.That((view.FloatWordsStarted, view.FloatWordsDropped), Is.EqualTo((1, 0)), "started, not dropped");
+                Assert.That(view.TryGetLiveFloatWord("words", 20, runtime.Now, out var info), Is.True);
+                Assert.That((info.X, info.Y, info.Reach), Is.EqualTo(middle), "over the fiend's middle where it was last drawn");
+                runtime.Now += 2.0;
+                view.TickDrawForTest(runtime.Now, W, H);
+                Assert.That(view.TryGetLiveFloatWord("words", 20, runtime.Now, out info), Is.True, "it plays on");
+                Assert.That((info.X, info.Y), Is.EqualTo((middle.X, middle.Y)), "and stays where the fiend was: nothing is drawn there to follow");
+            }
+            finally { view.Dispose(); }
+        }
+
+        [Test]
+        public void AWordIsDroppedOnceItsBattlerHasBeenOffTheScreenLongerThanTheGrace()
+        {
+            using var runtime = new RuntimeRig();
+            runtime.Remember(20, runtime.Now - LastDrawnHeads.GraceSeconds - 0.05, LastPlace());
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the grace is over: there is nothing to float over");
+            Assert.That(runtime.Points(21, W, H, out _), Is.False, "never drawn in this battle");
+            var view = WordOverTheRuntime(runtime);
+            try
+            {
+                Assert.That((view.FloatWordsStarted, view.FloatWordsDropped), Is.EqualTo((0, 1)), "dropped, as before");
+                Assert.That(view.LiveFloatWordCount, Is.EqualTo(0));
+            }
+            finally { view.Dispose(); }
         }
     }
 }

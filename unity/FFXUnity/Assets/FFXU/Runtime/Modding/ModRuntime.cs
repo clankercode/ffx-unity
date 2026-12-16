@@ -51,15 +51,34 @@ namespace FFXU.Modding
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
         private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
-        private struct SmoothHeadCache
+        /// <summary>
+        /// Lane B412: a battler's drawn place this frame: its head as canvas fractions (x and y from the top left
+        /// edge) and how far away it is, and its root (its feet) for the middle of its body: viewport x and y (y up
+        /// from the bottom edge). Lane B452: kept a moment after the battler leaves the screen (<see cref="LastDrawnHeads"/>).
+        /// </summary>
+        public struct SmoothHeadCache
         {
             public bool Valid;
             public float X, Y, Depth;
-            /// <summary>Lane B412: where the battler's root (its feet) is drawn, for the middle of its body: viewport x and y (y up from the bottom edge).</summary>
+            /// <summary>Where the battler's root (its feet) is drawn, for the middle of its body: viewport x and y (y up from the bottom edge).</summary>
             public bool HasBody;
             public float BodyX, BodyY;
+
+            /// <summary>Where a float word over this battler goes on a canvas of <paramref name="canvasW"/> x <paramref name="canvasH"/> pixels.</summary>
+            internal void Points(float canvasW, float canvasH, out HudBattlerPoints pt)
+            {
+                pt = default;
+                pt.HeadX = X * canvasW;
+                pt.HeadY = Y * canvasH;
+                pt.Depth = Depth;
+                bool hasBody = HasBody && BodyX >= -0.5f && BodyX <= 1.5f && BodyY >= -0.5f && BodyY <= 1.5f;
+                BattlerCentre(pt.HeadX, pt.HeadY, hasBody, BodyX * canvasW, (1f - BodyY) * canvasH,
+                    out pt.CentreX, out pt.CentreY, out pt.Reach);
+            }
         }
         private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
+        /// <summary>Lane B452: where each battler was last drawn, for a word over one that has just left the screen.</summary>
+        private readonly LastDrawnHeads _lastHeads = new LastDrawnHeads();
         private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
         private ModHudView.BattlerPointsProvider _smoothPointsDelegate;
         /// <summary>Lane B412: the HUD view exists only while a float word plays (no mod has a HUD group or a badge).</summary>
@@ -135,28 +154,52 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B412: where <paramref name="battler"/> is drawn on a canvas of <paramref name="canvasW"/> x
         /// <paramref name="canvasH"/> pixels (its head, the middle of its body and half its drawn height), for a float
-        /// word that plays over it. False when the battler is not on screen.
+        /// word that plays over it. False when the battler is not on screen, unless it left the screen within the last
+        /// second (lane B452): then where it was last drawn.
         /// </summary>
-        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, out HudBattlerPoints pt)
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, out HudBattlerPoints pt) =>
+            TryGetBattlerPoints(battler, canvasW, canvasH, Time.realtimeSinceStartupAsDouble, out pt);
+
+        /// <summary>
+        /// The same, asked at <paramref name="now"/> (real time since start-up). Lane B452: a battler that is not on
+        /// screen now still answers with where it was last drawn while that was within <see cref="LastDrawnHeads.GraceSeconds"/>.
+        /// A fiend that dies while one long frame runs (the hit's sound banks load) is gone from the battler list by
+        /// the next frame, and the word a mod floats over it then (CAPTURED over a captured fiend) was dropped: there
+        /// was nothing to float over.
+        /// </summary>
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt)
         {
             pt = default;
             if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
             {
-                ref var sh = ref _smoothHeads[battler];
-                pt.HeadX = sh.X * canvasW;
-                pt.HeadY = sh.Y * canvasH;
-                pt.Depth = sh.Depth;
-                bool hasBody = sh.HasBody && sh.BodyX >= -0.5f && sh.BodyX <= 1.5f && sh.BodyY >= -0.5f && sh.BodyY <= 1.5f;
-                BattlerCentre(pt.HeadX, pt.HeadY, hasBody, sh.BodyX * canvasW, (1f - sh.BodyY) * canvasH,
-                    out pt.CentreX, out pt.CentreY, out pt.Reach);
+                _smoothHeads[battler].Points(canvasW, canvasH, out pt);
                 return true;
             }
-            if (!TryGetSmoothedHead(battler, canvasW, canvasH, out pt.HeadX, out pt.HeadY, out pt.Depth)) return false;
-            pt.CentreX = pt.HeadX;
-            pt.CentreY = pt.HeadY;
-            pt.Reach = 0f;
-            return true;
+            if (TryGetSmoothedHead(battler, canvasW, canvasH, out pt.HeadX, out pt.HeadY, out pt.Depth))
+            {
+                pt.CentreX = pt.HeadX;
+                pt.CentreY = pt.HeadY;
+                pt.Reach = 0f;
+                return true;
+            }
+            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, now, out var last))
+            {
+                last.Points(canvasW, canvasH, out pt);
+                return true;
+            }
+            return false;
         }
+
+        /// <summary>
+        /// Lane B452, for the EditMode tests (they reach no internals of this assembly): the same lookup at
+        /// <paramref name="now"/>, and a battler's last drawn place as <see cref="Screen2"/> keeps it.
+        /// </summary>
+        public bool TryGetBattlerPointsForTest(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt) =>
+            TryGetBattlerPoints(battler, canvasW, canvasH, now, out pt);
+        public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) => _lastHeads.Remember(battler, now, head);
+
+        /// <summary>Lane B452, for the live check's log line: how long ago <paramref name="battler"/> was last drawn (NaN: never in this battle).</summary>
+        internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, Time.realtimeSinceStartupAsDouble);
 
         /// <summary>
         /// The middle of a battler from its head and its root (feet) on screen: a little below half way down (a body's
@@ -496,7 +539,7 @@ namespace FFXU.Modding
             {
                 _state.Battle = false;
                 if (_state.Battlers.Count > 0) _state.Battlers.Clear();
-                if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); }
+                if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); _lastHeads.Clear(); }
                 if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
                 if (_hudView != null)
                 {
@@ -1086,6 +1129,7 @@ namespace FFXU.Modding
                 _smoothMap = s.World.Map;
                 _anchorSmoother.Clear();
                 Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
+                _lastHeads.Clear();
             }
             else if (_smoothMap < 0)
             {
@@ -1106,6 +1150,8 @@ namespace FFXU.Modding
             var battleView = BattleData.Shared.View;
             float pxW = cam != null ? Mathf.Max(1f, cam.pixelWidth) : 1920f;
             float pxH = cam != null ? Mathf.Max(1f, cam.pixelHeight) : 1080f;
+            // Lane B452: the frame's time, kept with each place, for a word over a battler that has just left the screen
+            double now = Time.realtimeSinceStartupAsDouble;
             Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
             for (int i = 0; i < list.Count; i++)
             {
@@ -1147,7 +1193,7 @@ namespace FFXU.Modding
                             {
                                 var rawPx = new Vector2(smoothVp.x * pxW, (1f - smoothVp.y) * pxH);
                                 var smPx = _anchorSmoother.StepScreen(mb.Index, rawPx, cut);
-                                _smoothHeads[mb.Index] = new SmoothHeadCache
+                                var head = new SmoothHeadCache
                                 {
                                     Valid = true,
                                     X = smPx.x / pxW,
@@ -1157,6 +1203,8 @@ namespace FFXU.Modding
                                     BodyX = bodyVp.x,
                                     BodyY = bodyVp.y,
                                 };
+                                _smoothHeads[mb.Index] = head;
+                                _lastHeads.Remember(mb.Index, now, head);
                             }
                         }
                     }
