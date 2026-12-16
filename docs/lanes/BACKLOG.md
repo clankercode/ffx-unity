@@ -4435,3 +4435,18 @@ Owner check 439 (option B yes/no; see "B437 option B" above). Follow-ups:
 3. The census is static (from game files; per-room data in the lane's occlusion.json under .scratch/landed/); only
    genk06 (save 48) and hiku00 (save 68) were checked live.
 4. Upstream `ViewProjection2` still untraced; 10·z comes from the shader.
+
+## B472 gray-damage-ghost: LANDED 5ae9cb443 (lane 3e74bbaaa)
+glm54-high review: land with follow-ups, fix 15964ec2c (battle-start grace counted in game updates, 30 at every
+speed; it was reads, so 45 updates at ×3 and up to 120 at ×8, and a real blow inside it raised no `damage` event).
+B478 merge in `HandleTransitions` is the union of both lanes, pinned by tests. Review 207/208; post-land 174/175.
+Lead saw the start and hit pictures right. Owner check 440. Follow-ups:
+1. The owner's trigger is not reproduced; both possible paths are closed. A bug report from a run started with
+   `--trace-numbers` would name the path.
+2. `battleStarted` is a one-frame flag; a host battle serial would make the start-of-battle clear sure.
+3. A self-test that plants the case (number listed at a battle's first update; kill float with a reinforcement
+   under it at ×3); the present one passes fixed and unfixed alike.
+4. Ghost read waits while the Esc menu is open at the battle's first read; a HUD built mid-battle hides numbers
+   then listed for up to a second.
+5. Boss bars: a "kill" float for a fiend that leaves with damage on it in the same battle.
+6. No live ×3 run; the event-started battle path was read in the game's source only.

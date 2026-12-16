@@ -3073,6 +3073,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
      Result:
 
+440. **No grey leftover damage number under an enemy bar** (B472 gray-damage-ghost, 5ae9cb443). With boss bars on,
+     fight the Bevelle Warrior Monks again at ×3, with a 9,999 hit or a kill in the fight before. No grey "-9,999"
+     or other number under a monster nobody has hit, neither when a battle begins nor after a kill when the next
+     monster stands in that place; a blow's own number still rises under the right bar and is gone by the next battle.
+     With Capture Helper on, a capture word still plays over the results and goes when the next battle begins.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
