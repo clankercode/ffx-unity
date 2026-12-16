@@ -136,7 +136,8 @@ namespace FFXU.Runtime.Looks
                 : Vector4.zero;
             u.Tint = new Vector4(s.Tint.r * s.Brightness, s.Tint.g * s.Brightness, s.Tint.b * s.Brightness, s.Saturation);
             u.Light = new Vector4(s.Light.r, s.Light.g, s.Light.b, 0);
-            u.Dither = new Vector4(Mathf.Max(min, max) > 0 ? .5f / 255f : 0, destinationIsSrgb ? 1 : 0, 0, 0);
+            // (z: 1 when the result is opaque, lane B429)
+            u.Dither = new Vector4(Mathf.Max(min, max) > 0 ? .5f / 255f : 0, destinationIsSrgb ? 1 : 0, s.Opaque ? 1 : 0, 0);
         }
 
         // Recording runs on one thread: the levels of the pyramid being recorded.

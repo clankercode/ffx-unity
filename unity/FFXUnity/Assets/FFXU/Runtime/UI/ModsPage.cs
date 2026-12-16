@@ -13,7 +13,46 @@ namespace FFXU.Runtime.UI
     /// </summary>
     public static class ModsPage
     {
-        public enum SettingKind : byte { Bool, Choice, Int }
+        public enum SettingKind : byte { Bool, Choice, Int, List }
+
+        /// <summary>One line of a List setting (lane B485, mod API 42): its text, and whether it is found.</summary>
+        public struct ModSettingRow
+        {
+            public string Text;
+            public bool Found;
+        }
+
+        /// <summary>
+        /// What a List setting's <see cref="ModSetting.ReadList"/> last gave: its lines (<see cref="Rows"/>; empty when
+        /// there are none, and then <see cref="Note"/> says why, as the row's own line) and its <see cref="Summary"/>, the
+        /// short text at the right of the label ("" for none).
+        /// </summary>
+        public struct ModSettingList
+        {
+            public ModSettingRow[] Rows;
+            public string Note;
+            public string Summary;
+
+            /// <summary>
+            /// Review B485: whether this and <paramref name="other"/> show the same lines: the same rows (each its text
+            /// and whether it is found), note and summary. The same array and the same strings are told apart at
+            /// once, so a reader that gives them again while the lines are the same costs a card nothing.
+            /// </summary>
+            public bool SameLinesAs(in ModSettingList other)
+            {
+                if (!ReferenceEquals(Rows, other.Rows))
+                {
+                    var x = Rows;
+                    var y = other.Rows;
+                    if (x == null || y == null || x.Length != y.Length) return false;
+                    for (int i = 0; i < x.Length; i++)
+                        if (x[i].Found != y[i].Found || !string.Equals(x[i].Text, y[i].Text, StringComparison.Ordinal))
+                            return false;
+                }
+                return string.Equals(Note, other.Note, StringComparison.Ordinal)
+                    && string.Equals(Summary, other.Summary, StringComparison.Ordinal);
+            }
+        }
 
         public sealed class ModSetting
         {
@@ -31,6 +70,14 @@ namespace FFXU.Runtime.UI
             public Func<string> ReadText = () => "";
             /// <summary>Steps by -1 or +1.</summary>
             public Action<int> Step = _ => { };
+            /// <summary>
+            /// Lane B485 (mod API 42), a List row: reads its lines, its note and its summary together. Nothing is chosen on
+            /// it, so <see cref="ReadIndex"/>, <see cref="WriteIndex"/> and <see cref="Step"/> are never called.
+            /// It is read each time its card is synced. Review B485: the card keeps what it drew while two reads
+            /// give the same lines (<see cref="ModSettingList.SameLinesAs"/>): give the same rows and strings again
+            /// while the lines are the same, and a sync that changes nothing builds nothing.
+            /// </summary>
+            public Func<ModSettingList> ReadList;
         }
 
         public sealed class ModCard

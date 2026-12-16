@@ -1,16 +1,18 @@
-# FFXU's own Lua mod (docs/modding.md, API 37): marks the Jecht Spheres the current room's event script places, on
+# FFXU's own Lua mod (docs/modding.md, API 42): marks the Jecht Spheres the current room's event script places, on
 # the minimap and the room map: every sphere the game shows now and the save does not hold yet (a star, labelled with
-# how many of the placed spheres were found), and the taken ones dimmed or hidden as the Collected spheres setting
-# says (Settings › Mods). Where each sphere stands comes from the room's own script (ffxu.jecht_spheres), not from
-# a list here.
-# It also shows how many are found in every room: a small window in the field, folded to its title "Jecht Spheres:
-# n/9" (Settings › Mods › Count window takes it away), the same count as an Esc › Mods action, and a toast "Jecht
-# Sphere n/9" when a sphere is taken.
+# how many of the ten spheres were found), and the taken ones dimmed or hidden as the Collected spheres setting says
+# (Settings › Mods). Where each placed sphere stands comes from the room's own script (ffxu.jecht_spheres), not from a
+# list in main.lua.
+# Ten spheres: the nine the rooms place and the tenth the story gives at Macalania Woods. A checklist of all ten (found
+# or not, by area) is in the mod's Settings › Mods card and in the window its Esc › Mods action opens over the Esc
+# menu; a toast "Jecht Sphere n/10" shows when one is taken.
+# The count window (a small count, bottom left in the field, folded to its title "Jecht Spheres: n/10") is OFF by
+# default: Settings › Mods › Count window turns it on.
 # On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
 id = "jecht-spheres"
 name = "Jecht Spheres"
-version = "1.1.0"
+version = "1.2.0"
 author = "FFXU"
-api = 37
+api = 42
 description = "Marks the Jecht Spheres of the room on the map, and shows how many are found."
 enabled = true

@@ -240,6 +240,28 @@ namespace FFXU.Modding
         /// <summary>Why a queued cheat is refused: the game thread no longer knows its ticket.</summary>
         public const string DroppedRequest = "the game dropped the request";
 
+
+        /// <summary>
+        /// The attribute rules' refusals that lead with the same words whatever they name (native
+        /// <c>save_editor/stats.rs</c>): how a toast says each, short enough for one row (lane B484).
+        /// </summary>
+        private static readonly (string Words, string ShortForm)[] SaveRuleToasts =
+        {
+            ("max HP cannot go above", "max HP at its limit"),
+            ("max MP cannot go above", "max MP at its limit"),
+            ("HP cannot go above the maximum", "HP at its maximum"),
+            ("MP cannot go above the maximum", "MP at its maximum"),
+            ("AP cannot go above", "AP at its limit"),
+            ("S.Lv cannot go above", "S.Lv at its limit"),
+            ("kills cannot go above", "kills at their limit"),
+            ("HP 0 would knock", "HP 0 is a knockout"),
+            ("the game did not take ", "old value is back"),
+            ("the game did not teach ", "old value is back"),
+            ("the game did not forget ", "old value is back"),
+            ("the game did not switch ", "old value is back"),
+            ("the game worked out another ", "old value is back"),
+        };
+
         /// <summary>
         /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
         /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
@@ -276,6 +298,11 @@ namespace FFXU.Modding
             // the ability curator's rules (lane B431)
             ["only the party's abilities can be curated"] = "not a party ability",
             ["the game's starting abilities could not be read"] = "no starting data",
+            // the save editor's attribute rules (lane B484)
+            [SaveNoOverdriveData] = "no Overdrive data",
+            ["the last Overdrive mode stays"] = "last Overdrive mode",
+            ["slot 7 is Seymour's guest record"] = "Seymour's guest record",
+            ["the sphere grid teaches it: it would come back after a load"] = "the grid teaches it",
             ["the last learned ability in its tab"] = "last in its tab",
             ["Kimahri's starting Ronso Rages stay"] = "starting Rage stays",
             ["abilities a character starts with stay"] = "starting ability stays",
@@ -474,6 +501,31 @@ namespace FFXU.Modding
                 return refused.Substring(0, refused.Length - " cannot leave during this event".Length) + " locked by event";
             if (refused.EndsWith(" is not available to join the party", StringComparison.Ordinal))
                 return refused.Substring(0, refused.Length - " is not available to join the party".Length) + " not joined";
+            // lane B484 (save-editor-2): the attribute rules say who and which. A toast is narrow, so the rule stays
+            // and the numbers go.
+            int cut = refused.IndexOf(" has not joined the party yet", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " not joined";
+            cut = refused.IndexOf(" has not been obtained yet", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " not obtained";
+            cut = refused.IndexOf(" is an aeon: ", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " is an aeon";
+            cut = refused.IndexOf(" is using Overdrive mode ", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + ": Overdrive in use";
+            cut = refused.IndexOf(" never learns Overdrive mode ", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " never learns it";
+            cut = refused.IndexOf(" starts with Overdrive mode ", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " starts with it";
+            if (refused.Contains(" would reach the next S.Lv")) return "set the S.Lv instead";
+            if (refused.Contains(" already pays for S.Lv")) return "lower the AP first";
+            if (refused.EndsWith(": the sphere grid gives it", StringComparison.Ordinal)) return "the grid gives more";
+            if (refused.EndsWith(": Yuna's stats give it", StringComparison.Ordinal)) return "Yuna's stats give more";
+            cut = refused.IndexOf(" cannot go above 255", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " at 255";
+            cut = refused.IndexOf(" cannot forget 0x", StringComparison.Ordinal);
+            int why = cut > 0 ? refused.IndexOf(": ", cut, StringComparison.Ordinal) : -1;
+            if (why > 0) return ToastReason(refused.Substring(why + 2));
+            foreach (var (words, ruleToast) in SaveRuleToasts)
+                if (refused.StartsWith(words, StringComparison.Ordinal)) return ruleToast;
             return refused;
         }
 

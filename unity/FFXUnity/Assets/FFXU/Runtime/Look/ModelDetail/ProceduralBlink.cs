@@ -9,9 +9,10 @@ using UnityEngine;
 namespace FFXU.Runtime.Looks.ModelDetail
 {
     /// <summary>
-    /// Unlike <c>c00x</c> (which blinks via <c>txAn</c> eye-texture swaps) and <c>c107</c> Rikku (which also carries
-    /// <c>txAn</c>), high-detail cutscene models <c>c101</c>–<c>c106</c> and <c>c108</c> blink via upper-eyelid bones
-    /// rotated around local +X (~34 degrees, verified from <c>c102</c>'s resident blink motion).
+    /// Unlike <c>c00x</c> (which blinks via <c>txAn</c> eye-texture swaps), high-detail cutscene models
+    /// <c>c101</c>–<c>c108</c> blink via upper-eyelid bones rotated around local +X (~34 degrees, verified from
+    /// <c>c102</c>'s resident blink motion). Lane B462: <c>c107</c> Rikku was once left to a <c>txAn</c> that no code
+    /// drives on the swapped model; she has her lids now. A KO'd party member's lids shut (<see cref="Shut"/>).
     /// <para>
     /// Installed only on swapped <c>c00x -&gt; c10x</c> field instances (never on native cutscene <c>c10x</c> actors).
     /// On Auron (<c>c103</c>) and Lulu (<c>c106</c>), only the single visible eye's upper eyelid bone is driven
@@ -51,6 +52,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             ["c104"] = new BlinkSpec(BothEyes, 30f), // Kimahri
             ["c105"] = new BlinkSpec(BothEyes, 34f), // Wakka
             ["c106"] = new BlinkSpec(new[] { Animation.CanonicalRig.EyelidR }, 34f), // Lulu (visible eye; bangs cover the other)
+            // Lane B462: Rikku's HD model (shown for c007 in Remastered battle, lane B482) carries Eyelid.L/R like c102;
+            // the game's c007 eye frames cannot drive it (other UVs), so it blinks and shuts its lids like the others.
+            ["c107"] = new BlinkSpec(BothEyes, 34f),
             ["c108"] = new BlinkSpec(BothEyes, 34f), // Seymour
             // Lane B302: FFX-2 HD cutscene models carry Eyelid.L/Eyelid.R chains (pt 21/22, local rest 0,0,0).
             ["x2_c201"] = new BlinkSpec(BothEyes, 34f), // Yuna Gunner HD
@@ -68,6 +72,21 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private bool _hasUpdate;
         private float _idleSeconds;
         private bool _blinking;
+        /// <summary>Lane B462: how far the lids are held shut (0 open, 1 shut), eased towards <see cref="Shut"/>.</summary>
+        private float _shutWeight;
+        /// <summary>Seconds the lids take to shut on a KO, or to open again on revive.</summary>
+        private const float ShutSeconds = .35f;
+
+        /// <summary>
+        /// Lane B462: true while the character is knocked out: the lids close smoothly and stay shut (no blinking)
+        /// until it is false again (revived), when they open as smoothly and blinking carries on.
+        /// </summary>
+        internal bool Shut { get; set; }
+
+        /// <summary>B462 review (self-test eye lines): how far the lids were closed at the last tick (0 open, 1 the full
+        /// close angle), whether by a blink or by <see cref="Shut"/>; and the KO shut part alone.</summary>
+        internal float LastWeight { get; private set; }
+        internal float ShutWeight => _shutWeight;
 
         private ProceduralBlink(Transform[] lids, Quaternion[] rest, float closeAngleDeg, int seed)
         {
@@ -156,7 +175,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 _idleSeconds = Math.Min(_idleSeconds + deltaTime, 1f);
             }
 
-            if (_idleSeconds < PauseIdleThreshold && deltaTime > 0f && deltaTime < 0.25f)
+            // lane B462: the lids ease shut on a KO and open on revive, on real time (any frame rate, any game speed)
+            if (deltaTime > 0f && deltaTime < 0.25f)
+                _shutWeight = Mathf.MoveTowards(_shutWeight, Shut ? 1f : 0f, deltaTime / ShutSeconds);
+
+            // no blinking while shut: the next blink comes its own time after the eyes open again
+            if (!Shut && _idleSeconds < PauseIdleThreshold && deltaTime > 0f && deltaTime < 0.25f)
             {
                 _phase += deltaTime;
                 if (_phase >= _period)
@@ -167,7 +191,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
             }
 
-            float w = EvaluateWeight(_phase);
+            float shut = _shutWeight * _shutWeight * (3f - 2f * _shutWeight);
+            float w = Mathf.Max(EvaluateWeight(_phase), shut);
+            LastWeight = w;
             if (w <= 1e-4f)
             {
                 if (_blinking)

@@ -1,0 +1,11 @@
+# FFXU's own Lua mod (docs/modding.md, API 38): choose who you walk as in the field. Settings › Mods › Walking model
+# draws another party member (or one of their FFXU outfits) on the field leader: Tidus's actor walks, runs and talks as
+# the game says, in the chosen member's model. Drawing only: the game's leader, its scripts and saves never change, the
+# story's own leader comes back for cutscenes and battles, and turning the mod off puts Tidus back.
+# Off by default; Settings › Mods turns it on. Edit main.lua while the game runs.
+id = "walk-model"
+name = "Walking model"
+version = "1.0.0"
+api = 38
+description = "Choose who you walk as in the field (drawing only; saves never change)."
+enabled = false

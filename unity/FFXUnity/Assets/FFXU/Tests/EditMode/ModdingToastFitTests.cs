@@ -540,21 +540,24 @@ namespace FFXU.Tests
         /// The toasts a bundled mod builds at run time: by the mod's id and the literal its text starts with, what can
         /// follow it. Primer Helper says why its save scan was refused (the host's own words, <c>ModHost.Api18.cs</c>).
         /// </summary>
-        /// <summary>What the Jecht Spheres mod's count can be (lane B477): n of the 9 placed spheres, none to all.</summary>
-        private static readonly string[] JechtCounts = Enumerable.Range(0, 10).Select(n => n + "/9").ToArray();
+        /// <summary>What the Jecht Spheres mod's count can be (lane B477; ten since B485): n of the ten spheres, none to all.</summary>
+        private static readonly string[] JechtCounts = Enumerable.Range(0, 11).Select(n => n + "/10").ToArray();
 
         private static readonly Dictionary<(string Mod, string Start), string[]> DynamicToasts =
             new Dictionary<(string, string), string[]>
             {
                 [("jecht-spheres", "Jecht Sphere ")] = JechtCounts,
-                [("jecht-spheres", "Jecht Spheres: ")] = JechtCounts.Select(c => c + " found")
-                    .Concat(new[] { "no game is running" }).ToArray(),
                 [("primer-helper", "Primer Helper: ")] = new[]
                     { "a scan is already running", "primer data is not available in this FFXU", "the scan was refused" },
                 [("smart-autobattle", "Smarter Autobattle: profile ")] = new[] { "default", "steal-first", "boss-safe", "plain" },
                 [("smart-autobattle", "Smarter Autobattle: reloaded ")] = new[] { "default", "steal-first" },
                 [("smart-autobattle", "Smarter Autobattle: added ")] = new[] { "chest_steal", "rikku_mug", "wakka_flyer", "auron_armored" },
                 [("smart-autobattle", "Smarter Autobattle: profile has ")] = new[] { "1 bad line", "12 bad lines" },
+                [("walk-model", "Walking as: ")] = new[]
+                {
+                    "Story (Tidus)", "Yuna", "Yuna: wedding dress", "Yuna: FFX-2 Gunner", "Auron", "Wakka", "Lulu", "Kimahri",
+                    "Rikku", "Rikku: FFX-2 Thief",
+                },
             };
 
         /// <summary>

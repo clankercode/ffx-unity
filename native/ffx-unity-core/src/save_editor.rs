@@ -24,6 +24,11 @@
 //! Slice 4 (lane B457, `items.rs`) adds the inventory, the key items and the Al Bhed primers: reads `items`, `key_items`
 //! and `primers`; edits `set_item_count`, `set_key_item` and `set_primer`. Every write goes through the game's own
 //! routine (`MsSaveItemUse`, `MsImportantSet` / `TkMsImportantSet`, `MsImportantReset`) and nothing else.
+//!
+//! Slice 2 (lane B484, `stats.rs`) adds the party's and the aeons' attributes: reads `stats:N` and `abilities:N`;
+//! edits `set_stat`, `set_ap`, `set_slv`, `set_kills`, `set_overdrive_mode`, `set_overdrive_current` and
+//! `set_learned`. Every write is the game's own arithmetic (`MsSetSaveParam`, `MsSaveAddAP`, `MsGetNextAP`,
+//! `MsSetSaveCommand`) under the game's own maximums, or is refused.
 
 use ffx_bridge::Mem;
 use ffx_script::vm::{block, ctrl};
@@ -32,6 +37,7 @@ use serde_json::{Value, json};
 use crate::battle::Source;
 
 mod items;
+mod stats;
 
 /// `g_SaveData` base (`MsGetSaveEventAddress`, `0x00785240`).
 pub const SAVE_DATA_BASE: u32 = 0x0112_ca90;
@@ -608,8 +614,8 @@ pub fn read_ronso_json(src: &impl Source) -> Option<Value> {
     }))
 }
 
-/// Reads a named section (`"party"`, `"omega"`, `"ronso"`, `"room_flags"`, or slice 4's `"items"`, `"key_items"`,
-/// `"primers"`).
+/// Reads a named section (`"party"`, `"omega"`, `"ronso"`, `"room_flags"`, slice 2's `"stats:N"` and
+/// `"abilities:N"`, or slice 4's `"items"`, `"key_items"`, `"primers"`).
 /// Returns `Ok(Some(json))` when loaded, `Ok(None)` when no game is loaded, or `Err` for an unknown section.
 pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, String> {
     match section {
@@ -620,6 +626,7 @@ pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, S
         "items" => Ok(items::read_items_json(src)),
         "key_items" => Ok(items::read_key_items_json(src)),
         "primers" => Ok(items::read_primers_json(src)),
+        s if s.starts_with("stats:") || s.starts_with("abilities:") => stats::read_section(src, s),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
 }
@@ -651,6 +658,20 @@ pub enum SaveEdit {
     SetKeyItem { id: u16, held: bool, confirm: bool },
     /// Slice 4: know or no longer know Al Bhed primer `n` (`1..=26`): its key item and its letter.
     SetPrimer { n: u8, known: bool },
+    /// Slice 2 (B484): set HP, MP, a maximum or one of the eight stats of character `chr` (`0..=17`).
+    SetStat { chr: u8, stat: stats::Stat, value: u32 },
+    /// Slice 2 (B484): set party member `chr`'s AP (`0..=999,999,999`).
+    SetAp { chr: u8, ap: u32 },
+    /// Slice 2 (B484): set party member `chr`'s S.Lv (`0..=99`).
+    SetSlv { chr: u8, slv: u8 },
+    /// Slice 2 (B484): set the kill counter of character `chr` (`0..=99,999,999`).
+    SetKills { chr: u8, kills: u32 },
+    /// Slice 2 (B484): make party member `chr` learn or forget Overdrive mode `mode` (`0..=16`).
+    SetOverdriveMode { chr: u8, mode: u8, learned: bool },
+    /// Slice 2 (B484): switch party member `chr`'s Overdrive mode to a learned `mode`.
+    SetOverdriveCurrent { chr: u8, mode: u8 },
+    /// Slice 2 (B484): make character `chr` learn or forget the ability `cmd` of one of its tabs.
+    SetLearned { chr: u8, cmd: u16, learned: bool },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -734,6 +755,13 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
         "set_item_count" => items::parse_set_item_count(&v),
         "set_key_item" => items::parse_set_key_item(&v),
         "set_primer" => items::parse_set_primer(&v),
+        "set_stat" => stats::parse_set_stat(&v),
+        "set_ap" => stats::parse_set_ap(&v),
+        "set_slv" => stats::parse_set_slv(&v),
+        "set_kills" => stats::parse_set_kills(&v),
+        "set_overdrive_mode" => stats::parse_set_overdrive_mode(&v),
+        "set_overdrive_current" => stats::parse_set_overdrive_current(&v),
+        "set_learned" => stats::parse_set_learned(&v),
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -778,6 +806,52 @@ pub trait SaveBackend {
     /// `TkMsImportantSet(n)` (`0x0088e790`): `MsImportantSet(n)`, and for a primer `0xa004..=0xa01d` also its letter
     /// through `TOSetCollectBit(n - 0xa004)` (slice 4).
     fn tk_important_set(&mut self, id: u32) -> Result<(), String>;
+
+    // ---- Slice 2 (lane B484): the party's and the aeons' attributes -------------------------------------------
+    /// `MsMenuStatusNum(0, 0)` (`0x00790200`): the first `st_number.bin` record; `0` when there is none.
+    fn status_records(&mut self) -> u32 {
+        0
+    }
+    /// The `command.bin` record of `cmd` (`0` when the table has none).
+    fn command_record(&mut self, _cmd: u16) -> u32 {
+        0
+    }
+    /// The learned-command words character `chr` starts a new game with (the kernel's `ply_save.bin`), or `None`
+    /// when the game's data cannot be read.
+    fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
+        crate::classic::classic().ply_save_learned(chr)
+    }
+    /// The Overdrive counters character `chr` starts a new game with (the kernel's `ply_save.bin`), or `None`
+    /// when the game's data cannot be read.
+    fn limit_thresholds(&mut self, chr: u8) -> Option<[u16; 20]> {
+        crate::classic::classic().ply_save_limit_thresholds("us", chr)
+    }
+    /// `MsSetSaveParam(chr)` (`0x007860f0`): the game works out the maximums, the stats and their clamps again.
+    fn set_save_param(&mut self, _chr: u8) -> Result<(), String> {
+        Err(unsupported("MsSetSaveParam"))
+    }
+    /// Character `chr`'s ten values before its own bonus and gear ([`stats::natural`]): the eight stats, then HP
+    /// and MP.
+    fn natural_base(&mut self, _chr: u8) -> Result<[i32; 10], String> {
+        Err(unsupported("the character's values before the bonus"))
+    }
+    /// `MsGetNextAP(chr)` (`0x00784e90`): the AP the next S.Lv needs.
+    fn next_ap(&mut self, _chr: u8) -> Result<i32, String> {
+        Err(unsupported("MsGetNextAP"))
+    }
+    /// `MsSaveAddAP(chr, n)` (`0x00784610`): adds `n` AP the way the game rewards it.
+    fn add_ap(&mut self, _chr: u8, _n: u32) -> Result<(), String> {
+        Err(unsupported("MsSaveAddAP"))
+    }
+    /// `MsSetSaveCommand(chr, cmd, on)` (`0x00785c50`): learns or forgets one command.
+    fn set_save_command(&mut self, _chr: u8, _cmd: u16, _on: bool) -> Result<(), String> {
+        Err(unsupported("MsSetSaveCommand"))
+    }
+}
+
+/// Why a [`SaveBackend`] that is not the game refuses a slice 2 edit.
+fn unsupported(what: &str) -> String {
+    format!("this save backend cannot call {what}")
 }
 
 struct ExecSave<'a>(&'a mut ffx_host::exec::Exec);
@@ -839,6 +913,40 @@ impl SaveBackend for ExecSave<'_> {
             .map(|_| ())
             .map_err(|e| format!("TkMsImportantSet failed: {e}"))
     }
+    fn status_records(&mut self) -> u32 {
+        let mut mem = self.0.mem();
+        ffx_battle::menu::bridge::ms_menu_status_num(&mut mem, 0, 0)
+    }
+    fn command_record(&mut self, cmd: u16) -> u32 {
+        stats::excel_command(&self.0.mem(), cmd)
+    }
+    fn set_save_param(&mut self, chr: u8) -> Result<(), String> {
+        self.0
+            .call_cdecl(stats::MS_SET_SAVE_PARAM, &[u32::from(chr)])
+            .map(|_| ())
+            .map_err(|e| format!("MsSetSaveParam failed: {e}"))
+    }
+    fn natural_base(&mut self, chr: u8) -> Result<[i32; 10], String> {
+        Ok(stats::natural(&self.0.mem(), chr))
+    }
+    fn next_ap(&mut self, chr: u8) -> Result<i32, String> {
+        self.0
+            .call_cdecl(stats::MS_GET_NEXT_AP, &[u32::from(chr)])
+            .map(|ap| i32::try_from(ap).unwrap_or(i32::MAX))
+            .map_err(|e| format!("MsGetNextAP failed: {e}"))
+    }
+    fn add_ap(&mut self, chr: u8, n: u32) -> Result<(), String> {
+        self.0
+            .call_cdecl(crate::cheats::MS_SAVE_ADD_AP, &[u32::from(chr), n])
+            .map(|_| ())
+            .map_err(|e| format!("MsSaveAddAP failed: {e}"))
+    }
+    fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String> {
+        self.0
+            .call_cdecl(crate::ability_curator::MS_SET_SAVE_COMMAND, &[u32::from(chr), u32::from(cmd), u32::from(on)])
+            .map(|_| ())
+            .map_err(|e| format!("MsSetSaveCommand failed: {e}"))
+    }
 }
 
 fn read_front(save: &mut impl SaveBackend) -> [u8; FRONT_SLOTS] {
@@ -895,6 +1003,13 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetItemCount { item, count } => items::apply_set_item_count(save, *item, *count),
         SaveEdit::SetKeyItem { id, held, confirm } => items::apply_set_key_item(save, *id, *held, *confirm),
         SaveEdit::SetPrimer { n, known } => items::apply_set_primer(save, *n, *known),
+        SaveEdit::SetStat { chr, stat, value } => stats::apply_set_stat(save, *chr, *stat, *value),
+        SaveEdit::SetAp { chr, ap } => stats::apply_set_ap(save, *chr, *ap),
+        SaveEdit::SetSlv { chr, slv } => stats::apply_set_slv(save, *chr, *slv),
+        SaveEdit::SetKills { chr, kills } => stats::apply_set_kills(save, *chr, *kills),
+        SaveEdit::SetOverdriveMode { chr, mode, learned } => stats::apply_set_overdrive_mode(save, *chr, *mode, *learned),
+        SaveEdit::SetOverdriveCurrent { chr, mode } => stats::apply_set_overdrive_current(save, *chr, *mode),
+        SaveEdit::SetLearned { chr, cmd, learned } => stats::apply_set_learned(save, *chr, *cmd, *learned),
     }
 }
 

@@ -913,6 +913,131 @@ end)
             Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0L), "floating-part anchor allocates");
         }
 
+        // ---- Lane B429: every floating or amorphous fiend's anchor is a bounded point, at every speed ----
+        // The owner (zkrn02 Dark Flan, omeg00 Black Element, build 201): the bars "move around a LOT still". B402's 1.5 s
+        // envelope held a fast bob still, but a swing slower than its window (an orbiting element, a flan's slow heave,
+        // an irregular mix of both) slid the envelope's middle and top and the anchor rode them: up to 1.1 units a frame
+        // at x4 and 10 units across. The motion classes below are the census: the largest step of the anchor a frame
+        // (60 fps) over a still body, after 3 game seconds, at x1, x2 and x4.
+
+        /// <summary>Lane B429: the head-over-body swings of the floating/amorphous classes (offset over a still body).</summary>
+        private static Vector3 SwingClass(int kind, double g)
+        {
+            const double Tau = 2.0 * Math.PI;
+            switch (kind)
+            {
+                case 0: // a fast bob (bats, wasps, small elements): B402's case
+                    return new Vector3(4f * (float)Math.Sin(Tau * 1.7 * g), 18f + 3f * (float)Math.Sin(Tau * 2.3 * g + 1.0),
+                        1.5f * (float)Math.Sin(Tau * 1.1 * g + 0.4));
+                case 1: // a slow orbit of parts round the core (elements, Black Element), longer than 1.5 s
+                    return new Vector3(6f * (float)Math.Sin(Tau * g / 3.2), 18f + 4f * (float)Math.Sin(Tau * g / 2.7),
+                        6f * (float)Math.Cos(Tau * g / 3.2));
+                case 2: // irregular: fast, mid and slow swings at once
+                    return new Vector3(
+                        3f * (float)Math.Sin(Tau * g / 0.7) + 4f * (float)Math.Sin(Tau * g / 2.3 + 1.0) + 5f * (float)Math.Sin(Tau * g / 5.1 + 2.0),
+                        18f + 2f * (float)Math.Sin(Tau * g / 1.3) + 3f * (float)Math.Sin(Tau * g / 3.7),
+                        2f * (float)Math.Sin(Tau * g / 4.3));
+                default: // amorphous heave (flans, puddings): a slow rise and fall with a ripple on it
+                    return new Vector3(1.5f * (float)Math.Sin(Tau * g / 2.9),
+                        12f + 5f * (float)Math.Sin(Tau * g / 1.9) + 2f * (float)Math.Sin(Tau * g / 0.5),
+                        1f * (float)Math.Sin(Tau * g / 3.3));
+            }
+        }
+
+        private static readonly string[] SwingNames = { "fast bob", "slow orbit", "irregular", "amorphous heave" };
+
+        /// <summary>Lane B429: the anchor's largest step a frame and its whole range, over a still body after 3 game s.</summary>
+        internal static void SwingCensus(int kind, float speed, out float maxStep, out float range)
+        {
+            var smoother = new OverheadAnchorSmoother();
+            var body = new Vector3(5f, 0f, -3f);
+            int warm = (int)Math.Ceiling(3.0 * 60.0 / speed);
+            Vector3 prev = default, first = default;
+            maxStep = 0f; range = 0f;
+            for (int f = 0; f <= warm + (int)(9.0 * 60.0 / speed); f++)
+            {
+                double g = f * speed / 60.0;
+                var a = smoother.StepWorld(21, 777, body + SwingClass(kind, g), body, 18f, g, snap: false);
+                if (f == warm) first = a;
+                if (f > warm)
+                {
+                    maxStep = Math.Max(maxStep, Vector3.Distance(a, prev));
+                    range = Math.Max(range, Vector3.Distance(a, first));
+                }
+                prev = a;
+            }
+        }
+
+        [Test]
+        public void FloatingAndAmorphousAnchorsAreBoundedAtEverySpeed()
+        {
+            float worst = 0f;
+            for (int kind = 0; kind < 4; kind++)
+                foreach (float speed in new[] { 1f, 2f, 4f })
+                {
+                    SwingCensus(kind, speed, out float step, out float range);
+                    TestContext.WriteLine($"{SwingNames[kind]} x{speed}: max step {step:F3} units/frame, range {range:F2}");
+                    worst = Math.Max(worst, step);
+                    // a body 18 units tall: 0.3 units a frame is ~2-3 px on a 1080p battle camera
+                    Assert.That(step, Is.LessThan(0.3f), $"{SwingNames[kind]} x{speed}: the anchor steps {step:F3} a frame");
+                    Assert.That(range, Is.LessThan(4.5f), $"{SwingNames[kind]} x{speed}: the anchor wanders {range:F2}");
+                }
+            TestContext.WriteLine($"worst step {worst:F3} units/frame");
+        }
+
+        // review B429: the game's speed changes mid-stream (F2/F3 in a battle). The anchor runs on game time, so a change
+        // must neither snap it nor make it jumpier than the same swing at a steady speed.
+        [Test]
+        public void AnchorHoldsItsEnvelopeAcrossSpeedChangesMidStream()
+        {
+            var speeds = new[] { 1f, 2f, 4f };
+            var steady = new float[4];
+            for (int kind = 0; kind < 4; kind++)
+                foreach (float speed in speeds)
+                {
+                    SwingCensus(kind, speed, out float step, out _);
+                    steady[kind] = Math.Max(steady[kind], step);
+                }
+            int[] changes = { 1, 4, 2, 1, 4, 2 };
+            foreach (int frames in new[] { 15, 30, 60, 180 })   // a change every 0.25, 0.5, 1 or 3 real seconds
+                for (int kind = 0; kind < 4; kind++)
+                {
+                    var smoother = new OverheadAnchorSmoother();
+                    var body = new Vector3(5f, 0f, -3f);
+                    double g = 0d;
+                    Vector3 prev = default, lastFirst = default;
+                    float worstAtChange = 0f, worstBetween = 0f, range = 0f;
+                    const int warm = 180, settle = 180;
+                    int changing = changes.Length * frames;
+                    int total = warm + changing + settle;
+                    for (int f = 0; f <= total; f++)
+                    {
+                        int speed = f < warm ? 1 : f < warm + changing ? changes[(f - warm) / frames] : 1;
+                        var a = smoother.StepWorld(21, 777, body + SwingClass(kind, g), body, 18f, g, snap: false);
+                        string when = $"{SwingNames[kind]}, a change every {frames} frames, frame {f} at x{speed}";
+                        Assert.That(float.IsNaN(a.x) || float.IsNaN(a.y) || float.IsNaN(a.z), Is.False, when + ": a finite anchor");
+                        if (f > warm)
+                        {
+                            float step = Vector3.Distance(a, prev);
+                            int since = f - warm;
+                            // the first frames after a change, the last of them included: a change must not jump
+                            if (since % frames <= 6 && since < changing) worstAtChange = Math.Max(worstAtChange, step);
+                            else worstBetween = Math.Max(worstBetween, step);
+                        }
+                        int inLast = f - warm - changing;   // frames since the last change (back to x1)
+                        if (inLast == 0) lastFirst = a;
+                        else if (inLast >= settle / 2) range = Math.Max(range, Vector3.Distance(a, lastFirst));
+                        prev = a;
+                        g += speed / 60.0;
+                    }
+                    string what = $"{SwingNames[kind]}, a change every {frames} frames";
+                    Assert.That(worstAtChange, Is.LessThanOrEqualTo(steady[kind] * 1.5f + 1e-3f),
+                        what + $": no jump at a speed change ({worstAtChange:F3} units a frame; the steady worst is {steady[kind]:F3})");
+                    Assert.That(range, Is.LessThan(4.5f), what + $": back at x1 the anchor stays in its envelope ({range:F2})");
+                    TestContext.WriteLine($"{what}: worst at a change {worstAtChange:F3}, between changes {worstBetween:F3}, settled range {range:F2}");
+                }
+        }
+
         [Test]
         public void SteadyStateCaptureAndRonsoModsAllocateZeroBytesPerUpdate()
         {

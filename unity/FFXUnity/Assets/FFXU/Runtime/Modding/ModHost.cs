@@ -37,6 +37,10 @@ namespace FFXU.Modding
         EquipMarkChanged,
         // API 35 (lane B422; 34 is lane B445, room-flags)
         PartyChanged,
+        // API 38 (lane B483; 36-37 are lanes B434/B436)
+        LeaderChanged,
+        // API 41 (lane B473; 39 B484 and 40 B487 are other lanes')
+        ArenaRegionChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -139,6 +143,8 @@ namespace FFXU.Modding
             "autobattle_turn", "autobattle_changed",
             "equip_mark_changed",
             "party_changed",
+            "leader_changed",
+            "arena_region_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -162,6 +168,10 @@ namespace FFXU.Modding
         private const int FirstApi33Event = (int)ModEvent.EquipMarkChanged;
         /// <summary>Lane B422: the first event of API 35.</summary>
         private const int FirstApi35Event = (int)ModEvent.PartyChanged;
+        /// <summary>Lane B483: the first event of API 38.</summary>
+        private const int FirstApi38Event = (int)ModEvent.LeaderChanged;
+        /// <summary>Lane B473: the first event of API 41 (arena_region_changed).</summary>
+        private const int FirstApi41Event = (int)ModEvent.ArenaRegionChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -206,6 +216,12 @@ end";
             /// warm-up (the runtime compiling the code paths it takes, the first UI build), which a busy machine can stretch
             /// past an event's few milliseconds. Its instruction cap still applies.</summary>
             internal int WarmCalls = WarmUpCalls;
+            /// <summary>
+            /// Review B485: how many times the host has run this mod's own code since it loaded: its start-up chunk and
+            /// every handler, action, callback, task slice or condition of its that ran. A reader that asks the mod for
+            /// something only its code can change (a <c>list</c> row of its settings) asks again only when this moved.
+            /// </summary>
+            internal long Runs;
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
             internal Table State, Room, Leader, PartyData, Lightning, Kimahri, KimahriRages;
@@ -606,6 +622,8 @@ end";
             }
             // API 13 (lane B291): the monster arena's captures and list, and the first three's Capture weapons
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
+            // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
+            if (m.Manifest.Api >= 41) Api41Tables(m);
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -643,6 +661,7 @@ end";
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
+            if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -846,6 +865,8 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi41Event && m.Manifest.Api < 41) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 41 (mod.toml says api = {m.Manifest.Api})");
+            if (e >= FirstApi38Event && m.Manifest.Api < 38) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 38 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi35Event && m.Manifest.Api < 35) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi33Event && m.Manifest.Api < 33) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 33 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi31Event && m.Manifest.Api < 31) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 31 (mod.toml says api = {m.Manifest.Api})");
@@ -966,6 +987,8 @@ end";
         public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
         public void Fire(ModEvent e, string a) => Fire(e, DynValue.NewString(a ?? ""), DynValue.Nil, DynValue.Nil, 1);
+        public void Fire(ModEvent e, string a, string b) =>
+            Fire(e, DynValue.NewString(a ?? ""), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
         public void Fire(ModEvent e, bool a) => Fire(e, a ? DynValue.True : DynValue.False, DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, double b, string c) =>
             Fire(e, DynValue.NewNumber(a), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
@@ -1009,9 +1032,12 @@ end";
         /// <summary>
         /// Lane B422: <see cref="Invoke"/> with the handler's answer: its first return value (nil when it gave none, or the
         /// mod stopped on the way; the same failures stop it, under the same budget).
+        /// <para>Review B485: a call counts as the mod running (<see cref="Mod.Runs"/>) unless the reader says it must not
+        /// (<paramref name="counts"/> false): an ask that cannot change what the mod would answer next time.</para>
         /// </summary>
-        private DynValue Ask(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
+        private DynValue Ask(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what, bool counts = true)
         {
+            if (counts) m.Runs++;
             if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
             long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
             m.Budget.Begin(budgetMs);
@@ -1082,6 +1108,8 @@ end";
             StopApi31(m); // lane B432
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
+            StopApi38(m); // lane B483
+            StopApi41(m); // lane B473
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1176,6 +1204,7 @@ end";
             if (m.Manifest.Api >= 18) PushState18(m, all);
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
+            if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

@@ -208,7 +208,7 @@ namespace FFXU.Runtime.DebugTools
         {
             _preview?.Dispose();
             _preview = null;
-            if (_previewImage != null) _previewImage.image = null;
+            if (_previewImage != null) LivePicture.Show(_previewImage, null);
             FfxuKeys.SetInputFocusable(_monsterSearchField, false);
             FfxuKeys.SetInputFocusable(_fieldSearchField, false);
             FfxuKeys.DisableFocusRecursive(_monsterDetailHost);
@@ -250,13 +250,12 @@ namespace FFXU.Runtime.DebugTools
                 {
                     if (_preview.Ready && _preview.Texture != null)
                     {
-                        if (!ReferenceEquals(_previewImage.image, _preview.Texture))
-                            _previewImage.image = _preview.Texture;
+                        LivePicture.Show(_previewImage, _preview.Texture); // lane B471: through the one door
                         if (_previewCaption != null) _previewCaption.text = _preview.ModelName + " (3D preview)";
                     }
                     else if (_preview.Failed)
                     {
-                        _previewImage.image = null;
+                        LivePicture.Show(_previewImage, null);
                         if (_previewCaption != null) _previewCaption.text = string.IsNullOrEmpty(_preview.ModelName) ? "No 3D model" : $"{_preview.ModelName} unavailable";
                     }
                     else
@@ -774,7 +773,7 @@ namespace FFXU.Runtime.DebugTools
             var previewBox = new VisualElement { style = { width = 176, height = 176, flexShrink = 0, backgroundColor = CardBg, marginRight = 10, alignItems = Align.Center, justifyContent = Justify.Center, flexDirection = FlexDirection.Column } };
             SetBorder(previewBox, BorderColor);
             _previewImage = new Image { scaleMode = ScaleMode.ScaleToFit, style = { width = 152, height = 152 } };
-            if (_preview != null && _preview.Ready && _preview.Texture != null) _previewImage.image = _preview.Texture;
+            if (_preview != null && _preview.Ready && _preview.Texture != null) LivePicture.Show(_previewImage, _preview.Texture);
             _previewCaption = MakeLabel(string.IsNullOrEmpty(rec.Model) ? "No 3D model" : rec.Model, 11, TextSub);
             previewBox.Add(_previewImage);
             previewBox.Add(_previewCaption);

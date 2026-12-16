@@ -91,6 +91,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private long _decoded = -1;
         private struct Aeon { public int State, Seen, Still; public float Low, Highest; }
         private readonly Dictionary<ushort, Aeon> _aeons = new();
+        /// <summary>Lane B462: the disturbances travelling through the water, and the game seconds of physics this battle (their clock).</summary>
+        private readonly RagdollWaves _waves = new();
+        private double _waveTime;
+        /// <summary>
+        /// Lane B462: the current's clock: the flora's (so the bodies sway with the plants around them) while it runs,
+        /// else this battle's physics time scaled as the flora's would be.
+        /// </summary>
+        private double CurrentClock => Looks.Foliage.FoliageRuntime.CurrentClock(_waveTime);
+        /// <summary>Lane B462: fronts travelling now (for the checks).</summary>
+        internal int Waves => _waves.Count;
         private uint _numbersUpdate;
         // a hand-back just made: the bones as drawn on the frame before, measured against the next frame
         private Transform[]? _handedBones;
@@ -102,7 +112,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private readonly float[] _handedWeaponFromGame = new float[RagdollBody.MostWeapons];
         private int _handedWeapons;
         // the checks' cost of a frame: the two hooks' own time and allocation (not the posing between them)
-        private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks;
+        private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks, _frameDriftTicks;
+        // lane B462: the floating bodies' current, tether and waves alone, a frame (ms), for its mean and p99
+        private readonly double[] _driftMs = new double[4096], _driftSorted = new double[4096];
+        private int _driftFrames;
         private bool _frameBytesUnknown;
         private int _frameSteps;
         private bool _frameWorked, _frameBuilt;
@@ -286,7 +299,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             if (!Measure) { Before(world, view); return; }
             long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
-            _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
+            _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = _frameDriftTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
             _frameBytesUnknown = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
@@ -315,6 +328,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
+            if (_driftFrames < _driftMs.Length) _driftMs[_driftFrames++] = _frameDriftTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // B133 review: a build that cannot count makes the phase's bytes -1 ("not measurable"), never a fake 0
             if (_frameBytesUnknown || HookBytes < 0) HookBytes = HookBytesMost = -1;
             else { HookBytes += _frameBytes; HookBytesMost = Math.Max(HookBytesMost, _frameBytes); }
@@ -410,6 +424,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 // lane B345: each limp body's time since its fall, and its joints' limits easing from the fall pose's
                 foreach (var body in _bodies)
                     if (body.Rig is { } limp && !body.Returning && limp.Broken == null) { body.Age += RagdollClock.Step; limp.Ease(RagdollClock.Step); }
+                _waveTime += RagdollClock.Step;
                 Bounds();
                 if (RagdollGuard.Verify) VerifyStep(s.Update, k);
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -481,6 +496,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>The checks' per-frame cost since the last call (a fall's rig is made once and left out), then counted afresh.</summary>
         public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost() => TakeCost(out _);
+
+        /// <summary>
+        /// Lane B462: the drift's own time a measured frame (the floating bodies' current, tether and waves, part of the
+        /// hooks' time) since the last call: mean and p99 in ms, over how many frames. No allocation.
+        /// </summary>
+        public (double Mean, double P99, int Frames) TakeDrift()
+        {
+            int n = _driftFrames;
+            _driftFrames = 0;
+            if (n == 0) return (0, 0, 0);
+            double sum = 0;
+            for (int i = 0; i < n; i++) sum += _driftMs[i];
+            System.Array.Copy(_driftMs, _driftSorted, n);
+            System.Array.Sort(_driftSorted, 0, n);
+            return (sum / n, _driftSorted[System.Math.Min(n - 1, (int)System.Math.Ceiling(.99 * n) - 1)], n);
+        }
 
         /// <summary>
         /// As <see cref="TakeCost()"/>, with where the time went: <c>Simulate</c>'s own time, the pushers' following and
@@ -574,7 +605,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Rig = rig;
             // lane B345: what it falls through, from the battle's own underwater flag (one rule for every battle)
             rig.SetMedium(RagdollMedium.For(BattleData.Shared.View.Water, _forcedMedium));
-            body.Age = 0; body.Settled = false; body.Wakes = 0;
+            body.Age = 0; body.Settled = false; body.Wakes = 0; body.Anchored = false;
             body.Seed = FreeSeed(_bodies);
             // what the body was doing (the game's own motion of its root), and a stagger away from the attacker (or fiends)
             var velocity = Vector3.zero;
@@ -774,7 +805,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var medium = rig.Medium;
                 if (!medium.Water && Wake(body, rig, floor, this)) Wakes++;
                 if (hips.y > floor + medium.Ceiling * rig.Size) pull += Vector3.down * Gravity;
-                if (medium.Water) Float(body, rig, medium, hips.y - floor);
+                if (medium.Water)
+                {
+                    long tf = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    Float(body, rig, medium, hips.y - floor, CurrentClock, _waves, _waveTime);
+                    if (Measure) _frameDriftTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tf;
+                }
                 if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts)
                 {
@@ -880,28 +916,47 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>
         /// Lane B345, each step under water: the body has no weight of its own; a soft spring holds its hips at its hover
         /// height (what is left of its weight under it), and a slow drift and tumble, fading over the medium's settle
-        /// time, move it about. Once the drift has faded and the body hangs still at its height, nothing is added: it
-        /// sleeps where it floats (a sleeping body costs no solver time). No allocation.
+        /// time, move it about. Lane B462: and for as long as it floats, the water's current (the flora's own field, on
+        /// <paramref name="clock"/>: the flora's clock, or its age when none is given) sways and turns it about where it
+        /// floats, and the fronts of <paramref name="waves"/> push it as they pass (<paramref name="now"/>: the waves'
+        /// game time). A medium without a current lets a still body settle and sleep as before. No allocation.
         /// </summary>
-        internal static void Float(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above)
+        internal static void Float(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above, double clock = -1, RagdollWaves? waves = null,
+            double now = 0)
         {
             float fade = medium.Fade(body.Age);
             var hips = rig.Parts[0].Body;
             float rising = hips.linearVelocity.y;
+            var at = hips.position;
             // settled at the height the spring and what is left of its weight hold it at: no force at all (no gravity under
-            // water either), so the bodies can sleep where they float
-            body.Settled = fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
+            // water either), so the bodies can sleep where they float; never while a current moves the water
+            body.Settled = medium.Flow <= 0 && fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
             if (body.Settled) return;
+            if (!body.Anchored) { body.Anchor = at; body.Anchored = true; }
+            // the place it floats about follows it slowly (10 s): a push moves it for good, the current only sways it
+            body.Anchor = Vector3.Lerp(body.Anchor, at, RagdollClock.Step / 10f);
             float lift = medium.Lift(above, rising, rig.Size, body.Seed, Gravity);
             var drift = fade > 0 ? medium.DriftAt(body.Age, body.Seed) * (fade * rig.Size) : Vector3.zero;
             var tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Seed) * fade : Vector3.zero;
+            // the current comes in as the fall's own drift fades (it is the same water: no step where one hands over)
+            var (flow, turn) = medium.Current(at, clock >= 0 ? clock : body.Age, body.Seed, rig.Size);
+            float into = 1 - fade;
+            drift += flow * into + medium.Tie(at - body.Anchor, rig.Size);
+            tumble += turn * into;
+            var spin = Vector3.zero;
+            if (waves != null)
+            {
+                drift += waves.Push(at, body.Seed, now, out int reached, out spin);
+                if (reached > 0) { body.Pushes += reached; body.PushedSpeed = Mathf.Max(body.PushedSpeed, waves.LastSpeed); }
+            }
             var push = new Vector3(drift.x, lift + drift.y, drift.z);
+            tumble += spin;
             if (RagdollGuard.On && (!RagdollGuard.Speed(push, RagdollGuard.MostSpeed) || !RagdollGuard.Speed(tumble, RagdollGuard.MostSpin))) return;
             for (int b = 0; b < rig.Parts.Length; b++)
             {
                 var rb = rig.Parts[b].Body;
                 rb.AddForce(push, ForceMode.Acceleration);
-                if (b == 0 && fade > 0) rb.AddTorque(tumble, ForceMode.Acceleration);
+                if (b == 0 && tumble != Vector3.zero) rb.AddTorque(tumble, ForceMode.Acceleration);
             }
         }
 
@@ -1073,16 +1128,40 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
+        /// <summary>
+        /// Lane B462: a hit's push travels as a wave (<see cref="RagdollWaves"/>, only the body hit kicked at once) when any
+        /// limp body lies in water; otherwise every body in reach is kicked at once, as before B462 (land: no change).
+        /// </summary>
+        internal static bool Travels(IReadOnlyList<RagdollBody> bodies)
+        {
+            for (int i = 0; i < bodies.Count; i++)
+                if (bodies[i].Rig is { } r && !bodies[i].Returning && r.Broken == null && r.Medium.Water) return true;
+            return false;
+        }
+
         internal void Blast(Vector3 at, float reach, float speed, string why, int directBattler = -1, Vector3? attackerPos = null, float splashSpeed = -1f)
         {
             // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)
             if (RagdollGuard.On && (!RagdollGuard.Place(at) || !RagdollGuard.Finite(reach) || !RagdollGuard.Finite(speed) || reach <= 0)) return;
             bool any = false;
             float loggedSpeed = 0f;
+            // lane B462: under water the push of a hit or a landing travels through the water: a front spreads from where
+            // it began and moves each body as it passes (nearer first); only the body hit directly is kicked at once
+            bool travels = Travels(_bodies);
+            float waveSpeed = splashSpeed >= 0f ? splashSpeed : speed;
+            if (travels && waveSpeed > 0f)
+            {
+                int skip = -1;
+                foreach (var body in _bodies) if (directBattler >= 0 && body.Battler == directBattler && body.Limp) skip = body.Seed;
+                _waves.Add(at, reach, waveSpeed, _waveTime, skip);
+                any = true;
+                loggedSpeed = waveSpeed;
+            }
             foreach (var body in _bodies)
             {
                 if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
                 bool isDirect = directBattler >= 0 && body.Battler == directBattler;
+                if (travels && !isDirect) continue;
                 float bodySpeed = isDirect ? speed : (splashSpeed >= 0f ? splashSpeed : speed);
                 if (bodySpeed <= 0f) continue;
                 var hipsPos = rig.Parts[0].Body.position;
@@ -1104,7 +1183,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!any) return;
             Impulses++;
             LastImpulse = why;
-            Debug.Log($"ffx ragdolls: push from {at:F1} ({why}), reach {reach:F0}, speed {loggedSpeed:F0}");
+            Debug.Log($"ffx ragdolls: {(travels ? "a wave" : "push")} from {at:F1} ({why}), reach {reach:F0}, speed {loggedSpeed:F0}");
         }
 
         /// <summary>
@@ -1842,6 +1921,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _refused.Clear();
             _refusedPushers.Clear();
             _aeons.Clear();
+            _waves.Clear();
+            _waveTime = 0;
             _floorSet = false;
             _floorLevel = "";
             _justFell = false;

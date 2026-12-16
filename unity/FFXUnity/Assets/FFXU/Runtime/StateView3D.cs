@@ -16,7 +16,7 @@ using Camera = UnityEngine.Camera;
 namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(100)]
-    public sealed class StateView3D : MonoBehaviour
+    public sealed partial class StateView3D : MonoBehaviour
     {
         private readonly CancellationTokenSource _cancel = new();
         private ClassicLibrary? _library;
@@ -387,6 +387,7 @@ namespace FFXU.Runtime
                 DebugTools.PartyModelCache.TickPreload(_library, s, MapLevel, _loadHold.Holding);
             PollBattleHair();
             var view = host.View;
+            DecideWalk(view, s); // lane B483: who the field leader is drawn as this frame
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
             UpdateMap(s, view);
@@ -446,7 +447,7 @@ namespace FFXU.Runtime
                 }
                 // lane B425: a KO'd body kept in frame by FFXU's own idle shot (never a game camera that moves)
                 Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime,
-                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null);
+                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null, view.Cut);
             }
             else if (_camera != null)
             {
@@ -807,7 +808,18 @@ namespace FFXU.Runtime
             Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle);
 
         private static string PoolKeyOf(string gameModel, string visualModel) =>
-            Looks.ModelDetail.ModelDetailSettings.PoolKey(gameModel, visualModel);
+            WalkModel.PoolKey(gameModel, visualModel) ?? Looks.ModelDetail.ModelDetailSettings.PoolKey(gameModel, visualModel);
+
+        /// <summary>
+        /// Lane B483: the model drawn for actor <paramref name="a"/>: the walking model on the field leader when
+        /// <see cref="DecideWalk"/> chose it this frame, the model setting's pick for everyone else.
+        /// </summary>
+        private string VisualOf(Actor a, bool inBattle) =>
+            a.Slot == _walkSlot && _walkVisual.Length > 0 ? _walkVisual : VisualModelOf(a.Model, inBattle);
+
+        /// <summary>Lane B483: another party member's model on this one's actor (posed through the canonical rig).</summary>
+        private static bool CanonicalSwap(string gameModel, string visualModel) =>
+            Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visualModel) || WalkModel.IsCrossCharacter(gameModel, visualModel);
 
         private static (string GameModel, string VisualModel) SplitPoolKey(string key)
         {
@@ -896,7 +908,8 @@ namespace FFXU.Runtime
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
             // lane B439: the wedding dress (c043/c121) has its own skeleton too, so it takes the same canonical path
-            if (swapped && Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(n.Model))
+            // lane B483: so does another party member drawn on the field leader (the walking model)
+            if (swapped && CanonicalSwap(n.GameModel, n.Model))
             {
                 AttachX2Canonical(n, seed);
                 return;
@@ -970,7 +983,17 @@ namespace FFXU.Runtime
                 : null;
             if (rig != null && shownMap != null)
             {
-                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f);
+                bool foreign = WalkModel.IsCrossCharacter(n.GameModel, n.Model);
+                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f,
+                    ownMotions: !foreign);
+                // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
+                if (foreign)
+                {
+                    var taken = new HashSet<int>();
+                    foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
+                    chainSpecs.AddRange(Animation.ClothChainDriver.UnmappedClothSpecs(driver, rig,
+                        Animation.ClothChainDriver.ClothSkinnedBones(n.Instance!.Parts, driver), taken));
+                }
                 n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "
@@ -1159,7 +1182,7 @@ namespace FFXU.Runtime
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
                 placed++;
-                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                string visual = VisualOf(f.Actor, inBattle);
                 string key = PoolKeyOf(f.Actor.Model, visual);
                 if (Unreadable(key, visual)) { failed++; continue; }
                 // a slot that already holds this model does not need another instance
@@ -1212,6 +1235,8 @@ namespace FFXU.Runtime
         private readonly Dictionary<string, int> _instantiateFails = new();
         /// <summary>Instances claimed for the incoming room, not yet on a live slot (the old picture still uses those).</summary>
         private readonly Dictionary<ushort, ActorNode> _claimed = new();
+        /// <summary>Lane B462: this frame's knocked-out party members' slots (<see cref="KoEyes"/>).</summary>
+        private readonly HashSet<ushort> _koEyes = new();
         private readonly HashSet<ushort> _claimKeep = new();
         private readonly List<ushort> _claimDrop = new();
         private string _claimLevel = "";
@@ -1272,7 +1297,7 @@ namespace FFXU.Runtime
             foreach (var f in view.Actors())
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
-                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                string visual = VisualOf(f.Actor, inBattle);
                 if (_library.Failed("chr", visual)) continue;
                 string key = PoolKeyOf(f.Actor.Model, visual);
                 need.TryGetValue(key, out int n);
@@ -1292,7 +1317,7 @@ namespace FFXU.Runtime
                 if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
                 { _unreadable.Add(pair.Key); continue; }
                 if (started >= 1 || !lowReady || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
-                bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visual);
+                bool drapeCloth = swapped && !CanonicalSwap(gameModel, visual);
                 StartStage(pair.Key, asset.Result, drapeCloth);
                 started++;
             }
@@ -1313,7 +1338,7 @@ namespace FFXU.Runtime
             {
                 var a = f.Actor;
                 if (!f.Shown || a.Model.Length == 0) continue;
-                string visual = VisualModelOf(a.Model, inBattle);
+                string visual = VisualOf(a, inBattle);
                 string key = PoolKeyOf(a.Model, visual);
                 if (Unreadable(key, visual)) continue;
                 if (_actors.TryGetValue(a.Slot, out var live) && live.PoolKey == key && live.Instance != null) continue;
@@ -1388,7 +1413,7 @@ namespace FFXU.Runtime
         private Looks.ModelDetail.ClothRetargetMap? BuildClothRetarget(string gameModel, string visualModel)
         {
             if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
-                || Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visualModel)
+                || CanonicalSwap(gameModel, visualModel)
                 || _library == null)
                 return null;
             var lowPath = _library.Path("chr", gameModel);
@@ -1502,7 +1527,7 @@ namespace FFXU.Runtime
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
                 placed++;
-                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                string visual = VisualOf(f.Actor, inBattle);
                 string key = PoolKeyOf(f.Actor.Model, visual);
                 bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.PoolKey == key && n.Instance != null && n.Root.activeInHierarchy;
                 if (on) drawing++;
@@ -2000,6 +2025,8 @@ namespace FFXU.Runtime
                 _charTexAnim.Read(game, view.Decoded, drawnState.Update, _library?.TextureRequests);
             }
             uint gameUpdate = view.Current?.Update ?? 0;
+            // lane B462: who is knocked out this frame (their eyes are shut)
+            KoEyes.Slots(view.Current, _koEyes);
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
@@ -2042,7 +2069,7 @@ namespace FFXU.Runtime
             foreach (var f in actors)
             {
                 var a = f.Actor;
-                string visual = a.Model.Length > 0 ? VisualModelOf(a.Model, inBattle) : "";
+                string visual = a.Model.Length > 0 ? VisualOf(a, inBattle) : "";
                 string key = visual.Length > 0 ? PoolKeyOf(a.Model, visual) : "";
                 bool swapped = visual.Length > 0 && !string.Equals(a.Model, visual, StringComparison.OrdinalIgnoreCase);
                 if (_actors.TryGetValue(a.Slot, out var n) && n.PoolKey == key && n.Instance != null && n.Id != a.Id)
@@ -2097,7 +2124,7 @@ namespace FFXU.Runtime
                     bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
                     {
-                        bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visual);
+                        bool drapeCloth = swapped && !CanonicalSwap(a.Model, visual);
                         var clothRetarget = drapeCloth ? BuildClothRetarget(a.Model, visual) : null;
                         // Lane B246: a room not shown yet waits for its characters' hair under the cover; a character that
                         // arrives in play is shown on the plain meshes at once and takes its hair when it is ready.
@@ -2275,7 +2302,7 @@ namespace FFXU.Runtime
                     && !ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied);
                 n.StoneMeshSwaps = ClassicLibrary.MeshSwaps;
                 _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder, stoneForce);
-                _charTexAnim.Apply(a.Slot, n.GameModel, n.Model, n.Instance, _library, ref n.CharTexAnimApplied);
+                _charTexAnim.Apply(a.Slot, n.GameModel, n.Model, n.Instance, _library, ref n.CharTexAnimApplied, _koEyes.Contains(a.Slot));
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2305,11 +2332,12 @@ namespace FFXU.Runtime
             // lane B339: keep single-sided skinned cull parity in sync with mirrored bones/bindposes (0 alloc steady state).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
-            foreach (var n in _actors.Values)
+            foreach (var kv in _actors)
             {
+                var n = kv.Value;
                 if (n.Root != null && n.Root.activeSelf)
                 {
-                    if (n.Blink != null) n.Blink.Tick(gameUpdate, dt, worldPaused);
+                    if (n.Blink != null) { n.Blink.Shut = _koEyes.Contains(kv.Key); n.Blink.Tick(gameUpdate, dt, worldPaused); }
                     if (n.Instance != null)
                         n.MirrorCull.Sync(n.Instance, n.Fader, maybeBoneMirrored: n.Bones == null || n.Bones.HasMirroredBone);
                 }
@@ -4008,6 +4036,18 @@ namespace FFXU.Runtime
         internal string VfxTrace(ushort slot) => _vfxActors.Trace(slot);
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+
+        /// <summary>
+        /// B462 review, for the ragdoll self-test's face stills only: what slot <paramref name="slot"/>'s eyes are doing
+        /// this frame (KO eyes on or off, how far its lids are closed and why, the game's own eye layers). Allocates.
+        /// </summary>
+        internal string EyeReport(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n)) return "no actor";
+            string lids = n.Blink is { } b ? $"lid bones closed {b.LastWeight:F2} (KO shut part {b.ShutWeight:F2})" : "no lid bones";
+            return $"{n.Model} (game {n.GameModel}): KO eyes {(_koEyes.Contains(slot) ? "ON" : "off")}, {lids}, "
+                + $"closed-eye frame drawn {_charTexAnim.ShowsClosedEye(slot)}, game eye layers [{_charTexAnim.DescribeSlot(slot)}]";
+        }
 
         /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
         internal readonly struct SceneGeometryAudit
