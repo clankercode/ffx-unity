@@ -2177,6 +2177,20 @@ namespace FFXU.Runtime.UI
         internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
 
         /// <summary>
+        /// Lane B461 review, for tests: fades window <paramref name="window"/>'s mark to the opacity of one shown for
+        /// <paramref name="seconds"/>, as the update does from the real-time clock.
+        /// </summary>
+        internal void FadeMoreForTest(int window, double seconds)
+        {
+            if (_windows.TryGetValue(window, out var w)) w.FadeMore(seconds);
+        }
+
+        /// <summary>
+        /// Lane B461 review, for tests: the opacity the mark of window <paramref name="window"/> was last given.
+        /// </summary>
+        internal float MoreOpacityForTest(int window) => _windows.TryGetValue(window, out var w) ? w.MoreOpacity : 0f;
+
+        /// <summary>
         /// Lane B461, for tests: the mark's texture size in device pixels and the room around its triangle; false
         /// while the window shows none.
         /// </summary>
@@ -2315,6 +2329,9 @@ namespace FFXU.Runtime.UI
 
         private sealed class Window
         {
+            /// <summary>Lane B461 review: the opacity the mark was last given, for tests.</summary>
+            internal float MoreOpacity => More.style.opacity.value;
+
             internal readonly VisualElement Panel, Root, BodyWrap;
             internal readonly Label Body;
             /// <summary>Lane B403: the badges behind the body's key runs (<see cref="SyncRuns"/>).</summary>
