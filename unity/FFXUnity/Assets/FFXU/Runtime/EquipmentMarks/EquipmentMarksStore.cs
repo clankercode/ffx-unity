@@ -373,6 +373,8 @@ namespace FFXU.Runtime.EquipmentMarks
         private readonly List<GearIdentity> _reconcileScratch = new List<GearIdentity>(64);
         private readonly List<GearFingerprint> _remembered = new List<GearFingerprint>(16);
         private readonly List<EquipmentMarkChange> _changes = new List<EquipmentMarkChange>(8);
+        /// <summary>Changes before this place in the list were taken (<see cref="TakeChange"/>) and only wait to be dropped.</summary>
+        private int _changeHead;
         private string _saveKey = "";
         private int _version;
         private int _epoch;
@@ -403,13 +405,38 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>How many fingerprints the remembered list holds.</summary>
         public int RememberedCount => _remembered.Count;
 
-        /// <summary>Marks set since <see cref="ClearChanges"/> last ran, oldest first (for Lua API 33).</summary>
-        public int ChangeCount => _changes.Count;
+        /// <summary>Marks set and not yet taken by <see cref="TakeChange"/> (for Lua API 33), oldest first.</summary>
+        public int ChangeCount => _changes.Count - _changeHead;
 
-        public EquipmentMarkChange GetChange(int index) => _changes[index];
+        public EquipmentMarkChange GetChange(int index) => _changes[_changeHead + index];
 
-        /// <summary>Forgets the marks set so far once the mod runtime has fired their events.</summary>
-        public void ClearChanges() => _changes.Clear();
+        /// <summary>Forgets the marks set so far.</summary>
+        public void ClearChanges()
+        {
+            _changes.Clear();
+            _changeHead = 0;
+        }
+
+        /// <summary>
+        /// Takes the oldest change not yet taken. A change is taken before its handler runs, so a mark the handler
+        /// sets is not in the batch being announced: it waits for the next call and is not dropped with the batch.
+        /// The taken changes are dropped in one move once they are most of the list.
+        /// </summary>
+        public bool TakeChange(out EquipmentMarkChange change)
+        {
+            if (_changeHead >= _changes.Count)
+            {
+                change = default;
+                return false;
+            }
+            change = _changes[_changeHead++];
+            if (_changeHead >= 64 && _changeHead * 2 >= _changes.Count)
+            {
+                _changes.RemoveRange(0, _changeHead);
+                _changeHead = 0;
+            }
+            return true;
+        }
 
         /// <summary>Returns the canonical save key for a <see cref="SaveEntry"/>.</summary>
         public static string SaveKeyOf(SaveEntry? entry)
@@ -511,6 +538,7 @@ namespace FFXU.Runtime.EquipmentMarks
             _entries.Clear();
             _remembered.Clear();
             _changes.Clear();
+            _changeHead = 0;
             _saveKey = "";
             _version++;
             _epoch++;
@@ -627,7 +655,12 @@ namespace FFXU.Runtime.EquipmentMarks
                     else _entries.Add(rec);
                 }
 
-                if (_changes.Count >= MaxChanges) _changes.RemoveAt(0);
+                // At most MaxChanges wait: past it the oldest leave, taken or not.
+                if (ChangeCount >= MaxChanges)
+                {
+                    if (_changeHead > 0) _changeHead++;
+                    else _changes.RemoveAt(0);
+                }
                 _changes.Add(new EquipmentMarkChange(gear.Slot, mark, reason));
                 Changed();
             }
@@ -896,6 +929,7 @@ namespace FFXU.Runtime.EquipmentMarks
             _entries.Clear();
             _remembered.Clear();
             _changes.Clear();
+            _changeHead = 0;
             bool rewrite = false;
             if (_saveKey.Length > 0)
             {

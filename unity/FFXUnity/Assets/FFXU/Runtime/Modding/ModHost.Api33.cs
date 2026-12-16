@@ -59,7 +59,7 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"ffxu.equip_marks.set: no slot {raw} (0..199 or 0x5000..0x50c7)");
             var lookup = _services as IModEquipGear;
             if (lookup == null || !lookup.TryGetGear(slot, out var gear) || !gear.Valid)
-                throw new ScriptRuntimeException($"ffxu.equip_marks.set: slot {slot} holds no gear known to the game");
+                throw new ScriptRuntimeException($"ffxu.equip_marks.set: slot {slot} holds no gear known to the game, or no save is loaded");
             ActiveEquipMarks().SetMark(in gear, mark, EquipmentMarkReason.Mod);
             return DynValue.NewString(name);
         }
@@ -139,6 +139,22 @@ namespace FFXU.Modding
                 if (id != GearFingerprint.EmptyAbility) ab.Set(n++, DynValue.NewNumber(id));
             }
             return ReadOnly(m, ab, "ffxu.equip_marks.abilities");
+        }
+
+        /// <summary>
+        /// Raises <see cref="ModEvent.EquipMarkChanged"/> for each mark set since the last call. The count is read
+        /// once, and each change is taken before its handler runs: a mark set inside a handler waits for the next
+        /// call, so a handler that answers every event with a mark makes one event a frame, and no mark is lost
+        /// when the batch is dropped. With no mod handling the event the queue is still drained.
+        /// </summary>
+        public void FirePendingEquipMarks(EquipmentMarksStore store)
+        {
+            int n = store.ChangeCount;
+            bool handled = Handles(ModEvent.EquipMarkChanged);
+            for (int i = 0; i < n && store.TakeChange(out var c); i++)
+            {
+                if (handled) FireEquipMarkChanged(c.Slot, c.Mark, c.Reason);
+            }
         }
 
         /// <summary>Fires API 33 <c>equip_mark_changed(ev)</c> to every running API &gt;= 33 mod handling it.</summary>
