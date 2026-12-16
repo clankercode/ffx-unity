@@ -8,7 +8,10 @@
 //! record, raised by the battles fought, on top of its own bonus ([`natural`]). `MsSetSaveParam` then adds the
 //! worn gear's percentages and auto-abilities and clamps: 9,999 HP and 999 MP (99,999 and 9,999 with Break HP
 //! Limit and Break MP Limit), stats 255, and the current HP and MP never above the maximums. So the editor writes
-//! the bonus that makes the value *before gear* what was asked, and lets the game work out the rest.
+//! the bonus that makes the value *before gear* what was asked, and lets the game work out the rest. A party
+//! member's record holding values the game would not work out (a save written by other tools) keeps them: the edit
+//! moves the one it names by what the game moved it, and no other value changes. An aeon's record is the game's
+//! afterwards: its values are Yuna's, which the game works out again at every battle's end.
 //!
 //! - **Stats** ([`apply_set_stat`]): HP and MP are the current values. The maximums and the eight stats set the
 //!   bonus, then `MsSetSaveParam`. Refused: above the game's maximum for what is worn, below what the sphere grid
@@ -863,12 +866,121 @@ fn add_hp_mp(out: &mut Map<String, Value>, b: &View, a: &View) {
     }
 }
 
+/// The twelve values the game works out for a character, in its record's order: HP, MP, the two maximums, then
+/// the eight stats with gear.
+fn finals(v: &View) -> [i64; 12] {
+    let mut out = [0i64; 12];
+    for (x, v) in out.iter_mut().zip([v.hp, v.mp, v.max_hp, v.max_mp]) {
+        *x = i64::from(v);
+    }
+    for (x, s) in out.iter_mut().skip(4).zip(v.stats) {
+        *x = i64::from(s);
+    }
+    out
+}
+
+/// Writes value `k` of [`finals`] of character `chr`.
+fn write_final(save: &mut impl SaveBackend, chr: u8, k: usize, v: i64) -> Result<(), String> {
+    let rec = ply(chr);
+    match k {
+        0..=3 => write32(
+            save,
+            rec + [HP, MP, MAX_HP, MAX_MP][k],
+            u32::try_from(v).map_err(|_| format!("{}'s value does not fit", name_of(chr)))?,
+        ),
+        _ => save.write_byte(
+            rec + STAT + u32::try_from(k - 4).map_err(|_| "no such stat".to_string())?,
+            u8::try_from(v).map_err(|_| format!("{}'s stat does not fit", name_of(chr)))?,
+        ),
+    }
+    Ok(())
+}
+
+/// `MsSetSaveParam` writes what it works out. A record holding other values (a save written by other tools)
+/// gets its own back, value for value.
+fn keep_record_values(
+    save: &mut impl SaveBackend,
+    chr: u8,
+    held: &View,
+    worked: &View,
+) -> Result<(), String> {
+    for (k, (h, w)) in finals(held).iter().zip(finals(worked).iter()).enumerate() {
+        if h != w {
+            write_final(save, chr, k, *h)?;
+        }
+    }
+    Ok(())
+}
+
+/// What the record holds after an edit of `slot`: the edited value is what the record held moved by what the
+/// game moved it, every other value is what the record held, and HP and MP are never above the maximums. For a
+/// record that is the game's own arithmetic this is what the game worked out, value for value.
+fn moved(
+    held: &View,
+    before: &View,
+    after: &View,
+    slot: usize,
+    stat: Stat,
+) -> Result<[i64; 12], String> {
+    let (h, b, a) = (finals(held), finals(before), finals(after));
+    let mut out = h;
+    let k = match slot {
+        8 => 2,
+        9 => 3,
+        _ => 4 + slot,
+    };
+    let limit = if slot >= 8 {
+        stat.limit(held.flags)
+    } else {
+        STAT_MAX
+    };
+    let value = h[k] + a[k] - b[k];
+    if value > i64::from(limit) {
+        return Err(above_reason(stat, limit));
+    }
+    let floor = if slot >= 8 { 0 } else { stat.floor() };
+    if value < i64::from(floor) {
+        return Err(format!(
+            "{} cannot go below {}",
+            stat.label(),
+            floor
+        ));
+    }
+    out[k] = value;
+    out[0] = out[0].min(out[2]);
+    out[1] = out[1].min(out[3]);
+    Ok(out)
+}
+
+/// Writes the old bonus back, lets the game work the record out again and (a party member's record) puts back
+/// what it held.
+fn put_back(
+    save: &mut impl SaveBackend,
+    chr: u8,
+    held: &View,
+    slot: usize,
+    old: u32,
+    keeps: bool,
+) {
+    let _ = write_bonus(save, chr, slot, old);
+    let _ = save.set_save_param(chr);
+    if !keeps {
+        return;
+    }
+    if let Ok(worked) = view(&mut OfBackend(save), chr) {
+        let _ = keep_record_values(save, chr, held, &worked);
+    }
+}
+
 /// Lane B484: sets HP, MP, a maximum or one of the eight stats of character `chr`. HP and MP are the current
 /// values (`0` HP is refused: it would knock the character out; never above the maximum). A maximum or a stat is
 /// set before gear: the bonus is written so the value without gear is `value`, then `MsSetSaveParam` works out
 /// what is worn. Refused above the game's maximum for what is worn (9,999 HP and 999 MP unless Break HP / MP
 /// Limit) and below what the sphere grid (an aeon: Yuna's stats) already gives. When the game's answer is not
-/// what was asked for, the old bonus is written back.
+/// what was asked for, the old bonus is written back. For a party member the game's routine runs on the record
+/// as it stands first: where the record holds values it would not work out, they are put back, and the edit
+/// moves the edited value by what the game moved it (HP and MP never above the maximums), so no other value
+/// changes. An aeon's record is left what the game worked out.
 pub(super) fn apply_set_stat(
     save: &mut impl SaveBackend,
     chr: u8,
@@ -921,9 +1033,21 @@ pub(super) fn apply_set_stat(
             if value < pre {
                 return Err(below_reason(name, label, pre, chr));
             }
+            let keeps = chr < PARTY_MEMBERS;
             if i64::from(b.pre[slot]) + i64::from(b.bonus[slot]) != i64::from(value) {
                 let old = u32::try_from(b.bonus[slot])
                     .map_err(|_| format!("{name}'s {label} bonus cannot be read"))?;
+                // a party member's record holding values the game would not work out (a save written by
+                // other tools) keeps them: what the game gives for it as it stands is put back. An aeon's
+                // values are Yuna's, worked out again at every battle's end: its record is the game's.
+                let stood = if keeps {
+                    save.set_save_param(chr)?;
+                    let stood = view(&mut OfBackend(save), chr)?;
+                    keep_record_values(save, chr, &b, &stood)?;
+                    Some(stood)
+                } else {
+                    None
+                };
                 write_bonus(save, chr, slot, value - pre)?;
                 save.set_save_param(chr)?;
                 let a = view(&mut OfBackend(save), chr)?;
@@ -938,11 +1062,33 @@ pub(super) fn apply_set_stat(
                     || a.mp > a.max_mp
                     || !stored_ok
                 {
-                    write_bonus(save, chr, slot, old)?;
-                    save.set_save_param(chr)?;
+                    put_back(save, chr, &b, slot, old, keeps);
                     return Err(format!(
                         "the game worked out another {label} for {name}; the old value is back"
                     ));
+                }
+                // what the record holds now: its own values, the edited one moved by what the game moved it
+                // (nothing to write where the record was the game's own arithmetic)
+                if let Some(stood) = stood {
+                    let want = match moved(&b, &stood, &a, slot, stat) {
+                        Ok(want) => want,
+                        Err(why) => {
+                            put_back(save, chr, &b, slot, old, keeps);
+                            return Err(why);
+                        }
+                    };
+                    for (k, (w, x)) in want.iter().zip(finals(&a).iter()).enumerate() {
+                        if w != x {
+                            write_final(save, chr, k, *w)?;
+                        }
+                    }
+                    if finals(&view(&mut OfBackend(save), chr)?) != want {
+                        put_back(save, chr, &b, slot, old, keeps);
+                        return Err(format!(
+                            "the game did not take {label} {} for {name}; the old value is back",
+                            comma(value)
+                        ));
+                    }
                 }
             }
         }
@@ -2219,6 +2365,211 @@ mod tests {
             ]
         );
         assert_eq!(b.mem.read::<u32>(t + BONUS_HP), 0);
+    }
+
+    #[test]
+    fn a_record_holding_other_values_keeps_them_and_moves_the_edited_one() {
+        let mut b = StatsBackend::new();
+        let t = ply(0);
+        // a save written by other tools: Tidus holds 4,420 HP and MP and Strength 55, where his bonus and the
+        // grid give 700, 30 and 5 (what MsSetSaveParam works out for him)
+        for at in [HP, MAX_HP] {
+            b.mem.write(t + at, 4_420u32);
+        }
+        for at in [MP, MAX_MP] {
+            b.mem.write(t + at, 244u32);
+        }
+        b.mem.write(t + STAT, 55u8);
+        // Strength 5 → 6: one bonus byte, and 55 → 56; HP, MP and the other stats are not touched
+        let held = b.whole();
+        let r = edit(
+            &mut b,
+            SaveEdit::SetStat {
+                chr: 0,
+                stat: Stat::Strength,
+                value: 6,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            changed(&held, &b.whole()),
+            vec![(t + BONUS_STAT, 0x00, 0x01), (t + STAT, 55, 56)]
+        );
+        assert_eq!(
+            (
+                r["value_before"].clone(),
+                r["value_after"].clone(),
+                r["base_after"].clone(),
+                r["hp_after"].clone(),
+                r["mp_after"].clone(),
+                r["max_hp_after"].clone()
+            ),
+            (
+                json!(55),
+                json!(56),
+                json!(6),
+                json!(4_420),
+                json!(244),
+                json!(4_420)
+            )
+        );
+        // max HP 700 → 800: the bonus, and 4,420 → 4,520; the HP stays 4,420
+        let held = b.whole();
+        let r = edit(
+            &mut b,
+            SaveEdit::SetStat {
+                chr: 0,
+                stat: Stat::MaxHp,
+                value: 800,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            changed(&held, &b.whole()),
+            vec![
+                (t + BONUS_HP, 0xc8, 0x2c),
+                (t + BONUS_HP + 1, 0x00, 0x01),
+                (t + MAX_HP, 0x44, 0xa8)
+            ]
+        );
+        assert_eq!(
+            (r["max_hp_after"].clone(), r["hp_after"].clone()),
+            (json!(4_520), json!(4_420))
+        );
+        // 800 → 650: 4,370, and the HP comes down with the maximum, as the game's own routine brings it
+        let held = b.whole();
+        let r = edit(
+            &mut b,
+            SaveEdit::SetStat {
+                chr: 0,
+                stat: Stat::MaxHp,
+                value: 650,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            changed(&held, &b.whole()),
+            vec![
+                (t + BONUS_HP, 0x2c, 0x96),
+                (t + BONUS_HP + 1, 0x01, 0x00),
+                (t + HP, 0x44, 0x12),
+                (t + MAX_HP, 0xa8, 0x12)
+            ]
+        );
+        assert_eq!(
+            (r["max_hp_after"].clone(), r["hp_after"].clone()),
+            (json!(4_370), json!(4_370))
+        );
+        // the game's maximums hold for the record's values too: refused, and nothing changes
+        let held = b.whole();
+        assert_eq!(
+            edit(
+                &mut b,
+                SaveEdit::SetStat {
+                    chr: 0,
+                    stat: Stat::MaxHp,
+                    value: 9_999
+                }
+            )
+            .unwrap_err(),
+            "max HP cannot go above 9,999 (99,999 with Break HP Limit equipped)"
+        );
+        assert_eq!(changed(&held, &b.whole()), vec![]);
+        b.mem.write(t + STAT, 255u8);
+        let held = b.whole();
+        assert_eq!(
+            edit(
+                &mut b,
+                SaveEdit::SetStat {
+                    chr: 0,
+                    stat: Stat::Strength,
+                    value: 7
+                }
+            )
+            .unwrap_err(),
+            "Strength cannot go above 255"
+        );
+        assert_eq!(changed(&held, &b.whole()), vec![]);
+        // with HP +20% worn the game moves the maximum by a fifth more: 650 → 700 is 4,370 → 4,430
+        wear_break_weapon(&mut b);
+        for at in [HP, MAX_HP] {
+            b.mem.write(t + at, 4_370u32);
+        }
+        let held = b.whole();
+        let r = edit(
+            &mut b,
+            SaveEdit::SetStat {
+                chr: 0,
+                stat: Stat::MaxHp,
+                value: 700,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            changed(&held, &b.whole()),
+            vec![(t + BONUS_HP, 0x96, 0xc8), (t + MAX_HP, 0x12, 0x4e)]
+        );
+        assert_eq!(
+            (r["max_hp_after"].clone(), r["hp_after"].clone()),
+            (json!(4_430), json!(4_370))
+        );
+        // a game that loses the write: nothing changes, and the refusal says the old value is back
+        b.loses_writes = true;
+        let held = b.whole();
+        assert_eq!(
+            edit(
+                &mut b,
+                SaveEdit::SetStat {
+                    chr: 0,
+                    stat: Stat::Strength,
+                    value: 7
+                }
+            )
+            .unwrap_err(),
+            "the game worked out another Strength for Tidus; the old value is back"
+        );
+        assert_eq!(changed(&held, &b.whole()), vec![]);
+    }
+
+    #[test]
+    fn an_aeons_record_is_what_the_game_works_out_after_an_edit() {
+        let mut b = StatsBackend::new();
+        let v = ply(8);
+        // another tool's Valefor: Strength 200 and 4,420 HP; the game gives him Strength 23 and 50 HP from Yuna
+        b.mem.write(v + STAT, 200u8);
+        for at in [HP, MAX_HP] {
+            b.mem.write(v + at, 4_420u32);
+        }
+        let held = b.whole();
+        let r = edit(
+            &mut b,
+            SaveEdit::SetStat {
+                chr: 8,
+                stat: Stat::Strength,
+                value: 53,
+            },
+        )
+        .unwrap();
+        // the bonus byte, and the game's values: Strength 53 and 50 HP, as after every battle
+        assert_eq!(
+            changed(&held, &b.whole()),
+            vec![
+                (v + BONUS_STAT, 0x00, 0x1e),
+                (v + HP, 0x44, 0x32),
+                (v + HP + 1, 0x11, 0x00),
+                (v + MAX_HP, 0x44, 0x32),
+                (v + MAX_HP + 1, 0x11, 0x00),
+                (v + STAT, 200, 53)
+            ]
+        );
+        assert_eq!(
+            (
+                r["value_after"].clone(),
+                r["hp_after"].clone(),
+                r["max_hp_after"].clone()
+            ),
+            (json!(53), json!(50), json!(50))
+        );
     }
 
     #[test]
