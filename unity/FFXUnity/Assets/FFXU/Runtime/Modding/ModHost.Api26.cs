@@ -46,6 +46,7 @@ namespace FFXU.Modding
             save.Set("ronso", DynValue.NewCallback((c, a) => SaveReadRonso(m), "ronso"));
             if (m.Manifest.Api >= 34) Api34Save(m, save); // lane B445 (room-flags)
             if (m.Manifest.Api >= 36) Api36Save(m, save); // lane B457
+            if (m.Manifest.Api >= 39) Api39Save(m, save); // lane B484 (save-editor-2; 38 is B483 walk-model-mod)
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
@@ -57,6 +58,7 @@ namespace FFXU.Modding
             cheats.Set("save_reset_omega_minigame", DynValue.NewCallback((c, a) => SaveResetOmegaMinigame(m, a), "save_reset_omega_minigame"));
             cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
             if (m.Manifest.Api >= 36) Api36Cheats(m, cheats); // lane B457
+            if (m.Manifest.Api >= 39) Api39Cheats(m, cheats); // lane B484 (save-editor-2)
         }
 
         // ---- ffxu.save (API 26, read-only, nil when no game is loaded) ----------------------------------------------
@@ -469,7 +471,41 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "n", DataType.Number);
                 CopyIfPresent(result, t, "known_before", DataType.Boolean);
                 CopyIfPresent(result, t, "known_after", DataType.Boolean);
-                CopyIfPresent(result, t, "known_count", DataType.Number);
+                                CopyIfPresent(result, t, "known_count", DataType.Number);
+                // lane B484 (save-editor-2): attributes
+                CopyIfPresent(result, t, "stat", DataType.String);
+                CopyIfPresent(result, t, "value", DataType.Number);
+                CopyIfPresent(result, t, "base_before", DataType.Number);
+                CopyIfPresent(result, t, "base_after", DataType.Number);
+                CopyIfPresent(result, t, "hp_before", DataType.Number);
+                CopyIfPresent(result, t, "hp_after", DataType.Number);
+                CopyIfPresent(result, t, "mp_before", DataType.Number);
+                CopyIfPresent(result, t, "mp_after", DataType.Number);
+                CopyIfPresent(result, t, "max_hp_before", DataType.Number);
+                CopyIfPresent(result, t, "max_hp_after", DataType.Number);
+                CopyIfPresent(result, t, "max_mp_before", DataType.Number);
+                CopyIfPresent(result, t, "max_mp_after", DataType.Number);
+                CopyIfPresent(result, t, "ap", DataType.Number);
+                CopyIfPresent(result, t, "ap_before", DataType.Number);
+                CopyIfPresent(result, t, "ap_after", DataType.Number);
+                CopyIfPresent(result, t, "total_ap_before", DataType.Number);
+                CopyIfPresent(result, t, "total_ap_after", DataType.Number);
+                CopyIfPresent(result, t, "slv_before", DataType.Number);
+                CopyIfPresent(result, t, "slv_after", DataType.Number);
+                CopyIfPresent(result, t, "slv_spent", DataType.Number);
+                CopyIfPresent(result, t, "next_ap", DataType.Number);
+                CopyIfPresent(result, t, "kills_before", DataType.Number);
+                CopyIfPresent(result, t, "kills_after", DataType.Number);
+                CopyIfPresent(result, t, "mode", DataType.Number);
+                CopyIfPresent(result, t, "mode_before", DataType.Number);
+                CopyIfPresent(result, t, "mode_after", DataType.Number);
+                CopyIfPresent(result, t, "learned", DataType.Boolean);
+                CopyIfPresent(result, t, "learned_before", DataType.Boolean);
+                CopyIfPresent(result, t, "learned_in_tab", DataType.Number);
+                CopyIfPresent(result, t, "modes_before", DataType.Number);
+                CopyIfPresent(result, t, "modes_after", DataType.Number);
+                CopyIfPresent(result, t, "left_after", DataType.Number);
+                CopyIfPresent(result, t, "tab", DataType.String);
                 if (result["chr"] != null && result["chr"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(LivePartyName((int)result["chr"], (string)result["name"] ?? "")));
                 if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
@@ -562,8 +598,16 @@ namespace FFXU.Modding
                     return RoomFlagSummary(result, compact);
                 case "set_item_count":
                 case "set_key_item":
-                case "set_primer":
+                                case "set_primer":
                     return SaveListsSummary(result); // lane B457
+                case "set_stat": // lane B484 (save-editor-2)
+                case "set_ap":
+                case "set_slv":
+                case "set_kills":
+                case "set_overdrive_mode":
+                case "set_overdrive_current":
+                case "set_learned":
+                    return SaveStatsSummary(result, compact);
                 default:
                     return "save updated";
             }
