@@ -928,9 +928,12 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// Lane B482 (owner report 1944): a weapon whose holder's shown rig has no bone for the game's weapon socket (an
-        /// outfit swap: the socket is unmapped) still sits in the shown hand: the socket rides the nearest mapped bone, and
-        /// the weapon's place is within a fraction of a forearm of the shown hand, both still and blended between updates.
+        /// Lane B482 (owner report 1944), a guard: a weapon whose holder's shown rig has no bone for the game's weapon
+        /// socket (an outfit swap: the socket is unmapped) still sits in the shown hand: the socket rides the nearest mapped
+        /// bone, and the weapon's place is within a fraction of a forearm of the shown hand, both still and blended between
+        /// updates. The fallback is B166/B169's (<see cref="RetargetState.ElementFrame"/>), so this passed before B482;
+        /// report 1944's cause was the socket gate (no HD battle holders) and B302's claw hide, which
+        /// <c>ModelDetailTests.EverySwapHoldsItsWeaponOnItsSocket</c> covers.
         /// </summary>
         [Test]
         public void SwapWithNoWeaponSocketStillHoldsTheWeapon()
