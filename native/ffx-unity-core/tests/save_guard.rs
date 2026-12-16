@@ -103,12 +103,14 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
         state(g)["event_frame"].as_u64().is_some_and(|n| n > 5)
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
-    // Lane B468: the developer save answers in the update that copies the save block, before the
-    // jump's update resets the event frame. Map and frame alone can hold one update early, and a
-    // pack asked for there is refused (before Besaid gives control). So wait for a later update
-    // than the request's own, and for the game's save rule.
-    let asked = state(g)["updates"].as_u64().unwrap();
+    // Lane B468: the answer comes before the move. The save block names Besaid in the update that
+    // answers; the event frame is reset in that same update, whose end advances `updates`. So map and
+    // frame alone can pass inside it, and a pack asked for there is refused (before Besaid gives
+    // control; see `landed` in the library's tests). Wait for a later update than the one that
+    // answered, and for the game's save rule. `updates` is read after the request, plus one: read
+    // before it, a slow test thread lets the ask slip past updates, and the window opens again.
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    let asked = state(g)["updates"].as_u64().unwrap();
     let in_besaid = || {
         let s = state(g);
         s["map"] == 0x46

@@ -434,14 +434,25 @@ fn headless_real_clock_and_besaid_devsave() {
         other => panic!("title unexpectedly packed a field save: {other}"),
     });
     // Lane B468: a move's answer comes before the game has moved. The developer save is copied into
-    // the save block by the boundary that answers, and the jump's update, which resets the event
-    // frame, runs after it. A state read in between already says Besaid but still counts the
-    // title's frames (over 30): the old wait for "map 0x46 and 30 frames" passed there, the pack ran
-    // one update early, before Besaid gives control, and the game refused it (release 214: "Besaid
-    // did not pack a save: -1"). Hold that boundary open, so the window is always seen.
+    // the save block in the update that answers; that same update's step jumps and resets the event
+    // frame, and only its end advances `updates`. A state read in between already says Besaid but
+    // still counts the title's frames (over 30): the old wait for "map 0x46 and 30 frames" passed
+    // there, the pack ran before Besaid gives control, and the game refused it (release 214: "Besaid
+    // did not pack a save: -1"). Hold that update open at its start, so the window is always seen.
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, || unsafe { ffxu_is_paused(g) } == 1);
+    // A read from before the request is no anchor: under load the ask can be any number of updates
+    // late, and a wait hung on that read passes inside the window again. Step two updates here, so
+    // the test thread need not be slow to show it.
+    let before_the_ask = state(g)["updates"].as_u64().unwrap();
+    assert_eq!(unsafe { ffxu_step(g, 2) }, 1);
+    wait_for(g, || {
+        (unsafe { ffxu_is_paused(g) } == 1)
+            && state(g)["updates"].as_u64().is_some_and(|n| n >= before_the_ask + 2)
+    });
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    // Read after the request, plus one: the update that answers is this one or the next.
+    let asked = state(g)["updates"].as_u64().unwrap();
     let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
     let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
     let game = g;
@@ -466,7 +477,12 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(held["event_frame"].as_u64().is_some_and(|n| n > 30), "{held}");
     assert_ne!(unsafe { ffxu_save_availability(g) }, 1, "{held}");
     let answered = held["updates"].as_u64().unwrap();
-    assert!(!landed(&held, 0x46, answered, 30));
+    eprintln!("the window: updates {answered}, asked at {asked}, read {before_the_ask} two updates before the ask");
+    // Two anchors hold the window shut: the answer's own update, and the read after the request plus one.
+    assert!(!landed(&held, 0x46, answered, 30), "{held}");
+    assert!(!landed(&held, 0x46, asked + 1, 30), "{held} (asked at {asked})");
+    // The read from before the request already passes, with no save allowed here: the old failure.
+    assert!(landed(&held, 0x46, before_the_ask + 1, 30), "{held} (read at {before_the_ask})");
     go_tx.send(()).expect("the held update goes on");
     assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
     // Landed: the answering update is over and the game's own save rule allows a save here.
@@ -901,8 +917,6 @@ fn headless_real_clock_and_besaid_devsave() {
     {
         let before = std::fs::read(&anywhere_auto_path).unwrap();
         assert_eq!(unsafe { ffxu_saves_test_hook(g, 3) }, 1);
-        // Lane B468 (`landed`): the request's own update may be the one that answers.
-        let answered = state(g)["updates"].as_u64().unwrap() + 1;
         assert_eq!(
             unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
             1
@@ -912,6 +926,9 @@ fn headless_real_clock_and_besaid_devsave() {
             load_code != 0
         });
         assert_eq!(load_code, 1);
+        // Lane B468 (`landed`): read with the load's answer, which is the update that queued the jump
+        // at the earliest. A read from before the request is no anchor (the ask can be updates late).
+        let answered = state(g)["updates"].as_u64().unwrap();
         let mut written = Vec::new();
         wait_for(g, || {
             written.extend(guard_events());
