@@ -32,21 +32,26 @@ namespace FFXU.Tests
             };
         }
 
-        /// <summary>Whether every point is in frame (Margin in from the edges) and clear of the corners at this step back and widening.</summary>
+        /// <summary>
+        /// Whether every point is in frame and clear of the corners at this step back and widening, with the margin of a
+        /// fighter of the usual size (<see cref="KoFraming.MarginFor"/>, in world units across the view) plus
+        /// <paramref name="slack"/> such units to spare.
+        /// </summary>
         private static bool Seen(Vector3[] points, Vector3[] covers, float m00, float m11, float back, float wider, float slack)
         {
-            float edge = 1 - 2 * KoFraming.Margin - slack;
+            float margin = KoFraming.MarginFor(KoFraming.UsualSize) + slack;
             foreach (var p in points)
             {
                 float d = p.z + back;
                 if (d < 2 * Near) return false;
                 float x = m00 / wider * p.x / d, y = m11 / wider * p.y / d;
-                if (Mathf.Abs(x) > edge || Mathf.Abs(y) > edge) return false;
+                float across = m00 / wider * margin / d, up = m11 / wider * margin / d;
+                if (Mathf.Abs(x) + across > 1 || Mathf.Abs(y) + up > 1) return false;
                 foreach (var c in covers)
                 {
-                    float inner = c.y - c.x * (2 * KoFraming.Margin + slack), top = c.z + 2 * KoFraming.Margin + slack;
-                    bool across = c.x < 0 ? x < inner : x > inner;
-                    if (across && y < top) return false;
+                    float inner = c.y - c.x * across, top = c.z + up;
+                    bool acrossCorner = c.x < 0 ? x < inner : x > inner;
+                    if (acrossCorner && y < top) return false;
                 }
             }
             return true;
@@ -75,16 +80,17 @@ namespace FFXU.Tests
                         points[i] = at + new Vector3((float)random.NextDouble() * 16 - 8, (float)random.NextDouble() * 3, (float)random.NextDouble() * 16 - 8);
                     bool fit = KoFraming.Fit(Vector3.zero, Quaternion.identity, m00, 0, m11, 0, Near, points, points.Length, covers, covers.Length,
                         MostBack, mostWider, out float back, out float wider);
-                    // brute force: is any step back and widening within the limits enough (with a little slack, so a framing
-                    // exactly on an edge doesn't count)?
+                    // brute force: is any step back and widening within the limits enough (a quarter of a unit to spare
+                    // beyond the margin, so a framing exactly on an edge doesn't count)?
                     bool any = false;
                     for (int w = 0; w <= 60 && !any; w++)
                     for (int b = 0; b <= 216 && !any; b++)
-                        any = Seen(points, covers, m00, m11, MostBack * b / 216f, 1 + (mostWider - 1) * w / 60f, .01f);
+                        any = Seen(points, covers, m00, m11, MostBack * b / 216f, 1 + (mostWider - 1) * w / 60f, .25f);
                     cases++; localCases++;
                     if (any) reachable++;
                     if (any && !fit) { missed++; localMissed++; }
-                    if (fit && (!Seen(points, covers, m00, m11, back, wider, -.002f)))
+                    // what Fit picks is seen with a little less than the margin (its nearest part sits right at it)
+                    if (fit && (!Seen(points, covers, m00, m11, back, wider, -.05f)))
                     {
                         wrong++; localWrong++;
                         if (back > MostBack + 1e-2f) overLimit++;

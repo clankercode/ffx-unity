@@ -339,6 +339,24 @@ namespace FFXU.Tests
             return seen;
         }
 
+        /// <summary>
+        /// How far each point is inside the frame's nearest edge, in world units across the drawn camera's view, with the
+        /// camera <paramref name="back"/> back and <paramref name="wider"/> wider.
+        /// </summary>
+        private static float[] InsideFrame(Camera camera, Vector3[] points, float back, float wider)
+        {
+            var m = camera.projectionMatrix;
+            var inside = new float[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                var local = camera.transform.InverseTransformPoint(points[i]);
+                float d = local.z + back;
+                float x = m.m00 / wider * local.x / d - m.m02, y = m.m11 / wider * local.y / d - m.m12;
+                inside[i] = Mathf.Min(d * wider / m.m00 * (1 - Mathf.Abs(x)), d * wider / m.m11 * (1 - Mathf.Abs(y)));
+            }
+            return inside;
+        }
+
         private static bool Fit(Camera camera, Vector3[] points, float mostBack, float mostWider, out float back, out float wider)
         {
             var m = camera.projectionMatrix;
@@ -360,16 +378,17 @@ namespace FFXU.Tests
                 Assert.That(Fit(camera, body, 54, 1.5f, out float back, out float wider), Is.True, "reachable within the limits");
                 Assert.That(back, Is.GreaterThan(0), "it steps back");
                 var seen = Viewport(camera, body, body.Length, back, wider);
-                float edge = KoFraming.Margin; // kept this share of the frame in from each edge
+                // kept this far inside each edge, in world units across the view (an eighth of a fighter: lane B441)
+                float margin = KoFraming.MarginFor(KoFraming.UsualSize);
                 foreach (var v in seen)
                 {
                     Assert.That(v.z, Is.GreaterThan(camera.nearClipPlane), "in front");
-                    Assert.That(v.x, Is.InRange(edge - 1e-3f, 1 - edge + 1e-3f), $"in frame across: {v}");
-                    Assert.That(v.y, Is.InRange(edge - 1e-3f, 1 - edge + 1e-3f), $"in frame up and down: {v}");
+                    Assert.That(v.x, Is.InRange(0f, 1f), $"in frame across: {v}");
+                    Assert.That(v.y, Is.InRange(0f, 1f), $"in frame up and down: {v}");
                 }
-                // just enough: the nearest point sits at the margin
-                float closest = seen.Min(v => Mathf.Min(Mathf.Min(v.x - edge, 1 - edge - v.x), Mathf.Min(v.y - edge, 1 - edge - v.y)));
-                Assert.That(closest, Is.LessThan(.01f), "no further back than needed");
+                // just enough: the nearest point sits the margin inside an edge
+                float closest = InsideFrame(camera, body, back, wider).Min();
+                Assert.That(closest, Is.EqualTo(margin).Within(.05f), "no further back than needed");
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }

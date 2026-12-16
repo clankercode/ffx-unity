@@ -4244,3 +4244,21 @@ check 424. Follow-ups:
 4. No mix-time counter for the audio thread (`fill_at` mean and p99): add one before the next mixer change.
 5. Map 334 (mihn02) not run itself (map 267 covers the path); rename `audio_bus_level_out` beside
    `audio_bus_level_heard`.
+
+## B441 battle-small-4: LANDED b0ce424c9 (lane d00dbc436)
+
+glm54 review: land with follow-ups, 3 fixes (layout loop on long names, 1920x1080 UI 100% long name at 18 px on one
+line, new list rows first laid out at the two-line size) + a KO framing comparison test; lead checked the UI 100%
+picture. Batch 92 post-land: compile ok, EditMode 136/138 (2 skipped). Owner check 425. Follow-ups:
+1. Several fighters KO'd at once: the margin and widening limit come from the first lying body's size; take the
+   largest body down.
+2. Blue sticks on KO'd battlers (also in pictures before this lane and in build 213): for a ragdoll/cloth lane.
+3. The name-width estimate is optimistic about letter-spacing, so long names often take one step down after layout;
+   correct the term or accept.
+4. A UI-scale change with long names settles over more than one layout pass (bounded, no error).
+5. `MenuList._measure` is a child of `Root`: a list that indexes `Root`'s children by row must not turn on
+   `FitLongLabels` (none does today).
+6. Under a hidden strip root the chips keep `display: flex` (from B424).
+7. The self-test flips each row's text at each present, resetting the kept step-down (one extra layout pass).
+8. Not verified live: 1920x1080 itself (x-left is 1861x1024), frame cost, KO framing live.
+
