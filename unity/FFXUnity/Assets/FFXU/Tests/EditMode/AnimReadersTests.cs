@@ -861,10 +861,68 @@ namespace FFXU.Tests
                 float forearm = (driver.BoneTransform(bh).position - driver.BoneTransform(bl).position).magnitude;
                 float before = HeldGear.DistanceToSegment(driver.BoneTransform(bh).position, lineA, lineB);
                 Assert.That(before, Is.GreaterThan(0.25f * forearm), "the shown hand starts off the staff");
-                Assert.IsTrue(HeldGear.CloseOffHand(st, driver, a, off, gAt, gTurn, sAt, sTurn, lineA, lineB, out var grip));
+                Assert.IsTrue(HeldGear.CloseOffHand(st, driver, a, null, 1f, off, gAt, gTurn, sAt, sTurn, lineA, lineB, out var grip));
                 Assert.That(grip.Weight, Is.EqualTo(1f), "the game's hand is on its staff");
                 Assert.That(grip.ShownAfter, Is.LessThan(0.1f * forearm),
                     $"shown hand {grip.ShownAfter:F3} from the grip line (forearm {forearm:F3}, before {before:F3})");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>
+        /// Lane B482 review: the off hand lets go of the staff without a pop. The grip is measured on the game's hand as
+        /// drawn (blended between the last two updates, as the shown arm is), so when the game's hand leaves the staff
+        /// between two updates the weight starts where the last drawn frame left it and falls smoothly, not at once.
+        /// </summary>
+        [Test]
+        public void OffHandLetsGoOfTheStaffSmoothlyBetweenUpdates()
+        {
+            var (node, _, driver, st, _) = BuildStandInFixture();
+            var batch = new PoseBatch();
+            try
+            {
+                var grip = BuildActor(0.5f);
+                // the next update: the left arm swings up off the staff (a cast), the right hand keeps the staff
+                var release = BuildActor(0.5f);
+                var lTurn = Quaternion.AngleAxis(-30f, Vector3.forward);
+                var lift = Quaternion.AngleAxis(-80f, Vector3.forward);
+                Vector3 shoulder = GameRest[5].At;
+                foreach (int e in new[] { 6, 7 })
+                    release.Bones[e] = new Bone { Matrix = GameMatrix(shoulder + lift * lTurn * (GameRest[e].At - shoulder), lift * lTurn) };
+                var ft = GameStateView.FieldTransform(release.World);
+                node.transform.SetPositionAndRotation(ft.Origin, ft.Rotation);
+                node.transform.localScale = StateView3D.RootScale(release.World);
+                batch.BeginFrame();
+                batch.Enqueue(driver, release, grip, 1, 0.5f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(StateView3D.GameBonePose(grip, null, 1f, 17, out var gAt, out var gTurn));
+                Assert.IsTrue(StateView3D.GameBonePose(grip, null, 1f, 7, out var gLeft, out _));
+                Vector3 gTip = gAt + (gLeft - gAt).normalized * ((gLeft - gAt).magnitude + 2f);
+                Assert.IsTrue(st.ElementFrame(17, driver, release, null, 1, 1f, out var sAt, out var sTurn));
+                var carry = sTurn * Quaternion.Inverse(gTurn);
+                Vector3 lineA = sAt, lineB = sAt + carry * (gTip - gAt);
+                Assert.IsTrue(HeldGear.OffArm(st.GameMap, grip, 17, out var off));
+
+                float WeightAt(Actor current, Actor? previous, float alpha)
+                {
+                    HeldGear.CloseOffHand(st, driver, current, previous, alpha, off, gAt, gTurn, sAt, sTurn, lineA, lineB, out var r);
+                    Assert.That(r.Stage, Is.EqualTo(3));
+                    return r.Weight;
+                }
+                Assert.That(WeightAt(grip, null, 1f), Is.EqualTo(1f), "the game's hand holds the staff");
+                Assert.That(WeightAt(release, null, 1f), Is.EqualTo(0f), "the next update's hand is off the staff");
+                Assert.That(WeightAt(release, grip, 0f), Is.EqualTo(1f),
+                    "the first drawn frame after the update still grips, as the last frame before it did");
+                float last = 1f, maxStep = 0f;
+                for (int i = 1; i <= 40; i++)
+                {
+                    float w = WeightAt(release, grip, i / 40f);
+                    Assert.That(w, Is.LessThanOrEqualTo(last + 1e-5f), $"the grip only loosens (alpha {i / 40f:F3})");
+                    maxStep = Mathf.Max(maxStep, last - w);
+                    last = w;
+                }
+                Assert.That(last, Is.EqualTo(0f), "let go by the update");
+                Assert.That(maxStep, Is.LessThan(0.5f), "no drawn frame drops the grip at once");
             }
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }

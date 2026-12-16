@@ -222,17 +222,21 @@ namespace FFXU.Runtime.Animation
         /// <paramref name="gameWeaponTurn"/>) into the shown weapon's (<paramref name="shownWeaponAt"/>,
         /// <paramref name="shownWeaponTurn"/>), is the IK target; the weight is <see cref="GripWeight"/> of the game
         /// hand's distance to the weapon's line (<paramref name="lineA"/>-<paramref name="lineB"/>, world), so a hand that
-        /// only passes the weapon is left alone.
+        /// only passes the weapon is left alone. The game's hand is read as drawn: blended from
+        /// <paramref name="previous"/> by <paramref name="alpha"/> (null: the current update), the same blend as the
+        /// shown arm and the weapon frame, so a hold starts and ends smoothly at any game speed.
         /// </summary>
-        public static bool CloseOffHand(RetargetState st, StateView3D.BoneDriver shown, Actor holder, Arm off,
-            Vector3 gameWeaponAt, Quaternion gameWeaponTurn, Vector3 shownWeaponAt, Quaternion shownWeaponTurn,
+        public static bool CloseOffHand(RetargetState st, StateView3D.BoneDriver shown, Actor holder, Actor? previous,
+            float alpha, Arm off, Vector3 gameWeaponAt, Quaternion gameWeaponTurn, Vector3 shownWeaponAt, Quaternion shownWeaponTurn,
             Vector3 lineA, Vector3 lineB, out GripResult result)
         {
             result = default;
             if (!off.Valid) return false;
             result.Stage = 1;
-            if (!StateView3D.GameBonePose(holder, null, 1f, off.Hand, out var gHand, out var gHandTurn)
-                || !StateView3D.GameBonePose(holder, null, 1f, off.Lower, out var gLower, out _)) return false;
+            // review (B482): the game's hand as drawn (blended between the last two updates, as the shown arm is), so
+            // the grip weight and target ease between updates instead of stepping once an update (a pop at a let-go)
+            if (!StateView3D.GameBonePose(holder, previous, alpha, off.Hand, out var gHand, out var gHandTurn)
+                || !StateView3D.GameBonePose(holder, previous, alpha, off.Lower, out var gLower, out _)) return false;
             result.Stage = 2;
             int bu = st.ShownBoneOf(off.Upper), bl = st.ShownBoneOf(off.Lower), bh = st.ShownBoneOf(off.Hand);
             if (bu < 0 || bl < 0 || bh < 0 || bu >= shown.BoneCount || bl >= shown.BoneCount || bh >= shown.BoneCount) return false;
