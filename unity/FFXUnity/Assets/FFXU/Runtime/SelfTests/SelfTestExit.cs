@@ -16,12 +16,14 @@ namespace FFXU.Runtime
     internal static class SelfTestExit
     {
         /// <summary>Ends the player with <paramref name="exitCode"/>, over a movie as the game's own Quit does
-        /// (<see cref="Media.MovieView.Quit"/>).</summary>
+        /// (<see cref="Media.MovieView.Quit"/>). A non-zero code first writes the run's rates, how fast the player
+        /// ran (<see cref="SelfTestRates.LogFailingRun"/>, lane B467).</summary>
         public static void Quit(int exitCode = 0)
         {
 #if !UNITY_EDITOR
             if (exitCode != 0) System.Environment.ExitCode = exitCode;
 #endif
+            if (exitCode != 0) SelfTestRates.LogFailingRun();
             Media.MovieView.Quit(exitCode);
         }
     }
