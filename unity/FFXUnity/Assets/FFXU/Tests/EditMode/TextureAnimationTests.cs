@@ -598,4 +598,50 @@ public sealed class TextureAnimationTests
         animations.Apply(atX1.Bytes, atX1.Length);
         Assert.That(a.FramesPerUpdate, Is.EqualTo(0.85).Within(0.01), "0.7·1.0 + 0.3·(1 frame / 2 updates)");
     }
+
+    [Test]
+    public void ALoopTheGameStopsSteppingDrawsTheGamesExactFrameAgain()
+    {
+        // the wrap latch can also catch a one-off script transition that happened to jump back across the
+        // frame list within 8 updates of its previous change — the two look the same to Apply. The rule that
+        // keeps such a row honest: the smooth loop draws only while the row's driver is still stepping it
+        // (the game's update cursor within LoopFreshUpdates of the row's last change). Once the row goes
+        // quiet past that window, it falls back to the game's exact frame instead of spinning on its own —
+        // which is also what a cyclic loop the game itself freezes must do.
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true; // lane B451: the 2D prerender room surface opts in (MapLayers' kind)
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+
+        // the radar's shape: script-stepped (playing 0), one frame every two updates, third change wraps
+        int[] path = { 1, 2, 0, 1 };
+        for (int i = 0; i < path.Length; i++)
+        {
+            var s = State((uint)(10 + 2 * i), ("0_8_184_140", (uint)path[i], 3, false));
+            animations.Apply(s.Bytes, s.Length);
+        }
+        Assert.That(a.Cyclic, Is.True);
+
+        // while the driver is fresh (the last change 8 updates ago or less) the loop still draws
+        animations.Step(1f / 60f, 1.0, held: false, gameRunning: true, update: 24);
+        Assert.That(a.BlendWeight, Is.GreaterThan(0f), "still on the smooth loop at the freshness edge");
+
+        // past the window (the game's cursor moved on, the row never changed again): the game's exact frame
+        animations.Step(1f / 60f, 1.0, held: false, gameRunning: true, update: 25);
+        Assert.That(a.DisplayFrame, Is.EqualTo(a.Wanted), "the game's exact frame once the driver has gone quiet");
+        Assert.That(a.BlendWeight, Is.EqualTo(0f).Within(1e-6), "no blend off the loop");
+        Assert.That(a.InLoop, Is.False, "the loop retired");
+        animations.Show();
+        Assert.That(layer.GetTexture(TexId), Is.SameAs(frames[a.Wanted]));
+
+        // and the driver stepping it again after the quiet retires the loop for good, until a fresh wrap
+        var retired = State(30, ("0_8_184_140", 0, 3, false));
+        animations.Apply(retired.Bytes, retired.Length); // 14 updates since the last change
+        Assert.That(a.Cyclic, Is.False, "stepped again after more than 8 quiet updates: not a steady loop");
+        var steps = State(32, ("0_8_184_140", 2, 3, false));
+        animations.Apply(steps.Bytes, steps.Length);
+        var wrapAgain = State(34, ("0_8_184_140", 0, 3, false)); // 2 -> 0 inside the window
+        animations.Apply(wrapAgain.Bytes, wrapAgain.Length);
+        Assert.That(a.Cyclic, Is.True, "a fresh wrap while stepping latches it again");
+    }
 }

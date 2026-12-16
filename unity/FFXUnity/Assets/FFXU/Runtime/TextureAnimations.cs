@@ -75,6 +75,12 @@ namespace FFXU.Runtime
         internal const double MaxStepPerDraw = 0.75;
         /// <summary>Lane B451: the game updates 30 times a second at x1 (B43's always-1x).</summary>
         internal const double GameUpdatesPerSecond = 30.0;
+        /// <summary>Lane B451 review: the smooth loop keeps drawing only while the row's driver is still
+        /// stepping it — the game's update cursor within this many updates of the row's last change (the
+        /// same window the wrap latch uses). A latched row whose driver goes quiet — a one-off script
+        /// transition that happened to wrap within the latch window, or a cyclic loop the game itself
+        /// freezes — falls back to the game's exact frame instead of spinning on its own.</summary>
+        internal const int LoopFreshUpdates = 8;
         /// <summary>Lane B451: a cyclic loop draws smoothly at its x1 real-time rate whatever the game
         /// speed (the airship NavMap radar's sweep). <c>Cyclic</c> latches only from a fresh observed wrap
         /// (frame 0 after the last, while the row was stepping), whichever driver steps it — the game's own
@@ -231,7 +237,7 @@ namespace FFXU.Runtime
             // stops updating, so its loop freezes with it)
             if (update != _lastUpdate) { _lastUpdate = update; _lastUpdateAt = Time.unscaledTimeAsDouble; }
             Step(Time.unscaledDeltaTime, Effects.RunningSpeedNow.Of(game), held,
-                Time.unscaledTimeAsDouble - _lastUpdateAt < 0.25);
+                Time.unscaledTimeAsDouble - _lastUpdateAt < 0.25, update);
             Show();
         }
 
@@ -343,7 +349,9 @@ namespace FFXU.Runtime
         /// real-time rate whatever the game speed — real-time seconds advance
         /// its playhead, and it freezes when the game stops updating or the frontend holds the frame.
         /// </summary>
-        internal void Step(float dt, double speed, bool held, bool gameRunning = true)
+        /// <param name="update">The drawn update cursor (Tick's); -1 when unknown (tests). Lane B451 review:
+        /// a latched loop keeps drawing only while its driver still steps it — see <see cref="LoopFreshUpdates"/>.</param>
+        internal void Step(float dt, double speed, bool held, bool gameRunning = true, long update = -1)
         {
             bool smooth = Effects.UpdateCursor.Steps(speed);
             MeasureCadence = !smooth; // lane B451: feed the cadence EMA only at x1 and below (see the field)
@@ -355,7 +363,16 @@ namespace FFXU.Runtime
                 var a = _animations[i];
                 if (a.Wanted < 0 || a.Frames.Length < 2) continue;
                 int frames = a.Frames.Length;
-                if (!loopOff && SmoothLoops && IsSmoothLoop(a.Playing, a.Cyclic) && (a.InLoop || (gameRunning && !held)))
+                // lane B451 review: the loop keeps drawing only while the row's driver is still stepping it
+                // (the game's cursor within LoopFreshUpdates of the row's last change — see the const). A
+                // latched row whose driver goes quiet — a one-off script transition that happened to wrap
+                // within the latch window, or a loop the game itself froze — falls back to the game's exact
+                // frame instead of spinning on its own. Held or a paused game keeps the freeze (it draws the
+                // playhead where it stopped); only the advance needs the driver to be alive.
+                bool driverAlive = update < 0 || a.LastTargetUpdate < 0 || update - a.LastTargetUpdate <= LoopFreshUpdates;
+                if (!loopOff && SmoothLoops && IsSmoothLoop(a.Playing, a.Cyclic)
+                    && (a.InLoop || (gameRunning && !held))
+                    && (driverAlive || held || !gameRunning))
                 {
                     a.HasPosition = true;
                     if (gameRunning && !held)
