@@ -109,11 +109,28 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void NoControlBattleOrRoomChangeIsNotThisRule()
         {
-            Assert.That(SceneHold.Rule(false, false, false, SceneHold.SaveBlocked, false), Is.False, "already a cutscene by the flag");
-            Assert.That(SceneHold.Rule(true, true, false, SceneHold.SaveBlocked, false), Is.False);
-            Assert.That(SceneHold.Rule(true, false, true, SceneHold.SaveBlocked, false), Is.False);
-            Assert.That(SceneHold.Rule(true, false, false, SceneHold.SaveBlocked, true), Is.False, "the leader was drawn");
-            Assert.That(SceneHold.Rule(true, false, false, SceneHold.SaveBlocked, false), Is.True);
+            Assert.That(SceneHold.Rule(false, false, false, false, SceneHold.SaveBlocked, false), Is.False, "already a cutscene by the flag");
+            Assert.That(SceneHold.Rule(true, true, false, false, SceneHold.SaveBlocked, false), Is.False);
+            Assert.That(SceneHold.Rule(true, false, true, false, SceneHold.SaveBlocked, false), Is.False);
+            Assert.That(SceneHold.Rule(true, false, false, true, SceneHold.SaveBlocked, false), Is.False, "a game menu is open");
+            Assert.That(SceneHold.Rule(true, false, false, false, SceneHold.SaveBlocked, true), Is.False, "the leader was drawn");
+            Assert.That(SceneHold.Rule(true, false, false, false, SceneHold.SaveBlocked, false), Is.True);
+        }
+
+        [Test]
+        public void AGameMenuWithNoLeaderIsNotHeld()
+        {
+            // owner snapshots (zkrn02, sins04, mtgz01...): control on, no player actor in the list, the main menu open;
+            // the menu's cursor needs the directions
+            Run(u =>
+            {
+                var s = Sphere(u);
+                s.World.Event = "zk/zkrn0200";
+                s.Actors.Clear();
+                s.Menus.MainMask = 131072;
+                return s;
+            }, 100, 300, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False);
         }
 
         [Test]
