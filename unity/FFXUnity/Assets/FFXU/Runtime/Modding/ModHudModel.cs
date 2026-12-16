@@ -16,6 +16,8 @@ namespace FFXU.Modding
     public enum ModHudAvoidHud : byte { MoveUp, Fade, Hide, None }
     public enum ModHudOverlap : byte { Stack, Fade, None }
     public enum ModHudFloatKind : byte { Hit, Heal, Kill, Overkill }
+    public enum ModHudWordStyle : byte { Ring, Net, Plain }
+    public enum ModHudWordAnchor : byte { Center, Head }
 
     [Flags]
     public enum ModClaimKind : byte
@@ -377,6 +379,28 @@ namespace FFXU.Modding
         public int OverkillStyle; // 0 D Crimson Radiance, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant
         public float Scale;
         public bool Promote;
+        public long Seq;
+    }
+
+    /// <summary>
+    /// One queued float word (mod API 32, lane B412: <c>ffxu.float_word</c>): a tracked Cinzel word that plays over
+    /// <see cref="Battler"/>. Sizes and offsets are pixels at 1080p; the HUD view scales them with the canvas.
+    /// </summary>
+    public struct ModHudWordTrigger
+    {
+        public string ModId;
+        public int Battler;
+        public string Text;       // upper case, 1..16 printable ASCII characters
+        public ModHudWordStyle Style;
+        public ModHudWordAnchor Anchor;
+        public uint Rgb;
+        public float Size;        // letter height in px
+        public float Spacing;     // tracking, in em
+        public float Duration;    // seconds the settled word holds before it rises away
+        public float Rise;        // px it rises while it fades
+        public float X, Y;        // offset from the anchor
+        public float Scale;       // multiplies size, spacing and the effect
+        public float Glow;        // strength of the glow and the effect (1 = as drawn)
         public long Seq;
     }
 }

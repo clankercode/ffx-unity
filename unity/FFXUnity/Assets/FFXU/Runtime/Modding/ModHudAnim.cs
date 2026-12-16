@@ -186,6 +186,17 @@ namespace FFXU.Modding
             0.86f, 0.88f, 0.66f, 0.88f, 0.75f, 0.58f, 0.67f, 0.82f, 0.73f, 0.97f, 0.73f, 0.70f, 0.66f,
         };
 
+        /// <summary>Cinzel Bold's width of one character in em (measured for A..Z, estimated for the rest).</summary>
+        public static float CinzelAdvanceEm(char c)
+        {
+            if (c >= 'A' && c <= 'Z') return CinzelUpperEm[c - 'A'];
+            if (c >= 'a' && c <= 'z') return CinzelUpperEm[c - 'a'] * 0.92f;
+            if (c == ' ') return 0.25f;
+            if (c == '\'' || c == ',' || c == '.' || c == ':') return 0.22f;
+            if (c >= '0' && c <= '9') return 0.56f;
+            return 0.66f;
+        }
+
         /// <summary>Approximate pixel width of a HUD text string for layout and suffix alignment (zero alloc).</summary>
         public static float EstimateTextWidth(string text, float size, float ls) =>
             EstimateTextWidth(text, size, ls, false);
@@ -198,15 +209,7 @@ namespace FFXU.Modding
             if (cinzel)
             {
                 for (int i = 0; i < text.Length; i++)
-                {
-                    char c = text[i];
-                    if (c >= 'A' && c <= 'Z') sum += size * CinzelUpperEm[c - 'A'];
-                    else if (c >= 'a' && c <= 'z') sum += size * CinzelUpperEm[c - 'a'] * 0.92f;
-                    else if (c == ' ') sum += size * 0.25f;
-                    else if (c == '\'' || c == ',' || c == '.' || c == ':') sum += size * 0.22f;
-                    else if (c >= '0' && c <= '9') sum += size * 0.56f;
-                    else sum += size * 0.66f;
-                }
+                    sum += size * CinzelAdvanceEm(text[i]);
             }
             else
             {
