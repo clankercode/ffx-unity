@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (31) |
+| `ffxu.api` | 1 | the API version this FFXU runs (32) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -770,11 +770,14 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` (`api = 20`) registers a compact `C x/10` badge (`ffxu.badges.set`,
-`priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
-with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
-the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
-per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
+`0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
+captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
+dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
+soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
+It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1090,7 +1093,8 @@ first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (p
 
 On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
 Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
-opens it; the mod keeps the player's fold for the session through `on_fold`.
+opens it; the mod keeps the player's fold for the session through `on_fold`. With all 26 primers known the NavMap
+shows no window (the pinned window and the compilation sphere still do); a save below 26 brings it back as before.
 
 ## API version 19
 
@@ -1142,7 +1146,8 @@ Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `
 `Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
 matching the original game. Built-in badges render even when Lua mods are disabled.
 
-Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
+Both bundled mods `ronso-hint` and `capture-helper` place their badges in the shared row. `ronso-hint` targets `api = 20`;
+`capture-helper` has moved on to `api = 32` for its CAPTURED word ([below](#api-version-32)).
 
 ## API version 21
 
@@ -1424,10 +1429,69 @@ local name, why = ffxu.data.item_name(0x2046)     -- "Power Sphere" in an Englis
 if not name then ffxu.log("no name yet: " .. why) end
 ```
 
+## API version 30
+
+`api = 30` in `mod.toml` (lane B431, ability-unlearn; 29 is lane B415 grant-spheres'). Everything in API 1 to 29 stays;
+older mods (`api <= 29`) see none of the API 30 additions: no `ffxu.abilities`, no `ffxu.cheats.unlearn_ability`,
+`learn_ability` or `keep_unlearned`.
+
+### The party's abilities, read-only (`ffxu.abilities`)
+
+Reads need no permission. Every table is read-only, and each read is `nil` while no game is loaded. A character is
+`0..6` or `"tidus"`..`"rikku"`; a command is an ability command ID `0x3000..0x3fff`. Names (`name`) are the game's own,
+in its language. Read on open, `map_loaded` or after an edit, not every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.abilities.character(chr)` | `{ chr, name, tabs, unlearned }`. `tabs` lists the Abilities page's four lists in the page's order, each with `{ kind, label, learned, total, commands }`. `unlearned` lists what the curator keeps unlearned for this character. A command row is `{ cmd, name, learned, kept, held, can_unlearn, can_learn, refuse, starting, grid_taught, grid_has }`. `grid_taught`: some Sphere Grid node kind teaches the command (the game's `panel.bin`), nil when the game's data cannot be read; `grid_has`: this character's grid has an activated node that teaches it. |
+| `ffxu.abilities.selection()` | What Triangle › Abilities shows now: `{ page_open, list_ready, chr, character, rows, cursor, cmd, name, learned, can_unlearn, refuse, kept, grid_has }`. Only `page_open = false` with the page shut. |
+| `ffxu.abilities.command(chr, cmd)` | One command's row, as in `tabs`, with the rules' answer for now (`can_unlearn` and why not in `refuse`). |
+| `ffxu.abilities.kept()` | The kept-unlearned lists: 7 lists of command IDs, Tidus first (index 1). |
+| `ffxu.abilities.page_action(label, fn[, opts])` | Puts one action on Triangle › Abilities for the ability under the cursor. It appears as a footer button, the **Abilities page: mod action** key (Z by default, rebindable on the Controls page) and pad Square (West). Pressed once it asks for a confirm; pressed again within 4 s it calls `fn(sel)` with `{ chr, cmd, name, character }`. A row change or Back cancels the confirm. The button is greyed, with the rules' reason in the help line, when `ffxu.abilities.command` says no. `opts`: `description`, `cheats = true` (needs `cheats = true` in `mod.toml`; greyed while **Allow cheat mods** is off). One action per mod; a second call replaces it. When several mods have one, the first loaded shows. |
+| `ffxu.abilities.remove_page_action()` | Takes the mod's action off the page. |
+
+### Cheat-gated unlearning (`ffxu.cheats.unlearn_ability`, `learn_ability`, `keep_unlearned`)
+
+These need `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods**. The edits are queued like the other
+cheats (8 waiting at most) and made at the next frame boundary by the game's own `MsSetSaveCommand`. They change the
+running game's save block, which the next in-game save writes. If the Abilities page is open, its list is rebuilt.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.unlearn_ability(chr, cmd[, done])` | Clears `chr`'s learned bit for `cmd` and adds `cmd` to the kept list. `done(result)` gets `{ ok, error, op, chr, cmd, name, character, learned_before, learned_after, changed, grid_taught, grid_has, tab, tab_learned_before, tab_learned_after, page_refreshed, keep }`. The toast reads e.g. `<name> unlearned (Tidus)`. |
+| `ffxu.cheats.learn_ability(chr, cmd[, done])` | Learn again: takes `cmd` off the kept list and sets the bit back when the character's Sphere Grid still has the node. Only a command the curator unlearned can be learned again. |
+| `ffxu.cheats.keep_unlearned(lists)` | Replaces the kept lists (up to 7 lists of up to 128 commands, Tidus first) and returns `true, count` at once. Refusals are logged, not toasted, because a mod pushes its list on every load. |
+
+**The rules**, checked natively on every edit and every page row (native `ability_curator` tests):
+
+| Refused | Why |
+| --- | --- |
+| In battle or with one pending; the sphere grid open; the save screen or a save/load writing the block; a room change; a cutscene or a locked menu; any game menu but the Abilities list while it waits for input | The game is using the learned bits then, or its own screen would disagree with them. |
+| Not party member 0..6 (`only the party's abilities can be curated`) | Aeons and others are not on the Abilities page. |
+| Not in one of the page's four lists (`not on the Abilities page`) | The story and the battle menu need what no list shows: Attack, Item, Defend, Swap, Escape, each character's fixed command, and the aeons' commands. |
+| An Overdrive (`Overdrives stay`) | It has its own menu and an Overdrive cost. Overdrive *modes* are not commands at all, so they can never be touched. |
+| Kimahri's two starting Ronso Rages (`Kimahri's starting Ronso Rages stay`) | His Overdrive menu would be empty; the save editor locks them the same way. |
+| What a character starts a new game with (`abilities a character starts with stay`) | Tutorials and the first battles count on them (the kernel's starting learned words). |
+| The last learned ability in its tab (`the last learned ability in its tab`) | No list on the page, and so no battle command group, is left empty. |
+
+**The Sphere Grid node stays activated**: only the learned bit changes. The game **does** give the bit back. After a load,
+and on leaving the sphere grid, equipping, customising or changing the party, it ORs each member's grid totals into the
+learned words. The kept list is what makes an unlearn last. FFXU clears those bits again at the next frame boundary the
+rules allow, never in battle. A mod keeps the list in `ffxu.store` and pushes it with `keep_unlearned` on every load
+(the bundled mod does). Native tests cover the re-grant, the clear and the "never in battle" rule.
+
+### The bundled mod: Ability Curator
+
+`StreamingAssets/mods/ability-curator` (`api = 30`, `enabled = false`, `cheats = true`, `keep_store = true`) puts an
+**Unlearn** action on Triangle › Abilities and adds **Ability Curator** under **Esc › Mods**. That page has a status row
+and one section per character, listing what was unlearned with **Learn again** on each row. While **Allow cheat mods**
+is off, the character sections stay folded and greyed (as the Save Editor's), and the page button is greyed. Its list
+lives in the mod's store, so it lasts across saves and starts.
+
 ## API version 31
 
-`api = 31` in `mod.toml` (lane B432, smart-autobattle; 28 is mix-tracker's, 29 is grant-spheres's, 30 belongs to
-sibling lane B431). Everything before stays (including API 28's draggable windows via shared `WindowDrag`, now also
+`api = 31` in `mod.toml` (lane B432, smart-autobattle; 28 is mix-tracker's, 29 is grant-spheres's, 30 is B431
+ability-unlearn's). Everything before stays (including API 28's draggable windows via shared `WindowDrag`, now also
 styled cleanly across live Remastered/Classic look switches); older mods (`api <= 30`) see none of the API 31 additions
 below: no `ffxu.autobattle`, no `ffxu.files`, no `ffxu.state.auto_battle`, no enemy trait fields on battlers, and no
 `autobattle_turn` / `autobattle_changed` events.
@@ -1509,6 +1573,99 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
 
+## API version 32
+
+`api = 32` in `mod.toml` (lane B412, capture-float). Everything before stays. Older mods (`api <= 31`) see none of
+it: no `ffxu.float_word`.
+
+### Float words (`ffxu.float_word`)
+
+A float word is a short tracked word that plays over a battler and floats away, the way OVERKILL does over a boss
+(B338). The host runs the whole animation in real time (the same at ×1 and ×4): a soft ring closes in on the battler
+(or a net draws shut), the word condenses out of it white-hot and settles at its colour, holds, then rises and fades.
+
+```lua
+ffxu.float_word(battler, "Captured", { style = "ring", duration = 1.2 })
+```
+
+`battler` is a battler index (`0..31`, as `ffxu.badges.set` takes it). `text` is 1 to 16 characters of printable ASCII,
+shown in Cinzel, upper case. The optional `spec` table:
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `style` | `"ring"` | What plays around the battler: `"ring"` (a soft ring closes in, lands as a seal, and a ripple goes out), `"net"` (a diamond lattice draws in and snaps shut, its knots flying out) or `"plain"` (no ring: the glow and the word only). |
+| `color` | `"teal"` | The word's colour and its effect's: a `0xRRGGBB` number, `#rrggbb`, or a name: `teal`, `cyan`, `gold`, `amber` (`orange`), `green`, `crimson` (`red`), `doom` (`purple`), `muted`, `text` (`white`). |
+| `size` | `30` | The capitals' height at 1080p, in pixels (`12..64`). |
+| `spacing` | `0.18` | Tracking between letters, in em (`-0.1..1.0`). |
+| `duration` | `0.9` | How long the settled word holds before it rises away, in seconds (`0.2..6`). |
+| `rise` | `44` | How far it rises as it fades, in pixels at 1080p (`-100..200`). |
+| `anchor` | `"center"` | Where over the battler: `"center"` (a little below half way down its body) or `"head"`. |
+| `x`, `y` | `0`, `0` | An offset from the anchor, in pixels at 1080p (`y` is down). |
+| `scale` | `1` | Grows or shrinks the whole thing (`0.5..2`). |
+| `glow` | `1` | The strength of the effect around the word: `0` leaves the word alone, `2` is twice as bright (`0..2`). |
+
+- It answers `true`. It answers `false` outside a battle (a word plays over a battler in one and ends with it: nothing is
+  queued for a battle that is not on) and when every queue slot is taken by other mods (16 words at most wait at once).
+  Either way the arguments are checked first: a bad one still stops the mod.
+- A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
+- The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
+  screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
+  last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
+  (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
+  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
+  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
+  apart by this.
+- A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
+- It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
+  One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
+  badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
+  a later word in the same view allocates nothing.
+- **OVERKILL** (the bundled `boss-bars`, B338) is not a float word: its number, its word behind it and each letter's own
+  burn keep their motion. Its letters go through the same layout and placement as float words, so both read as one
+  family.
+
+### The bundled mod: Capture helper
+
+The bundled `capture-helper` uses it to say **CAPTURED 7/10** when a fiend dies captured (lane B452: the count after
+the capture over `ffxu.state.arena.max`). The game counts a capture as
+the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
+knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
+the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture. Which capture it was: a row owes one word for
+each capture not yet said, so its count is compared with both the dying fiend's count when it was last seen alive and
+the last count a word named. Two of a kind at 5 taken in one hit (5 to 7) say 6/10 and then 7/10, in battler order;
+a kind captured twice in one battle gets its word each time; the capture that fills a row says 10/10. A float word
+takes 16 characters at most (`CAPTURED 10/10` is 14): longer or unusable numbers give the word alone.
+
+Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
+(`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
+## API version 33
+
+`api = 33` in `mod.toml` (lane B449, auto-sale-marks). Everything in API 1 to 32 stays; a mod at `api = 32` or lower sees
+none of the API 33 additions.
+
+Gear the player marks for sale is remembered by what it is (name, owner, armour or weapon, slots and auto-abilities).
+With the setting *Auto-mark gear for sale* on (the default), gear like it is marked for sale as soon as it arrives in
+the inventory. A kind leaves the list as soon as one piece of it is unmarked or made a favourite, by the player or
+by a mod: selling pieces keeps it on, which is the point of the list.
+
+### Setting marks, the remembered list, and `equip_mark_changed`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.set(slot, "sale"\|"favourite"\|"none")` | Sets the mark of the gear in `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`) as the player would in the Equipment page: `"sale"` puts the gear's kind on the remembered list; `"favourite"`, or `"none"` on gear that was for sale, takes the gear's kind off it. Returns the mark name it was given. Throws when the slot holds no gear known to the game: an empty slot, no game, or no save loaded (the title still shows the last game's gear). |
+| `ffxu.equip_marks.remembered()` | Read-only array of the remembered kinds, oldest first: `{ name_id, owner, is_armor, slots, abilities }`, the same fields as `all()`'s entries (at most 256). Cached per store version. |
+| `ffxu.equip_marks.remember(fp)` | Puts a kind on the list. `fp` is a table like one entry of `remembered()` or `all()` (`name_id` and `owner` are required; `is_armor`, `slots` and `abilities` are optional). Returns `true` when the list changed. With no save loaded the list belongs to no save: it is written nowhere, and goes when a save is loaded. |
+| `ffxu.equip_marks.forget(fp)` | Takes a kind off the list. Returns `true` when it was on it. |
+| `ffxu.on("equip_mark_changed", fn)` | `fn(ev)` with `ev = { slot, mark, reason }`: `mark` is `"sale"`, `"favourite"` or `""` (none); `reason` is `"player"`, `"auto"` (the auto-sale watch) or `"mod"`. Raised once for every mark set, in the frame it was set, after that frame's `update`. A mark set inside an `equip_mark_changed` handler is announced in the next frame, never lost: a handler that answers every event with another mark makes one event a frame, not a loop. A mark removed by a sale or by a reconcile raises nothing. |
+
+The automatic marks come from FFXU's own watch on `g_Equipment` (`dev-tools.md`, "Auto-mark gear for sale"): never on
+gear somebody wears, gear the game does not count as owned, a favourite or gear already marked, and never again once
+the player has unmarked a piece of its kind. Gear arrives in a free slot (a drop, a purchase, a chest, Bribe, Steal),
+or by the results gear exchange, when a piece won takes a held piece's place with the inventory full. A piece changed
+where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
+A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1549,6 +1706,23 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
+  isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
+  `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
+  mark makes one event a frame; `set` needs a loaded save. The remembered list's rule (one piece unmarked or made a
+  favourite takes its kind off; a sale keeps it); what the watch takes for an arrival (a free slot; the results gear
+  exchange, never a piece customized, renamed, unlearned or moved where it lies; nothing compared under a load, a room
+  change or the title; a whole table replaced); 0 B a frame; the marks file (the step up from version 1, a corrupt or newer
+  file, marks and list each save's own). Native `equipment_table`: what moves the stamp, nothing kept until asked,
+  and the cost of an update with nothing changed.
+- EditMode `AbilitiesUnlearnTests` & native `ability_curator` tests (API 30, lane B431): API 29 isolation; read-only
+  `ffxu.abilities` tables (nil with no game, names from the game's text); the cheat gate (no request reaches the game
+  while cheats are off); ticket queueing, callback, toast and the short refusal; `keep_unlearned` validation and push;
+  `page_action` registration, `CheckAbility` with the rules' reason and `RunPageAction`; the bundled `ability-curator`
+  manifest and its per-character "Learn again" rows; the page's action button (greyed when refused or with cheats off,
+  arms on the first press, runs on the second, lapses with time or a row change); the rebindable key (Z, pad West). Native:
+  every refusal class, the game state gate, the typed edit through `MsSetSaveCommand`, the re-grant after a load and
+  the kept set clearing it again outside battle.
 - Native `autobattle` tests & EditMode `SmartAutobattleTests` (API 31, lane B432): native hook attachment to ported
   battle pad table entries, `"FXAB"` header/enemies/CTB/commands/reserve round-trip, fallback equivalence to ported
   vanilla auto-battle (`TOBtlGetMainPad` + `TOBtlGetTargetPad`), custom command submenu/target picking, party swap via
@@ -1557,6 +1731,18 @@ end)
   bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
   Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
   `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+- EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
+  arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
+  bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
+  the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
+  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
+  counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
+  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
+  capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
+  (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names

@@ -1211,26 +1211,15 @@ namespace FFXU.Tests
         [Test]
         public void TidusFacesCameraMoreAndRikkuUsesModestCameraAngle()
         {
-            // Lane B382: Tidus's edge-foreshortening yaw previously pushed him up to 60-72 deg sideways; capping his
-            // inward yaw and applying a gentle negative per-character yaw offset faces him toward the lens without
-            // twisting his torso sideways or touching the model or other members.
-            float tidusYaw = PickerFraming.CharacterYawOffset("c001");
-            Assert.That(tidusYaw, Is.LessThan(-4f), "Tidus gets a negative yaw offset to face the camera more");
-            Assert.That(PickerFraming.MaxInwardYawFor("c001"), Is.LessThan(PickerFraming.MaxInwardYawFor("c003")),
-                "Tidus caps inward edge yaw noticeably below the default 72 deg profile cap");
-            foreach (var other in new[] { "c002", "c003", "c004", "c005", "c006" })
-                Assert.That(PickerFraming.CharacterYawOffset(other), Is.EqualTo(0f), $"{other} keeps default yaw");
+            // Lane B426: every member (including Tidus) shares the camera-facing semicircle arc with no character
+            // yaw bias away from the lens, and FFX-2 Rikku keeps her gently elevated modest camera pitch.
+            foreach (var member in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007" })
+                Assert.That(PickerFraming.CharacterYawOffset(member), Is.EqualTo(0f), $"{member} keeps default camera-facing yaw");
 
             var tidusDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001");
             var yunaDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c002", "c002");
-            Assert.That(tidusDir.x, Is.GreaterThan(yunaDir.x + 0.10f), "Tidus camera sits further viewer-right (+X)");
-
-            var edgeRest = PartyPickerStage.CellViewDirForTest(0, 7, focus: 0f, strip: false, "c001", "c001",
-                hasYawOverride: true, yawTarget: 42f);
-            var edgeFocused = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001",
-                hasYawOverride: true, yawTarget: 42f);
-            Assert.That(edgeFocused.x, Is.GreaterThan(edgeRest.x + 0.02f),
-                "Focusing an edge-overridden companion turns closer to the camera rather than further sideways");
+            Assert.That(Vector3.Angle(tidusDir, yunaDir), Is.LessThan(0.01f),
+                "Tidus faces the camera at the same angle as other party members");
 
             // FFX-2 Rikku gets a slightly elevated camera angle (higher pitch, never looking upward) for modesty.
             float x2RikkuPitch = PickerFraming.CharacterPitchOffset("c007", "x2_c026");
@@ -1264,6 +1253,24 @@ namespace FFXU.Tests
             // Normal FFX models keep their own idle and weapon regardless.
             Assert.That(PartyPickerStage.ResolveIdleModel("c001", "c001", hasRetarget: false), Is.EqualTo("c001"));
             Assert.That(PartyPickerStage.ResolveWeaponModel("c001", "c001", "w001", hasRetarget: false), Is.EqualTo("w001"));
+        }
+
+        [Test]
+        public void WeddingDressUsesYunasBattleIdleAndKeepsHerStaff()
+        {
+            // Lane B439: the wedding dress (c043 standard, c121 HD) has its own skeleton like FFX-2 Yuna, so the picker
+            // and status page pose it with Yuna's FFX battle idle through the retarget and keep her equipped staff.
+            foreach (string dress in new[] { "c043", "c121" })
+            {
+                Assert.That(PartyPickerStage.ResolveIdleModel("c002", dress, hasRetarget: true), Is.EqualTo("c002"), dress);
+                Assert.That(PartyPickerStage.ResolveWeaponModel("c002", dress, "w002", hasRetarget: true), Is.EqualTo("w002"), dress);
+                Assert.That(PartyPickerStage.ResolveIdleModel("c002", dress, hasRetarget: false), Is.EqualTo(dress), dress);
+                Assert.That(PartyPickerStage.ResolveWeaponModel("c002", dress, "w002", hasRetarget: false), Is.EqualTo(""), dress);
+            }
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c002", "c121", true)), Is.EqualTo(0x1047));
+            // Seymour's wedding robes (c044/c122) are not an outfit swap and keep their own idle and weapon.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c122", "c122", hasRetarget: false), Is.EqualTo("c122"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c044", "c044", "w044", hasRetarget: false), Is.EqualTo("w044"));
         }
 
         [Test]
@@ -1424,17 +1431,17 @@ namespace FFXU.Tests
                 var quad = PickerFraming.PlaceOverflowQuad(elemRect, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
                 float bodyX = quad.center.x - camShift * halfH;
                 float shiftPx = bodyX - elemRect.center.x;
-                var yawArr = (float[])typeof(PartyPickerStage).GetField("_cellYawTarget", Priv)!.GetValue(stage)!;
-                Assert.That(yawArr[0], Is.GreaterThan(0f),
-                    "Tidus keeps inward +yaw (facing toward the lineup, never turning outward toward the left border)");
+                var gearScaleArr = (float[])typeof(PartyPickerStage).GetField("_cellGearScale", Priv)!.GetValue(stage)!;
+                Assert.That(gearScaleArr[0], Is.GreaterThan(1f),
+                    "16:9 slot-0 sword overflow fits by framing scale rather than turning sideways");
                 Assert.That(shiftPx, Is.LessThan(elemRect.width * 0.45f),
                     $"Tidus shifted +{shiftPx:F0} px (cardWidth={elemRect.width:F0} px) onto Wakka's plinth (pMin={pMin:F3}, pMax={pMax:F3})");
 
-                // On a wider ultrawide budget where 48 deg already fits inside the plinth budget, Tidus respects the 48 deg soft cap:
+                // On a wider ultrawide budget where clean shift fits his sword, scale stays smaller / closer to 1:
                 stage.SetCellScreenBudget(0, safePMin: -0.95f, safePMax: 7.0f, maxShiftP: 0.34f);
                 stage.Tick(null, null, paused: true);
-                Assert.That(yawArr[0], Is.LessThanOrEqualTo(PickerFraming.MaxInwardYawFor("c001")),
-                    "when ultrawide budget keeps Tidus on his plinth at 48 deg, soft cap holds so he faces the camera more");
+                Assert.That(gearScaleArr[0], Is.LessThan(1.25f),
+                    "wider ultrawide budget needs little or no pull-back while keeping Tidus facing the camera");
 
                 UnityEngine.Object.DestroyImmediate(mat);
             }
@@ -1444,6 +1451,192 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(mesh);
                 if (root != null) UnityEngine.Object.DestroyImmediate(root);
             }
+        }
+
+        [Test]
+        public void AtlasCellHeightMeetsOrExceedsDrawnSizeAt2394By1347()
+        {
+            // Lane B426: at 2394x1347 (owner report 0040/0051: 85% UI scale -> panel 0.68, and 100% UI scale),
+            // the offscreen atlas cell height must be >= the physical drawn height of a cursor-focused chooser model
+            // so characters are never bilinearly upscaled.
+            foreach (float uiScale in new[] { 0.85f, 1.0f })
+            {
+                float ppp = InterfaceScale.Panel(uiScale, 2394, 1347) * InterfaceScale.PixelsPerUnit(2394, 1347);
+                float layerH = 1347f / ppp;
+                float cardsH = layerH * 0.96f - 146f;
+                float modelH = Mathf.Floor(Mathf.Min(cardsH - 84f, cardsH * 0.78f - 84f));
+                float drawnFocusedPx = modelH * PickerModelElement.CursorScale * ppp;
+
+                int cellH = PickerFraming.CellHeight(1347, drawnFocusedPx, 8192);
+                Assert.That(cellH, Is.GreaterThanOrEqualTo(Mathf.CeilToInt(drawnFocusedPx)),
+                    $"uiScale={uiScale:P0}: cellH {cellH} < drawn focused height {drawnFocusedPx:F1} px at 2394x1347");
+                int fallbackH = PickerFraming.CellHeight(1347, 0f, 8192);
+                Assert.That(fallbackH, Is.GreaterThanOrEqualTo(Mathf.CeilToInt(drawnFocusedPx)),
+                    $"uiScale={uiScale:P0}: fallback cellH {fallbackH} < drawn focused height {drawnFocusedPx:F1} px at 2394x1347");
+            }
+        }
+
+        [Test]
+        public void TidusYawIsWithinOtherMembersRangeInEverySlot()
+        {
+            // Lane B426: every member faces the camera in every slot (long weapons fit by framing, not by turning).
+            // Tidus's effective camera yaw must stay within the other party members' range in every slot (including
+            // slot 0 with a left-extending sword and slot 6 on the far right), both focused and unfocused.
+            static float YawDeg(Vector3 viewDir) => Mathf.Atan2(-viewDir.x, -viewDir.z) * Mathf.Rad2Deg;
+
+            float minOther = float.MaxValue, maxOther = float.MinValue;
+            foreach (string other in new[] { "c002", "c003", "c004", "c005", "c006", "c007" })
+            {
+                for (int slot = 0; slot < 7; slot++)
+                {
+                    foreach (float focus in new[] { 0f, 1f })
+                    {
+                        float y = YawDeg(PartyPickerStage.CellViewDirForTest(slot, 7, focus, strip: false, other, other));
+                        if (y < minOther) minOther = y;
+                        if (y > maxOther) maxOther = y;
+                    }
+                }
+            }
+
+            // 1. Every slot 0..6 (unfocused and focused) without edge override:
+            for (int slot = 0; slot < 7; slot++)
+            {
+                foreach (float focus in new[] { 0f, 1f })
+                {
+                    float ty = YawDeg(PartyPickerStage.CellViewDirForTest(slot, 7, focus, strip: false, "c001", "c001"));
+                    Assert.That(ty, Is.InRange(minOther - 0.1f, maxOther + 0.1f),
+                        $"Tidus slot {slot} focus={focus} yaw {ty:F1} deg outside others [{minOther:F1}, {maxOther:F1}]");
+                }
+            }
+
+            // 2. Live-staged Tidus in slot 0 with long left-pointing sword under 16:9 and 21:9 budgets must NOT
+            //    trigger foreshortening yaw past the others' range, and must still stay on his plinth inside safeLeft.
+            var stage = new PartyPickerStage();
+            var root = new GameObject("c001_yaw_test");
+            var mesh = new Mesh();
+            try
+            {
+                var mat = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                var head = new GameObject("SkeletonNode_1").transform;
+                var feet = new GameObject("SkeletonNode_2").transform;
+                var swordTip = new GameObject("SkeletonNode_50").transform;
+                head.SetParent(root.transform, false);
+                feet.SetParent(root.transform, false);
+                swordTip.SetParent(root.transform, false);
+                head.localPosition = new Vector3(0f, -1.0f, 0f);
+                feet.localPosition = new Vector3(0f, 1.0f, 0f);
+                swordTip.localPosition = new Vector3(1.55f, 0f, -0.25f);
+
+                var smrGo = new GameObject("Body");
+                smrGo.transform.SetParent(root.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.sharedMaterial = mat;
+                smr.bones = new[] { head, feet, swordTip };
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0));
+                stage.StageMemberForTest("c001", inst);
+
+                const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var cells = (Array)typeof(PartyPickerStage).GetField("_cells", Priv)!.GetValue(stage)!;
+                var member = cells.GetValue(0)!;
+                member.GetType().GetField("Centre")!.SetValue(member, root.transform.position);
+                member.GetType().GetField("HalfHeight")!.SetValue(member, 1.15f);
+                typeof(PartyPickerStage).GetField("_cellCount", Priv)!.SetValue(stage, 7);
+
+                stage.SetCellScreenBudget(0, safePMin: -0.544f, safePMax: 5.903f, maxShiftP: 0.247f);
+                stage.Tick(null, null, paused: true);
+
+                foreach (float focus in new[] { 0f, 1f })
+                {
+                    var dir = PartyPickerStage.CellViewDirForTest(0, 7, focus, strip: false, "c001", "c001");
+                    float ty = YawDeg(dir);
+                    Assert.That(ty, Is.InRange(minOther - 0.1f, maxOther + 0.1f),
+                        $"Staged slot-0 Tidus focus={focus} yaw {ty:F1} deg outside others [{minOther:F1}, {maxOther:F1}]");
+                }
+
+                // Sword tip stays inside safeLeft and body stays over his own plinth via framing/scale, not yaw.
+                stage.CellExtent(0, out float pMin, out float pMax, out float camShift, out _);
+                var elemRect = new Rect(0f, 0f, 250f, 590f);
+                float halfH = 0.5f * elemRect.height;
+                float safeLeft = 0.5f * elemRect.width + (-0.544f) * halfH;
+                float safeRight = 0.5f * elemRect.width + 5.903f * halfH;
+                var quad = PickerFraming.PlaceOverflowQuad(elemRect, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
+                float bodyX = quad.center.x - camShift * halfH;
+                float shiftPx = bodyX - elemRect.center.x;
+                Assert.That(shiftPx, Is.LessThan(elemRect.width * 0.45f),
+                    $"Tidus shifted +{shiftPx:F0} px onto Wakka's plinth without foreshortening yaw");
+                float tipU = 0.5f + 0.5f * (pMin - camShift) / PartyPickerStage.StageAspect;
+                float tipScreenX = quad.xMin + tipU * quad.width;
+                Assert.That(tipScreenX, Is.GreaterThanOrEqualTo(safeLeft - 1f), "sword tip stays inside safeLeft");
+
+                UnityEngine.Object.DestroyImmediate(mat);
+            }
+            finally
+            {
+                stage.Dispose();
+                UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void LineupHeightComesFromMeasuredGearNotAFixedCardAspect()
+        {
+            // Review B426: a fixed cardWidth * 1.75 cap shrank every single-row lineup by ~23% at 16:9 even when no
+            // member's gear came near a screen edge (Yuna in slot 0, 1440p). The lineup stays at its heroic height
+            // unless measured body+gear spans need less, and then only as much less as they need.
+            const float chrome = 84f, cardW = 259f, height = 900f, baseModel = 340f;
+            float heroic = Mathf.Floor(height * 0.78f - chrome);
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, float.PositiveInfinity),
+                Is.EqualTo(heroic), "no gear limit: the full heroic height, whatever the card's aspect");
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, 500f), Is.EqualTo(500f),
+                "a measured gear limit below heroic sets the height");
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, 120f), Is.EqualTo(baseModel),
+                "never below the layout's own fit (the per-member pull-back covers the rest)");
+
+            // The fitted height is the tallest at which the budgets SyncScreenBudgets derives need no pull-back for
+            // this member: slot 0 of 7 with a long blade to the left (pMin -1.2).
+            const float panelW = 1882f;
+            float cardCenterX = 0.5f * (panelW - (7f * cardW + 6f * PickerLayout.Gap)) + 0.5f * cardW;
+            float fit = PickerModelElement.GearFitModelHeight(-1.2f, 0.45f, cardCenterX, panelW, cardW);
+            Assert.That(fit, Is.LessThan(heroic).And.GreaterThan(baseModel));
+            foreach (float h in new[] { fit - 1f, fit + 6f })
+            {
+                float halfH = 0.5f * h;
+                float safePMin = ((PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                float safePMax = ((panelW - PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                float maxShiftP = PickerModelElement.MaxCleanShiftShare * cardW / halfH;
+                float scale = PickerFraming.FitScreenScale(-1.2f, 0.45f, safePMin, safePMax, maxShiftP);
+                if (h < fit) Assert.That(scale, Is.EqualTo(1f).Within(1e-4f), $"at {h:F0} px the member fits as is");
+                else Assert.That(scale, Is.GreaterThan(1f), $"above the fit ({h:F0} px) the member would need pull-back");
+            }
+            Assert.That(PickerModelElement.GearFitModelHeight(-0.4f, 0.4f, panelW * 0.5f, panelW, cardW),
+                Is.GreaterThan(2000f), "a centred member without long gear never limits the lineup");
+        }
+
+        [Test]
+        public void CellHeightScalesAcrossResolutionsAndRespectsMaxTextureSizeAndScreenScaleFitsWeapons()
+        {
+            // Lane B426: 1080p, 1440p, 4K, and GPU texture-limit capping (4096 / 8192).
+            Assert.That(PickerFraming.CellHeight(1080, 592f, 8192), Is.EqualTo(592));
+            Assert.That(PickerFraming.CellHeight(1440, 836f, 8192), Is.EqualTo(836));
+            Assert.That(PickerFraming.CellHeight(2160, 1183f, 8192), Is.EqualTo(1183));
+            Assert.That(PickerFraming.CellHeight(720, 120f, 8192), Is.EqualTo(PickerFraming.MinCellHeight));
+
+            int capped4k = PickerFraming.CellHeight(2160, 1250f, 4096);
+            int atlasW4k = PartyPickerStage.Columns * (Mathf.RoundToInt(capped4k * PartyPickerStage.StageAspect) + PartyPickerStage.Gutter);
+            Assert.That(atlasW4k, Is.LessThanOrEqualTo(4096), "4x2 atlas width respects GPU maxTextureSize");
+
+            // FitScreenScale: 1.0 when within clean plinth shift; exact pull-back when a long weapon overflows left or right.
+            Assert.That(PickerFraming.FitScreenScale(-0.6f, 0.5f, -0.55f, 5.0f, 0.25f), Is.EqualTo(1f));
+            float leftScale = PickerFraming.FitScreenScale(-1.20f, 0.5f, -0.55f, 5.0f, 0.25f);
+            Assert.That(leftScale, Is.EqualTo(1.50f).Within(1e-4f));
+            Assert.That(PickerFraming.ScreenOverflow(-1.20f / leftScale, 0.5f / leftScale, -0.55f, 5.0f, 0.25f), Is.LessThan(1e-4f));
+            float rightScale = PickerFraming.FitScreenScale(-0.5f, 1.20f, -5.0f, 0.55f, 0.25f);
+            Assert.That(rightScale, Is.EqualTo(1.50f).Within(1e-4f));
+            Assert.That(PickerFraming.ScreenOverflow(-0.5f / rightScale, 1.20f / rightScale, -5.0f, 0.55f, 0.25f), Is.LessThan(1e-4f));
         }
     }
 }

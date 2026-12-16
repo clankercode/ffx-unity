@@ -435,7 +435,7 @@ namespace FFXU.Runtime.DebugTools
             if (_scroll?.panel != null && _cursor >= 0 && _cursor != _shownCursor && _cursor < _current.Count)
             {
                 _shownCursor = _cursor;
-                _scroll.ScrollTo(_rowViews[_cursor].Item1);
+                _scroll.ScrollToIfChild(_rowViews[_cursor].Item1);
             }
             if (_info != null) { Ui.Text(_info, info); Ui.Show(_info, info.Length > 0); }
             if (_help != null)

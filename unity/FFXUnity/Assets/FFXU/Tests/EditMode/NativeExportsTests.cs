@@ -58,5 +58,42 @@ namespace FFXU.Tests
                 $"the installed plug-in lacks {missing.Count} of {names.Count} imported entry points; rebuild with "
                 + "tools/native.sh build linux && tools/native.sh install-unity linux: " + string.Join(", ", missing));
         }
+
+        /// <summary>
+        /// Build 208: a merge put two constants between <c>ffxu_autobattle_state</c> and its <c>[DllImport]</c>. An
+        /// <c>extern</c> with no import still compiles (warning CS0626), then every call throws "Method has zero rva",
+        /// and a <c>catch (EntryPointNotFoundException)</c> doesn't catch it. With F4 auto-battle on, the battle HUD's
+        /// tick failed every update and FFXU's own input switched off. This checks every FFXU assembly for such a method.
+        /// </summary>
+        [Test]
+        public void EveryExternMethodHasAnImport()
+        {
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+                | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            var bare = new List<string>();
+            int checkedTypes = 0;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string name = asm.GetName().Name;
+                if (!name.StartsWith("FFXU", StringComparison.Ordinal)) continue;
+                Type[] types;
+                try { types = asm.GetTypes(); }
+                catch (ReflectionTypeLoadException e) { types = Array.FindAll(e.Types, t => t != null); }
+                foreach (var type in types)
+                {
+                    checkedTypes++;
+                    foreach (var method in type.GetMethods(all))
+                    {
+                        if (method.IsAbstract || (method.Attributes & MethodAttributes.PinvokeImpl) != 0) continue;
+                        var impl = method.GetMethodImplementationFlags();
+                        if ((impl & (MethodImplAttributes.InternalCall | MethodImplAttributes.Runtime)) != 0) continue;
+                        if (method.GetMethodBody() == null) bare.Add(type.FullName + "." + method.Name);
+                    }
+                }
+            }
+            Assert.That(checkedTypes, Is.GreaterThan(100), "the FFXU assemblies are loaded");
+            Assert.That(bare, Is.Empty, "extern methods with no [DllImport] (each call throws 'Method has zero rva'): "
+                + string.Join(", ", bare));
+        }
     }
 }

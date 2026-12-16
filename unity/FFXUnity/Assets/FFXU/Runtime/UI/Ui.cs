@@ -169,6 +169,8 @@ namespace FFXU.Runtime.UI
         /// <summary>F12's developer save from anywhere (lane B148): a battle is left first, under the loading cover.
         /// False while another save or load runs.</summary>
         internal bool LoadDevSave(FfxGame game, int n) => _saveController.LoadDevSave(game, n);
+        /// <summary>Lane B434 (self-checks): Quit to Start Screen as the Esc menu asks it.</summary>
+        internal bool QuitToTitle(FfxGame game) => _saveController.QuitToTitle(game);
         /// <summary>A load waits for the game to allow it (a battle being left, a map change).</summary>
         internal bool LoadWaiting => _saveController.LoadWaiting;
         internal SaveThumbnail SaveCapture { get; } = new();
@@ -730,6 +732,8 @@ namespace FFXU.Runtime.UI
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
                 _saveController.Tick(game);
+                // lane B449: after the save controller, whose load switches the save identity the auto-sale watch goes by
+                EquipmentMarks.AutoSaleMarks.Tick(game, s);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 TickCharRename(host, game);
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking && !NameEntry.ManualOpen, now);

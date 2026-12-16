@@ -646,7 +646,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
     Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
-    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    (http://x-boss:10435/ffxu/underwater-2/index.html) or here.
     Result:
 96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
     9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
@@ -805,7 +805,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
     Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
     with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
-    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    gallery with matched clips is http://x-boss:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -859,7 +859,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 
 124. **Water re-taken, and the mirror only where it shows** (lane B127 `water-2`; landed a316aa75; next build). The
-    water gallery (http://xsm:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
+    water gallery (http://x-boss:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
     fixes: Clear and Clearer now see into the water, and Besaid's shore is soft. Your earlier notes there are kept.
     The planar mirror is now skipped while the scene hides the water, for example under Luca's Number 5 Dock deck
     (about 0.5 ms less main-thread work there). The "Reflection quality" row is gone: Low cost the same as High.
@@ -978,7 +978,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
      back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
      do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
-     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     sea look (balanced, deep or bright) in the gallery http://x-boss:10435/ffxu/water-3/ (balanced is the default
      until you pick).
      Gallery answered 19:58: Balanced (the default; nothing changes).
      Result:
@@ -2143,7 +2143,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
-     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     http://x-boss:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
      name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
      fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
      boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
@@ -2726,6 +2726,124 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      battle. F4 off mid-battle hands the turn straight back to you. Esc › Mods › Smarter Autobattle shows battle
      stats and suggestions; logs go to the data folder's `mod-data/smart-autobattle/logs/`. Check whether the Next
      row says why a rule was skipped (e.g. "[skipped: rikku_mug: no Mug command]"); the review pictures didn't show it.
+     Result:
+
+389. **Small UI fixes 3** (B435 small-ui-fixes-3, c7353f496). (1) Esc › Mods: every Mods page ends in a
+     Back · Resume bar that stays put while the list scrolls; keys, pad, pointer and mouse button 4 all reach it, and
+     the legend reads "[↓] Back · Resume". (2) Theater: Skip FMV is hidden and "X / B cancels" shows instead.
+     (3) Triangle › Equipment: gear-card abilities sit in two fixed rows at every UI scale, long French names
+     included. (4) Aeons: the Magus Sisters card shows all three sisters. (5) Route maps and the airship NavMap: place
+     names and the HELP line sit on the art, not 1.44× off.
+     Result:
+
+390. **Party picker models sharp, Tidus facing you** (B426 menu-models-sharp, 7763d7782). Triangle › Party: the seven
+     models are drawn at their on-screen size (no longer soft), Tidus faces the camera in the first and last slot, and
+     long weapons stay inside the screen. With a long weapon on the first member at 16:9 that member is drawn about 80%
+     of the others' size. Is that size trade-off fine, or should the blade cross the edge instead? Also check the
+     focus turn toward the camera (now slower).
+     Result:
+
+391. **Ability Curator: unlearn abilities** (B431 ability-unlearn, cheat mod, off by default). Enable it in
+     Esc › Mods (cheats on). Triangle › Abilities: Z (or Square, or the button) twice unlearns the selected ability;
+     moving between presses cancels. Starting abilities, Kimahri's starting Rages, fixed commands and the last one in
+     a tab are greyed with the reason. Esc › Mods › Ability Curator lists unlearned ones with Learn again (refused in
+     battle). The Sphere Grid node stays activated. Unlearn one, save, load: does it stay unlearned?
+     Result:
+
+392. **Auto battle skips the results** (B411 auto-battle-results, 38534c4dc). With auto battle on (F4) and Settings ›
+     Game › "Skip battle results in auto battle" on (default), the results screen runs through the AP/gil count and the
+     spoils by itself. Win a battle with your equipment full: the results stop at the gil count and the exchange is
+     yours to answer. With the row Off, the results wait for you as before.
+     Result:
+
+393. **No Primer Helper window on the airship map at 26/26** (B440 primer-navmap-complete, f9cac23fb). With all 26 primers
+     known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
+     Result:
+
+394. **Evrae summon and Load during a stuck battle** (B434 evrae-summon-stuck, 84068bea8). On the airship deck
+     (Evrae), summon an aeon: it walks in and the battle goes on, at ×1 and at speed. In a battle that hangs, press
+     Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
+     ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
+     with Load pressed mid-animation should finish on its own first.
+     Result:
+
+397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
+     now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
+     menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
+     her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
+     out; Wedding dress still works.
+     Result:
+
+398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
+     win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
+     a save from inside a battle: the next battle's results show no stale stolen rows. Known: after a flee with only a
+     steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
+     Result:
+
+399. **CAPTURED over a captured fiend** (B412 capture-float, de7c73d64). Settings › Mods: turn on "capture-helper".
+     Equip a Capture weapon and capture a fiend that is not at 10 yet: a teal ring closes in over the fiend, CAPTURED
+     settles at its middle, holds, then rises away. A kill without a Capture weapon shows nothing. Settings › Mods ›
+     Capture helper › "Captured effect" swaps the ring for a net.
+     Result:
+
+400. **Menus after F4 auto battle** (lead fix 31e6a2dbd, your 2026-12-16 report on 208). Fight a battle with F4 auto
+     battle on, then back in the field open the Triangle menu, a shop or the Monster Arena: they show and take keys as
+     before (in 208 they vanished until the game was held).
+     Result:
+
+401. **Hair follows the head with weight** (B442 hair-motion, 2da8c3753). Walk, turn and stop with Yuna, then FFX-2
+     Rikku (her ponytail hangs from the crown and keeps its shape through a turn), at any frame rate: the hair swings
+     the same on a stop at 30, 60 or 144 fps, with no trailing or jitter. Please also watch c107's HD
+     braids in the Gagazet cutscenes (mtgz08, mtgz02): no developer save reaches them.
+     Result:
+
+402. **Seymour's death on Gagazet releases pyreflies** (B447 seymour-pyreflies, 056810630, your 2026-12-16 06:40
+     request on 202). After the Seymour Flux fight, in the cutscene where he fades, Remastered sends three large
+     pyrefly bursts off his body as it fades. Classic shows nothing new.
+     Result:
+
+403. **Back to ×1 is ×1; a cutscene skip taps through lines; heavy fights stay smooth** (B443 speed-fixes, 8fbdca981,
+     your 2026-12-16 reports on 202/203).
+     - In a cutscene at ×4 or ×8, set the speed back to ×1: it plays at ×1 (in 203 it dropped to about ×0.25).
+     - Skip the Zanarkand Dome cutscene (dome04) with Skip: the skip now presses through open dialogue lines as your
+       Confirm mashing did, and stops for real choices. No developer save reaches the voiced line you reported, so
+       please try that one.
+     - Run the Yunalesca fight at ×4 and ×8: animations move smoothly instead of in steps (the game clock still runs at
+       the speed you picked).
+     - In a cloister, pick ×8 by hand during a skip: it stays at ×8 afterwards.
+     Result:
+
+404. **Gear like gear you marked for sale is marked when you get it** (B449 auto-sale-marks, 8ca39ffe3, your 2026-12-16
+     request).
+     - Mark a piece for sale, then win, find or buy another just like it: it arrives marked, and the battle results
+       gear list shows the sale glyph on it. Settings has the switch (on by default).
+     - A piece you customize where it lies is not new gear and is never marked.
+     - Changed by the review, veto if you prefer the old rule: unmark (or favourite) any one piece of a kind and that
+       kind stops being auto-marked. Before, it only stopped once the last marked piece of the kind was unmarked.
+     Result:
+
+405. **The airship NavMap radar turns smoothly at its ×1 pace** (B451 navmap-radar-smooth, d5eb34eff, your 2026-12-16
+     screenshot).
+     - Open the airship destination screen at ×1, then at ×3: the radar sweep (bottom left) moves smoothly at your
+       frame rate, at the same speed both times (before, it stepped at ~15 frames a second and ran 3× faster at ×3).
+     - Please also look at it once in Classic (F7): the review could not run that view.
+     Result:
+
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+
+407. **CAPTURED says which capture it was** (B452 capture-count). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and capture a fiend: the word over the fiend reads `CAPTURED 7/10`, the fiend kind's count after
+     the capture over ten, and should sit well over the fiend with both effects (*Soft ring* and *Net*). Kill two of a
+     kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
+     Result:
+
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
      Result:
 
 ## Done

@@ -1,6 +1,7 @@
 mod abi;
 mod aeon_preview; // lane B189 (aeon-preview): the Summon list's aeon status card
 mod abilities; // lane B152 (abilities-page): Triangle-menu Abilities page state
+mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and typed edit
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
@@ -38,6 +39,7 @@ mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top sco
 mod blitz_tech_menu; // lane B389 (blitz-tech-menu): bltz0200 Set Techs menu state
 mod blitz_techcopy; // lane B283 (blitz-techcopy): optional auto Tech Copy
 mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
+mod equipment_table; // lane B449 (auto-sale-marks): g_Equipment as the newest update left it, for the gear-arrival watch
 mod extra_menus; // lane B196 (aeon-tutorial): aeon/customise/unnamed menu slots
 mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;
@@ -79,6 +81,8 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
 mod sensor; // lane B48 (sensor)
+mod summon_trace; // lane B434 (evrae-summon-stuck): --summon-trace command-state trace
+mod summon_wait; // lane B434 (evrae-summon-stuck): a summoner's approach that cannot arrive ends after a bound
 mod shop; // lane B102 (shop)
 mod skeleton_bounds; // lane B195 (cutscene-smooth): native fast path for updateBoundsFromSkeleton
 mod snapshots;

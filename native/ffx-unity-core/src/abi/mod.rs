@@ -6,6 +6,7 @@ mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
+mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
@@ -28,6 +29,7 @@ mod flash;
 mod blitz; // lane B154 (blitz-ui)
 mod formation; // lane B117 (formation)
 mod equipment; // lane B153 (equipment-page)
+mod equipment_table; // lane B449 (auto-sale-marks)
 mod party_picker; // lane B150 (party-picker)
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page)

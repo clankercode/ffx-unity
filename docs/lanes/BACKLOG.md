@@ -3932,3 +3932,122 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffxu.autobattle.hold(true)` or the game takes the turn after 300 updates; (e) `ffxu.files` reads cap at 256 KiB
   while logs grow to 2 MiB; (f) B431 (API 30) must order its events before AutoBattleTurn/AutoBattleChanged and
   update ModdingTests' CurrentApi; (g) not run live: Step, Yojimbo gil prompt under takeover, chest with no thief.
+- B435 small-ui-fixes-3 LANDED c7353f496 (glm54-medium review: land with follow-ups, 10 fixes: doubled legend
+  arrow, pointer/Logs/empty-page reach to the bar, mouse 4 read twice, overlay label box, Sisters card alloc, NavMap
+  HELP 1.44x, French gear names 11 px; batch 57 POSTLAND OK 496/496). Owner check 389. Follow-ups: (a) Theater
+  "X / B cancels" is fixed text, not built from bindings (circle on PlayStation); (b) it hides when Skip FMV is off;
+  (c) no live still of the Theater hint or the 11 px names; (d) overlay name y still `y * hs`; sidebar-overlay labels
+  seen live at 16:9 only; (e) the Aeons page shows one model for the Magus Sisters; (f) an uncapped note could push
+  the Mods bar off screen.
+- B426 menu-models-sharp LANDED 7763d7782 (Opus-high review: land with follow-ups; party-picker models drawn at
+  their on-screen size, Tidus faces the camera, weapons kept on screen, render targets 164 -> 22 MB; batch 58 POSTLAND
+  OK). Owner check 390. Follow-ups: (a) the Status-page strip keeps the picker-sized atlas (up to 64 MB) for ~90 px
+  thumbnails; (b) the seven per-cell resolve passes could be batched (~0.1 ms GPU); (c) Tidus first at 16:9 is drawn
+  at ~80% and the lineup ~30% shorter: owner's choice (390); (d) `focus * 0.45` slows every member's focus turn.
+- B431 ability-unlearn LANDED 2b547323e (Opus-high review: land with follow-ups, fixes 7c604fa1e cheats-off/mod-off
+  still edited the game, 77a471530 grid_taught from panel.bin, 0e9d09aee 0 B/frame, self-test stills; API 30 beside
+  API 31). Owner check 391. Follow-ups: (a) a cheat refusal in battle shows only on the Esc › Mods note: mod toasts
+  need a battle-safe spot; (b) no live run moves the cursor between the two presses (EditMode covers it); (c) live
+  cost lines are process-wide: a per-system GC counter would give a real number.
+- B411 auto-battle-results LANDED 38534c4dc (glm54-medium review: land with follow-ups, fix d62dae5a2 no Confirm
+  while a script page is up, also for B402's empty-results skip, + 7 tests; batch 60 POSTLAND OK 225/225). Owner check
+  392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
+  are not seen by the page wait; (c) a message window that stays open holds both skips.
+- B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.
+- B434 evrae-summon-stuck LANDED 84068bea8 (Opus-high review: land with follow-ups, 3 fixes f3878a480 summon wait ends
+  when its asks stop, f84ddcb7b END_KIND 5 only after 120 still updates, 859b75584 Cancel never strands; native
+  939/0/4; live 6/6; sweep 3/3; batch 62 POSTLAND OK 534/537, 3 skipped). Owner check 394. Follow-ups: (a) Cancel
+  during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
+  load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
+  (d) mirror the native forced-end line into the Unity log.
+- B439 yuna-wedding-outfit LANDED 4c224f315 (Opus-high review: land with follow-ups, no fixes; ids checked from game
+  data: c121/c043 are the dress, c122/c044 Seymour's; tests fail first shown; batch 63 POSTLAND OK 470/479, 9
+  skipped). Owner check 397. Follow-ups: (a) authored cloth chain for the dress's back panel (with B438
+  costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
+  for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
+  devsave 105, a +10 mesh leak-test blip once.
+- B430 results-stolen LANDED 43a3ac305 (glm54-high review: land with follow-ups; fixes 389e80b5c long band vs held
+  list at 150%, bce0398fe counts above 255, self-test fixes 490921699/3d8c01524/b1208fb72/bdb87478f/e64d1e1d8/
+  5e917b515/82a57015c/fe19890c8; native 966/0/4, batch 64 POSTLAND OK 345/345, sweep 3/3). Owner check 398.
+  Follow-ups: (a) results with seven characters and eight items don't fit at UI 150% on 16:9 (item row 533 vs column
+  509; needs a row fit or a "more" line) and the seven-character exchange tray sometimes overruns at 150%; (b) empty
+  "AP earned" heading on a page with no AP rows; (c) not run live: Mug, 99 count, several thieves, multipart gap,
+  game over / room change resets; (d) ComputeHeldChromeHeight leaves the title's 4 px margin out; (e) battle UI
+  self-test misses results on a busy box; (f) tmc/xleft.sh should clean up dead launches' virtual displays when the
+  home disk fills (x-left home at 100%, 2026-12-16).
+- B412 capture-float LANDED 3ca33083b (merge 5f44044a8; glm54-high review: land with follow-ups; fixes 550d8b862
+  float_word false outside battle, c48535fc0 HUD view kept after a group or badge used it, bb0bed423 eight pinning
+  tests; EditMode 419/419, live ring capture + no-capture PASS on developer save 7; batch 65 POSTLAND OK 418/419,
+  1 skip). Mod API 32 (ffxu.float_word). Owner check 399. Follow-ups: (a) the UI budget's limit message names every
+  budgeted call `ffxu.ui.<name>` (class-wide, older than the lane); (b) the 8 live word slots are shared, so a
+  flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
+  and a layout pin only, never side by side on a build; (d) run folders checked
+  2026-12-16: none left on x-boss or x-left.
+- Lead fix 31e6a2dbd (owner report on build 208, nagi00_a): the B430 merge 6e4cc34de left `ffxu_autobattle_state`
+  without its `[DllImport]`, so with F4 auto battle on every call threw "Method has zero rva"; the battle HUD's tick
+  failed every update (field menu, shops, arena and messages stopped drawing; FFXU's own input switched off), and
+  `BattleData.AutoBattleWanted` stayed true after the battle. Guards: NativeExportsTests.EveryExternMethodHasAnImport
+  (red 48/49 without the fix, green 50/50) and SmartAutobattleReviewTests.TheWantedFlagIsClearedOutsideABattle.
+  Owner check 400. Follow-ups: (a) one failing view in Ui.LateUpdateCore stops every view after it: tick each view in
+  its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
+  native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
+  warning in the compile log.
+- B442 hair-motion LANDED 2da8c3753 (Opus-medium review: land with follow-ups, fix ff0307ae8: the rest velocity is
+  low-passed (1/30 s) so the stop swing is the same at every draw rate when the game moves in 30 Hz steps; driver
+  0.29 ms, 0 B). Owner check 401. Follow-ups: (a) c107's HD braids in the mtgz08/mtgz02 cutscenes (owner check; no
+  devsave); (b) x2_c202 (FFX-2 Yuna) missing from the pivot census cache: check its chain count; (c) x2_c001's cloth
+  chains name elements missing from the glb (B438); (d) x-left has no FFX2_Data.vbf, so FFX-2 model runs need x-boss.
+- B447 seymour-pyreflies LANDED 056810630 (Opus-medium review: land with follow-ups, 3 fixes: a fade-in is not a
+  death, a Load in the same room ends the fade, the held body is let go). Owner check 402. Follow-ups: (a)
+  PoseSelfTest `--pose-walk` goes on walking after the watched room, so the scene takes control and the run times out
+  in phase 0 after the clip: stop the walk at the watched room or end with PASS once the `--pose-clip-fade` clip is
+  done; (b) table rows, each needing a developer save and a traced room/model: Seymour's first end (Macalania
+  Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
+  on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
+  fire it (none known for mtgz02).
+- B443 speed-fixes LANDED 8fbdca981 (Opus-high review: land with follow-ups, 2 fixes: the cloister skip keeps a speed
+  picked by hand; the fold cap no longer flips 8/9 on a tick boundary; plus a skip-block census under the open-line
+  rule). Yunalesca ×4 13.0 vs 8.5 updates/s at −8% ticks/s, ×8 12.7 vs 9.2 at −11%; game clock unchanged. Owner check
+  403. Follow-ups: (a) dome04's voiced line held open at a wait has no developer save (owner check); (b) the `7b@N`
+  host-cost battle stalls at ×4 in both modes ("waiting for the battle to start"), a harness issue from before the
+  lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
+  right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
+  the battle start).
+- B454 scrollto-safe LANDED a8ffdd42d (65cf9e4c9; glm54-medium review: land with follow-ups, 2 fixes: ModActionsView.Tick
+  follows the cursor's row after a rebuild instead of dropping the re-scroll; the bare-ScrollTo scan reads all of
+  Assets/FFXU, skips comments, tests itself). From the owner's build 208 log (5 ArgumentExceptions). Batch 69 POSTLAND
+  OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
+  view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
+  next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
+- B451 navmap-radar-smooth LANDED d5eb34eff (609ae5b81; glm53-flash review: land with follow-ups, fix 30d21e7a1: a latched
+  cyclic loop stops drawing once the game stops stepping it). Cyclic 2D texture loops seen wrapping are drawn off a
+  real-time playhead at their ×1 rate with adjacent-frame blending (shared `TextureAnimations.cs`, map2d opt-in).
+  Retake CSVs: fixed ×1 blends on 359/365 frames, max step 0.33 frame; baseline sits on the 12° grid with 24° steps.
+  Probe ×1 0.51 / ×3 0.50 rev/s. Owner check 405. Follow-ups: (a) the `--airship-clip` capture records a dark frame
+  (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
+  (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
+  and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
+
+- **B446 mod-actions-scroll LANDED 09ed8f75b** (lead review: land with follow-ups, 1 fix 5c46b7a73: description 16 px
+  in a 44 px box, status 15 px in 22 px; 90/90). Rich rows and inline buttons pick on mouse PointerMove only, so a
+  scroll under a still pointer no longer moves the cursor back. Owner check 408. Follow-up: the lane's stills predate
+  the size fix.
+
+- **B452 capture-count LANDED 1eff56f82** (glm54 review: land with follow-ups, fix 8f9b23444: a kept place answers
+  only for the fiend kind drawn there; 321/321). `CAPTURED n/10` over the fiend. Owner check 407. Follow-ups:
+  (1) two fiends of one kind in one battler number inside the 1 s grace can't be told apart (needs a per-number
+  generation or identity hash); a capture the badge missed (mod reload) words one count low; (2) the frame allocates
+  ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
+  (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
+  drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
