@@ -856,6 +856,61 @@ mod tests {
     }
 
     #[test]
+    fn under_the_open_rule_every_block_holds_over_an_open_voiced_line() {
+        // review of B443: the census of every refusal with the open rule's own kind of line (voiced, mode 0), so a
+        // block can't be lost for the lines B443 newly taps: shops, name entry, saves, movies, menus, battles, pause
+        const TO_NORMAL: u32 = 0x008b_64a0;
+        let open_line = || {
+            let f = Fake::default();
+            f.window(0, 2, 0, 0);
+            f.put(ATEL_MSG_WINDOWS + 0x18, &0x2002u32.to_le_bytes());
+            f.put(TO_MSG_WINDOWS, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_0000, &1u16.to_le_bytes());
+            f.put(0x0400_002e, &2u16.to_le_bytes());
+            f.put(0x0400_00fc, &TO_NORMAL.to_le_bytes());
+            f
+        };
+        let open = |f: &Fake| sample_with(f, 0, PressRule::Open);
+        let free = open_line();
+        assert_eq!(open(&free).waiting, 1, "the line is one the open rule taps");
+        assert!(!open(&free).blocked);
+        let cases: [(u32, &[u8], &str); 17] = [
+            (BTL_STATUS, &[1], "battle"),
+            (BATTLE_PENDING, &[1], "battle starting"),
+            (MENU_MAIN_MASK, &0x4000u32.to_le_bytes(), "name entry"),
+            (MENU_MAIN_MASK, &0x1000u32.to_le_bytes(), "shop"),
+            (MENU_MAIN_MASK, &0x2000u32.to_le_bytes(), "shop (second kind)"),
+            (MENU_OPEN, &1u32.to_le_bytes(), "menu open"),
+            (MENU_OPEN_WORD, &1u32.to_le_bytes(), "menu open word"),
+            (MENU_DUMMY_CONTROLER_FLAG, &[1], "dummy controller"),
+            (PAUSE_ON, &[1], "paused"),
+            (SAVE_MACHINE_STATE, &1u32.to_le_bytes(), "saving"),
+            (SAVE_MACHINE_STATE, &0xbu32.to_le_bytes(), "loading"),
+            (SAVE_MACHINE_STATE, &0x15u32.to_le_bytes(), "save merge"),
+            (SAVE_SCREEN_STATE, &1u32.to_le_bytes(), "save screen"),
+            (MESSAGE_WINDOW_MODE, &1u32.to_le_bytes(), "movie subtitles"),
+            (CTRL_WORK, &[CTRL_CONTROL], "player control"),
+            (ATEL_BANK, &[1], "menu bank"),
+            (CURRENT_MAP, &NEVER_PRESS_MAPS[0].to_le_bytes(), "title / Blitzball map"),
+        ];
+        for (addr, bytes, label) in cases {
+            let f = open_line();
+            f.put(addr, bytes);
+            let s = open(&f);
+            assert!(s.blocked, "{label}");
+            assert!(!Pacer { active: true, ..Pacer::default() }.step(true, s), "{label}: no press");
+        }
+        let movie = open_line();
+        movie.put(FMV_MANAGER, &0x0600_0000u32.to_le_bytes());
+        movie.put(0x0600_06d0, &[1]);
+        assert!(open(&movie).blocked, "a movie playing");
+        let esc = open_line();
+        esc.put(ESC_MENU, &0x0500_0000u32.to_le_bytes());
+        esc.put(0x0500_0070, &[1]);
+        assert!(open(&esc).blocked, "the Esc menu up");
+    }
+
+    #[test]
     fn the_press_rule_comes_from_the_command_line() {
         assert_eq!(PressRule::from_args(["ffxu"]), PressRule::Open);
         assert_eq!(PressRule::from_args(["ffxu", "--cutscene-skip-press=waiting"]), PressRule::Waiting);
