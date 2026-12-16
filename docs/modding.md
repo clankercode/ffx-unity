@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (36) |
+| `ffxu.api` | 1 | the API version this FFXU runs (37) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1771,10 +1771,11 @@ Its checkbox row opens the **Party Status** window: a table (Member, S.Lv, S.Lv 
 `ffxu.party.progress()`, set again on `party_changed`; draggable, `closable`, `remember`, and shown in the field, in
 battle and over the Esc menu (`StreamingAssets/mods/grant-ap/main.lua`, section 6).
 
-## API version 36
+## API version 37
 
-`api = 36` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 35 stays; a mod at `api = 35` or lower
-sees none of the API 36 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window.)
+`api = 37` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 35 stays; a mod at `api = 35` or lower
+sees none of the API 37 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window; API 36 is
+lane B457's, save-editor-4.)
 
 A mod can put its own markers on the minimap and the room map, and can read the Jecht Spheres the rooms' event
 scripts place. Both tables are read-only.
@@ -1837,7 +1838,7 @@ table above says which room each is in.
 
 ### The bundled mod: Jecht Spheres
 
-`StreamingAssets/mods/jecht-spheres` (`api = 36`, on by default) marks with a star every sphere the current room's
+`StreamingAssets/mods/jecht-spheres` (`api = 37`, on by default) marks with a star every sphere the current room's
 event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
 placed spheres the save holds). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
 chest does. A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods › Jecht Spheres ›
@@ -1900,7 +1901,7 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
-- EditMode `ModdingTests` (`ModdingApi36Tests.cs`) and native `jecht_spheres` tests (API 36, lane B436): API 35
+- EditMode `ModdingTests` (`ModdingApi37Tests.cs`) and native `jecht_spheres` tests (API 37, lane B436): API 35
   isolation; `set` (a replace, each icon, a named and a `#rrggbb` colour, the size clamp, `done`), `list` rows
   (read-only, kept until a marker changes), `remove`, `clear`; 18 refusals with nothing kept; each mod's markers its
   own, the map draws only the room's, and they go when the mod stops; 16 a mod and 64 over every mod; `here()` and

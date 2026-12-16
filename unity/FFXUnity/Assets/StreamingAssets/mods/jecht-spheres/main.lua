@@ -1,4 +1,4 @@
--- Jecht Spheres (FFXU's own Lua mod, API 36): on the minimap and the room map, marks every Jecht Sphere the current
+-- Jecht Spheres (FFXU's own Lua mod, API 37): on the minimap and the room map, marks every Jecht Sphere the current
 -- room's event script places and the game shows now (the save does not hold its bit and the story is past its gate);
 -- a sphere the save holds stays dimmed, or leaves the map, as the Collected spheres setting says (Settings › Mods).
 -- A sphere still to take is kept on the minimap's rim when it lies beyond the edge, as a chest is; a taken one is not.
