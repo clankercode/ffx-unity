@@ -161,6 +161,13 @@ namespace FFXU.Runtime
         // frame rate or the machine's load.
         private readonly int[] _queued = new int[256];
         private readonly int[] _queuedHold = new int[256];
+        // Lane B476 (menu-cursor-sound): which of a key's queued presses are extra taps of a walk FFXU makes for the
+        // player (a bit per press, in queue order), and whether the one held now is. Such a tap is fed quiet: one walk
+        // of the game's cursor is one move of the player's and sounds once.
+        private readonly uint[] _queuedQuiet = new uint[256];
+        private readonly bool[] _holdQuiet = new bool[256];
+        /// <summary>Lane B476: presses of each scan code fed to the game as a quiet extra tap of a walk, for the checks.</summary>
+        internal static readonly int[] QuietTapsFed = new int[256];
         private readonly long[] _holdUntil = new long[256];
         private readonly long[] _holdLastUpdate = new long[256];
         private readonly long[] _upUntil = new long[256];
@@ -633,6 +640,7 @@ namespace FFXU.Runtime
         public void TapUpdates(int scan, int updates, bool quiet)
         {
             if ((uint)scan > 255 || scan <= 1 || _pcCaptured || scan == DroppedTapScan) return;
+            if (quiet) _queuedQuiet[scan] |= 1u << Math.Min(_queued[scan], 31); // the tap's place in the queue
             _queued[scan]++;
             _queuedHold[scan] = Math.Max(1, updates);
         }
@@ -643,6 +651,8 @@ namespace FFXU.Runtime
             if ((uint)scan > 255) return;
             _taps[scan] = 0;
             _queued[scan] = 0;
+            _queuedQuiet[scan] = 0;
+            _holdQuiet[scan] = false;
             _holdUntil[scan] = 0;
             _holdLastUpdate[scan] = 0;
             _holdLastProgress[scan] = 0;
@@ -731,6 +741,9 @@ namespace FFXU.Runtime
             if (_holdUntil[scan] == 0 && _queued[scan] > 0 && update >= 0 && upDone && focused)
             {
                 _queued[scan]--;
+                _holdQuiet[scan] = (_queuedQuiet[scan] & 1) != 0;
+                _queuedQuiet[scan] >>= 1;
+                quiet = _holdQuiet[scan];
                 _holdUntil[scan] = update + _queuedHold[scan];
                 _holdLastUpdate[scan] = update;
                 _holdLastProgress[scan] = now;
@@ -1043,7 +1056,17 @@ namespace FFXU.Runtime
                 // sending input, the taps go on in an unfocused window (down[] is empty there: the player's keys wait).
                 bool next = KeyThisFrame(i, down[i], taps, update, now, paused);
                 if (next == _sentKeys[i]) continue;
-                if (next) PressesSent[i]++;
+                if (next)
+                {
+                    PressesSent[i]++;
+                    // Lane B476: an extra tap of a walk FFXU makes for the player goes down quiet, unless the player is
+                    // holding that key too: then the press is theirs, and sounds.
+                    if (_holdQuiet[i] && !down[i])
+                    {
+                        QuietTapsFed[i]++;
+                        game.CursorSoundQuiet();
+                    }
+                }
                 game.ScanInput(i, _sentKeys[i] = next);
             }
             if (_hasFrameKeyTransitions)

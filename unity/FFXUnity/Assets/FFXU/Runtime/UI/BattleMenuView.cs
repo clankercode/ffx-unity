@@ -1140,6 +1140,7 @@ namespace FFXU.Runtime.UI
             _reserveAttempts = 0;
             _reserveLastRequest = Time.realtimeSinceStartupAsDouble;
             _reserveIntent.Set(row, confirm);
+            _reserveWalk.Begin(); // lane B476: one move of the player's
         }
 
         private CursorWalk _reserveWalk; // lane B476: the reserve list walk's quiet rule
@@ -1157,10 +1158,11 @@ namespace FFXU.Runtime.UI
             if (host.View.Current is not { } state) return;
             if (_reserveWaiting && unchecked(state.Update - _reserveSentAt) < 5) return;
             _reserveWaiting = false;
+            _reserveWalk.Observe(_reserveCursor); // lane B476
             int scan = _reserveIntent.Next(_reserveCursor, false);
             if (scan == 0) return;
             _reserveAttempts++;
-            host.TapUpdates(scan, 2, false);
+            host.TapUpdates(scan, 2, _reserveWalk.Quiet(CursorWalk.MovesCursor(scan)));
             _reserveSentAt = state.Update;
             _reserveWaiting = true;
         }

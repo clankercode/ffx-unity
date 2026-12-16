@@ -110,6 +110,7 @@ namespace FFXU.Runtime.UI.Arena
         private void StartGoal(GoalKind kind, int targetRec, ArenaState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _targetRec = targetRec;
             _singleScan = 0;
             _originPage = state.Page;
@@ -123,6 +124,8 @@ namespace FFXU.Runtime.UI.Arena
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever the menu closes, blocks, or the player acts.
         /// </summary>
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(ArenaState state, bool maskUp, bool blocked, bool playerActed, double now) =>
             NextScan(state, maskUp, blocked, playerActed, now, out _);
@@ -136,6 +139,7 @@ namespace FFXU.Runtime.UI.Arena
         {
             quiet = false;
             if (_goal == GoalKind.None) return 0;
+            _walk.Observe((int)state.Page, state.TargetRec); // lane B476
             if (blocked || playerActed || !maskUp || !state.Open || !state.Ready || state.Busy
                 || now - _startedAt > 4.0 || _attempts > 48)
             {
@@ -171,7 +175,7 @@ namespace FFXU.Runtime.UI.Arena
                     int scan = _singleScan;
                     bool isCommit = scan == ScanConfirm || scan == ScanCancel;
                     Clear();
-                    return Emit(scan, state, isCommit, now);
+                    return Emit(scan, state, isCommit, now, out quiet);
                 }
                 case GoalKind.FocusItem:
                 {
@@ -186,7 +190,7 @@ namespace FFXU.Runtime.UI.Arena
                         Clear();
                         return 0;
                     }
-                    return Emit(dirScan, state, false, now);
+                    return Emit(dirScan, state, false, now, out quiet);
                 }
                 case GoalKind.ConfirmItem:
                 {
@@ -197,7 +201,7 @@ namespace FFXU.Runtime.UI.Arena
                         return 0;
                     }
                     Clear();
-                    return Emit(ScanConfirm, state, true, now);
+                    return Emit(ScanConfirm, state, true, now, out quiet);
                 }
                 case GoalKind.AnswerDialog:
                 {
@@ -214,10 +218,10 @@ namespace FFXU.Runtime.UI.Arena
                             Clear();
                             return 0;
                         }
-                        return Emit(dirScan, state, false, now);
+                        return Emit(dirScan, state, false, now, out quiet);
                     }
                     Clear();
-                    return Emit(ScanConfirm, state, true, now);
+                    return Emit(ScanConfirm, state, true, now, out quiet);
                 }
                 default:
                     Clear();
@@ -225,8 +229,9 @@ namespace FFXU.Runtime.UI.Arena
             }
         }
 
-        private int Emit(int scan, ArenaState state, bool isCommit, double now)
+        private int Emit(int scan, ArenaState state, bool isCommit, double now, out bool quiet)
         {
+            quiet = false;
             if (scan <= 0) return 0;
             _attempts++;
             _waiting = true;
@@ -241,6 +246,7 @@ namespace FFXU.Runtime.UI.Arena
                 _commitTarget = state.TargetRec;
                 _commitAt = now;
             }
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

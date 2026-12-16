@@ -173,6 +173,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void Begin(Goal goal, int target, bool confirm, AbilitiesState s, double now, ushort command)
         {
             _goal = goal; _target = target; _confirm = confirm; _tapScan = 0;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _originTarget = s.TargetOpen; _originChr = s.Chr;
             _originCtrl = s.CtrlState; _originCommand = command;
             _originSingle = s.TargetSingle; _originAeons = s.TargetAeons;
@@ -191,6 +192,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>The next tap to send this frame (0 none). <paramref name="playerActed"/> hands control back at once.</summary>
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(AbilitiesState s, bool menuOpen, bool blocked, bool playerActed, double now) =>
             NextScan(s, menuOpen, blocked, playerActed, now, out _);
@@ -210,6 +213,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Clear();
                 return 0;
             }
+            _walk.Observe(ActiveCursor(s), s.PlayerPos, s.Chr); // lane B476
             // the window must be the one the goal was planned in (a cast or a cancel moved on: stop)
             if (s.TargetOpen != _originTarget) { Clear(); return 0; }
             if (_goal == Goal.Cell && (s.CtrlState != AbilitiesState.CtrlList || s.Chr != _originChr))
@@ -244,6 +248,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitCursor = ActiveCursor(s);
             _commitChr = s.Chr;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 
