@@ -1699,6 +1699,15 @@ Every `result` also has `name`: the item's or key item's name in the player's la
 The bundled **Save Editor** mod's **Items, Key Items & Primers** section (under "The bundled mod: Save Editor") is
 built on these calls.
 
+Tests: EditMode `SaveEditorTests` (the API 36 gate, read-only tables, the typed edit queue and its answers, refusal
+toasts, the bundled mod's 7 sections, 0 B between events) and `NativeExports` (no new export); native rule tests in
+`save_editor/items.rs` (exact bytes for an item count, an add and a removal, a key item bit, a primer bit and its
+letter, the game's own item routine on the developers' saves, the catalogue walk against the shipped kernel table, and
+the story list rebuilt from the shipped event scripts). Live: `--selftest-save-editor-lists --devsave=108 --mods`
+opens the window from Esc › Mods, sets a count, adds and removes an item, holds a key item, releases a story key item
+on the second press, toggles a primer and watches the Primer Helper's window follow, then saves in game, reloads and
+checks that every edit stayed.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
