@@ -83,6 +83,11 @@ namespace FFXU.Runtime.UI
         private bool _popTimed;
         private int _popMap = -1, _popLook = -1;
         private string _popLevel = null;
+        // lane B472: a number alive when a battle's updates stopped may be listed again in the next battle's first
+        // ones (a battle begun from the field empties the game's list; an event battle following one may not). That
+        // battle's first read takes them as ghosts: each keeps a pop that is never drawn while the game lists it
+        private bool _popInBattle, _popGhostRead;
+        private readonly List<Pop> _ghosts = new(4);
         /// <summary>For the checks: a drawn damage number's battler, text, visibility and placed position/box.</summary>
         internal bool PopInfo(int index, out int battler, out string text, out bool shown, out Rect bound, out float left, out float top)
         {
@@ -343,12 +348,16 @@ namespace FFXU.Runtime.UI
         /// room change or the battle's end (its results or the field again) clears every number, the Classic/Remastered
         /// switch FFXU's copies. Under the game's own menu (<paramref name="battle"/> false) nothing is drawn, as
         /// before; what is tracked waits for the menu to close, its clock held (<see cref="_popTimed"/>).
+        /// Lane B472: a battle's first read takes every number then listed as one of the last battle's, never drawn.
         /// </summary>
         internal void ReadPops(Snapshot s, bool fast, bool battle, float alpha, bool cut)
         {
             if (s.World.Map != _popMap || s.World.Level != _popLevel) { _popMap = s.World.Map; _popLevel = s.World.Level; ClearPops(); }
             if (Looks.LiveLook.Revision != _popLook) { _popLook = Looks.LiveLook.Revision; DropLingering(); }
             if (!s.World.Battle || s.Menus.BattleEnd.Open) ClearPops();
+            // lane B472: a battle's first read: every number listed was alive when the last battle's updates stopped
+            if (s.World.Battle && !_popInBattle) _popGhostRead = true;
+            _popInBattle = s.World.Battle;
             _popCount = 0;
             _popTimed = battle;
             if (!battle) return;
@@ -390,12 +399,38 @@ namespace FFXU.Runtime.UI
             _popFast = fast;
             if (clock != 0f)
                 for (int i = 0; i < drawn.Count; i++) if (drawn[i].OnClock) drawn[i].Real += clock;
+            for (int i = 0; i < _ghosts.Count; i++) _ghosts[i].Seen = false;
+            // lane B472: this battle's first read: every number the game lists was alive when the last battle's
+            // updates stopped, so each takes a pop that is never drawn
+            if (_popGhostRead)
+            {
+                _popGhostRead = false;
+                for (int i = 0; i < count; i++)
+                {
+                    if (numbers[i].Age >= numbers[i].Life) continue;
+                    var g = TakePop();
+                    g.Born(numbers[i], fast);
+                    // Born leaves a reused pop's old key: a ghost takes its own number's, or it never matches
+                    g.Value = numbers[i].Value; g.Word = numbers[i].Word; g.Digits = numbers[i].Digits;
+                    g.Colour = numbers[i].Colour; g.Style = numbers[i].Style;
+                    g.Seen = false; // the loop below lists it, as a carried number
+                    _ghosts.Add(g);
+                }
+            }
             // The game's list is the oldest first, and the oldest is matched first: each number takes the oldest drawn
             // number of its text that can be it. A new one beside an older one of the same text never takes that one's
             // place (matched first, it took the older number's clock and left the older one a new one).
             for (int i = 0; i < count; i++)
             {
                 var n = numbers[i];
+                // lane B472: a ghost grown older is that number of the last battle again (at any age), never a new one
+                Pop ghost = null;
+                for (int k = 0; k < _ghosts.Count; k++)
+                {
+                    var g = _ghosts[k];
+                    if (!g.Seen && g.Continues(n) && (ghost == null || g.GameAge > ghost.GameAge)) ghost = g;
+                }
+                if (ghost != null) { ghost.Listed(n); _popOf[i] = null; continue; }
                 // as before lane B330: a number's first update (age 0) and one at or past its life are not drawn. The
                 // game unlinks a record past its life, so it lists a number once more, at its life
                 if (n.Age < 1 || n.Age >= n.Life) { _popOf[i] = null; continue; }
@@ -414,6 +449,8 @@ namespace FFXU.Runtime.UI
                 _popOf[i] = best;
             }
             for (int i = 0; i < drawn.Count; i++) { var p = drawn[i]; if (p.Live && !p.Seen) p.Live = false; }
+            // lane B472: a ghost the game no longer lists is gone for good
+            for (int k = _ghosts.Count - 1; k >= 0; k--) if (!_ghosts[k].Seen) { Retire(_ghosts[k]); _ghosts.RemoveAt(k); }
             // the draw order, the oldest first, so the newer stack over the older (Above counts the older ones over a
             // battler): FFXU's copies, then the game's numbers in its order. The game's own numbers go when it drops
             // them; a copy at its life.
@@ -495,6 +532,8 @@ namespace FFXU.Runtime.UI
         {
             for (int i = 0; i < _tracked.Count; i++) Retire(_tracked[i]);
             _tracked.Clear();
+            for (int i = 0; i < _ghosts.Count; i++) Retire(_ghosts[i]);
+            _ghosts.Clear();
             _popFast = false;
         }
 

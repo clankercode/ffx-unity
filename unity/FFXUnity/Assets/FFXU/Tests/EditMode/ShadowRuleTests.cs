@@ -636,7 +636,9 @@ namespace FFXU.Tests.EditMode
             {
                 ShadowSettings.Material(tuft, "map");
                 Assert.That(tuft.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a cut card takes the shadow");
-                Assert.IsFalse(tuft.GetShaderPassEnabled("ShadowCaster"), "the map's own part still never casts as a whole");
+                // lane B474: the cut card has the caster pass (an overhead deck of cards casts), but a part of cards
+                // alone still never casts as a whole (HasMapShadowMaterial wants a solid surface)
+                Assert.IsTrue(tuft.GetShaderPassEnabled("ShadowCaster"), "a cut card has the caster pass");
                 Assert.IsTrue(ShadowSettings.PlantCasts(tuft), "the foliage copy of a cut card casts");
             }
             finally { Object.DestroyImmediate(tuft); }

@@ -2,6 +2,8 @@
 // a net draws shut, holds, then rises away. Fixed slots and pooled labels: nothing is allocated once a word has started
 // and nothing is done while no word is live. OVERKILL's letters (B338) go through the same layout and placement.
 using System;
+using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 
 namespace FFXU.Modding
@@ -126,6 +128,8 @@ namespace FFXU.Modding
             internal uint Rgb;
             internal float Size, Spacing, Duration, Rise, X, Y, Scale, Glow;
             internal double Start;
+            /// <summary>Whether the word was drawn in the frame just drawn (false while the HUD is hidden).</summary>
+            internal bool Drawn;
             /// <summary>Where the word is drawn (canvas pixels) and half its battler's drawn height when it started.</summary>
             internal float Ax, Ay, Reach;
             /// <summary>The generation of the mod's HUD when the word started: a stop or ffxu.draw.clear() moves it on.</summary>
@@ -181,6 +185,25 @@ namespace FFXU.Modding
 
         // ---- starting, following and ending --------------------------------------------------------------------------
 
+        /// <summary>
+        /// Lane B478, for <c>--float-word-trace</c>: what the view last did with a word (started, dropped, ended, cleared),
+        /// until the runtime's trace prints it. Nothing is written while that trace is off.
+        /// </summary>
+        internal string WordNote { get; private set; }
+
+        private void NoteWord(string note)
+        {
+            if (ModRuntime.WordTrace) WordNote = WordNote == null ? note : WordNote + "; " + note;
+        }
+
+        /// <summary>The notes since this was last asked (null: none), for the runtime's next trace line.</summary>
+        internal string TakeWordNote()
+        {
+            string note = WordNote;
+            WordNote = null;
+            return note;
+        }
+
         private void ConsumeFloatWords(double now, bool battle)
         {
             var list = _host.HudWords;
@@ -190,7 +213,8 @@ namespace FFXU.Modding
                 var t = list[i];
                 if (t.Seq <= _lastWordSeq) continue;
                 _lastWordSeq = t.Seq;
-                if (battle && _host.Find(t.ModId) is { Running: true } mod) StartWord(t, mod.HudClearSeq, now);
+                if ((battle || _host.BattleTail) && _host.Find(t.ModId) is { Running: true } mod) StartWord(t, mod.HudClearSeq, now);
+                else if (ModRuntime.WordTrace) NoteWord($"not started '{t.Text}'@{t.Battler}: {(battle ? "its mod stopped" : "not in a battle")}");
             }
             _host.ClearConsumedWords(_lastWordSeq);
         }
@@ -204,6 +228,7 @@ namespace FFXU.Modding
             if (!TryWordAnchor(t.Battler, t.Anchor, out float ax, out float ay, out float reach))
             {
                 _wordsDropped++;
+                if (ModRuntime.WordTrace) NoteWord($"dropped '{t.Text}'@{t.Battler}: nothing to float over");
                 return false;
             }
             WordSlot w = null;
@@ -228,7 +253,9 @@ namespace FFXU.Modding
             if (w == null) w = _words[modLive >= ModHost.MaxHudWordsPerMod && oldestMod >= 0 ? oldestMod : oldestAny];
 
             if (!w.Live) _liveWords++;
+            else if (ModRuntime.WordTrace) NoteWord($"ended '{w.Text}'@{w.Battler}: its slot was taken");
             w.Live = true;
+            w.Drawn = false;
             w.ModId = t.ModId;
             w.Battler = t.Battler;
             w.ClearSeq = clearSeq;
@@ -256,14 +283,27 @@ namespace FFXU.Modding
             w.Ay = ay;
             w.Reach = reach;
             _wordsStarted++;
+            if (ModRuntime.WordTrace) NoteWord($"started '{t.Text}'@{t.Battler}");
             return true;
         }
 
-        /// <summary>Clears every live word (the battle ended, the view goes away).</summary>
+        /// <summary>Clears every live word (another battle began, the room changed, the view goes away).</summary>
         private void ClearFloatWords()
         {
+            int live = _liveWords;
             for (int i = 0; i < _words.Length; i++) if (_words[i] != null) _words[i].Live = false;
             _liveWords = 0;
+            if (live > 0 && ModRuntime.WordTrace) NoteWord($"cleared {live} live word(s)");
+        }
+
+        /// <summary>Lane B472: the live words over one battler go (another monster took its slot).</summary>
+        private void ClearBattlerWords(int battler)
+        {
+            for (int i = 0; i < _words.Length; i++)
+            {
+                var w = _words[i];
+                if (w != null && w.Live && w.Battler == battler) { w.Live = false; _liveWords--; }
+            }
         }
 
         /// <summary>The word's battler on the canvas now; false when it is not drawn (then the word keeps its last place).</summary>
@@ -286,10 +326,11 @@ namespace FFXU.Modding
         private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
         /// <summary>
-        /// Pass 3c (lane B412): follows and draws the live float words. Words outlive nothing: one whose mod stopped or
-        /// cleared its HUD, or whose time is up, ends here. Returns whether any is still live.
+        /// Pass 3c (lane B412): follows and draws the live float words. A word ends when its time is up or its mod
+        /// stopped or cleared its HUD; it outlives the battle it was floated in (lane B478). Returns whether any is
+        /// still live.
         /// </summary>
-        private bool DrawFloatWords(bool hidden, bool battle, float scale, double now, double dt)
+        private bool DrawFloatWords(bool hidden, float scale, double now, double dt)
         {
             if (_liveWords == 0) return false;
             bool any = false;
@@ -298,23 +339,50 @@ namespace FFXU.Modding
             {
                 var w = _words[i];
                 if (w == null || !w.Live) continue;
-                if (now - w.Start >= HudFloatWordAnim.TotalSec(w.Duration)
-                    || _host.Find(w.ModId) is not { Running: true } mod || mod.HudClearSeq != w.ClearSeq)
+                w.Drawn = false;
+                if (now - w.Start >= HudFloatWordAnim.TotalSec(w.Duration))
                 {
                     w.Live = false;
                     _liveWords--;
+                    if (ModRuntime.WordTrace) NoteWord($"ended '{w.Text}'@{w.Battler}: its time is up");
+                    continue;
+                }
+                var mod = _host.Find(w.ModId);
+                if (mod is not { Running: true } || mod.HudClearSeq != w.ClearSeq)
+                {
+                    w.Live = false;
+                    _liveWords--;
+                    if (ModRuntime.WordTrace) NoteWord($"ended '{w.Text}'@{w.Battler}: {(mod == null ? "its mod stopped" : "its HUD was cleared")}");
                     continue;
                 }
                 any = true;
-                if (hidden || !battle) continue;
+                if (hidden) continue; // lane B478: a live word is drawn on after its battle, over the results
                 if (now - w.Start < HudFloatWordAnim.TrackSec && TryWordAnchor(w.Battler, w.Anchor, out float ax, out float ay, out _))
                 {
                     w.Ax += (ax - w.Ax) * follow;
                     w.Ay += (ay - w.Ay) * follow;
                 }
                 DrawFloatWord(w, scale, now);
+                w.Drawn = true;
             }
             return any;
+        }
+
+        /// <summary>
+        /// Lane B478, for <c>--float-word-trace</c>: each live word as <c>'TEXT'@battler age alpha drawn|not-drawn</c>,
+        /// appended to <paramref name="sb"/>.
+        /// </summary>
+        internal void TraceWords(StringBuilder sb, double now)
+        {
+            for (int i = 0; i < _words.Length; i++)
+            {
+                var w = _words[i];
+                if (w == null || !w.Live) continue;
+                if (sb.Length > 0 && sb[sb.Length - 1] != ' ') sb.Append("; ");
+                HudFloatWordAnim.Word((float)(now - w.Start), w.Duration, out float alpha, out _, out _, out _, out _);
+                sb.Append('\'').Append(w.Text).Append("'@").Append(w.Battler).Append(" age=").Append((now - w.Start).ToString("F3"))
+                    .Append(" alpha=").Append(alpha.ToString("F2")).Append(w.Drawn ? " drawn" : " NOT drawn");
+            }
         }
 
         /// <summary>One word: its effect around the battler's middle, then the word itself, centred there.</summary>
@@ -461,6 +529,28 @@ namespace FFXU.Modding
             public float X, Y, Reach;
             public float Alpha;
             public double Age;
+            /// <summary>Lane B478: drawn in the frame just drawn (false while the HUD is hidden).</summary>
+            public bool Drawn;
+        }
+
+        /// <summary>
+        /// Lane B478, for the self-test: every live word of <paramref name="modId"/> (any mod when null), as
+        /// <see cref="TryGetLiveFloatWord"/> reads them.
+        /// </summary>
+        public void CopyLiveFloatWords(string modId, double now, List<HudFloatWordInfo> into)
+        {
+            for (int i = 0; i < _words.Length; i++)
+            {
+                var w = _words[i];
+                if (w == null || !w.Live || (modId != null && w.ModId != modId)) continue;
+                var info = new HudFloatWordInfo
+                {
+                    ModId = w.ModId, Text = w.Text, Battler = w.Battler, Style = w.Style,
+                    X = w.Ax, Y = w.Ay, Reach = w.Reach, Age = now - w.Start, Drawn = w.Drawn,
+                };
+                HudFloatWordAnim.Word((float)info.Age, w.Duration, out info.Alpha, out _, out _, out _, out _);
+                into.Add(info);
+            }
         }
 
         /// <summary>The first live word of <paramref name="modId"/> (any mod when null) on <paramref name="battler"/> (any when negative).</summary>
@@ -476,7 +566,7 @@ namespace FFXU.Modding
                 info = new HudFloatWordInfo
                 {
                     ModId = w.ModId, Text = w.Text, Battler = w.Battler, Style = w.Style,
-                    X = w.Ax, Y = w.Ay, Reach = w.Reach, Age = now - w.Start,
+                    X = w.Ax, Y = w.Ay, Reach = w.Reach, Age = now - w.Start, Drawn = w.Drawn,
                 };
                 HudFloatWordAnim.Word((float)info.Age, w.Duration, out info.Alpha, out _, out _, out _, out _);
                 return true;

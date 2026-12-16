@@ -2967,7 +2967,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
      and Sound effects: each changes only its own sounds, at once.
      Result:
-
 425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
      (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
      on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
@@ -3006,6 +3005,79 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      mods show "by FFXU" after the version, small and muted. In a test mod folder, `author = "XertroV"` in `mod.toml`
      shows "by XertroV"; `authors = ["Alice", "Bob"]` shows "by Alice, Bob"; no author shows nothing; a very long
      name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
+     Result:
+
+431. **One cursor sound per move** (B476 menu-cursor-sound, c94bb6fc7). Open a long list in the game's menus (a shop,
+     a PC-menu page, the sphere grid, the gil panel) and make one move that passes several rows: click a row far down,
+     click Max when Yojimbo asks for gil, or click a far sphere-grid node and confirm. Before: the cursor sound played
+     once per row passed. Now: once per move; the confirm sound after it is still there. Your own key or pad taps each
+     sound once, also right after such a move. No other menu sound changed.
+     Result:
+
+432. **Menu figures sized feet to head** (B480 picker-feet-to-head, 36bfda482). Wear the wedding dress (Settings ›
+     Yuna outfit) and open Triangle › Status, Abilities and Equipment, and the party picker. Before: wedding Yuna was
+     shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
+     hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
+
+433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, 0ca95e9dd). Settings › Mods: turn on
+     "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
+     at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
+     ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
+     in the middle of a battle reads as before (owner checks 399 and 407). Known: the word draws under the results'
+     panels, so once the panel is fully up it is faint behind the glass (×4, two fiends); say if it should sit on top.
+     Result:
+
+434. **Heels and boots stand on their soles** (B481 heeled-feet, e2c79d173). Put Yuna in her wedding dress, then in an
+     FFX-2 outfit. Look at her feet up close in battle (Omega Ruins if you can) and in the field, standing, then
+     walking and running. Before: the heel lay flat with the toe lifted in the air. Now: the heel stands on the heel
+     with the toe on the floor; boots sit flat on their soles. Tidus's, Rikku's (FFX and FFX-2) and the others' feet
+     look exactly as before.
+     Result:
+
+435. **Walk as another character** (B483 walk-model-mod, 830f4f634). Esc › Mods › Walking model: pick Yuna, Auron
+     or Rikku, or Yuna's wedding dress. Walk in Besaid in Classic, Remastered and Remastered HD: feet on the ground,
+     Rikku's strips hang. Change rooms: the choice stays. Talk to someone and let a cutscene start: at the first camera
+     cut Tidus comes back with no blank frame, and your pick returns when you have control. In battle, blitzball and
+     mini-games (Jecht Shot, chocobo races, lightning dodge) you see Tidus. Turn the mod off: Tidus comes back at once.
+     Result:
+
+436. **Bridges cast their deck shadow; indoor rooms unchanged** (B474 bridge-shadow, 219bc8ff6). Remastered, shadows
+     on. Cross the Highroad/Oldroad bridge (mihn05): the path under it now shows a full deck shadow with plank gaps,
+     not just the struts. Indoor rooms (Bevelle, Djose temple, the Zanarkand dome corridor) look as before, with no
+     new dark bands from ceiling beams. Town squares with awnings (Luca) and caves (Cavern of the Stolen Fayth) gain
+     at most small shadows under overhangs. Classic is unchanged.
+     Result:
+
+437. **The Esc menu's map preview is never a white box** (B471 pause-map-white, 22432c85d). During a cutscene, open
+     the Esc menu, go to Settings (or any sub-page), file two bug reports from there, then Back to Home: the room map
+     is drawn where it was, no white box. Do the same once after minimising and restoring the window while the menu is
+     open, and once on the field in any room with a map. Close and reopen the menu: the map is still there. File a bug
+     report from Home: the map in its screenshot is the one the page shows. Watch a movie and open the Aeons page: the
+     pictures draw as before, with no flash of an empty picture. If a map ever fails to come back, its frame is empty
+     after about 6 s, never white.
+     Result:
+
+438. **Notes on saves; Capture Helper "Captures here" window** (B473 mods-requests-2, 464cce83e). Esc › Saves,
+     highlight a save, Note: type a line and press Enter. It shows under the name in the list and in the details, and
+     that save is never cleaned up. Clear the box and press Enter to remove it; the save then rotates again unless
+     pinned. Settings › Mods › Capture helper: turn the mod on, then *Region window* on. In a region with arena fiends a
+     small **Captures here** window lists each fiend with `n/10` (dimmed at 10). Drag it where you like; it leaves in
+     towns and at the arena and comes back in the next region. Its [×] turns *Region window* off: the window stays away
+     until you turn the setting on again.
+     Result:
+
+439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
+     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
+     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
+     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
+     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
+     Result:
+
+440. **No grey leftover damage number under an enemy bar** (B472 gray-damage-ghost, 5ae9cb443). With boss bars on,
+     fight the Bevelle Warrior Monks again at ×3, with a 9,999 hit or a kill in the fight before. No grey "-9,999"
+     or other number under a monster nobody has hit, neither when a battle begins nor after a kill when the next
+     monster stands in that place; a blow's own number still rises under the right bar and is gone by the next battle.
+     With Capture Helper on, a capture word still plays over the results and goes when the next battle begins.
      Result:
 
 ## Done

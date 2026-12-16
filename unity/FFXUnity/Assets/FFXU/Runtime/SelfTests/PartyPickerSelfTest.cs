@@ -408,6 +408,8 @@ namespace FFXU.Runtime.SelfTests
             if (picker.Stage.Poses == p0) { Finish(false, $"{name}: members not posed while open"); yield break; }
             Debug.Log($"ffx selftest picker: {name}: {m.Rows.Count} cards, selectable {st.Selectable}, cursor {st.Cursor}, "
                 + $"gearReady {picker.Stage.ReadyGearCount}, models [{string.Join(" ", ModelsOf(m))}]");
+            // lane B480: each figure's feet-to-head height beside the all-bones span it used to be sized by
+            Debug.Log($"ffx selftest picker: {name}: fit [{picker.Stage.FitReport()}]");
             if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");
         }
