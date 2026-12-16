@@ -1118,6 +1118,32 @@ namespace FFXU.Tests
             Assert.That(_view.Screen, Is.Empty, "Start closes the menu from a page further in");
         }
 
+        // review (B453): restored from B435; the Back / Resume bar went, but button 4 must still leave every Mods level
+        [Test]
+        public void TheMouseBackButtonLeavesEveryModsPage()
+        {
+            double now = 0;
+            void MouseBack() { PcMenuRouting.PressMouseBackForTest(); _view.PollOpenKeysForTest(null, null, now += 0.5); }
+            OpenMods(2, 1);
+            var page = _view.ModsViewForTest;
+            MouseBack();
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "button 4 on the mods list goes back to the PC menu");
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on a mod's actions returns to the mods list");
+            page.SetFilter("Action");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on the filter's results returns to the mods list");
+            LogLines();
+            page.OpenLogs();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Logs));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on the logs returns to the mods list");
+        }
+
         [Test]
         public void TheMouseBackButtonTakesTheKeysBackFromTheFilterBoxOnTheModsPage()
         {
