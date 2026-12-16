@@ -51,6 +51,12 @@ namespace FFXU.Runtime.UI
         private const float InlineDetailEstH = 126f, ShortViewportH = 580f;
         /// <summary>Lane B461 review: the margin above an inline detail (<c>.br-gear-detail</c>), counted with its reserved height.</summary>
         private const float DetailMargin = 6f;
+        /// <summary>
+        /// Lane B461 review: the cross-fade into the gear exchange. The old columns go in <see cref="ExchangeOut"/>; the
+        /// view waits at the half until nothing changes the panel's height any more (at most <see cref="ExchangeHoldMax"/>);
+        /// then the held column comes in over <see cref="ExchangeIn"/>: nothing of the panel moves once it is visible.
+        /// </summary>
+        private const float ExchangeOut = 0.30f, ExchangeIn = 0.15f, ExchangeHoldMax = 1.0f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
@@ -179,7 +185,13 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _heldSlot, _wonSlot;
         private readonly GearDetailPanel _detailProbe;
         private float _detailReserveH = float.NaN, _appliedHeldSlotH = -1f, _appliedWonSlotH = -1f;
-        private bool _detailReserveWanted;
+        private bool _detailReserveWanted, _detailProbePending;
+        private const string StagedClass = "br-staged";
+        // Lane B461 review: the exchange's first frame waits for its layout before the cross-fade starts (the held column is
+        // staged out of the row, unseen, meanwhile); 0 no cross-fade, 1 the old columns go, 2 the panel settles, 3 the held column comes
+        private bool _exchangeStartPending, _heldStaged;
+        private int _exchangePhase;
+        private float _exchangeHoldT, _appliedStagedMinH = -1f;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
@@ -278,7 +290,15 @@ namespace FFXU.Runtime.UI
         internal int ItemRowCount => _items.Length;
         internal VisualElement ItemRowElement(int i) => (uint)i < (uint)_items.Length ? _items[i].Root : null;
         internal int ActiveMemberCount => _count;
-        internal bool IsAnimatingForTest => _lastFrameAnimating || AnyAnimatorActive;
+        internal bool IsAnimatingForTest => _lastFrameAnimating || AnyAnimatorActive || _exchangePhase != 0;
+        /// <summary>Lane B461 review: the held column's opacity (0 while it is staged or before the cross-fade's half).</summary>
+        internal float HeldColumnOpacityForTest => _heldColumn.resolvedStyle.opacity;
+        /// <summary>
+        /// Lane B461 review: the cross-fade's phase: 0 none, 1 the old columns go, 2 the panel stands still, 3 the held column comes.
+        /// </summary>
+        internal int ExchangePhaseForTest => _exchangePhase;
+        /// <summary>Lane B461 review: the panel's height as laid out, in panel points.</summary>
+        internal float PanelHeightForTest => _panel.layout.height;
         internal float CurveMaxStepForTest(float dt) => _lastFrameCurveStep;
 
         /// <summary>
@@ -1029,8 +1049,17 @@ namespace FFXU.Runtime.UI
                 _heldDetail.Hide();
                 _wonDetail.Hide();
                 SyncDetailSlots();
-                _detailReserveH = float.NaN; // lane B461 review: the next exchange reads the tallest detail again
+                // Lane B461 review: the next exchange reads the tallest detail again, and never starts from this one's cross-fade
+                _detailReserveH = float.NaN;
+                _detailProbePending = false;
                 Ui.Show(_detailProbe.Root, false);
+                _exchangeStartPending = false;
+                _exchangePhase = 0;
+                if (_heldStaged)
+                {
+                    StageHeldColumn(false);
+                    Ui.Show(_heldColumn, false);
+                }
             }
             if (!_exchange) SyncShortViewport(0f);
             _wasExchange = _exchange;
@@ -1106,8 +1135,20 @@ namespace FFXU.Runtime.UI
                 // Lane B461: the first frame of an exchange (and the first of a reading the Tick asks for, once the
                 // column has grown narrower than the rows were read at) presents the whole list for one reading,
                 // which fixes its rows' one height
-                if (_firstExchangeRender) MeasureDetailReserve();
-                if (_firstExchangeRender) { _heldTwoLine = false; _heldParts.ForceLines = null; _heldMeasuring = true; }
+                // Lane B461 review: the exchange's first frame lays its list and its tallest detail out unseen (the held column
+                // is staged out of the row); the Tick starts the cross-fade once that layout is final
+                if (_firstExchangeRender || _detailReserveWanted) MeasureDetailReserve();
+                if (_firstExchangeRender)
+                {
+                    _heldTwoLine = false; _heldParts.ForceLines = null; _heldMeasuring = true;
+                    _exchangeStartPending = !snapInitial;
+                    if (_exchangeStartPending)
+                    {
+                        StageHeldColumn(true);
+                        Ui.Show(_heldColumn, true);
+                        _heldColumn.style.opacity = 0f;
+                    }
+                }
                 if (_heldMeasureWanted) { _heldMeasureWanted = false; _heldMeasuring = true; }
                 if (_heldMeasuring) PresentHeldAll(s, text, view, scope);
                 else PresentHeldWindow(s, text, e, view, scope, gameAbs, pinCursor: cursorMoved);
@@ -1140,8 +1181,12 @@ namespace FFXU.Runtime.UI
                 _appliedSpoilsH = -1f;
                 _spoilsHeightAnim.Snap(ComputeSpoilsTargetHeight(wantExchangeCols, tight, items, _gearNames.Count, _lastHeldCount, gilCounting, fullTargetH));
             }
-            else if (wantExchangeCols != _lastExchangeForAnim)
+            else if (wantExchangeCols != _lastExchangeForAnim && !_exchangeStartPending)
             {
+                // Lane B461 review: the Tick starts the way into the exchange (BeginExchangeTransition) once its layout is
+                // final; any other change of columns is the cross-fade's own, from wherever it is
+                _exchangePhase = 0;
+                _exchangeStartPending = false;
                 _lastExchangeForAnim = wantExchangeCols;
                 _lastHeldForAnim = held;
                 _exchangeAnim.SetTarget(wantExchangeCols ? 1f : 0f);
@@ -1248,34 +1293,138 @@ namespace FFXU.Runtime.UI
             if (Mathf.Abs(won - _appliedWonSlotH) > 0.01f) { _appliedWonSlotH = won; _wonSlot.style.minHeight = won; }
         }
 
-        /// <summary>Lane B461 review: asks for the tallest detail's height: the hidden twin shows that case until the Tick reads it.</summary>
+        /// <summary>
+        /// Lane B461 review: asks for the tallest detail's height: the hidden twin shows that case until the Tick reads it.
+        /// The height read before stays until then, so nothing moves while the twin is laid out.
+        /// </summary>
         private void MeasureDetailReserve()
         {
             _detailReserveWanted = false;
-            _detailReserveH = float.NaN;
+            _detailProbePending = true;
             _detailProbe.ShowTallest();
-            SyncDetailSlots();
         }
 
         /// <summary>
         /// Lane B461 review: reads the tallest detail's height once the twin is laid out, gives it to the slots, and tells
-        /// the spoils row's running curve and the tray. True once the height is known.
+        /// the list's fit, the spoils row's running curve and the tray. True once a height is known.
         /// </summary>
         private bool DetailReserveReady(float fullTargetH)
         {
-            if (float.IsNaN(_detailReserveH))
-            {
-                if (!Shown(_detailProbe.Root) || !(_detailProbe.Height > 1f)) return false;
-                _detailReserveH = _detailProbe.Height;
-                Ui.Show(_detailProbe.Root, false);
-                SyncDetailSlots();
-                if (_spoilsHeightLocked)
-                    _spoilsHeightAnim.SetTarget(ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
-                        _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, fullTargetH));
-                _lastTrayKey = int.MinValue;
-                ApplySpoilModelsLayout(false, _lastGearFull, fullTargetH);
-            }
+            if (!_detailProbePending) return !float.IsNaN(_detailReserveH);
+            if (!Shown(_detailProbe.Root) || !(_detailProbe.Height > 1f)) return !float.IsNaN(_detailReserveH);
+            _detailProbePending = false;
+            _detailReserveH = _detailProbe.Height;
+            Ui.Show(_detailProbe.Root, false);
+            SyncDetailSlots();
+            if (RefreshHeldFit(_count > 4, fullTargetH, false)) RefreshHeldListIfReady();
+            if (_spoilsHeightLocked)
+                _spoilsHeightAnim.SetTarget(ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
+                    _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, fullTargetH));
+            _lastTrayKey = int.MinValue;
+            ApplySpoilModelsLayout(false, _lastGearFull, fullTargetH);
             return true;
+        }
+
+        /// <summary>
+        /// Lane B461 review: the width the held column has once the exchange has its two columns (the left pane's flexGrow is
+        /// 1 there): both columns take flex-basis 0 and share what is left, so it follows from their widths now.
+        /// </summary>
+        private float FinalColumnWidth()
+        {
+            var gear = _gearColumn.resolvedStyle;
+            float gearOuter = _gearColumn.layout.width + gear.marginLeft + gear.marginRight;
+            float free = _leftPane.layout.width + gearOuter - gear.paddingLeft - gear.paddingRight;
+            var held = _heldColumn.resolvedStyle;
+            return free / (1f + gear.flexGrow) - held.marginLeft - held.marginRight;
+        }
+
+        /// <summary>Lane B461 review: a held row's room at the column's final width, read while the column is staged (wider).</summary>
+        private float HeldRowWidthAtFinalColumn()
+            => _heldParts.RowWidth - (_heldColumn.layout.width - FinalColumnWidth());
+
+        /// <summary>
+        /// Lane B461 review: the cross-fade into the exchange starts once its layout is final (the whole held list read at
+        /// the column's final width, the tallest detail measured): the held box has its height, and the spoils row takes the
+        /// exchange's height while the old columns go. The held column stays staged until the panel stands still
+        /// (<see cref="StepExchangeTransition"/>).
+        /// </summary>
+        private void BeginExchangeTransition()
+        {
+            _exchangeStartPending = false;
+            bool held = _heldNames.Count > 0;
+            _lastExchangeForAnim = held;
+            _lastHeldForAnim = held;
+            _exchangePhase = 0;
+            if (!held)
+            {
+                StageHeldColumn(false);
+                Ui.Show(_heldColumn, false);
+                return;
+            }
+            float fullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+            _exchangeAnim.Snap(0f, ExchangeOut);
+            _exchangeAnim.SetTarget(0.5f, ExchangeOut);
+            float curSpoilsH = _spoils.layout.height > 1f ? _spoils.layout.height : _spoilsHeightAnim.Value;
+            _spoilsHeightAnim.Snap(curSpoilsH);
+            _spoilsHeightAnim.SetTarget(ComputeSpoilsTargetHeight(true, _count > 4, _lastItemCount, _lastGearCount, _lastHeldCount,
+                _countedOpacityAnim.Target > 0.5f, fullH), ExchangeOut);
+            _spoilsHeightLocked = true;
+            _exchangePhase = 1;
+        }
+
+        /// <summary>
+        /// Lane B461 review: the cross-fade's phases. At the half, the old columns are gone: the view waits there until no
+        /// animator that can change the panel's height runs any more (at most <see cref="ExchangeHoldMax"/>), then the held
+        /// column comes in. True when the frame is to draw its styles.
+        /// </summary>
+        private bool StepExchangeTransition(float dt)
+        {
+            switch (_exchangePhase)
+            {
+                case 1:
+                    if (_exchangeAnim.Active) return false;
+                    _exchangePhase = 2;
+                    _exchangeHoldT = 0f;
+                    return false;
+                case 2:
+                    _exchangeHoldT += dt;
+                    if (_exchangeHoldT < ExchangeHoldMax && !ExchangeHeightSettled) return false;
+                    _exchangePhase = 3;
+                    _exchangeAnim.SetTarget(1f, ExchangeIn);
+                    return true;
+                default:
+                    if (_exchangePhase == 3 && !_exchangeAnim.Active)
+                    {
+                        _exchangePhase = 0;
+                        // the rows were read for this width: from here the column's own width is what they were read at
+                        if (_heldColumn.layout.width > 0f) _heldHave = _heldColumn.layout.width;
+                    }
+                    return false;
+            }
+        }
+
+        /// <summary>Lane B461 review: nothing runs that can change the panel's height (the cross-fade itself aside).</summary>
+        private bool ExchangeHeightSettled =>
+            !_spoilsHeightAnim.Active && !_fullHeightAnim.Active && !_fullMarginAnim.Active
+            && !_apHeightAnim.Active && !_apFadeActive && !_apHeightLocked
+            && !_gearRowHeightAnim.Active && !_gearBoxHeightAnim.Active && !_gearTopAnim.Active
+            && !_heldRowHeightAnim.Active && !_trayHeightAnim.Active && !_trayMarginAnim.Active
+            && !_headMarginAnim.Active && !_countedHeightAnim.Active && !_countedMarginAnim.Active
+            && !_noGearHeightAnim.Active && !_noItemsHeightAnim.Active;
+
+        /// <summary>
+        /// Lane B461 review: staged, the held column lies unseen over the left pane at the size it has in the row, so the
+        /// Tick can read its list before the cross-fade; the pane keeps at least its height for it. Un-staged, the pane's
+        /// own children set its height again.
+        /// </summary>
+        private void StageHeldColumn(bool staged)
+        {
+            if (staged == _heldStaged) return;
+            _heldStaged = staged;
+            _heldColumn.EnableInClassList(StagedClass, staged);
+            if (staged) return;
+            _appliedStagedMinH = -1f;
+            _leftPane.style.minHeight = StyleKeyword.Null;
         }
         private float _heldHave;
         private float _heldWidthSeen;
@@ -2456,21 +2605,23 @@ namespace FFXU.Runtime.UI
             {
                 // the first reading of the rows (lane B461's reading of the whole list included) snaps: the panel is
                 // still fading in
-                bool heldSnap = !_heldParts.LaidOut;
+                bool heldSnap = !_heldParts.LaidOut || _exchangeStartPending;
                 // Lane B461: one reading of every row of the held list (PresentHeldAll) fixes its height for this open:
                 // a row that runs on two lines anywhere in the list makes every row two-line, so the list, its column and
                 // the panel keep one height while it scrolls (the owner, 2026-12-16: the page "can change size")
                 if (_heldMeasuring)
                 {
                     // read once every row has been laid out whole: a row shown again this frame has no layout yet
-                    _heldParts.RefreshLayout();
+                    // Lane B461 review: a staged column is wider than it will be: the rows are read at their final room
+                    _heldParts.RefreshLayout(_exchangeStartPending ? HeldRowWidthAtFinalColumn() : float.NaN);
                     float measuredW = _heldColumn.layout.width;
                     if (_heldParts.ReadLast && _heldParts.ReadRows >= _heldParts.Rows && measuredW > 0f)
                     {
                         _heldMeasuring = false;
                         _heldTwoLine = _heldParts.AnyTwoLine;
                         _heldParts.ForceLines = _heldTwoLine;
-                        _heldHave = measuredW; // the column's width the rows were read at
+                        // the column's width the rows were read at
+                        _heldHave = _exchangeStartPending ? FinalColumnWidth() - 0.5f : measuredW;
                         _heldStill = 0;
                         RefreshHeldListIfReady();
                     }
@@ -2490,9 +2641,21 @@ namespace FFXU.Runtime.UI
                     }
                     _heldWidthSeen = heldWidth;
                 }
+                // Lane B461 review: staged, the column lies over the left pane, which keeps its height for it
+                if (_heldStaged)
+                {
+                    float stagedH = _heldColumn.layout.height;
+                    if (stagedH > 1f && Math.Abs(stagedH - _appliedStagedMinH) > 0.01f)
+                    {
+                        _appliedStagedMinH = stagedH;
+                        _leftPane.style.minHeight = stagedH;
+                    }
+                }
+                float fullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+                // Lane B461 review: the exchange's layout is final once its list is read and its tallest detail measured:
+                // the cross-fade starts there, the held box at its height
+                if (!_heldMeasuring && DetailReserveReady(fullH) && _exchangeStartPending) BeginExchangeTransition();
                 bool heldPartsChanged = _heldParts.RefreshLayout();
-                // Lane B461 review: the tallest detail is read once its twin is laid out, and every detail's slot takes its height
-                if (!_heldMeasuring) DetailReserveReady(_lastGearFull ? _fullHeightAnim.Target : 0f);
                 float curRootH = _root.layout.height > 1f ? _root.layout.height : 900f;
                 float curFullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
                 float curHeldRowH = HeldRowHeight(_count > 4);
@@ -2570,6 +2733,8 @@ namespace FFXU.Runtime.UI
             layoutChanged |= _fullOpacityAnim.Step(stepDt);
             layoutChanged |= _doneOpacityAnim.Step(stepDt);
             layoutChanged |= _backOpacityAnim.Step(stepDt);
+            // Lane B461 review: the cross-fade into the exchange waits at its half until the panel stands still
+            layoutChanged |= StepExchangeTransition(stepDt);
 
             if (layoutChanged) ApplyAnimatedStyles();
 
@@ -2679,9 +2844,13 @@ namespace FFXU.Runtime.UI
             // linearly in ex across 0.50 (single-eased because _exchangeAnim.Value is already Hermite-eased).
             float ex = _exchangeAnim.Value;
             float exLayout = _exchangeAnim.Active ? MathF.Round(ex * 200f) * 0.005f : ex;
-            if (Math.Abs(exLayout - _appliedExchange) > 0.0005f)
+            // Lane B461 review: until the cross-fade's half the exchange stages its held column out of the row, unseen (the
+            // Tick reads its list there, to its final height); it takes its place in the row when the old columns are gone
+            bool staged = _exchange && exLayout < 0.5f && (_heldStaged || _lastHeldForAnim);
+            if (Math.Abs(exLayout - _appliedExchange) > 0.0005f || staged != _heldStaged)
             {
                 _appliedExchange = exLayout;
+                StageHeldColumn(staged);
                 _leftPane.style.flexGrow = 2f - exLayout;
                 if (exLayout < 0.5f)
                 {
@@ -2689,8 +2858,8 @@ namespace FFXU.Runtime.UI
                     Ui.Show(_normalCols, true);
                     _normalCols.style.opacity = 1f - fade;
                     _normalCols.style.translate = new StyleTranslate(new Translate(new Length(-10f * fade), new Length(0f)));
-                    Ui.Show(_heldColumn, false);
-                    _heldColumn.style.opacity = 0f;
+                    if (staged) { Ui.Show(_heldColumn, true); _heldColumn.style.opacity = 0f; }
+                    else Ui.Show(_heldColumn, false);
                 }
                 else
                 {
@@ -2999,7 +3168,15 @@ namespace FFXU.Runtime.UI
             _stolenTotal = 0;
             _heldMeasuring = _heldMeasureWanted = _heldTwoLine = false;
             _heldHave = _heldWidthSeen = float.NaN; // lane B461: the column's width the held rows were read at
-            _detailReserveH = float.NaN; _detailReserveWanted = false;
+            _detailReserveH = float.NaN; _detailReserveWanted = false; _detailProbePending = false;
+            _exchangeStartPending = false; _exchangePhase = 0; _exchangeHoldT = 0f;
+            if (_heldColumn != null)
+            {
+                _heldStaged = false;
+                _heldColumn.EnableInClassList(StagedClass, false);
+                _leftPane.style.minHeight = StyleKeyword.Null;
+            }
+            _appliedStagedMinH = -1f;
             _appliedHeldSlotH = _appliedWonSlotH = -1f;
             _heldSlot.style.minHeight = 0f; _wonSlot.style.minHeight = 0f;
             Ui.Show(_detailProbe.Root, false);
@@ -3965,7 +4142,11 @@ namespace FFXU.Runtime.UI
         /// Reads the last layout pass and puts each shown row on the line, or the two lines, it needs. True when a row
         /// changed (the view then gives the rows their height); nothing is written while the rows keep their lines.
         /// </summary>
-        internal bool RefreshLayout()
+        /// <remarks>
+        /// Lane B461 review: <paramref name="haveOverride"/> is the room the row will have where it is going (the exchange
+        /// stages its held column wider than it ends up); NaN reads the row's own.
+        /// </remarks>
+        internal bool RefreshLayout(float haveOverride = float.NaN)
         {
             bool changed = false, any = false, read = false;
             int readRows = 0;
@@ -3973,7 +4154,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _parts.Count && i < shown; i++)
             {
                 var p = _parts[i];
-                float have = p.Row.contentRect.width, name = p.Probe.layout.width;
+                float have = float.IsNaN(haveOverride) ? p.Row.contentRect.width : haveOverride, name = p.Probe.layout.width;
                 // not laid out yet: before the first layout pass the rects are NaN, and "NaN <= 0" is false
                 if (!(have > 0f) || !(name > 0f)) continue;
                 read = true;

@@ -1848,5 +1848,76 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
+        public void NothingOfThePanelMovesOnceTheHeldColumnIsVisible(int width, int height)
+        {
+            // Lane B461's review: the cross-fade into the exchange started on its first frame, with the spoils row's height
+            // worked out from an estimate of a detail and of rows not read yet; the list was read while the column faded
+            // in, so the panel grew about 36 px after the held column was whole (live, 2026-12-17: 653.8 -> 692.5 px). The
+            // cross-fade now starts once the exchange's layout is final, and waits at its half until the panel stands still.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = StagedLikeTheSelfTest(3, 0, 0, out var end, out var bv);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                NameStagedItems(text);
+                // the battle's results first (AP, gil, drops), as the game shows them before it asks about the equipment
+                end.State = 0x1c; end.GearFull = false;
+                Settle(host, view, s, text, 90);
+                string where = $"{width}x{height}";
+                Assert.That(view.ExchangeOpen, Is.False, $"{where}: the results are not the exchange");
+                float results = Height(view.PanelElement);
+                // the game asks for the exchange
+                end.State = 0x20; end.GearFull = true;
+                var heldColumn = view.HeldColumnElement;
+                var log = new System.Text.StringBuilder();
+                float lastPanel = -1f, lastOpacity = -1f, whole = float.NaN, worst = 0f;
+                int wholeAt = -1, worstAt = -1, f;
+                for (f = 0; f < 900; f++)
+                {
+                    Frame(host, view, s, text);
+                    float panel = Height(view.PanelElement), opacity = heldColumn.resolvedStyle.opacity;
+                    if (Math.Abs(panel - lastPanel) > 0.01f || Math.Abs(opacity - lastOpacity) > 0.01f)
+                    {
+                        if (log.Length < 9000) log.Append($" [{f}: {panel:0.0} px, {opacity:0.00}]");
+                        lastPanel = panel; lastOpacity = opacity;
+                    }
+                    if (wholeAt < 0)
+                    {
+                        if (Whole(heldColumn)) { whole = panel; wholeAt = f; }
+                    }
+                    else if (Math.Abs(panel - whole) > worst)
+                    {
+                        worst = Math.Abs(panel - whole); worstAt = f;
+                    }
+                    if (wholeAt >= 0 && f - wholeAt >= 240 && !view.IsAnimatingForTest) break;
+                }
+                Assert.That(view.ExchangeOpen, Is.True, $"{where}: the exchange shows");
+                Assert.That(wholeAt, Is.GreaterThanOrEqualTo(0), $"{where}: the held column comes to be whole on screen"
+                    + $" (results {results:0.0} px; frames, panel px, held column's opacity):{log}");
+                Assert.That(f - wholeAt, Is.GreaterThanOrEqualTo(240), $"{where}: the panel was watched for four seconds after the column was whole");
+                TestContext.WriteLine($"{where}: results {results:0.0} px; the held column whole at frame {wholeAt}, panel {whole:0.0} px;"
+                    + $" worst change after it {worst:0.00} px; frames, panel px, opacity:{log}");
+                Assert.That(worst, Is.LessThanOrEqualTo(0.05f), $"{where}: from the frame the held column is whole (frame {wholeAt},"
+                    + $" panel {whole:0.0} px) the panel does not change: it moved {worst:0.0} px at frame {worstAt}."
+                    + $" Frames (number, panel px, held column's opacity):{log}");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
     }
 }
