@@ -307,6 +307,16 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AWordForABattlerThatIsNotDrawnIsQueuedAndTheViewDropsIt()
+        {
+            // The call cannot see whether a battler is drawn this frame (a dying fiend still is, and that is the word's
+            // moment): it queues the word for any index in range, and the view drops one whose battler is not on screen
+            var host = RunHost("ghost", "ffxu.log(tostring(ffxu.float_word(31, 'X')))");
+            Assert.That(Last(_services, "ghost"), Is.EqualTo("true"));
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+        }
+
+        [Test]
         public void FloatWordAnswersFalseWhenEveryQueueSlotIsTaken()
         {
             // Three mods float in one update: 6 and 6 words fill twelve of the sixteen places, the third gets four
@@ -561,6 +571,92 @@ namespace FFXU.Tests.EditMode
             Assert.That(host2.HudWords.Count, Is.EqualTo(2));
             Assert.That(Count(host2.HudWords, 20), Is.EqualTo(1));
             Assert.That(Count(host2.HudWords, 21), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AFiendThatLeftAnotherWaySaysNothingAndALaterCaptureIsTheFiendThatDied()
+        {
+            // Flee, Bribe, a removal like Banish or Zanmato: the fiend is gone and the arena's count did not move
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            ArenaCount(13, 3);
+            AddFiend(21, 13, 3);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            _state.Battlers.RemoveAt(0);
+            EnemiesChanged(host);
+            host.Fire(ModEvent.CapturesChanged);
+            EnemiesChanged(host);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "a fiend that left any other way is no capture");
+
+            // The other of its kind dies captured later: one word, over that one
+            SetEnemy(0, dead: true, captures: 4);
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "one capture, one word");
+            Assert.That(host.HudWords[0].Battler, Is.EqualTo(21), "over the fiend that was captured, not the one that left");
+        }
+
+        [Test]
+        public void AMultipartFiendsPartWithoutARowFloatsNothingAndItsTrackedPartIsCapturedOnce()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            ArenaCount(13, 3);
+            // An arm or a head: listed, but no arena row of its own, so never badged
+            AddFiend(21, -1, 0);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            SetEnemy(1, dead: true, captures: 0);
+            EnemiesChanged(host);
+            Assert.That(host.Badges.Find(Helper, 21, "capture"), Is.Null, "a part without a row has no badge");
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "a part that dies is no capture");
+
+            // The tracked part is listed without its row for a while (as while it hides): the count has not moved
+            var e = _state.Battlers[0];
+            e.ArenaId = -1;
+            e.Captures = 0;
+            _state.Battlers[0] = e;
+            EnemiesChanged(host);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "nothing is said while no count has moved");
+
+            // Back with its row, then captured: one word, though the part's earlier leave is still on record
+            e.ArenaId = 13;
+            e.Captures = 3;
+            _state.Battlers[0] = e;
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            e.Dead = true;
+            e.Captures = 4;
+            _state.Battlers[0] = e;
+            _state.Battlers.RemoveAt(1);
+            ArenaCount(13, 4);
+            _state.Update = 3;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "one capture, one word");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED")));
+        }
+
+        [Test]
+        public void TwoFiendsOfDifferentKindsKilledOnOneHitFloatTwoWords()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            AddFiend(21, 16, 7);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            SetEnemy(0, dead: true, captures: 4);
+            SetEnemy(1, dead: true, captures: 8);
+            ArenaCount(13, 4);
+            ArenaCount(16, 8);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(2));
+            Assert.That((Count(host.HudWords, 20), Count(host.HudWords, 21)), Is.EqualTo((1, 1)));
         }
 
         [Test]
