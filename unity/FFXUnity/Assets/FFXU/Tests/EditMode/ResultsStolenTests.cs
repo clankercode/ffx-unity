@@ -822,6 +822,75 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TestCase(2725, 1343, false, TestName = "16:9 UI scale 75%, the owner's window")]
+        [TestCase(2725, 1343, true, TestName = "16:9 UI scale 75%, the owner's window, Classic")]
+        [TestCase(2560, 1080, false, TestName = "21:9 UI scale 100%")]
+        [TestCase(1707, 720, true, TestName = "21:9 UI scale 150%, Classic")]
+        [TestCase(1600, 1200, true, TestName = "4:3 UI scale 100%, Classic")]
+        [TestCase(1024, 768, false, TestName = "4:3 UI scale 162%")]
+        public void TenStealsWithALongNameStayWholeInsideThePanelOnUltrawideAndSmallScreens(int width, int height, bool classic)
+        {
+            // Lane B461 review: more steals than the card has rows (ten: five thieves, two kinds each), one name far too
+            // long and one count of 99, at the owner's window, on an ultrawide screen and in the small sizes: every row
+            // shown is whole inside the card, the card inside the panel, the rest counted up, the hint row kept
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(classic, "ResultsStolenTests");
+                using var host = new EditorPanelHost(width, height);
+                BattleEndView.SuppressBackdrop = true;
+                SpoilsModelStage.SuppressRender = true;
+                using var view = new BattleEndView(host.Root, host.Ui);
+                try
+                {
+                    typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                    string longName = string.Concat(System.Linq.Enumerable.Repeat("Supreme Gem of the ", 8));
+                    var text = Text();
+                    var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                    kernel[Tonic] = longName;
+                    var end = Results(gilWon: 500, state: 0x1c, (Potion, 2));
+                    var s = Snap(end, "Tidus Tidus Tidus", "Yuna", "Auron", "Wakka", "Rikku");
+                    view.Staged = end;
+                    view.StagedView = StealsView((0, Tonic, 99, 0), (0, Potion, 1, 0), (1, Potion + 11, 2, 0), (1, Potion + 12, 3, 0),
+                        (2, Tonic, 4, 0), (2, Potion + 13, 5, 0), (3, Potion + 14, 6, 0), (3, Potion + 15, 7, 0), (4, Tonic, 8, 0),
+                        (4, Potion + 16, 9, 0));
+                    Settle(host, view, s, text);
+
+                    string where = $"{width}x{height} {(classic ? "Classic" : "Remastered")}";
+                    Assert.That(view.Open, Is.True, $"{where}: the results show");
+                    Assert.That(view.ClassicLookActive, Is.EqualTo(classic), where);
+                    int shown = view.StolenRowsShown;
+                    Assert.That(shown, Is.GreaterThanOrEqualTo(1), $"{where}: at least one row");
+                    Assert.That(shown, Is.LessThanOrEqualTo(BattleEndView.MaxStolenRows), where);
+                    var rows = StolenRows(view);
+                    Assert.That(rows.Count, Is.EqualTo(shown), where);
+                    var band = view.StolenElement.worldBound;
+                    var panel = view.PanelElement.worldBound;
+                    var spoils = view.SpoilsElement.worldBound;
+                    Assert.That(Inside(band, spoils), $"{where}: the card {band} inside the spoils row {spoils}");
+                    Assert.That(Inside(band, panel), $"{where}: the card inside the panel {panel}");
+                    Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(panel.yMax + 0.5f), $"{where}: hint inside");
+                    Assert.That(TextOf(view.StolenElement, "br-stolen-more"), Is.EqualTo(shown < 10 ? "+" + (10 - shown) + " more" : ""),
+                        $"{where}: the rest are counted up");
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        var r = rows[i].worldBound;
+                        Assert.That(Inside(r, band), $"{where}: row {i} {r} inside the card {band}");
+                        var name = rows[i].Q<Label>(className: "br-stolen-name")!;
+                        var count = rows[i].Q<Label>(className: "br-stolen-count")!;
+                        Assert.That(name.worldBound.xMax, Is.LessThanOrEqualTo(count.worldBound.xMin + 0.5f), $"{where}: row {i}: name");
+                        Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(r.xMax + 0.5f), $"{where}: row {i}: the count inside");
+                    }
+                    TestContext.WriteLine($"{where}: {shown} of 10 steals shown, card {band.height:0.0} px, panel {panel.height:0.0} px");
+                }
+                finally
+                {
+                    BattleEndView.SuppressBackdrop = false;
+                    SpoilsModelStage.SuppressRender = false;
+                }
+            }
+            finally { FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "ResultsStolenTests"); }
+        }
         [Test]
         public void AnAddedUpCountPastTheTimesSeriesReadsItsOwnNumber()
         {
