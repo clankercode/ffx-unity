@@ -416,7 +416,7 @@ namespace FFXU.Runtime
                 // (2D rooms are capped at their painting's width by their own side fill, lane B51: no cutscene cap there;
                 // nor under a playing movie, which covers the world and has its own pillarbox)
                 var frame = Viewport.Update(_camera.aspect, !c.Squeezed && !_layers.HasLayers && Media.MovieView.Instance is not { IsActive: true }
-                    && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange,
+                    && Viewport.IsCutscene(SceneHold.PlayerControl(s.World), s.World.Battle, s.World.MapChange,
                         s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
