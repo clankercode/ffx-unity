@@ -169,7 +169,9 @@ namespace FFXU.Runtime.Effects
                 bool corePass = materials[i].GetShaderPassEnabled(ClassicMaterials.CardCorePassName);
                 m.shader = _shader;
                 m.renderQueue = queue;
+                // lane B438: the core pass and its SSAO prepass pass together (the cut is copied with the material)
                 m.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, corePass);
+                m.SetShaderPassEnabled(ClassicMaterials.CardCoreDepthNormalsPassName, corePass);
                 m.SetFloat("_ClothUV", s.UV);
                 materials[i] = m;
                 model.Cloth.Add(new Binding { Renderer = renderer, Submesh = i, Instance = (int)(meta.Instance ?? -1), Surface = s, Material = m });
@@ -203,7 +205,9 @@ namespace FFXU.Runtime.Effects
                 bool corePass = materials[i].GetShaderPassEnabled(ClassicMaterials.CardCorePassName);
                 m.shader = _shader;
                 m.renderQueue = queue;
+                // lane B438: the core pass and its SSAO prepass pass together (the cut is copied with the material)
                 m.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, corePass);
+                m.SetShaderPassEnabled(ClassicMaterials.CardCoreDepthNormalsPassName, corePass);
                 m.SetFloat("_ClothUV", 2f);
                 materials[i] = m;
                 model.Cloth.Add(new Binding

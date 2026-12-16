@@ -576,9 +576,12 @@ namespace FFXU.Runtime.UI
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
             if (section.Locked) header.AddToClassList("pc-mod-section-locked");
 
+            // Lane B460: the row's text (RowText, the self-tests) keeps "▸ "/"▾ ", but the label draws a chevron in a fixed
+            // box (FoldMark) and the bare name, so the name sits at one x collapsed and open
             string glyph = collapsed ? "▸ " : "▾ ";
-            var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            var title = new Label(section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
             title.AddToClassList("pc-mod-section-title");
+            FoldMark.Set(FoldMark.Attach(title, SectionFoldBox), true, !collapsed);
             header.Add(title);
 
             var badge = new Label(section.Locked ? "Cheats off" : CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
@@ -669,8 +672,11 @@ namespace FFXU.Runtime.UI
                 }
                 if (inSection) row.AddToClassList("pc-mod-in-section");
 
-                var label = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
+                // Lane B460: a label that starts with "▸ "/"▾ " (a Primer Guide region) draws a chevron in a fixed box
+                bool folds = FoldMark.Split(action.Label, out bool open, out string rest);
+                var label = new Label(folds ? rest : action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
                 label.AddToClassList("pc-mod-action-label");
+                if (folds) FoldMark.Set(FoldMark.Attach(label, SectionFoldBox), true, open);
                 row.Add(label);
 
                 row.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
@@ -819,6 +825,8 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Frames after Tab in which the box (re)takes the keys.</summary>
         private const int FocusFrames = 3;
+        /// <summary>Lane B460: a section header's fold-mark box (18 px bold title).</summary>
+        private const float SectionFoldBox = 20f;
         private int _focusFrom = -1;
 
         /// <summary>Tests: the frame passed that hands the box the keys (what <see cref="Tick"/> does a frame on).</summary>

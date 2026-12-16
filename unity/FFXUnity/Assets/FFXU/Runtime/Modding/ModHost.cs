@@ -245,6 +245,7 @@ end";
         {
             _services = services;
             _state = state ?? new ModState();
+            _markers = new ModMarkerRegistry(_state);
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
         }
@@ -633,6 +634,7 @@ end";
             if (m.Manifest.Api >= 31) Api31(m, ffxu); // lane B432 (smart-autobattle)
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
+            if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1066,6 +1068,7 @@ end";
             StopApi30(m); // lane B431
             StopApi31(m); // lane B432
             StopApi35(m); // lane B422
+            StopApi37(m); // lane B436
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

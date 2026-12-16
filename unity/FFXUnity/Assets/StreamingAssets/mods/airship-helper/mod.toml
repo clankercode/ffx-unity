@@ -12,3 +12,4 @@ cheats = true              # unlocks require Settings › Mods › "Allow cheat 
 
 [settings]
 show_passwords = false     # the default: rows say "Pw #1" until the player shows the passwords
+hide_when_all_found = true # lane B460: with all 9 found the window stays shut on the airship screen (Esc › Mods opens it)

@@ -28,7 +28,7 @@ namespace FFXU.Runtime
     /// <item><c>--md-shots=DIR</c>: output directory for PNG stills.</item>
     /// <item><c>--md-prefix=TAG</c>: filename prefix.</item>
     /// <item><c>--md-actors=c001,c002,...</c>: game model ids to capture (default: all party members present).</item>
-    /// <item><c>--md-views=full,body,face,hand-l,hand-r</c>: views per actor.</item>
+    /// <item><c>--md-views=full,body,face,hand-l,hand-r,feet</c>: views per actor.</item>
     /// <item><c>--battle=F,G,N</c> and <c>--party=HEX</c>: optional battle entry.</item>
     /// <item><c>--md-verify-live</c>: verifies live Smooth hands toggle, High-detail toggle, and F7 look switch.</item>
     /// <item><c>--md-room-leak=N</c>: performs N room changes via <c>RequestMapJump</c> and verifies flat Mesh/RAM counts.</item>
@@ -1235,6 +1235,13 @@ namespace FFXU.Runtime
                     dist = _faceDist;
                     fov = 25f;
                     break;
+                case "feet":
+                    // Lane B438: low and level at the actor's floor, so a sole above (or in) the ground shows
+                    at = root.Origin + Vector3.up * 0.9f;
+                    dir = (facing * 0.96f + right * 0.28f + Vector3.up * 0.015f).normalized;
+                    dist = 14f;
+                    fov = 24f;
+                    break;
                 case "body":
                     at = hasAnchors ? 0.5f * (BoneWorld(rig.Chest) + BoneWorld(rig.Pelvis)) + Vector3.up * 0.5f : root.Origin + Vector3.up * 9f;
                     dir = (facing * 0.95f + right * 0.25f + Vector3.up * 0.12f).normalized;
@@ -1289,8 +1296,61 @@ namespace FFXU.Runtime
                     cloth.Describe(a.Slot, inst, sb, false);
                     sb.Append(") ");
                 }
+                // Lane B438: the drawn mesh's lowest point against the character's node (its floor), so a swap whose
+                // feet float or sink shows as a gap (the game's own model is the reference).
+                string visual = world.VisualModelName(a.Slot) ?? a.Model;
+                var rigMap = world.Library != null ? RigMaps.For(visual, world.Library.Path("chr", visual, quiet: true)) : null;
+                if (inst.Root.transform.parent is { } nodeT && SoleGap(inst, nodeT, rigMap, out float gap, out int soleVerts))
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "soleGap={0:F3}({1}v) ", gap, soleVerts));
                 Debug.Log(sb.ToString());
             }
+        }
+
+        /// <summary>Lane B438: how far the soles float (+) or sink (-) as drawn now: the lowest vertex hung mainly on a
+        /// foot or toe bone (or one under them: a heel, a shoe) of the shown model's rig map, above the character's node
+        /// (its floor) in node units. Cloth, a train or a tail reaching the floor is not a sole.</summary>
+        private static bool SoleGap(ClassicLibrary.Instance inst, Transform node, RigMap? map, out float gap, out int count)
+        {
+            gap = float.MaxValue;
+            count = 0;
+            if (map == null) return false;
+            var feet = new HashSet<int>();
+            foreach (var b in map.Bones)
+                if (b.Name is CanonicalRig.LeftFoot or CanonicalRig.RightFoot or CanonicalRig.LeftToes or CanonicalRig.RightToes)
+                    feet.Add(b.Element);
+            if (feet.Count == 0) return false;
+            float unit = Mathf.Max(1e-6f, node.lossyScale.y);
+            var baked = new Mesh();
+            var verts = new List<Vector3>();
+            try
+            {
+                foreach (var p in inst.Parts)
+                {
+                    if (p.Renderer is not SkinnedMeshRenderer smr || !smr.enabled || !smr.gameObject.activeInHierarchy) continue;
+                    var mesh = smr.sharedMesh;
+                    if (mesh == null) continue;
+                    var bones = smr.bones;
+                    var onFoot = new bool[bones.Length];
+                    for (int i = 0; i < bones.Length; i++)
+                        for (var t = bones[i]; t != null && t != inst.Root.transform; t = t.parent)
+                            if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e) && feet.Contains(e)) { onFoot[i] = true; break; }
+                    var weights = mesh.boneWeights;
+                    if (weights.Length != mesh.vertexCount) continue;
+                    smr.BakeMesh(baked, true);
+                    baked.GetVertices(verts);
+                    // a mesh baked with its scale is in the renderer's unscaled frame
+                    var m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                    for (int v = 0; v < verts.Count && v < weights.Length; v++)
+                    {
+                        int bi = weights[v].boneIndex0;
+                        if (weights[v].weight0 < 0.5f || bi < 0 || bi >= onFoot.Length || !onFoot[bi]) continue;
+                        count++;
+                        gap = Mathf.Min(gap, (m.MultiplyPoint3x4(verts[v]).y - node.position.y) / unit);
+                    }
+                }
+            }
+            finally { UnityEngine.Object.Destroy(baked); }
+            return count > 0;
         }
 
         private List<Actor> CollectTargets(Snapshot s, StateView3D world)

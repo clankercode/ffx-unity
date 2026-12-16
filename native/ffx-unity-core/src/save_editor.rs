@@ -20,12 +20,18 @@
 //!   `MapMarkers.IsChestOpened`). The 12 minigame chests (`w9..=w20`) are grouped into 4 alcoves (bits `0x08`, `0x10`,
 //!   `0x20`, `0x40` of `save+0x03be`) and share an in-room progressive reward counter `v31` (`storage 6 + 0x94`,
 //!   `u32`, read-only here because it lives in script RAM rather than `g_SaveData` and resets to 0 on room load).
+//!
+//! Slice 4 (lane B457, `items.rs`) adds the inventory, the key items and the Al Bhed primers: reads `items`, `key_items`
+//! and `primers`; edits `set_item_count`, `set_key_item` and `set_primer`. Every write goes through the game's own
+//! routine (`MsSaveItemUse`, `MsImportantSet` / `TkMsImportantSet`, `MsImportantReset`) and nothing else.
 
 use ffx_bridge::Mem;
 use ffx_script::vm::{block, ctrl};
 use serde_json::{Value, json};
 
 use crate::battle::Source;
+
+mod items;
 
 /// `g_SaveData` base (`MsGetSaveEventAddress`, `0x00785240`).
 pub const SAVE_DATA_BASE: u32 = 0x0112_ca90;
@@ -602,7 +608,8 @@ pub fn read_ronso_json(src: &impl Source) -> Option<Value> {
     }))
 }
 
-/// Reads a named section (`"party"`, `"omega"`, `"ronso"`, or `"room_flags"`).
+/// Reads a named section (`"party"`, `"omega"`, `"ronso"`, `"room_flags"`, or slice 4's `"items"`, `"key_items"`,
+/// `"primers"`).
 /// Returns `Ok(Some(json))` when loaded, `Ok(None)` when no game is loaded, or `Err` for an unknown section.
 pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, String> {
     match section {
@@ -610,6 +617,9 @@ pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, S
         "omega" => Ok(read_omega_json(src)),
         "ronso" => Ok(read_ronso_json(src)),
         "room_flags" => Ok(crate::room_flags::read_json(src)),
+        "items" => Ok(items::read_items_json(src)),
+        "key_items" => Ok(items::read_key_items_json(src)),
+        "primers" => Ok(items::read_primers_json(src)),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
 }
@@ -634,6 +644,13 @@ pub enum SaveEdit {
     /// edit is refused when the game is in another room or the offset is not one of that room's listed flags.
     /// `reload` re-enters the room by the entrance the player came in by, so the room's scripts place the object anew.
     SetRoomFlag { map: u16, save_offset: u32, value: i32, reload: bool },
+    /// Slice 4: set how many of item `item` (`0x2000..=0x206f`) the inventory holds (`0..=99`); `0` removes it.
+    SetItemCount { item: u16, count: u8 },
+    /// Slice 4: hold (`held`) or no longer hold key item `id` (`0xa000..=0xa07f`). Removing one the story checks
+    /// needs `confirm`, so the mod asks for a second press.
+    SetKeyItem { id: u16, held: bool, confirm: bool },
+    /// Slice 4: know or no longer know Al Bhed primer `n` (`1..=26`): its key item and its letter.
+    SetPrimer { n: u8, known: bool },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -714,6 +731,9 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
             };
             Ok(SaveEdit::SetRoomFlag { map, save_offset, value: value as i32, reload })
         }
+        "set_item_count" => items::parse_set_item_count(&v),
+        "set_key_item" => items::parse_set_key_item(&v),
+        "set_primer" => items::parse_set_primer(&v),
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -746,6 +766,18 @@ pub trait SaveBackend {
     fn room_flags(&mut self) -> Result<Vec<crate::room_flags::RoomFlag>, String>;
     /// Lane B445: re-enters the current room by `entrance` (B66 map jump at this frame boundary).
     fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String>;
+    /// `MsSaveItemUse(item, n)` (`0x00790550`): adds `n` (negative: uses) of item `0x2xxx` to the inventory the way
+    /// the game does; 0, or -1 when nothing changed hands (slice 4).
+    fn save_item_use(&mut self, item: u32, n: i32) -> Result<i32, String>;
+    /// `MsImportantGet(id)` (`0x00790800`): 1 when key item `id` is held (slice 4).
+    fn important_get(&mut self, id: u32) -> Result<u32, String>;
+    /// `MsImportantSet(id)` (`0x00790930`): key item `id` held (slice 4).
+    fn important_set(&mut self, id: u32) -> Result<(), String>;
+    /// `MsImportantReset(id)` (`0x007907a0`): key item `id` no longer held; clears its bit only (slice 4).
+    fn important_reset(&mut self, id: u32) -> Result<(), String>;
+    /// `TkMsImportantSet(n)` (`0x0088e790`): `MsImportantSet(n)`, and for a primer `0xa004..=0xa01d` also its letter
+    /// through `TOSetCollectBit(n - 0xa004)` (slice 4).
+    fn tk_important_set(&mut self, id: u32) -> Result<(), String>;
 }
 
 struct ExecSave<'a>(&'a mut ffx_host::exec::Exec);
@@ -782,6 +814,30 @@ impl SaveBackend for ExecSave<'_> {
     }
     fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String> {
         crate::map_jump::execute_on_game_thread(self.0, map, entrance)
+    }
+    fn save_item_use(&mut self, item: u32, n: i32) -> Result<i32, String> {
+        self.0
+            .call_cdecl(crate::cheats::MS_SAVE_ITEM_USE, &[item, n.cast_unsigned()])
+            .map(u32::cast_signed)
+            .map_err(|e| format!("MsSaveItemUse failed: {e}"))
+    }
+    fn important_get(&mut self, id: u32) -> Result<u32, String> {
+        self.0.call_cdecl(items::MS_IMPORTANT_GET, &[id]).map_err(|e| format!("MsImportantGet failed: {e}"))
+    }
+    fn important_set(&mut self, id: u32) -> Result<(), String> {
+        self.0.call_cdecl(items::MS_IMPORTANT_SET, &[id]).map(|_| ()).map_err(|e| format!("MsImportantSet failed: {e}"))
+    }
+    fn important_reset(&mut self, id: u32) -> Result<(), String> {
+        self.0
+            .call_cdecl(items::MS_IMPORTANT_RESET, &[id])
+            .map(|_| ())
+            .map_err(|e| format!("MsImportantReset failed: {e}"))
+    }
+    fn tk_important_set(&mut self, id: u32) -> Result<(), String> {
+        self.0
+            .call_cdecl(crate::cheats::TK_MS_IMPORTANT_SET, &[id])
+            .map(|_| ())
+            .map_err(|e| format!("TkMsImportantSet failed: {e}"))
     }
 }
 
@@ -836,6 +892,9 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetRoomFlag { map, save_offset, value, reload } => {
             apply_room_flag(save, *map, *save_offset, *value, *reload)
         }
+        SaveEdit::SetItemCount { item, count } => items::apply_set_item_count(save, *item, *count),
+        SaveEdit::SetKeyItem { id, held, confirm } => items::apply_set_key_item(save, *id, *held, *confirm),
+        SaveEdit::SetPrimer { n, known } => items::apply_set_primer(save, *n, *known),
     }
 }
 
@@ -1193,6 +1252,7 @@ mod tests {
     impl MemBackend {
         fn new(map: u32) -> Self {
             let mut mem = VecMem::new(0x0110_0000, 0x0080_0000);
+            items::test_support::install_kernel_tables(&mut mem);
             for k in 0..TOTAL_PARTY_SLOTS {
                 mem.write(IN_PARTY + k, 0xffu8);
             }
@@ -1262,6 +1322,24 @@ mod tests {
             }
             self.reloads.push((map, entrance));
             Ok(format!("map jump queued: room {map} entrance {entrance}"))
+        }
+        fn save_item_use(&mut self, item: u32, n: i32) -> Result<i32, String> {
+            Ok(items::test_support::ms_save_item_use(&mut self.mem, item, n))
+        }
+        fn important_get(&mut self, id: u32) -> Result<u32, String> {
+            Ok(items::test_support::ms_important_get(&self.mem, id))
+        }
+        fn important_set(&mut self, id: u32) -> Result<(), String> {
+            items::test_support::ms_important_set(&mut self.mem, id);
+            Ok(())
+        }
+        fn important_reset(&mut self, id: u32) -> Result<(), String> {
+            items::test_support::ms_important_reset(&mut self.mem, id);
+            Ok(())
+        }
+        fn tk_important_set(&mut self, id: u32) -> Result<(), String> {
+            items::test_support::tk_ms_important_set(&mut self.mem, id);
+            Ok(())
         }
     }
 
