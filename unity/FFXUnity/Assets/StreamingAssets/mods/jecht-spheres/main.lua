@@ -1,24 +1,44 @@
--- Jecht Spheres (FFXU's own Lua mod, API 37): on the minimap and the room map, marks every Jecht Sphere the current
+-- Jecht Spheres (FFXU's own Lua mod, API 42): on the minimap and the room map, marks every Jecht Sphere the current
 -- room's event script places and the game shows now (the save does not hold its bit and the story is past its gate);
 -- a sphere the save holds stays dimmed, or leaves the map, as the Collected spheres setting says (Settings › Mods).
 -- A sphere still to take is kept on the minimap's rim when it lies beyond the edge, as a chest is; a taken one is not.
--- The spheres, their places and their bits all come from the room's own script through ffxu.jecht_spheres: nothing
--- is listed here.
--- It also shows how many are found, in every room: a small window in the field's bottom left corner, folded to its
--- title "Jecht Spheres: n/9" (a click on the title unfolds it; Settings › Mods › Count window takes it away), the
--- same count as an Esc › Mods action that reads it again, and a toast "Jecht Sphere n/9" when a sphere is taken.
+-- Where each placed sphere stands, and its bit, comes from the room's own script through ffxu.jecht_spheres.
+-- Ten spheres: the nine the rooms place and the tenth, which the story gives at Macalania Woods (docs/modding.md, API
+-- 42). How many the save holds, of ten, is a checklist of all ten (found or not, by area, in the order the story
+-- reaches them) in the mod's Settings › Mods card and in a window its Esc › Mods action opens over the Esc menu; a
+-- toast "Jecht Sphere n/10" when one is taken; and, off by default (Settings › Mods › Count window turns it on), a
+-- small window in the field's bottom left corner, folded to its title "Jecht Spheres: n/10"; its [x] turns that
+-- setting off again (close_setting, API 41).
+-- Each count is one line in the log ("Jecht Spheres: 2 of 10 held: 1 placed, the story's true"), once a count.
 -- Event-driven: map_loaded, the first update after the mod loads or reloads, and a setting change. An update handler
 -- runs only while it has something to wait for: while the room's script is still being read, and while the room
 -- shows a sphere the save does not hold yet (a count read every 16 updates, so a sphere taken in this room dims or
--- leaves the map at once). In every other room nothing runs on an update.
+-- leaves the map at once). In every other room nothing runs on an update: the checklist is drawn from the last read.
 
 local WATCH_EVERY = 16 -- updates between two count reads while a sphere of the room is still to take
 local READ_TRIES = 240 -- updates to wait for the room's script to be read, then none until the next room
 local WINDOW = "jecht-count" -- the count window's id
+local LIST = "jecht-list" -- the checklist window's id
 local ACTION = "count" -- the id of the Esc › Mods action
 local NO_COUNT = "Jecht Spheres: not counted yet" -- the Esc › Mods line while no game gives a count
-local ACTION_TEXT = "How many of the 9 placed Jecht Spheres the save holds. The S.S. Winno's sphere is not counted." ..
-  " Confirm to read it again."
+local NO_GAME = "No game is running: there is nothing to count yet." -- the checklist while no game gives a count
+local STORY_LINE = "Macalania Woods's sphere comes with the story."
+local ACTION_TEXT = "Which of the ten Jecht Spheres the save holds, by area: a checklist over the Esc menu."
+
+-- The checklist, in the order the story first reaches each area. `bit` is a placed sphere's bit in the mask progress()
+-- gives; the tenth has none: the story gives it, and progress()'s fourth answer says when the save holds it.
+local SPHERES = {
+  { bit = 0, area = "Besaid" },
+  { bit = 5, area = "S.S. Liki" },
+  { bit = 4, area = "Luca" },
+  { bit = 3, area = "Mi'ihen Highroad" },
+  { bit = 8, area = "Mushroom Rock Road" },
+  { bit = 2, area = "Moonflow" },
+  { bit = 1, area = "Thunder Plains" },
+  { bit = 7, area = "Macalania Woods - South" },
+  { story = true, area = "Macalania Woods - Spring" },
+  { bit = 6, area = "Mt. Gagazet" },
+}
 
 local wait_left = 0 -- updates left to wait for the room's script (0: not waiting)
 local since = 0 -- updates since the last count read
@@ -26,20 +46,68 @@ local taken_seen = -1 -- the count progress() gave when the room was marked last
 local last_taken = -1 -- the count of the last read, whatever it was for (-1: none yet)
 local armed = false -- the room read last showed a sphere still to take (a sphere taken since is toasted)
 local shown = "" -- the title the count window is open with ("" : not open)
+local list_open = false -- the checklist window is open
+local held, total, mask, tenth -- the last read (held nil: no game gave a count)
 local line = NO_COUNT -- the label the Esc › Mods action is registered with
 local watch -- the update handler of a room that still has a sphere to take (below)
 local report -- the Esc › Mods action (below)
 
--- Shows the count: the window, folded to its title, and the Esc › Mods line. The window is asked for again only when
--- its title changed or it was closed, the line only when its label did: the same count costs nothing to show again.
-local function draw(taken, total)
-  if taken == nil or ffxu.settings.count_window == false then
+-- The ten as the save holds them: one row a sphere, found or not.
+local function checklist()
+  local rows = {}
+  for i, s in ipairs(SPHERES) do
+    local found
+    if s.story then found = tenth == true else found = mask ~= nil and math.floor(mask / 2 ^ s.bit) % 2 == 1 end
+    rows[i] = { text = s.area, found = found }
+  end
+  return rows
+end
+
+-- The checklist window, over the Esc menu (API 35): made again with the rows as they are now.
+local function show_list()
+  local items
+  if held == nil then
+    items = { { "text", NO_GAME, size = 14, color = "muted" } }
+  else
+    local rows = {}
+    for i, s in ipairs(checklist()) do
+      rows[i] = { s.text, s.found and "[x]" or "[ ]", muted = not s.found }
+    end
+    items = {
+      { "bar", held / total, label = "Found", value = held .. "/" .. total, height = 5 },
+      { "table", { "Sphere", "Found" }, rows, id = "spheres", size = 14, max_height = 0 },
+      { "text", STORY_LINE, size = 12, color = "muted" },
+    }
+  end
+  ffxu.ui.window(LIST, {
+    title = held and ("Jecht Spheres: " .. held .. "/" .. total) or "Jecht Spheres: not counted yet",
+    show = "pc_menu",
+    closable = true,
+    width = 300,
+    on_close = function() list_open = false end,
+    items = items,
+  })
+  list_open = true
+end
+
+local function hide_list()
+  if not list_open then return end
+  ffxu.ui.close(LIST)
+  list_open = false
+end
+
+-- Shows the count: the window, folded to its title (only while the Count window setting is on), the Esc › Mods line,
+-- and the checklist window while it is open. The window is asked for again only when its title changed or it was
+-- closed, the line only when its label did: the same count costs nothing to show again. The window's [x] turns the
+-- Count window setting off, as Settings › Mods does (close_setting, API 41): its on_change comes here through sync.
+local function draw()
+  if held == nil or ffxu.settings.counter == false then
     if shown ~= "" then
       ffxu.ui.close(WINDOW)
       shown = ""
     end
   else
-    local title = "Jecht Spheres: " .. taken .. "/" .. total
+    local title = "Jecht Spheres: " .. held .. "/" .. total
     if title ~= shown then
       ffxu.ui.window(WINDOW, {
         title = title,
@@ -48,41 +116,76 @@ local function draw(taken, total)
         width = 230,
         collapsible = true,
         collapsed = true, -- the same ask every time: a click on the title holds until the window is closed
+        closable = true,
+        close_setting = "counter", -- the [x] turns "Count window" off: Settings > Mods turns the window on again
+        on_close = function() shown = "" end,
         avoid_hud = true,
         items = {
-          { "bar", total > 0 and taken / total or 0, label = "Found", value = taken .. "/" .. total, height = 5 },
-          { "text", "The " .. total .. " spheres the rooms place. The S.S. Winno's is not counted.", size = 12,
-            color = "muted" },
+          { "bar", held / total, label = "Found", value = held .. "/" .. total, height = 5 },
+          { "text", "Nine the rooms place. " .. STORY_LINE, size = 12, color = "muted" },
         },
       })
       shown = title
     end
   end
-  local label = taken and ("Jecht Spheres: " .. taken .. "/" .. total .. " found") or NO_COUNT
+  local label = held and ("Jecht Spheres: " .. held .. "/" .. total .. " found") or NO_COUNT
   if label ~= line then
     ffxu.menu.action(ACTION, label, report, ACTION_TEXT)
     line = label
   end
+  if list_open then show_list() end
 end
 
 -- Reads the count once and shows it; `open` says whether the room shows a sphere still to take. One more sphere than
 -- the last read, after a room that showed one to take, is a sphere taken: it is toasted.
-local function count(open)
-  local taken, total = ffxu.jecht_spheres.progress()
-  if taken ~= nil and armed and last_taken >= 0 and taken == last_taken + 1 then
-    ffxu.ui.toast("Jecht Sphere " .. taken .. "/" .. total)
+local logged = "" -- the line the log last got (one a count, not one a read)
+
+-- The count as one line for the log (the game's log file): where it comes from.
+local function say(why)
+  local text
+  if held == nil then
+    text = "Jecht Spheres: no count (" .. tostring(why) .. ")"
+  else
+    local placed = 0 -- the placed spheres the save holds (the mask's bits)
+    for bit = 0, 8 do
+      if math.floor(mask / 2 ^ bit) % 2 == 1 then placed = placed + 1 end
+    end
+    text = string.format("Jecht Spheres: %d of %d held: %d placed, the story's %s", held, total, placed, tostring(tenth == true))
   end
-  last_taken = taken or -1
-  armed = open
-  draw(taken, total)
-  return taken, total
+  if text ~= logged then
+    ffxu.log(text)
+    logged = text
+  end
 end
 
--- Esc › Mods action: reads the count again and says it in a toast (or that no game gives a count: the host's own
--- reasons are both a game that is not running, and one short line fits the feed's row).
+local function count(open)
+  local why
+  held, total, mask, tenth, why = ffxu.jecht_spheres.progress()
+  say(why)
+  if held ~= nil and armed and last_taken >= 0 and held == last_taken + 1 then
+    ffxu.ui.toast("Jecht Sphere " .. held .. "/" .. total)
+  end
+  last_taken = held or -1
+  armed = open
+  draw()
+  return held, total
+end
+
+-- Esc › Mods action: reads the count again, then the checklist over the Esc menu (a second confirm closes it).
 function report()
-  local taken, total = count(armed) -- the room's own state stays as it was
-  ffxu.ui.toast("Jecht Spheres: " .. (taken and (taken .. "/" .. total .. " found") or "no game is running"))
+  count(armed) -- the room's own state stays as it was
+  if list_open then hide_list() else show_list() end
+end
+
+-- The list row of Settings › Mods (API 42) reads nothing of its own: both answers come from the last read.
+local function list_rows()
+  if held == nil then return nil end
+  return checklist()
+end
+
+local function list_summary()
+  if held == nil then return "" end
+  return held .. " / " .. total
 end
 
 -- Marks the room again from scratch: none of the room before's are kept. True once the room's spheres are marked
@@ -107,7 +210,7 @@ local function sync()
   local taken, total = count(open)
   taken_seen = taken or -1
   if #mark > 0 then
-    local label = taken and ("Jecht Sphere " .. taken .. "/" .. total) or "Jecht Sphere"
+    local label = held and ("Jecht Sphere " .. held .. "/" .. total) or "Jecht Sphere"
     local room = ffxu.state.map
     for _, s in ipairs(mark) do
       ffxu.map_markers.set("sphere-" .. s.bit, {
@@ -164,10 +267,11 @@ end
 
 ffxu.on("update", first)
 
--- Esc › Mods action (API 12): the count, read again when the player confirms it.
+-- Esc › Mods action (API 12): the checklist, read again when the player confirms it.
 ffxu.menu.action(ACTION, NO_COUNT, report, ACTION_TEXT)
 
--- Settings › Mods rows (API 14): what happens to a sphere the save already holds, and whether the count window shows.
+-- Settings › Mods rows: what happens to a sphere the save already holds (API 14); whether the count window shows (off
+-- by default); and the checklist of the ten (API 42's list row).
 ffxu.ui.settings({
   {
     key = "collected",
@@ -180,12 +284,21 @@ ffxu.ui.settings({
     on_change = function() sync() end,
   },
   {
-    key = "count_window",
+    key = "counter",
     label = "Count window",
-    description = "Show how many spheres are found in a small window in the field, folded to its title. Esc › Mods " ..
-      "always has the count.",
+    description = "A small count of the spheres found, bottom left in the field. Off by default; its [x] turns " ..
+      "it off. Esc › Mods and this checklist always have the count.",
     kind = "bool",
-    default = true,
+    default = false,
     on_change = function() sync() end,
+  },
+  {
+    key = "spheres",
+    label = "Jecht Spheres",
+    description = "Which of the ten spheres the save holds, by area. " .. STORY_LINE,
+    kind = "list",
+    rows = list_rows,
+    summary = list_summary,
+    empty = NO_GAME,
   },
 })

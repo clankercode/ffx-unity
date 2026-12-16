@@ -21,6 +21,7 @@ namespace FFXU.Modding
             internal readonly List<ModHudBar> HudBars = new List<ModHudBar>();
             internal readonly List<ModHudPlate> HudPlates = new List<ModHudPlate>();
             internal readonly List<ModHudText> HudTexts = new List<ModHudText>();
+            internal readonly HashSet<string> SettingsChosen = new HashSet<string>(StringComparer.Ordinal);
             internal readonly List<ModSettingDef> SettingDefs = new List<ModSettingDef>();
             internal Table SettingsData;
             internal int HudClearSeq;
@@ -643,9 +644,21 @@ namespace FFXU.Modding
                     def.Step = Math.Max(1, (int)Clamp(Number(rt, "step", 1), 1, 1000000));
                     def.DefaultValue = (long)(int)Clamp(Number(rt, "default", def.Min), def.Min, def.Max);
                 }
-                else throw new ScriptRuntimeException($"ffxu.ui.settings: unknown kind '{kindStr}' (bool, choice, int)");
+                else if (kindStr == "list")
+                {
+                    // Lane B485 (API 42): a read-only list under the row's label; nothing of it is a choice, so nothing is saved
+                    if (m.Manifest.Api < 42)
+                        throw new ScriptRuntimeException($"ffxu.ui.settings: kind 'list' is mod API 42 (this mod declares {m.Manifest.Api})");
+                    def.Kind = ModSettingKind.List;
+                    def.Rows = Function(rt, "rows", new Where($"ffxu.ui.settings[{i}]"));
+                    if (def.Rows == null)
+                        throw new ScriptRuntimeException($"ffxu.ui.settings: list '{key}' needs a rows function");
+                    def.Summary = Function(rt, "summary", new Where($"ffxu.ui.settings[{i}]"));
+                    def.EmptyText = Clip(OneLine(Text(rt, "empty", "")), 160);
+                }
+                else throw new ScriptRuntimeException($"ffxu.ui.settings: unknown kind '{kindStr}' (bool, choice, int, list)");
 
-                if (m.Settings != null && !m.Settings.ContainsKey(key))
+                if (def.Kind != ModSettingKind.List && m.Settings != null && !m.Settings.ContainsKey(key))
                 {
                     m.Settings[key] = def.DefaultValue;
                     m.SettingsData?.Set(key, ToLuaReadOnly(m, def.DefaultValue, "ffxu.settings." + key));
@@ -783,7 +796,7 @@ namespace FFXU.Modding
             if (m == null || (!m.Running && (m.Enabled || m.SettingDefs.Count == 0))) return false;
             ModSettingDef def = null;
             for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
-            if (def == null) return false;
+            if (def == null || def.Kind == ModSettingKind.List) return false; // a list holds nothing to set
             m.Settings ??= new Dictionary<string, object>(StringComparer.Ordinal);
             SetModSetting(m, def, value);
             return true;
@@ -791,6 +804,7 @@ namespace FFXU.Modding
 
         private void SetModSetting(Mod m, ModSettingDef def, object next)
         {
+            m.SettingsChosen.Add(def.Key); // the player's own choice: from now on the file keeps it (lane B485)
             m.Settings[def.Key] = next;
             m.SettingsData?.Set(def.Key, ToLuaReadOnly(m, next, "ffxu.settings." + def.Key));
             SaveModSettingsFile(m);
@@ -808,7 +822,12 @@ namespace FFXU.Modding
             if (string.IsNullOrEmpty(SettingsFolder)) return;
             string path = Path.Combine(SettingsFolder, m.Id + ".toml");
             if (!File.Exists(path)) return;
-            try { MergeTables(into, MiniToml.Parse(File.ReadAllText(path))); }
+            try
+            {
+                var saved = MiniToml.Parse(File.ReadAllText(path));
+                MergeTables(into, saved);
+                foreach (var k in saved.Keys) m.SettingsChosen.Add(k); // written by a choice: kept as it is
+            }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is MiniToml.ParseError)
             {
                 _services.Log(m.Id, "mod-settings: " + e.Message, true);
@@ -822,9 +841,11 @@ namespace FFXU.Modding
             {
                 Directory.CreateDirectory(SettingsFolder);
                 var sb = new StringBuilder();
+                // Lane B485: only rows the player set are written. A row left alone takes the mod's default, so a default a
+                // mod changes between versions reaches a player who never touched it.
                 foreach (var def in m.SettingDefs)
                 {
-                    if (!m.Settings.TryGetValue(def.Key, out var v)) continue;
+                    if (!m.SettingsChosen.Contains(def.Key) || !m.Settings.TryGetValue(def.Key, out var v)) continue;
                     if (v is bool b) sb.Append(def.Key).Append(" = ").Append(b ? "true" : "false").Append('\n');
                     else if (v is long l) sb.Append(def.Key).Append(" = ").Append(l.ToString(CultureInfo.InvariantCulture)).Append('\n');
                     else if (v is int iv) sb.Append(def.Key).Append(" = ").Append(iv.ToString(CultureInfo.InvariantCulture)).Append('\n');

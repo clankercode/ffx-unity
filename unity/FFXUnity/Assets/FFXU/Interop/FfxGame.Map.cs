@@ -139,18 +139,20 @@ namespace FFXU.Interop
         }
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        private static extern int ffxu_jecht_sphere_progress(IntPtr g, out int taken, out int total, out uint mask);
+        private static extern int ffxu_jecht_sphere_progress(IntPtr g, out int taken, out int total, out uint mask, out int tenth);
 
         /// <summary>
-        /// Lane B436: 1 with how many placed spheres the save holds (<paramref name="taken"/>), how many are placed
-        /// (<paramref name="total"/>) and which (bit n of <paramref name="mask"/> is sphere n's flag); 0 with no
-        /// game running.
+        /// Lane B436, and lane B485 for the last three: 1 with how many Jecht Spheres the save holds
+        /// (<paramref name="taken"/>), of the ten there are (<paramref name="total"/>: the nine the rooms place and the
+        /// one the story gives at Macalania Woods), which placed spheres they are (<paramref name="mask"/>: bit n for
+        /// placed sphere n; the story's has no bit), and whether the story's is held (<paramref name="tenth"/>: 1 once
+        /// the story passed the Spring's scene), or 0 with no game behind it.
         /// </summary>
-        public int ReadJechtSphereProgress(out int taken, out int total, out int mask)
+        public int ReadJechtSphereProgress(out int taken, out int total, out int mask, out int tenth)
         {
-            taken = total = mask = 0;
+            taken = total = mask = tenth = 0;
             if (_game == IntPtr.Zero) return 0;
-            int ok = ffxu_jecht_sphere_progress(_game, out taken, out total, out uint bits);
+            int ok = ffxu_jecht_sphere_progress(_game, out taken, out total, out uint bits, out tenth);
             mask = unchecked((int)bits);
             return ok;
         }
