@@ -795,7 +795,11 @@ list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also 
 dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
 soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
 6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
-It is off by default; Settings › Mods turns it on.
+It is off by default; Settings › Mods turns it on. Since [API version 41](#api-version-41) (`api = 41`, version 1.4.0)
+it has a second setting, *Region window* (off): in the field, a small draggable window **Captures here** lists this
+region's arena fiends with captured/needed counts (`Ragora 3/10`), fiends at 10 dimmed. It hides outside regions with
+arena fiends; its `[×]` closes it for the room, and the next room brings it back. It draws on `arena_region_changed` and
+`captures_changed` only (`region.lua`).
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
