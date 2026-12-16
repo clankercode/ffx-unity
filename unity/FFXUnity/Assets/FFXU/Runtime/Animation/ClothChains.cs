@@ -520,7 +520,9 @@ namespace FFXU.Runtime.Animation
             Effects.ClothView? clothView, Transform? actorRoot)
         {
             LastMaxAngleDeg = 0f;
-            float stepDt = Mathf.Clamp(dt, 0f, 0.05f);
+            // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
+            // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
+            float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             if (_hasDrape) SnapshotBody();
             ClothMode? globalOverride = ClothModes.Override;
 
@@ -681,7 +683,7 @@ namespace FFXU.Runtime.Animation
                         // The old step's pull (a lerp of the position by 1 - e^(-Stiffness dt)) was a spring of
                         // alpha / dt^2 and a damper of alpha / dt, so it stiffened at high frame rates; these are its
                         // 60 fps values as a time-independent spring and damper.
-                        int steps = Mathf.Clamp(Mathf.CeilToInt(dt * ClothStepHz - 1e-4f), 1, 8);
+                        int steps = Mathf.Clamp(Mathf.CeilToInt(dt * ClothStepHz - 1e-4f), 1, MaxClothSubsteps);
                         float h = dt / steps;
                         float alpha60 = 1f - Mathf.Exp(-spec.Stiffness / 60f);
                         float k = alpha60 * 3600f;
@@ -843,6 +845,12 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>Lane B438: cloth substep rate (Hz). A 60 fps frame is 2 substeps, 144 fps is 1.</summary>
         internal const float ClothStepHz = 120f;
+
+        /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
+        internal const float MaxStepSeconds = 0.25f;
+
+        /// <summary>Review B438: substeps a frame at most; ×4 at 30 fps (8/60 s) is still 1/120 s a substep.</summary>
+        internal const int MaxClothSubsteps = 16;
 
         private static Vector3 ClampCone(Vector3 axis, Vector3 dir, float maxDeg)
         {
