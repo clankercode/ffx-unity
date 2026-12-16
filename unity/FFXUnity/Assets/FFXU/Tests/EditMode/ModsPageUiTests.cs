@@ -647,50 +647,9 @@ namespace FFXU.Tests
             // Owner report 2026-12-16_0125_lchb08 (2643x1347, UI scale 85% / panel 0.68):
             // .pc-mod-title-left had flex-wrap: wrap without flex-grow: 1, so fractional scaling dropped
             // 1.0.0 onto a second line below the mod name on many rows.
-            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            var owner = ScriptableObject.CreateInstance<PanelSettings>();
-            object panel = null;
-            UnityEngine.TextCore.Text.FontAsset fontAsset = null;
-            var hostGo = new GameObject("mods-version-layout-test");
-            PauseView pause = null;
-            try
+            using (var laid = new LaidOutPanel("mods-version-layout-test"))
             {
-                var uiAsm = typeof(VisualElement).Assembly;
-                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
-                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
-                panel = create.Invoke(null, new object[] { owner });
-                var basePanelType = panel.GetType();
-                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
-                var updater = basePanelType.GetField("m_VisualTreeUpdater", Any).GetValue(panel);
-                var updatePhase = updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
-                var phaseStyles = Enum.Parse(phaseType, "Styles");
-                var phaseLayout = Enum.Parse(phaseType, "Layout");
-                var phaseTransform = Enum.Parse(phaseType, "TransformClip");
-                var dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(panel);
-                var processEvents = dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
-                var scaleProp = basePanelType.GetProperty("scale", Any);
-                var pixelsPerPointProp = basePanelType.GetProperty("pixelsPerPoint", Any);
-
-                var root = (VisualElement)basePanelType.GetProperty("visualTree", Any).GetValue(panel);
-                root.AddToClassList("ui-game");
-                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-                if (theme != null) root.styleSheets.Add(theme);
-                var ffxu = Resources.Load<StyleSheet>("ffxu");
-                if (ffxu != null) root.styleSheets.Add(ffxu);
-                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
-                if (pcMenu != null) root.styleSheets.Add(pcMenu);
-                var font = Resources.Load<Font>("Lato-Regular");
-                if (font != null)
-                {
-                    fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
-                    if (fontAsset != null)
-                        root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(fontAsset));
-                }
-
-                var ui = hostGo.AddComponent<Ui>();
-                pause = new PauseView(root, ui);
-                pause.OpenForTest();
-                pause.Options.SuppressSaveForTest = true;
+                var pause = laid.Pause;
 
                 ModsPage.SetCards(new[]
                 {
@@ -719,23 +678,7 @@ namespace FFXU.Tests
 
                 foreach (var (w, h, uiScale) in cases)
                 {
-                    var reference = SafeArea.Reference(w, h);
-                    float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
-                    float panelScale = InterfaceScale.Panel(uiScale, w, h);
-                    float pixelsPerUnit = k * panelScale;
-                    if (scaleProp != null && scaleProp.CanWrite) scaleProp.SetValue(panel, panelScale);
-                    if (pixelsPerPointProp != null && pixelsPerPointProp.CanWrite) pixelsPerPointProp.SetValue(panel, k);
-                    root.style.width = w / pixelsPerUnit;
-                    root.style.height = h / pixelsPerUnit;
-
-                    for (int pass = 0; pass < 3; pass++)
-                    {
-                        updatePhase.Invoke(updater, new[] { phaseStyles });
-                        updatePhase.Invoke(updater, new[] { phaseLayout });
-                        updatePhase.Invoke(updater, new[] { phaseTransform });
-                        processEvents?.Invoke(dispatcher, null);
-                    }
-
+                    laid.LayoutAt(w, h, uiScale);
                     foreach (var card in pause.Options.ModCardsForTest)
                     {
                         var nameLabel = card.Header.Q<Label>(className: "pc-mod-name");
@@ -759,14 +702,6 @@ namespace FFXU.Tests
                         }
                     }
                 }
-            }
-            finally
-            {
-                pause?.Dispose();
-                if (panel is IDisposable d) d.Dispose();
-                TextCoreTestFonts.Destroy(fontAsset);
-                UnityEngine.Object.DestroyImmediate(owner);
-                UnityEngine.Object.DestroyImmediate(hostGo);
             }
         }
 
@@ -934,6 +869,160 @@ ffxu.on('update', function() found = math.min(found + 1, 10) end)
             Assert.That(a.SameLinesAs(b), Is.False, "rows and nothing");
             b.Note = "No game is running";
             Assert.That(a.SameLinesAs(b), Is.False, "a note where there were rows");
+        }
+
+        [Test]
+        public void TheJechtListFitsItsCardAtUi75And150Percent()
+        {
+            // Review B485: the checklist's ten lines are drawn with inline styles only, so nothing else sizes them. Each
+            // area name is one line inside the list, and the summary sits at the right of the label on the label's line:
+            // at UI 75 % and 150 %, 16:9 and 4:3 (4:3 at 150 % leaves the card the least room).
+            const string id = "list-ten";
+            var host = WriteListMod(10, Path.Combine(_tempDir, "mods-list-layout"), id);
+            using (var laid = new LaidOutPanel("mods-list-layout-test"))
+            {
+                ModsPage.SetCards(new[] { ListCard(host, id) }, Array.Empty<ModsPage.Row>(), "1 running");
+                laid.Pause.Options.SetCategory(OptionsPanel.ModsPageIndex);
+                laid.Pause.Options.Tick(true, 1.0);
+                var card = laid.Pause.Options.ModCardsForTest[0];
+                card.SetExpanded(true, 1.0, animate: false);
+                laid.Pause.Options.Tick(true, 1.1);
+                var entry = card.ActiveSettings[1];
+                Assert.That(entry.List, Is.Not.Null, "the list row");
+                Assert.That(entry.ListTexts.Count, Is.EqualTo(10), "ten lines");
+                var list = entry.Inner;
+                var label = list.Q<Label>(className: "pc-mod-list-label");
+                Assert.That(label, Is.Not.Null);
+                var cases = new[] { (1920, 1080, 0.75f), (1920, 1080, 1.50f), (1440, 1080, 0.75f), (1440, 1080, 1.50f) };
+                foreach (var (w, h, uiScale) in cases)
+                {
+                    laid.LayoutAt(w, h, uiScale);
+                    string at = $"{w}x{h} at UI {uiScale:0.##}";
+                    Rect box = list.worldBound;
+                    Rect lr = label.worldBound, sr = entry.ListSummary!.worldBound;
+                    Assert.That(lr.width, Is.GreaterThan(10f), "the label is laid out, " + at);
+                    Assert.That(sr.width, Is.GreaterThan(10f), "the summary is laid out, " + at);
+                    Assert.That(sr.xMin, Is.GreaterThanOrEqualTo(lr.xMax - 1f), "the summary sits right of the label, " + at);
+                    Assert.That(Mathf.Abs(sr.center.y - lr.center.y), Is.LessThan(6f), "the summary stays on the label's line, " + at);
+                    Assert.That(sr.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), "the summary ends inside the list, " + at);
+                    float oneLine = entry.ListTexts[0].layout.height; // "Besaid" cannot wrap
+                    Assert.That(oneLine, Is.GreaterThan(8f), "the lines are laid out, " + at);
+                    for (int i = 0; i < entry.ListTexts.Count; i++)
+                    {
+                        var text = entry.ListTexts[i];
+                        Assert.That(text.text, Is.EqualTo(SphereAreas[i]), at);
+                        Assert.That(text.layout.height, Is.EqualTo(oneLine).Within(0.5f), SphereAreas[i] + " is one line, " + at);
+                        Assert.That(text.worldBound.xMin, Is.GreaterThanOrEqualTo(box.xMin), SphereAreas[i] + " starts inside the list, " + at);
+                        Assert.That(text.worldBound.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), SphereAreas[i] + " ends inside the list, " + at);
+                    }
+                }
+            }
+            host.UnloadAll();
+        }
+
+        /// <summary>The ten areas of the Jecht Spheres checklist, in the bundled mod's order (the story's).</summary>
+        private static readonly string[] SphereAreas =
+        {
+            "Besaid", "S.S. Liki", "Luca", "Mi'ihen Highroad", "Mushroom Rock Road", "Moonflow", "Thunder Plains",
+            "Macalania Woods - South", "Macalania Woods - Spring", "Mt. Gagazet",
+        };
+
+        /// <summary>
+        /// An editor panel laid out by hand at a window size and UI scale: the game panel's style sheets and font, the
+        /// interface scale (<see cref="InterfaceScale.Panel"/>) and the root the game's panel has in that window. For
+        /// tests of where a mod card's text lands (B460's version tags; review B485's list row).
+        /// </summary>
+        private sealed class LaidOutPanel : IDisposable
+        {
+            private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+            private readonly object _panel;
+            private readonly System.Reflection.MethodInfo _updatePhase;
+            private readonly object _updater;
+            private readonly Type _phaseType;
+            private readonly object _dispatcher;
+            private readonly System.Reflection.MethodInfo _processEvents;
+            private readonly System.Reflection.PropertyInfo _scale;
+            private readonly System.Reflection.PropertyInfo _pixelsPerPoint;
+            private readonly PanelSettings _owner;
+            private readonly GameObject _hostGo;
+            private UnityEngine.TextCore.Text.FontAsset _fontAsset;
+
+            internal readonly VisualElement Root;
+            internal readonly PauseView Pause;
+
+            internal LaidOutPanel(string name)
+            {
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                _panel = create.Invoke(null, new object[] { _owner });
+                var basePanelType = _panel.GetType();
+                _phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = basePanelType.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { _phaseType }, null);
+                _dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(_panel);
+                _processEvents = _dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
+                _scale = basePanelType.GetProperty("scale", Any);
+                _pixelsPerPoint = basePanelType.GetProperty("pixelsPerPoint", Any);
+
+                Root = (VisualElement)basePanelType.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.AddToClassList("ui-game");
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var ffxuSheet = Resources.Load<StyleSheet>("ffxu");
+                if (ffxuSheet != null) Root.styleSheets.Add(ffxuSheet);
+                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
+                if (pcMenu != null) Root.styleSheets.Add(pcMenu);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
+                    if (_fontAsset != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_fontAsset));
+                }
+
+                _hostGo = new GameObject(name);
+                var ui = _hostGo.AddComponent<Ui>();
+                Pause = new PauseView(Root, ui);
+                Pause.OpenForTest();
+                Pause.Options.SuppressSaveForTest = true;
+            }
+
+            /// <summary>Lays the panel out as the game's would be in a <paramref name="w"/> × <paramref name="h"/> window
+            /// at UI scale <paramref name="uiScale"/> (1 = "100 %").</summary>
+            internal void LayoutAt(int w, int h, float uiScale)
+            {
+                var reference = SafeArea.Reference(w, h);
+                float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
+                float panelScale = InterfaceScale.Panel(uiScale, w, h);
+                float pixelsPerUnit = k * panelScale;
+                if (_scale != null && _scale.CanWrite) _scale.SetValue(_panel, panelScale);
+                if (_pixelsPerPoint != null && _pixelsPerPoint.CanWrite) _pixelsPerPoint.SetValue(_panel, k);
+                Root.style.width = w / pixelsPerUnit;
+                Root.style.height = h / pixelsPerUnit;
+
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    Phase("Styles");
+                    Phase("Layout");
+                    Phase("TransformClip");
+                    _processEvents?.Invoke(_dispatcher, null);
+                }
+            }
+
+            private void Phase(string name) => _updatePhase.Invoke(_updater, new[] { Enum.Parse(_phaseType, name) });
+
+            public void Dispose()
+            {
+                Pause?.Dispose();
+                if (_panel is IDisposable d) d.Dispose();
+                TextCoreTestFonts.Destroy(_fontAsset);
+                UnityEngine.Object.DestroyImmediate(_owner);
+                UnityEngine.Object.DestroyImmediate(_hostGo);
+            }
         }
 
         private sealed class StubServices : IModServices
