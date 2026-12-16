@@ -168,7 +168,8 @@ namespace FFXU.Runtime.Animation
             if (gamePath == null || visualPath == null) return null;
             var gameMap = RigMaps.For(gameModel, gamePath);
             shownMap = RigMaps.For(visualModel, visualPath);
-            var rig = RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, driver.InstanceRoot.localRotation);
+            var rig = RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, driver.InstanceRoot.localRotation,
+                HipsScaling.LegLength, RetargetFingers.Skeleton.Read(gamePath), RetargetFingers.Skeleton.Read(visualPath));
             if (rig == null) return null;
             var topo = GameSkeletonTopology.Load(gameModel, gamePath);
             if (topo == null) return null;
