@@ -1149,7 +1149,8 @@ music, then sets Music full / 0 / muted / full through the Audio page's apply pa
 Settings › Audio and then in play. It logs the music bus at the mix output for each (`ffx audio-volumes:` lines) and
 passes when 0 and muted are under 2% of full and full comes back. The mix output per bus is the state's
 `audio_bus_level_heard` (`FfxGame.State.AudioBusLevelHeard`), after the player's levels; `audio_bus_level_out` is the
-bus before them (the stretch's output, which the stall checks use), logged as `in=`.
+bus before them (the stretch's output, which the stall checks use), logged as `in=`. With `--battle=F,G,N` it asks for
+that battle once the field has control (the flag alone starts no battle) and measures the battle's music.
 
 A headless run is always muted (`--mute`), so this check runs as a GPU run on test-box:
 
@@ -1157,6 +1158,8 @@ A headless run is always muted (`--mute`), so this check runs as a GPU run on te
 tools/test-box.sh (not published) run --timeout 240 -- --devsave=73 --language=en --audio --selftest-audio-volumes --selftest-timeout=200
 tools/test-box.sh (not published) run --timeout 280 -- --devsave=22 --language=en --audio --selftest-audio-volumes \
   --audio-volumes-cutscene --selftest-timeout=240
+tools/test-box.sh (not published) run --timeout 280 -- --devsave=7 --language=en --audio --selftest-audio-volumes --battle=8,0,4 \
+  --selftest-timeout=240
 ```
 
 ## In the background (lanes B61, B69, B81)
