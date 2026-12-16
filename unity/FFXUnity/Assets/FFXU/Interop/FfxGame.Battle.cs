@@ -40,6 +40,10 @@ namespace FFXU.Interop
 
         /// <summary>Lane B430: the most steal records one battle keeps (the native side keeps the same number).</summary>
         public const int StolenMost = 32;
+
+        // The merge of B430 into ffxu-dev (6e4cc34de) put the constants above between this extern and its attribute,
+        // so it had none: every call threw "Method has zero rva" and the battle HUD's tick failed (FFXU's own input off).
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_autobattle_state(IntPtr g, out NativeMethods.Buffer view);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
