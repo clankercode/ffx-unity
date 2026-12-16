@@ -954,8 +954,11 @@ namespace FFXU.Runtime.UI.SphereGrid
             ResetCursorWalker();
         }
 
+        private CursorWalk _walk; // lane B476: this cursor walk's sound rule
+
         private void ResetCursorWalker()
         {
+            _walk.Begin(); // lane B476: a walk of the cursor, for one move of the player's
             _cursorRoute = null;
             _cursorReplans = 0;
             _cursorRetries = 0;
@@ -1553,6 +1556,7 @@ namespace FFXU.Runtime.UI.SphereGrid
         {
             int cur = board.CursorNode;
             if (cur < 0 || cur >= board.NodeCount) return StepDecision.Wait();
+            _walk.Observe(cur); // lane B476
 
             // Wait for camera to arrive within 0.5 units of the cursor node so directional search matches the game.
             float nx = board.Nodes[cur].X;
@@ -1640,7 +1644,9 @@ namespace FFXU.Runtime.UI.SphereGrid
                     _filterBoard = null;
                 }
             }
-            return StepDecision.Tap(step.Scan1, step.Scan2, expectCursor: step.To);
+            // Lane B476: the first step of the walk the game answers sounds; the rest are fed quiet.
+            return _walk.Quiet(true) ? StepDecision.Quiet(step.Scan1, step.Scan2, step.To)
+                : StepDecision.Tap(step.Scan1, step.Scan2, expectCursor: step.To);
         }
 
         private bool IsNodeSelectable(int node) =>

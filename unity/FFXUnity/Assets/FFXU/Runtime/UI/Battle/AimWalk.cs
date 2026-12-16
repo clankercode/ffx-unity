@@ -62,12 +62,13 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Aims at <paramref name="actor"/>; with <paramref name="confirm"/>, confirms on arrival and locks aiming until the pick closes.</summary>
         internal void Aim(int actor, bool confirm, double now)
         {
+            _walk.Begin(); // lane B476: one move of the player's
             if (actor < 0 || ConfirmLocked || now - _confirmedAt < ConfirmGap) return;
             if (Want == actor && (_confirm || !confirm)) return;
             // a click commits: a pointer passing over another battler while the click's walk runs doesn't take it
             // over (it would confirm the one passed over)
             if (Want >= 0 && _confirm && !confirm) return;
-            if (Want != actor) { Replan(); _swaps = 0; _confirm = false; }
+            if (Want != actor) { Replan(); _swaps = 0; _confirm = false; _walk.Begin(); } // lane B476: a new walk
             Want = actor; _confirm |= confirm; _since = now;
             if (_confirm) ConfirmLocked = true;
         }
@@ -93,6 +94,8 @@ namespace FFXU.Runtime.UI.Battle
         internal void PickClosed() { _waiting = false; _swapTap = false; _sideAt = -1; Want = -1; _confirm = false; ConfirmLocked = false; }
 
         private void Replan() { _taps = 0; _last = -1; _backward = false; }
+
+        private CursorWalk _walk; // lane B476: this aim's walk of the game's cursor
 
         /// <summary>
         /// One frame: the key to tap now (0 none). <paramref name="picking"/>: the game's target pick is open;
@@ -121,6 +124,7 @@ namespace FFXU.Runtime.UI.Battle
                 return 0;
             }
             if (!picking || !listed || now - _since > GiveUp) { Cancel(); return 0; }
+            _walk.Observe(character, side); // lane B476
             if (_waiting && unchecked(update - _sentAt) < Settle) return 0;
             if (_waiting && _sideAt >= 0 && side != _sideAt)
             {
@@ -164,8 +168,9 @@ namespace FFXU.Runtime.UI.Battle
         private int Tap(int key, int side, uint update, bool swap, out bool quiet)
         {
             _sentAt = update; _waiting = true; _sideAt = side; _swapTap = swap;
-            quiet = false;
+            quiet = _walk.Quiet(!swap && CursorWalk.MovesCursor(key)); // a side swap is not a cursor move
             return key;
         }
+
     }
 }

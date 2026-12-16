@@ -246,6 +246,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void BeginGoal(GoalKind kind, int target, bool confirm, ItemsState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = target;
             _confirm = confirm;
             _originFocus = state.Focus;
@@ -270,6 +271,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now) =>
             NextScan(state, itemsMenuOpen, blocked, playerActed, now, out _);
@@ -291,6 +294,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return 0;
             }
 
+            _walk.Observe(ActiveCursor(state), state.BarCursor, state.SortCursor, state.TargetCursor); // lane B476
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
@@ -326,6 +330,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitCursor = ActiveCursor(state);
             _commitPickCount = state.PickCount;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

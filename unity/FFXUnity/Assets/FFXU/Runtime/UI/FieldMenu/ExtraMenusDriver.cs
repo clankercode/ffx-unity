@@ -242,6 +242,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void Start(Goal g, int target, in ExtraSituation s, double now)
         {
             _goal = g; _target = target; _returnTab = -1; _origin = s.Where; _startedAt = now;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0; _flip = false;
         }
 
@@ -249,6 +250,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// The next scan to tap (0: wait or done). Clears the goal while the section is shut, blocked or the player
         /// acts, after 5 s or 80 taps.
         /// </summary>
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(in ExtraSituation s, bool open, bool blocked, bool playerActed, double now) =>
             NextScan(s, open, blocked, playerActed, now, out _);
@@ -278,6 +281,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return 0;
                 _lastWasCommit = false;
             }
+            _walk.Observe(s.TabCursor, s.AeonPos, s.ListCursor, ((int)s.Where << 8) | (s.DialogCursor & 0xff)); // lane B476
             int scan = Plan(s);
             if (scan == 0) return 0;
             _attempts++;
@@ -286,6 +290,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _lastWasCommit = scan == ScanConfirm || scan == ScanCancel;
             _commitCtrl = s.Ctrl; _commitWhere = s.Where; _commitAt = now;
             LastScan = scan;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

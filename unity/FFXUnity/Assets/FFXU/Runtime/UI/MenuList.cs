@@ -499,6 +499,7 @@ namespace FFXU.Runtime.UI
             if (!confirm && _intent.ConfirmPending) return;
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = _lastProgress = now;
+            _walk.Begin(); // lane B476: one move of the player's
             _intent.Set(gameRow, confirm);
         }
 
@@ -513,6 +514,7 @@ namespace FFXU.Runtime.UI
             _lastRequest = _lastProgress = UnityEngine.Time.realtimeSinceStartupAsDouble;
             int target = GameRows != null ? (row < GameRows.Length ? GameRows[row] : -1) : row;
             if (target < 0) return;
+            _walk.Begin(); // lane B476: one move of the player's
             _intent.Set(Base + target, confirm);
         }
 
@@ -565,6 +567,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Computes the next scan code for an active walk (progress-based timeout so long gear lists never time out mid-walk).</summary>
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         internal int NextPumpScan(uint update, double now, bool blocked) =>
             NextPumpScan(update, now, blocked, out _);
@@ -586,6 +590,7 @@ namespace FFXU.Runtime.UI
             if (_waiting && unchecked(update - _sentAt) < 5) return 0;
             _waiting = false;
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
+            _walk.Observe(current); // lane B476
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
             {
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row
@@ -617,6 +622,7 @@ namespace FFXU.Runtime.UI
             _attempts++;
             _sentAt = update;
             _waiting = true;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

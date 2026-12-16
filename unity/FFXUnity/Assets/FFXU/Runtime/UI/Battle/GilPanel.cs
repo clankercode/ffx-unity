@@ -229,12 +229,15 @@ namespace FFXU.Runtime.UI.Battle
 
         internal void Request(int target, bool confirm) => Request(target, confirm, -1);
 
+        private CursorWalk _walk; // lane B476: the walk to the amount asked for
+
         private void Request(int target, bool confirm, int aim)
         {
             if (ConfirmLocked || !_shown.Valid) return;
             _aimPlace = aim;
             Target = _shown.Clamp(target);
             ConfirmPending = confirm && Target > 0;
+            _walk.Begin(); // lane B476: one amount asked for
             _attempts = 0;
             _requested = Time.realtimeSinceStartupAsDouble;
         }
@@ -255,6 +258,7 @@ namespace FFXU.Runtime.UI.Battle
             if (Target < 0) return;
             if (host == null || playerPressed) { Cancel(); return; }
             var e = BattleData.Shared.Gil;
+            _walk.Observe((int)(e.Amount & 0x3fffffff), e.Digit); // lane B476: the entry, as the game shows it
             if (e.Amount != _seenAmount || e.Digit != _seenDigit)
             {
                 // progress: the game took a tap (a walk to the most is ~100 taps, several seconds at 30 updates/s)
@@ -293,7 +297,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             _attempts++;
             WalkTaps++;
-            host.TapUpdates(scan, 2, false);
+            host.TapUpdates(scan, 2, _walk.Quiet(CursorWalk.MovesCursor(scan)));
             _sentAt = update;
             _waiting = true;
         }

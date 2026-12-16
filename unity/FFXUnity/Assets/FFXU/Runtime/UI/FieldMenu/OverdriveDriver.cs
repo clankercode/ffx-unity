@@ -168,6 +168,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void BeginGoal(GoalKind kind, int target, byte modeId, bool enterTab, OverdriveMenuState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = target;
             _targetModeId = modeId;
             _enterTab = enterTab;
@@ -184,6 +185,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// Returns the next DirectInput scan code to send on this frame, or 0 to wait.
         /// Never fires when closed, fallback, blocked, scrolling, or after player manual input.
         /// </summary>
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(OverdriveMenuState state, bool pageOpen, bool blocked, bool playerActed, double now) =>
             NextScan(state, pageOpen, blocked, playerActed, now, out _);
@@ -208,6 +211,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             if (_goal == GoalKind.None) return 0;
 
+            _walk.Observe((int)state.Focus, state.BarCursor, state.ListCursor, state.SelectedMode); // lane B476
             // Member changed underneath us (e.g. L1/R1 pressed): cancel stale goal.
             if (state.ChrId != _originChr)
             {
@@ -282,6 +286,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     Clear();
                 }
             }
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 
