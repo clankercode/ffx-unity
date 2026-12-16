@@ -374,6 +374,24 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void FloatWordEndsWhenItsModIsReloadedAndTheNewModFloatsItsOwn()
+        {
+            // A reload mid-float: the old mod's word goes with it, and the mod, run from its start, floats a new one
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"));
+            rig.To(0.5);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1));
+            var again = rig.Host.Reload("words");
+            Assert.That(again.Running, Is.True, again.Error);
+            rig.Tick();
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "the reloaded mod is a new mod: the old word was not its");
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(0), "and nothing of the old word is drawn");
+            rig.Update();
+            rig.Tick();
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var word), Is.True, "the new mod floats its own word");
+            Assert.That(word.Text, Is.EqualTo("CAPTURED"));
+        }
+
         // ---- the styles ----------------------------------------------------------------------------------------------
 
         [Test]
@@ -461,6 +479,50 @@ namespace FFXU.Tests.EditMode
             Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1));
             Assert.That(playAlloc, Is.EqualTo(0), $"120 frames with a word playing must allocate 0 bytes (allocated {playAlloc} B)");
             Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1), "the word is still playing after the window");
+        }
+
+        [Test]
+        public void AWholeShortWordAllocatesNothingOnAViewThatHasPlayedOne()
+        {
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            // The window above is a long word's first 2 s. This one is a whole word each time, on a view that has played
+            // it before: the seal, the hold, the fade and the rise, the frame its last letter goes, then idle frames.
+            const string body = "if n % 2 == 1 then ffxu.float_word(20, 'CAPTURED', { duration = 0.2, style = 'net' }) end";
+            long Window(Rig rig) => Allocations.LeastBytes(() =>
+            {
+                rig.Update();
+                rig.Update();
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 120; f++) rig.Tick();
+                return AllocCounter.Since(before);
+            });
+            using var play = new Rig(this, body);
+            TestContext.WriteLine($"float word: a short word's first 120 frames on a new view took {Window(play)} B");
+            int before = play.View.FloatWordsStarted;
+            long whole = Window(play);
+            Assert.That(play.View.FloatWordsStarted, Is.GreaterThan(before), "each window played a word");
+            Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(0), "and the word has ended in the window");
+            Assert.That(whole, Is.EqualTo(0), $"a whole word from its start past its end must allocate 0 bytes (allocated {whole} B)");
+        }
+
+        [Test]
+        public void AWordWhoseBattlerVanishesMidPlayKeepsItsPlaceAndAllocatesNothing()
+        {
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            // A captured fiend leaves the list while its word still plays: from then on the follow finds nothing
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"));
+            rig.To(0.3);
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var followed), Is.True);
+            rig.OnScreen = false;
+            long gone = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 120; f++) rig.Tick();
+                return AllocCounter.Since(before);
+            });
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var held), Is.True, "the word plays on");
+            Assert.That((held.X, held.Y), Is.EqualTo((followed.X, followed.Y)), "where its battler last was: no jump");
+            Assert.That(gone, Is.EqualTo(0), $"120 frames with the battler gone must allocate 0 bytes (allocated {gone} B)");
         }
 
         // ---- the pieces ----------------------------------------------------------------------------------------------
