@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (31) |
+| `ffxu.api` | 1 | the API version this FFXU runs (32) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -770,11 +770,13 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` (`api = 20`) registers a compact `C x/10` badge (`ffxu.badges.set`,
-`priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
-with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
-the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
-per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
+`0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
+captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED** over a fiend that
+dies captured (`ffxu.float_word`: a soft ring closing in, or a net drawing shut, by its setting *Captured effect*). It
+redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work. It is off by default;
+Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1143,7 +1145,8 @@ Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `
 `Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
 matching the original game. Built-in badges render even when Lua mods are disabled.
 
-Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
+Both bundled mods `ronso-hint` and `capture-helper` place their badges in the shared row. `ronso-hint` targets `api = 20`;
+`capture-helper` has moved on to `api = 32` for its CAPTURED word ([below](#api-version-32)).
 
 ## API version 21
 
@@ -1569,10 +1572,66 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
 
+## API version 32
+
+`api = 32` in `mod.toml` (lane B412, capture-float). Everything before stays. Older mods (`api <= 31`) see none of
+it: no `ffxu.float_word`.
+
+### Float words (`ffxu.float_word`)
+
+A float word is a short tracked word that plays over a battler and floats away, the way OVERKILL does over a boss
+(B338). The host runs the whole animation in real time (the same at ×1 and ×4): a soft ring closes in on the battler
+(or a net draws shut), the word condenses out of it white-hot and settles at its colour, holds, then rises and fades.
+
+```lua
+ffxu.float_word(battler, "Captured", { style = "ring", duration = 1.2 })
+```
+
+`battler` is a battler index (`0..31`, as `ffxu.badges.set` takes it). `text` is 1 to 16 characters of printable ASCII,
+shown in Cinzel, upper case. The optional `spec` table:
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `style` | `"ring"` | What plays around the battler: `"ring"` (a soft ring closes in, lands as a seal, and a ripple goes out), `"net"` (a diamond lattice draws in and snaps shut, its knots flying out) or `"plain"` (no ring: the glow and the word only). |
+| `color` | `"teal"` | The word's colour and its effect's: a `0xRRGGBB` number, `#rrggbb`, or a name: `teal`, `cyan`, `gold`, `amber` (`orange`), `green`, `crimson` (`red`), `doom` (`purple`), `muted`, `text` (`white`). |
+| `size` | `30` | The capitals' height at 1080p, in pixels (`12..64`). |
+| `spacing` | `0.18` | Tracking between letters, in em (`-0.1..1.0`). |
+| `duration` | `0.9` | How long the settled word holds before it rises away, in seconds (`0.2..6`). |
+| `rise` | `44` | How far it rises as it fades, in pixels at 1080p (`-100..200`). |
+| `anchor` | `"center"` | Where over the battler: `"center"` (a little below half way down its body) or `"head"`. |
+| `x`, `y` | `0`, `0` | An offset from the anchor, in pixels at 1080p (`y` is down). |
+| `scale` | `1` | Grows or shrinks the whole thing (`0.5..2`). |
+| `glow` | `1` | The strength of the effect around the word: `0` leaves the word alone, `2` is twice as bright (`0..2`). |
+
+- It answers `true`. It answers `false` outside a battle (a word plays over a battler in one and ends with it: nothing is
+  queued for a battle that is not on) and when every queue slot is taken by other mods (16 words at most wait at once).
+  Either way the arguments are checked first: a bad one still stops the mod.
+- A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
+- The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
+  screen when it starts is dropped: there is nothing to float over.
+- A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
+- It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
+  One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
+  badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
+  a later word in the same view allocates nothing.
+- **OVERKILL** (the bundled `boss-bars`, B338) is not a float word: its number, its word behind it and each letter's own
+  burn keep their motion. Its letters go through the same layout and placement as float words, so both read as one
+  family.
+
+### The bundled mod: Capture helper
+
+The bundled `capture-helper` uses it to say **CAPTURED** when a fiend dies captured. The game counts a capture as
+the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
+knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
+the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture.
+
+Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
+(`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
 ## API version 33
 
-`api = 33` in `mod.toml` (lane B449, auto-sale-marks). Everything in API 1 to 31 stays; a mod at `api = 32` or lower sees
-none of the API 33 additions. (32 is reserved for capture-float, which has not landed.)
+`api = 33` in `mod.toml` (lane B449, auto-sale-marks). Everything in API 1 to 32 stays; a mod at `api = 32` or lower sees
+none of the API 33 additions.
 
 Gear the player marks for sale is remembered by what it is (name, owner, armour or weapon, slots and auto-abilities).
 With the setting *Auto-mark gear for sale* on (the default), gear like it is marked for sale as soon as it arrives in
@@ -1647,6 +1706,14 @@ end)
   bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
   Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
   `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+- EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
+  arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
+  bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
+  the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
+  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
+  counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
+  0 B over 120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper ... --capture-kill`
+  (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names

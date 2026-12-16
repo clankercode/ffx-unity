@@ -1696,17 +1696,34 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
+mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
 tools/native.sh install-unity" (the player also logs that warning once per run). Then:
-- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices; default `0`, or `0,1,2,3,4,5,6` with
+  `--capture-kill`, so whichever member strikes first captures) before the battle (no
   developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
   Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
   captures show a label (picture `TAG.png`, default `capture.png`);
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
+  presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
+  again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
+  died (none dropped) and its arena row's count must go up by one; in `no-capture` no word may start and no count may
+  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
+  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
+  `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
+  away).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
+  it (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
+  `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
+  each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
+  from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a

@@ -55,9 +55,15 @@ namespace FFXU.Modding
         {
             public bool Valid;
             public float X, Y, Depth;
+            /// <summary>Lane B412: where the battler's root (its feet) is drawn, for the middle of its body: viewport x and y (y up from the bottom edge).</summary>
+            public bool HasBody;
+            public float BodyX, BodyY;
         }
         private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
         private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
+        private ModHudView.BattlerPointsProvider _smoothPointsDelegate;
+        /// <summary>Lane B412: the HUD view exists only while a float word plays (no mod has a HUD group or a badge).</summary>
+        private bool _hudViewForWords;
         private int _smoothMap = -1;
         private bool _smoothBattle;
         /// <summary>Self-test toggle: bypasses anchor smoothing to measure raw vs smoothed jitter in the same battle.</summary>
@@ -126,6 +132,108 @@ namespace FFXU.Modding
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
+        /// <summary>
+        /// Lane B412: where <paramref name="battler"/> is drawn on a canvas of <paramref name="canvasW"/> x
+        /// <paramref name="canvasH"/> pixels (its head, the middle of its body and half its drawn height), for a float
+        /// word that plays over it. False when the battler is not on screen.
+        /// </summary>
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, out HudBattlerPoints pt)
+        {
+            pt = default;
+            if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
+            {
+                ref var sh = ref _smoothHeads[battler];
+                pt.HeadX = sh.X * canvasW;
+                pt.HeadY = sh.Y * canvasH;
+                pt.Depth = sh.Depth;
+                bool hasBody = sh.HasBody && sh.BodyX >= -0.5f && sh.BodyX <= 1.5f && sh.BodyY >= -0.5f && sh.BodyY <= 1.5f;
+                BattlerCentre(pt.HeadX, pt.HeadY, hasBody, sh.BodyX * canvasW, (1f - sh.BodyY) * canvasH,
+                    out pt.CentreX, out pt.CentreY, out pt.Reach);
+                return true;
+            }
+            if (!TryGetSmoothedHead(battler, canvasW, canvasH, out pt.HeadX, out pt.HeadY, out pt.Depth)) return false;
+            pt.CentreX = pt.HeadX;
+            pt.CentreY = pt.HeadY;
+            pt.Reach = 0f;
+            return true;
+        }
+
+        /// <summary>
+        /// The middle of a battler from its head and its root (feet) on screen: a little below half way down (a body's
+        /// weight sits low) and half its height in pixels as the reach of an effect drawn around it. A battler whose
+        /// root is not drawn, or is not below its head, is taken at its head (reach 0: the caller's default).
+        /// </summary>
+        public static void BattlerCentre(float headX, float headY, bool hasBody, float bodyX, float bodyY,
+            out float x, out float y, out float reach)
+        {
+            if (!hasBody || bodyY <= headY + 4f)
+            {
+                x = headX;
+                y = headY;
+                reach = 0f;
+                return;
+            }
+            x = (headX + bodyX) * 0.5f;
+            y = headY + (bodyY - headY) * 0.56f;
+            reach = (bodyY - headY) * 0.5f;
+        }
+
+        private ModHudView NewHudView()
+        {
+            _smoothHeadDelegate ??= TryGetSmoothedHead;
+            _smoothPointsDelegate ??= TryGetBattlerPoints;
+            _wordsSeen = _wordsDroppedSeen = 0;
+            return new ModHudView(_host) { SmoothedHead = _smoothHeadDelegate, BattlerPoints = _smoothPointsDelegate };
+        }
+
+        /// <summary>
+        /// Lane B412: whether the HUD view is needed: a mod has a HUD group or a badge, or a float word is waiting or
+        /// playing.
+        /// </summary>
+        public static bool HudViewWanted(int groups, int badges, int words) => groups > 0 || badges > 0 || words > 0;
+
+        /// <summary>
+        /// Lane B412: the view made only for float words may go once nothing needs a view: no HUD group, no badge, no
+        /// word waiting, and nothing of the view still on screen (<paramref name="transient"/>: a word playing, a float
+        /// outliving its bar, a fading group).
+        /// </summary>
+        public static bool HudViewForWordsMayGo(int groups, int badges, int words, bool transient) =>
+            groups == 0 && badges == 0 && words == 0 && !transient;
+
+        /// <summary>Lane B412: a view made only for float words (no mod had a HUD group or a badge when it was made).</summary>
+        public static bool HudViewOnlyForWords(int groups, int badges) => groups == 0 && badges == 0;
+
+        /// <summary>
+        /// Lane B412: whether the runtime's HUD view goes this frame. Only a view that is there (<paramref name="hasView"/>)
+        /// and was made only for float words (<paramref name="forWords"/>) can go, and only once nothing needs a view
+        /// (<see cref="HudViewForWordsMayGo"/>). Once a HUD group or a badge has used such a view it is a view like any
+        /// other's and stays: <paramref name="forWords"/> is cleared, so the next of them does not make the view again.
+        /// </summary>
+        public static bool HudViewGoes(bool hasView, ref bool forWords, int groups, int badges, int words, bool transient)
+        {
+            if (!hasView || !forWords) return false;
+            if (!HudViewOnlyForWords(groups, badges)) forWords = false;
+            return forWords && HudViewForWordsMayGo(groups, badges, words, transient);
+        }
+
+        /// <summary>
+        /// Lane B412, for the live check: float words started since the mods came on, and words dropped because their
+        /// battler was not on screen when they arrived (over every HUD view there has been).
+        /// </summary>
+        internal int FloatWordsStarted { get; private set; }
+        internal int FloatWordsDropped { get; private set; }
+        private int _wordsSeen, _wordsDroppedSeen;
+
+        /// <summary>After a view's tick: takes its word counts (they only go up while the view lives) into the run's.</summary>
+        private void CountFloatWords()
+        {
+            if (_hudView == null) return;
+            FloatWordsStarted += _hudView.FloatWordsStarted - _wordsSeen;
+            _wordsSeen = _hudView.FloatWordsStarted;
+            FloatWordsDropped += _hudView.FloatWordsDropped - _wordsDroppedSeen;
+            _wordsDroppedSeen = _hudView.FloatWordsDropped;
+        }
+
         internal bool TryGetSmoothedHead(int battler, float canvasW, float canvasH, out float x, out float y, out float depth)
         {
             if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
@@ -354,13 +462,22 @@ namespace FFXU.Modding
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _host.Badges.SyncBuiltIns(_state, _state.Classic);
-            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0))
+            int groups = _host.HudGroups.Count, badges = _host.Badges.Badges.Count, words = _host.HudWords.Count;
+            if (_hudView == null && HudViewWanted(groups, badges, words))
             {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
+                // Lane B412: a view made only for float words goes again once nothing needs it
+                _hudViewForWords = HudViewOnlyForWords(groups, badges);
+                _hudView = NewHudView();
             }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            CountFloatWords();
+            if (HudViewGoes(_hudView != null, ref _hudViewForWords, _host.HudGroups.Count, _host.Badges.Badges.Count,
+                _host.HudWords.Count, _hudView != null && _hudView.HasTransientContent(now)))
+            {
+                _hudView.Dispose();
+                _hudView = null;
+                _hudViewForWords = false;
+            }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
@@ -406,12 +523,7 @@ namespace FFXU.Modding
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool baseHidden = BaseWindowsHidden(s);
             bool paused = game.IsPaused || s.World.Paused;
-            if (_hudView == null && _host.Badges.Badges.Count > 0)
-            {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
-            }
+            if (_hudView == null && _host.Badges.Badges.Count > 0) _hudView = NewHudView();
             _hudView?.Tick(s, baseHidden || nameEntryOpen, battle: true, gameMenu: mainMenu,
                 Time.realtimeSinceStartupAsDouble, paused: paused, windows: null);
         }
@@ -498,6 +610,7 @@ namespace FFXU.Modding
             _windows = null;
             _hudView?.Dispose();
             _hudView = null;
+            _hudViewForWords = false;
             _lastMap = -1;
             _lastTurn = -1;
             _wasBattle = false;
@@ -1041,6 +1154,9 @@ namespace FFXU.Modding
                                     X = smPx.x / pxW,
                                     Y = smPx.y / pxH,
                                     Depth = smoothVp.z > 0f ? smoothVp.z : 10f,
+                                    HasBody = hasBody && bodyVp.z > 0f,
+                                    BodyX = bodyVp.x,
+                                    BodyY = bodyVp.y,
                                 };
                             }
                         }

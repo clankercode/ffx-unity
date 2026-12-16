@@ -1752,6 +1752,66 @@ end)
         }
 
         [Test]
+        public void OverkillLettersKeepTheLayoutTheyHadBeforeFloatWordsSharedIt()
+        {
+            // Before lane B412 OVERKILL's letters were laid by hand in ModHudView; the lane moved them to the layout the
+            // float words use. ffxu-dev's rule: letter i sits at the word's left edge plus the widths before it, each
+            // width being the letter's own advance (em: the table ffxu-dev had, below) times the letter size plus one
+            // tracking gap. So the gap after letter i is em[i] * A + B for one A and one B through the word.
+            var em = new[] { 0.84f, 0.68f, 0.58f, 0.67f, 0.68f, 0.35f, 0.56f, 0.56f };
+            const string word = "OVERKI";
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+            const float canvasW = 1280f, canvasH = 720f;
+            view.AttachForTest(new VisualElement(), canvasW, canvasH);
+            double t = 1.0;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            AdvanceDraw(view, ref t, 0.5, canvasW, canvasH);
+            var b0 = _state.Battlers[0]; b0.Hp = 48000; b0.MaxHp = 48000; _state.Battlers[0] = b0;
+            _state.GameTime = 15.0;
+            host.Fire(ModEvent.Update);
+            AdvanceDraw(view, ref t, 2.0, canvasW, canvasH);
+            b0.Hp = 60000; b0.MaxHp = 60000; _state.Battlers[0] = b0;
+            _state.GameTime = 20.0;
+            host.Fire(ModEvent.Update);
+
+            // The kill, overkilled
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 0, MaxHp = 60000, Dead = true, Overkill = true, Revealed = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f };
+            _state.GameTime = 22.0;
+            host.Fire(ModEvent.Damage, 20, 9999, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            double t0 = t;
+
+            // Once the letters are burning in, and once more while they hold
+            foreach (double kt in new[] { 1.0, 1.6 })
+            {
+                AdvanceDraw(view, ref t, t0 + kt - t, canvasW, canvasH);
+                var x = new float[word.Length];
+                for (int i = 0; i < word.Length; i++)
+                {
+                    Assert.That(view.TryGetActiveLabelForTest(word[i].ToString(), underLayer: true, out _, out _, out var box), Is.True,
+                        $"{word[i]} down at {kt:0.0} s after the kill");
+                    x[i] = box.style.translate.value.x.value;
+                }
+                float a = ((x[1] - x[0]) - (x[2] - x[1])) / (em[0] - em[1]);
+                float b = (x[1] - x[0]) - em[0] * a;
+                Assert.That(a, Is.GreaterThan(5f), "the letters are some tens of pixels wide");
+                for (int i = 2; i + 1 < word.Length; i++)
+                    Assert.That(x[i + 1] - x[i], Is.EqualTo(em[i] * a + b).Within(0.05f), $"the gap after {word[i]} at {kt:0.0} s");
+                TestContext.WriteLine($"OVERKILL {kt:0.0} s after the kill: {a:0.0} px to the em, tracking {b:0.00} px, O at x {x[0]:0.0}");
+            }
+
+            view.Dispose();
+        }
+
+        [Test]
         public void SubtitleLetterSpacingFixesTextCoreUnitLossFitsLongEpithetsAlignsPhaseAndAllocatesZero()
         {
             var host = CreateHost(includeBundledBossBars: true);
