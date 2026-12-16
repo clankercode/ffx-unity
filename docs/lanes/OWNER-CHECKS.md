@@ -2975,6 +2975,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      follow-up) or coloured bands (this bug).
      Result:
 
+427. **Wedding dress stays outside her legs** (B469 wedding-dress-cloth, 9594532c8). Load a save with Yuna leading
+     in the wedding dress (Esc › outfit). Run in circles and stop sharply at ×1, ×2 and ×4: her heel never comes
+     through the back panel, and both waist sprays settle back within about a second of each stop. In battle (idle,
+     attack, victory pose) the dress stays outside her legs. Her hair sways gently when she turns, like her usual
+     outfit. In a busy room with several cloth characters (Luca or Kilika) the frame rate matches the dress off.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

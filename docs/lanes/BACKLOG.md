@@ -4284,3 +4284,19 @@ Owner check 426. Follow-ups:
 6. The census walker got stuck once in kami03 (walk Remastered ×1).
 7. docs/dev-tools.md: give the census's exit code 2 for a bad directory.
 
+
+## B469 wedding-dress-cloth: LANDED 9594532c8 (lane 75885207e)
+
+One leg rule for every cloth chain (thigh, shin and foot capsules, side kept), the wedding sprays as sibling-strand
+twins, a wedding hair profile. Opus-high review: land with follow-ups, 3 commits: a `CanReach` broad phase before each
+leg part (kino07 cloth 0.55 → 0.90 → 0.66 ms, main work minus waits +0.35 → +0.11 ms; no joint changes at ×1/×4,
+51cea08a1), a mid-kick cut test (21aa8d6eb), `--md-clip-view=feet|body|face` (23af37940). Census 337/337, sweep 3/3.
+Batch 94 post-land: compile ok, EditMode 327/352 (25 skipped, 0 failed). Owner check 427. Follow-ups:
+1. The foot capsule (`FootRadiusOfShin` 0.7) is thinner than the HD foot mesh (p90 0.86-0.90): size it from the mesh
+   with B481 heeled-feet.
+2. The sibling-strand twin covers only the wedding sprays; check other forked chains (ornaments) for the same lag.
+3. The main-tree importer and census caches still hold rig map format 2: census tests fail until they are rebuilt.
+4. The FFX-2 Yuna field swap never happens live on devsave 73 (Rikku's does).
+5. Frame 0 of a `--md-clip-view` clip is still the game camera.
+6. About 1 KB/frame of GC on kino07 predates the lane: find its owner.
+7. `--fps-cap=60` self-test clips record at 42.6-53.2 fps on x-left; `--md-victory --md-clip` writes no clip folder.
