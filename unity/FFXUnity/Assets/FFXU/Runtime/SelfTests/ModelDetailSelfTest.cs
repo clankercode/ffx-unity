@@ -32,6 +32,8 @@ namespace FFXU.Runtime
     /// <item><c>--battle=F,G,N</c> and <c>--party=HEX</c>: optional battle entry.</item>
     /// <item><c>--md-verify-live</c>: verifies live Smooth hands toggle, High-detail toggle, and F7 look switch.</item>
     /// <item><c>--md-run-stop=N</c> (with <c>--md-clip</c>): the leader runs N game updates, stands N, runs back, and so on.</item>
+    /// <item><c>--md-clip-view=feet|body|face</c> (with <c>--md-clip</c>): the clip follows the first <c>--md-actors</c>
+    /// actor with that close-up instead of the game camera.</item>
     /// <item><c>--md-room-leak=N</c>: performs N room changes via <c>RequestMapJump</c> and verifies flat Mesh/RAM counts.</item>
     /// </list>
     /// </summary>
@@ -66,6 +68,7 @@ namespace FFXU.Runtime
 
         private string _shotDir = "";
         private string _clipDir = "";
+        private string _clipView = "";
         private int _clipFrames = 150;
         private string _prefix = "md";
         private string? _battle, _party;
@@ -109,6 +112,7 @@ namespace FFXU.Runtime
             _shotDir = ResolveOutPath(GameSettings.Arg("md-shots"));
             _clipDir = ResolveOutPath(GameSettings.Arg("md-clip"));
             _clipFrames = Math.Max(30, GameSettings.Int("md-clip-frames", 150));
+            _clipView = GameSettings.Arg("md-clip-view") ?? "";
             _prefix = GameSettings.Arg("md-prefix") ?? "md";
             _battle = GameSettings.Arg("battle");
             _party = GameSettings.Arg("party");
@@ -512,10 +516,19 @@ namespace FFXU.Runtime
                         GameInput.SyntheticStick = new Vector2(0.35f, 1.0f);
                     if (inBattle && (fi == 20 || fi == 35))
                         host.Tap(0x1c); // Confirm Attack -> Target on battle turn
+                    if (_clipView.Length > 0 && host.View.Current is { } cvSnap
+                        && FindActor(cvSnap, _actorFilter.Length > 0 ? _actorFilter[0] : "c001") is { } cvActor
+                        && ComputeCamera(cvActor, world, _clipView, 0f, out var cvFrom, out var cvAt, out float cvFov))
+                    {
+                        // B469 review: a close-up that follows the actor, so the feet and hem are judged up close.
+                        world.CloseUpFov = cvFov;
+                        world.CloseUp = (cvFrom, cvAt);
+                    }
                     yield return new WaitForEndOfFrame();
                     clip.Frame(host.View.Current?.Update ?? 0u);
                 }
                 if ((_walkBeforeCapture || _runStopUpdates > 0) && !inBattle) GameInput.SyntheticStick = Vector2.zero;
+                if (_clipView.Length > 0) world.CloseUp = null;
                 double drain = Time.realtimeSinceStartupAsDouble + 15.0;
                 while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
                 clip.Close();

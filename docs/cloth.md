@@ -134,7 +134,8 @@ Live, on x-left (`tools/xleft.sh`), developer saves only:
   `--devsave=73 --yuna-outfit=wedding --camera=third --selftest-model-detail --md-actors=c002 --md-clip=DIR
   --md-clip-frames=N --md-run-stop=U --speed=S --fps-cap=60` (`--md-run-stop=U`: the leader runs U game updates, stands
   U, runs back; the same starts and stops at every speed). Look at the stops: a chain must settle where it rests
-  standing, not somewhere new each time.
+  standing, not somewhere new each time. Add `--md-clip-view=feet|body|face` to follow the first `--md-actors` actor
+  with that close-up instead of the game camera (the feet and the hem are hard to judge from a room camera).
 - **One battle stance**: `--battle=34,0,0 --md-victory` (or devsave 7 `--battle=8,0,4`).
 - **Close-ups from behind and from the side**: the back of the legs and the panel in front of them.
 - `tools/xleft.sh sweep 7 15 27`, exact.
