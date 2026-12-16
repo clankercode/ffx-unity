@@ -1,0 +1,136 @@
+// FFXU (lane B444, sphere-playback-control): the rule that decides "the game holds the scene" while its control flag is on.
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Cameras;
+using NUnit.Framework;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>
+    /// Yuna's sphere at the Mi'ihen agency (map 381 <c>mihn01</c>, <c>is/isho0000</c>) gives control to an invisible
+    /// walker with the menu off. The values below are the owner's report snapshot (build 203, 2026-12-16 06:58): the
+    /// control flag on, the leader <c>c001</c> the player, hidden for the game's camera (8), not drawn, its matrix 50 units
+    /// above its place (y 47.43 against -2.57), the game refusing its menu (save availability 2).
+    /// </summary>
+    public sealed class SpherePlaybackControlTests
+    {
+        private const ushort Map = 381;
+        private const string Level = "/map/mihn/mihn01/";
+
+        [SetUp, TearDown]
+        public void Reset() => SceneHold.Clear();
+
+        private static Actor Leader(byte hidden, bool drawn, float y)
+        {
+            var a = new Actor
+            {
+                Slot = 0, Id = 1, Kind = 0, Model = "c001", Player = true, Hidden = hidden, Alpha = 1, Drawn = drawn,
+                Flags = 1165823489, World = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 24.16f, y, -233.82f, 1 },
+            };
+            a.Bones = new List<Bone> { new Bone() };
+            return a;
+        }
+
+        /// <summary>The owner's snapshot: the walker, hidden and lifted, the player's.</summary>
+        private static Snapshot Sphere(uint update, ushort map = Map, string level = Level)
+        {
+            var s = new Snapshot { Update = update };
+            s.World.Map = map;
+            s.World.Level = level;
+            s.World.Event = "is/isho0000";
+            s.World.PlayerControl = true;
+            s.Actors.Add(Leader(8, false, 47.43f));
+            return s;
+        }
+
+        /// <summary>A field room: the same leader, drawn.</summary>
+        private static Snapshot Field(uint update, bool drawn = true, byte hidden = 0)
+        {
+            var s = Sphere(update);
+            s.World.Event = "mi/mihn0100";
+            s.Actors[0] = Leader(hidden, drawn, -2.57f);
+            return s;
+        }
+
+        private static void Run(System.Func<uint, Snapshot> at, uint from, uint to, int save)
+        {
+            for (uint u = from; u <= to; u++) SceneHold.Tick(at(u), save);
+        }
+
+        [Test]
+        public void TheSpherePlaybackIsACutscene()
+        {
+            Run(u => Sphere(u), 100, 100 + SceneHold.SettleUpdates, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True, "the owner's snapshot: control on, the walker hidden and lifted, the menu refused");
+            var s = Sphere(200);
+            Assert.That(SceneHold.PlayerControl(s.World), Is.False, "FFXU gives the player no control");
+            // the cameras give way to the game's camera, as in any scene without the player's control
+            var scene = new CameraMath.Scene { PlayerControl = SceneHold.PlayerControl(s.World), Scene3d = true, Leader = true };
+            Assert.That(CameraMath.Effective(CameraMode.Third, scene), Is.EqualTo(CameraMode.Game));
+            Assert.That(CameraMath.Effective(CameraMode.First, scene), Is.EqualTo(CameraMode.Game));
+            // and the viewport frames it as a cutscene
+            Assert.That(Viewport.IsCutscene(SceneHold.PlayerControl(s.World), false, false, false), Is.True);
+        }
+
+        [Test]
+        public void ARoomsFirstSecondIsNotHeld()
+        {
+            Run(u => Sphere(u), 100, 100 + SceneHold.SettleUpdates - 1, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False, "before the leader has had time to be drawn");
+        }
+
+        [Test]
+        public void AFieldWithItsLeaderDrawnIsNeverHeld()
+        {
+            Run(u => Field(u), 100, 200, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False, "the menu off alone (76 shipped scripts turn it off) is not a held scene");
+            Assert.That(SceneHold.PlayerControl(Field(201).World), Is.True);
+        }
+
+        [Test]
+        public void ALeaderCulledAfterItWasDrawnKeepsTheField()
+        {
+            // FFXU's own cameras turn away from the game's: the game culls its leader (hide bit 8) while the player walks
+            SceneHold.Tick(Field(100), SceneHold.SaveBlocked);
+            Run(u => Field(u, drawn: false, hidden: GameStateView.FrustumHideBit), 101, 300, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False);
+        }
+
+        [Test]
+        public void AFreeMenuIsNotHeld()
+        {
+            Run(u => Sphere(u), 100, 300, 1);
+            Assert.That(SceneHold.Holds, Is.False, "the game would open its menu here: the field");
+            Run(u => Sphere(u), 301, 500, 0);
+            Assert.That(SceneHold.Holds, Is.False, "availability unknown");
+        }
+
+        [Test]
+        public void NoControlBattleOrRoomChangeIsNotThisRule()
+        {
+            Assert.That(SceneHold.Rule(false, false, false, SceneHold.SaveBlocked, false), Is.False, "already a cutscene by the flag");
+            Assert.That(SceneHold.Rule(true, true, false, SceneHold.SaveBlocked, false), Is.False);
+            Assert.That(SceneHold.Rule(true, false, true, SceneHold.SaveBlocked, false), Is.False);
+            Assert.That(SceneHold.Rule(true, false, false, SceneHold.SaveBlocked, true), Is.False, "the leader was drawn");
+            Assert.That(SceneHold.Rule(true, false, false, SceneHold.SaveBlocked, false), Is.True);
+        }
+
+        [Test]
+        public void TheHoldEndsWithTheRoomAndWithControl()
+        {
+            Run(u => Sphere(u), 100, 200, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True);
+            // the scene ends: the game takes control back (ControlDisable) before its map jump
+            var off = Sphere(201);
+            off.World.PlayerControl = false;
+            SceneHold.Tick(off, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False);
+            Run(u => Sphere(u), 202, 300, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True, "the same room, its leader still never drawn");
+            // the next room: its leader drawn, never held
+            Run(u => { var f = Field(u); f.World.Map = 311; f.World.Level = "/map/mihn/mihn00/"; return f; }, 301, 400, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False);
+        }
+    }
+}
