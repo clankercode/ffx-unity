@@ -646,7 +646,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
     Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
-    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    (http://x-boss:10435/ffxu/underwater-2/index.html) or here.
     Result:
 96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
     9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
@@ -805,7 +805,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
     Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
     with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
-    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    gallery with matched clips is http://x-boss:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -859,7 +859,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 
 124. **Water re-taken, and the mirror only where it shows** (lane B127 `water-2`; landed a316aa75; next build). The
-    water gallery (http://xsm:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
+    water gallery (http://x-boss:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
     fixes: Clear and Clearer now see into the water, and Besaid's shore is soft. Your earlier notes there are kept.
     The planar mirror is now skipped while the scene hides the water, for example under Luca's Number 5 Dock deck
     (about 0.5 ms less main-thread work there). The "Reflection quality" row is gone: Low cost the same as High.
@@ -978,7 +978,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
      back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
      do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
-     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     sea look (balanced, deep or bright) in the gallery http://x-boss:10435/ffxu/water-3/ (balanced is the default
      until you pick).
      Gallery answered 19:58: Balanced (the default; nothing changes).
      Result:
@@ -2143,7 +2143,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
-     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     http://x-boss:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
      name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
      fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
      boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
