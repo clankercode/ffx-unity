@@ -213,6 +213,42 @@ namespace FFXU.Runtime.UI.Battle
             double still = Now() + 8.0;
             while (Now() < still && view.IsAnimatingForTest) yield return null;
 
+            var panelProblems = new System.Collections.Generic.List<string>(); // for `problems`, which this method names later
+            // Lane B461 review: the panel's height frame by frame (the view logs its last frames): it does not change
+            // once the results are whole on screen, nor from the frame the held column is whole on
+            {
+                int frames = view.LoggedFrames;
+                int openWhole = -1, exchangeAt = -1, heldWhole = -1;
+                float openPanel = 0f, heldPanel = 0f, openWorst = 0f, heldWorst = 0f;
+                float lastPanel = float.NaN, lastResults = float.NaN, lastHeld = float.NaN;
+                var changes = new System.Text.StringBuilder();
+                for (int i = 0; i < frames; i++)
+                {
+                    var fr = view.LoggedFrame(i);
+                    if (openWhole < 0 && fr.results >= 0.999f) { openWhole = i; openPanel = fr.panel; }
+                    if (exchangeAt < 0 && openWhole >= 0 && fr.phase > 0f) exchangeAt = i;
+                    if (openWhole >= 0 && exchangeAt < 0) openWorst = Mathf.Max(openWorst, Mathf.Abs(fr.panel - openPanel));
+                    if (exchangeAt >= 0 && heldWhole < 0 && fr.held >= 0.999f) { heldWhole = i; heldPanel = fr.panel; }
+                    if (heldWhole >= 0) heldWorst = Mathf.Max(heldWorst, Mathf.Abs(fr.panel - heldPanel));
+                    if (changes.Length < 7000 && (float.IsNaN(lastPanel) || Mathf.Abs(fr.panel - lastPanel) > 0.05f
+                        || Mathf.Abs(fr.results - lastResults) > 0.02f || Mathf.Abs(fr.held - lastHeld) > 0.01f))
+                    {
+                        changes.Append($" [{i}: {fr.panel:0.0} px, results {fr.results:0.00}, held {fr.held:0.00}, phase {fr.phase:0}]");
+                        lastPanel = fr.panel; lastResults = fr.results; lastHeld = fr.held;
+                    }
+                }
+                if (openWhole < 0) panelProblems.Add("the results never came to be whole on screen");
+                else if (openWorst > 0.5f)
+                    panelProblems.Add($"the panel changed {openWorst:0.0} px while the results were whole on screen, before the exchange ({openPanel:0.0} px)");
+                if (exchangeAt >= 0 && heldWhole < 0) panelProblems.Add("the held column never came to be whole on screen");
+                else if (heldWhole >= 0 && heldWorst > 0.5f)
+                    panelProblems.Add($"the panel changed {heldWorst:0.0} px after the held column was whole on screen ({heldPanel:0.0} px)");
+                Debug.Log($"ffx gear-exchange: panel frames: {frames} logged; results whole on screen from frame {openWhole} ({openPanel:0.0} px),"
+                    + $" worst change until the exchange (frame {exchangeAt}) {openWorst:0.0} px; held column whole from frame {heldWhole}"
+                    + $" ({heldPanel:0.0} px), worst change after it {heldWorst:0.0} px. Frames where something moved"
+                    + $" [frame: panel px, results' opacity, held column's opacity, cross-fade phase]:{changes}");
+            }
+
             // 4. Verify live Gear exchange invariants.
             var problems = new List<string>();
             int listedHeld = BattleData.Shared.View.GearCount;
@@ -279,6 +315,25 @@ namespace FFXU.Runtime.UI.Battle
             view.HoverHeldRowForTest(Math.Min(3, Math.Max(0, view.HeldNames.Count - 1)));
             yield return new WaitForSecondsRealtime(0.25f);
             yield return CaptureShot($"02-exchange-scrolled-{look}-{aspect}");
+
+            // Lane B461 review: the pointer on a held row never resizes the panel or its column (the lane's head, live:
+            // 695 -> 715 -> 695 px, in a frame each)
+            {
+                float panelBefore = PanelH(), columnBefore = heldCol.worldBound.height, worst = 0f;
+                for (int row = 0; row < view.HeldNames.Count; row++)
+                {
+                    view.HoverHeldRowForTest(row);
+                    yield return null;
+                    yield return null;
+                    worst = Mathf.Max(worst, Mathf.Max(Mathf.Abs(PanelH() - panelBefore), Mathf.Abs(heldCol.worldBound.height - columnBefore)));
+                }
+                view.HoverHeldRowForTest(-1);
+                yield return null;
+                foreach (string problem in panelProblems) problems.Add(problem);
+                if (worst > 0.5f) problems.Add($"the pointer on a held row resized the panel or its column by {worst:0.0} px (panel {panelBefore:0.0} px)");
+                Debug.Log($"ffx gear-exchange: hover rule: {view.HeldNames.Count} rows hovered, panel {panelBefore:0.0} -> {PanelH():0.0} px,"
+                    + $" worst {worst:0.0} px");
+            }
 
             // 6. Keyboard cursor check: clear hover, tap Down twice, verify game cursor moved and detail tracks it.
             view.HoverHeldRowForTest(-1);
