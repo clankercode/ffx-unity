@@ -44,6 +44,7 @@ namespace FFXU.Modding
             save.Set("party", DynValue.NewCallback((c, a) => SaveReadParty(m), "party"));
             save.Set("omega", DynValue.NewCallback((c, a) => SaveReadOmega(m), "omega"));
             save.Set("ronso", DynValue.NewCallback((c, a) => SaveReadRonso(m), "ronso"));
+            if (m.Manifest.Api >= 36) Api36Save(m, save); // lane B457
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
@@ -54,6 +55,7 @@ namespace FFXU.Modding
             cheats.Set("save_set_chest", DynValue.NewCallback((c, a) => SaveSetChest(m, a), "save_set_chest"));
             cheats.Set("save_reset_omega_minigame", DynValue.NewCallback((c, a) => SaveResetOmegaMinigame(m, a), "save_reset_omega_minigame"));
             cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
+            if (m.Manifest.Api >= 36) Api36Cheats(m, cheats); // lane B457
         }
 
         // ---- ffxu.save (API 26, read-only, nil when no game is loaded) ----------------------------------------------
@@ -451,10 +453,26 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "unlocked_after", DataType.Boolean);
                 CopyIfPresent(result, t, "save_offset", DataType.Number);
                 CopyIfPresent(result, t, "bit_mask", DataType.Number);
+                CopyIfPresent(result, t, "item", DataType.Number); // lane B457
+                CopyIfPresent(result, t, "count_before", DataType.Number);
+                CopyIfPresent(result, t, "count_after", DataType.Number);
+                CopyIfPresent(result, t, "added", DataType.Boolean);
+                CopyIfPresent(result, t, "removed", DataType.Boolean);
+                CopyIfPresent(result, t, "held_before", DataType.Boolean);
+                CopyIfPresent(result, t, "held_after", DataType.Boolean);
+                CopyIfPresent(result, t, "story", DataType.Boolean);
+                CopyIfPresent(result, t, "n", DataType.Number);
+                CopyIfPresent(result, t, "known_before", DataType.Boolean);
+                CopyIfPresent(result, t, "known_after", DataType.Boolean);
+                CopyIfPresent(result, t, "known_count", DataType.Number);
                 if (result["chr"] != null && result["chr"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(LivePartyName((int)result["chr"], (string)result["name"] ?? "")));
                 if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(ResolveCommandName((uint)(int)result["cmd"])));
+                string op = (string)result["op"] ?? "";
+                if ((op == "set_item_count" || op == "set_key_item") && result["item"] != null && result["item"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(op == "set_item_count"
+                        ? ItemName((uint)(int)result["item"]) : KeyItemName((uint)(int)result["item"])));
                 if (result["front"] is JArray front)
                 {
                     var ft = new Table(script);
@@ -535,6 +553,10 @@ namespace FFXU.Modding
                     bool after = (bool?)result["unlocked_after"] == true;
                     return after ? $"{name} unlocked" : $"{name} locked";
                 }
+                case "set_item_count":
+                case "set_key_item":
+                case "set_primer":
+                    return SaveListsSummary(result); // lane B457
                 default:
                     return "save updated";
             }
