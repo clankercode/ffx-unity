@@ -228,9 +228,15 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     let outside = cameras(g);
     assert!(!outside.in_battle && outside.why == 5 && outside.shots.is_empty());
     assert_eq!((outside.writes, outside.restores, outside.requests), (0, 0, 0));
+    // Lane B468: the answer comes before the jump's update resets the event frame (see `landed` in
+    // the library's tests): wait for a later update than the request's own too.
+    let asked = state()["updates"].as_u64().unwrap();
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     wait_for(g, 60, "the developer save", || {
-        state()["map"] == 0x46 && state()["event_frame"].as_u64().is_some_and(|n| n > 45)
+        let s = state();
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 45)
     });
     // Besaid's beach with the party: battle 6 (the formation file `bsil07_00`)
     assert_eq!(unsafe { ffxu_request_battle(g, 6, 0, 0) }, 1);
