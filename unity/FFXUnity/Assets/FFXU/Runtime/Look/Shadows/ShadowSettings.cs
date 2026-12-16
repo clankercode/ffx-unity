@@ -144,20 +144,32 @@ namespace FFXU.Runtime.Looks
         /// (Tidus's arms and legs among them) lost their shadow on the ground. Lane B401: a map surface the game draws
         /// blended over with a cut and the depth write (<see cref="IsCutSurface"/>: grass tufts, leaf cards, most of
         /// the ground's layers; 2,108 materials in 276 maps) is a solid surface with soft edges, so it takes the shadow
-        /// too; it casts only through the foliage look, which knows which of them are plants. Classic: nothing.
+        /// too. Lane B474: it has the shadow caster pass too (clipped by its cut, from both faces where the game draws
+        /// it two-sided), so a bridge deck's lattice or a rail of cards throws the shadow of what is drawn; a part
+        /// still casts as a whole only with a solid material (<see cref="HasMapShadowMaterial"/>: cut grass tufts and
+        /// leaf cards on their own stay off, and the foliage look casts its plants), and the overhead casters
+        /// (<see cref="OverheadCasterView"/>) draw the cut and solid triangles over the walk mesh. Classic: nothing.
         /// </summary>
         public static void Material(Material m, string kind, bool card = false)
         {
-            bool solid = Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One)
-                && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
+            bool solid = IsSolid(m);
             bool shadowed = !LiveLook.ClassicOnly && (kind == "chr" || kind == "map");
             bool writes = (m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f)
                 || (card && m.FindPass(ClassicMaterials.CardCorePassName) >= 0 && m.GetShaderPassEnabled(ClassicMaterials.CardCorePassName));
-            bool used = shadowed && (solid || card && kind == "chr" && writes);
-            bool receives = used || shadowed && kind == "map" && !LegacyPlants && IsCutSurface(m);
+            bool cut = shadowed && kind == "map" && !LegacyPlants && IsCutSurface(m);
+            bool used = shadowed && (solid || card && kind == "chr" && writes || cut && !LegacyOverhead);
+            bool receives = used || cut;
             if (m.HasProperty(Receive)) m.SetFloat(Receive, receives ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);
         }
+
+        /// <summary>Drawn opaque (One, Zero): the game's solid surfaces.</summary>
+        internal static bool IsSolid(Material m) =>
+            Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One) && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
+
+        /// <summary>Dev builds: <c>--shadows-no-overhead</c> keeps the rule before lane B474 (cut map surfaces have no
+        /// caster pass, no overhead triangles cast; before pictures and the cost A/B).</summary>
+        internal static readonly bool LegacyOverhead = BuildFlavor.IsDev && GameSettings.Flag("shadows-no-overhead");
 
         /// <summary>Dev builds: <c>--shadows-legacy-plants</c> keeps the rule before lane B401 (blended plant cards and
         /// ground neither receive nor cast; before pictures).</summary>
@@ -367,8 +379,10 @@ namespace FFXU.Runtime.Looks
         /// </summary>
         internal static bool HasMapShadowMaterial(Renderer r)
         {
+            // lane B474: a solid one (cut surfaces cast too now, but only through a part that has a solid surface, or
+            // as overhead triangles: a prop of grass cards on its own stays off, as before)
             foreach (var m in r.sharedMaterials)
-                if (m != null && m.shader != null && IsMapShader(m.shader.name) && m.GetShaderPassEnabled("ShadowCaster"))
+                if (m != null && m.shader != null && IsMapShader(m.shader.name) && m.GetShaderPassEnabled("ShadowCaster") && IsSolid(m))
                     return true;
             return false;
         }
