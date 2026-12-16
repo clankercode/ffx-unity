@@ -1,4 +1,4 @@
-# B485 jecht-sphere-ten: count all 10 Jecht Spheres (the tenth: the story sphere, most likely Lake Macalania's)
+# B485 jecht-sphere-ten: count all 10 Jecht Spheres, a found/missing checklist, count window off by default
 
 Owner question, 2026-12-17 00:1x: "with the jecht sphere things, why is there 9 and not 10 locations? also one sphere
 is on the ss liki, not the ss winno i think."
@@ -43,8 +43,29 @@ is on the ss liki, not the ss winno i think."
 3. Name the rooms in the census table in `docs/modding.md` by area (Besaid, Thunder Plains, Moonflow, Mi'ihen,
    Luca, S.S. Liki, Mt. Gagazet, Macalania Woods, Mushroom Rock Road) and add a row for the tenth (and a note on
    the Winno recording if it is not the tenth), so nobody mixes up the Liki, the Winno and Macalania again.
-4. Tests that fail first: native (the story rule, both sides of the tenth's threshold; the developers' saves
-   agree), and the mod's Lua against a stubbed `progress()` (the `n/10` text).
+4. **A checklist of which spheres you have** (owner, 2026-12-17: "a checklist of which spheres you have and don't
+   have in the mod settings/ui"). One row per sphere, all 10, named by area (the names from step 3), each marked
+   found or not found from the save (the placed bits, and the tenth's story rule). The rows stay in a fixed story
+   order. Show the area only, not how to reach the sphere.
+   - Where: the mod's own card in **Settings › Mods**, and the Esc › Mods action (which today only toasts the
+     count) opens the same list as a window over the Esc menu (`show` with `"pc_menu"`, `closable = true`, the
+     `"table"` item). Settings rows today are only `bool`/`choice`/`int` (API 14). If the card can't show a list
+     or open a window, grow the Lua API: a read-only list row, or a button row that runs a mod function. Lua first,
+     per RULES. Bump the API version and document it in `docs/modding.md`.
+   - With no game running, it says so instead of showing an empty list.
+5. **The count window is off by default** (owner: "that needs to be default off but the user should be able to
+   enable it"). Today Settings › Mods › Count window (`count_window`) defaults to `true` and shows the folded
+   "Jecht Spheres: n/9" window bottom left. Make the default `false`. Keep the row, so a player can turn it on.
+   - Check how a player's saved choice in `<data>/mod-settings/jecht-spheres.toml` behaves. A player who never
+     touched the row must get the new default (off). A player who turned it on keeps it on.
+   - Update `mod.toml`'s header comment, the setting's description and `docs/modding.md` to match.
+   - The pickup toast and the map markers are unchanged.
+6. Tests that fail first:
+   - native: the story rule, both sides of the tenth's threshold, with the developers' saves agreeing;
+   - the mod's Lua against a stubbed `progress()`: the `n/10` text, and the checklist rows, which are found and
+     which are not, for a few masks plus the tenth on and off;
+   - the count window's default is off;
+   - any new settings-row kind: an EditMode test that it renders and runs.
 
 ## Checks
 
