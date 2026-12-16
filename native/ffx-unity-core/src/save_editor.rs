@@ -1469,7 +1469,7 @@ mod tests {
         assert_eq!(r["changed"], true);
         assert_eq!(r["reload_needed"], true);
         assert_eq!(r["reloaded"], false);
-        assert_eq!(r["label"], "Object 8");
+        assert_eq!(r["label"], "Map group 8");
         assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f8), 0);
         assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f7), 0x5a, "neighbours untouched");
         assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f9), 0xa5, "neighbours untouched");

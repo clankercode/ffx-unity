@@ -1,7 +1,8 @@
 // FFXU (lane B445, room-flags): live self-check for the bundled Room Flags mod on a developer save in the Via Purifico
 // gate room (map 198, bvyt09). Esc › Mods lists the room's flags; "Set 1 & reload" closes the gate (the game's own
 // one-way flag save+0x1f8, which its line sensor w65 sets behind the player), "Set 0 & reload" opens it again. Each
-// step checks the save byte through the room_flags state and that the room's map objects moved, and takes a picture.
+// step checks the save byte through the room_flags state and that the gate's map group moved, and takes a picture of
+// the room and one of the gate from a fixed free-camera spot.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -25,13 +26,15 @@ namespace FFXU.Modding
     {
         private const string ModId = "room-flags";
         private const int GateMap = 198; // bvyt0900, Via Purifico
-        private const int GateOffset = 0x1f8; // save+0x1f8: closes gate object 8 (w21); set by line sensor w65
+        private const int GateOffset = 0x1f8; // save+0x1f8: closes the gate in map group 8 (w21); set by line sensor w65
+        private const uint GateGroup = 8; // WorkerSetType4(8): the meshes' m_groupID, not the SceneObject id
         private const string GateRowId = "flag-1f8";
 
         private string _folder = "", _bundled = "", _stores = "", _shotsDir = "";
         private bool _done;
         private uint _frameAtClick;
         private SelfTestInput _input;
+        private Vector3? _gateEye, _gateAt;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -104,6 +107,8 @@ namespace FFXU.Modding
             var objStart = Objects(host);
             Log($"gate flag at start: {start}; {objStart.Count} map objects");
             yield return Shot("01-field-start");
+            yield return GateShot(host, "01b-gate-start");
+            if (_done) yield break;
 
             // 2. Esc › Mods: the gate row, then "Set 1 & reload" (the gate the game closes behind the player)
             yield return Press(ui, "Set 1 & reload");
@@ -116,6 +121,8 @@ namespace FFXU.Modding
             var objClosed = Objects(host);
             Log($"closed: flag=1 entrance={state["entrance"]}; moved since start: {Moved(objStart, objClosed)}");
             yield return Shot("03-field-gate-closed");
+            yield return GateShot(host, "03b-gate-closed");
+            if (_done) yield break;
 
             // 3. Esc › Mods again: "Set 0 & reload" opens it
             yield return Press(ui, "Set 0 & reload");
@@ -129,7 +136,11 @@ namespace FFXU.Modding
             string moved = Moved(objClosed, objOpen);
             Log($"open: flag=0 entrance={state["entrance"]}; moved since closed: {moved}");
             yield return Shot("05-field-gate-open");
+            yield return GateShot(host, "05b-gate-open");
+            if (_done) yield break;
             if (moved == "none") { Finish(false, "no map object moved or changed visibility between the closed and open gate"); yield break; }
+            if (!moved.Contains($"(group {GateGroup})", StringComparison.Ordinal))
+            { Finish(false, $"map group {GateGroup} (the gate) did not move between closed and open: {moved}"); yield break; }
 
             UserSettings.Current.AllowCheatMods = savedAllow;
             Finish(true, $"room {map}: save+0x{GateOffset:x} {start} -> 1 (Set 1 & reload) -> 0 (Set 0 & reload) from Esc › Mods; "
@@ -225,22 +236,26 @@ namespace FFXU.Modding
             return sb.ToString();
         }
 
-        /// <summary>Each map object's first mesh: its world matrix and whether any of its meshes is drawn.</summary>
-        private static Dictionary<uint, (float[] world, bool drawn)> Objects(GameHost host)
+        /// <summary>
+        /// Each map object's first mesh: its world matrix, whether any of its meshes is drawn, and its map group (the
+        /// mesh's m_groupID, what WorkerSetType4 binds; the object id is m_objID, another numbering).
+        /// </summary>
+        private static Dictionary<uint, (float[] world, bool drawn, uint group)> Objects(GameHost host)
         {
-            var d = new Dictionary<uint, (float[], bool)>();
+            var d = new Dictionary<uint, (float[], bool, uint)>();
             if (host.View.Current?.Objects is not { } objects) return d;
             foreach (var o in objects)
             {
                 if (o.Meshes.Count == 0) continue;
                 bool drawn = false;
                 foreach (var m in o.Meshes) drawn |= m.Drawn;
-                d[o.Id] = ((float[])o.Meshes[0].World.Clone(), drawn);
+                d[o.Id] = ((float[])o.Meshes[0].World.Clone(), drawn, o.Meshes[0].Layer);
             }
             return d;
         }
 
-        private static string Moved(Dictionary<uint, (float[] world, bool drawn)> a, Dictionary<uint, (float[] world, bool drawn)> b)
+        private static string Moved(Dictionary<uint, (float[] world, bool drawn, uint group)> a,
+            Dictionary<uint, (float[] world, bool drawn, uint group)> b)
         {
             var sb = new StringBuilder();
             foreach (var kv in b)
@@ -250,10 +265,51 @@ namespace FFXU.Modding
                 for (int i = 0; i < 12; i++) d = Math.Max(d, Math.Abs(before.world[i] - kv.Value.world[i]));
                 if (d < 0.01f && before.drawn == kv.Value.drawn) continue;
                 sb.Append(sb.Length == 0 ? "" : ", ").Append("obj ").Append(kv.Key)
-                    .Append(" Δ").Append(d.ToString("0.##", CultureInfo.InvariantCulture));
+                    .Append(" (group ").Append(kv.Value.group).Append(") Δ").Append(d.ToString("0.##", CultureInfo.InvariantCulture));
                 if (before.drawn != kv.Value.drawn) sb.Append(kv.Value.drawn ? " shown" : " hidden");
             }
             return sb.Length == 0 ? "none" : sb.ToString();
+        }
+
+        /// <summary>
+        /// The gate from one free-camera spot (fixed at the first call, from the gate's bounds and the leader's side), so
+        /// the closed and open pictures compare. The game is held while the free camera is drawn.
+        /// </summary>
+        private IEnumerator GateShot(GameHost host, string name)
+        {
+            var modes = FFXU.Runtime.Cameras.CameraModes.Instance;
+            var view = StateView3D.Instance;
+            if (modes == null || view == null) { Finish(false, "no camera modes or 3D view for the gate picture"); yield break; }
+            if (_gateEye == null)
+            {
+                Bounds? gate = null;
+                if (host.View.Current?.Objects is { } objects)
+                    foreach (var o in objects)
+                        for (int k = 0; k < o.Meshes.Count; k++)
+                        {
+                            if (o.Meshes[k].Layer != GateGroup || !view.TryGetObjectTransform(o.Id, k, out var t, out _, out _)) continue;
+                            if (t == null || !t.TryGetComponent<Renderer>(out var r)) continue;
+                            if (gate is { } g) { g.Encapsulate(r.bounds); gate = g; } else gate = r.bounds;
+                        }
+                if (gate is not { } b) { Finish(false, $"no drawn mesh in map group {GateGroup} to frame"); yield break; }
+                var side = modes.LeaderPosition - b.center;
+                side.y = 0;
+                if (side.sqrMagnitude < 1e-4f) side = Vector3.back;
+                float reach = Mathf.Max(b.extents.magnitude * 2.2f, 2f);
+                _gateAt = b.center;
+                _gateEye = b.center + side.normalized * reach + Vector3.up * reach * 0.35f;
+                Log($"gate group {GateGroup}: bounds centre {b.center:F2} size {b.size:F2}; camera {_gateEye.Value:F2}");
+            }
+            modes.Ask(FFXU.Runtime.Cameras.CameraMode.Free);
+            yield return Wait(() => modes.Drawn == FFXU.Runtime.Cameras.CameraMode.Free, 5.0);
+            if (modes.Drawn != FFXU.Runtime.Cameras.CameraMode.Free) { Finish(false, "the free camera was not drawn"); yield break; }
+            yield return WaitFrames(2);
+            modes.PlaceFreeForTest(_gateEye.Value, _gateAt!.Value);
+            yield return WaitFrames(10);
+            yield return Shot(name);
+            modes.Ask(FFXU.Runtime.Cameras.CameraMode.Game);
+            yield return Wait(() => modes.Drawn == FFXU.Runtime.Cameras.CameraMode.Game, 5.0);
+            yield return WaitFrames(4);
         }
 
         // ---- waits --------------------------------------------------------------------------------------------------
