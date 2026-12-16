@@ -456,6 +456,8 @@ namespace FFXU.Runtime.UI
             room = avail;
 
             float baseW = BaseWidth(row, labelText);
+            // nothing to measure with yet (no label of the list has its style): the name's next layout asks again
+            if (!(baseW > 0f)) return;
             var want = BattleListRowFit.ChooseTier(avail, baseW, BattleListRowFit.BaseFontSize, labelText.Length);
             // a size the layout found too wide for this name in this room is not given to it again while the
             // room is the same (Row.FitFloor)
@@ -471,13 +473,26 @@ namespace FFXU.Runtime.UI
         /// 18, 344 at 13.5), so the fit's answer changed with the size it was asked from; and a row's shape
         /// changes with its size, which asks the fit again. A name whose two answers differed took its row from
         /// its short shape to its tall one and back on every layout pass for good (lane B441's review: names no
-        /// game data has, at UI 85 % and 150 %).
+        /// game data has, at UI 85 % and 150 %). Where the measuring label has no style yet (a list's first
+        /// layout), the row's own label stands in, as before; where neither has a width there is none, and no
+        /// size is chosen: measured as nothing there, every row of a new list was first set to the two-line
+        /// size, and set right one layout later (the lane's review).
         /// </summary>
         private float BaseWidth(Row row, string text)
         {
             if (_measure == null) MakeMeasure();
-            return _measure.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f,
+            float size = _measure.resolvedStyle.fontSize;
+            // its style is not computed yet: it was made in this very update, at a list's first layout
+            bool unstyled = _measure.panel == null || !float.IsFinite(size)
+                || System.Math.Abs(size - BattleListRowFit.BaseFontSize) > .01f;
+            if (!unstyled)
+                return _measure.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f,
+                    VisualElement.MeasureMode.Undefined).x;
+            float own = row.Text.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f,
                 VisualElement.MeasureMode.Undefined).x;
+            // a new list's rows show their names at the full size, so their own labels give the same number;
+            // where neither label has a width yet there is none (0)
+            return own > 0f ? BattleListRowFit.NormalizeWidthToBase(row.Text, row.FitTier, own, text.Length) : 0f;
         }
 
         /// <summary>Makes <see cref="_measure"/>: a row's name label as to its font, and nothing else.</summary>
