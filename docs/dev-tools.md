@@ -1853,10 +1853,12 @@ and checks:
 - `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
   alloc, main-thread work minus waits, render thread, and GPU frame time.
 
-`--selftest-walk-model=walk|cutscene --devsave=N --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
-`<data>/walk-shots` unless `--walk-shots` says otherwise.
+`<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
+(`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken up to 6 times before the check
+fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief with the archive) and Yuna in the wedding dress (an outfit).
 - `walk` (a save with control, e.g. developer save 7): for each look (Classic, Remastered, Remastered with high-detail
   field models) and each of Yuna, Auron and Rikku in her FFX-2 thief outfit (plain Rikku without the FFX-2 archive), the
   leader must be drawn as the choice within 10 s (WalkModel reports `shown`, the leader's slot holds that model's pool

@@ -15,7 +15,7 @@ using UnityEngine;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-walk-model=walk|cutscene --devsave=N --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// <c>--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
     /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
     /// drives its Settings › Mods row as the player does.
     /// <list type="bullet">
@@ -158,13 +158,42 @@ namespace FFXU.Modding
                 && w.PoolKeyForTest(l.Slot) == WalkModel.PoolKey(l.Model, visual);
         }
 
+        /// <summary>
+        /// Writes the frame as <c>&lt;name&gt;.png</c>, taking it again (up to 6 times, 15 frames apart) while it reads back
+        /// near black, as a room's fade-in does for its first frames.
+        /// </summary>
         private IEnumerator Shot(string name)
         {
-            yield return new WaitForEndOfFrame();
+            Texture2D? rgba = null;
+            double luma = 0;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (rgba != null) { Destroy(rgba); for (int i = 0; i < 15; i++) yield return null; }
+                yield return new WaitForEndOfFrame();
+                rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                var px = rgba.GetPixels32();
+                long sum = 0;
+                int step = Math.Max(1, px.Length / 4096), n = 0;
+                for (int i = 0; i < px.Length; i += step, n++) sum += px[i].r + px[i].g + px[i].b;
+                luma = n > 0 ? sum / (n * 3.0) : 0;
+                if (luma >= 5) break;
+            }
             string file = Path.Combine(_shots, name + ".png");
-            ScreenCapture.CaptureScreenshot(file);
-            for (int i = 0; i < 6; i++) yield return null;
-            Debug.Log($"ffx selftest walk-model: picture {name}: {file}");
+            File.WriteAllBytes(file, rgba!.EncodeToPNG());
+            Destroy(rgba);
+            Debug.Log($"ffx selftest walk-model: picture {name}: {file} (mean luma {luma:0.0})");
+            if (luma < 5) Finish(false, $"picture {name} stayed black (mean luma {luma:0.0})");
+        }
+
+        /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
+        private static string ClothSources()
+        {
+            var l = Leader();
+            if (l == null || StateView3D.Instance?.ActorModel(l.Slot) is not { } model
+                || Runtime.Effects.EffectsRuntime.Instance?.Cloth is not { } cloth) return "-";
+            var sb = new System.Text.StringBuilder();
+            cloth.DescribeSources(model, sb);
+            return sb.Length > 0 ? sb.ToString() : "(none)";
         }
 
         private IEnumerator LoadMod()
@@ -174,7 +203,7 @@ namespace FFXU.Modding
             double end = Time.realtimeSinceStartupAsDouble + 30;
             while ((mods = ModRuntime.Instance) == null || !mods.On || mods.Host.Find(ModId) == null)
             {
-                if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"walk-model never loaded (loader on: {mods?.On})"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"walk-model never loaded (loader on: {mods?.On}; the check needs --mods)"); yield break; }
                 yield return null;
             }
             var mod = mods.Host.Find(ModId);
@@ -197,7 +226,8 @@ namespace FFXU.Modding
             Debug.Log("ffx selftest walk-model: field: " + Describe());
 
             bool x2 = ModelDetailSettings.X2ArchiveAvailable;
-            var choices = new[] { ("yuna", "yuna", ""), ("auron", "auron", ""), (x2 ? "rikku-x2-thief" : "rikku", "rikku", x2 ? "x2-thief" : "") };
+            var choices = new[] { ("yuna", "yuna", ""), ("auron", "auron", ""), (x2 ? "rikku-x2-thief" : "rikku", "rikku", x2 ? "x2-thief" : ""),
+                ("yuna-wedding", "yuna", "wedding") };
             var looks = new[] { ("classic", true, false), ("remastered", false, false), ("remastered-hd", false, true) };
             foreach (var (lookName, classic, hd) in looks)
             {
@@ -232,7 +262,7 @@ namespace FFXU.Modding
                     string line = $"{value} {lookName}: drawn as {want} ({WalkModel.PoolKey(leader.Model, want)}), walked {moved:0.0} units, "
                         + $"kept while walking {kept}";
                     _lines.Add(line);
-                    Debug.Log("ffx selftest walk-model: " + line);
+                    Debug.Log("ffx selftest walk-model: " + line + "; cloth:" + ClothSources());
                     if (!kept) { Finish(false, line + ": " + Describe()); yield break; }
                     if (moved < 2f) { Finish(false, line + ": the leader did not walk"); yield break; }
                 }
