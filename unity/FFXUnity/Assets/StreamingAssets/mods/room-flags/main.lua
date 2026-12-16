@@ -29,7 +29,7 @@ end
 
 local function reader_text(r)
   local who = "w" .. tostring(r.worker) .. " " .. r.kind
-  if r.object ~= nil then who = who .. " (object " .. tostring(r.object) .. ")" end
+  if r.object ~= nil then who = who .. " (map group " .. tostring(r.object) .. ")" end
   local effects = {}
   for _, e in ipairs(r.effects) do effects[#effects + 1] = e end
   if #effects == 0 then return who .. " tests it " .. r.when end
