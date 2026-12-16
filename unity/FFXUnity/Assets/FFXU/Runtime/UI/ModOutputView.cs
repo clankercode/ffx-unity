@@ -61,7 +61,7 @@ namespace FFXU.Runtime.UI
             Root.style.display = DisplayStyle.None;
         }
 
-        /// <summary>The page shows mod <paramref name="modId"/>: its output box with its lines.</summary>
+        /// <summary>The page shows mod <paramref name="modId"/>: its output box with its lines (kept ones included).</summary>
         internal void Show(string modId)
         {
             if (_modId != modId)
@@ -72,6 +72,9 @@ namespace FFXU.Runtime.UI
                 _follow = true;
             }
             _wanted = true;
+            // opened again with the lines it still holds (Back closed the page; nothing ran since): the frame's Tick
+            // has nothing new to draw, so the box comes back from here, not from it
+            Present(_shown.Count > 0);
         }
 
         internal void Hide()

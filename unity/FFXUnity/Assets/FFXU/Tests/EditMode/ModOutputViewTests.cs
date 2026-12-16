@@ -203,15 +203,15 @@ namespace FFXU.Tests
             _view.HandleOpenInput(Keys(back: true));
             Assert.That(page.OutputShown, Is.False, "off the mod's page the box is not drawn");
             Assert.That(ModActions.OutputOf(Mod).Count, Is.EqualTo(1), "but its lines are kept");
-            _view.TickOpen(null, false);
-            if (_view.Screen != "Mods")
-            {
-                _view.SelectHome(PauseView.HomeRow.Mods);
-                Assert.That(_view.Screen, Is.EqualTo("Mods"));
-                _view.TickOpen(null, false); // the page draws itself again
-            }
+            // Back closed the mod's page: the menu is on the mods list (one row, the mod), or off the Mods page
+            // altogether (it opens on the mod's page again there: only one mod has actions)
+            bool listed = _view.Screen == "Mods";
+            if (!listed) _view.SelectHome(PauseView.HomeRow.Mods);
+            else Confirm(); // the list's row: the mod's page opens again, and its frame draws the box
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
             Assert.That(_view.ModsViewForTest.OutputShown, Is.True, "back on the mod's page, with what it said");
             Assert.That(_view.ModsViewForTest.OutputLineText(0), Is.EqualTo("kept"));
+            Assert.That(_runs, Is.EqualTo(1), "the way back ran nothing: Confirm opened the page, not its row");
         }
 
         [Test]
