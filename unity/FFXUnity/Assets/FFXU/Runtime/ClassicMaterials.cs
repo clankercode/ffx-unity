@@ -127,13 +127,20 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B336: two-pass ordered character card rendering. Solid core pixels (<c>c.a * MaterialColour.a >= CardCoreCut</c>)
-        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, before transparents /
-        /// after AfterOpaque SSAO) so overlapping hair/cloth layers sort by real depth across submeshes and characters
-        /// without catching background wall SSAO creases. Soft fringe pixels
+        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, after the opaque body and
+        /// before the AfterOpaque SSAO, lane B438) so overlapping hair/cloth layers sort by real depth across submeshes and
+        /// characters; the core is in the SSAO prepass too (<see cref="CardCoreDepthNormalsPassName"/>), so it takes its own
+        /// occlusion, never a background wall's crease. Soft fringe pixels
         /// (<c>_AlphaThreshold &lt;= alpha &lt; CardCoreCut</c>) blend in <c>UniversalForward</c> with depth write off
         /// (<see cref="CardQueue"/>), preventing semi-transparent edges from punching depth holes through layers behind them.
         /// </summary>
         internal const string CardCorePassName = "FFXU_CardCore";
+        /// <summary>
+        /// Lane B438: the core's depth and normal in the SSAO depth-normals prepass. With the core drawn before the
+        /// AfterOpaque SSAO (<see cref="ClassicPost.CardCoreEvent"/>) it is shaded like the opaque body round it; without
+        /// it the skin by Kimahri's beard was darkened and the beard core painted over the chin was not.
+        /// </summary>
+        internal const string CardCoreDepthNormalsPassName = "FFXU_CardCoreDepthNormals";
         internal const int CardCoreQueue = 2450;
         internal const float CardCoreCut = 0.9f;
         internal const float CardCoreDisabled = 2f;
@@ -142,6 +149,17 @@ namespace FFXU.Runtime
         internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s) =>
             character && IsOrderedCard(x) && !s.Post && s.Write
             && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add;
+
+        /// <summary>
+        /// Lane B438: turns a material's two-pass card core on or off: the opaque core pass, its depth-normals prepass
+        /// pass and the core cut together, so no caller can leave one without the other.
+        /// </summary>
+        internal static void SetCardCore(Material m, bool on)
+        {
+            m.SetShaderPassEnabled(CardCorePassName, on);
+            m.SetShaderPassEnabled(CardCoreDepthNormalsPassName, on);
+            if (m.HasProperty(CardCoreCutId)) m.SetFloat(CardCoreCutId, on ? CardCoreCut : CardCoreDisabled);
+        }
 
         internal static bool TryGetCardCorePass(Material? m, out int pass)
         {
@@ -288,8 +306,7 @@ namespace FFXU.Runtime
             ApplyState(m, s);
             if (character)
             {
-                m.SetFloat(CardCoreCutId, twoPassCard ? CardCoreCut : CardCoreDisabled);
-                m.SetShaderPassEnabled(CardCorePassName, twoPassCard);
+                SetCardCore(m, twoPassCard);
             }
             bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage) && !IsCharacterGlass(x);
             m.renderQueue = ordered && !s.Post ? CardQueue(cardRank, cardCount) : RenderQueue(order, layer, s.Post, s.Blend);
