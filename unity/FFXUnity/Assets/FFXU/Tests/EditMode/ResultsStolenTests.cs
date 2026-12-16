@@ -312,13 +312,17 @@ namespace FFXU.Tests.EditMode
                 Assert.That(rows.TrueForAll(r => r.Q<VisualElement>(className: "br-stolen-mark") != null), Is.True, "every row carries the stolen mark");
                 Assert.That(TextOf(band, "br-stolen-more"), Is.EqualTo(""), "nothing left out");
 
-                // apart from the drops: its own box below the spoils, never in the items column or the gear column
+                // apart from the drops: its own card of the spoils row (lane B461: no band across the panel), never in
+                // the items column or the gear column
                 Assert.That(view.ItemsColumn.Contains(band), Is.False);
                 Assert.That(view.GearColumn.Contains(band), Is.False);
                 Assert.That(view.ItemsColumn.Contains(rows[0]), Is.False);
-                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), "below the spoils");
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), "above the hint row");
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), "inside the panel");
+                var spoils = view.SpoilsElement.worldBound;
+                Assert.That(Inside(band.worldBound, spoils), "a card inside the spoils row");
+                Assert.That(band.worldBound.width, Is.LessThan(view.PanelElement.worldBound.width * 0.4f), "a card, not a band across the panel");
+                Assert.That(band.worldBound.xMin, Is.GreaterThanOrEqualTo(view.ItemsColumn.worldBound.xMax - 0.5f), "after the items");
+                Assert.That(band.worldBound.xMax, Is.LessThanOrEqualTo(view.GearColumn.worldBound.xMin + 0.5f), "before the equipment won");
+                Assert.That(view.HintElement.worldBound.yMin, Is.GreaterThanOrEqualTo(spoils.yMax - 0.5f), "the hint row is below the spoils");
 
                 // the drop stays a drop: the items column lists it alone, with its own name and count
                 var drop = view.ItemRowElement(0);
@@ -431,9 +435,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(shown, Is.LessThanOrEqualTo(BattleEndView.MaxStolenRows));
                 Assert.That(StolenRows(view).Count, Is.EqualTo(shown));
                 Assert.That(TextOf(band, "br-stolen-more"), Is.EqualTo("+" + (steals.Length - shown) + " more"), "the rest are counted up in the heading");
-                // the band takes its room from the spoils: the hint row and the panel's end stay put
-                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), "below the spoils");
-                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{width}x{height}: above the hint row");
+                // the card has its room inside the spoils row: the hint row and the panel's end stay put
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.SpoilsElement.worldBound.yMax + 0.5f), $"{width}x{height}: inside the spoils");
                 Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{width}x{height}: the hint row is inside the panel");
                 Assert.That(view.HintElement.worldBound.height, Is.GreaterThan(20f), "and not crushed");
                 Assert.That(view.SpoilsElement.worldBound.height, Is.GreaterThanOrEqualTo(100f), "the spoils keep their room");
@@ -476,8 +479,78 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TestCase(1600, 900, false)]
+        [TestCase(1600, 900, true)]
+        [TestCase(1067, 600, false)]
+        [TestCase(1067, 600, true)]
+        [TestCase(984, 554, true)]
+        public void TheStolenCardIsOneCardOfTheResultsGridWithOneThiefOrThree(int width, int height, bool classic)
+        {
+            // Lane B461 (the owner: the stolen section "is much too wide; it should integrate nicely with the existing
+            // design"): a census of the results' layout with one thief and with three, at three sizes and in both looks.
+            // The stolen goods are a card of the spoils row, between the items and the equipment won, never a band
+            // across the panel; every row names its thief under its item, whole inside the card.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                FFXU.Runtime.Looks.LiveLook.Set(classic, "ResultsStolenTests");
+                var end = Results(gilWon: 200, state: 0x1c, (Potion, 1));
+                var s = Snap(end, "Tidus", "Yuna", "Rikku");
+                var text = Text();
+                view.Staged = end;
+                var cases = new[]
+                {
+                    (Steals: StealsView((0, Tonic, 2, 0)), Rows: 1),
+                    (Steals: StealsView((0, Tonic, 2, 0), (1, Potion, 1, 0), (2, 0, 0, 120)), Rows: 3),
+                };
+                foreach (var c in cases)
+                {
+                    view.StagedView = c.Steals;
+                    Settle(host, view, s, text);
+                    string where = $"{width}x{height} {(classic ? "Classic" : "Remastered")}, {c.Rows} thief rows";
+                    var card = view.StolenElement.worldBound;
+                    var spoils = view.SpoilsElement.worldBound;
+                    var panel = view.PanelElement.worldBound;
+                    Assert.That(view.ClassicLookActive, Is.EqualTo(classic), where);
+                    Assert.That(view.StolenRowsShown, Is.EqualTo(c.Rows), $"{where}: every steal has its row");
+                    Assert.That(Inside(card, spoils), $"{where}: the card {card} is inside the spoils row {spoils}");
+                    Assert.That(card.width, Is.LessThan(panel.width * 0.4f), $"{where}: a card ({card.width:0} px), not a band across the panel ({panel.width:0} px)");
+                    Assert.That(card.xMin, Is.GreaterThanOrEqualTo(view.ItemsColumn.worldBound.xMax - 0.5f), $"{where}: after the items");
+                    Assert.That(card.xMax, Is.LessThanOrEqualTo(view.GearColumn.worldBound.xMin + 0.5f), $"{where}: before the equipment won");
+                    var rows = StolenRows(view);
+                    Assert.That(rows.Count, Is.EqualTo(c.Rows), where);
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        var row = rows[i].worldBound;
+                        var item = rows[i].Q<Label>(className: "br-stolen-name")!.worldBound;
+                        var countLabel = rows[i].Q<Label>(className: "br-stolen-count")!;
+                        var count = countLabel.worldBound;
+                        var thief = rows[i].Q<Label>(className: "br-stolen-thief")!.worldBound;
+                        Assert.That(row.yMax, Is.LessThanOrEqualTo(card.yMax + 0.5f), $"{where}: row {i} ends inside the card");
+                        Assert.That(item.xMax, Is.LessThanOrEqualTo(card.xMax + 0.5f), $"{where}: row {i}'s name is inside the card");
+                        // a gil steal has no count: its name is "N gil"
+                        if (countLabel.text.Length > 0)
+                            Assert.That(item.xMax, Is.LessThanOrEqualTo(count.xMin + 0.5f), $"{where}: row {i}'s name ends before its count");
+                        Assert.That(count.xMax, Is.LessThanOrEqualTo(card.xMax + 0.5f), $"{where}: row {i}'s count is inside the card");
+                        Assert.That(thief.yMin, Is.GreaterThanOrEqualTo(item.yMax - 0.5f), $"{where}: row {i}'s thief is named under the item");
+                    }
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "ResultsStolenTests");
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
         [Test]
-        public void BothLooksDrawTheBandInTheirOwnAccent()
+        public void BothLooksDrawTheStolenCardInThePanelsOwnColours()
         {
             using var host = new EditorPanelHost(1600, 900);
             BattleEndView.SuppressBackdrop = true;
@@ -499,7 +572,11 @@ namespace FFXU.Tests.EditMode
                 Settle(host, view, s, text);
                 Assert.That(view.ClassicLookActive, Is.False);
                 var remHead = view.StolenElement.Q<Label>(className: "br-stolen-head")!.resolvedStyle.color;
-                var remBox = view.StolenElement.Q<VisualElement>(className: "br-stolen")!.resolvedStyle.backgroundColor;
+                var remQuiet = QuietColumn(view);
+                Color remQuietTitle = remQuiet.Q<Label>(className: "br-col-title")!.resolvedStyle.color;
+                Color remQuietBox = remQuiet.resolvedStyle.backgroundColor;
+                var remBox = view.StolenElement.resolvedStyle.backgroundColor;
+                var remMark = view.StolenElement.Q(className: "br-stolen-mark").resolvedStyle.backgroundColor;
                 Assert.That(StolenRows(view).Count, Is.EqualTo(2));
                 Assert.That(RowText(StolenRows(view)[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×2")));
                 Assert.That(view.StolenElement.worldBound.height, Is.GreaterThan(40f));
@@ -508,21 +585,38 @@ namespace FFXU.Tests.EditMode
                 Settle(host, view, s, text);
                 Assert.That(view.ClassicLookActive, Is.True);
                 var claHead = view.StolenElement.Q<Label>(className: "br-stolen-head")!.resolvedStyle.color;
-                var claBox = view.StolenElement.Q<VisualElement>(className: "br-stolen")!.resolvedStyle.backgroundColor;
+                var claQuiet = QuietColumn(view);
+                Color claQuietTitle = claQuiet.Q<Label>(className: "br-col-title")!.resolvedStyle.color;
+                Color claQuietBox = claQuiet.resolvedStyle.backgroundColor;
+                var claBox = view.StolenElement.resolvedStyle.backgroundColor;
+                var claMark = view.StolenElement.Q(className: "br-stolen-mark").resolvedStyle.backgroundColor;
                 Assert.That(StolenRows(view).Count, Is.EqualTo(2), "Classic lists the steals too");
                 Assert.That(RowText(StolenRows(view)[1]), Is.EqualTo(("Yuna", "40 gil", "")));
                 Assert.That(view.StolenElement.worldBound.height, Is.GreaterThan(40f));
 
                 static bool Near(Color a, Color b) => Math.Abs(a.r - b.r) < 0.01f && Math.Abs(a.g - b.g) < 0.01f && Math.Abs(a.b - b.b) < 0.01f;
-                Assert.That(Near(remHead, Rgb(0xc6, 0x92, 0xff)), "Remastered: the violet stolen accent");
-                Assert.That(Near(claHead, Rgb(0xcd, 0xb9, 0xff)), "Classic: its lavender accent");
-                Assert.That(remBox.a, Is.GreaterThan(0.02f).And.LessThan(0.3f), "Remastered: a light tint");
-                Assert.That(claBox.a, Is.GreaterThan(0.5f), "Classic: navy glass");
-                foreach (var c in new[] { remHead, claHead })
+                Assert.That(Near(remMark, Rgb(0xc6, 0x92, 0xff)), "Remastered: the violet stolen mark");
+                Assert.That(Near(claMark, Rgb(0xcd, 0xb9, 0xff)), "Classic: its lavender mark");
+                foreach (var c in new[] { remMark, claMark })
                 {
                     Assert.That(Near(c, sand), Is.False, "never the sand of a drop or a warning");
                     Assert.That(Near(c, teal), Is.False, "never a section's teal");
                 }
+                // lane B461 (the owner: the stolen section fought the panel's design): the card wears the panel's own
+                // column chrome and title colour. The equipment won is the active section while the cursor is on it,
+                // and an active title is gold: the card takes a quiet column's, for it is no section to move into
+                static VisualElement QuietColumn(BattleEndView v)
+                {
+                    foreach (var l in v.PanelElement.Query<Label>(className: "br-col-title").ToList())
+                        if (!l.ClassListContains("br-col-title-active") && !l.ClassListContains("br-stolen-head")
+                            && !(l.parent?.ClassListContains("br-section-active") ?? false))
+                            return l.parent;
+                    return v.ItemsColumn;
+                }
+                Assert.That(remHead, Is.EqualTo(remQuietTitle), "Remastered: a quiet column's title colour");
+                Assert.That(remBox, Is.EqualTo(remQuietBox), "Remastered: a quiet column's background");
+                Assert.That(claHead, Is.EqualTo(claQuietTitle), "Classic: a quiet column's title colour");
+                Assert.That(claBox, Is.EqualTo(claQuietBox), "Classic: a quiet column's background");
             }
             finally
             {
@@ -613,8 +707,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(name.worldBound.xMax, Is.LessThanOrEqualTo(count.worldBound.xMin + 0.5f), $"{where}: the name ends before the count");
                 Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(r.xMax - row.resolvedStyle.paddingRight + 0.5f), $"{where}: the count ends inside the row");
                 Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(view.StolenElement.worldBound.xMax + 0.5f), $"{where}: nothing of the count is cut off by the band");
-                Assert.That(thief.worldBound.width, Is.LessThanOrEqualTo(111f), $"{where}: the thief's column does not grow for a long name");
-                Assert.That(thief.worldBound.xMax, Is.LessThanOrEqualTo(name.worldBound.xMin + 0.5f), $"{where}: the thief's name ends before the item's");
+                Assert.That(thief.worldBound.width, Is.LessThanOrEqualTo(200f), $"{where}: the thief's line does not grow for a long name");
+                Assert.That(thief.worldBound.yMin, Is.GreaterThanOrEqualTo(name.worldBound.yMax - 0.5f), $"{where}: the thief is named under the item's line");
                 Rect longName_ = name.worldBound, longCount = count.worldBound;
 
                 // the same row with a name that fits. The row's labels change with the steals, so a second steal
@@ -692,8 +786,9 @@ namespace FFXU.Tests.EditMode
                         var panel = view.PanelElement.worldBound;
                         var hint = view.HintElement.worldBound;
                         var box = band.worldBound;
-                        Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(box.yMin + 0.5f), $"{where}: below the spoils");
-                        Assert.That(box.yMax, Is.LessThanOrEqualTo(hint.yMin + 0.5f), $"{where}: above the hint row");
+                        Assert.That(box.yMin, Is.GreaterThanOrEqualTo(view.SpoilsElement.worldBound.yMin - 0.5f), $"{where}: inside the spoils row");
+                        Assert.That(box.yMax, Is.LessThanOrEqualTo(view.SpoilsElement.worldBound.yMax + 0.5f), $"{where}: inside the spoils row");
+                        Assert.That(box.width, Is.LessThan(panel.width * 0.4f), $"{where}: a card, not a band across the panel");
                         Assert.That(box.xMin, Is.GreaterThanOrEqualTo(panel.xMin - 0.5f), $"{where}: inside the panel's left edge");
                         Assert.That(box.xMax, Is.LessThanOrEqualTo(panel.xMax + 0.5f), $"{where}: inside the panel's right edge");
                         Assert.That(box.yMax, Is.LessThanOrEqualTo(panel.yMax + 0.5f), $"{where}: inside the panel's end");
@@ -727,6 +822,75 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TestCase(2725, 1343, false, TestName = "16:9 UI scale 75%, the owner's window")]
+        [TestCase(2725, 1343, true, TestName = "16:9 UI scale 75%, the owner's window, Classic")]
+        [TestCase(2560, 1080, false, TestName = "21:9 UI scale 100%")]
+        [TestCase(1707, 720, true, TestName = "21:9 UI scale 150%, Classic")]
+        [TestCase(1600, 1200, true, TestName = "4:3 UI scale 100%, Classic")]
+        [TestCase(1024, 768, false, TestName = "4:3 UI scale 162%")]
+        public void TenStealsWithALongNameStayWholeInsideThePanelOnUltrawideAndSmallScreens(int width, int height, bool classic)
+        {
+            // Lane B461 review: more steals than the card has rows (ten: five thieves, two kinds each), one name far too
+            // long and one count of 99, at the owner's window, on an ultrawide screen and in the small sizes: every row
+            // shown is whole inside the card, the card inside the panel, the rest counted up, the hint row kept
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(classic, "ResultsStolenTests");
+                using var host = new EditorPanelHost(width, height);
+                BattleEndView.SuppressBackdrop = true;
+                SpoilsModelStage.SuppressRender = true;
+                using var view = new BattleEndView(host.Root, host.Ui);
+                try
+                {
+                    typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                    string longName = string.Concat(System.Linq.Enumerable.Repeat("Supreme Gem of the ", 8));
+                    var text = Text();
+                    var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                    kernel[Tonic] = longName;
+                    var end = Results(gilWon: 500, state: 0x1c, (Potion, 2));
+                    var s = Snap(end, "Tidus Tidus Tidus", "Yuna", "Auron", "Wakka", "Rikku");
+                    view.Staged = end;
+                    view.StagedView = StealsView((0, Tonic, 99, 0), (0, Potion, 1, 0), (1, Potion + 11, 2, 0), (1, Potion + 12, 3, 0),
+                        (2, Tonic, 4, 0), (2, Potion + 13, 5, 0), (3, Potion + 14, 6, 0), (3, Potion + 15, 7, 0), (4, Tonic, 8, 0),
+                        (4, Potion + 16, 9, 0));
+                    Settle(host, view, s, text);
+
+                    string where = $"{width}x{height} {(classic ? "Classic" : "Remastered")}";
+                    Assert.That(view.Open, Is.True, $"{where}: the results show");
+                    Assert.That(view.ClassicLookActive, Is.EqualTo(classic), where);
+                    int shown = view.StolenRowsShown;
+                    Assert.That(shown, Is.GreaterThanOrEqualTo(1), $"{where}: at least one row");
+                    Assert.That(shown, Is.LessThanOrEqualTo(BattleEndView.MaxStolenRows), where);
+                    var rows = StolenRows(view);
+                    Assert.That(rows.Count, Is.EqualTo(shown), where);
+                    var band = view.StolenElement.worldBound;
+                    var panel = view.PanelElement.worldBound;
+                    var spoils = view.SpoilsElement.worldBound;
+                    Assert.That(Inside(band, spoils), $"{where}: the card {band} inside the spoils row {spoils}");
+                    Assert.That(Inside(band, panel), $"{where}: the card inside the panel {panel}");
+                    Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(panel.yMax + 0.5f), $"{where}: hint inside");
+                    Assert.That(TextOf(view.StolenElement, "br-stolen-more"), Is.EqualTo(shown < 10 ? "+" + (10 - shown) + " more" : ""),
+                        $"{where}: the rest are counted up");
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        var r = rows[i].worldBound;
+                        Assert.That(Inside(r, band), $"{where}: row {i} {r} inside the card {band}");
+                        var name = rows[i].Q<Label>(className: "br-stolen-name")!;
+                        var count = rows[i].Q<Label>(className: "br-stolen-count")!;
+                        Assert.That(name.worldBound.xMax, Is.LessThanOrEqualTo(count.worldBound.xMin + 0.5f), $"{where}: row {i}: name");
+                        Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(r.xMax + 0.5f), $"{where}: row {i}: the count inside");
+                    }
+                    TestContext.WriteLine($"{where}: {shown} of 10 steals shown, card {band.height:0.0} px, panel {panel.height:0.0} px");
+                }
+                finally
+                {
+                    BattleEndView.SuppressBackdrop = false;
+                    SpoilsModelStage.SuppressRender = false;
+                }
+            }
+            finally { FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "ResultsStolenTests"); }
+        }
         [Test]
         public void AnAddedUpCountPastTheTimesSeriesReadsItsOwnNumber()
         {
@@ -787,5 +951,13 @@ namespace FFXU.Tests.EditMode
             Assert.That(view.StolenCount, Is.EqualTo(BattleView.MaxStolen));
             Assert.That((view.Stolen[31].Actor, view.Stolen[31].Item, view.Stolen[31].Count), Is.EqualTo((3, Tonic, 99)), "the list was really read");
         }
+
+    /// <summary>
+    /// Lane B461: whether <paramref name="inner"/> lies wholly inside <paramref name="outer"/> (half a pixel of grace).
+    /// Unity's <c>Rect.Contains</c> leaves a rect's far edges out, and the stolen card ends on the spoils row's edge.
+    /// </summary>
+    private static bool Inside(Rect inner, Rect outer) => inner.xMin >= outer.xMin - 0.5f && inner.xMax <= outer.xMax + 0.5f
+        && inner.yMin >= outer.yMin - 0.5f && inner.yMax <= outer.yMax + 0.5f;
+
     }
 }
