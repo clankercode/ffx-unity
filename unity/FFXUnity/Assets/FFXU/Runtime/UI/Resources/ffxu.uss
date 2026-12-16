@@ -156,15 +156,48 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
 
-.save-title { font-size: 25px; color: #f1e9cd; margin: 0 46px 6px 0; -unity-font-style: bold; }
-.save-close {
-    position: absolute; top: 10px; right: 16px; width: 34px; height: 34px;
-    margin: 0; padding: 0 0 2px 0; font-size: 24px; -unity-text-align: middle-center; -unity-font-style: bold;
+/* Lane B453 (esc-menu-shell): FFXU's window shell, shared. The breadcrumb ("FFX Unity › Settings", ShellHeader): earlier
+   levels are links. Back (←) and Close (×) as real buttons at the window's top right. */
+.shell-crumbs { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.shell-crumb { margin: 0; padding: 0; }
+.shell-crumb-sep { margin: 0 9px; padding: 0; color: #87cec0; -unity-font-style: normal; }
+.shell-crumb-link { color: #ace0d4; }
+.shell-crumb-link:hover { color: #f3c787; }
+.shell-crumb-current { color: #f1e9cd; }
+.shell-buttons { flex-direction: row; }
+.shell-btn {
+    width: 36px; height: 36px; margin: 0 0 0 8px; padding: 0 0 3px 0; font-size: 24px;
+    -unity-text-align: middle-center; -unity-font-style: bold;
     color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px;
 }
-.save-close:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
-.save-close:active { background-color: #346a72; }
-.save-close:disabled { opacity: 0.45; }
+.shell-btn:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
+.shell-btn:active { background-color: #346a72; }
+.shell-btn:disabled { opacity: 0.45; }
+/* Key help as key badges (KeyBadgeRow): the key's name in a badge, the words after it. A hint that means an action (Back,
+   Close, Confirm) takes a click. */
+.key-hints { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.key-hint { flex-direction: row; align-items: center; margin: 2px 18px 2px 0; padding: 1px 4px 1px 1px; border-radius: 4px; }
+.key-badge {
+    min-width: 28px; height: 26px; margin: 0; padding: 0 8px; font-size: 15px; -unity-font-style: bold;
+    color: #ffe1aa; background-color: rgba(9, 26, 33, 0.92); border-width: 1px; border-color: #84c8ba; border-radius: 3px;
+    white-space: nowrap; -unity-text-align: middle-center;
+}
+.key-hint-words { margin: 0 0 0 7px; padding: 0; font-size: 16px; color: #ace0d4; white-space: nowrap; }
+.key-hint-words.key-hint-words-only { margin-left: 0; }
+.key-hint-click:hover { background-color: rgba(39, 83, 91, 0.6); }
+.key-hint-click:hover .key-badge { border-color: #f3c787; }
+.key-hint-click:hover .key-hint-words { color: #f1e9cd; }
+/* A panel's foot (a bar with its own background along the bottom): its corners follow the panel's (.ui-panel: 4px and
+   12px less the 1px border), so no square corner shows over the panel's curve (the owner, 2026-12-16; ShellChecks checks). */
+.panel-foot { border-bottom-left-radius: 3px; border-bottom-right-radius: 11px; }
+.save-title { font-size: 25px; color: #f1e9cd; margin: 0 46px 6px 0; -unity-font-style: bold; }
+/* Lane B453: the page's head is the window shell's: the title (or, in the Esc menu, the breadcrumb) with Back and Close
+   (#save-close) at the top right. */
+.save-head { flex-direction: row; align-items: center; min-height: 36px; margin: 0 92px 6px 0; }
+.save-head .save-title { margin: 0; }
+.save-crumbs { font-size: 25px; -unity-font-style: bold; }
+.save-shell-buttons { position: absolute; top: 10px; right: 16px; }
+.save-keys { margin: 6px 0 0 0; }
 .save-tabs { border-bottom-width: 1px; border-bottom-color: #345960; margin-bottom: 2px; }
 .save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 430px; margin-top: 6px; margin-bottom: 8px; }
 .save-body-dimmed { opacity: 0.58; }
@@ -283,7 +316,6 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 }
 .save-name { margin: 4px 0 8px 0; min-width: 280px; max-width: 420px; font-size: 17px; }
 .save-name .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-color: #84c8ba; padding: 6px 8px; }
-.save-hint { color: #ace0d4; font-size: 14px; margin: 4px 0 0 0; white-space: normal; }
 .save-status { color: #f1e9cd; font-size: 16px; min-height: 24px; margin: 2px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
 /* Lane B390: popup confirmation overlay — drawn over the page so nothing behind it resizes or shifts. */
 .save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.56); }
@@ -356,7 +388,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .name-entry-confirm { margin-left: auto; background-color: #21464d; border-color: #84c8ba; color: #f1e9cd; -unity-font-style: bold; }
 .name-entry-confirm:hover { background-color: #2c5b63; border-color: #f3c787; color: #ffe1aa; }
 .name-entry-confirm:disabled, .name-entry-confirm:disabled:hover, .name-entry-confirm:disabled.save-button-selected, .name-entry-confirm:disabled.save-button-selected:hover, .name-entry-confirm-disabled, .name-entry-confirm-disabled:hover, .name-entry-confirm-disabled.save-button-selected, .name-entry-confirm-disabled.save-button-selected:hover { background-color: #243034; border-color: #56676b; color: #879497; opacity: 0.6; }
-.name-entry-help { color: #ace0d4; font-size: 14px; margin: 2px 0 0 2px; white-space: normal; }
+.name-entry-help { margin: 2px 0 0 2px; }
 
 /* Character & aeon rename page (Esc › Rename characters). */
 .char-rename-dimmer { background-color: rgba(6, 21, 28, 0.56); justify-content: center; align-items: center; }
@@ -381,7 +413,10 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .char-rename-badge-custom { color: #ffe1aa; font-size: 13px; background-color: #2a473e; border-width: 1px; border-color: #84c8ba; border-radius: 3px; padding: 2px 8px; margin: 0 0 0 6px; }
 .char-rename-empty { color: #9fc5bc; font-size: 15px; margin: 6px 2px 10px 2px; white-space: normal; }
 .char-rename-footer { flex-direction: row; align-items: center; justify-content: space-between; margin-top: 2px; }
-.char-rename-help { color: #ace0d4; font-size: 14px; flex-grow: 1; flex-shrink: 1; margin: 0 12px 0 2px; white-space: normal; }
+.char-rename-help { flex-grow: 1; flex-shrink: 1; margin: 0 12px 0 2px; }
+/* Lane B453: the page's Back and Close (the shell's buttons) at the panel's top right; the header keeps clear of them. */
+.char-rename-shell-buttons { position: absolute; top: 14px; right: 16px; }
+.char-rename-header { padding-right: 92px; }
 .char-rename-buttons { flex-direction: row; flex-shrink: 0; }
 
 /* Lane B144 (text-wrap): every multiline text field wraps at word boundaries (and breaks long words without spaces)
@@ -731,3 +766,21 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .message-bare.message-heavy .message-key-fill { white-space: nowrap; -unity-text-align: middle-left; }
 .message-bare.message-heavy .message-key { color: #ffe1aa; -unity-text-outline-width: 0; -unity-text-outline-color: rgba(0, 0, 0, 0); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
 .message-bare.message-heavy .message-keys-classic .message-key { color: #ffffff; }
+/* lane B403: a game text that names a button among its words (a tutorial, a prompt) draws the button as a run of the
+   line's own text, bold in the look's key colour (MessageView.Markup, KeyRunText), and this badge goes behind the run
+   (MessageView.Window.SyncRuns): the key hint's badge look at the line's size, its place set in code from the line's
+   baseline. In a bare heavy window the badges stand between the stroke layer and the fill, so a key's glyph has no
+   stroke of its own over its badge. Classic is the Classic badge (.message-key-runs-classic) */
+.message-key-runs { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.message-key-run {
+    position: absolute;
+    background-color: rgba(9, 26, 33, 0.92);
+    border-width: 1px;
+    border-color: #84c8ba;
+    border-radius: 3px;
+}
+.message-key-runs-classic .message-key-run {
+    background-color: rgba(24, 32, 48, 0.95);
+    border-color: #c8d8f0;
+    border-radius: 0;
+}
