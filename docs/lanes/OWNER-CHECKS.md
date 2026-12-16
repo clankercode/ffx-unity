@@ -3034,6 +3034,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      look exactly as before.
      Result:
 
+435. **Walk as another character** (B483 walk-model-mod, 830f4f634). Esc › Mods › Walking model: pick Yuna, Auron
+     or Rikku, or Yuna's wedding dress. Walk in Besaid in Classic, Remastered and Remastered HD: feet on the ground,
+     Rikku's strips hang. Change rooms: the choice stays. Talk to someone and let a cutscene start: at the first camera
+     cut Tidus comes back with no blank frame, and your pick returns when you have control. In battle, blitzball and
+     mini-games (Jecht Shot, chocobo races, lightning dodge) you see Tidus. Turn the mod off: Tidus comes back at once.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

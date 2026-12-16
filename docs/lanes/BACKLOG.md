@@ -4367,3 +4367,13 @@ pitch at the game's rest and passes on only the game's turn from rest. Owner che
 2. No live walk/run clip of the heeled feet (idle stances only; the 30° turn is a unit test).
 3. Omega Ruins / nagi00_a not reached with dev saves (battle pictures are kami00_a).
 4. Optional mesh-measured sole anchor if an outfit's rest ever stands off its floor (none today, all within 0.04).
+
+## B483 walk-model-mod: LANDED 830f4f634 (lane b943360c3)
+Opus-high review: land with follow-ups, 3 fixes (leader kept drawn until the story's Tidus is posed, and Tidus made
+ready when control is lost; outfits worn by Tidus count as another character so loose cloth hangs; mini-games draw
+the story's leader). Lua API 38 (CurrentApi stays 40). 412/415, post-land 429/432 (3 skips). Owner check 435.
+Follow-ups:
+1. Mod A's pick is lost if mod B overrides it and then stops.
+2. The cutscene rule (Tidus back at the first camera cut) is weakly tested: no developer save flags a leader in a scene.
+3. Cost not re-measured; an outfit worn by Tidus now takes the costlier cross-character path.
+4. A small existing allocation in the model staging code while a model loads.
