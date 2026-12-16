@@ -4005,3 +4005,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
   on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
   fire it (none known for mtgz02).
+- B443 speed-fixes LANDED 8fbdca981 (Opus-high review: land with follow-ups, 2 fixes: the cloister skip keeps a speed
+  picked by hand; the fold cap no longer flips 8/9 on a tick boundary; plus a skip-block census under the open-line
+  rule). Yunalesca ×4 13.0 vs 8.5 updates/s at −8% ticks/s, ×8 12.7 vs 9.2 at −11%; game clock unchanged. Owner check
+  403. Follow-ups: (a) dome04's voiced line held open at a wait has no developer save (owner check); (b) the `7b@N`
+  host-cost battle stalls at ×4 in both modes ("waiting for the battle to start"), a harness issue from before the
+  lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
+  right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
+  the battle start).

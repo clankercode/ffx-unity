@@ -2802,6 +2802,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      pyrefly bursts off his body as it fades. Classic shows nothing new.
      Result:
 
+403. **Back to ×1 is ×1; a cutscene skip taps through lines; heavy fights stay smooth** (B443 speed-fixes, 8fbdca981,
+     your 2026-12-16 reports on 202/203).
+     - In a cutscene at ×4 or ×8, set the speed back to ×1: it plays at ×1 (in 203 it dropped to about ×0.25).
+     - Skip the Zanarkand Dome cutscene (dome04) with Skip: the skip now presses through open dialogue lines as your
+       Confirm mashing did, and stops for real choices. No developer save reaches the voiced line you reported, so
+       please try that one.
+     - Run the Yunalesca fight at ×4 and ×8: animations move smoothly instead of in steps (the game clock still runs at
+       the speed you picked).
+     - In a cloister, pick ×8 by hand during a skip: it stays at ×8 afterwards.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
