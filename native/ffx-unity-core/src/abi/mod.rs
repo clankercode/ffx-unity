@@ -51,6 +51,7 @@ mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
 pub(crate) mod message_text;
 mod msg_skip; // lane B98 (msg-skip)
+mod cursor_sound; // lane B476 (menu-cursor-sound)
 pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
