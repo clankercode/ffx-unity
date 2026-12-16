@@ -2942,6 +2942,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      real-time shadow does not change.
      Result:
 
+422. **Key badges in plain help lines** (B465 plain-label-key-icons, cb629badb). Help lines show key badges, not `[X]`:
+     the battle Trigger/Reels help ("Press ○ at the right time!") and the menu's "△: Display Status". Check both looks
+     (F7) and a pad. The badge sits on the text line and follows the device, and a colon or full stop after it has a
+     small gap (message windows too). Classic badges are square and Remastered badges are rounded. FFXU's own Esc menu
+     key row should look as before.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

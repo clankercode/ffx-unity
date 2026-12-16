@@ -4195,3 +4195,13 @@ measured, whole-flag match, edge tests); 48/48, post-land OK. No owner check. Fo
 5. After adding a self-test, run the review's `quitters.py` beside the guard test; the three shared flag lists match by
    prefix inside `BackgroundPolicy.IsCheckRun`.
 
+## B465 plain-label-key-icons: LANDED cb629badb (lane 9a45c4ccc)
+
+Plain labels set through `Ui.Text` (help lines, results, Scan, tutorials) paint the game's key codes as badges, sharing
+B403's `KeyRunText` wrap and placement; only `{0b:xx}` spans recorded by `MessageView.Clean` become badges, so FFXU's
+own `[Esc]`/`[F7]` text and mod text stay text. Opus-high review: land with follow-ups, 3 fixes (two-generation
+registry so held help texts keep their keys + 0-alloc repeats; content-wide labels keep their line; thin space before
+`: . , ; ! ?` after a key, both paths); 149/149. Owner check 422. Follow-ups:
+1. A label that sets `.text` directly (not `Ui.Text`) would still show `[X]`; the census found none.
+2. A label set once and never again does not repaint its badges on F7 or a device switch until its view sets it
+   again: a static look/device revision checked in the paint callback (MarkDirtyRepaint on change) would fix it.
