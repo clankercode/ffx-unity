@@ -2840,6 +2840,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
      Result:
 
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
