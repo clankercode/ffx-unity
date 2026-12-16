@@ -150,6 +150,21 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheWalkerStaysUntilTheStorysLeaderIsPosed()
+        {
+            // review (B483): a room entered as the walker has no story Tidus posed; the first cut of its scene must not
+            // draw the leader as an empty node while he loads
+            Assert.That(WalkModel.KeepsWalker(battle: false, walkerOnSlot: true, storyReady: false, storyFailed: false, heldFrames: 0),
+                Is.True, "the cut hands back only once Tidus is ready");
+            Assert.That(WalkModel.KeepsWalker(false, true, storyReady: true, false, 0), Is.False, "Tidus is ready: he is drawn");
+            Assert.That(WalkModel.KeepsWalker(battle: true, true, false, false, 0), Is.False, "battle draws its own party at once");
+            Assert.That(WalkModel.KeepsWalker(false, walkerOnSlot: false, false, false, 0), Is.False, "nothing to keep");
+            Assert.That(WalkModel.KeepsWalker(false, true, false, storyFailed: true, 0), Is.False, "a model that cannot load is not waited for");
+            Assert.That(WalkModel.KeepsWalker(false, true, false, false, WalkModel.MaxHandBackFrames), Is.False, "the wait is capped");
+            Assert.That(WalkModel.KeepsWalker(false, true, false, false, WalkModel.MaxHandBackFrames - 1), Is.True);
+        }
+
+        [Test]
         public void ReportBumpsItsRevisionOnlyOnChange()
         {
             int r0 = WalkModel.ShownRevision;

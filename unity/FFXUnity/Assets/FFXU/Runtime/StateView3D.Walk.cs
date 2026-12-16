@@ -32,21 +32,35 @@ namespace FFXU.Runtime
             _walkSlot = -1;
             _walkVisual = "";
             if (_library == null) return;
-            if (!WalkModel.Chosen)
+            bool chosen = WalkModel.Chosen;
+            if (!chosen) _walkGate.Reset();
+            // nothing chosen and no walker left on the leader: nothing to do (the mod off costs nothing)
+            if (!chosen && previous.Length == 0)
             {
-                _walkGate.Reset();
+                _walkHeld = 0;
                 WalkModel.Report("", "", WalkModel.StatusOff);
                 return;
             }
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
-            bool on = _walkGate.Step(SceneHold.PlayerControl(s.World), battle, s.World.MapChange, view.Cut, s.World.Level);
+            bool control = SceneHold.PlayerControl(s.World);
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, view.Cut, s.World.Level);
             Actor? leader = null;
             foreach (var f in view.Actors())
                 if (f.Actor.Player && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
-            if (leader == null) { WalkModel.Report("", "", battle ? WalkModel.StatusBattle : WalkModel.StatusStory); return; }
+            if (leader == null)
+            {
+                _walkHeld = 0;
+                WalkModel.Report("", "", !chosen ? WalkModel.StatusOff : battle ? WalkModel.StatusBattle : WalkModel.StatusStory);
+                return;
+            }
             string story = leader.Model;
-            if (battle) { WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
-            if (!on || !WalkModel.IsSwappableLeader(story)) { WalkModel.Report(story, story, WalkModel.StatusStory); return; }
+            if (battle) { _walkHeld = 0; WalkModel.Report(story, story, WalkModel.StatusBattle); return; }
+            if (!on || !WalkModel.IsSwappableLeader(story))
+            {
+                if (!HoldWalker(leader.Slot, slot, story, previous))
+                    WalkModel.Report(story, story, chosen ? WalkModel.StatusStory : WalkModel.StatusOff);
+                return;
+            }
 
             var detail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             bool classic = Looks.LiveLook.Classic;
@@ -56,7 +70,11 @@ namespace FFXU.Runtime
             if (visual != null && _library.Failed("chr", visual))
                 visual = WalkModel.Visual(story, detail, classic, x2, outfitFailed: true);
             if (visual == null || _library.Failed("chr", visual))
-            { WalkModel.Report(story, story, WalkModel.StatusStory); return; }
+            {
+                if (!HoldWalker(leader.Slot, slot, story, previous)) WalkModel.Report(story, story, WalkModel.StatusStory);
+                return;
+            }
+            _walkHeld = 0;
 
             string key = PoolKeyOf(story, visual);
             if (Ready(leader.Slot, key, story, visual, out string status))
@@ -64,6 +82,9 @@ namespace FFXU.Runtime
                 _walkSlot = leader.Slot;
                 _walkVisual = visual;
                 WalkModel.Report(story, visual, WalkModel.StatusShown);
+                // control is gone (a talk, a chest, a scene starting): the story's own leader is made ready now, so
+                // the cut that hands the leader back finds it posed
+                if (!control) StageStory(story);
                 return;
             }
             // a change of choice keeps the last walker until the new one is ready (no frame of the story's Tidus between)
@@ -77,6 +98,56 @@ namespace FFXU.Runtime
                 return;
             }
             WalkModel.Report(story, story, status);
+        }
+
+        /// <summary>Frames the walker has been kept on the leader while the story's model loads (<see cref="HoldWalker"/>).</summary>
+        private int _walkHeld;
+
+        /// <summary>
+        /// Review (B483): the choice no longer applies, but the leader's slot still holds the walker. It stays drawn
+        /// (and the story's model is staged) until the story's model is posed and waiting, so the leader never shows as
+        /// an empty node (<see cref="WalkModel.KeepsWalker"/>). True when the walker is kept this frame.
+        /// </summary>
+        private bool HoldWalker(ushort leaderSlot, int slot, string story, string previous)
+        {
+            string? walkerKey = previous.Length > 0 ? WalkModel.PoolKey(story, previous) : null;
+            bool walkerOnSlot = slot == leaderSlot && walkerKey != null
+                && _actors.TryGetValue(leaderSlot, out var held) && held.Instance != null && held.PoolKey == walkerKey;
+            string storyVisual = VisualModelOf(story, false);
+            string storyKey = PoolKeyOf(story, storyVisual);
+            bool storyReady = !walkerOnSlot
+                || _actors.TryGetValue(leaderSlot, out var n) && n.Instance != null && n.PoolKey == storyKey
+                || Available(storyKey) > 0;
+            bool storyFailed = Unreadable(storyKey, storyVisual) || _library!.Failed("chr", storyVisual);
+            if (!WalkModel.KeepsWalker(false, walkerOnSlot, storyReady, storyFailed, _walkHeld))
+            {
+                _walkHeld = 0;
+                return false;
+            }
+            StageStory(story);
+            _walkHeld++;
+            _walkSlot = leaderSlot;
+            _walkVisual = previous;
+            WalkModel.Report(story, previous, WalkModel.StatusLoading);
+            return true;
+        }
+
+        /// <summary>
+        /// Review (B483): starts one posed instance of the story's own model for the leader <paramref name="story"/>
+        /// (as the room's preparation does) unless one waits or is on its way. A room entered with the walker never
+        /// made one.
+        /// </summary>
+        private void StageStory(string story)
+        {
+            string visual = VisualModelOf(story, false);
+            string key = PoolKeyOf(story, visual);
+            if (_staging.Count > 0) DrainStaging();
+            if (Available(key) > 0 || Inflight(key) > 0 || Unreadable(key, visual)) return;
+            var asset = _library!.Load("chr", visual);
+            if (asset is not { IsCompletedSuccessfully: true, Result: not null }) return;
+            bool swapped = !string.Equals(story, visual, System.StringComparison.OrdinalIgnoreCase);
+            if (swapped && _library.Path("chr", story, quiet: true) == null && !_library.Failed("chr", story)) return;
+            StartStage(key, asset.Result, swapped && !CanonicalSwap(story, visual));
         }
 
         /// <summary>
