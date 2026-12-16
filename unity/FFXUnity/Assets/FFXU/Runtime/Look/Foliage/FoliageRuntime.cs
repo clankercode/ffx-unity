@@ -167,6 +167,26 @@ namespace FFXU.Runtime.Looks.Foliage
             }
         }
 
+        /// <summary>
+        /// Lane B474: whether <see cref="DrawPlantShadows"/> casts submesh <paramref name="submesh"/> of
+        /// <paramref name="renderer"/> this frame (its plant card), so the overhead casters
+        /// (<see cref="Looks.OverheadCasterView"/>) leave it out instead of casting it twice.
+        /// </summary>
+        internal bool DrawsPlantShadow(Renderer renderer, int submesh)
+        {
+            if (!ShouldDrawPlantShadows(_on, Looks.ShadowSettings.On, LiveLook.Classic, Looks.ShadowView.FallbackActive, Looks.ShadowSettings.LegacyPlants)) return false;
+            for (int i = 0; i < _swaps.Count; i++)
+            {
+                var s = _swaps[i];
+                if (!ReferenceEquals(s.Renderer, renderer)) continue;
+                if (!s.HasPlants || s.IsSky || s.HasBones || s.Foliage == null || s.FoliageMesh == null) return false;
+                if (!s.Submeshes.Contains(submesh) || submesh >= s.Foliage.Length || submesh >= s.FoliageMesh.subMeshCount) return false;
+                var m = s.Foliage[submesh];
+                return m != null && m.GetShaderPassEnabled("ShadowCaster");
+            }
+            return false;
+        }
+
         private void CountPlantShadows()
         {
             PlantShadowDraws = 0;

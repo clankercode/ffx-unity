@@ -228,7 +228,7 @@ namespace FFXU.Runtime.UI.Battle
                 _released = true;
                 _preview?.Release();
                 _modelId = -1;
-                _model.image = null;
+                LivePicture.Show(_model, null);
                 ReleaseSisters();
             }
             if (!_shown && _root.style.display.value == DisplayStyle.None) return;
@@ -243,7 +243,7 @@ namespace FFXU.Runtime.UI.Battle
             _released = true;
             _shown = false;
             _modelId = -1;
-            _model.image = null;
+            LivePicture.Show(_model, null);
             _preview?.Dispose();
             _preview = null;
             for (int i = 0; i < SisterCount; i++)
@@ -251,7 +251,7 @@ namespace FFXU.Runtime.UI.Battle
                 _sisterPreviews[i]?.Dispose();
                 _sisterPreviews[i] = null;
                 _sisterModelIds[i] = -1;
-                _sisterImages[i].image = null;
+                LivePicture.Show(_sisterImages[i], null);
             }
         }
 
@@ -452,7 +452,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             bool model = !live && _preview != null && _preview.Ready && _preview.Texture != null;
             bool failed = !live && (_modelId <= 0 || (_preview != null && _preview.Failed));
-            if (model && !ReferenceEquals(_model.image, _preview!.Texture)) _model.image = _preview.Texture;
+            if (model) LivePicture.Show(_model, _preview!.Texture); // lane B471: through the one door
             Ui.Show(_model, model);
             Ui.Show(_initial, !live && !model && failed);
             PortraitKind = live ? "live" : model ? "model" : failed ? "initial" : "loading";
@@ -516,7 +516,7 @@ namespace FFXU.Runtime.UI.Battle
             var preview = _sisterPreviews[i];
             bool model = !live && preview != null && preview.Ready && preview.Texture != null;
             bool failed = !live && (_sisterModelIds[i] <= 0 || (preview != null && preview.Failed));
-            if (model && !ReferenceEquals(_sisterImages[i].image, preview!.Texture)) _sisterImages[i].image = preview.Texture;
+            if (model) LivePicture.Show(_sisterImages[i], preview!.Texture); // lane B471: through the one door
             Ui.Show(_sisterImages[i], model);
             Ui.Show(_sisterInitials[i], !live && !model && failed);
             return live || model ? 1 : failed ? 2 : 0;
@@ -553,7 +553,7 @@ namespace FFXU.Runtime.UI.Battle
                 _sisterPreviews[i]?.Release();
                 _sisterLive[i] = false;
                 _sisterModelIds[i] = -1;
-                _sisterImages[i].image = null;
+                LivePicture.Show(_sisterImages[i], null);
             }
         }
 

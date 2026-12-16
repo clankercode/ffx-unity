@@ -829,8 +829,11 @@ Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run 
    - In the battle: the key and the page refuse to save with "Not in battle" (Quick save), Load and Load the latest quick save stay usable (lane B148: the battle is left first), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
    - Without `--battle` the run ends after the field part.
 2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
+3. `--selftest-saves-menu=note --devsave=7` (lane B473): the field part up to Keep as a save, then Note on the kept save: the box with the typed
+   note (`saves-menu-note-typing`), and after Accept the note under the name and in the details (`saves-menu-note`); the sidecar must hold it and
+   the status line say "Save 1: noted.".
 
-Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
+Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`, `saves-menu-note-typing`, `saves-menu-note`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
 
 ### Both books after any load (lane B187)
 
@@ -1841,7 +1844,7 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-kill-all] [--capture-effect=ring|net]
 [--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
 mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
@@ -1865,8 +1868,25 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
   `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
   away).
+- `--capture-kill-all` (lane B478): as `--capture-kill`, and it fights on until every fiend that was alive at the start
+  is dead and the battle has ended (a one-fiend battle does: `--battle=3,0,1` on developer save 7). One `CAPTURED`
+  word per captured fiend must start, none dropped, and the word over the battle's last fiend must play to the
+  end of its time: the battle's end must not take it off (lane B478: at ×4 it cleared the word 1.5-1.8 s in,
+  before the word rose away). The log says, per death, which fiend died, how many of the battle's fiends are
+  dead and which arena row moved, and, at the battle's end, how long after the last death it came and how long
+  the last word lived. Stills of the last word: `TAG-last-1.png` to `-4` (0.15, 0.36, 0.80 and 1.70 s into
+  it), `TAG-last-end.png` (the battle has ended and the word is still playing) and `TAG-last-end2.png`
+  (0.6 s after the battle ended).
+- `--float-word-trace` (any run with mods): one `ffx words:` log line per frame while a float word is queued or
+  live, and for a short tail after: the frame's time, update, speed and battle flag, the events fired, each
+  live word (`'CAPTURED 2/10'@21 age=1.470 alpha=0.94 drawn`) and what the view did with a word that frame
+  (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
+- Mode `region` (lane B473, mod API 41; no `--battle`): `--selftest-capture-helper=region --devsave=N --mods --assume-focus` writes the mod's
+  *Region window* setting on as Settings › Mods writes it; in the field the window **Captures here** must list the room's region's arena fiends
+  with captured/needed counts (the log line names them; picture `TAG.png`, default `region.png`), go with the setting off and come back with the
+  same rows, and the mod must hold no update or frame handler.
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
   `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
@@ -1899,6 +1919,42 @@ and checks:
   optionally captures S seconds of consecutive 60 fps frames (`TAG-clip/0000.jpg...`);
 - `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
   alloc, main-thread work minus waits, render thread, and GPU frame time.
+- `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
+  [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
+  two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the
+  party strikes under Supercharge (F2) and AutoBattle (F4) until a number of `V` or more shows on an enemy (100) and the
+  battle is ended at once by a forced win while it is on screen, as a battle ended by its script or a flee is; the second
+  starts from the field (with `--number-ghost-reload` the developer save loads again first) at x1 with no party action in
+  it, and the check watches its first seconds and saves `a-hit.png`, `b-start.png`, `b-mid.png`, `b-menu.png` (and
+  `b-float.png` when a number or a float shows). FAIL when the game's own number or the bundled `boss-bars` shows a float
+  there before anyone has struck a blow: a number of the last battle. Pass `--trace-numbers` for the numbers' trace.
+- `--trace-numbers` (lane B472, `Runtime/Modding/DamageTrace.cs`): writes the damage path to the player log, each line
+  starting `ffx trace:`: `numbers` (the game's damage numbers of an update: battler `b`, value `v`, word `w`, colour
+  `c`, `age`, `life`), `damage` (the event raised for the mods), `rows` (the battler rows the mods see) and `float`
+  (each float a mod asks for: mod, group, channel, value, kind). `bu` is the update's distance from the battle's first
+  one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
+  the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
+
+`--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
+run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
+`<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
+(`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken every 15 frames for up to 5 s
+before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief with the archive) and Yuna in the wedding dress (an outfit).
+- `walk` (a save with control, e.g. developer save 7): for each look (Classic, Remastered, Remastered with high-detail
+  field models) and each of Yuna, Auron and Rikku in her FFX-2 thief outfit (plain Rikku without the FFX-2 archive), the
+  leader must be drawn as the choice within 10 s (WalkModel reports `shown`, the leader's slot holds that model's pool
+  key), then walk forward and back with the stick (moved ≥ 2 units, still drawn as the choice): `<member>-<look>.png`.
+  `--walk-cost=S` then measures S seconds each of no choice, Auron, no choice, Auron: main-thread work minus waits,
+  render thread, GPU (mean, p95, p99) and the time between frames beside them. Then a room change (`--walk-jump`,
+  default Besaid village 17,0) must keep Auron (`auron-room-17.png`); Story, and then turning the mod off, must give the
+  story's Tidus back (`mod-off.png`).
+- `cutscene` (developer save 71, Bevelle, story 2135): with Auron chosen, no scene frame before the player has control
+  may draw the leader as Auron (≥ 30 scene frames counted, those with a player-flagged leader counted apart; messages
+  are tapped on every scene frame), pictures `cutscene-1..3.png` (a scene's dark fade is kept, never a failure); once
+  control comes the leader must turn into Auron within 15 s (`cutscene-control.png`). Saves 6 and 15 give control at
+  once (save 6 after the arrival movie), so they judge nothing. Save 72 plays the wedding scene with no actor flagged
+  as the player (nothing to swap) and outlasts the 240 s wait.
 
 ### Followers on the drawn model (lane B146)
 
@@ -2080,6 +2136,7 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   it: `still_ms` is without the hold during its draw) and `raw_longest_ms` (the longest frame with it in). With `--pc-menu-alloc-trace` a bug report logs each frame from its key to its toast, `ffx report frame +N:
   work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…] [--bug-report-drag=DX,DY]`: with a save (`--devsave=N` or `--loadpack=SAVE`; without one the run stands at the title and fails after 120 s with `the field never came`), opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, drags the box (lane B409, below), files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps pictures of the box in the data folder: `bug-report-box-<when>.png` as it comes up, and (lane B409)
+- `--selftest-pause-map --devsave=22` (a save that starts in a cutscene; `--devsave=7` for the field; run with `--assume-focus --mute`; lane B471): the Esc menu's room map after its sub-pages, in a real player. Settings, two bug reports one after the other from there (the owner's way, the white map box of 2026-12-16 16:28), Back to Home; the room map's still asked for at another size while Settings is up, Back to Home; every other sub-page and back; a report from Home; the menu closed and opened again. At each return to Home the rail's picture must be live (its RenderTexture has its graphics resource) and the frame is taken to `selftest-shots/pause-map-N-<step>.png`, the map box's mean colour logged from both ends of the frame. A white box (mean at least 180/255) or a picture whose texture is gone under a shown box fails. Ends `ffx selftest: PASS|FAIL (pause map: …)`.
   `bug-report-dragging-<when>.png` while it is dragged and `bug-report-dragged-<when>.png` once it has been moved. The drag:
   the self-check puts its own text in the field and types into it once before anything is touched (its own keys: they say
   whether its typing can reach the field at all), puts the text back, clicks the title row (nothing may move, and the field

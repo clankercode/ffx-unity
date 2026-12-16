@@ -274,7 +274,7 @@ namespace FFXU.Runtime.UI
         {
             if (dimSource && HasSource)
             {
-                _image.style.backgroundImage = Background.FromRenderTexture(_source.rt);
+                LivePicture.Show(_image, _source.rt, PutBackground);
                 _sourceDimImage = true;
                 _stillTintFor = -1;
                 _image.style.unityBackgroundImageTintColor = Color.white;
@@ -283,7 +283,7 @@ namespace FFXU.Runtime.UI
             if (_sourceDimImage)
             {
                 _sourceDimImage = false;
-                if (_texture != null && _texture.rt != null) _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
+                if (_texture != null && _texture.rt != null) LivePicture.Show(_image, _texture.rt, PutBackground);
                 _stillTintFor = -1;
             }
         }
@@ -431,7 +431,7 @@ namespace FFXU.Runtime.UI
             _texture?.Release();
             _texture = RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
                 filterMode: FilterMode.Bilinear, name: "PC menu backdrop");
-            if (!_sourceDimImage) _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
+            if (!_sourceDimImage) LivePicture.Show(_image, _texture.rt, PutBackground);
         }
 
         /// <summary>One capture with nothing shown, to build the blur passes before the first open.</summary>
@@ -656,8 +656,13 @@ namespace FFXU.Runtime.UI
         /// <summary>Tests: a glass easing out from <paramref name="fade"/>, as after a menu closed.</summary>
         internal void EaseOutForTest(float fade) { _fade = fade; _fadeTarget = 0; }
 
+        /// <summary>Lane B471: the backdrop's picture as the element's background, for <see cref="LivePicture"/> (null: none).</summary>
+        private void PutBackground(Texture? texture) =>
+            _image.style.backgroundImage = texture != null ? Background.FromRenderTexture((RenderTexture)texture) : new StyleBackground(StyleKeyword.None);
+
         internal void Dispose()
         {
+            LivePicture.Unbind(_image);
             _warming = false; StopImmediate(); _texture?.Release(); _texture = null;
             _preparedTexW = _preparedTexH = _preparedGlassW = _preparedGlassH = 0;
             Application.onBeforeRender -= _beforeRender;

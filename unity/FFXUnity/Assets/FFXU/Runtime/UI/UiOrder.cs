@@ -19,6 +19,12 @@ namespace FFXU.Runtime.UI
     /// that small element's own render data. A front layer that must come over another front layer at its own open (a
     /// developer panel over another) uses <see cref="Forward"/>, which moves nothing when it is already on top.
     /// </para>
+    /// <para>
+    /// One layer leaves its place under the game's UI for a time (lane B478): a float word that outlives its battle must
+    /// be read while the battle results are up, and their glass paints over everything under the game's UI tier. So the
+    /// mod HUD layer goes just over the results' backdrop (<see cref="PlaceOverResults"/>) while such a word plays, still
+    /// under the safe area and the front tier, and <see cref="PlaceUnderGameUi"/> puts it back when the word has ended.
+    /// </para>
     /// </summary>
     internal static class UiOrder
     {
@@ -235,6 +241,25 @@ namespace FFXU.Runtime.UI
             if (idx == anchorIdx + 1) return false;
             e.PlaceInFront(anchor);
             return true;
+        }
+
+        /// <summary>
+        /// Lane B478: moves layer <paramref name="e"/> just over the battle results backdrop, when it is not already
+        /// after it: the results' glass paints over everything under the game's UI tier, and a word that plays on
+        /// after its battle must be read over it. Still under the game's safe area and the front tier. False when the
+        /// root has no backdrop yet, or nothing moved.
+        /// </summary>
+        internal static bool PlaceOverResults(VisualElement e)
+        {
+            var root = e?.parent;
+            if (root == null) return false;
+            VisualElement backdrop = null;
+            for (int i = 0; i < root.childCount; i++)
+                if (root[i].name == "battle-results-backdrop") { backdrop = root[i]; break; }
+            if (backdrop == null) return false;
+            int at = root.IndexOf(e);
+            if (at < 0 || at > root.IndexOf(backdrop)) return false;
+            return PlaceAfter(e, backdrop);
         }
 
         /// <summary>
