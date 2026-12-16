@@ -702,6 +702,44 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             Assert.That(axWith, Is.LessThan(axPlain - 30f), "damage float anchor must clear right-aligned '/ max' suffix");
         }
 
+        // lane B429 (boss-bars-aeons): the game clears its own limit-bar flag during summons, aeon attacks and aeon
+        // overdrives; a gauge the bars have shown stays up while the bars do, and keeps filling from the raw numbers.
+        [Test]
+        public void OverdriveGaugeStaysVisibleAndFillsWhileTheGameHidesItsLimitBarDuringSummons()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sandy", MonsterId = 0x1000 + 289, Hp = 8000, MaxHp = 8000, Targetable = true, Limit = 10, LimitMax = 20, LimitBar = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            ModHudBar odBar = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") odBar = b;
+            Assert.That(odBar, Is.Not.Null);
+            Assert.That(odBar.Visible, Is.True);
+            Assert.That(odBar.Value, Is.EqualTo(0.5f).Within(1e-3f));
+
+            // Summon / aeon attack: the game drops limit_bar (limit and limit_max go nil) while the aeon's hits fill it
+            var b0 = _state.Battlers[0]; b0.LimitBar = false; b0.Limit = 15; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            odBar = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") odBar = b;
+            Assert.That(odBar, Is.Not.Null, "the gauge is not removed during a summon");
+            Assert.That(odBar.Visible, Is.True, "the gauge follows the bars, not the game's limit-bar flag");
+            Assert.That(odBar.Value, Is.EqualTo(0.75f).Within(1e-3f), "the gauge keeps filling during the summon");
+
+            b0.Limit = 20; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(odBar.Value, Is.EqualTo(1f).Within(1e-3f));
+            Assert.That(odBar.IsFull, Is.True);
+
+            // Back from the summon: the flag returns and nothing jumps
+            b0.LimitBar = true; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(odBar.Visible, Is.True);
+            Assert.That(odBar.Value, Is.EqualTo(1f).Within(1e-3f));
+        }
+
         // ---- 10. Per-tick Battler() field gating eliminates unchanged proxy rewrites --------------------------------
 
         [Test]
