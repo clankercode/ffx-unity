@@ -105,8 +105,26 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.IsCrossCharacter("c001", "c107"), Is.True);
             Assert.That(WalkModel.IsCrossCharacter("c001", "c101"), Is.False, "Tidus's HD swap is the same character");
             Assert.That(WalkModel.IsCrossCharacter("c002", "c102"), Is.False);
-            Assert.That(WalkModel.IsCrossCharacter("c001", "x2_c001"), Is.False, "outfits take their own canonical path");
-            Assert.That(WalkModel.IsCrossCharacter("c001", "c121"), Is.False);
+            // review (B483): an outfit walked on Tidus is another character's model too (Yuna's, Rikku's): it is posed on
+            // another member's motions (hair hangs, unmapped cloth hangs) like the member's own clothes
+            Assert.That(WalkModel.IsCrossCharacter("c001", "x2_c001"), Is.True);
+            Assert.That(WalkModel.IsCrossCharacter("c001", "c121"), Is.True);
+            Assert.That(WalkModel.IsCrossCharacter("c101", "x2_c202"), Is.True);
+            // the Character models setting's outfits stay on their own member: not another character
+            Assert.That(WalkModel.IsCrossCharacter("c002", "x2_c001"), Is.False);
+            Assert.That(WalkModel.IsCrossCharacter("c002", "c043"), Is.False);
+            Assert.That(WalkModel.IsCrossCharacter("c007", "x2_c026"), Is.False);
+            Assert.That(WalkModel.IsCrossCharacter("c001", "c999"), Is.False, "not a party model");
+        }
+
+        [Test]
+        public void AChangeOfChoiceKeepsAnyWalkerUntilTheNextIsReady()
+        {
+            Assert.That(WalkModel.IsWalkerOf("c001", "c002"), Is.True);
+            Assert.That(WalkModel.IsWalkerOf("c001", "c043"), Is.True, "outfit to outfit draws no Tidus between");
+            Assert.That(WalkModel.IsWalkerOf("c101", "x2_c202"), Is.True);
+            Assert.That(WalkModel.IsWalkerOf("c001", ""), Is.False);
+            Assert.That(WalkModel.IsWalkerOf("c002", "c003"), Is.False, "only Tidus is ever walked as someone else");
         }
 
         [Test]

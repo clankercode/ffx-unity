@@ -209,9 +209,36 @@ namespace FFXU.Runtime
         /// </summary>
         public static bool IsCrossCharacter(string? gameModel, string? visual)
         {
-            int a = PartyCharacter(gameModel), b = PartyCharacter(visual);
+            int a = CharacterOf(gameModel), b = CharacterOf(visual);
             return a != 0 && b != 0 && a != b;
         }
+
+        /// <summary>
+        /// Review (B483): the party character a model draws: <see cref="PartyCharacter"/> for <c>c00N</c>/<c>c10N</c>,
+        /// and the member's for an FFXU outfit (the wedding dress and FFX-2 Gunner are Yuna's, the FFX-2 Thief Rikku's),
+        /// so an outfit walked on Tidus is another character as the member's own clothes are; 0 for any other model.
+        /// </summary>
+        public static int CharacterOf(string? model)
+        {
+            int n = PartyCharacter(model);
+            if (n != 0 || string.IsNullOrEmpty(model)) return n;
+            foreach (var o in Outfits)
+            {
+                if (!string.Equals(model, o.Standard, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(model, o.HighDetail, StringComparison.OrdinalIgnoreCase)) continue;
+                int mi = MemberIndex(o.Member);
+                return mi < 0 ? 0 : PartyCharacter(Members[mi].Standard);
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// Review (B483): whether a change of choice keeps drawing <paramref name="previous"/> on a
+        /// <paramref name="gameModel"/> leader until the new one is ready: any walker the leader can show, members
+        /// and outfits alike (an outfit-to-outfit change drew a frame of the story's Tidus between).
+        /// </summary>
+        public static bool IsWalkerOf(string gameModel, string previous) =>
+            previous.Length > 0 && PoolKey(gameModel, previous) != null;
 
         /// <summary>
         /// Review (B483): the most frames the leader keeps the walker while the story's model is not posed yet (the

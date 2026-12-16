@@ -88,7 +88,7 @@ namespace FFXU.Runtime
                 return;
             }
             // a change of choice keeps the last walker until the new one is ready (no frame of the story's Tidus between)
-            if (slot == leader.Slot && previous.Length > 0 && WalkModel.IsCrossCharacter(story, previous)
+            if (slot == leader.Slot && WalkModel.IsWalkerOf(story, previous)
                 && _actors.TryGetValue(leader.Slot, out var held) && held.Instance != null
                 && held.PoolKey == PoolKeyOf(story, previous))
             {
