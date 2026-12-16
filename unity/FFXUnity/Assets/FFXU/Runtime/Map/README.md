@@ -68,7 +68,7 @@ Esc/B or right-click cancels placement. Esc/B, `~`/Y or × dismisses the drawer.
 The preview ray uses the map camera and click-to-move's floor, without its near-miss fallback. The native call
 checks the held room, field control, event gates and live walk mesh again, and derives height from the selected
 triangle. Nothing is queued for another frame. Normal triggers can still fire at your destination on resume.
-Run `--devsave=10 --selftest-minimap-dev=clip --fps-cap=60` in a developer player for an input replay, frame
+Run `--devsave=52 --selftest-minimap-dev=clip --fps-cap=60` in a developer player for an input replay, frame
 sequence in the run's data folder and a check against the resumed actor snapshot. Use save 7 for an outdoor room.
 
 ## Settings

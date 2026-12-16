@@ -57,8 +57,8 @@ namespace FFXU.Runtime.RoomMap
             // the developer save, then the room and the player's control
             while (!Late() && (host.View.Current is not { } s || !s.World.PlayerControl || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal))) yield return null;
             // a random battle would end a walk and unload the room (bika02 and azit03 have them): tap F3, the encounter
-            // booster, until it reads none, as the sphere-load check does; the bench stands still, so it keeps them
-            if (_bench == null)
+            // booster, until it reads none, as the sphere-load check does; the bench and drawer replay stand still, so keep them
+            if (_bench == null && GameSettings.Arg("selftest-minimap-dev") == null)
             {
                 for (int tries = 0; tries < 6 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
                 {
@@ -128,6 +128,7 @@ namespace FFXU.Runtime.RoomMap
             double until = Time.realtimeSinceStartupAsDouble + 5;
             while (map.State.Current != MapOpenState.Phase.Open && Time.realtimeSinceStartupAsDouble < until) yield return null;
             if (!map.HoldsPause || !map.ArrowOnPanel.HasValue) { Finish(false, "map failed to open"); yield break; }
+            yield return Sample("warmup");
             yield return Sample("closed");
             var clip = new UI.Battle.Overdrive.FrameClip(Path.Combine(Paths.Data, dir), 360);
             IEnumerator Take(int n)
