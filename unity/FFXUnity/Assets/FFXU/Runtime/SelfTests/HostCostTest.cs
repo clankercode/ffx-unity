@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using FFXU.Api;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -130,6 +131,21 @@ namespace FFXU.Runtime
                 }
                 if (battle && host.View.Current is { World: { Battle: false } })
                 {
+                    // Lane B456: the battle is asked for from a field the player stands in, not the frame the battle flag
+                    // falls, and the game's answer ends the wait. Open: in the field a battle had returned to the game
+                    // left the request unanswered (4 runs of 7b@1,7b@2,7b@4: the flag it raises stays up and is never
+                    // taken, asked at the flag's fall and from the settled field alike) and a developer save asked for
+                    // there never settled (4 runs); such a plan now fails in 10 s with the game's answer beside the state.
+                    Stage($"host-cost {entry} field", 60, "the field to come back after the battle");
+                    double fieldAt = Time.realtimeSinceStartupAsDouble, nextTrace = fieldAt + 2;
+                    while (!Late() && !(host.View.Current is { } f && FieldBack(f, ViewCurrent(f), host.Game?.SaveScreen ?? 1)))
+                    {
+                        yield return null;
+                        if (Time.realtimeSinceStartupAsDouble < nextTrace) continue;
+                        nextTrace = Time.realtimeSinceStartupAsDouble + 2;
+                        Debug.Log(WaitLine(host, entry, "field wait", fieldAt, null));
+                    }
+                    if (Late()) { Finish(false, $"the field never came back ({WaitLine(host, entry, "field wait", fieldAt, null)})"); yield break; }
                     Stage($"host-cost {entry} battle", 60, "the battle to start");
                     var b = (GameSettings.Arg("host-cost-battle") ?? "3,0,0").Split(',');
                     if (b.Length != 3 || !int.TryParse(b[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int field)
@@ -139,10 +155,33 @@ namespace FFXU.Runtime
                         Finish(false, "--host-cost-battle: '" + string.Join(",", b) + "' is not FIELD,GROUP,FORMATION");
                         yield break;
                     }
+                    // The game thread answers a request in this queue (started, refused: a battle is running, or given up
+                    // after 600 updates): read what is there from before, so the wait logs only this request's answer.
+                    game.RequestResults();
                     if (!game.RequestBattle(field, group, formation)) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
+                    double askedAt = Time.realtimeSinceStartupAsDouble;
+                    nextTrace = askedAt + 2;
+                    string answer = "";
+                    // B456 review: every answer read is kept here for the trace; the queue is read in one place only, so
+                    // the trace line can never take a refusal the wait has not seen.
+                    var answers = new List<string>();
                     while (!Late() && !(host.View.Current is { } w && w.World.Battle && StateView3D.Instance?.MapLevel == w.World.Level
-                        && StateView3D.Instance.ModelsPending == 0)) yield return null;
-                    if (Late()) { Finish(false, "the battle never started"); yield break; }
+                        && StateView3D.Instance.ModelsPending == 0))
+                    {
+                        yield return null;
+                        // The game thread answers the request in this queue: a refusal, or a battle it gave up waiting for,
+                        // ends the wait at once, with the game's state beside it (the stall used to sit out its whole 60 s).
+                        string[] read = game.RequestResults();
+                        answers.AddRange(read);
+                        answer = Refused(read);
+                        if (answer.Length > 0) break;
+                        if (Time.realtimeSinceStartupAsDouble < nextTrace) continue;
+                        nextTrace = Time.realtimeSinceStartupAsDouble + 2;
+                        Debug.Log(WaitLine(host, entry, "battle wait", askedAt, answers));
+                    }
+                    if (answer.Length > 0)
+                    { Finish(false, $"the battle was not started: {answer} ({WaitLine(host, entry, "battle wait", askedAt, answers)})"); yield break; }
+                    if (Late()) { Finish(false, $"the battle never started ({WaitLine(host, entry, "battle wait", askedAt, answers)})"); yield break; }
                     yield return Wait(1.2, () => Fight(host));
                 }
                 game.SetSpeed(speed);
@@ -158,6 +197,53 @@ namespace FFXU.Runtime
             }
             game.SetSpeed(1);
             Finish(true, summary.ToString());
+        }
+
+        /// <summary>
+        /// Lane B456: whether a battle may be asked for now: the game runs no battle, the player has control, no map
+        /// change, scene load or map load is under way, the game's save screen is closed, and the 3D view shows the
+        /// game's level with all its models in. A battle flag that has only just fallen says none of this yet.
+        /// </summary>
+        internal static bool FieldBack(Snapshot s, bool viewCurrent, int saveScreen) =>
+            !s.World.Battle && s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading && !s.World.MapLoading
+            && saveScreen == 0 && viewCurrent;
+
+        /// <summary>Lane B456: <see cref="FieldBack"/>'s view half, from the live 3D view.</summary>
+        private static bool ViewCurrent(Snapshot s) =>
+            StateView3D.Instance is { } view && view.MapLevel == s.World.Level && view.ModelsPending == 0;
+
+        /// <summary>
+        /// Lane B456: the game thread's refusal among its answers to requests (<c>err ...</c>: a battle it refused or
+        /// gave up waiting for), or an empty string while it has none.
+        /// </summary>
+        internal static string Refused(string[] answers)
+        {
+            foreach (string answer in answers)
+                if (answer.StartsWith("err ", StringComparison.Ordinal)) return answer;
+            return "";
+        }
+
+        /// <summary>
+        /// Lane B456: the state a wait for the field or for a battle looks at, for the log (every 2 s while it waits, and
+        /// in its failure line): the game's battle flag and level, what the 3D view has loaded and still waits for, the
+        /// room's own loading flags, who has control, and the game thread's answers to requests made since (as the battle
+        /// wait read them: this line never reads the queue itself, B456 review).
+        /// </summary>
+        private static string WaitLine(GameHost host, string entry, string what, double since, List<string>? answers)
+        {
+            var s = host.View.Current;
+            var view = StateView3D.Instance;
+            var w = s?.World;
+            var line = new StringBuilder(240);
+            line.Append("ffx selftest host-cost: ").Append(entry).Append(": ").Append(what).Append(' ')
+                .Append((Time.realtimeSinceStartupAsDouble - since).ToString("F1", CultureInfo.InvariantCulture)).Append(" s: battle=")
+                .Append(w?.Battle).Append(" level=").Append(w?.Level).Append(" viewLevel=").Append(view?.MapLevel)
+                .Append(" modelsPending=").Append(view?.ModelsPending).Append(" mapChange=").Append(w?.MapChange)
+                .Append(" sceneLoading=").Append(w?.SceneLoading).Append(" mapLoading=").Append(w?.MapLoading)
+                .Append(" control=").Append(w?.PlayerControl).Append(" paused=").Append(w?.Paused).Append(" update=").Append(s?.Update)
+                .Append(" speed=").Append((host.Game?.Speed ?? 0).ToString("0.##", CultureInfo.InvariantCulture)).Append(" event=").Append(w?.Event)
+                .Append("; requests: ").Append(answers == null ? "" : string.Join(" | ", answers));
+            return line.ToString();
         }
 
         /// <summary>In a battle, the game's auto-battle fights it.</summary>
