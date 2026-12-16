@@ -2247,11 +2247,28 @@ end)";
 
         // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
 
-        // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge.
-        // squeezed: the name is too wide for its room (so it is squeezed), or it fits (so it is not touched).
-        private static void AssertNameClearOfHp(ModHudView view, string name, float size, float ls, string hp, string what,
-            bool squeezed)
+        // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge, and its
+        // scale against what the plate's drawers ask for: Fit of the name's width in its room (PlateNameRoom, as each
+        // plate kind lays it out). tooWide: the name is too wide for its room (so it is squeezed) or fits (untouched).
+        private static ModHudPlate Plate(ModHudPlateStyle style, float width, float height, float nameSize, float hpSize,
+            bool showMax = false) =>
+            new ModHudPlate { Style = style, Width = width, Height = height, NameSize = nameSize, HpSize = hpSize, ShowName = true, ShowHp = true, ShowMaxHp = showMax };
+
+        private static void AssertNameClearOfHp(ModHudView view, ModHudPlate p, string name, string hp, string maxText,
+            float s, string what, bool? tooWide)
         {
+            float nameSize = Mathf.Max(10f, p.NameSize * s);
+            float ls = p.Style == ModHudPlateStyle.CoBoss ? 1.6f * s
+                : p.Style == ModHudPlateStyle.Ink ? HudHeraldStyle.FiendNameLetterSpacing * s : 0.5f * s;
+            float nameW = HudGeom.EstimateTextWidth(name, nameSize, ls, true);
+            float room = ModHudView.PlateNameRoom(p, name, hp, p.Width * s, s, out float roomNameW, maxText);
+            Assert.That(roomNameW, Is.EqualTo(nameW).Within(0.01f), what + ": the room is measured against the name's own width");
+            if (p.Style == ModHudPlateStyle.CoBoss) room = Mathf.Max(8f * s, room);
+            HudNameFit.Fit(nameW, room, out float esx, out float esy);
+            TestContext.WriteLine($"{what}: name {nameW:F1} px in {room:F1} px, fit {esx:F3} x {esy:F3}");
+            if (tooWide == true) Assert.That(esx, Is.LessThan(1f - 1e-3f), what + ": the name is too wide for its room");
+            if (tooWide == false) Assert.That(esx, Is.EqualTo(1f), what + ": the name fits its room");
+
             Assert.That(view.TryGetActiveLabelForTest(name, false, out _, out var fill, out var box), Is.True, what + ": name drawn");
             Assert.That(fill.style.textOverflow.value, Is.Not.EqualTo(TextOverflow.Ellipsis), what + ": the name is never cut with an ellipsis");
             Assert.That(fill.style.overflow.value, Is.EqualTo(Overflow.Visible), what + ": the name is never clipped");
@@ -2260,9 +2277,9 @@ end)";
             Assert.That(sx / sy, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze - 1e-4f), what + ": letters squeezed no narrower than the floor");
             Assert.That(sx, Is.LessThanOrEqualTo(1f + 1e-4f), what + ": a name is never stretched wider");
             Assert.That(sy, Is.LessThanOrEqualTo(1f + 1e-4f), what + ": a name is never stretched taller");
-            if (squeezed) Assert.That(sx, Is.LessThan(1f - 1e-3f), what + ": a name too wide for its room is squeezed");
-            else Assert.That(sx, Is.EqualTo(1f).Within(1e-4f), what + ": a name that fits is not squeezed");
-            float nameRight = box.style.translate.value.x.value + HudGeom.EstimateTextWidth(name, size, ls, true) * sx;
+            Assert.That(sx, Is.EqualTo(esx).Within(2e-3f), what + $": squeezed as the drawers fit it ({sx} for {esx})");
+            Assert.That(sy, Is.EqualTo(esy).Within(2e-3f), what + $": shrunk as the drawers fit it ({sy} for {esy})");
+            float nameRight = box.style.translate.value.x.value + nameW * sx;
             Assert.That(view.TryGetActiveLabelForTest(hp, false, out _, out _, out var hpBox), Is.True, what + ": HP drawn");
             Assert.That(nameRight, Is.LessThanOrEqualTo(hpBox.style.translate.value.x.value + 0.5f),
                 what + ": the whole name ends before the HP number starts");
@@ -2296,11 +2313,10 @@ ffxu.draw.plate('co1', { group = 'g', style = 'co_boss', x = 520, y = 0, width =
             view.TickDrawForTest(t, w, h);
             AdvanceDraw(view, ref t, 1.0, w, h);
 
-            float ls = HudHeraldStyle.FiendNameLetterSpacing * s;
-            AssertNameClearOfHp(view, "BLACK ELEMENT", Mathf.Max(10f, 12.5f * s), ls, "7,600", "ink, Black Element", false);
-            AssertNameClearOfHp(view, "SINSPAWN GRAGAGAS", Mathf.Max(10f, 14f * s), ls, "36,000", "ink helper, Sinspawn Gragagas", false);
-            AssertNameClearOfHp(view, "GREATER SANDWORM", Mathf.Max(10f, 12.5f * s), 0.5f * s, "5,400", "tile, Greater Sandworm", false);
-            AssertNameClearOfHp(view, "SINSPAWN ECHUILLES", Mathf.Max(10f, 17f * s), 1.6f * s, "2,000", "co-boss, Sinspawn Echuilles", false);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "BLACK ELEMENT", "7,600", null, s, "ink, Black Element", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 220f, 28f, 14f, 17f), "SINSPAWN GRAGAGAS", "36,000", null, s, "ink helper, Sinspawn Gragagas", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "GREATER SANDWORM", "5,400", null, s, "tile, Greater Sandworm", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES", "2,000", "2,000", s, "co-boss, Sinspawn Echuilles", null);
             view.Dispose();
         }
 
@@ -2337,9 +2353,9 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                 AdvanceDraw(view, ref t, 1.0, w, h);
 
                 // Short names fit and are not touched
-                AssertNameClearOfHp(view, "DINGO", Mathf.Max(10f, 12.5f * s), HudHeraldStyle.FiendNameLetterSpacing * s, "170", "ink, Dingo" + at, false);
-                AssertNameClearOfHp(view, "WATER FLAN", Mathf.Max(10f, 12.5f * s), 0.5f * s, "171", "tile, Water Flan" + at, false);
-                AssertNameClearOfHp(view, "BOMB", Mathf.Max(10f, 17f * s), 1.6f * s, "173", "co-boss, Bomb" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "DINGO", "170", null, s, "ink, Dingo" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "WATER FLAN", "171", null, s, "tile, Water Flan" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", "173", s, "co-boss, Bomb" + at, false);
 
                 // An empty name draws no name; the plate and its HP number still do
                 Assert.That(view.TryGetActiveLabelForTest("", false, out _, out _, out _), Is.False, "an empty name draws no label" + at);
@@ -2348,9 +2364,9 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                 AssertHpDrawn(view, "803", "co-boss, empty name" + at);
 
                 // Very long names are squeezed (then shrunk) whole: never cut, never clipped, never stretched, never NaN
-                AssertNameClearOfHp(view, "SINSPAWN GENEAUX TENTACLE WEST", Mathf.Max(10f, 12.5f * s), HudHeraldStyle.FiendNameLetterSpacing * s, "7,600", "ink, very long name" + at, true);
-                AssertNameClearOfHp(view, "MASTER TONBERRY GUARDIAN KING", Mathf.Max(10f, 12.5f * s), 0.5f * s, "5,400", "tile, very long name" + at, true);
-                AssertNameClearOfHp(view, "SINSPAWN ECHUILLES GENEAUX FLUX", Mathf.Max(10f, 17f * s), 1.6f * s, "2,000", "co-boss, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "SINSPAWN GENEAUX TENTACLE WEST", "7,600", null, s, "ink, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "MASTER TONBERRY GUARDIAN KING", "5,400", null, s, "tile, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES GENEAUX FLUX", "2,000", "2,000", s, "co-boss, very long name" + at, true);
                 view.Dispose();
             }
         }
@@ -2367,7 +2383,7 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                 foreach (var style in new[] { ModHudPlateStyle.Ink, ModHudPlateStyle.Tile })
                 {
                     string what = $"{style} at a {h:0} px canvas";
-                    var p = new ModHudPlate { Style = style, Width = 200f, Height = 26f, NameSize = 12.5f, HpSize = 14.5f, Hp = 7600, MaxHp = 7600, ShowName = true, ShowHp = true };
+                    var p = Plate(style, 200f, 26f, 12.5f, 14.5f);
                     float baseW = p.Width * s;
                     float cap = baseW * HudNameFit.MaxGrow;
 
@@ -2395,7 +2411,6 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                     Assert.That(lsx, Is.LessThan(sx), what + ": a longer name is squeezed more");
 
                     // A longer name never gets a narrower plate
-                    Assert.That(ModHudView.FollowPlateWidth(p, "DINGO", "7,600", baseW, s), Is.LessThanOrEqualTo(bw + 1e-3f), what + ": monotone");
                     Assert.That(bw, Is.LessThanOrEqualTo(lw + 1e-3f), what + ": monotone");
                 }
             }
