@@ -3,6 +3,7 @@
 using System;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using UnityEngine;
 
@@ -15,12 +16,19 @@ namespace FFXU.Runtime.EquipmentMarks
     /// </summary>
     public static class AutoSaleMarks
     {
+        /// <summary>
+        /// Frames the results gear exchange still counts after its state is left: the swap's write to the table and
+        /// the state that leaves it can be seen one after the other.
+        /// </summary>
+        private const int ExchangeGrace = 8;
+
         private static readonly AutoSaleWatch Watch = new AutoSaleWatch(EquipmentMarksStore.Current);
         private static readonly byte[] Table = new byte[AutoSaleWatch.TableBytes];
         private static FfxGame? _game;
         private static int _epoch = int.MinValue;
         private static bool _armed;
         private static bool _reported;
+        private static int _exchangeLeft;
 
         /// <summary>The watch (its state and counters), for tests and the debug view.</summary>
         public static AutoSaleWatch WatchState => Watch;
@@ -31,6 +39,39 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>Whether gear like remembered gear is marked as it arrives: the setting, with something to go by.</summary>
         public static bool Effective =>
             UserSettings.Current.AutoMarkGear && EquipmentMarksStore.Current.RememberedCount > 0;
+
+        /// <summary>What one frame is for the watch, read from the snapshot.</summary>
+        public readonly struct Frame
+        {
+            /// <summary>The game stands still in a loaded save: tables may be compared.</summary>
+            public readonly bool Quiet;
+            /// <summary>A save or a load is under way: the game's save machine, or a load pressed for under its cover.</summary>
+            public readonly bool Saving;
+            /// <summary>The results gear exchange is on: gear was won with the inventory full.</summary>
+            public readonly bool Exchange;
+
+            public Frame(bool quiet, bool saving, bool exchange)
+            {
+                Quiet = quiet;
+                Saving = saving;
+                Exchange = exchange;
+            }
+        }
+
+        /// <summary>
+        /// What the frame's <paramref name="snapshot"/> means for the watch. Not quiet: the title, a map or a scene
+        /// still loading, a map jump under way, no valid save block, or a save or a load under way. A load is under
+        /// way from the press to the loaded room being shown (the load cover), so a table it rewrites is never compared.
+        /// </summary>
+        public static Frame ReadFrame(Snapshot s)
+        {
+            bool saving = s.Menus.SaveState != 0 || LoadCover.Rule.Active;
+            bool onTitle = s.World.Map == PcMenuRouting.TitleMap && !s.World.MapChange;
+            bool quiet = !saving && !onTitle && s.Save.Valid
+                && !s.World.MapLoading && !s.World.SceneLoading && !s.World.MapChange;
+            var end = s.Menus.BattleEnd;
+            return new Frame(quiet, saving, end.Open && end.GearFull && end.State >= 0x1c && end.State <= 0x29);
+        }
 
         /// <summary>
         /// One frame. Called after the save controller's tick, whose load switches the save identity the watch goes
@@ -57,10 +98,9 @@ namespace FFXU.Runtime.EquipmentMarks
                     _armed = true;
                 }
 
-                bool saving = snapshot.Menus.SaveState != 0;
-                bool onTitle = snapshot.World.Map == PcMenuRouting.TitleMap && !snapshot.World.MapChange;
-                bool quiet = !saving && !onTitle && snapshot.Save.Valid
-                    && !snapshot.World.MapLoading && !snapshot.World.SceneLoading && !snapshot.World.MapChange;
+                var frame = ReadFrame(snapshot);
+                if (frame.Exchange) _exchangeLeft = ExchangeGrace;
+                else if (_exchangeLeft > 0) _exchangeLeft--;
 
                 ulong stamp = game.EquipmentTableStamp();
                 if (stamp == 0)
@@ -71,7 +111,7 @@ namespace FFXU.Runtime.EquipmentMarks
                     return;
                 }
 
-                AutoSaleStep step = Watch.Step(stamp, quiet, saving);
+                AutoSaleStep step = Watch.Step(stamp, frame.Quiet, frame.Saving);
                 if (step == AutoSaleStep.Off)
                 {
                     Disarm(game);
@@ -81,7 +121,7 @@ namespace FFXU.Runtime.EquipmentMarks
 
                 stamp = game.EquipmentTable(Table);
                 if (stamp == 0) return;
-                int marked = Watch.Apply(Table, stamp);
+                int marked = Watch.Apply(Table, stamp, frame.Exchange || _exchangeLeft > 0);
                 if (marked > 0)
                     Debug.Log("ffx auto-sale: " + marked + (marked == 1 ? " piece " : " pieces ") + "marked for sale: " + Watch.DescribeLast(Table));
             }
@@ -96,6 +136,7 @@ namespace FFXU.Runtime.EquipmentMarks
         private static void Disarm(FfxGame game)
         {
             Watch.Reset();
+            _exchangeLeft = 0;
             if (!_armed) return;
             _armed = false;
             game.SetEquipmentWatch(false);

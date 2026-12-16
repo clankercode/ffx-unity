@@ -177,6 +177,17 @@ namespace FFXU.Runtime.SelfTests
             game.SetEquipmentWatch(true);
             yield return WaitUntil(() => game.EquipmentTableStamp() != 0, "equipment table kept");
             if (_done) yield break;
+            // Lane B449 review: what the watch costs a frame while nothing changes (the one native call it makes), for
+            // the log.
+            {
+                const int calls = 2000;
+                ulong kept = 0;
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < calls; i++) kept |= game.EquipmentTableStamp();
+                double ns = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1e9 / System.Diagnostics.Stopwatch.Frequency / calls;
+                Debug.Log($"ffx selftest auto-sale: EquipmentTableStamp {ns:F0} ns a call over {calls} calls"
+                    + $"{(kept == 0 ? " (nothing kept)" : "")}; watch {(AutoSaleMarks.Armed ? "armed" : "not armed")}");
+            }
             byte[]? before = ReadTable(game);
             if (before == null) { Finish(false, "no equipment table"); yield break; }
             Debug.Log($"ffx selftest auto-sale: field ready map={host.View.Current!.World.Map} "

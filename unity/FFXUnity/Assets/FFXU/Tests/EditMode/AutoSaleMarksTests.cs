@@ -11,7 +11,7 @@ using NUnit.Framework;
 
 namespace FFXU.Tests
 {
-    public sealed class AutoSaleMarksTests
+    public sealed partial class AutoSaleMarksTests
     {
         private const int Rec = AutoSaleWatch.RecordBytes;
 
@@ -80,10 +80,14 @@ namespace FFXU.Tests
             Assert.That(w.Step(1, true, false), Is.EqualTo(AutoSaleStep.Unchanged));
         }
 
-        private static int Arrive(AutoSaleWatch w, byte[] table, ulong stamp)
+        /// <summary>
+        /// A look at <paramref name="table"/> after <paramref name="stamp"/> moved, in a quiet frame;
+        /// <paramref name="exchange"/> is true while the results gear exchange is under way.
+        /// </summary>
+        private static int Arrive(AutoSaleWatch w, byte[] table, ulong stamp, bool exchange = false)
         {
             Assert.That(w.Step(stamp, true, false), Is.EqualTo(AutoSaleStep.Changed), "a changed table is asked for");
-            return w.Apply(table, stamp);
+            return w.Apply(table, stamp, exchange);
         }
 
         [Test]
@@ -291,12 +295,14 @@ namespace FFXU.Tests
             Assert.That(Arrive(w, table, 3), Is.EqualTo(0), "moved up by a sale");
             Assert.That(store.GetMarkBySlot(0), Is.EqualTo(EquipmentMark.None), "the twin that moved into slot 0 stays unmarked");
 
-            // A piece exchanged in place for one of another kind that is remembered: that is new gear.
+            // A slot that comes to hold another piece where it lies, outside the results gear exchange, is never new
+            // gear (a piece customized or renamed there; the exchange has its own test, in AutoSaleMarksTests.Arrivals).
             Put(table, 6, 0x50);
             Settle(w, table);
             Put(table, 6, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
-            Assert.That(Arrive(w, table, 5), Is.EqualTo(1), "exchanged in place");
-            Assert.That(store.GetMarkBySlot(6), Is.EqualTo(EquipmentMark.ForSale));
+            Assert.That(Arrive(w, table, 5), Is.EqualTo(0), "changed where it lies, no exchange under way");
+            Assert.That(store.GetMarkBySlot(6), Is.EqualTo(EquipmentMark.None));
+            Assert.That(w.Marked, Is.Zero);
         }
 
         [Test]
@@ -371,6 +377,15 @@ namespace FFXU.Tests
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.That(marked, Is.EqualTo(1));
             Assert.That(bytes, Is.Zero, "an arrival marks with no allocation of its own");
+
+            // Nor does a look in an exchange: its reference table is one buffer, taken once.
+            Put(table, 9, 0x50);
+            Settle(w, table);
+            before = GC.GetAllocatedBytesForCurrentThread();
+            Put(table, 9, 0x21, slots: 2, abilities: new ushort[] { 0x8002 });
+            w.Step(3, true, false);
+            Assert.That(w.Apply(table, 3, exchange: true), Is.EqualTo(0), "the same weapon with another ability is not the remembered piece");
+            Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero, "a look in an exchange allocates nothing");
         }
 
         [Test]
@@ -392,6 +407,12 @@ namespace FFXU.Tests
             Assert.That(BattleEndView.WonGearMark(store, false, records, 3, 0x7000), Is.EqualTo(EquipmentMark.None),
                 "the setting off: nothing is promised");
             Assert.That(BattleEndView.WonGearMark(store, true, records, 3, 0x7200), Is.EqualTo(EquipmentMark.None), "no such row");
+
+            // An owned piece of a remembered kind that the player left unmarked shows no glyph: the watch marks gear
+            // as it arrives, never a piece the player already had.
+            Won(records, 2, 0x5003, 0x21, 0, false, 2, 0x8002);
+            Assert.That(BattleEndView.WonGearMark(store, true, records, 3, 0x5003), Is.EqualTo(EquipmentMark.None),
+                "owned and unmarked");
 
             // The won record and the equipment table name the same piece the same way.
             var r = WonGearCard.Read(records, 0);
