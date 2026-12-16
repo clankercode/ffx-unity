@@ -300,7 +300,8 @@ namespace FFXU.Tests.EditMode
         {
             // A check is started by a start-up hook that adds its component, and ends through SelfTestExit.Quit, so its file (or the
             // file of the component added) says that call. Its failing run must have readings, so the meter must know the flag that
-            // started it (SelfTestRates.IsCheckRun); the lane's first rule knew Boot's list only, and seven checks said "not measured".
+            // started it (SelfTestRates.IsCheckRun). On the lane's rule as delivered, five of these hooks read no flag the
+            // meter knew: a failing run of each said "not measured".
             string runtimeRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime"));
             var codes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string file in Directory.GetFiles(runtimeRoot, "*.cs", SearchOption.AllDirectories))
