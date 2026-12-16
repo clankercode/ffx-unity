@@ -3949,3 +3949,20 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   API 31). Owner check 391. Follow-ups: (a) a cheat refusal in battle shows only on the Esc › Mods note: mod toasts
   need a battle-safe spot; (b) no live run moves the cursor between the two presses (EditMode covers it); (c) live
   cost lines are process-wide: a per-system GC counter would give a real number.
+- B411 auto-battle-results LANDED 38534c4dc (glm54-medium review: land with follow-ups, fix d62dae5a2 no Confirm
+  while a script page is up, also for B402's empty-results skip, + 7 tests; batch 60 POSTLAND OK 225/225). Owner check
+  392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
+  are not seen by the page wait; (c) a message window that stays open holds both skips.
+- B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.
+- B434 evrae-summon-stuck LANDED 84068bea8 (Opus-high review: land with follow-ups, 3 fixes f3878a480 summon wait ends
+  when its asks stop, f84ddcb7b END_KIND 5 only after 120 still updates, 859b75584 Cancel never strands; native
+  939/0/4; live 6/6; sweep 3/3; batch 62 POSTLAND OK 534/537, 3 skipped). Owner check 394. Follow-ups: (a) Cancel
+  during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
+  load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
+  (d) mirror the native forced-end line into the Unity log.
+- B439 yuna-wedding-outfit LANDED 4c224f315 (Opus-high review: land with follow-ups, no fixes; ids checked from game
+  data: c121/c043 are the dress, c122/c044 Seymour's; tests fail first shown; batch 63 POSTLAND OK 470/479, 9
+  skipped). Owner check 397. Follow-ups: (a) authored cloth chain for the dress's back panel (with B438
+  costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
+  for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
+  devsave 105, a +10 mesh leak-test blip once.

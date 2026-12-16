@@ -98,6 +98,12 @@ int32_t ffxu_request_battle_win(ffxu_game *g);
  * game's own end-of-battle path (END_FORCED 3), so that a load can follow in
  * the field. Result appears in ffxu_request_results ("battle leave: ..."). */
 int32_t ffxu_request_battle_leave(ffxu_game *g);
+/* Lane B434: a load's way out of a battle that stays busy past the frontend's
+ * bound (a command that never ends): ends it at the next frame boundary
+ * through the game's soft-reset end path with END_KIND 5 (MsBattleFree, then
+ * back to the field), when the game's soft-reset gates allow it. Result
+ * appears in ffxu_request_results ("battle force end: ..."). */
+int32_t ffxu_request_battle_force_end(ffxu_game *g);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* Opt into front-end ownership before entering a stock save/load screen. */
 int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);

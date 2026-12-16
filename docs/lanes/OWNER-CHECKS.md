@@ -2750,6 +2750,30 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      battle). The Sphere Grid node stays activated. Unlearn one, save, load: does it stay unlearned?
      Result:
 
+392. **Auto battle skips the results** (B411 auto-battle-results, 38534c4dc). With auto battle on (F4) and Settings ›
+     Game › "Skip battle results in auto battle" on (default), the results screen runs through the AP/gil count and the
+     spoils by itself. Win a battle with your equipment full: the results stop at the gil count and the exchange is
+     yours to answer. With the row Off, the results wait for you as before.
+     Result:
+
+393. **No Primer Helper window on the airship map at 26/26** (B440 primer-navmap-complete, f9cac23fb). With all 26 primers
+     known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
+     Result:
+
+394. **Evrae summon and Load during a stuck battle** (B434 evrae-summon-stuck, 84068bea8). On the airship deck
+     (Evrae), summon an aeon: it walks in and the battle goes on, at ×1 and at speed. In a battle that hangs, press
+     Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
+     ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
+     with Load pressed mid-animation should finish on its own first.
+     Result:
+
+397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
+     now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
+     menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
+     her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
+     out; Wedding dress still works.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

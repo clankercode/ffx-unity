@@ -29,7 +29,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
     /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
     /// <c>--battle-ui-then-flee</c> (lane B402, with <c>--battle-ui-command</c>) flees after the command and passes when
-    /// the results show exactly when the battle gained something (a steal) and the game is back on the field.
+    /// the results show exactly when the battle gained something: in the bag, or as a steal the game's own hit record
+    /// shows (lane B430, the STOLEN band, logged as <c>stolen N, listed R</c>).
     /// <c>--battle-ui-full-gauge=ACTOR</c> has the native library fill that party actor's Overdrive gauge at the
     /// first turn menu (self-checks only), for the Overdrive gauge and tab.
     ///
@@ -62,9 +63,22 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Lane B402 (<c>--battle-ui-then-flee</c>): after the command the party flees (Escape on the right
         /// page); the results must show exactly when the battle gained something (a steal), and stay hidden otherwise.</summary>
         private bool _thenFlee, _fleeGained, _fleeViewSeen, _fleeShot, _fleeWon;
+        private int _fleeStolen, _fleeStolenRows;
+        private string _fleeStolenText = "";
         private int _fleeSkipped0;
         private uint _fleeTapAt;
         private string _fleeMenuSeen = "";
+        /// <summary>
+        /// Lane B430's review (<c>--battle-ui-then-load</c>, with <c>--battle-ui-command</c>): a quick save is made in
+        /// the field before the battle; once the command's steal is recorded, the save is loaded from inside the battle
+        /// (the battle is left first, lane B148) and the next battle is fought to its results, which must list no steal
+        /// of the battle before the load.
+        /// </summary>
+        private bool _thenLoad, _loadSaved;
+        private FFXU.Runtime.Saves.SaveEntry? _loadTarget;
+        private int _loadField, _loadGroup, _loadFormation, _loadStolen, _loadShot, _loadSeen, _loadStale, _loadThief = -1;
+        private double _loadFieldSince;
+        private byte[]? _loadParty;
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
         private int _turnsPassed;
         /// <summary>The top command whose list is looked in for <see cref="_command"/> (-1 not yet, MaxValue none left).</summary>
@@ -119,6 +133,9 @@ namespace FFXU.Runtime.UI.Battle
             if (_clickTarget && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             // lane B402: the command then the flee, without the column walk
             if (_thenFlee && _command != null && _walk == null) _walk = new BattleWalkCheck { Skip = true };
+            // lane B430's review: the command, then the load from the battle, without the column walk
+            _thenLoad = GameSettings.Flag("battle-ui-then-load");
+            if (_thenLoad && _command != null && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
             if (GameSettings.Flag("battle-ui-aim-axes")) _axes = new AimAxesCheck(_walk ??= new BattleWalkCheck { Skip = true });
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
@@ -164,13 +181,30 @@ namespace FFXU.Runtime.UI.Battle
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
+                    // lane B430's review: the quick save the load comes back to, in the field, before the battle
+                    if (_thenLoad && _loadTarget == null)
+                    {
+                        if (!_loadSaved)
+                        {
+                            if (host.Game.SaveAvailability != 1) break;
+                            ui.SaveHere(host.Game);
+                            if (!ui.SaveBusy) { Finish(false, "the quick save did not start: " + host.Error); break; }
+                            _loadSaved = true; _entered = now; break;
+                        }
+                        if (ui.SaveBusy) { if (now - _entered > 30) Finish(false, "the quick save did not end"); break; }
+                        _loadTarget = ui.SaveLibrary.Read().Find(e => !e.Stock);
+                        if (_loadTarget == null) { Finish(false, "the quick save was not written"); break; }
+                        Debug.Log($"ffx battle-ui: quick save {_loadTarget.ShortName} made for the load from the battle");
+                    }
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    (_loadField, _loadGroup, _loadFormation) = (field, group, formation);
                     if (GameSettings.Arg("party") is { Length: 16 } party)
                     {
                         var bytes = new byte[8];
                         for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        if (_thenLoad) _loadParty = bytes;
                         Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx battle-ui: battle party {party}" : "ffx battle-ui: --party not written");
                     }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
@@ -224,7 +258,7 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 4; _entered = now; break;
                 // lane B402: flee after the command; the results open with what the battle gained
                 case 80 when end.Open:
-                    _fleeGained = data.EmptySkip.Gained; _phase = 81; _entered = now;
+                    _fleeGained = data.EmptySkip.Gained; _fleeStolen = data.View.StolenCount; _phase = 81; _entered = now;
                     // a real flee earns no gil and no AP on the game's own results (a win does; a stolen item may
                     // still be listed, so items are not the test)
                     _fleeWon = end.GilWon != 0 || Array.Exists(end.Ap, b => b != 0);
@@ -236,13 +270,20 @@ namespace FFXU.Runtime.UI.Battle
                 case 81:
                     bool viewOpen = ui.Battle.End.Open;
                     if (viewOpen) _fleeViewSeen = true;
+                    // lane B430: the stolen item is listed apart from the spoils
+                    if (viewOpen && ui.Battle.End.StolenRowsShown > _fleeStolenRows)
+                    { _fleeStolenRows = ui.Battle.End.StolenRowsShown; _fleeStolenText = ui.Battle.End.StolenText; }
                     if (viewOpen && !_fleeShot && now - _entered > 1.2) { _fleeShot = true; Shot("flee-results"); _nextTap = now + 0.6; }
                     else if (viewOpen && _fleeShot && end.Open && now >= _nextTap) Tap(host, now);
                     if (!end.Open && !s.World.Battle && now - _entered > 1)
                     {
                         int skipped = data.EmptySkip.SkippedCount - _fleeSkipped0;
-                        string line = $"{_itemSummary}; {(_fleeWon ? "won, NOT fled" : "fled")}; gained in battle {_fleeGained}, results shown {_fleeViewSeen}, skipped {skipped}; back on the field";
-                        Finish(!_fleeWon && _fleeViewSeen == _fleeGained && skipped == (_fleeGained ? 0 : 1), "battle UI then flee: " + line);
+                        bool stolenOk = _fleeStolen == 0 ? _fleeStolenRows == 0 : _fleeStolenRows > 0 && _fleeStolenText.Length > 0;
+                        // lane B430: a steal the game's own hit record shows counts as a gain too (one into a full stack
+                        // moves nothing the bag's counts can see)
+                        bool shouldShow = _fleeGained || _fleeStolen > 0;
+                        string line = $"{_itemSummary}; {(_fleeWon ? "won, NOT fled" : "fled")}; gained in battle {_fleeGained}, results shown {_fleeViewSeen}, skipped {skipped}; stolen {_fleeStolen}, listed {_fleeStolenRows} ({_fleeStolenText}); back on the field";
+                        Finish(!_fleeWon && _fleeViewSeen == shouldShow && skipped == (shouldShow ? 0 : 1) && stolenOk, "battle UI then flee: " + line);
                     }
                     break;
                 // lane B94: lower party HP in a real battle by targeting allies with Attack, verify classes, and snap
@@ -258,10 +299,77 @@ namespace FFXU.Runtime.UI.Battle
                         // --battle-ui-stop-after-item: a long battle (Tros) need not be fought out for this proof
                         if (GameSettings.Flag("battle-ui-stop-after-item"))
                         { Finish(true, $"battle UI (stopped after the item): {_walkSummary}; {_itemSummary}; {_overdriveSummary}"); break; }
+                        if (_thenLoad) { _phase = 85; _entered = now; break; }
                         if (_thenFlee) { _phase = 80; _entered = now; _nextTap = now + 1; _fleeSkipped0 = data.EmptySkip.SkippedCount; break; }
                         Tap(host, now); _phase = 3; _entered = now;
                     }
                     break;
+                // lane B430's review: the steal is recorded, then the quick save is loaded from inside the battle
+                case 85:
+                    if (data.View.StolenCount == 0)
+                    { if (now - _entered > 25) Finish(false, "no steal was recorded in the battle before the load"); break; }
+                    _loadStolen = data.View.StolenCount;
+                    if (data.View.StolenCount > 0) _loadThief = data.View.Stolen[0].Actor;
+                    if (host.Game.LoadAvailability != 3)
+                    { if (now - _entered > 25) Finish(false, $"the game does not allow the load from the battle (code {host.Game.LoadAvailability})"); break; }
+                    if (_loadTarget == null || !ui.LoadSave(_loadTarget))
+                    { Finish(false, $"the load did not start (busy {ui.SaveBusy})"); break; }
+                    Debug.Log($"ffx battle-ui: loading {_loadTarget.ShortName} from the battle: {_loadStolen} steal(s) recorded before it");
+                    _phase = 86; _entered = now; _loadFieldSince = 0;
+                    break;
+                // the field after the load: the next battle is asked for there
+                case 86:
+                    bool fieldBack = FieldReady(s, now) && !ui.SaveBusy && !ui.LoadWaiting && !FFXU.Runtime.Saves.LoadCover.Rule.Active;
+                    if (!fieldBack) { _loadFieldSince = 0; if (now - _entered > 90) Finish(false, $"the field did not come back after the load (battle {s.World.Battle}, busy {ui.SaveBusy}, waiting {ui.LoadWaiting})"); break; }
+                    if (_loadFieldSince == 0) _loadFieldSince = now;
+                    if (now - _loadFieldSince < 1.5) break;
+                    Debug.Log($"ffx battle-ui: loaded {_loadTarget!.ShortName}: back on the field, steals in the view {data.View.StolenCount}; asking for battle {_loadField},{_loadGroup},{_loadFormation} again");
+                    // the thief moves to the reserves, where no command is taken: the next battle's results must be
+                    // empty of steals, not merely free of the ones taken before the load (with the thief still in
+                    // the party the first run of this check read a fresh steal as a leak)
+                    string nextParty = "the save's own";
+                    if (_loadParty is { } was)
+                    {
+                        var next = (byte[])was.Clone();
+                        int slot = Array.IndexOf(next, (byte)_loadThief);
+                        if (slot is >= 0 and < 3)
+                        {
+                            for (int i = 3; i < next.Length && next[i] != 0xff; i++)
+                            {
+                                if (next[i] == _loadThief) continue;
+                                next[slot] = next[i]; next[i] = (byte)_loadThief; break;
+                            }
+                        }
+                        nextParty = BitConverter.ToString(next).Replace("-", "").ToLowerInvariant();
+                        if (!host.Game.SetBattleParty(next)) Debug.Log("ffx battle-ui: the party for the next battle was not written");
+                    }
+                    Debug.Log($"ffx battle-ui: the next battle's party {nextParty}, without thief {_loadThief}");
+                    if (!host.Game.RequestBattle(_loadField, _loadGroup, _loadFormation)) { Finish(false, "cannot queue the next battle"); break; }
+                    _phase = 87; _entered = now; _nextTap = now + 4; _loadSeen = 0;
+                    break;
+                // the next battle is fought out with Confirm (Attack on its first target); its results are judged
+                // judged on a view read in this battle: the native read that first sees the battle's state is
+                // the one that drops the steals of the battle before, so a view from the battle's first frames
+                // still has them (a run read one and failed)
+                case 87 when s.World.Battle && _loadSeen == 0 && WorldReady(s) && data.View.InBattle
+                    && ui.Battle.Commands.Cursor >= 0:
+                    // a battle that starts after a load begins clean: the steal of the battle before is not in its view
+                    _loadSeen = 1; _loadStale = data.View.StolenCount;
+                    Debug.Log($"ffx battle-ui: the next battle's first command window: steals in the view {_loadStale}");
+                    break;
+                case 87 when end.Open: _phase = 88; _entered = now; break;
+                case 87 when s.World.Battle && now >= _nextTap && now - _entered > 5: Tap(host, now); break;
+                case 88 when now - _entered > 1.2 && _loadShot == 0: _loadShot = 1; Shot("next-battle-results"); break;
+                case 88 when now - _entered > 2:
+                {
+                    int stale = data.View.StolenCount, rows = ui.Battle.End.StolenRowsShown;
+                    string text = ui.Battle.End.StolenText;
+                    Finish(_loadSeen == 1 && _loadStale == 0 && stale == 0 && rows == 0, "battle UI then load: " + _itemSummary
+                        + $"; {_loadStolen} steal(s) recorded by {_loadThief}, then {_loadTarget!.ShortName} was loaded from the battle; the next battle"
+                        + (_loadSeen == 1 ? $" opened its first command window with {_loadStale} steal(s) in the view" : " never opened its command window")
+                        + $" and its results list stolen {stale}, {rows} row(s) ({text})");
+                    break;
+                }
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
                 // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
                 // the cursor and the window keeps its height.
@@ -340,7 +448,9 @@ namespace FFXU.Runtime.UI.Battle
                     if (r.Done && now - _entered > 1.2 && now - _doneAt > 0.6)
                     {
                         if (r.Count == 0) { Finish(false, "the results have no rows"); break; }
-                        Debug.Log($"ffx battle-ui: results counted: {Describe(r)}");
+                        Debug.Log($"ffx battle-ui: results counted: {Describe(r)}; stolen {data.View.StolenCount}, listed {ui.Battle.End.StolenRowsShown} ({ui.Battle.End.StolenText})");
+                        if (data.View.StolenCount > 0 && ui.Battle.End.StolenRowsShown == 0)
+                        { Finish(false, $"{data.View.StolenCount} steal(s) in the battle and the STOLEN band lists none"); break; }
                         _summary = Describe(r);
                         Shot("results-done"); Tap(host, now); _resultState = (int)end.State; Next(now);
                     }
@@ -350,9 +460,19 @@ namespace FFXU.Runtime.UI.Battle
                 // the exchange, laid out from a made-up state: the count first, so the rows have something earned
                 case 7 when now - _entered > 0.4:
                     Stage(s, ui.Battle.End, data, 0); Next(now); break;
-                case 8 when now - _entered > 1.2:
-                    if (!ui.Battle.End.ExchangeOpen || ui.Battle.End.HeldNames.Count != 6)
-                    { Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held"); break; }
+                // at rest: the tray and the lists move for a moment after the state changes, and a list measured while
+                // it moves can read a pixel past its column (lane B430's review saw the tray 1 px out at 150%);
+                // 4 s at the most
+                case 8 when (now - _entered > 1.2 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
+                    // lane B386 lists whole held rows only: six fit at 85 and 100% of the UI scale, fewer at a larger
+                    // one (four at 150% on 1080p, the rest as "N more"); the count that fits must be the count shown
+                    int fitRows = ui.Battle.End.HeldVisibleRows;
+                    string misfit = ui.Battle.End.SpoilsFit ? "" : "; " + ui.Battle.End.SpoilsFitReport;
+                    if (!ui.Battle.End.ExchangeOpen || fitRows < 3 || ui.Battle.End.HeldNames.Count != Math.Min(6, fitRows) || misfit.Length > 0)
+                    {
+                        Shot("staged-exchange-fail");
+                        Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held with room for {fitRows}, open {ui.Battle.End.ExchangeOpen}, at rest {ui.Battle.End.LayoutSettled}{misfit}"); break;
+                    }
                     Debug.Log($"ffx battle-ui: staged exchange (made-up state): held {string.Join(" | ", ui.Battle.End.HeldNames)}");
                     Shot("staged-exchange"); Next(now); break;
                 // (a picture is taken at the end of its frame: the state changes in a later one)
@@ -366,8 +486,9 @@ namespace FFXU.Runtime.UI.Battle
                     Stage(s, ui.Battle.End, data, 1234567, 7); _phase = 14; _entered = now; break;
                 case 14 when now - _entered > 0.4:
                     Stage(s, ui.Battle.End, data, 0, 7); _phase = 15; _entered = now; break;
-                case 15 when now - _entered > 1.4:
-                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the exchange with seven characters does not fit: a row of its lists is cut off"); break; }
+                // at rest, like the staged exchange above; a failure names the list that is cut off
+                case 15 when (now - _entered > 1.4 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
+                    if (!ui.Battle.End.SpoilsFit) { Shot("staged-exchange-seven-fail"); Finish(false, $"the exchange with seven characters does not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
                     Shot("staged-exchange-full"); _phase = 16; _entered = now; break;
                 // and the page before it: seven rows, eight items and two pieces of gear
                 case 16 when now - _entered > 0.3 && _frame > _shotFrame + 1:
@@ -375,8 +496,8 @@ namespace FFXU.Runtime.UI.Battle
                     full.State = 0x19; full.GearFull = false;
                     for (int i = full.Items.Count; i < 8; i++) full.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(0x2000 + i), Count = (byte)(i + 1) });
                     _phase = 17; _entered = now; break;
-                case 17 when now - _entered > 0.8:
-                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the results with seven characters and eight items do not fit: a row of the spoils is cut off"); break; }
+                case 17 when (now - _entered > 0.8 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
+                    if (!ui.Battle.End.SpoilsFit) { Shot("staged-results-full-fail"); Finish(false, $"the results with seven characters and eight items do not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
                     Shot("staged-results-full"); _phase = 18; _entered = now; break;
                 case 18 when now - _entered > 0.3 && _frame > _shotFrame + 1:
                     ui.Battle.End.Staged = null; ui.Battle.End.StagedView = null;

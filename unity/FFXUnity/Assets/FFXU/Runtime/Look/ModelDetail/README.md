@@ -51,6 +51,20 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
      without touching ground shadows.
 - CLI override: `--high-detail-field-models=on|off` (alias `--high-poly-models=on|off`).
 
+## Character outfits (lanes B302, B439)
+
+- **Settings › Graphics › Character models**: Yuna is FFX / FFX-2 / Wedding dress (stored `""`, `x2-gunner`,
+  `wedding`); Rikku is FFX / FFX-2 (`""`, `x2-thief`). Both looks, field, battle, cutscenes and menu previews.
+- FFX-2 outfits need `FFX2_Data.vbf` (that button greys out without it); the wedding dress is FFX data
+  (`c043` standard, `c121` HD, which Remastered shows everywhere) and is always available. `c122`/`c044` are
+  Seymour's wedding robes, not Yuna's.
+- Only the party's own models swap (`c002`/`c102`, `c007`/`c107`); story outfits (`c041`, `c80x`) and the wedding
+  scenes' own `c121`/`c043` keep their models, so the swap is a no-op there.
+- Outfit models have their own skeletons (`IsCanonicalSwapModel`): posed through the canonical rig with their own
+  cloth chains (gravity drape), held props on the retargeted holder's socket, never the `c00x`→`c10x` bone match.
+- CLI: `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; bare `--x2-yuna` is FFX-2), `--x2-rikku[=on|off]`,
+  `--no-x2-data`. A command-line value locks the row.
+
 ## Self-test & verification
 
 - EditMode tests: `tools/unity.sh test EditMode "ModelDetail|ModelRetarget|ProceduralBlink"`.
