@@ -145,6 +145,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(SaveLibrary.CleanNote("  a\r\nb\t c d\0 "), Is.EqualTo("a b c d"), "breaks, tabs and control characters are spaces");
             Assert.That(SaveLibrary.CleanNote("before\r\n\r\n  Evrae\n\nw/ Yuna"), Is.EqualTo("before Evrae w/ Yuna"), "runs collapse");
             Assert.That(SaveLibrary.CleanNote(new string('n', 200)).Length, Is.EqualTo(SaveLibrary.MaxNote));
+            Assert.That(SaveLibrary.CleanNote(new string('n', 119) + " bcdef"), Is.EqualTo(new string('n', 119)), "a cut that lands after a space leaves no space at the end");
+            Assert.That(SaveLibrary.CleanNote("evrae \U0001F600 x"), Is.EqualTo("evrae x"), "an emoji (two UTF-16 halves) goes, each half on its own");
+            Assert.That(SaveLibrary.CleanNote(new string('a', 119) + "\U0001F600bcdef"), Is.EqualTo(new string('a', 119) + "b"), "the emoji goes before the cut: the cut counts what is left and never ends in half of one");
             Assert.That(SaveLibrary.MaxNote, Is.GreaterThan(SaveLibrary.MaxLabel), "a note has more room than a name");
             Assert.That(SaveLibrary.CleanNote("<b>bold</b>"), Is.EqualTo("<b>bold</b>"), "kept as the plain text it is: the page's labels take no rich text");
         }
