@@ -82,6 +82,8 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _input = new SelfTestInput("SaveEditorAttributes");
+            // developer saves only: the steps need one loaded at boot
+            if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N: the steps run on a developer save"); return; }
             var host = GameHost.Instance;
             if (host == null) { Finish(false, "no GameHost"); return; }
             StartCoroutine(Run(host));
@@ -191,8 +193,9 @@ namespace FFXU.Modding
             yield return Shot("04-strength-plus-one");
             Log($"Tidus Strength (before gear): {str0} -> {str1}; the window shows '{Row(win, "value")}'");
             if (str1 != str0 + 1) { Finish(false, $"Strength +1: got {str1}, expected {str0 + 1}"); yield break; }
-            // the edit moved Strength only: HP and the maximum are as they were (a record the game would not work out
-            // keeps its values; the first live run of this check found a Strength edit bringing Tidus's HP down)
+            // the edit moved Strength only: HP and the maximum are as they were (after the developers' loader at boot the
+            // sphere grid's totals are missing, so the record keeps the values it holds; the first live run of this check
+            // found a Strength edit bringing Tidus's HP down)
             if (Hp(host) != hp0 || MaxHp(host) != hpMax0)
             { Finish(false, $"the Strength edit moved HP: {hp0}/{hpMax0} -> {Hp(host)}/{MaxHp(host)}"); yield break; }
             Log($"after Strength +1: HP {Hp(host)}/{MaxHp(host)} (was {hp0}/{hpMax0}), Strength as the game holds it {(int?)Stats(host, Chr)["strength"]}");
@@ -310,10 +313,13 @@ namespace FFXU.Modding
             yield return Wait(() => !Free(host, ui), 10.0);
             yield return WaitFieldReady(host, deadline);
             if (_done) yield break;
-            // A record the game works out keeps its values before gear across the load too. One written by other tools
-            // (the developer saves) does not: the load takes its values as they stand and works the values before gear
-            // out of them (devsave 108: Strength 15 -> 55, base max HP 620 -> 4,520). So what is checked is what the
-            // game holds, and that the value before gear is still at least what was left.
+            // The game's own record keeps its values before gear across the load (the bonus is what the edit wrote, and
+            // the load's MsSetSaveParamAll works the same out of it). A developer save read at boot is not the game's own
+            // record yet: the developers' loader copies the save block without the sphere grid's totals (g_BtlAbilityMap),
+            // so the window reads the bonus alone before gear (devsave 108: Strength 15, base max HP 620) where the game
+            // holds 55 and 4,520. The in-game load runs the menus' path, which rebuilds the totals: what was asked for is
+            // then on top of the grid's. So here what is checked is what the game holds, and that the value before gear
+            // is still at least what was left; section 10 edits the game's own record.
             int strEnd = Held(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp"), maxEnd = MaxHp(host);
             bool? abEnd = Learned(host, forgetCmd);
             Log($"after save+reload: Strength {strEnd} as the game holds it (was {strHeld}; before gear {Base(host, "strength")}, was {str0}),"
@@ -337,8 +343,49 @@ namespace FFXU.Modding
             if (shown != endRow) { Finish(false, $"the window does not show the loaded values: HP '{shown}', expected '{endRow}'"); yield break; }
             yield return WaitFrames(12);
             yield return Shot("11-after-reload");
+
+            // 10. The record is the game's own now (the load rebuilt the sphere grid's totals and ran the game's routine
+            // for everyone). An edit on it keeps exactly what was left across a second save and load: Strength +1 before
+            // gear, and everything as the game holds it.
+            int strB = Base(host, "strength"), mhpB = Base(host, "max_hp");
+            win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window did not stay open across the load"); yield break; }
+            lua.ClickTab(win, Strip(win, "c0"), "c0");
+            lua.ClickTab(win, Strip(win, "strength"), "strength");
+            yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == Comma(strB), 6.0);
+            lua.ClickTab(win, Strip(win, "strength:+1"), "strength:+1");
+            yield return Wait(() => Base(host, "strength") == strB + 1, 6.0);
+            yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == Comma(strB + 1), 8.0);
+            if (Base(host, "strength") != strB + 1) { Finish(false, $"Strength +1 after the reload: got {Base(host, "strength")}, expected {strB + 1}"); yield break; }
+            int strHeld2 = Held(host, "strength"), hpHeld2 = Hp(host), maxHeld2 = MaxHp(host);
+            Log($"the game's own record: Strength (before gear) {strB} -> {Base(host, "strength")}, as held {strHeld2}, HP {hpHeld2}/{maxHeld2}, base max HP {mhpB}");
+            yield return Wait(() => host.Game.SaveAvailability == 1 && !ui.SaveBusy, 8.0);
+            if (host.Game.SaveAvailability != 1 || ui.SaveBusy)
+            { Finish(false, $"save not available (avail={host.Game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+            ui.SaveHere(host.Game);
+            if (!ui.SaveBusy) { Finish(false, "SaveHere did not start: " + host.Game.LastError); yield break; }
+            yield return Wait(() => !ui.SaveBusy, 15.0);
+            if (ui.SaveBusy) { Finish(false, "SaveHere timed out"); yield break; }
+            entry = ui.SaveLibrary.Read().Find(e => !e.Stock);
+            if (entry == null || !ui.LoadSave(entry)) { Finish(false, "saved slot not found or LoadSave refused"); yield break; }
+            Log("reloading the game's own record: " + entry.Label + " (" + entry.File + ")");
+            yield return Wait(() => !Free(host, ui), 10.0);
+            yield return WaitFieldReady(host, deadline);
+            if (_done) yield break;
+            int strEnd2 = Base(host, "strength"), heldEnd2 = Held(host, "strength"), mhpEnd2 = Base(host, "max_hp");
+            int maxEnd2 = MaxHp(host), hpEnd2 = Hp(host);
+            Log($"after the second save+reload: Strength (before gear) {strEnd2} (asked {strB + 1}), as held {heldEnd2} (was {strHeld2}),"
+                + $" HP {hpEnd2}/{maxEnd2} (was {hpHeld2}/{maxHeld2}), base max HP {mhpEnd2} (was {mhpB})");
+            if (strEnd2 != strB + 1 || heldEnd2 != strHeld2 || mhpEnd2 != mhpB || maxEnd2 != maxHeld2 || hpEnd2 != Math.Min(hpHeld2, maxEnd2))
+            {
+                Finish(false, $"an edit on the game's own record did not survive save+reload: Strength (before gear) {strB + 1} -> {strEnd2},"
+                    + $" as held {strHeld2} -> {heldEnd2}, base max HP {mhpB} -> {mhpEnd2}, max HP {maxHeld2} -> {maxEnd2}, HP {hpHeld2} -> {hpEnd2}");
+                yield break;
+            }
+            yield return WaitFrames(12);
+            yield return Shot("12-second-reload");
             UserSettings.Current.AllowCheatMods = savedAllow;
-            Finish(true, "Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability forgotten and learned again, the Overdrive modes, save+reload");
+            Finish(true, "Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability forgotten and learned again, the Overdrive modes, save+reload, an edit on the reloaded record kept");
         }
 
         private static JObject Stats(GameHost host, int chr) => Read(host, "stats:" + chr.ToString(CultureInfo.InvariantCulture));
