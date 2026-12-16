@@ -33,7 +33,9 @@ namespace FFXU.Runtime.UI
         };
 
         public const int WatermarkSamplingPointSize = 64;
-        public const int WatermarkAtlasPadding = 16;
+        // Lane B429: 24 px at 64 pt (0.375 em) so the SDF spread covers the 0.22 em watermark blur at every size; a
+        // narrower spread cuts the shadow off and the letters read solid with soft edges.
+        public const int WatermarkAtlasPadding = 24;
 
         private static readonly Dictionary<string, FontAsset> ByResource = new Dictionary<string, FontAsset>(StringComparer.Ordinal);
         private static readonly Dictionary<string, StyleFontDefinition> Definitions = new Dictionary<string, StyleFontDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -77,7 +79,7 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Resolves <paramref name="name"/> to a wide-padding dynamic SDF <see cref="StyleFontDefinition"/>
-        /// (<c>64 pt, 16 px</c> padding = 0.25 em spread) so soft watermark shadows blur across the entire stroke
+        /// (<c>64 pt, 24 px</c> padding = 0.375 em spread) so soft watermark shadows blur across the entire stroke
         /// without clipping against the normal 9/90 crisp atlas boundary.
         /// </summary>
         public static StyleFontDefinition ResolveWatermark(string name)
@@ -152,7 +154,7 @@ namespace FFXU.Runtime.UI
                 WatermarkByResource[resource] = null;
                 return null;
             }
-            var asset = FontAsset.CreateFontAsset(ttf, WatermarkSamplingPointSize, WatermarkAtlasPadding, GlyphRenderMode.SDFAA, 512, 512)
+            var asset = FontAsset.CreateFontAsset(ttf, WatermarkSamplingPointSize, WatermarkAtlasPadding, GlyphRenderMode.SDFAA, 1024, 1024)
                 ?? FontAsset.CreateFontAsset(ttf);
             if (asset != null)
             {

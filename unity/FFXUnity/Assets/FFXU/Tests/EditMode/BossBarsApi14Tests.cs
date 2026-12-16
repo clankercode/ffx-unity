@@ -702,6 +702,92 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             Assert.That(axWith, Is.LessThan(axPlain - 30f), "damage float anchor must clear right-aligned '/ max' suffix");
         }
 
+        // lane B429 (boss-bars-aeons): the game clears its own limit-bar flag during summons, aeon attacks and aeon
+        // overdrives; a gauge the bars have shown stays up while the bars do, and keeps filling from the raw numbers.
+        [Test]
+        public void OverdriveGaugeStaysVisibleAndFillsWhileTheGameHidesItsLimitBarDuringSummons()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sandy", MonsterId = 0x1000 + 289, Hp = 8000, MaxHp = 8000, Targetable = true, Limit = 10, LimitMax = 20, LimitBar = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            ModHudBar odBar = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") odBar = b;
+            Assert.That(odBar, Is.Not.Null);
+            Assert.That(odBar.Visible, Is.True);
+            Assert.That(odBar.Value, Is.EqualTo(0.5f).Within(1e-3f));
+
+            // Summon / aeon attack: the game drops limit_bar (limit and limit_max go nil) while the aeon's hits fill it
+            var b0 = _state.Battlers[0]; b0.LimitBar = false; b0.Limit = 15; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            odBar = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") odBar = b;
+            Assert.That(odBar, Is.Not.Null, "the gauge is not removed during a summon");
+            Assert.That(odBar.Visible, Is.True, "the gauge follows the bars, not the game's limit-bar flag");
+            Assert.That(odBar.Value, Is.EqualTo(0.75f).Within(1e-3f), "the gauge keeps filling during the summon");
+
+            b0.Limit = 20; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(odBar.Value, Is.EqualTo(1f).Within(1e-3f));
+            Assert.That(odBar.IsFull, Is.True);
+
+            // Back from the summon: the flag returns and nothing jumps
+            b0.LimitBar = true; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(odBar.Visible, Is.True);
+            Assert.That(odBar.Value, Is.EqualTo(1f).Within(1e-3f));
+        }
+
+        // review B429: the gauge belongs to the monster, not to the slot. A wave or a replacement puts another monster in
+        // the same slot; it must not inherit the last one's shown gauge, and a dead owner's gauge is not drawn.
+        [Test]
+        public void AnotherMonsterInASlotWaitsForItsOwnBarAndADeadOwnersGaugeIsNotDrawn()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sandy", MonsterId = 0x1000 + 289, Hp = 8000, MaxHp = 8000, Targetable = true, Limit = 10, LimitMax = 20, LimitBar = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            ModHudBar od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the game's bar is up, so the gauge is drawn");
+
+            // A summon hides the game's bar: the same monster keeps its gauge (the lane's rule)
+            var b0 = _state.Battlers[0]; b0.LimitBar = false; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the same monster keeps its gauge through a summon");
+
+            // Another monster takes the slot while the game's bar is still down: no gauge until the game shows its own
+            b0.MonsterId = 0x1000 + 290; b0.Name = "Mindy"; b0.Limit = 5; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od == null || !od.Visible, Is.True, "a new monster in the slot does not inherit the last one's gauge");
+
+            // The game shows the new monster's bar: its gauge opens with its own numbers
+            b0.LimitBar = true; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the new monster's gauge opens with the game's bar");
+            Assert.That(od.Value, Is.EqualTo(0.25f).Within(1e-3f), "its own charge over its own maximum");
+
+            // Dead: the band holds before it fades, and the dead owner's gauge is not drawn in that time
+            b0.Hp = 0; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od == null || !od.Visible, Is.True, "a dead owner's gauge is not drawn");
+        }
+
+        private static ModHudBar GaugeBar(ModHost host)
+        {
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") return b;
+            return null;
+        }
+
         // ---- 10. Per-tick Battler() field gating eliminates unchanged proxy rewrites --------------------------------
 
         [Test]
@@ -1694,6 +1780,61 @@ end)
             }
         }
 
+        // Lane B429 (dome06 Yunalesca, build 222): "The \"Final Form\" behind Yunalesca isn't blurry enough. It's soft
+        // but not blurry. It should be much blurrier." B340 blurred 0.09 em with rings at 1.8/3.3 px (54 px text), and its
+        // SDF spread (16 px padding at 64 pt = 0.25 em) capped how soft the shadow could get. The letters now dissolve:
+        // the blur is over twice B340's, the rings spread with it, and the SDF spread is wide enough to hold the blur.
+        [Test]
+        public void FinalFormWatermarkIsMuchBlurrierThanB340AndItsSdfHoldsTheBlur()
+        {
+            const float b340Ratio = 0.09f, b340Outer = 3.3f;
+            foreach (float size in new[] { HudHeraldStyle.WatermarkSize, HudHeraldStyle.WatermarkSize * (720f / 1080f),
+                         HudHeraldStyle.WatermarkSize * 2f })
+            {
+                float blur = HudHeraldStyle.WatermarkBlurRadius(size);
+                Assert.That(blur, Is.GreaterThanOrEqualTo(size * b340Ratio * 2.2f), $"{size:F0} px: blur {blur:F1} px");
+                HudHeraldStyle.WatermarkRingCopy(4, size, out float ox, out float oy, out _);
+                float outer = Mathf.Sqrt(ox * ox + oy * oy);
+                Assert.That(outer, Is.GreaterThanOrEqualTo(b340Outer * size / HudHeraldStyle.WatermarkSize * 2f),
+                    $"{size:F0} px: outer ring {outer:F1} px");
+                // the SDF's spread at this size (padding scaled from the sampling size) must cover the blur, or the
+                // shadow is cut off at the spread's edge and reads as a soft-edged solid letter
+                float spread = FFXU.Runtime.UI.ModFontRegistry.WatermarkAtlasPadding * size
+                    / FFXU.Runtime.UI.ModFontRegistry.WatermarkSamplingPointSize;
+                Assert.That(spread, Is.GreaterThanOrEqualTo(blur * 1.5f), $"{size:F0} px: SDF spread {spread:F1} px vs blur {blur:F1}");
+                // the SDF shadows only soften the letters' edges (the text shader draws the face crisp); the drawn
+                // word itself is blurred by a real Gaussian filter, about a tenth of an em
+                float sigma = HudHeraldStyle.WatermarkFilterSigma(size);
+                Assert.That(sigma, Is.GreaterThanOrEqualTo(size * 0.08f), $"{size:F0} px: filter sigma {sigma:F1} px");
+                Assert.That(sigma, Is.LessThanOrEqualTo(size * 0.2f), $"{size:F0} px: the word still reads by shape");
+            }
+        }
+
+        // The watermark's container carries the blur filter only while it is a watermark: a pooled label reused for
+        // an ordinary word (OVERKILL's letters) is drawn sharp again.
+        internal static void AssertWatermarkFilter(VisualElement container, float size, bool watermark, string what)
+        {
+            var f = container.style.filter;
+            if (!watermark)
+            {
+                Assert.That(f.keyword == StyleKeyword.Null || f.value == null || f.value.Count == 0, Is.True,
+                    what + ": no filter on an ordinary label");
+                Assert.That(container.style.width.keyword, Is.EqualTo(StyleKeyword.Null), what + ": an ordinary label's box is auto");
+                return;
+            }
+            // UI Toolkit applies a filter only to an element with a size (VisualElement.useRenderTexture is false
+            // while !hasSize); the container's children are absolutely placed, so without its own box it is 0x0 and
+            // the blur silently draws nothing in the player (B429's first try: the picture didn't change)
+            Assert.That(container.style.width.keyword, Is.EqualTo(StyleKeyword.Undefined), what + ": the filtered box has a width");
+            Assert.That(container.style.width.value.value, Is.GreaterThan(size * 0.5f), what + ": the box spans the word");
+            Assert.That(container.style.height.value.value, Is.GreaterThanOrEqualTo(size), what + ": the box spans the line");
+            Assert.That(f.value, Is.Not.Null, what + ": watermark filter set");
+            Assert.That(f.value.Count, Is.EqualTo(1), what + ": one filter");
+            Assert.That(f.value[0].type, Is.EqualTo(FilterFunctionType.Blur), what + ": a blur");
+            Assert.That(f.value[0].GetParameter(0).floatValue, Is.EqualTo(HudHeraldStyle.WatermarkFilterSigma(size)).Within(0.05f),
+                what + ": sigma for the drawn size");
+        }
+
         [Test]
         public void FinalFormWatermarkHasNoCrispFillMatchesReferenceBlurAndKeepsOverkillHalo()
         {
@@ -1746,6 +1887,7 @@ end)
             Assert.That(wmStroke.style.unityTextOutlineWidth.value, Is.EqualTo(0f).Within(1e-4f));
 
             float expectedSize = HudHeraldStyle.WatermarkSize * s;
+            AssertWatermarkFilter(wmContainer, expectedSize, true, "Final Form");
             float expectedBlur = HudHeraldStyle.WatermarkBlurRadius(expectedSize);
             var shadow = wmStroke.style.textShadow.value;
             Assert.That(shadow.offset, Is.EqualTo(Vector2.zero));
@@ -2078,6 +2220,8 @@ end)";
             AdvanceDraw(view, ref t, 1.0, canvasW, canvasH); // kt = 1.0s -> Look D OVERKILL letters active
             Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var ovStroke, out var ovFill, out _), Is.True);
             Assert.That(ovFill.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out _, out _, out var ovBox), Is.True);
+            AssertWatermarkFilter(ovBox, 30f, false, "OVERKILL letter on a reused watermark label");
             Assert.That(ovFill.style.fontSize.value.value, Is.EqualTo(ovStroke.style.fontSize.value.value).Within(0.05f),
                 "reused underLayer PooledLabel switching watermark->normal must refresh pl.Fill fontSize even when size matches");
             Assert.That(ovFill.style.unityTextAlign.value, Is.EqualTo(ovStroke.style.unityTextAlign.value),
@@ -2090,6 +2234,8 @@ end)";
             Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var wmStroke2, out _, out _), Is.True);
             Assert.That(view.TryGetActiveWatermarkCopiesForTest("O", out var ringCopies), Is.True);
             Assert.That(wmStroke2.text, Is.EqualTo("O"));
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out _, out _, out var wmBox2), Is.True);
+            AssertWatermarkFilter(wmBox2, 30f, true, "watermark again after OVERKILL");
             for (int ri = 0; ri < ringCopies.Length; ri++)
             {
                 Assert.That(ringCopies[ri].text, Is.EqualTo("O"),
@@ -2097,6 +2243,234 @@ end)";
             }
 
             view.Dispose();
+        }
+
+        // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
+
+        // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge, and its
+        // scale against what the plate's drawers ask for: Fit of the name's width in its room (PlateNameRoom, as each
+        // plate kind lays it out). tooWide: the name is too wide for its room (so it is squeezed) or fits (untouched).
+        // maxText is what the plate draws beside its HP number: the slash-max (' / 2,000').
+        private static ModHudPlate Plate(ModHudPlateStyle style, float width, float height, float nameSize, float hpSize,
+            bool showMax = false) =>
+            new ModHudPlate { Style = style, Width = width, Height = height, NameSize = nameSize, HpSize = hpSize, ShowName = true, ShowHp = true, ShowMaxHp = showMax };
+
+        private static void AssertNameClearOfHp(ModHudView view, ModHudPlate p, string name, string hp, string maxText,
+            float s, string what, bool? tooWide)
+        {
+            float nameSize = Mathf.Max(10f, p.NameSize * s);
+            float ls = p.Style == ModHudPlateStyle.CoBoss ? 1.6f * s
+                : p.Style == ModHudPlateStyle.Ink ? HudHeraldStyle.FiendNameLetterSpacing * s : 0.5f * s;
+            float nameW = HudGeom.EstimateTextWidth(name, nameSize, ls, true);
+            float room = ModHudView.PlateNameRoom(p, name, hp, p.Width * s, s, out float roomNameW, maxText);
+            Assert.That(roomNameW, Is.EqualTo(nameW).Within(0.01f), what + ": the room is measured against the name's own width");
+            if (p.Style == ModHudPlateStyle.CoBoss) room = Mathf.Max(8f * s, room);
+            HudNameFit.Fit(nameW, room, out float esx, out float esy);
+            TestContext.WriteLine($"{what}: name {nameW:F1} px in {room:F1} px, fit {esx:F3} x {esy:F3}");
+            if (tooWide == true) Assert.That(esx, Is.LessThan(1f - 1e-3f), what + ": the name is too wide for its room");
+            if (tooWide == false) Assert.That(esx, Is.EqualTo(1f), what + ": the name fits its room");
+
+            Assert.That(view.TryGetActiveLabelForTest(name, false, out _, out var fill, out var box), Is.True, what + ": name drawn");
+            Assert.That(fill.style.textOverflow.value, Is.Not.EqualTo(TextOverflow.Ellipsis), what + ": the name is never cut with an ellipsis");
+            Assert.That(fill.style.overflow.value, Is.EqualTo(Overflow.Visible), what + ": the name is never clipped");
+            float sx = box.style.scale.value.value.x, sy = box.style.scale.value.value.y;
+            Assert.That(float.IsFinite(sx) && float.IsFinite(sy), Is.True, what + $": the name's scale is finite ({sx}, {sy})");
+            Assert.That(sx / sy, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze - 1e-4f), what + ": letters squeezed no narrower than the floor");
+            Assert.That(sx, Is.LessThanOrEqualTo(1f + 1e-4f), what + ": a name is never stretched wider");
+            Assert.That(sy, Is.LessThanOrEqualTo(1f + 1e-4f), what + ": a name is never stretched taller");
+            Assert.That(sx, Is.EqualTo(esx).Within(2e-3f), what + $": squeezed as the drawers fit it ({sx} for {esx})");
+            Assert.That(sy, Is.EqualTo(esy).Within(2e-3f), what + $": shrunk as the drawers fit it ({sy} for {esy})");
+            float nameRight = box.style.translate.value.x.value + nameW * sx;
+            Assert.That(view.TryGetActiveLabelForTest(hp, false, out _, out _, out var hpBox), Is.True, what + ": HP drawn");
+            Assert.That(nameRight, Is.LessThanOrEqualTo(hpBox.style.translate.value.x.value + 0.5f),
+                what + ": the whole name ends before the HP number starts");
+        }
+
+        private static void AssertHpDrawn(ModHudView view, string hp, string what)
+        {
+            Assert.That(view.TryGetActiveLabelForTest(hp, false, out _, out _, out _), Is.True, what + ": HP drawn");
+        }
+
+        [Test]
+        public void LongPlateNamesSqueezeAndAreNeverCut()
+        {
+            // The owner's omeg00 report: "BLACK ELEMENT…" on ink plates at 720p. Every plate kind, long names, fixed
+            // layout (helpers, co-bosses): the name squeezes to fit and is never cut.
+            WriteMod("names", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 200, width = 1100, height = 120, visible = true })
+ffxu.draw.plate('ink1', { group = 'g', style = 'ink', x = 0, y = 0, width = 200, height = 26, name = 'Black Element', hp = 7600, max_hp = 7600, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink2', { group = 'g', style = 'ink', x = 0, y = 40, width = 220, height = 28, name = 'Sinspawn Gragagas', hp = 36000, max_hp = 36000, value = 1, name_size = 14, hp_size = 17 })
+ffxu.draw.plate('tile1', { group = 'g', style = 'tile', x = 260, y = 0, width = 200, height = 26, name = 'Greater Sandworm', hp = 5400, max_hp = 5400, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('co1', { group = 'g', style = 'co_boss', x = 520, y = 0, width = 400, height = 50, name = 'Sinspawn Echuilles', hp = 2000, max_hp = 2000, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+");
+            var host = CreateHost();
+            Assert.That(host.Find("names").Running, Is.True, host.Find("names").Error);
+            SetBattleState(0u);
+            var view = new ModHudView(host);
+            const float w = 1280f, h = 720f;
+            float s = h / 1080f;
+            view.AttachForTest(new VisualElement(), w, h);
+            double t = 1.0;
+            view.TickDrawForTest(t, w, h);
+            AdvanceDraw(view, ref t, 1.0, w, h);
+
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "BLACK ELEMENT", "7,600", null, s, "ink, Black Element", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 220f, 28f, 14f, 17f), "SINSPAWN GRAGAGAS", "36,000", null, s, "ink helper, Sinspawn Gragagas", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "GREATER SANDWORM", "5,400", null, s, "tile, Greater Sandworm", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES", "2,000", " / 2,000", s, "co-boss, Sinspawn Echuilles", null);
+            view.Dispose();
+        }
+
+        // review B429: the picture test above ran at 720p only. The plate drawers at 720p, UI 75 % (an 810 px canvas),
+        // 1080p and UI 150 % (a 1620 px canvas), with a short name, an empty one and a very long one on every plate kind.
+        [Test]
+        public void PlateNamesShortEmptyAndVeryLongFitAtEveryUiScale()
+        {
+            // Fixed layouts (helpers, co-bosses): the plates keep their width. Names and HP values differ, so every label
+            // is found alone.
+            WriteMod("scales", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 1100, height = 180, visible = true })
+ffxu.draw.plate('ink_short', { group = 'g', style = 'ink', x = 0, y = 0, width = 200, height = 26, name = 'Dingo', hp = 170, max_hp = 170, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_empty', { group = 'g', style = 'ink', x = 0, y = 40, width = 200, height = 26, name = '', hp = 800, max_hp = 800, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_long', { group = 'g', style = 'ink', x = 0, y = 80, width = 200, height = 26, name = 'Sinspawn Geneaux Tentacle West', hp = 7600, max_hp = 7600, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_short', { group = 'g', style = 'tile', x = 260, y = 0, width = 200, height = 26, name = 'Water Flan', hp = 171, max_hp = 171, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_empty', { group = 'g', style = 'tile', x = 260, y = 40, width = 200, height = 26, name = '', hp = 801, max_hp = 801, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_long', { group = 'g', style = 'tile', x = 260, y = 80, width = 200, height = 26, name = 'Master Tonberry Guardian King', hp = 5400, max_hp = 5400, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('co_short', { group = 'g', style = 'co_boss', x = 520, y = 0, width = 400, height = 50, name = 'Bomb', hp = 173, max_hp = 173, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+ffxu.draw.plate('co_empty', { group = 'g', style = 'co_boss', x = 520, y = 60, width = 400, height = 50, name = '', hp = 803, max_hp = 803, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, width = 400, height = 50, name = 'Sinspawn Echuilles Geneaux Flux', hp = 2000, max_hp = 2000, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+");
+            foreach (float h in new[] { 720f, 810f, 1080f, 1620f })
+            {
+                float s = h / 1080f, w = h * 16f / 9f;
+                string at = $" (canvas {w:0}x{h:0})";
+                var host = CreateHost();
+                Assert.That(host.Find("scales").Running, Is.True, host.Find("scales").Error);
+                SetBattleState(0u);
+                var view = new ModHudView(host);
+                view.AttachForTest(new VisualElement(), w, h);
+                double t = 1.0;
+                view.TickDrawForTest(t, w, h);
+                AdvanceDraw(view, ref t, 1.0, w, h);
+
+                // Short names fit and are not touched
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "DINGO", "170", null, s, "ink, Dingo" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "WATER FLAN", "171", null, s, "tile, Water Flan" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", " / 173", s, "co-boss, Bomb" + at, false);
+
+                // An empty name draws no name; the plate and its HP number still do
+                Assert.That(view.TryGetActiveLabelForTest("", false, out _, out _, out _), Is.False, "an empty name draws no label" + at);
+                AssertHpDrawn(view, "800", "ink, empty name" + at);
+                AssertHpDrawn(view, "801", "tile, empty name" + at);
+                AssertHpDrawn(view, "803", "co-boss, empty name" + at);
+
+                // Very long names are squeezed (then shrunk) whole: never cut, never clipped, never stretched, never NaN
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "SINSPAWN GENEAUX TENTACLE WEST", "7,600", null, s, "ink, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "MASTER TONBERRY GUARDIAN KING", "5,400", null, s, "tile, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES GENEAUX FLUX", "2,000", " / 2,000", s, "co-boss, very long name" + at, true);
+                view.Dispose();
+            }
+        }
+
+        [Test]
+        public void FollowingPlateWidensForALongNameUpToACapAfterSqueezing()
+        {
+            // A fiend's plate follows the fiend and has room to grow: the name squeezes to the preferred squeeze first,
+            // then the plate widens (up to a cap), and only past the cap does the squeeze go on toward the floor. The
+            // drawers fit with HudNameFit.Fit (review B429: this test used Squeeze, which no drawer calls).
+            foreach (float h in new[] { 720f, 810f, 1080f, 1620f })
+            {
+                float s = h / 1080f;
+                foreach (var style in new[] { ModHudPlateStyle.Ink, ModHudPlateStyle.Tile })
+                {
+                    string what = $"{style} at a {h:0} px canvas";
+                    var p = Plate(style, 200f, 26f, 12.5f, 14.5f);
+                    float baseW = p.Width * s;
+                    float cap = baseW * HudNameFit.MaxGrow;
+
+                    // A short name needs nothing
+                    Assert.That(ModHudView.FollowPlateWidth(p, "DINGO", "7,600", baseW, s), Is.EqualTo(baseW).Within(1e-3f), what + ": short name");
+
+                    // Black Element: fits, or the plate widens just enough for it to fit at the preferred squeeze
+                    float bw = ModHudView.FollowPlateWidth(p, "BLACK ELEMENT", "7,600", baseW, s);
+                    float room = ModHudView.PlateNameRoom(p, "BLACK ELEMENT", "7,600", bw, s, out float nameW);
+                    HudNameFit.Fit(nameW, room, out float sx, out float sy);
+                    Assert.That(bw, Is.InRange(baseW - 1e-3f, cap + 1e-3f), what + ": between its own width and the cap");
+                    Assert.That(nameW * sx, Is.LessThanOrEqualTo(room + 0.01f), what + ": Black Element fits whole");
+                    Assert.That(sx, Is.GreaterThanOrEqualTo(HudNameFit.PreferredSqueeze - 1e-3f), what + ": no narrower than the preferred squeeze");
+                    Assert.That(sy, Is.EqualTo(1f).Within(1e-4f), what + ": not shrunk");
+
+                    // A very long name widens the plate to the cap, then squeezes (never below the floor) to fit
+                    string longName = "SINSPAWN GENEAUX TENTACLE WEST GUARDIAN";
+                    float lw = ModHudView.FollowPlateWidth(p, longName, "7,600", baseW, s);
+                    Assert.That(lw, Is.EqualTo(cap).Within(1e-3f), what + ": a very long name widens the plate to the cap");
+                    float lroom = ModHudView.PlateNameRoom(p, longName, "7,600", lw, s, out float lnameW);
+                    HudNameFit.Fit(lnameW, lroom, out float lsx, out float lsy);
+                    Assert.That(lsx / lsy, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze - 1e-4f), what + ": squeeze floor");
+                    Assert.That(lnameW * lsx, Is.LessThanOrEqualTo(lroom + 0.01f), what + ": the long name fits whole");
+                    Assert.That(lsy, Is.LessThanOrEqualTo(1f + 1e-4f), what + ": never stretched");
+                    Assert.That(lsx, Is.LessThan(sx), what + ": a longer name is squeezed more");
+
+                    // A longer name never gets a narrower plate
+                    Assert.That(bw, Is.LessThanOrEqualTo(lw + 1e-3f), what + ": monotone");
+                }
+            }
+        }
+
+        // review B429: the production path, Fit (width first, then both ways): its boundaries, the empty and the very
+        // long name, no room at all, and nothing that is not a number
+        [Test]
+        public void NameFitBoundariesStayFiniteWholeAndProportioned()
+        {
+            void Fit(float nameW, float room, out float sx, out float sy) => HudNameFit.Fit(nameW, room, out sx, out sy);
+
+            // Fits (also exactly): untouched
+            Fit(100f, 100f, out float sx, out float sy);
+            Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "exactly fits");
+            Fit(99f, 100f, out sx, out sy);
+            Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "fits");
+
+            // Empty (no width), zero and negative: untouched
+            foreach (float empty in new[] { 0f, -1f })
+            {
+                Fit(empty, 40f, out sx, out sy);
+                Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "an empty name is not squeezed");
+            }
+
+            // Just too wide: narrower letters only, exactly to the room
+            Fit(100f, 90f, out sx, out sy);
+            Assert.That(sx, Is.EqualTo(0.9f).Within(1e-4f), "just too wide: squeezed to the room");
+            Assert.That(sy, Is.EqualTo(1f), "just too wide: not shrunk");
+
+            // Exactly at the floor: still letters only
+            Fit(100f, 60f, out sx, out sy);
+            Assert.That(sx, Is.EqualTo(HudNameFit.FloorSqueeze).Within(1e-4f), "at the floor");
+            Assert.That(sy, Is.EqualTo(1f), "at the floor: not shrunk");
+
+            // Past the floor: the width goes on, the height follows so the letters keep the floor's proportion
+            Fit(100f, 50f, out sx, out sy);
+            Assert.That(sx, Is.EqualTo(0.5f).Within(1e-4f), "past the floor: narrower");
+            Assert.That(sy, Is.EqualTo(0.5f / HudNameFit.FloorSqueeze).Within(1e-4f), "past the floor: shrunk in proportion");
+
+            // Very long names, little room, no room, a room that is not a number: finite, whole (down to the smallest
+            // whole name, 5 % of a name), never below the floor's proportion, never stretched
+            foreach (float nameW in new[] { 100f, 1000f, 100000f, 1e9f })
+                foreach (float room in new[] { 80f, 8f, 0f, -20f, float.NaN })
+                {
+                    Fit(nameW, room, out sx, out sy);
+                    string what = $"name {nameW} px, room {room} px";
+                    Assert.That(float.IsFinite(sx) && float.IsFinite(sy), Is.True, what + ": finite");
+                    Assert.That(sx, Is.GreaterThan(0f), what + ": drawn");
+                    Assert.That(sx, Is.LessThanOrEqualTo(1f), what + ": never stretched wider");
+                    Assert.That(sy, Is.LessThanOrEqualTo(1f), what + ": never stretched taller");
+                    Assert.That(sx / sy, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze - 1e-4f), what + ": letters no narrower than the floor");
+                    float whole = Mathf.Max(room > 0f ? room : 0f, nameW * 0.05f);
+                    Assert.That(nameW * sx, Is.LessThanOrEqualTo(whole + 0.01f), what + ": fits whole");
+                }
+
+            // A width that is not a number is not squeezed
+            Fit(float.NaN, 40f, out sx, out sy);
+            Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "a NaN width is not squeezed");
         }
     }
 }
