@@ -690,7 +690,7 @@ namespace FFXU.Runtime
         {
             if ((uint)scan > 255 || scan <= 1 || IsScanTapBusy(scan, now)) return false;
             int queued = _queued[scan];
-            TapUpdates(scan, updates);
+            TapUpdates(scan, updates, quiet);
             return _queued[scan] > queued;
         }
 
