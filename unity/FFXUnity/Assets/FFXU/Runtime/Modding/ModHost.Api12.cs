@@ -290,6 +290,8 @@ namespace FFXU.Modding
             ["no party member could take AP"] = "no AP was given",
             ["no item could be added"] = "no item added",
             ["inventory is full"] = "inventory full",
+            ["the inventory is full"] = "inventory full",
+            ["a key item the game checks for: press again to confirm"] = "press again to confirm",
             ["no next sphere level in the kernel table"] = "no next S.Lv",
             ["the game learned letters that were not asked for"] = "extra letters",
         };

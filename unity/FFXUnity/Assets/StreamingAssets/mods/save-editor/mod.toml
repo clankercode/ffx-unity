@@ -1,11 +1,12 @@
-# FFXU's own Lua mod (docs/modding.md, API 26): save-block editor (slice 1: party availability & slots,
-# Kimahri's Ronso Rages, Omega Ruins chests and 12-chest minigame flags). Edits the running game's save block
-# (written by the next in-game save), never .dat files on disk. Off until Settings › Mods turns it on, and edit
-# sections stay collapsed and greyed while Settings › Mods › "Allow cheat mods" is off.
+# FFXU's own Lua mod (docs/modding.md, API 36): save-block editor. Slice 1: party availability & slots, Kimahri's
+# Ronso Rages, Omega Ruins chests and 12-chest minigame flags. Slice 4: items (0-99, the game's 112 bag slots), key
+# items and Al Bhed Primers in a window over the game. Edits the running game's save block (written by the next
+# in-game save), never .dat files on disk. Off until Settings › Mods turns it on, and edit sections stay collapsed
+# and greyed while Settings › Mods › "Allow cheat mods" is off.
 id = "save-editor"
 name = "Save Editor"
-version = "1.0.0"
-api = 26
+version = "1.1.0"
+api = 36
 enabled = false
 cheats = true
-description = "Edit the running game's save block: party availability/slots, Kimahri's Ronso Rages, and Omega Ruins chest & minigame flags."
+description = "Edit the running game's save block: party, Kimahri's Ronso Rages, Omega Ruins flags, items, key items and primers."
