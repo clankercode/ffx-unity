@@ -1196,6 +1196,7 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation
     census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)

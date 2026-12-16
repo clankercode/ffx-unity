@@ -403,6 +403,13 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
   drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
   crop and light chosen.
 
+## Character outfits
+
+Settings › Graphics › Character models (lanes B302, B439, `Runtime/Look/ModelDetail/README.md`): Yuna is
+FFX / FFX-2 / Wedding dress, Rikku FFX / FFX-2. `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; a bare
+`--x2-yuna` means FFX-2) and `--x2-rikku[=on|off]` pick them for a run and lock the row; `--no-x2-data` acts as if
+`FFX2_Data.vbf` were missing (the FFX-2 buttons grey out; the wedding dress is FFX data and stays).
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
@@ -1038,6 +1045,25 @@ first target (characters without it Attack), then flees,
 and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
 something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
 It saves `flee-results.png` while the results show.
+
+Stolen goods on the results (lane B430, `Runtime/UI/BattleEndView.cs`): the results list what the party stole under a
+STOLEN heading of their own, apart from the drops and never in the 3D spoil tray: one row per thief and item (the
+thief's name, the item, `×count`; at most 8 rows, then `+N more`) and one row per thief for gil taken with Mug (`name`,
+`N gil`), which is never added to the gil won. The rows come from the game's own steal records (`ffxu_battle_stolen`:
+thief, item, count and gil for every steal and Mug, taken by a hook on the command calculation, `MsCalcCommand`,
+because the game clears its steal flags within an update; the records stay through the results screen, which the game
+shows once its battle state is gone, until the next battle), not from the bag's counts, so a steal into a stack of 99
+shows too. A battle with only a steal keeps its results: the empty skip counts the recorded steals. With
+`--battle-ui-command=Steal` the self-test's line ends `stolen N, listed R (...)` (`results-*.png` of a won battle and
+`flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
+`--battle-ui-then-load` (lane B430's review), with `--battle-ui-command=Steal`, makes a quick save in the field before
+the battle, and once the command's steal is recorded, loads that save from inside the battle (the battle is left first,
+lane B148). Back on the field it sets the battle party of `--party` with the thief swapped for the first reserve, asks
+for the same battle again and fights it out with Confirm to its results, and passes only when that battle's first
+command window shows no steal in the view and its results list none (`next-battle-results.png`): a load, like a flee or
+a win, must not carry the steals of the battle before into the next one, and the thief out of the party keeps the next
+battle from taking a new one. The quick save goes to the run's own save folder; allow about 400 s
+(`--selftest-timeout=400`).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1635,17 +1661,34 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
+mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
 tools/native.sh install-unity" (the player also logs that warning once per run). Then:
-- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices; default `0`, or `0,1,2,3,4,5,6` with
+  `--capture-kill`, so whichever member strikes first captures) before the battle (no
   developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
   Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
   captures show a label (picture `TAG.png`, default `capture.png`);
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
+  presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
+  again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
+  died (none dropped) and its arena row's count must go up by one; in `no-capture` no word may start and no count may
+  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
+  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
+  `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
+  away).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
+  it (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
+  `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
+  each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
+  from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a

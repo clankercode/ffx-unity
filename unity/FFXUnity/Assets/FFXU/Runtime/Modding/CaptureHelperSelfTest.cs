@@ -1,10 +1,12 @@
 // FFXU (lane B291, capture-helper): live self-check for mod API 13 and the bundled capture-helper Lua mod.
+// Lane B412: --capture-kill attacks once and checks the CAPTURED float word (mod API 32) against the arena's counts.
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
@@ -17,8 +19,9 @@ namespace FFXU.Modding
 {
     /// <summary>
     /// <c>--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus
-    /// [--give-capture=CHR[,CHR...]] [--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]</c>: isolates
-    /// the bundled <c>capture-helper</c> mod (copied with <c>enabled = true</c>) and checks, in the battle asked for:
+    /// [--give-capture=CHR[,CHR...]] [--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]
+    /// [--capture-kill [--capture-effect=ring|net] [--capture-clip=S]]</c>: isolates the bundled <c>capture-helper</c>
+    /// mod (copied with <c>enabled = true</c>) and checks, in the battle asked for:
     /// <list type="bullet">
     /// <item><c>capture</c>: Capture is put on the weapons of <c>--give-capture</c> (default 0) before the battle (the
     /// native side allows it only in this check). The first three must read ready, and exactly the living enemies that
@@ -26,6 +29,11 @@ namespace FFXU.Modding
     /// <item><c>no-capture</c>: no grant; the first three must read not ready and no label is shown.</item>
     /// <item><c>--capture-cost=S</c> (either mode): S seconds each of the mod off, on, off, on in the battle: the
     /// mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).</item>
+    /// <item><c>--capture-kill</c> (either mode, lane B412): Supercharge on, then Confirm at each command window until
+    /// a fiend dies. In <c>capture</c> exactly one CAPTURED word must start over the fiend that died (none dropped)
+    /// and its arena row's count must go up by one; in <c>no-capture</c> no word may start and no count may move.
+    /// Stills <c>TAG-captured-1..4.png</c> over the word; with boss-bars, <c>TAG-overkill-1..2.png</c> and the
+    /// OVERKILL float in the log. <see cref="CaptureKill"/>.</item>
     /// </list>
     /// </summary>
     internal sealed class CaptureHelperSelfTest : MonoBehaviour
@@ -36,8 +44,14 @@ namespace FFXU.Modding
 
         private string _mode = "";
         private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
-        private int _costSeconds;
+        private int _costSeconds, _clipSeconds;
         private bool _withBossBars, _withEncounters, _fieldShot, _forceClassic;
+        /// <summary>Lane B412: attack once after the badge checks and check the CAPTURED word.</summary>
+        private bool _doKill;
+        /// <summary><c>--capture-effect</c>: <c>ring</c>, <c>net</c> or empty (the setting stays as it is).</summary>
+        private string _effect = "";
+        /// <summary>What <see cref="CaptureKill"/> found, for the PASS line.</summary>
+        private string _killLine = "";
         private bool _started, _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -61,6 +75,14 @@ namespace FFXU.Modding
             test._withEncounters = GameSettings.HasFlag(cmdArgs, "capture-with-encounters");
             test._fieldShot = GameSettings.HasFlag(cmdArgs, "capture-field-shot");
             test._forceClassic = GameSettings.HasFlag(cmdArgs, "capture-classic");
+            test._doKill = GameSettings.HasFlag(cmdArgs, "capture-kill");
+            test._effect = (GameSettings.Arg("capture-effect") ?? "").Trim().ToLowerInvariant();
+            if (test._effect.Length > 0 && test._effect != "ring" && test._effect != "net")
+            {
+                test.Finish(false, $"unknown --capture-effect '{test._effect}' (use ring or net)");
+                return;
+            }
+            test._clipSeconds = GameSettings.Int("capture-clip", 0);
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -164,6 +186,13 @@ namespace FFXU.Modding
             var mod = mods.Host.Find(ModId);
             if (!mod.Running) { Finish(false, "capture-helper failed: " + mod.Error); yield break; }
             Debug.Log("ffx selftest capture-helper: mod loaded and running");
+            if (_effect.Length > 0)
+            {
+                // The choice is the player's setting: written as Settings › Mods writes it, before any word can play
+                if (!mods.Host.SetModSettingValue(ModId, "effect", _effect))
+                { Finish(false, $"capture-helper has no 'effect' setting to set to {_effect}"); yield break; }
+                Debug.Log($"ffx selftest capture-helper: captured effect set to {_effect} ({mods.Host.FormatModSetting(ModId, "effect")})");
+            }
 
             if (GameSettings.Arg("battle") is not { Length: > 0 } battleArg) { Finish(false, "--battle=F,G,N is needed"); yield break; }
             string[] parts = battleArg.Split(',');
@@ -196,8 +225,10 @@ namespace FFXU.Modding
 
             if (_mode == "capture")
             {
+                // A kill must count from whichever member strikes first, so --capture-kill arms every member
+                // (developer save 7's front line is Tidus and Lulu, 0 and 4)
                 var chrs = new List<byte>();
-                foreach (var c in (GameSettings.Arg("give-capture") ?? "0").Split(','))
+                foreach (var c in (GameSettings.Arg("give-capture") ?? (_doKill ? "0,1,2,3,4,5,6" : "0")).Split(','))
                 {
                     if (!byte.TryParse(c.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte chr) || chr > 17)
                     { Finish(false, $"--give-capture: '{c}' is not a character 0-17"); yield break; }
@@ -246,6 +277,12 @@ namespace FFXU.Modding
             if (!wantReady && mods.Host.Badges.CountForMod(ModId) != 0) { Finish(false, "capture badge shown without a capture weapon: " + Describe(mods)); yield break; }
             yield return Shot(string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag);
 
+            if (_doKill)
+            {
+                yield return CaptureKill(host, mods, wantReady, deadline);
+                if (_finish) yield break;
+            }
+
             var costLines = new List<string>();
             if (_costSeconds > 0)
             {
@@ -253,7 +290,296 @@ namespace FFXU.Modding
                 if (_finish) yield break;
             }
             Finish(true, $"{_mode} ok ({enemies} enemies, {arena} arena fiends, {labels} labels): {Describe(mods)}"
+                + (_killLine.Length > 0 ? " | " + _killLine : "")
                 + (costLines.Count > 0 ? " | cost " + string.Join(" | ", costLines) : ""));
+        }
+
+        // ---- lane B412: one attack, the CAPTURED word and the arena's count -----------------------------------------
+
+        private const int F2Supercharge = 0x3c, ConfirmKey = 0x1c;
+        /// <summary>The mod's word: it starts to condense at 0.12 s, its seal lands at 0.34 s, it holds to 1.36 s and is gone at 2.11 s.</summary>
+        private const float WordGoneSec = 2.11f;
+        /// <summary>Stills over the word, each this many seconds after it started (lane B412's two styles look their part in each).</summary>
+        private static readonly float[] WordStillAges = { 0.15f, 0.36f, 0.80f, 1.70f };
+        private static readonly string[] WordStillNames =
+        {
+            "the ring or the net closing in over the fiend; the word is only beginning to show",
+            "the seal landed with its bloom; the word nearly settled",
+            "the word held over the fiend's middle, the ring's ripple out and its motes rising",
+            "the word rising away and fading",
+        };
+        /// <summary>Stills over an OVERKILL (with boss-bars), each this many seconds after it was first seen.</summary>
+        private static readonly float[] OverkillStillAges = { 0.30f, 2.0f };
+        private static readonly string[] OverkillStillNames = { "OVERKILL at its peak, with the CAPTURED word over the fiend", "OVERKILL burning away" };
+
+        private static int ArenaSum(ModState s)
+        {
+            int sum = 0;
+            foreach (int c in s.ArenaCaptures) sum += c;
+            return sum;
+        }
+
+        /// <summary>The arena rows whose count moved since <paramref name="before"/> (lane B412's evidence that the game counted a capture).</summary>
+        private static string ArenaChanges(int[] before, ModState s)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < before.Length && i < s.ArenaCaptures.Length; i++)
+            {
+                if (before[i] == s.ArenaCaptures[i]) continue;
+                if (sb.Length > 0) sb.Append(", ");
+                sb.Append("row ").Append(i).Append(": ").Append(before[i]).Append(" -> ").Append(s.ArenaCaptures[i]);
+            }
+            return sb.Length > 0 ? sb.ToString() : "no count moved";
+        }
+
+        /// <summary>
+        /// Of the enemies alive when the check began (<paramref name="atStart"/>), those no longer alive now are added to
+        /// <paramref name="died"/>, each named in <paramref name="why"/>: read dead, gone from the list, or (how the game
+        /// shows a fiend as it dies, measured live on developer save 7: still listed and not yet dead) off the arena's list.
+        /// </summary>
+        private static void NoteDied(ModState s, IReadOnlyCollection<int> atStart, HashSet<int> died, StringBuilder why)
+        {
+            foreach (int idx in atStart)
+            {
+                if (died.Contains(idx)) continue;
+                ModBattler b = default;
+                bool listed = false;
+                foreach (var x in s.Battlers) if (x.Index == idx) { b = x; listed = true; break; }
+                string how = !listed ? "gone from the list" : b.Dead ? "read dead" : b.ArenaId < 0 ? "still listed as alive, but off the arena's list" : null;
+                if (how == null) continue;
+                died.Add(idx);
+                if (why.Length > 0) why.Append("; ");
+                why.Append("battler ").Append(idx).Append(' ').Append(how);
+            }
+        }
+
+        private static string Secs(double since, double now) => since >= 0 ? (now - since).ToString("F3", CultureInfo.InvariantCulture) + " s" : "?";
+
+        /// <summary>The frame of a clip whose time is nearest to <paramref name="t"/> (-1 when the clip is empty).</summary>
+        private static int NearestFrame(IList<double> times, double t)
+        {
+            int best = -1;
+            double bestGap = double.PositiveInfinity;
+            for (int k = 0; k < times.Count; k++)
+            {
+                double gap = Math.Abs(times[k] - t);
+                if (gap < bestGap) { bestGap = gap; best = k; }
+            }
+            return best;
+        }
+
+        /// <summary>A clip frame (JPEG, at most 1280 px wide) as the still's PNG.</summary>
+        private void JpegToPng(string source, string target)
+        {
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                if (!tex.LoadImage(File.ReadAllBytes(source))) throw new IOException("could not read " + source);
+                File.WriteAllBytes(target, tex.EncodeToPNG());
+            }
+            finally { Destroy(tex); }
+        }
+
+        /// <summary>
+        /// Lane B412 (either mode): Supercharge on, then Confirm at each command window until a fiend dies. It watches for
+        /// the CAPTURED word and the arena's counts, and takes stills over the word (straight from the screen, or from
+        /// the clip's frames with <c>--capture-clip</c>). A fiend counts as died when one of those alive at the start is
+        /// read dead, gone from the list, or off the arena's list (see <see cref="NoteDied"/>). To pass, exactly one
+        /// fiend must have died; in <c>capture</c> exactly one word must have started over it (none dropped) and its arena
+        /// row's count gone up by one; in <c>no-capture</c> no word may start and no count may move. What it found goes
+        /// into <see cref="_killLine"/>.
+        /// </summary>
+        private IEnumerator CaptureKill(GameHost host, ModRuntime mods, bool capture, double deadline)
+        {
+            string tag = string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag;
+            var state = mods.State;
+            var arenaBefore = (int[])state.ArenaCaptures.Clone();
+            int sumBefore = ArenaSum(state);
+            var rowBefore = new Dictionary<int, (int Arena, int Captures)>();
+            foreach (var b in state.Battlers)
+                if (b.Enemy && !b.Dead) rowBefore[b.Index] = (b.ArenaId, b.Captures);
+            int started0 = mods.FloatWordsStarted, dropped0 = mods.FloatWordsDropped;
+            Debug.Log($"ffx selftest capture-helper: kill: {rowBefore.Count} enemies alive, arena count {sumBefore}, words started {started0}, dropped {dropped0}: {Describe(mods)}");
+            if (rowBefore.Count == 0) { Finish(false, "no living enemy to attack: " + Describe(mods)); yield break; }
+            var deadSet = new HashSet<int>();
+
+            // Supercharge (F2): the hit is 9,999, so one attack kills a fiend
+            if (host.View.Current is { } s0 && !s0.Boosters.Powerup) host.Tap(F2Supercharge);
+            double settle = Time.realtimeSinceStartupAsDouble + 0.3;
+            while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+            if (host.View.Current is not { Boosters: { Powerup: true } })
+            { Finish(false, "Supercharge (F2) did not switch on: " + Describe(mods)); yield break; }
+
+            var clip = _clipSeconds > 0 ? new BossBarsSelfTest.FrameClip() : null;
+            string clipDir = clip != null ? Path.Combine(_shots, tag + "-kill-clip") : null;
+            Coroutine clipCo = clip != null ? StartCoroutine(clip.Record(clipDir, _clipSeconds)) : null;
+
+            var stills = new List<string>();
+            bool dead = false, sawWord = false, sawOverkill = false, secondTap = false, done = false;
+            double deadAt = -1, wordSeenAt = -1, wordStart = -1, wordSeenAge = 0f, overkillStart = -1;
+            int wordBattler = -1, taps = 0, attacks = 0, wordStill = 0, overkillStill = 0;
+            double nextTapAt = Time.realtimeSinceStartupAsDouble + 0.5;
+            double end = Math.Min(deadline - 8.0, Time.realtimeSinceStartupAsDouble + Math.Max(40.0, _clipSeconds + 12.0));
+            while (!done && Time.realtimeSinceStartupAsDouble < end)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                var s = host.View.Current;
+                var view = mods.HudView;
+
+                // While the battle runs: a fiend that was alive at the start and is no longer (the list empties when it ends)
+                var diedNow = new StringBuilder();
+                if (!dead && state.Battle) NoteDied(mods.State, rowBefore.Keys, deadSet, diedNow);
+                if (!dead && deadSet.Count > 0)
+                {
+                    dead = true;
+                    deadAt = now;
+                    Debug.Log($"ffx selftest capture-helper: kill: a fiend died: {diedNow}; arena {ArenaChanges(arenaBefore, state)}; "
+                        + $"words started {mods.FloatWordsStarted - started0}, dropped {mods.FloatWordsDropped - dropped0}");
+                }
+                if (!sawWord && view != null && view.TryGetLiveFloatWord(ModId, -1, view.AnimNow, out var info))
+                {
+                    sawWord = true;
+                    wordSeenAt = now;
+                    wordSeenAge = info.Age;
+                    wordStart = view.AnimNow - info.Age;
+                    wordBattler = info.Battler;
+                    view.CanvasSize(out float cw, out float ch);
+                    string where = mods.TryGetBattlerPoints(info.Battler, cw, ch, out var pt)
+                        ? $"head=({pt.HeadX:F0},{pt.HeadY:F0}) centre=({pt.CentreX:F0},{pt.CentreY:F0}) reach={pt.Reach:F0} px depth={pt.Depth:F1}"
+                        : "its fiend is no longer drawn";
+                    Debug.Log($"ffx selftest capture-helper: kill: word '{info.Text}' seen over battler {info.Battler} ({info.Style}), age {info.Age:F3} s, "
+                        + $"alpha {info.Alpha:F2}: x={info.X:F0} y={info.Y:F0} reach={info.Reach:F0} px on the {cw:F0}x{ch:F0} canvas; the battler now: {where}; "
+                        + $"{Secs(deadAt, now)} after its death was first seen");
+                }
+                if (!sawOverkill && _withBossBars && view != null && view.TryFindLiveFloat(BossBarsId, view.AnimNow, out var ov, ModHudFloatKind.Overkill))
+                {
+                    sawOverkill = true;
+                    overkillStart = view.AnimNow;
+                    Debug.Log($"ffx selftest capture-helper: kill: OVERKILL float seen (-{ov.Value}, style {ov.OverkillStyle}, scale {ov.BaseScale:F2}), "
+                        + $"{Secs(deadAt, now)} after the death was first seen");
+                }
+
+                // Stills straight from the screen while no clip runs (a clip takes the screen itself, at the end of each frame)
+                if (clip == null)
+                {
+                    if (sawWord && wordStill < WordStillAges.Length && wordSeenAge + now - wordSeenAt >= WordStillAges[wordStill])
+                    {
+                        string name = $"{tag}-captured-{wordStill + 1}";
+                        ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
+                        string at = WordPlace(mods, wordStart, now);
+                        stills.Add($"{name}.png: {WordStillNames[wordStill]} (word age {now - wordStart:F2} s; {at})");
+                        wordStill++;
+                    }
+                    if (sawOverkill && overkillStill < OverkillStillAges.Length && now - overkillStart >= OverkillStillAges[overkillStill])
+                    {
+                        string name = $"{tag}-overkill-{overkillStill + 1}";
+                        ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
+                        stills.Add($"{name}.png: {OverkillStillNames[overkillStill]} ({now - overkillStart:F2} s after the OVERKILL float was first seen)");
+                        overkillStill++;
+                    }
+                }
+
+                // The attack: Confirm picks Attack at the command window and its target after. An attack that misses is
+                // simply tried again at the next command window; one that lands is left to finish.
+                if (!dead && !sawWord && s != null && s.World.Battle && s.Menus.BattleWindow != 0 && now >= nextTapAt
+                    && SelfTestInput.TapIfIdle(host, ConfirmKey, 2))
+                {
+                    if (!secondTap) attacks++;
+                    Debug.Log($"ffx selftest capture-helper: kill: confirm {taps + 1} ({(secondTap ? "the target" : "Attack")}) on battle window {s.Menus.BattleWindow}, battler {s.Menus.BattleCharacter}");
+                    taps++;
+                    nextTapAt = now + (secondTap ? 4.0 : 0.35);
+                    secondTap = !secondTap;
+                }
+
+                // Done once the word has played out, or 3 s after a death that brought no word
+                done = sawWord ? now - wordSeenAt >= WordGoneSec + 0.5 : dead && now - deadAt >= 3.0;
+                yield return null;
+            }
+
+            if (clipCo != null)
+            {
+                yield return clipCo;
+                Debug.Log($"ffx selftest capture-helper: kill: clip {clipDir} frames={clip.Kept} median={clip.Median:F1}ms p95={clip.P95:F1}ms");
+                // When each frame was taken, and how old the word and the OVERKILL float were in it
+                var csv = new StringBuilder("frame,time,word_age,overkill_age\n");
+                for (int k = 0; k < clip.Times.Count; k++)
+                {
+                    csv.Append(k).Append(',').Append(clip.Times[k].ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                        .Append(wordStart >= 0 ? (clip.Times[k] - wordStart).ToString("F4", CultureInfo.InvariantCulture) : "").Append(',')
+                        .Append(overkillStart >= 0 ? (clip.Times[k] - overkillStart).ToString("F4", CultureInfo.InvariantCulture) : "").Append('\n');
+                }
+                File.WriteAllText(Path.Combine(clipDir, "frames.csv"), csv.ToString());
+                for (int i = 0; i < WordStillAges.Length; i++)
+                {
+                    int k = NearestFrame(clip.Times, wordStart + WordStillAges[i]);
+                    if (!sawWord || k < 0) continue;
+                    string name = $"{tag}-captured-{i + 1}";
+                    JpegToPng(Path.Combine(clipDir, $"{k:0000}.jpg"), Path.Combine(_shots, name + ".png"));
+                    stills.Add($"{name}.png (clip frame {k:0000}): {WordStillNames[i]} (word age {clip.Times[k] - wordStart:F2} s; {WordPlace(mods, wordStart, clip.Times[k])})");
+                }
+                for (int i = 0; i < OverkillStillAges.Length; i++)
+                {
+                    int k = NearestFrame(clip.Times, overkillStart + OverkillStillAges[i]);
+                    if (!sawOverkill || k < 0) continue;
+                    string name = $"{tag}-overkill-{i + 1}";
+                    JpegToPng(Path.Combine(clipDir, $"{k:0000}.jpg"), Path.Combine(_shots, name + ".png"));
+                    stills.Add($"{name}.png (clip frame {k:0000}): {OverkillStillNames[i]} ({clip.Times[k] - overkillStart:F2} s after the OVERKILL float was first seen)");
+                }
+            }
+            else if (stills.Count > 0)
+            {
+                // The screenshots are written after their frames: give them time before the run quits
+                double written = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (Time.realtimeSinceStartupAsDouble < written) yield return null;
+            }
+
+            int started = mods.FloatWordsStarted - started0, dropped = mods.FloatWordsDropped - dropped0;
+            int deadCount = deadSet.Count;
+            string deadText = string.Join(", ", deadSet);
+            int diedIndex = -1;
+            foreach (int idx in deadSet) diedIndex = idx;
+            string arena = ArenaChanges(arenaBefore, state);
+            _killLine = $"kill: {deadCount} dead ({deadText}); CAPTURED words started {started}, dropped {dropped}; arena {arena}"
+                + (sawOverkill ? "; OVERKILL float seen" : "") + $"; {attacks} attack(s), {taps} confirms";
+            foreach (string still in stills) Debug.Log("ffx selftest capture-helper: picture " + still);
+
+            if (!dead && !sawWord)
+            { Finish(false, $"no fiend died in {attacks} attack(s) ({taps} confirms): {_killLine}: {Describe(mods)}"); yield break; }
+            if (deadCount != 1)
+            { Finish(false, $"{deadCount} fiends died, not the one this check attacks: {_killLine}"); yield break; }
+            bool wasKnown = rowBefore.TryGetValue(diedIndex, out var was);
+            int rowDelta = wasKnown && was.Arena >= 0 && was.Arena < arenaBefore.Length ? state.ArenaCaptures[was.Arena] - arenaBefore[was.Arena] : 0;
+            int sumDelta = ArenaSum(state) - sumBefore;
+            if (capture)
+            {
+                if (started != 1)
+                { Finish(false, $"expected exactly one CAPTURED word over the captured fiend, got {started} started ({dropped} dropped): {_killLine}"); yield break; }
+                if (dropped != 0)
+                { Finish(false, $"a CAPTURED word was dropped: its fiend was not on screen when the word arrived: {_killLine}"); yield break; }
+                if (wordBattler != diedIndex)
+                { Finish(false, $"the CAPTURED word played over battler {wordBattler}, but battler {diedIndex} died: {_killLine}"); yield break; }
+                if (!wasKnown || was.Arena < 0)
+                { Finish(false, $"the fiend that died (battler {diedIndex}) did not read as an arena fiend before it died, yet a word played: {_killLine}"); yield break; }
+                if (rowDelta != 1 || sumDelta != 1)
+                { Finish(false, $"the dead fiend's arena row {was.Arena} moved by {rowDelta} and the arena's counts by {sumDelta} in all, not by one: {_killLine}"); yield break; }
+            }
+            else
+            {
+                if (started != 0 || dropped != 0)
+                { Finish(false, $"a CAPTURED word started without a Capture weapon: {_killLine}"); yield break; }
+                if (sumDelta != 0)
+                { Finish(false, $"the arena's counts moved without a Capture weapon: {_killLine}"); yield break; }
+            }
+            Debug.Log("ffx selftest capture-helper: kill ok: " + _killLine);
+        }
+
+        /// <summary>Where the word is at <paramref name="t"/> (canvas pixels, alpha, rise): what a still of that moment holds.</summary>
+        private static string WordPlace(ModRuntime mods, double wordStart, double t)
+        {
+            var view = mods.HudView;
+            if (view == null || !view.TryGetLiveFloatWord(ModId, -1, t, out var w)) return "the word is no longer live";
+            HudFloatWordAnim.Word((float)(t - wordStart), 0.9f, out float alpha, out float scale, out _, out _, out float rise);
+            return $"word at x={w.X:F0} y={w.Y:F0} reach={w.Reach:F0} px, alpha {alpha:F2}, scale {scale:F2}, rise {rise:F2}";
         }
 
         private static ProfilerRecorder Recorder(string name)
