@@ -1,0 +1,342 @@
+// FFXU (lane B473, mods-requests-2): mod API 41 — the arena fiends of the region the room lies in. A room's region
+// comes from its random encounters (the battle fields the enemy editor reads from the game folder) and from the
+// arena's own list (the running game's, once a save is loaded): the Area Conquest area of the lowest arena row among
+// the room's monsters, with every row of that area.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using FFXU.Interop;
+using FFXU.Runtime.UI.Arena;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// The region of a room, as pure functions over what the game gives: the enemy editor's JSON of a map's battle
+    /// fields (lane B134's reads) and the arena list (lane B289's table). Nothing here touches the game.
+    /// </summary>
+    public static class ArenaRegion
+    {
+        private static readonly int[] None = new int[0];
+
+        /// <summary>The battle fields a map's random encounters roll (<c>current_fields</c> of the fields list), in the
+        /// game's order; empty when the JSON does not say.</summary>
+        public static int[] CurrentFields(string? fieldsJson)
+        {
+            try
+            {
+                if (fieldsJson is null || JObject.Parse(fieldsJson)["current_fields"] is not JArray fields) return None;
+                var r = new List<int>(fields.Count);
+                foreach (JToken? f in fields) r.Add((int)Number(f));
+                return r.ToArray();
+            }
+            catch (Exception e) when (Bad(e)) { return None; }
+        }
+
+        /// <summary>
+        /// The monsters (their numbers in the kernel's list) a field's random encounters can hold: every monster of
+        /// every formation that has a weight, in every group that has a rate, each once and ascending; empty when the
+        /// JSON does not say.
+        /// </summary>
+        public static int[] FieldMonsters(string? fieldJson)
+        {
+            try
+            {
+                if (fieldJson is null || JObject.Parse(fieldJson)["groups"] is not JArray groups) return None;
+                var r = new SortedSet<int>();
+                foreach (JToken? g in groups)
+                {
+                    if (g is not JObject group || Number(group["rate"]) <= 0 || group["formations"] is not JArray formations) continue;
+                    foreach (JToken? f in formations)
+                    {
+                        if (f is not JObject formation || Number(formation["weight"]) <= 0 || formation["monsters"] is not JArray monsters) continue;
+                        // a formation slot can be empty (id null); a monster's id is 0x1000 | its number
+                        foreach (JToken? m in monsters)
+                        {
+                            if (!(m is JObject monster) || !(monster["id"] is JValue id) || id.Type == JTokenType.Null) continue;
+                            long number = Number(id) & 0xfff;
+                            if (number > 0) r.Add((int)number);
+                        }
+                    }
+                }
+                var found = new int[r.Count];
+                r.CopyTo(found);
+                return found;
+            }
+            catch (Exception e) when (Bad(e)) { return None; }
+        }
+
+        /// <summary>
+        /// The region of a room whose random encounters hold <paramref name="roomMonsters"/>: the Area Conquest area
+        /// of the lowest arena row whose own monster is among them, and the arena rows of that area in the list's
+        /// order. True with area 0 and no rows when none of the room's monsters is an arena fiend (a town, a boss
+        /// room); false while the arena's list was not read.
+        /// </summary>
+        public static bool Resolve(IList<int>? roomMonsters, IList<int>? arenaMonsters, IList<int>? arenaAreas, out int area, out int[] rows)
+        {
+            var found = new List<int>();
+            bool known = ResolveInto(roomMonsters, arenaMonsters, arenaAreas, found, out area);
+            rows = found.ToArray();
+            return known;
+        }
+
+        /// <summary><see cref="Resolve"/> into a list that is cleared first (the tracker's, so a game update allocates nothing).</summary>
+        public static bool ResolveInto(IList<int>? roomMonsters, IList<int>? arenaMonsters, IList<int>? arenaAreas, List<int> rows, out int area)
+        {
+            rows.Clear();
+            area = 0;
+            if (arenaMonsters == null || arenaAreas == null) return false;
+            int n = Math.Min(arenaMonsters.Count, arenaAreas.Count);
+            // the list is read by its areas: the rows of one area follow each other, so the first row found names it
+            int found = 0;
+            if (roomMonsters != null)
+                for (int row = 0; row < n && found == 0; row++)
+                {
+                    int id = arenaMonsters[row], a = arenaAreas[row];
+                    if (id <= 0 || a <= 0 || a >= ArenaCapturesState.AreaOriginal) continue; // no fiend, or a creation's area
+                    for (int i = 0; i < roomMonsters.Count; i++)
+                        if (roomMonsters[i] == id) { found = a; break; }
+                }
+            if (found == 0) return true;
+            for (int row = 0; row < n; row++)
+                if (arenaAreas[row] == found) rows.Add(row);
+            area = found;
+            return true;
+        }
+
+        /// <summary>
+        /// Copies the arena list's own monster per row into the state (the row's place in the list is its number);
+        /// true when a row changed, or when the list was not known before (then <see cref="ModState.ArenaMonstersVersion"/>
+        /// moved).
+        /// </summary>
+        public static bool ReadArenaList(ModState state, ArenaCapturesState list)
+        {
+            var monsters = state.ArenaMonsters;
+            bool changed = !state.ArenaMonstersKnown && list.EntryCount > 0;
+            for (int i = 0; i < list.EntryCount && i < list.Entries.Length; i++)
+            {
+                ArenaMonsterEntry e = list.Entries[i];
+                if (e.Index >= monsters.Length) continue;
+                int id = e.MonsterId & 0xfff;
+                if (monsters[e.Index] == id) continue;
+                monsters[e.Index] = id;
+                changed = true;
+            }
+            if (list.EntryCount > 0) state.ArenaMonstersKnown = true;
+            if (changed) state.ArenaMonstersVersion++;
+            return changed;
+        }
+
+        /// <summary>A JSON value as a whole number (0 when it is not one): a count, a rate, a weight, an id.</summary>
+        private static long Number(JToken? t)
+        {
+            if (!(t is JValue v)) return 0;
+            if (v.Type == JTokenType.Integer) return (long)v;
+            return v.Type == JTokenType.Float ? (long)(double)v : 0;
+        }
+
+        private static bool Bad(Exception e) => e is JsonException || e is OverflowException || e is FormatException || e is InvalidCastException;
+    }
+
+    /// <summary>One read of a room's random encounters.</summary>
+    public sealed class ArenaRegionRead
+    {
+        public int Map;
+        /// <summary>False when the game folder could not be read: the region stays unknown in this room.</summary>
+        public bool Ok;
+        /// <summary>The kernel numbers of the monsters the room's random encounters can hold, ascending.</summary>
+        public int[] Monsters = new int[0];
+        /// <summary>The monsters' names as the kernel lists them (by number); null when they were not read.</summary>
+        public IDictionary<int, string>? Names;
+    }
+
+    /// <summary>
+    /// Follows the region of the room the player is in: asks once per room (on a thread, through the runner) for the
+    /// room's random encounters, and finds the region from them and the arena list whenever either side arrives. A
+    /// room left before its answer came has its answer dropped; a read that failed leaves the region unknown until
+    /// another room is entered. All of it runs on the caller's thread except the read.
+    /// </summary>
+    public sealed class ArenaRegionTracker
+    {
+        public interface IReader
+        {
+            ArenaRegionRead Read(int map, string gameDir, string modsDir, string language);
+        }
+
+        private readonly Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>> _run;
+        private readonly List<int> _rows = new List<int>();
+        private Task<ArenaRegionRead>? _task;
+        private int _roomMap = -1;
+        private bool _roomKnown, _tried, _pending;
+        private int[] _monsters = new int[0];
+        private IDictionary<int, string>? _names;
+
+        /// <param name="run">Runs one read and gives its task (the thread pool; the tests hold the answers back).</param>
+        public ArenaRegionTracker(Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>>? run = null)
+        {
+            _run = run ?? (work => Task.Run(work));
+        }
+
+        /// <summary>Whether the region changed since the last call: one <c>arena_region_changed</c> is due.</summary>
+        public bool TakePending()
+        {
+            bool pending = _pending;
+            _pending = false;
+            return pending;
+        }
+
+        /// <summary>Brings <paramref name="state"/>'s region up to date for its map. Call it every game update.</summary>
+        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language)
+        {
+            int map = state.Map;
+            if (map != _roomMap)
+            {
+                // another room: the old room's region is not this one's, and its answer (if still on its way) is not either
+                _task = null;
+                _roomMap = map;
+                _roomKnown = false;
+                _tried = false;
+                _monsters = new int[0];
+                _names = null;
+            }
+            if (map > 0 && !_roomKnown && !_tried && _task == null)
+            {
+                _tried = true;
+                try { _task = _run(() => reader.Read(map, gameDir, modsDir, language)); Observe(_task); }
+                catch (Exception) { _task = null; } // the read could not be started: unknown in this room
+            }
+            if (_task is { IsCompleted: true } task)
+            {
+                _task = null;
+                if (task.Status == TaskStatus.RanToCompletion && task.Result is { Ok: true } read && read.Map == map)
+                {
+                    _roomKnown = true;
+                    _monsters = read.Monsters ?? new int[0];
+                    _names = read.Names;
+                }
+            }
+            Resolve(state);
+        }
+
+        /// <summary>Forgets the room and makes the region unknown (mods off, or no mod asks for API 41).</summary>
+        public void Reset(ModState state)
+        {
+            if (_roomMap < 0 && _task == null && !state.ArenaRegionKnown && state.ArenaRegionRows.Count == 0 && state.ArenaRegionNames.Count == 0) return;
+            _task = null;
+            _roomMap = -1;
+            _roomKnown = false;
+            _tried = false;
+            _monsters = new int[0];
+            _names = null;
+            state.ArenaRegionKnown = false;
+            state.ArenaRegionArea = 0;
+            state.ArenaRegionRows.Clear();
+            state.ArenaRegionNames.Clear();
+            state.ArenaRegionVersion++;
+            _pending = false;
+        }
+
+        private void Resolve(ModState state)
+        {
+            _rows.Clear();
+            int area = 0;
+            bool known = _roomKnown && ArenaRegion.ResolveInto(_monsters, state.ArenaMonstersKnown ? state.ArenaMonsters : null, state.ArenaAreas, _rows, out area);
+            var rows = state.ArenaRegionRows;
+            bool same = known == state.ArenaRegionKnown;
+            if (same && known)
+            {
+                same = area == state.ArenaRegionArea && rows.Count == _rows.Count;
+                for (int i = 0; same && i < _rows.Count; i++) same = rows[i] == _rows[i];
+            }
+            if (same) return;
+            rows.Clear();
+            state.ArenaRegionNames.Clear();
+            state.ArenaRegionKnown = known;
+            state.ArenaRegionArea = known ? area : 0;
+            if (known)
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    int row = _rows[i], id = row < state.ArenaMonsters.Length ? state.ArenaMonsters[row] : 0;
+                    rows.Add(row);
+                    state.ArenaRegionNames.Add(_names != null && _names.TryGetValue(id, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : "m" + id);
+                }
+            state.ArenaRegionVersion++;
+            _pending = true;
+        }
+
+        /// <summary>A read whose answer is dropped with its room, or which fails, has its fault read here: never an unobserved exception.</summary>
+        private static void Observe(Task<ArenaRegionRead> task)
+        {
+            task.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        }
+    }
+
+    /// <summary>
+    /// Reads a room's random encounters with the enemy editor's reads of the game folder (file reads through the
+    /// native library, safe off the main thread; the editor itself loads the same way).
+    /// </summary>
+    public sealed class ArenaRegionReader : ArenaRegionTracker.IReader
+    {
+        /// <summary>At most this many letters of a fiend's name (the kernel's names are shorter).</summary>
+        public const int NameMaxLength = 40;
+
+        private Dictionary<int, string>? _names;
+        private string? _namesLanguage;
+
+        public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language)
+        {
+            var read = new ArenaRegionRead { Map = map };
+            try
+            {
+                var monsters = new SortedSet<int>();
+                foreach (int field in ArenaRegion.CurrentFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, map)))
+                    foreach (int id in ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir, modsDir, language, field))) monsters.Add(id);
+                var found = new int[monsters.Count];
+                monsters.CopyTo(found);
+                read.Monsters = found;
+                if (found.Length > 0) read.Names = Names(gameDir, modsDir, language);
+                read.Ok = true;
+            }
+            catch (Exception)
+            {
+                read.Ok = false;
+                read.Monsters = new int[0];
+                read.Names = null;
+            }
+            return read;
+        }
+
+        /// <summary>The kernel's name of every monster in the player's language, by number (kept from room to room).</summary>
+        private Dictionary<int, string> Names(string gameDir, string modsDir, string language)
+        {
+            var cached = _names;
+            if (cached != null && _namesLanguage == language) return cached;
+            var names = new Dictionary<int, string>();
+            try
+            {
+                if (JObject.Parse(FfxGame.EditorMonstersList(gameDir, modsDir, language))["rows"] is JArray rows)
+                    foreach (JToken? r in rows)
+                    {
+                        if (!(r is JObject row) || !(row["name"] is JValue n) || !(n.Value is string name)) continue;
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        name = name.Trim();
+                        if (name.Length > NameMaxLength) name = name.Substring(0, NameMaxLength);
+                        names[(int)(Number(row["id"]) & 0xfff)] = name;
+                    }
+            }
+            catch (Exception) { return names; } // no names this time: the rows say m123
+            _names = names;
+            _namesLanguage = language;
+            return names;
+        }
+
+        private static long Number(JToken? t)
+        {
+            if (!(t is JValue v)) return 0;
+            if (v.Type == JTokenType.Integer) return (long)v;
+            return v.Type == JTokenType.Float ? (long)(double)v : 0;
+        }
+    }
+}

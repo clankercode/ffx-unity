@@ -3,6 +3,7 @@
 id = "encounters"
 name = "Encounter counter"
 version = "1.0.0"
+author = "FFXU"
 api = 11
 enabled = false
 keep_store = true          # the totals survive a restart (beside settings.json, in mod-stores/)

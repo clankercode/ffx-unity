@@ -129,8 +129,11 @@ namespace FFXU.Runtime.UI
         private int _heldWalkTarget = -1, _heldWalkTries, _heldWalkStalls, _heldWalkLastDist = -1;
         private uint _heldWalkSent, _lastSnapshotUpdate;
         private bool _sentWalkTap;
+        private CursorWalk _heldWalk = new(); // lane B476: one cursor sound per click (a struct: not readonly, or its state would be a copy)
         /// <summary>Test seams for verifying click/walk/key conflict rules in EditMode without a native GameHost.</summary>
         internal Func<int, bool> TapOverride;
+        /// <summary>Lane B476: the same tap with whether it is fed quiet (an extra tap of the walk to a clicked row).</summary>
+        internal Func<int, bool, bool>? TapQuietOverride;
         /// <summary>
         /// Lane B402: skips the results when they are fully empty (<see cref="EmptyResultsSkip"/>); the checks give the
         /// view its own.
@@ -735,6 +738,7 @@ namespace FFXU.Runtime.UI
             if (_lastView != null && _lastView.Gear[abs].Worn) return;
             if (_picked && _side == 0) return;
             _heldWalkTarget = abs;
+            _heldWalk.Begin(); // lane B476: a new move of the player's
             _heldWalkTries = 0;
             _heldWalkStalls = 0;
             _heldWalkLastDist = -1;
@@ -2073,6 +2077,8 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Walks the game's held-gear cursor to a row the player clicked (only on explicit clicks; wheel and scrollbar
         /// browsing never send game taps). Uses L2/R2 6-row jumps and Up/Down, paced to the game's idle states (0x20, 0x25).
+        /// The walk is one move of the player's: its first tap keeps the game's cursor sound, the rest are fed quiet
+        /// (lane B476).
         /// </summary>
         private void PumpHeldWalk(Snapshot s, uint state, BattleEnd e, int total)
         {
@@ -2091,8 +2097,9 @@ namespace FFXU.Runtime.UI
                 return;
             }
             if ((state != 0x20 && state != 0x25) || unchecked(s.Update - _heldWalkSent) < 5) return;
-            if ((TapOverride == null && GameHost.Instance == null) || Ui.Instance is { Pause: { Blocking: true } }) return;
+            if ((TapOverride == null && TapQuietOverride == null && GameHost.Instance == null) || Ui.Instance is { Pause: { Blocking: true } }) return;
             int current = Math.Clamp(_top + Math.Max(0, e.Cursor), 0, total - 1);
+            _heldWalk.Observe(current); // lane B476
             int dist = Math.Abs(_heldWalkTarget - current);
             if (_heldWalkLastDist >= 0 && dist >= _heldWalkLastDist)
             {
@@ -2103,7 +2110,9 @@ namespace FFXU.Runtime.UI
 
             int tap = ExchangeHeldStep(current, _heldWalkTarget, total, _top);
             if (tap == 0) { _heldWalkTarget = -1; return; }
-            if (SendTap(tap))
+            // Lane B476: L2 and R2 move the game's cursor too, so for the rule they are the walk's taps like Up and Down.
+            bool moves = CursorWalk.MovesCursor(tap) || tap == L2Key || tap == R2Key;
+            if (SendTap(tap, _heldWalk.Quiet(moves)))
             {
                 _sentWalkTap = true;
                 _heldWalkSent = s.Update;
@@ -2123,10 +2132,17 @@ namespace FFXU.Runtime.UI
             return false;
         }
 
-        private bool SendTap(int scan)
+        private bool SendTap(int scan) => SendTap(scan, quiet: false);
+
+        /// <summary>
+        /// Lane B476: <paramref name="quiet"/> is an extra tap of the walk to a clicked held row
+        /// (<see cref="PumpHeldWalk"/>): the game's cursor sound is not started for it. False when nothing was queued.
+        /// </summary>
+        private bool SendTap(int scan, bool quiet)
         {
+            if (TapQuietOverride != null) return TapQuietOverride(scan, quiet);
             if (TapOverride != null) return TapOverride(scan);
-            return GameHost.Instance is { } host && host.TapUpdatesIfIdle(scan);
+            return GameHost.Instance is { } host && host.TapUpdatesIfIdle(scan, 2, quiet);
         }
 
         private void ClearHeldWalkTaps()

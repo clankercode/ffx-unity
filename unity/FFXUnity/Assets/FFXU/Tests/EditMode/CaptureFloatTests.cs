@@ -146,6 +146,7 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "mod.toml"),
                 File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
             File.WriteAllText(Path.Combine(dir, "main.lua"), File.ReadAllText(Path.Combine(bundled, "main.lua")) + "\n" + tail);
+            File.Copy(Path.Combine(bundled, "region.lua"), Path.Combine(dir, "region.lua"), true); // lane B473: main.lua requires it
             return CreateHost();
         }
 
@@ -201,7 +202,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(39));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(41));
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 
@@ -311,7 +312,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void FloatWordAnswersFalseOutsideBattleAndQueuesNothing()
         {
-            // Outside a battle there is no battler to float over, and a word ends with its battle: nothing is queued
+            // Outside a battle, past the 2.5 s after a battle_end, there is no battler to float over: nothing is queued
             // (and no HUD view is made only to drop it), where the other refusals still stop the mod
             _state.Battle = false;
             var host = RunHost("field", "ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED')))\nffxu.log(tostring(ffxu.float_word(20, 'X')))");
@@ -530,11 +531,11 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void CaptureHelperRunsOnApi32AndHoldsNoUpdateOrFrameHandler()
+        public void CaptureHelperRunsOnApi41AndHoldsNoUpdateOrFrameHandler()
         {
             var host = LoadCaptureHelper();
             var mod = host.Find(Helper);
-            Assert.That(mod.Manifest.Api, Is.EqualTo(32));
+            Assert.That(mod.Manifest.Api, Is.EqualTo(41), "41 is the region window's (lane B473) on top of 32's float word");
             EnterBattle(host, 20, 13, 3);
             Assert.That(host.Handles(ModEvent.Update), Is.False, "the capture helper must stay event-driven");
             Assert.That(host.Handles(ModEvent.Frame), Is.False, "the capture helper must stay event-driven");
@@ -908,6 +909,73 @@ namespace FFXU.Tests.EditMode
             host2.Fire(ModEvent.EnemiesChanged);
             Assert.That(host2.HudWords.Count, Is.EqualTo(1));
             Assert.That(host2.HudWords[0].Style, Is.EqualTo(ModHudWordStyle.Net));
+        }
+        // ---- lane B478: the battle's last capture -----------------------------------------------------------------
+
+        [Test]
+        public void TheLastCaptureOfABattleIsWordedWhenTheBattleEndsInTheSameUpdate()
+        {
+            // The capture and the end of its battle can reach the mod in one go (one long frame folds the game's
+            // last updates). battle_end came with the mod forgetting the fiends it tracked, and nothing was worded.
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            _state.Battlers.Clear();
+            ArenaCount(13, 4);
+            _state.Battle = false;
+            _state.Update = 2;
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
+
+            // A last fiend that died uncaptured says nothing
+            var quiet = LoadCaptureHelper();
+            EnterBattle(quiet, 21, 16, 5);
+            _state.Battlers.Clear();
+            _state.Battle = false;
+            _state.Update = 2;
+            quiet.Fire(ModEvent.BattleEnd);
+            Assert.That(quiet.HudWords.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FloatWordIsTakenFromBattleEndUntilTheNextBattleBegins()
+        {
+            _state.Battle = false;
+            WriteMod("tail", 32, "local n = 0\nffxu.on('update', function() n = n + 1; ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED'))) end)\n"
+                + "ffxu.on('battle_end', function() ffxu.log('end:' .. tostring(ffxu.float_word(21, 'CAPTURED'))) end)\n");
+            var host = CreateHost();
+            Assert.That(host.Find("tail").Running, Is.True, host.Find("tail").Error);
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.LogsByMod["tail"].GetRange(1, 2), Is.EqualTo(new[] { "end:true", "true" }),
+                "as the battle ends, its last words are still taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(2));
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "tail"), Is.EqualTo("false"), "the next battle began: outside a battle nothing is queued again");
+        }
+
+        [Test]
+        public void FloatWordsGraceEndsWhenEveryModIsUnloaded()
+        {
+            // Mods off and on again, or all of them reloaded, within the 2.5 s after a battle: no mod that runs now saw
+            // that battle's end, so outside a battle a word is not taken again until the next battle (review of B478)
+            _state.Battle = false;
+            WriteMod("again", 32, "ffxu.on('update', function() ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED'))) end)\n");
+            var host = CreateHost();
+            Assert.That(host.Find("again").Running, Is.True, host.Find("again").Error);
+            host.Fire(ModEvent.BattleEnd);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "again"), Is.EqualTo("true"), "the battle just ended: its last word is taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            host.UnloadAll();
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "no mod is left: no word waits");
+            host.LoadAll(_modsDir, _bundledDir);
+            host.Fire(ModEvent.Update);
+            Assert.That(Last(_services, "again"), Is.EqualTo("false"), "loaded again in the field: no word is taken");
+            Assert.That(host.HudWords.Count, Is.EqualTo(0));
         }
     }
 }
