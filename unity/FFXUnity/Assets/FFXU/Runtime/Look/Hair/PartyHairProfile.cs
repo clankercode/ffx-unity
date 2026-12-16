@@ -334,8 +334,14 @@ namespace FFXU.Runtime.Looks.Hair
     public struct HairChainState
     {
         public Vector3 TipWorld;
+        /// <summary>Tip velocity relative to the moving rest tip (lane B442: the spring lives in the head's frame).</summary>
         public Vector3 VelocityWorld;
         public Vector3 LastDisplacement;
+        /// <summary>Unsaturated tip offset from the rest tip that the integrator carries between frames.</summary>
+        public Vector3 Offset;
+        public Vector3 PrevRestTip;
+        public Vector3 PrevRestVelocity;
+        public bool HasRestVelocity;
         public bool Initialized;
     }
 
@@ -350,17 +356,27 @@ namespace FFXU.Runtime.Looks.Hair
         private const float SnapJumpSq = 100f; // 10 game units teleport / camera cut
         private const float MaxValidDt = 0.30f;
 
+        /// <summary>Share of the rest tip's acceleration the hair feels as inertia, per unit of
+        /// <see cref="HairChainProfile.InertiaScale"/> (lane B442).</summary>
+        public const float InertiaShare = 0.5f;
+        /// <summary>Largest rest-tip acceleration fed in as inertia, in game units/s^2 at world scale 1.</summary>
+        public const float MaxInertiaAccel = 45f;
+        private const float MaxRestSpeed = 100f;
+
         /// <summary>
         /// Steps one chain and returns its world-space tip displacement relative to <paramref name="restTipWorld"/>.
         /// Never reads wall-clock time: <paramref name="gameDt"/> and <paramref name="gameTime"/> come strictly
         /// from the drawn game update clock.
+        /// <para>Lane B442: the spring and its damping act on the tip's offset from the moving rest tip, and only
+        /// the rest tip's <i>acceleration</i> (starts, stops, turns, bobs) pushes the hair. Walking at a steady speed
+        /// therefore leaves the hair in its authored shape; the old rule pushed on head velocity and damped the
+        /// tip's world velocity, which pinned Yuna's back hair at its arc limit whenever she walked.</para>
         /// </summary>
         public static Vector3 StepChain(
             ref HairChainState state,
             in HairChainProfile chain,
             Vector3 rootWorld,
             Vector3 restTipWorld,
-            Vector3 headVelocityWorld,
             in HairColliders colliders,
             float gameDt,
             double gameTime,
@@ -371,14 +387,19 @@ namespace FFXU.Runtime.Looks.Hair
             float scale = float.IsFinite(worldScale) && worldScale > 1e-4f ? worldScale : 1f;
             float snapJumpSq = SnapJumpSq * scale * scale;
             if (snap || !state.Initialized
-                || !IsFinite(state.TipWorld) || !IsFinite(state.VelocityWorld)
-                || !IsFinite(rootWorld) || !IsFinite(restTipWorld) || !IsFinite(headVelocityWorld)
+                || !IsFinite(state.Offset) || !IsFinite(state.VelocityWorld)
+                || !IsFinite(rootWorld) || !IsFinite(restTipWorld)
                 || gameDt < 0f || gameDt > MaxValidDt
-                || (state.TipWorld - restTipWorld).sqrMagnitude > snapJumpSq)
+                || (restTipWorld - state.PrevRestTip).sqrMagnitude > snapJumpSq)
             {
-                state.TipWorld = IsFinite(restTipWorld) ? restTipWorld : Vector3.zero;
+                Vector3 rest = IsFinite(restTipWorld) ? restTipWorld : Vector3.zero;
+                state.TipWorld = rest;
                 state.VelocityWorld = Vector3.zero;
                 state.LastDisplacement = Vector3.zero;
+                state.Offset = Vector3.zero;
+                state.PrevRestTip = rest;
+                state.PrevRestVelocity = Vector3.zero;
+                state.HasRestVelocity = false;
                 state.Initialized = true;
                 return Vector3.zero;
             }
@@ -399,7 +420,8 @@ namespace FFXU.Runtime.Looks.Hair
             float h = gameDt / steps;
             float omega = Mathf.Sqrt(Mathf.Max(chain.Stiffness, 1f));
             float damping = 2f * Mathf.Clamp(chain.DampingRatio, 0.25f, 1.5f) * omega;
-            float restLen = (restTipWorld - rootWorld).magnitude;
+            Vector3 rootFromRest = rootWorld - restTipWorld;
+            float restLen = rootFromRest.magnitude;
             float maxDisp = Mathf.Max(chain.MaxDisplacement * scale, 0.05f * scale);
 
             // Subtle multi-harmonic ambient breeze keyed strictly to drawn game time (pauses when game pauses).
@@ -414,49 +436,57 @@ namespace FFXU.Runtime.Looks.Hair
 
             // Target rest with gentle gravity drape (0 on upright stiff hair such as Wakka's pompadour).
             Vector3 gravityAccel = chain.IsUpright ? Vector3.zero : Vector3.down * (chain.Gravity * scale);
-            // Inertial push opposite head motion (clamped so a sudden turn swings gracefully instead of exploding).
-            Vector3 inertiaAccel = Vector3.ClampMagnitude(-headVelocityWorld * (chain.InertiaScale * 4.5f), 45f * scale);
+            // Inertia: the rest tip's acceleration this frame (the first frame after a snap has none), clamped so
+            // a sudden stop or turn swings gracefully instead of exploding.
+            // Velocity capped at 100 units/s so a tiny game step cannot turn a small move into a huge kick.
+            Vector3 restVel = Vector3.ClampMagnitude((restTipWorld - state.PrevRestTip) / gameDt, MaxRestSpeed * scale);
+            Vector3 restAcc = state.HasRestVelocity ? (restVel - state.PrevRestVelocity) / gameDt : Vector3.zero;
+            Vector3 inertiaAccel = -Vector3.ClampMagnitude(restAcc, MaxInertiaAccel * scale)
+                * (chain.InertiaScale * InertiaShare);
+            state.PrevRestTip = restTipWorld;
+            state.PrevRestVelocity = restVel;
+            state.HasRestVelocity = true;
 
-            Vector3 tip = state.TipWorld;
+            Vector3 x = state.Offset;
             Vector3 vel = state.VelocityWorld;
 
             for (int s = 0; s < steps; s++)
             {
-                Vector3 toRest = restTipWorld - tip;
-                Vector3 accel = toRest * chain.Stiffness - vel * damping + gravityAccel + inertiaAccel + breezeForce;
+                Vector3 accel = -x * chain.Stiffness - vel * damping + gravityAccel + inertiaAccel + breezeForce;
                 // Semi-implicit Euler (symplectic): framerate-independent spring integration under damping.
                 vel += accel * h;
-                tip += vel * h;
+                x += vel * h;
 
                 // Soft arc length constraint around root so strands swing on an arc instead of stretching radially.
                 if (restLen > 0.1f * scale)
                 {
-                    Vector3 fromRoot = tip - rootWorld;
+                    Vector3 fromRoot = x - rootFromRest;
                     float curLen = fromRoot.magnitude;
                     if (curLen > 1e-4f)
                     {
                         float targetLen = Mathf.Lerp(curLen, restLen, 1f - Mathf.Exp(-40f * h));
-                        tip = rootWorld + fromRoot * (targetLen / curLen);
+                        x = rootFromRest + fromRoot * (targetLen / curLen);
                     }
                 }
 
                 // Hard arc limit only when genuinely exceeding maxDisp (preserves velocity across substeps at 30..240 fps).
-                Vector3 disp = tip - restTipWorld;
-                float dLen = disp.magnitude;
+                float dLen = x.magnitude;
                 if (dLen > maxDisp)
                 {
-                    Vector3 radial = disp / dLen;
-                    tip = restTipWorld + radial * maxDisp;
+                    Vector3 radial = x / dLen;
+                    x = radial * maxDisp;
                     float vOut = Vector3.Dot(vel, radial);
                     if (vOut > 0f) vel -= radial * vOut;
                 }
 
                 // Head sphere & shoulder capsule collision push-out.
+                Vector3 tip = restTipWorld + x;
                 Vector3 preCollide = tip;
                 if (ResolveAllCollisions(ref tip, effectiveColliders, chain.IsUpright))
                 {
                     Vector3 push = tip - preCollide;
                     float pLen = push.magnitude;
+                    x = tip - restTipWorld;
                     if (pLen > 1e-5f)
                     {
                         Vector3 n = push / pLen;
@@ -466,10 +496,11 @@ namespace FFXU.Runtime.Looks.Hair
                 }
             }
 
-            state.TipWorld = tip;
+            state.Offset = x;
+            state.TipWorld = restTipWorld + x;
             state.VelocityWorld = vel;
             // Apply smooth soft saturation once on the output displacement without mutating integrator velocity.
-            Vector3 outDisp = tip - restTipWorld;
+            Vector3 outDisp = x;
             float outLen = outDisp.magnitude;
             if (outLen > 1e-5f)
             {
