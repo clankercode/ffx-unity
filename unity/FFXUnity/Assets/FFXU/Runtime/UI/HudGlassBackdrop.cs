@@ -35,8 +35,18 @@ namespace FFXU.Runtime.UI
         public static Texture Texture =>
             _blurred != null && _blurred.rt != null && Time.frameCount - _capturedFrame <= 2 ? _blurred.rt : null;
 
-        /// <summary>The bar glass's blur for these menu settings: the menu glass look's own (radii, polarity, light, bend).</summary>
-        internal static MaskedBlurSettings BlurFor(MenuBackgroundSettings menu) => menu.Glass.Blur;
+        /// <summary>
+        /// The bar glass's blur for these menu settings: the menu glass look's own (radii, polarity, light, bend),
+        /// opaque. Lane B429: the bar's glass mesh multiplies by the texel's alpha, and the frame's alpha is whatever
+        /// the game's and the effects' last writes left there (not coverage). A blur that kept it went see-through in
+        /// the shapes of wings, effect discs and snow, and the dark backing under the bar showed through.
+        /// </summary>
+        internal static MaskedBlurSettings BlurFor(MenuBackgroundSettings menu)
+        {
+            var blur = menu.Glass.Blur;
+            blur.Opaque = true;
+            return blur;
+        }
 
         /// <summary>The cached result's size for a frame of this size: half of it, never below 4 pixels.</summary>
         internal static Vector2Int TargetSize(int width, int height) =>
