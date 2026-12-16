@@ -224,7 +224,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
