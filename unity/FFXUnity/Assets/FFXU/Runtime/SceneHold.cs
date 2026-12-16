@@ -16,8 +16,9 @@ namespace FFXU.Runtime
     /// player steered the walker (and with it the camera), click-to-move and the minimap came on, and a bug report
     /// called it the field.
     ///
-    /// The rule: the control flag is on, outside battles and room changes, the game refuses its menu (save
-    /// availability 2, the game's own <c>TOMenuTryOpen</c> test) and no player character has been drawn in the room for
+    /// The rule: the control flag is on, outside battles and room changes, no game menu is open (a menu's own
+    /// directions are never taken), the game refuses its menu (save availability 2, the game's own
+    /// <c>TOMenuTryOpen</c> test) and no player character has been drawn in the room for
     /// <see cref="SettleUpdates"/> updates. In a real field scene the leader is drawn within a few updates of the room's
     /// first frame (147 of 148 owner snapshots with control in the field; the one other is this scene), and once it has
     /// been drawn the room can't become held again, so a leader culled by FFXU's own cameras or a menu briefly refused
@@ -43,8 +44,13 @@ namespace FFXU.Runtime
         private static uint _since;
 
         /// <summary>The rule on one update's facts (see the class).</summary>
-        internal static bool Rule(bool playerControl, bool battle, bool mapChange, int saveAvailability, bool leaderSeen) =>
-            playerControl && !battle && !mapChange && saveAvailability == SaveBlocked && !leaderSeen;
+        internal static bool Rule(bool playerControl, bool battle, bool mapChange, bool gameMenu, int saveAvailability,
+            bool leaderSeen) =>
+            playerControl && !battle && !mapChange && !gameMenu && saveAvailability == SaveBlocked && !leaderSeen;
+
+        /// <summary>A game menu is open (the main menu, a save screen, the sphere grid): its cursor reads the directions.</summary>
+        internal static bool GameMenu(Snapshot s) =>
+            s.Menus.MainMask != 0 || UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) || s.SphereGrid.Open;
 
         /// <summary>Whether a player character is drawn (the game draws it: <see cref="GameStateView.Drawn"/>).</summary>
         internal static bool LeaderDrawn(List<Actor> actors)
@@ -71,7 +77,7 @@ namespace FFXU.Runtime
             }
             if (!_leaderSeen && !w.MapChange && LeaderDrawn(s.Actors)) _leaderSeen = true;
             bool was = Holds;
-            if (!Rule(w.PlayerControl, w.Battle, w.MapChange, saveAvailability, _leaderSeen))
+            if (!Rule(w.PlayerControl, w.Battle, w.MapChange, GameMenu(s), saveAvailability, _leaderSeen))
             {
                 _counting = false;
                 Holds = false;
