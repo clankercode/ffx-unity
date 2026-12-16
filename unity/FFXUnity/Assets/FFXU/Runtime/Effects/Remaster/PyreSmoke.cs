@@ -303,21 +303,59 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>
         /// Lane B173 (drawing-only check): fires a pyrefly burst sampled from the shown model in <paramref name="slot"/>
         /// through <see cref="Animation.IRigView"/>. Returns the number of surface points sampled (0 if unavailable).
+        /// Lane B447: <paramref name="flies"/> &gt; 0 sets the burst's lights (a cutscene death's table row,
+        /// <see cref="CutsceneDeaths"/>) instead of the count the body's size gives; it stays within <see cref="MaxFlies"/>.
+        /// With <paramref name="holdBody"/> (lane B447) the body found is kept, and a later call for the same slot whose
+        /// body the game no longer draws (a cutscene fade hides it after the first burst) leaves from that kept body.
         /// </summary>
-        internal int TriggerFromRig(ushort slot, Camera camera, uint seed = 1u)
+        internal int TriggerFromRig(ushort slot, Camera camera, uint seed = 1u, int flies = 0, bool holdBody = false)
         {
             if (!Ready) return 0;
             var world = StateView3D.Instance;
             var rig = world?.RigView(slot);
-            if (rig == null) return 0;
             var model = world?.ActorModel(slot);
-            int count = _sampler.Sample(rig, _points, seed, model);
-            if (count <= 0) return 0;
-            Vector3 centre = _sampler.BulkCentre;
-            float radius = Mathf.Max(_sampler.BulkRadius, 1f);
+            int count = rig != null ? _sampler.Sample(rig, _points, seed, model) : 0;
+            Vector3 centre;
+            float radius;
+            if (count > 0)
+            {
+                centre = _sampler.BulkCentre;
+                radius = Mathf.Max(_sampler.BulkRadius, 1f);
+                if (holdBody)
+                {
+                    _heldBody ??= new Vector3[Points];
+                    Array.Copy(_points, _heldBody, count);
+                    _heldCount = count; _heldSlot = slot; _heldCentre = centre; _heldRadius = radius;
+                }
+            }
+            else if (holdBody && _heldBody != null && _heldCount > 0 && _heldSlot == slot)
+            {
+                Array.Copy(_heldBody, _points, _heldCount);
+                count = _heldCount; centre = _heldCentre; radius = _heldRadius;
+            }
+            else return 0;
             _fromBody++;
-            Play(centre, radius, seed, count, 0f, FlightScale(radius, centre, camera));
+            Play(centre, radius, seed, count, 0f, FlightScale(radius, centre, camera), flies);
             return count;
+        }
+
+        // lane B447: the body a cutscene death's first burst found (TriggerFromRig holdBody), for its later bursts
+        private Vector3[]? _heldBody;
+        private int _heldCount, _heldSlot = -1;
+        private Vector3 _heldCentre;
+        private float _heldRadius;
+
+        /// <summary>Lane B447: forgets the kept body (a new cutscene death starts).</summary>
+        internal void ForgetHeldBody() { _heldCount = 0; _heldSlot = -1; }
+
+        /// <summary>For EditMode checks: the points of the body kept for a cutscene death's later bursts.</summary>
+        internal int HeldBodyPoints => _heldCount;
+
+        /// <summary>For EditMode checks: keeps <paramref name="points"/> body points for <paramref name="slot"/>.</summary>
+        internal void HoldBodyForTest(ushort slot, int points)
+        {
+            _heldBody ??= new Vector3[Points];
+            _heldCount = Mathf.Clamp(points, 0, Points); _heldSlot = slot;
         }
 
         /// <summary>
@@ -367,13 +405,13 @@ namespace FFXU.Runtime.Effects.Remaster
             return m11 > 1e-4f ? 2f / m11 : 0;
         }
 
-        internal void Play(Vector3 centre, float radius, uint seed, int points, float time, float flight)
+        internal void Play(Vector3 centre, float radius, uint seed, int points, float time, float flight, int flies = 0)
         {
             _looked = true;
             var b = Take();
             // a reused slot gives its old flies back before the budget is counted
             if (b.Active) b.Active = false;
-            int count = Mathf.Min(CountForRadius(radius), MaxBurstFlies);
+            int count = flies > 0 ? Mathf.Min(flies, MaxFlies) : Mathf.Min(CountForRadius(radius), MaxBurstFlies);
             float safeRadius = IsFinite(radius) && radius > 0f ? radius : FallbackRadius;
             float safeFlight = IsFinite(flight) && flight > 0f ? flight : safeRadius;
             MakeRoom(count);
@@ -1492,6 +1530,8 @@ namespace FFXU.Runtime.Effects.Remaster
             _meshDirty = false;
             _placedDirty = false;
             _builtValid = false;
+            // review (B447): a room change, the Classic switch and quit all come through here
+            ForgetHeldBody();
         }
 
         private void Enqueue(ScriptableRenderContext context, Camera camera)

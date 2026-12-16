@@ -3992,3 +3992,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
   native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
   warning in the compile log.
+- B442 hair-motion LANDED 2da8c3753 (Opus-medium review: land with follow-ups, fix ff0307ae8: the rest velocity is
+  low-passed (1/30 s) so the stop swing is the same at every draw rate when the game moves in 30 Hz steps; driver
+  0.29 ms, 0 B). Owner check 401. Follow-ups: (a) c107's HD braids in the mtgz08/mtgz02 cutscenes (owner check; no
+  devsave); (b) x2_c202 (FFX-2 Yuna) missing from the pivot census cache: check its chain count; (c) x2_c001's cloth
+  chains name elements missing from the glb (B438); (d) x-left has no FFX2_Data.vbf, so FFX-2 model runs need x-boss.
+- B447 seymour-pyreflies LANDED 056810630 (Opus-medium review: land with follow-ups, 3 fixes: a fade-in is not a
+  death, a Load in the same room ends the fade, the held body is let go). Owner check 402. Follow-ups: (a)
+  PoseSelfTest `--pose-walk` goes on walking after the watched room, so the scene takes control and the run times out
+  in phase 0 after the clip: stop the walk at the watched room or end with PASS once the `--pose-clip-fade` clip is
+  done; (b) table rows, each needing a developer save and a traced room/model: Seymour's first end (Macalania
+  Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
+  on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
+  fire it (none known for mtgz02).
