@@ -309,6 +309,34 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// Review of B465: a label as wide as its own text (in a row, no width of its own) shows its line as it is:
+        /// the lines broken half a point inside its width must not break a line that fits, or each layout narrows the
+        /// label and breaks the text again, down to a word a line.
+        /// </summary>
+        [Test]
+        public void ALabelAsWideAsItsTextKeepsItsLine()
+        {
+            using var panel = Panel();
+            var row = new VisualElement();
+            row.style.position = Position.Absolute;
+            row.style.left = 40;
+            row.style.top = 30;
+            row.style.flexDirection = FlexDirection.Row;
+            panel.Root.Add(row);
+            var label = Ui.Label(row, "battle-help");
+            label.style.maxHeight = StyleKeyword.None;
+            Show(panel, label, MessageView.Clean(Results));
+            for (int i = 0; i < 6; i++)
+            {
+                KeyRunLabel.RelayoutForTest(label);
+                panel.Layout();
+            }
+            Assert.That(KeyRunLabel.BadgesForTest(label, out _, out var lines, out _), Is.True);
+            Assert.That(label.text, Does.Not.Contain("\n"), "one line, as the text is");
+            Assert.That(lines[0], Is.EqualTo(0));
+        }
+
+        /// <summary>
         /// Review of B465: the game's messages are cleaned again at every update while they are shown (MessageView's
         /// blank test), so remembering a text that is remembered already must cost nothing.
         /// </summary>
