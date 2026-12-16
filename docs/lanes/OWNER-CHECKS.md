@@ -2791,6 +2791,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      before (in 208 they vanished until the game was held).
      Result:
 
+401. **Hair follows the head with weight** (B442 hair-motion, 2da8c3753). Walk, turn and stop with Yuna, then FFX-2
+     Rikku (her ponytail hangs from the crown and keeps its shape through a turn), at any frame rate: the hair swings
+     the same on a stop at 30, 60 or 144 fps, with no trailing or jitter. Please also watch c107's HD
+     braids in the Gagazet cutscenes (mtgz08, mtgz02): no developer save reaches them.
+     Result:
+
+402. **Seymour's death on Gagazet releases pyreflies** (B447 seymour-pyreflies, 056810630, your 2026-12-16 06:40
+     request on 202). After the Seymour Flux fight, in the cutscene where he fades, Remastered sends three large
+     pyrefly bursts off his body as it fades. Classic shows nothing new.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
