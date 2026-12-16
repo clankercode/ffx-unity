@@ -1565,8 +1565,14 @@ namespace FFXU.Runtime.UI
             box.style.top = Length.Percent(12);
         }
 
+        /// <summary>
+        /// Sets a label's text (nothing when it already shows it). Lane B465: a game text that names keys (the plain
+        /// text <see cref="MessageView.Clean"/> made, <c>[C]</c>) is drawn with each key as a badge, as a message draws
+        /// it (<see cref="FFXU.Runtime.UI.Text.KeyRunLabel"/>); every label that shows game text goes through here.
+        /// </summary>
         internal static void Text(Label label, string text)
         {
+            if (FFXU.Runtime.UI.Text.KeyRunLabel.Show(label, text)) return;
             if (label.text != text) label.text = text;
         }
 
