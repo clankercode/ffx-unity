@@ -180,6 +180,7 @@ namespace FFXU.Runtime.UI.Shop
         private void StartGoal(GoalKind kind, int target, ShopState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = target;
             _originPage = state.Page;
             _originCtrlState = state.CtrlState;
@@ -198,8 +199,24 @@ namespace FFXU.Runtime.UI.Shop
         /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
         /// says the game's shop cannot be driven.
         /// </summary>
-        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>Lane B476: what changes when the game's cursor moves on any of the shop's pages.</summary>
+        private static int CursorOf(ShopState s) =>
+            ((int)s.Page << 12) | ((s.CmdCursor & 0xf) << 8) | (s.ListCursor & 0xff) | ((s.DialogCursor & 0xf) << 16);
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now) =>
+            NextScan(state, shopMaskUp, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !shopMaskUp || !state.Open || !state.Ready
                 || state.Page == ShopPage.Closed)
@@ -207,6 +224,7 @@ namespace FFXU.Runtime.UI.Shop
                 Clear();
                 return 0;
             }
+            _walk.Observe(CursorOf(state)); // lane B476: the game's cursor, on whatever page
             if (state.ListCursor != _lastProgressCursor || state.Page != _lastProgressPage
                 || state.DialogCursor != _lastProgressDialogCursor)
             {
@@ -256,6 +274,7 @@ namespace FFXU.Runtime.UI.Shop
             _commitCtrl = ctrl;
             _commitDialog = dialog;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

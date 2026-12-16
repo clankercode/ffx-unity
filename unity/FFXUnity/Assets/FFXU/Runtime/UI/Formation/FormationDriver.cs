@@ -115,6 +115,7 @@ namespace FFXU.Runtime.UI.Formation
             if (state.PickingSecond && row == state.PendingPick) return false;
 
             _goal = GoalKind.PickRow;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = row;
             _originPickingSecond = state.PickingSecond;
             _originPendingPick = state.PendingPick;
@@ -131,6 +132,7 @@ namespace FFXU.Runtime.UI.Formation
         {
             if (state == null || !state.Open) return false;
             _goal = GoalKind.Cancel;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = -1;
             _originPickingSecond = state.PickingSecond;
             _originPendingPick = state.PendingPick;
@@ -158,8 +160,20 @@ namespace FFXU.Runtime.UI.Formation
         /// Enforces B29: returns 0 and clears whenever <paramref name="formationMenuOpen"/> is false or
         /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true.
         /// </summary>
-        public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(state, formationMenuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !formationMenuOpen || state == null || !state.Open
@@ -169,6 +183,7 @@ namespace FFXU.Runtime.UI.Formation
                 return 0;
             }
 
+            _walk.Observe(state.ActiveCursor, (int)state.CtrlState); // lane B476
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
@@ -203,6 +218,7 @@ namespace FFXU.Runtime.UI.Formation
             _commitFrom = state.SwapFrom;
             _commitTo = state.SwapTo;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

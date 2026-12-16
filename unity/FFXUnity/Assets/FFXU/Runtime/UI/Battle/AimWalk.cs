@@ -62,12 +62,13 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Aims at <paramref name="actor"/>; with <paramref name="confirm"/>, confirms on arrival and locks aiming until the pick closes.</summary>
         internal void Aim(int actor, bool confirm, double now)
         {
+            _walk.Begin(); // lane B476: one move of the player's
             if (actor < 0 || ConfirmLocked || now - _confirmedAt < ConfirmGap) return;
             if (Want == actor && (_confirm || !confirm)) return;
             // a click commits: a pointer passing over another battler while the click's walk runs doesn't take it
             // over (it would confirm the one passed over)
             if (Want >= 0 && _confirm && !confirm) return;
-            if (Want != actor) { Replan(); _swaps = 0; _confirm = false; }
+            if (Want != actor) { Replan(); _swaps = 0; _confirm = false; _walk.Begin(); } // lane B476: a new walk
             Want = actor; _confirm |= confirm; _since = now;
             if (_confirm) ConfirmLocked = true;
         }
@@ -94,6 +95,8 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Replan() { _taps = 0; _last = -1; _backward = false; }
 
+        private CursorWalk _walk; // lane B476: this aim's walk of the game's cursor
+
         /// <summary>
         /// One frame: the key to tap now (0 none). <paramref name="picking"/>: the game's target pick is open;
         /// <paramref name="character"/>, <paramref name="count"/> and <paramref name="side"/>: its cursor, its side's
@@ -104,8 +107,15 @@ namespace FFXU.Runtime.UI.Battle
         /// update the snapshot is from.
         /// </summary>
         internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
-            int cursorType, uint update, double now)
+            int cursorType, uint update, double now) =>
+            Tick(picking, character, count, side, mask, switchable, listed, cursorType, update, now, out _);
+
+        /// <summary>Lane B476: <paramref name="quiet"/> is true when the key is an extra tap of the walk (a cursor move
+        /// the game's cursor sound is not started for: one walk, one move of the player's, one sound).</summary>
+        internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
+            int cursorType, uint update, double now, out bool quiet)
         {
+            quiet = false;
             if (!picking) PickClosed();
             if (Want < 0)
             {
@@ -114,6 +124,7 @@ namespace FFXU.Runtime.UI.Battle
                 return 0;
             }
             if (!picking || !listed || now - _since > GiveUp) { Cancel(); return 0; }
+            _walk.Observe(character, side); // lane B476
             if (_waiting && unchecked(update - _sentAt) < Settle) return 0;
             if (_waiting && _sideAt >= 0 && side != _sideAt)
             {
@@ -144,20 +155,22 @@ namespace FFXU.Runtime.UI.Battle
                 // a swap that didn't take (the other side's list is empty), no swap allowed, or too many swaps: stop
                 if (swapped || !switchable || _swaps >= Swaps) { Cancel(); return 0; }
                 _swaps++;
-                return Tap(keys.Swap, side, update, swap: true);
+                return Tap(keys.Swap, side, update, swap: true, out quiet);
             }
             if (_taps > 0 && character == _last && !_backward) _backward = true;
             if (_taps > 2 * Math.Max(1, count) + 1) { Cancel(); return 0; }
             _last = character; _taps++;
-            return Tap(_backward ? keys.Back : keys.Forward, side, update, swap: false);
+            return Tap(_backward ? keys.Back : keys.Forward, side, update, swap: false, out quiet);
         }
 
         private int Layout(int cursorType) => cursorType >= 0 ? cursorType : _learnt >= 0 ? _learnt : -1;
 
-        private int Tap(int key, int side, uint update, bool swap)
+        private int Tap(int key, int side, uint update, bool swap, out bool quiet)
         {
             _sentAt = update; _waiting = true; _sideAt = side; _swapTap = swap;
+            quiet = _walk.Quiet(!swap && CursorWalk.MovesCursor(key)); // a side swap is not a cursor move
             return key;
         }
+
     }
 }
