@@ -39,6 +39,7 @@ mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top sco
 mod blitz_tech_menu; // lane B389 (blitz-tech-menu): bltz0200 Set Techs menu state
 mod blitz_techcopy; // lane B283 (blitz-techcopy): optional auto Tech Copy
 mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
+mod equipment_table; // lane B449 (auto-sale-marks): g_Equipment as the newest update left it, for the gear-arrival watch
 mod extra_menus; // lane B196 (aeon-tutorial): aeon/customise/unnamed menu slots
 mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;

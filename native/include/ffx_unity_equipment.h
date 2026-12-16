@@ -58,3 +58,28 @@
  * held buffer on g and returns 1 while Equipment is open, or 0 without a game
  * or while Equipment is closed (*out is cleared). */
 int32_t ffxu_equipment_state(ffxu_game *g, ffxu_buf *out);
+
+/* Lane B449 (auto-sale-marks): g_Equipment (200 slots x 22 bytes, the game's own record layout:
+ * +0 u16 name, +2 u8 in use, +3 u8 flags, +4 u8 owner, +5 u8 armour, +6 u8 worn by (0xff nobody),
+ * +8 u8 formula, +9 u8 power, +10 u8 crit, +11 u8 slots, +12 u16 model, +14 4 x u16 abilities) as
+ * the newest update left it, for a frontend that watches for gear that arrives.
+ *
+ * ffxu_equipment_watch switches the watch on (on = 1) or off (0) and returns whether it was on.
+ * Off, the game's update does nothing for it. Switching it on forgets what was kept.
+ *
+ * ffxu_equipment_stamp writes the kept table's generation and the update that wrote it (both 0
+ * while nothing is kept). The generation is 1 for the first update after the watch was switched on
+ * and one more each update that changes what a slot holds (name, in use, owner, armour, slot count
+ * or abilities; not who wears it). Returns 1 while a table is kept, else 0.
+ *
+ * ffxu_equipment_table copies the kept table into out (cap bytes) with its generation and update.
+ * Returns the bytes copied (4,400), 0 while nothing is kept, -1 for a null buffer or a short cap. */
+int32_t ffxu_equipment_watch(ffxu_game *g, int32_t on);
+int32_t ffxu_equipment_stamp(ffxu_game *g, uint32_t *out_generation, uint32_t *out_update);
+int32_t ffxu_equipment_table(ffxu_game *g, uint8_t *out, uint32_t cap, uint32_t *out_generation,
+    uint32_t *out_update);
+
+/* Lane B449: the 22-byte g_Equipment record of one slot (0..199) read now, whatever the watch. Returns 1 when
+ * the slot holds gear, 0 without a game, for a free slot or one out of range, -1 for a null buffer. Like
+ * ffxu_snapshot it reads while the game may be updating: ask again rather than trust one read. */
+int32_t ffxu_equipment_record(ffxu_game *g, uint32_t slot, uint8_t *out);
