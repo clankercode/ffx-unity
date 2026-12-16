@@ -662,6 +662,7 @@ namespace FFXU.Runtime.UI
             if (!confirm && _intent.ConfirmPending) return;
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = _lastProgress = now;
+            _walk.Begin(); // lane B476: one move of the player's
             _intent.Set(gameRow, confirm);
         }
 
@@ -676,6 +677,7 @@ namespace FFXU.Runtime.UI
             _lastRequest = _lastProgress = UnityEngine.Time.realtimeSinceStartupAsDouble;
             int target = GameRows != null ? (row < GameRows.Length ? GameRows[row] : -1) : row;
             if (target < 0) return;
+            _walk.Begin(); // lane B476: one move of the player's
             _intent.Set(Base + target, confirm);
         }
 
@@ -723,13 +725,25 @@ namespace FFXU.Runtime.UI
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
             if (host.View.Current is not { } state) return;
-            int scan = NextPumpScan(state.Update, now, blocked);
-            if (scan != 0) host.TapUpdates(scan);
+            int scan = NextPumpScan(state.Update, now, blocked, out bool quiet);
+            if (scan != 0) host.TapUpdates(scan, 2, quiet);
         }
 
         /// <summary>Computes the next scan code for an active walk (progress-based timeout so long gear lists never time out mid-walk).</summary>
-        internal int NextPumpScan(uint update, double now, bool blocked)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        internal int NextPumpScan(uint update, double now, bool blocked) =>
+            NextPumpScan(update, now, blocked, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        internal int NextPumpScan(uint update, double now, bool blocked, out bool quiet)
         {
+            quiet = false;
             int rowCap = Total > 0 && Total < 1000 ? Math.Max(_shownRows, Total) : _shownRows;
             if (blocked || (RingWrap ? WalkTimedOut(now, _lastRequest, _lastProgress, true) : now - _lastRequest > 4)
                 || _attempts > Math.Max(16, 2 * rowCap) || !Drives)
@@ -739,6 +753,7 @@ namespace FFXU.Runtime.UI
             if (_waiting && unchecked(update - _sentAt) < 5) return 0;
             _waiting = false;
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
+            _walk.Observe(current); // lane B476
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
             {
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row
@@ -770,6 +785,7 @@ namespace FFXU.Runtime.UI
             _attempts++;
             _sentAt = update;
             _waiting = true;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

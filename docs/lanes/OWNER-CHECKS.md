@@ -2967,7 +2967,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
      and Sound effects: each changes only its own sounds, at once.
      Result:
-
 425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
      (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
      on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
@@ -3006,6 +3005,33 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      mods show "by FFXU" after the version, small and muted. In a test mod folder, `author = "XertroV"` in `mod.toml`
      shows "by XertroV"; `authors = ["Alice", "Bob"]` shows "by Alice, Bob"; no author shows nothing; a very long
      name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
+     Result:
+
+431. **One cursor sound per move** (B476 menu-cursor-sound, c94bb6fc7). Open a long list in the game's menus (a shop,
+     a PC-menu page, the sphere grid, the gil panel) and make one move that passes several rows: click a row far down,
+     click Max when Yojimbo asks for gil, or click a far sphere-grid node and confirm. Before: the cursor sound played
+     once per row passed. Now: once per move; the confirm sound after it is still there. Your own key or pad taps each
+     sound once, also right after such a move. No other menu sound changed.
+     Result:
+
+432. **Menu figures sized feet to head** (B480 picker-feet-to-head, 36bfda482). Wear the wedding dress (Settings ›
+     Yuna outfit) and open Triangle › Status, Abilities and Equipment, and the party picker. Before: wedding Yuna was
+     shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
+     hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
+
+433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, 0ca95e9dd). Settings › Mods: turn on
+     "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
+     at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
+     ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
+     in the middle of a battle reads as before (owner checks 399 and 407). Known: the word draws under the results'
+     panels, so once the panel is fully up it is faint behind the glass (×4, two fiends); say if it should sit on top.
+     Result:
+
+434. **Heels and boots stand on their soles** (B481 heeled-feet, e2c79d173). Put Yuna in her wedding dress, then in an
+     FFX-2 outfit. Look at her feet up close in battle (Omega Ruins if you can) and in the field, standing, then
+     walking and running. Before: the heel lay flat with the toe lifted in the air. Now: the heel stands on the heel
+     with the toe on the floor; boots sit flat on their soles. Tidus's, Rikku's (FFX and FFX-2) and the others' feet
+     look exactly as before.
      Result:
 
 ## Done

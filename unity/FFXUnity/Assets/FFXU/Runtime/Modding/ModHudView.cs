@@ -260,11 +260,15 @@ namespace FFXU.Modding
         private double _lastWallNow = double.NaN;
         private double _animNow;
         private bool _wasBattle;
+        private bool _overResults; // lane B478: the layer sits over the battle results for a word still playing
         private int _lastMap = -1;
         private float _canvasW, _canvasH;
         private bool _canvasHadContent, _frontHadContent;
 
         public double AnimNow => _animNow;
+
+        /// <summary>Lane B478, for the EditMode tests: the view's own layer on the game UI root.</summary>
+        public VisualElement RootLayerForTest => _rootLayer;
 
         internal int ShownGroups { get; private set; }
         internal int ShownBars { get; private set; }
@@ -281,6 +285,7 @@ namespace FFXU.Modding
             _rootLayer.style.position = Position.Absolute;
             _rootLayer.style.left = 0; _rootLayer.style.top = 0; _rootLayer.style.right = 0; _rootLayer.style.bottom = 0;
             UiOrder.AddUnderGameUi(root, _rootLayer);
+            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             _canvas = new HudMeshCanvas();
             _rootLayer.Add(_canvas);
             _underLabelLayer = new VisualElement { name = "mod-hud-under-labels", pickingMode = PickingMode.Ignore };
@@ -327,13 +332,16 @@ namespace FFXU.Modding
         private void HandleTransitions(bool battle, int map)
         {
             bool leftBattle = _wasBattle && !battle;
+            bool battleBegan = battle && !_wasBattle;
             bool mapChanged = _lastMap >= 0 && map > 0 && map != _lastMap;
             _wasBattle = battle;
             if (map > 0) _lastMap = map;
+            // Lane B478: a word outlives its battle (the last capture is worded as the battle ends, and plays on over
+            // the results); it goes when another battle begins or the room changes
+            if (battleBegan || mapChanged) ClearFloatWords();
             if (!leftBattle && !mapChanged) return;
 
             _detached.ClearBattleOnly();
-            ClearFloatWords(); // lane B412: a word plays over a fiend in this battle only
             foreach (var gs in _groups.Values)
             {
                 if (IsBattleOnly(gs.Model.Show))
@@ -351,10 +359,30 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>
+        /// Lane B478: while a word plays on after its battle, the view's layer sits just over the battle results'
+        /// backdrop (the results' glass paints over everything under the game's UI tier), and goes back under the
+        /// game's UI when none is left. The backdrop comes up a few frames after the battle's flag, so it is asked
+        /// for until it is there; nothing moves on the other frames. While the layer is there only words are drawn (the
+        /// lane's review): the rest of a mod's HUD would show over the results' glass for the word's last moments, and
+        /// drop back under it when the word ended.
+        /// </summary>
+        private void PlaceWordsLayer(bool battle)
+        {
+            bool over = !battle && _liveWords > 0;
+            if (over && !_overResults) _overResults = UiOrder.PlaceOverResults(_rootLayer);
+            else if (!over && _overResults)
+            {
+                _overResults = false;
+                UiOrder.PlaceUnderGameUi(_rootLayer);
+            }
+        }
+
         internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null)
         {
             if (!Attach()) return;
             HandleTransitions(battle, s.World.Map);
+            PlaceWordsLayer(battle);
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
@@ -423,6 +451,8 @@ namespace FFXU.Modding
             // Pass 1: evaluate fades, triggers, and screen-anchored groups (including boss band)
             int shownGroups = 0, shownBars = 0, shownPlates = 0;
             int followCount = 0;
+            // Lane B478 (its review): while the layer sits over the results for a word still playing, only words are drawn
+            bool wordsOnly = _overResults;
             var groups = _host.HudGroups;
             for (int i = 0; i < groups.Count; i++)
             {
@@ -430,6 +460,7 @@ namespace FFXU.Modding
                 if (!_groups.TryGetValue(g, out var gs)) continue;
                 gs.Scale = scale;
                 gs.Shown = false;
+                if (wordsOnly) { gs.FollowPlaced = false; continue; }
                 bool showPlace = !hidden && Wanted(g.Show, battle, gameMenu);
                 double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
                 bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, hidden, g.KeepForFloats, keep, gs.EverShown);
@@ -563,13 +594,13 @@ namespace FFXU.Modding
             }
 
             // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
-            DrawBadgeRows(battle, gameMenu, hidden, scale, animNow, dt, hasBossBand, bossBand, hudCount);
+            DrawBadgeRows(battle, gameMenu, hidden || wordsOnly, scale, animNow, dt, hasBossBand, bossBand, hudCount);
 
             // Pass 3c (lane B412): float words over their battlers (their ring is on the canvas, their net over the labels)
-            DrawFloatWords(hidden, battle, scale, animNow, dt);
+            DrawFloatWords(hidden, scale, animNow, dt);
 
             // Pass 4: draw detached floats that outlived removed bars/groups
-            if (!hidden)
+            if (!hidden && !wordsOnly)
             {
                 int detachedCacheIdx = 16;
                 for (int i = 0; i < _detached.Capacity; i++)
@@ -3060,6 +3091,7 @@ namespace FFXU.Modding
             _canvasW = canvasW;
             _canvasH = canvasH;
             HandleTransitions(battle, map);
+            PlaceWordsLayer(battle);
             double animNow = AdvanceClock(now, false, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
@@ -3076,12 +3108,15 @@ namespace FFXU.Modding
             float scale = Mathf.Max(0.35f, _canvasH / 1080f);
             bool anyGlass = false;
             int shownBars = 0, shownPlates = 0;
+            bool wordsOnly = _overResults; // as Tick: over the results only the words are drawn
             var groups = _host.HudGroups;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
                 if (!_groups.TryGetValue(g, out var gs)) continue;
                 gs.Scale = scale;
+                gs.Shown = false;
+                if (wordsOnly) continue;
                 bool showPlace = Wanted(g.Show, battle, false);
                 double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
                 bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, false, g.KeepForFloats, keep, gs.EverShown);
@@ -3095,7 +3130,7 @@ namespace FFXU.Modding
                 gs.Shown = true;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
-            DrawFloatWords(false, battle, scale, animNow, dt);
+            DrawFloatWords(false, scale, animNow, dt);
             for (int i = 0; i < _labels.Count; i++)
                 if (!_labels[i].Used && _labels[i].Container.style.display != DisplayStyle.None)
                     _labels[i].Container.style.display = DisplayStyle.None;
@@ -3215,6 +3250,7 @@ namespace FFXU.Modding
             DisposeBadges();
             _rootLayer?.RemoveFromHierarchy();
             _rootLayer = _underLabelLayer = _labelLayer = null;
+            _overResults = false;
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();

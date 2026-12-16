@@ -4331,3 +4331,39 @@ Sonnet-medium review: land with follow-ups (fix b3035adfd: a name over the 60-ch
 walk-model-mod, 39 is B484). Owner check 430. Follow-ups:
 1. Card CSS ellipsis on a very narrow card with several short names not seen in a picture; retake at 900×700.
 2. Not checked at UI 75 %.
+
+## B476 menu-cursor-sound: LANDED c94bb6fc7 (lane b0ee484a2)
+glm54-high review: land with follow-ups (4 fixes: quiet bits end with their hold, sphere-grid requests one walk,
+hook reset at `Game::stop`, StaticTablesGuard). Owner check 431. Follow-ups:
+1. Nothing was listened to (counters only); the reserve list has no live run; L1/R1 switch SE not checked.
+2. Pre-existing: gil self-test's full run can't get its second battle in round Max on devsave 109 (Max alone passes).
+3. Pre-existing: B386 results-exchange self-test FAILs on x-left headless 1280×720 (held row 5 overlaps "↓ more").
+4. `tools/xleft.sh sync` prints the worktree's build stamp when another player was synced (label only).
+5. A pad/key press within ~2 updates of a quiet tap's edge can be lost in `GameInput`'s hold/gap (older rule).
+6. No test stops a whole game to pin the reset end to end.
+
+## B480 picker-feet-to-head: LANDED 36bfda482 (lane 0588e2d6c)
+Sonnet-medium review: land, no code fixes (171/171). Menu figures fit by the rig map's body bones (cloth chains from
+the cloth code's own list); weapon extent unchanged. Owner check 432. Follow-ups:
+1. `ResidentModelCache` (loading showcase) still frames by mesh points, so Lulu's skirt counts: own small lane.
+2. The two new tests were not re-run on the old framing by the review (lane: half-height 2.84 vs 1.42).
+
+## B478 captured-last-fiend: LANDED 0ca95e9dd (lane b8db32556)
+glm54-high review: land with follow-ups (4 fixes: only words over the results, over-results flag reset on rebuild,
+`UnloadAll` ends the 2.5 s grace, self-test stills on the word's own clock); 376/376, post-land 383/383. Owner check
+433. Follow-ups (REVIEW.md a-j):
+1. The word draws under the results' panels: faint behind the glass once the panel is up (lead saw ×4 two fiends).
+2. At ×4 with one fiend the word is already fading (alpha 0.42-0.49) when the results come; shows from ×2 up only.
+3. Self-test clip path still mixes real and word clocks (`CaptureHelperSelfTest.cs` ~648-670).
+4. A load into the same map inside a word's 2.11 s does not clear it; per-mod `Reload(id)` keeps the grace.
+5. Fix B (flag reset on rebuild/dispose) has no test; the words-only rule has no live run with a second HUD mod.
+6. The owner's Garuda `25,0,6` in `kino01_a` not run live.
+
+## B481 heeled-feet: LANDED e2c79d173 (lane ef66145fd)
+Opus-medium review: land with follow-ups (tests run on a turned rig too, so all 3 catch the old aim; ModelDetail
+battle rule allows B482's c102/c107); 105/108, post-land 122/125 (3 census skips). The foot aim keeps the shoe's own
+pitch at the game's rest and passes on only the game's turn from rest. Owner check 434. Follow-ups:
+1. `soleGap` sees only the lowest vertex (the heel): measure heel and toe tip, so a lifted toe fails.
+2. No live walk/run clip of the heeled feet (idle stances only; the 30° turn is a unit test).
+3. Omega Ruins / nagi00_a not reached with dev saves (battle pictures are kami00_a).
+4. Optional mesh-measured sole anchor if an outfit's rest ever stands off its floor (none today, all within 0.04).
