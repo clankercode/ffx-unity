@@ -57,6 +57,8 @@ namespace FFXU.Runtime.UI
         /// then the held column comes in over <see cref="ExchangeIn"/>: nothing of the panel moves once it is visible.
         /// </summary>
         private const float ExchangeOut = 0.30f, ExchangeIn = 0.15f, ExchangeHoldMax = 1.0f;
+        /// <summary>Lane B461 review: how long the panel's fade-in waits, at most, for whatever still changes its height.</summary>
+        private const float OpenHoldMax = 0.6f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
@@ -191,7 +193,7 @@ namespace FFXU.Runtime.UI
         // staged out of the row, unseen, meanwhile); 0 no cross-fade, 1 the old columns go, 2 the panel settles, 3 the held column comes
         private bool _exchangeStartPending, _heldStaged;
         private int _exchangePhase;
-        private float _exchangeHoldT, _appliedStagedMinH = -1f;
+        private float _exchangeHoldT, _appliedStagedMinH = -1f, _openHoldT;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
@@ -1413,6 +1415,34 @@ namespace FFXU.Runtime.UI
             && !_noGearHeightAnim.Active && !_noItemsHeightAnim.Active;
 
         /// <summary>
+        /// Lane B461 review: something still changes the panel's height: a party member's row joining or leaving, or one
+        /// of the size animators of <see cref="ExchangeHeightSettled"/>.
+        /// </summary>
+        private bool PanelHeightMoving
+        {
+            get
+            {
+                for (int i = 0; i < _rows.Length; i++)
+                    if (_rows[i].IsShown && _rows[i].HeightMoving) return true;
+                return !ExchangeHeightSettled;
+            }
+        }
+
+        /// <summary>
+        /// Lane B461 review: while the panel fades in, its fade waits for whatever still changes its height (for at most
+        /// <see cref="OpenHoldMax"/>): the panel is whole on screen only once its height is final. Before, rows that joined
+        /// after the first frame grew it by 91 px over 0.4 s, 0.17 s of which it was already whole (live, 2026-12-17).
+        /// True when the fade was held this frame.
+        /// </summary>
+        private bool OpeningHolds(float dt)
+        {
+            if (!_appearAnim.Active) return false;
+            if (!PanelHeightMoving) { _openHoldT = 0f; return false; }
+            _openHoldT += dt;
+            return _openHoldT < OpenHoldMax;
+        }
+
+        /// <summary>
         /// Lane B461 review: staged, the held column lies unseen over the left pane at the size it has in the row, so the
         /// Tick can read its list before the cross-fade; the pane keeps at least its height for it. Un-staged, the pane's
         /// own children set its height again.
@@ -2557,7 +2587,7 @@ namespace FFXU.Runtime.UI
                     _root.style.opacity = PcMenuBackdrop.Ease(_fadeOut);
                 }
             }
-            else if (_appearAnim.Step(stepDt))
+            else if (OpeningHolds(stepDt) || _appearAnim.Step(stepDt))
             {
                 float e = _appearAnim.Value;
                 _appliedAppear = e;
@@ -3169,7 +3199,7 @@ namespace FFXU.Runtime.UI
             _heldMeasuring = _heldMeasureWanted = _heldTwoLine = false;
             _heldHave = _heldWidthSeen = float.NaN; // lane B461: the column's width the held rows were read at
             _detailReserveH = float.NaN; _detailReserveWanted = false; _detailProbePending = false;
-            _exchangeStartPending = false; _exchangePhase = 0; _exchangeHoldT = 0f;
+            _exchangeStartPending = false; _exchangePhase = 0; _exchangeHoldT = 0f; _openHoldT = 0f;
             if (_heldColumn != null)
             {
                 _heldStaged = false;
@@ -3524,6 +3554,8 @@ namespace FFXU.Runtime.UI
             }
 
             internal void HideImmediate() => Restart();
+            /// <summary>Lane B461 review: the row's height is still moving: it is joining or leaving.</summary>
+            internal bool HeightMoving => _heightAnim.Active;
 
             internal void SwapCompact(bool compact, float rowHeight)
             {
