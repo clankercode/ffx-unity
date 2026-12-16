@@ -288,6 +288,43 @@ namespace FFXU.Tests
             Assert.That(label.ClassListContains("key-run-label"), Is.False);
         }
 
+        /// <summary>
+        /// Review of B465: a text a cache holds (UiText keeps a menu's help line, the kernel's help, for as long as
+        /// the language and the device stay) keeps its keys however many other keyed texts were read since: the
+        /// game's messages with values in them (a blitzball tech's HP cost, a name) are new texts every time.
+        /// </summary>
+        [Test]
+        public void AHeldTextKeepsItsKeysAfterManyOtherTextsWereRead()
+        {
+            string held = MessageView.Clean(Status);
+            Assume.That(KeyRunText.KeysOf(held), Is.Not.Null);
+            for (int i = 0; i < 1500; i++)
+                MessageView.Clean("HP Cost: " + i.ToString(CultureInfo.InvariantCulture) + "\nPress {0b:31} to select.");
+            Assert.That(KeyRunText.KeysOf(held), Is.Not.Null, "the held text still names its key");
+            using var panel = Panel();
+            var label = Help(panel, 600f);
+            Show(panel, label, held);
+            Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True, "and draws its badge");
+            Assert.That(boxes.Length, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Review of B465: the game's messages are cleaned again at every update while they are shown (MessageView's
+        /// blank test), so remembering a text that is remembered already must cost nothing.
+        /// </summary>
+        [Test]
+        public void RememberingATextAgainAllocatesNothing()
+        {
+            string plain = MessageView.Clean(Reels);
+            var spans = new System.Collections.Generic.List<int>(KeyRunText.KeysOf(plain));
+            string again = new string(plain.ToCharArray());
+            Assert.That(Allocations.Least(() =>
+            {
+                for (int i = 0; i < 8; i++) KeyRunText.Remember(again, spans);
+            }), Is.EqualTo(0));
+            Assert.That(KeyRunText.KeysOf(again), Is.EqualTo(spans.ToArray()));
+        }
+
         [Test]
         public void CleanStillWritesBracketsAndRemembersWhereTheKeysAre()
         {
