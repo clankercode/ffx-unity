@@ -57,6 +57,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APieceMovedIntoAnEmptySlotIsNotNewGear()
+        {
+            // A list rebuilt or sorted can put a held piece where nothing stood. No copy was gained: not new gear.
+            var store = Store();
+            store.SetSaveIdentity("dev-10");
+            var other = new GearFingerprint(0x21, 0, false, 2, 0x8003, 0xffff, 0xffff, 0xffff);
+            store.SetMark(At(3, Sword), EquipmentMark.ForSale);
+            store.Remember(other);   // a kind on the list whose held piece the player left unmarked
+            var w = new AutoSaleWatch(store);
+            var table = new byte[AutoSaleWatch.TableBytes];
+            Put(table, 3, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
+            Put(table, 6, 0x21, slots: 2, abilities: new ushort[] { 0x8003 });
+            Put(table, 9, 0x50);
+            Settle(w, table);
+
+            // The list is rebuilt: the piece at 6 is written at 8 and 6 is left empty.
+            Put(table, 6, 0);
+            Put(table, 8, 0x21, slots: 2, abilities: new ushort[] { 0x8003 });
+            Assert.That(Arrive(w, table, 2), Is.Zero, "moved, not arrived");
+            Assert.That(store.GetMarkBySlot(8), Is.EqualTo(EquipmentMark.None));
+            Assert.That(w.Marked, Is.Zero);
+
+            // The same kind really arriving, beside it, is marked: one more copy than before.
+            Put(table, 6, 0x21, slots: 2, abilities: new ushort[] { 0x8003 });
+            Assert.That(Arrive(w, table, 3), Is.EqualTo(1), "one more copy: arrived");
+            Assert.That(store.GetMarkBySlot(6), Is.EqualTo(EquipmentMark.ForSale));
+        }
+
+        [Test]
         public void AGearFullExchangeBringsTheWonPieceInPlaceAndNothingElseDoes()
         {
             var store = Store();
