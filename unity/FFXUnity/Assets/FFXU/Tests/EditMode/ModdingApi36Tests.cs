@@ -435,6 +435,8 @@ namespace FFXU.Tests
             Assert.That(star.Marker.Look, Is.EqualTo(MarkerKind.Mod), "with the star");
             Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 2/9"));
             Assert.That(star.Marker.Colour.a, Is.EqualTo(255), "not dimmed while still to take");
+            // an unpinned marker beyond the minimap's edge is not drawn there (seen live on test-box, room 244)
+            Assert.That(star.Marker.Pinned, Is.True, "kept on the rim while still to take, as a chest is");
             Assert.That(star.Marker.Position, Is.EqualTo(GameStateView.FieldPoint(new Vector3(186.859f, 0f, 13.668f))), "where the script places it");
             Assert.That(mod.HandlerCount, Is.EqualTo(2), "map_loaded, and the watch while a sphere is still to take");
             Assert.That(services.Asked, Is.EqualTo(new[] { 235 }), "the room's script read once");
@@ -456,6 +458,7 @@ namespace FFXU.Tests
             star = host.Markers.Find("jecht-spheres", "sphere-2");
             Assert.That(star, Is.Not.Null, "Dimmed: a taken sphere stays on the map");
             Assert.That(star.Marker.Colour.a, Is.EqualTo(ModMarkerRegistry.DoneAlpha), "dimmed");
+            Assert.That(star.Marker.Pinned, Is.False, "a taken one is not kept on the rim, as an opened chest is not");
             Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 3/9"), "the label counts again");
             Assert.That(mod.HandlerCount, Is.EqualTo(1), "nothing left to watch: the update handler goes");
             Updates(host, 32);
