@@ -4227,3 +4227,20 @@ waits met inside the answering update; `landed()` is now anchored on a counter r
 1. `map` and `story` in `ffxu_state` name the new place up to one update before the jump.
 2. Audit the C# self-tests' arrival waits for the same unanchored read.
 3. The rule assumes the jump runs in the answering update's step; measured for a developer save only.
+
+## B470 audio-volumes: LANDED 8b03706a5 (lane 0d04acf04)
+
+The player's Music/Voice/Effects level now lives in FFXU's mixer on the audio thread (5 ms ramp); in bus mode the
+game's 0x43-0x45 level commands get 100 and its save/config bytes stay as written. Opus-high review: land with
+follow-ups, 1 self-test fix 59539bd58 (the live check now starts its own battle); Garuda battle live PASS (Music 0
+and mute 0.00000). Batch 91 post-land: native 1019/0/4 (rebuilt + installed), EditMode 291/292 (1 skip). Owner
+check 424. Follow-ups:
+1. A bus/whole-mix mode switch leaves levels wrong until the game's next level update (only `--media-whole-mix`
+   switches today): apply the player level in the whole-mix path too, or force the FMOD levels on the switch.
+2. The census copies upstream's private `project_bus`/`event_bus`; make them public in the carried patch and call
+   them.
+3. Under `FFXU_VIRTUAL_CLOCK=1`/world-audit the sliders have no effect (whole mix pushed while bus mode is on): gate
+   bus mode on the real clock, or push buses there too.
+4. No mix-time counter for the audio thread (`fill_at` mean and p99): add one before the next mixer change.
+5. Map 334 (mihn02) not run itself (map 267 covers the path); rename `audio_bus_level_out` beside
+   `audio_bus_level_heard`.
