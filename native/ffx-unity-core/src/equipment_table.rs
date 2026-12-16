@@ -248,4 +248,27 @@ mod tests {
         assert!(set_wanted(false), "on after the ask");
         assert!(!set_wanted(false), "off again");
     }
+
+    /// Lane B449 review: what the watch costs an update while nothing changed, the table read and the stamp, so
+    /// the number is on record. Off, the observer returns at one atomic load and reads none of it. The bound is
+    /// loose on purpose: a busy machine is several times slower than the microsecond or two this takes.
+    #[test]
+    fn an_update_with_nothing_changed_costs_microseconds() {
+        let base = table(&[
+            record(0x21, 0, 0, 0xff, 2, [0x8001, 0, 0xff, 0xffff]),
+            record(0x30, 1, 1, 0, 4, [0x8002, 0x8003, 0x8004, 0x8005]),
+        ]);
+        let mut kept = [0u8; BYTES];
+        const ROUNDS: u32 = 2_000;
+        // Nothing here may be folded away: the copy's target and the stamp's input and result pass through black_box.
+        let began = std::time::Instant::now();
+        for _ in 0..ROUNDS {
+            std::hint::black_box(&mut kept).copy_from_slice(&base);   // the table as the update left it (4,400 bytes)
+            std::hint::black_box(stamp(std::hint::black_box(&kept)));          // the stamp over every slot's identity bytes
+        }
+        let ns = began.elapsed().as_nanos() / u128::from(ROUNDS);
+        assert!(ns > 0, "the work was folded away: {ns} ns is not a measurement");
+        println!("equipment watch: {ns} ns an update with nothing changed (the table read and the stamp)");
+        assert!(ns < 20_000, "the watch costs {ns} ns an update: far more than a read and a hash should");
+    }
 }
