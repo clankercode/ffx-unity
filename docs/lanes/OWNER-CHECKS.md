@@ -2833,6 +2833,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
        at 35°), and to 89° down. It should never flip over at the top.
      - First- and third-person cameras keep their old limits.
+
+407. **CAPTURED says which capture it was** (B452 capture-count). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and capture a fiend: the word over the fiend reads `CAPTURED 7/10`, the fiend kind's count after
+     the capture over ten, and should sit well over the fiend with both effects (*Soft ring* and *Net*). Kill two of a
+     kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
      Result:
 
 ## Done
