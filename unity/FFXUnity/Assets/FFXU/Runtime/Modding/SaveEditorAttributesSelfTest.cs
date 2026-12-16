@@ -183,6 +183,11 @@ namespace FFXU.Modding
             yield return Shot("04-strength-plus-one");
             Log($"Tidus Strength (before gear): {str0} -> {str1}; the window shows '{Row(win, "value")}'");
             if (str1 != str0 + 1) { Finish(false, $"Strength +1: got {str1}, expected {str0 + 1}"); yield break; }
+            // the edit moved Strength only: HP and the maximum are as they were (a record the game would not work out
+            // keeps its values; the first live run of this check found a Strength edit bringing Tidus's HP down)
+            if (Hp(host) != hp0 || MaxHp(host) != hpMax0)
+            { Finish(false, $"the Strength edit moved HP: {hp0}/{hpMax0} -> {Hp(host)}/{MaxHp(host)}"); yield break; }
+            Log($"after Strength +1: HP {Hp(host)}/{MaxHp(host)} (was {hp0}/{hpMax0}), Strength as the game holds it {(int?)Stats(host, Chr)["strength"]}");
             lua.ClickTab(win, Strip(win, "strength:-1"), "strength:-1");
             yield return Wait(() => Base(host, "strength") == str0, 6.0);
             if (Base(host, "strength") != str0) { Finish(false, $"Strength -1: still {Base(host, "strength")}"); yield break; }
@@ -204,7 +209,8 @@ namespace FFXU.Modding
             int mhp1 = Base(host, "max_hp");
             yield return Wait(() => Row(win, "value") == Comma(mhp0 + 100), 8.0);
             yield return Shot("05-max-hp-raised");
-            Log($"Tidus max HP (before gear): {mhp0} -> {mhp1}, worn {MaxHp(host)}");
+            Log($"Tidus max HP (before gear): {mhp0} -> {mhp1}, as the game holds it {MaxHp(host)} (was {hpMax0})");
+            if (MaxHp(host) <= hpMax0) { Finish(false, $"the maximum did not rise: {hpMax0} -> {MaxHp(host)}"); yield break; }
             if (mhp1 != mhp0 + 100) { Finish(false, $"max HP +100: got {mhp1}, expected {mhp0 + 100}"); yield break; }
 
             // 6. An aeon's page: its own values, no AP strip; then back to Tidus.
@@ -283,7 +289,10 @@ namespace FFXU.Modding
             bool? abEnd = Learned(host, forgetCmd);
             Log($"after save+reload: Strength {strEnd} (was {str0}), HP {hpEnd} (was {hp0}), base max HP {mhpEnd} (was {mhp0}, left {mhp0 + 100}),"
                 + $" ability '{ability}' learned={abEnd}");
-            if (strEnd != str0 || hpEnd != hp0 || mhpEnd != mhp0 + 100 || abEnd != true)
+            // the game works a loaded record out again, so a record that held other values has the game's afterwards
+            // (HP never above the maximum)
+            int maxEnd = MaxHp(host);
+            if (strEnd != str0 || hpEnd != Math.Min(hp0, maxEnd) || mhpEnd != mhp0 + 100 || abEnd != true)
             { Finish(false, "the edits did not persist after save+reload"); yield break; }
             yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == Comma(mhp0 + 100), 10.0);
             yield return WaitFrames(12);
