@@ -1857,8 +1857,8 @@ and checks:
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
-(`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken up to 6 times before the check
-fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief with the archive) and Yuna in the wedding dress (an outfit).
+(`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken every 15 frames for up to 5 s
+before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief with the archive) and Yuna in the wedding dress (an outfit).
 - `walk` (a save with control, e.g. developer save 7): for each look (Classic, Remastered, Remastered with high-detail
   field models) and each of Yuna, Auron and Rikku in her FFX-2 thief outfit (plain Rikku without the FFX-2 archive), the
   leader must be drawn as the choice within 10 s (WalkModel reports `shown`, the leader's slot holds that model's pool
@@ -1867,9 +1867,12 @@ fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief with the archive) an
   render thread, GPU (mean, p95, p99) and the time between frames beside them. Then a room change (`--walk-jump`,
   default Besaid village 17,0) must keep Auron (`auron-room-17.png`); Story, and then turning the mod off, must give the
   story's Tidus back (`mod-off.png`).
-- `cutscene` (a save that starts in a cutscene, e.g. developer save 6): with Auron chosen, no frame before the player has
-  control may draw the leader as Auron (≥ 30 frames with a leader counted; messages are tapped on), pictures
-  `cutscene-1..3.png`; once control comes the leader must turn into Auron within 15 s (`cutscene-control.png`).
+- `cutscene` (developer save 71, Bevelle, story 2135): with Auron chosen, no scene frame before the player has control
+  may draw the leader as Auron (≥ 30 scene frames counted, those with a player-flagged leader counted apart; messages
+  are tapped on every scene frame), pictures `cutscene-1..3.png` (a scene's dark fade is kept, never a failure); once
+  control comes the leader must turn into Auron within 15 s (`cutscene-control.png`). Saves 6 and 15 give control at
+  once (save 6 after the arrival movie), so they judge nothing. Save 72 plays the wedding scene with no actor flagged
+  as the player (nothing to swap) and outlasts the 240 s wait.
 
 ### Followers on the drawn model (lane B146)
 
