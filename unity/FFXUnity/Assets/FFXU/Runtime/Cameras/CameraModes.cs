@@ -258,6 +258,8 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The mode was decided this frame (<see cref="Update"/>): <see cref="LateUpdate"/> places the camera.</summary>
         private bool _decided, _freeFromCamera;
         private long _decideTicks;
+        /// <summary>Lane B462: this frame both asked and drawn the game's camera (Update returned early).</summary>
+        private bool _gameOnly;
 
         /// <summary>
         /// Decides the mode drawn this frame (<see cref="Drawn"/>), before any LateUpdate: <see cref="StateView3D"/> (100)
@@ -269,6 +271,7 @@ namespace FFXU.Runtime.Cameras
         private void Update()
         {
             _decided = false;
+            _gameOnly = false;
             var host = GameHost.Instance;
             var world = StateView3D.Instance;
             var camera = StateView3D.ClassicCamera;
@@ -284,7 +287,7 @@ namespace FFXU.Runtime.Cameras
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
             if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
-            if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { SyncVfxCullBypass(CameraMode.Game); CostMs = 0; return; }
+            if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { SyncVfxCullBypass(CameraMode.Game); CostMs = 0; _gameOnly = true; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var view = host.View;
             (GameForward, GameRight) = GameYaw(s, view);
@@ -319,7 +322,18 @@ namespace FFXU.Runtime.Cameras
 
         private void LateUpdate()
         {
-            if (!_decided || GameHost.Instance is not { View: { Current: { } s } view } host || StateView3D.ClassicCamera is not { } camera) return;
+            if (!_decided)
+            {
+                // lane B462: the game's camera drawn, but KoFraming (applied in StateView3D's LateUpdate, before this
+                // one) may have moved it: its camera-attached effects follow the drawn camera then, at once
+                if (_gameOnly && GameHost.Instance is { Started: true } gameHost && StateView3D.ClassicCamera is { } drawnCamera)
+                {
+                    SyncVfxCullBypass(CameraMode.Game);
+                    SyncOwnVfxCamera(gameHost.Game, CameraMode.Game, drawnCamera);
+                }
+                return;
+            }
+            if (GameHost.Instance is not { View: { Current: { } s } view } host || StateView3D.ClassicCamera is not { } camera) return;
             long began = System.Diagnostics.Stopwatch.GetTimestamp() - _decideTicks;
             var effective = Drawn;
             if (_freeFromCamera && effective == CameraMode.Free)
@@ -480,7 +494,8 @@ namespace FFXU.Runtime.Cameras
 
         private void SyncVfxCullBypass(CameraMode mode)
         {
-            bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass);
+            bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass,
+                KoFraming.Adjusting);
             if (!want && _ownVfxCameraSent)
             {
                 _ownVfxCameraSent = false;
@@ -495,8 +510,9 @@ namespace FFXU.Runtime.Cameras
 
         private void SyncOwnVfxCamera(FfxGame? game, CameraMode effective, Camera? camera)
         {
-            bool want = _vfxCullBypass && !NoOwnVfxCamera && !ForceNoOwnVfxCamera
-                && effective != CameraMode.Game && camera != null && game != null;
+            bool want = _vfxCullBypass && camera != null && game != null && CameraMath.SendDrawnCamera(effective,
+                GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass, NoOwnVfxCamera || ForceNoOwnVfxCamera,
+                KoFraming.Adjusting);
             if (want && CameraMath.BuildFieldViewMatrix(camera!.transform.position, camera.transform.forward, camera.transform.up, _ownVfxView))
             {
                 game!.SetOwnVfxCamera(true, _ownVfxView);

@@ -98,8 +98,13 @@ namespace FFXU.Runtime.Cameras
         /// Once a frame, after <see cref="StateView3D"/> has set the game's camera on <paramref name="camera"/>: moves it
         /// back and widens it as the lying bodies need (eased), or gives it back. No allocation.
         /// </summary>
-        internal static void Apply(Camera camera, Snapshot s, float dt, bool gameMode, bool closeUp)
+        internal static void Apply(Camera camera, Snapshot s, float dt, bool gameMode, bool closeUp, bool cut = false)
         {
+            // lane B462: back to the game's camera from an own mode, or a cut: the framing is put where it is needed at
+            // once (no ease from the other camera's pose), and while an own camera draws it does nothing
+            bool snap = cut || gameMode && !_wasGameMode;
+            _wasGameMode = gameMode;
+            if (!gameMode) { Back = 0; Wider = 1; Adjusting = false; }
             bool on = Enabled && s.World.Battle;
             int count = on ? Gather() : 0;
             // the cameras are read while a body lies, and while the framing still lets go of the shot (the last body just
@@ -126,11 +131,7 @@ namespace FFXU.Runtime.Cameras
                 bool stillShot = cameras != null && cameras.Valid && cameras.Showing >= 0 && !cameras.Moving;
                 if (!stillShot || !on) { Back = 0; Wider = 1; }
             }
-            float rate = needBack >= Back && needWider >= Wider ? EaseIn : EaseOut;
-            float t = 1 - Mathf.Exp(-rate * Mathf.Max(0, dt));
-            Back = Mathf.Lerp(Back, needBack, t);
-            Wider = Mathf.Lerp(Wider, needWider, t);
-            if (Back < 1e-3f && Wider < 1 + 1e-4f) { Back = 0; Wider = 1; }
+            (Back, Wider) = Step(Back, Wider, needBack, needWider, dt, snap);
             Adjusting = Back > 0 || Wider > 1;
             if (!Adjusting) return;
             FramesAdjusted++;
@@ -143,11 +144,33 @@ namespace FFXU.Runtime.Cameras
             camera.projectionMatrix = p;
         }
 
+        /// <summary>
+        /// One frame of the framing: eased toward what the bodies need (<see cref="EaseIn"/> while it grows,
+        /// <see cref="EaseOut"/> while it lets go), or put there at once when <paramref name="snap"/> (lane B462: a
+        /// camera-mode switch or a cut, so nothing eases from another camera's pose). Pure.
+        /// </summary>
+        internal static (float Back, float Wider) Step(float back, float wider, float needBack, float needWider, float dt, bool snap)
+        {
+            if (snap) { back = needBack; wider = needWider; }
+            else
+            {
+                float rate = needBack >= back && needWider >= wider ? EaseIn : EaseOut;
+                float t = 1 - Mathf.Exp(-rate * Mathf.Max(0, dt));
+                back = Mathf.Lerp(back, needBack, t);
+                wider = Mathf.Lerp(wider, needWider, t);
+            }
+            if (back < 1e-3f && wider < 1 + 1e-4f) { back = 0; wider = 1; }
+            return (back, wider);
+        }
+
+        /// <summary>The game's camera drew the last frame (lane B462: the first frame back from an own mode snaps).</summary>
+        private static bool _wasGameMode = true;
+
         /// <summary>For the checks: the framing as it stands after <paramref name="back"/> and <paramref name="wider"/> were eased to.</summary>
-        internal static void SetForTest(float back, float wider) { Back = back; Wider = wider; Adjusting = back > 0 || wider > 1; }
+        internal static void SetForTest(float back, float wider) { Back = back; Wider = wider; Adjusting = back > 0 || wider > 1; _wasGameMode = true; }
 
         /// <summary>Forgets the framing (a new battle, the setting off, tests).</summary>
-        internal static void Reset() { Back = 0; Wider = 1; Adjusting = false; NeedBack = 0; NeedWider = 1; Reachable = true; OwnShotNow = false; }
+        internal static void Reset() { Back = 0; Wider = 1; Adjusting = false; _wasGameMode = true; NeedBack = 0; NeedWider = 1; Reachable = true; OwnShotNow = false; }
 
         /// <summary>
         /// The bottom-anchored battle HUD panels now shown, as covered corners of <paramref name="camera"/>'s frame (see
