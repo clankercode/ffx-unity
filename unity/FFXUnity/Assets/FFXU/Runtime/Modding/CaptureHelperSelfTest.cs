@@ -357,6 +357,13 @@ namespace FFXU.Modding
 
         private static string Secs(double since, double now) => since >= 0 ? (now - since).ToString("F3", CultureInfo.InvariantCulture) + " s" : "?";
 
+        /// <summary>Whether battler <paramref name="idx"/> is listed as drawn on screen now (false when it is gone from the list).</summary>
+        private static bool Drawn(ModState s, int idx)
+        {
+            foreach (var x in s.Battlers) if (x.Index == idx) return x.OnScreen;
+            return false;
+        }
+
         /// <summary>The frame of a clip whose time is nearest to <paramref name="t"/> (-1 when the clip is empty).</summary>
         private static int NearestFrame(IList<double> times, double t)
         {
@@ -449,9 +456,12 @@ namespace FFXU.Modding
                     wordBattler = info.Battler;
                     wordText = info.Text;
                     view.CanvasSize(out float cw, out float ch);
-                    string where = mods.TryGetBattlerPoints(info.Battler, cw, ch, out var pt)
-                        ? $"head=({pt.HeadX:F0},{pt.HeadY:F0}) centre=({pt.CentreX:F0},{pt.CentreY:F0}) reach={pt.Reach:F0} px depth={pt.Depth:F1}"
-                        : "its fiend is no longer drawn";
+                    // Lane B452: a fiend that died while one long frame ran is gone by now; its word is where it was last drawn
+                    bool has = mods.TryGetBattlerPoints(info.Battler, cw, ch, out var pt);
+                    string place = $"head=({pt.HeadX:F0},{pt.HeadY:F0}) centre=({pt.CentreX:F0},{pt.CentreY:F0}) reach={pt.Reach:F0} px depth={pt.Depth:F1}";
+                    string where = !has ? "its fiend is no longer drawn"
+                        : Drawn(state, info.Battler) ? place
+                        : $"gone from the screen; where it was last drawn {mods.LastDrawnAgo(info.Battler):F2} s ago: {place}";
                     Debug.Log($"ffx selftest capture-helper: kill: word '{info.Text}' seen over battler {info.Battler} ({info.Style}), age {info.Age:F3} s, "
                         + $"alpha {info.Alpha:F2}: x={info.X:F0} y={info.Y:F0} reach={info.Reach:F0} px on the {cw:F0}x{ch:F0} canvas; the battler now: {where}; "
                         + $"{Secs(deadAt, now)} after its death was first seen");
