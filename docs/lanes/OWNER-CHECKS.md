@@ -3002,6 +3002,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Rows are normal height and the highlight stays inside the panel. Pick a target: long names show whole.
      Result:
 
+430. **Mods name their author** (B487 mod-authors, e05f51d68, your 2026-12-17 request). Settings › Mods: the bundled
+     mods show "by FFXU" after the version, small and muted. In a test mod folder, `author = "XertroV"` in `mod.toml`
+     shows "by XertroV"; `authors = ["Alice", "Bob"]` shows "by Alice, Bob"; no author shows nothing; a very long
+     name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

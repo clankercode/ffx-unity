@@ -4325,3 +4325,9 @@ Sonnet-medium review: land with follow-ups (docs fix 510922cd2); `render.sh` rep
 inputs are scripts only. Owner check 395. Follow-ups:
 1. Windows exe icon and Linux window/taskbar icon in a real build: owner check 395.
 2. `ConfigureSplash` runs only via `tools/unity.sh configure-splash`; builds read the committed asset.
+
+## B487 mod-authors: LANDED e05f51d68 (lane ff11d5b77)
+Sonnet-medium review: land with follow-ups (fix b3035adfd: a name over the 60-char cap ends in "…"). API 40 (38 is
+walk-model-mod, 39 is B484). Owner check 430. Follow-ups:
+1. Card CSS ellipsis on a very narrow card with several short names not seen in a picture; retake at 900×700.
+2. Not checked at UI 75 %.
