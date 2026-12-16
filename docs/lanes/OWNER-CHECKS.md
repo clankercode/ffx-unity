@@ -2926,7 +2926,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      feathers and the skirt swing at game speed, stay on their own side of the legs and don't jump when the
      character turns; hands grip the weapon instead of lying flat. Heeled shoes may still sink or float a little
      (follow-up).
-     Result:
+     Result: 2026-12-16 19:42 (build 216, omeg00_a battle): Yuna's heeled feet still off the ground → B481.
 
 420. **Gagazet cave lights keep their pace at ×3** (B423 flicker-at-speed, a91061ef5). Gagazet cave (mtgz07) with
      "Flickering lights at normal speed" on: play at ×3 for a minute and switch between ×1 and ×3 a few times. The
