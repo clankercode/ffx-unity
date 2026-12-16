@@ -507,6 +507,7 @@ namespace FFXU.Modding
             Screen2(s);
             HidePanels(s);
             BoundKeys();
+            bool battleStarted = false;
             if (newUpdate)
             {
                 long deltaUpdates = _lastUpdate >= 0 && s.Update > _lastUpdate ? s.Update - _lastUpdate : 1;
@@ -519,13 +520,13 @@ namespace FFXU.Modding
                     _host.Fire(ModEvent.MapLoaded, _state.Map, _state.MapName);
                     _host.Fire(ModEvent.RoomEnter, _state.Map, _state.Entrance, _state.MapName);
                 }
-                bool battleStarted = false;
                 if (_state.Battle != _wasBattle)
                 {
                     _wasBattle = _state.Battle;
                     if (_state.Battle)
                     {
                         battleStarted = true; _battleStarted = _state.GameTime; _battleStartUpdate = s.Update;
+                        _damage.BattleStarted(); // lane B472: the last battle's numbers are no blows of this one
                         _host.Fire(ModEvent.BattleStart);
                     }
                     else
@@ -583,7 +584,7 @@ namespace FFXU.Modding
                 _hudViewForWords = HudViewOnlyForWords(groups, badges);
                 _hudView = NewHudView();
             }
-            _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows, battleStarted);
             CountFloatWords();
             if (HudViewGoes(_hudView != null, ref _hudViewForWords, _host.HudGroups.Count, _host.Badges.Badges.Count,
                 _host.HudWords.Count, _hudView != null && _hudView.HasTransientContent(now)))
@@ -974,6 +975,8 @@ namespace FFXU.Modding
         /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
         /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
         /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
+        private readonly SlotHolders _slots = new SlotHolders(); // lane B472
+
         private void Battlers(Snapshot s)
         {
             var list = _state.Battlers;
@@ -987,6 +990,7 @@ namespace FFXU.Modding
                 _state.BattleHelp = false;
                 _state.Sensor = false;
                 _state.NoOverkill = false;
+                _slots.Reset(); // lane B472: a battle's slots are all new
                 Array.Clear(_scanned, 0, _scanned.Length);
                 return;
             }
@@ -1001,6 +1005,7 @@ namespace FFXU.Modding
                 if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
             _outcome.EndUpdate(s.Menus.BattleEnd.Open);
             int n = 0;
+            _slots.BeginUpdate(); // lane B472
             var v = data.View;
             _state.ActingActor = data.Available && v.InBattle && v.ActingActor != BattleView.NoActor ? v.ActingActor : -1;
             _state.ActingCommand = data.Available && v.InBattle && v.ActingCommand != 0xffff ? v.ActingCommand : -1;
@@ -1079,6 +1084,10 @@ namespace FFXU.Modding
                 }
             }
             if (list.Count > n) list.RemoveRange(n, list.Count - n);
+            // lane B472: another monster in an enemy slot (or a raised one) is a new target: the old one's floats go
+            for (int i = 0; i < list.Count; i++)
+                if (_slots.Note(list[i].Index, list[i].MonsterId, list[i].Dead)) _hudView?.BattlerReplaced(list[i].Index);
+            _slots.EndUpdate();
             _state.Turn = v.ActingActor != BattleView.NoActor ? v.ActingActor : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
             for (int i = 0; i < list.Count; i++)
             {
@@ -1312,7 +1321,7 @@ namespace FFXU.Modding
                             DamageTrace.Log($"damage who={num.Battler} amount={amount} kind={kind} age={num.Age} life={num.Life} du={deltaUpdates} bu={s.Update - _battleStartUpdate} u={s.Update}");
                     }
                 }
-            _damage.EndUpdate();
+            _damage.EndUpdate(_state.Battle);
         }
 
         /// <summary>Lane B472 (<c>--trace-numbers</c>): the game's damage numbers of this update, as the mod events read them.</summary>

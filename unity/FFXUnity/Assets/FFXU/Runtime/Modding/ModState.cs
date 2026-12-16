@@ -350,7 +350,22 @@ namespace FFXU.Modding
         private readonly List<Seen> _next = new List<Seen>(16);
         private bool _seeded;
 
-        public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; }
+        public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; _battleUpdates = -1; }
+
+        /// <summary>Lane B472: how many in-battle updates a battle's start announces nothing for.</summary>
+        public const int BattleStartGraceUpdates = 30;
+
+        private int _battleUpdates = -1;
+
+        /// <summary>
+        /// Lane B472: a battle began. The game never clears its numbers between battles: one alive when the last
+        /// battle's updates stopped is listed again in this battle's first updates, still young. Its first updates
+        /// announce nothing and only remember, so such a number is never a blow of this battle.
+        /// </summary>
+        public void BattleStarted() { _battleUpdates = 0; }
+
+        /// <summary>Lane B472: the battle's first updates (see <see cref="BattleStarted"/>).</summary>
+        public bool InGrace => _battleUpdates >= 0 && _battleUpdates < BattleStartGraceUpdates;
 
         public void BeginUpdate()
         {
@@ -370,16 +385,62 @@ namespace FFXU.Modding
                 if (best < 0 || p.Age > _prev[best].Age) best = i;
             }
             if (best >= 0) { var p = _prev[best]; p.Matched = true; _prev[best] = p; return false; }
-            if (!_seeded) return false;
+            if (!_seeded || InGrace) return false;
             long maxNewAge = deltaUpdates > 1 ? deltaUpdates + 1 : 2;
             return age <= maxNewAge;
         }
 
-        public void EndUpdate()
+        /// <summary>
+        /// The update is over. Out of battle (<paramref name="inBattle"/> false) the last in-battle set stays as the
+        /// past (lane B472): a number the game still lists when the next battle begins is known, not new.
+        /// </summary>
+        public void EndUpdate(bool inBattle = true)
         {
+            if (!inBattle) return;
             _prev.Clear();
             _prev.AddRange(_next);
             _seeded = true;
+            if (_battleUpdates >= 0 && _battleUpdates < int.MaxValue) _battleUpdates++;
+        }
+    }
+
+    /// <summary>
+    /// Lane B472: who holds each enemy slot (20 up). A slot that now lists another monster, or one that stands again
+    /// after it fell or left, is a new target: what was drawn for the old one must go.
+    /// </summary>
+    public sealed class SlotHolders
+    {
+        public const int First = 20, Count = 20;
+
+        private readonly int[] _id = new int[Count];
+        private readonly bool[] _dead = new bool[Count], _listed = new bool[Count];
+
+        public void Reset()
+        {
+            for (int i = 0; i < Count; i++) { _id[i] = 0; _dead[i] = false; _listed[i] = false; }
+        }
+
+        public void BeginUpdate()
+        {
+            for (int i = 0; i < Count; i++) _listed[i] = false;
+        }
+
+        /// <summary>One listed battler of this update; true when another monster (or a raised one) took its slot.</summary>
+        public bool Note(int battler, int monsterId, bool dead)
+        {
+            int i = battler - First;
+            if (monsterId <= 0 || i < 0 || i >= Count) return false;
+            bool replaced = !dead && _id[i] > 0 && (_id[i] != monsterId || _dead[i]);
+            _id[i] = monsterId;
+            _dead[i] = dead;
+            _listed[i] = true;
+            return replaced;
+        }
+
+        /// <summary>A holder the update did not list is gone: its kind coming back is a new target.</summary>
+        public void EndUpdate()
+        {
+            for (int i = 0; i < Count; i++) if (!_listed[i]) _dead[i] = true;
         }
     }
 
