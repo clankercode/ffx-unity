@@ -285,6 +285,7 @@ namespace FFXU.Modding
             _rootLayer.style.position = Position.Absolute;
             _rootLayer.style.left = 0; _rootLayer.style.top = 0; _rootLayer.style.right = 0; _rootLayer.style.bottom = 0;
             UiOrder.AddUnderGameUi(root, _rootLayer);
+            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             _canvas = new HudMeshCanvas();
             _rootLayer.Add(_canvas);
             _underLabelLayer = new VisualElement { name = "mod-hud-under-labels", pickingMode = PickingMode.Ignore };
@@ -3249,6 +3250,7 @@ namespace FFXU.Modding
             DisposeBadges();
             _rootLayer?.RemoveFromHierarchy();
             _rootLayer = _underLabelLayer = _labelLayer = null;
+            _overResults = false;
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();
