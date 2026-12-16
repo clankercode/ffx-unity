@@ -31,6 +31,7 @@ namespace FFXU.Runtime
     /// <item><c>--md-views=full,body,face,hand-l,hand-r,feet</c>: views per actor.</item>
     /// <item><c>--battle=F,G,N</c> and <c>--party=HEX</c>: optional battle entry.</item>
     /// <item><c>--md-verify-live</c>: verifies live Smooth hands toggle, High-detail toggle, and F7 look switch.</item>
+    /// <item><c>--md-run-stop=N</c> (with <c>--md-clip</c>): the leader runs N game updates, stands N, runs back, and so on.</item>
     /// <item><c>--md-room-leak=N</c>: performs N room changes via <c>RequestMapJump</c> and verifies flat Mesh/RAM counts.</item>
     /// </list>
     /// </summary>
@@ -72,6 +73,7 @@ namespace FFXU.Runtime
         private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
         private bool _verifyLive;
         private bool _walkBeforeCapture;
+        private int _runStopUpdates;
         private bool _checkSettings;
         private bool _leakSwapX2;
         private bool _lowHpBattle;
@@ -112,6 +114,7 @@ namespace FFXU.Runtime
             _party = GameSettings.Arg("party");
             _verifyLive = GameSettings.Flag("md-verify-live");
             _walkBeforeCapture = GameSettings.Flag("md-walk");
+            _runStopUpdates = Math.Max(0, GameSettings.Int("md-run-stop", 0));
             _checkSettings = GameSettings.Flag("md-check-settings");
             _leakSwapX2 = GameSettings.Flag("md-leak-swap-x2");
             _lowHpBattle = GameSettings.Flag("md-low-hp");
@@ -493,16 +496,26 @@ namespace FFXU.Runtime
             {
                 var clip = new UI.Battle.Overdrive.FrameClip(Path.GetFullPath(_clipDir), _clipFrames);
                 int idleCut = _walkBeforeCapture && !inBattle ? _clipFrames / 3 : _clipFrames;
+                uint runStopFrom = host.View.Current?.Update ?? 0u;
                 for (int fi = 0; fi < _clipFrames; fi++)
                 {
-                    if (_walkBeforeCapture && !inBattle && fi == idleCut)
+                    if (_runStopUpdates > 0 && !inBattle)
+                    {
+                        // Lane B469 (--md-run-stop=N): N game updates running, N standing, the way back on the next
+                        // run, so a clip at any speed shows the same starts and stops in game time.
+                        uint u = host.View.Current?.Update ?? runStopFrom;
+                        uint phase = (u - runStopFrom) / (uint)_runStopUpdates;
+                        GameInput.SyntheticStick = phase % 2 == 1 ? Vector2.zero
+                            : phase % 4 == 0 ? new Vector2(0.35f, 1.0f) : new Vector2(-0.35f, -1.0f);
+                    }
+                    else if (_walkBeforeCapture && !inBattle && fi == idleCut)
                         GameInput.SyntheticStick = new Vector2(0.35f, 1.0f);
                     if (inBattle && (fi == 20 || fi == 35))
                         host.Tap(0x1c); // Confirm Attack -> Target on battle turn
                     yield return new WaitForEndOfFrame();
                     clip.Frame(host.View.Current?.Update ?? 0u);
                 }
-                if (_walkBeforeCapture && !inBattle) GameInput.SyntheticStick = Vector2.zero;
+                if ((_walkBeforeCapture || _runStopUpdates > 0) && !inBattle) GameInput.SyntheticStick = Vector2.zero;
                 double drain = Time.realtimeSinceStartupAsDouble + 15.0;
                 while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
                 clip.Close();
