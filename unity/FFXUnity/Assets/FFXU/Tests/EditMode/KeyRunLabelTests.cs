@@ -1,0 +1,303 @@
+// FFXU (lane B465, plain-label-key-icons): a plain label's game text names its keys as badges, as B403's windows do.
+using System;
+using System.Globalization;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
+
+namespace FFXU.Tests
+{
+    [TestFixture]
+    public sealed class KeyRunLabelTests
+    {
+        // The 18 button arguments the game's own text uses (tools/button-codes.py, every language)
+        private static readonly byte[] Census =
+        {
+            0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x37, 0x38,
+            0x39, 0x41, 0x42, 0x43, 0x44, 0x46, 0x48, 0x49, 0x4c,
+        };
+        // the game's own plain-label texts with keys: battle help (btl_txt), the menus' help (mmain_txt, status_txt),
+        // the battle results' help (btlend_txt)
+        private const string Reels = "Stop the reels with {0b:31}!";
+        private const string Status = "{0b:30}: Display Status";
+        private const string Results = "{0b:31}: Next/Exit/Swap";
+        private const string Long = "{09:30}Cast Protect, or defend with {0b:30} to survive the Meteor it casts before"
+            + " it dies, then press {0b:31} and {0b:32}{0b:33} to go on.";
+
+        [TearDown]
+        public void Reset()
+        {
+            ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+            FFXU.Runtime.GameInput.ResetBindings();
+            FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+        }
+
+        private static string Code(byte arg) => "{0b:" + arg.ToString("x2", CultureInfo.InvariantCulture) + "}";
+
+        private static KeyHintTests.HintPanel Panel(int width = 1600, int height = 900)
+        {
+            var panel = new KeyHintTests.HintPanel(width, height);
+            var battle = Resources.Load<StyleSheet>("ffxu-battle");
+            Assert.That(battle, Is.Not.Null, "the battle sheet is a resource");
+            panel.Root.styleSheets.Add(battle);
+            return panel;
+        }
+
+        /// <summary>The battle's help line as BattleMenuView makes it: a plain label in its box.</summary>
+        private static Label Help(KeyHintTests.HintPanel panel, float width)
+        {
+            var box = new VisualElement();
+            box.style.position = Position.Absolute;
+            box.style.left = 40;
+            box.style.top = 30;
+            box.style.width = width;
+            panel.Root.Add(box);
+            return Ui.Label(box, "battle-help");
+        }
+
+        private static void Show(KeyHintTests.HintPanel panel, Label label, string text)
+        {
+            Ui.Text(label, text);
+            panel.Layout();
+        }
+
+        [Test]
+        public void EveryKeyArgumentInAPlainHelpLineGivesABadgeNotBrackets()
+        {
+            foreach (var device in new[] { PromptDevice.Keyboard, PromptDevice.Xbox, PromptDevice.PlayStation })
+            {
+                ButtonGlyphs.UseForTest(device);
+                using var panel = Panel();
+                var label = Help(panel, 600f);
+                foreach (byte arg in Census)
+                {
+                    string key = ButtonCodes.Label(arg);
+                    Assume.That(key, Is.Not.Null.And.Not.Empty, Code(arg));
+                    string plain = MessageView.Clean("Press " + Code(arg) + " at the right time!");
+                    Assert.That(plain, Does.Contain("[" + key + "]"), "the plain text still names the key as before");
+                    Show(panel, label, plain);
+                    string where = device + " " + Code(arg) + " (" + key + ")";
+                    Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out float height), Is.True,
+                        where + ": the label draws a badge");
+                    Assert.That(boxes.Length, Is.EqualTo(1), where);
+                    Assert.That(height, Is.GreaterThan(0f), where);
+                    Assert.That(label.text, Does.Not.Contain("[" + key + "]"), where + ": no [X] box");
+                    Assert.That(label.text, Does.Contain(KeyRunText.Run(key, false)), where + ": the key as a run");
+                    Assert.That(label.enableRichText, Is.True, where);
+                    Assert.That(KeyRunLabel.PaintsForTest(label), Is.True, where + ": the badges are painted");
+                }
+            }
+        }
+
+        [Test]
+        public void TheGamesHelpTextsThroughTheirCachesGiveBadges()
+        {
+            // the caches every plain label reads (UiText.Raw: the sensor's help, the menus' help lines) clean once
+            var text = new UiText { DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.UTF8.GetString(bytes) };
+            using var panel = Panel();
+            var label = Help(panel, 600f);
+            foreach (string source in new[] { Reels, Status, Results })
+            {
+                string plain = text.Raw(System.Text.Encoding.UTF8.GetBytes(source));
+                Assert.That(plain, Does.Contain("["), source);
+                Show(panel, label, plain);
+                Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True, source);
+                Assert.That(boxes.Length, Is.EqualTo(1), source);
+                // and a menu that trims its help line first (the field menus' HelpLine)
+                Show(panel, label, ("  " + plain + "\n").Trim());
+                Assert.That(KeyRunLabel.BadgesForTest(label, out boxes, out _, out _), Is.True, source + " trimmed");
+                Assert.That(boxes.Length, Is.EqualTo(1), source + " trimmed");
+            }
+        }
+
+        [TestCase(0.85f), TestCase(1f), TestCase(1.25f), TestCase(1.5f)]
+        public void BadgesSitOnTheTextBaselineAtEachInterfaceScale(float setting)
+        {
+            Vector2Int window = InterfaceScale.WindowForTest;
+            Vector2Int? screen = SubtitleScale.ScreenSizeForTest;
+            try
+            {
+                var size = new Vector2Int(1920, 1080);
+                InterfaceScale.WindowForTest = size;
+                SubtitleScale.ScreenSizeForTest = size;
+                FFXU.Runtime.UserSettings.Current.UiScale = setting;
+                float scale = InterfaceScale.Current;
+                using var panel = Panel();
+                panel.Window(size, scale);
+                foreach (bool classic in new[] { false, true })
+                {
+                    FFXU.Runtime.Looks.LiveLook.ResetForTest(classic, pinned: false);
+                    foreach (float width in new[] { 600f, 230f })
+                    {
+                        var label = Help(panel, width);
+                        Show(panel, label, MessageView.Clean(Long));
+                        CheckOnBaseline(label, scale, classic, ButtonCodes.Label(0x30), ButtonCodes.Label(0x31),
+                            ButtonCodes.Label(0x32), ButtonCodes.Label(0x33));
+                        label.parent.RemoveFromHierarchy();
+                    }
+                }
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = window;
+                SubtitleScale.ScreenSizeForTest = screen;
+                FFXU.Runtime.UserSettings.Current.UiScale = 1f;
+            }
+        }
+
+        /// <summary>
+        /// Each badge on its run's line (the label breaks no line again: the lines it shows are the ones placed), its
+        /// ink in the middle of the box on the line's baseline, around its run, as B403's windows place theirs.
+        /// </summary>
+        private static void CheckOnBaseline(Label label, float scale, bool classic, params string[] keys)
+        {
+            string where = (classic ? "Classic" : "Remastered") + " at " + scale.ToString("0.00",
+                CultureInfo.InvariantCulture) + " in " + label.contentRect.width.ToString("0",
+                CultureInfo.InvariantCulture);
+            Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out var lines, out float height), Is.True,
+                where);
+            Assert.That(boxes.Length, Is.EqualTo(keys.Length), where);
+            string text = label.text;
+            var mode = VisualElement.MeasureMode.Undefined;
+            float width = label.contentRect.width;
+            // the lines the label shows are the text's own: none broken again by the label
+            float free = label.MeasureTextSize(text, 0f, mode, 0f, mode).y;
+            float fitted = label.MeasureTextSize(text, width, VisualElement.MeasureMode.Exactly, 0f, mode).y;
+            Assert.That(fitted, Is.EqualTo(free).Within(0.5f), where + ": the label breaks no line of its own");
+            Assert.That(label.MeasureTextSize(text, 0f, mode, 0f, mode).x, Is.LessThanOrEqualTo(width + 0.5f),
+                where + ": every line fits");
+            var style = label.resolvedStyle;
+            float size = style.fontSize;
+            var font = style.unityFontDefinition.fontAsset;
+            float one = label.MeasureTextSize("0", 0f, mode, 0f, mode).y;
+            string block = string.Join("\n", Enumerable.Repeat("0", 16));
+            float natural = (label.MeasureTextSize(block, 0f, mode, 0f, mode).y - one) / 15f;
+            float probe = label.MeasureTextSize("0", 0f, mode, 0f, mode).x;
+            float tallest = 0f;
+            foreach (string key in keys)
+            {
+                Assert.That(KeyRunText.Ink(font, key, out float t, out float b), Is.True, key);
+                tallest = Mathf.Max(tallest, t - b);
+            }
+            Assert.That(height, Is.GreaterThanOrEqualTo((tallest + 0.04f) * size - 0.01f), where + ": room for the ink");
+            float pixel = 1f / scale;
+            int at = 0;
+            var content = label.contentRect;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string run = KeyRunText.Run(keys[i], classic);
+                int start = text.IndexOf(run, at, StringComparison.Ordinal);
+                if (start < 0)
+                {
+                    // a key written right after another has a thin space before it
+                    start = text.IndexOf(KeyRunText.Thin + run, at, StringComparison.Ordinal);
+                    if (start >= 0) start++;
+                }
+                Assert.That(start, Is.GreaterThanOrEqualTo(0), where + ": key " + i + "'s run is in the text");
+                at = start + run.Length;
+                int line = text.Substring(0, start).Count(c => c == '\n');
+                Assert.That(lines[i], Is.EqualTo(line), where + ": badge " + i + "'s line");
+                Rect b = boxes[i];
+                Assert.That(KeyRunText.Ink(font, keys[i], out float inkTop, out float inkBottom), Is.True, keys[i]);
+                float baseline = content.y + KeyRunText.AscentRatio * natural + line * natural;
+                Assert.That((b.yMin + b.yMax) * 0.5f, Is.EqualTo(baseline - (inkTop + inkBottom) * 0.5f * size)
+                    .Within(pixel), where + ": badge " + i + " has its ink in its middle, on the line's baseline");
+                Assert.That(b.height, Is.EqualTo(height).Within(0.01f), where + ": the badges' one height");
+                int lineStart = start > 0 ? text.LastIndexOf('\n', start - 1) + 1 : 0;
+                float head = start > lineStart
+                    ? label.MeasureTextSize(text.Substring(lineStart, start - lineStart) + "0", 0f, mode, 0f, mode).x
+                        - probe
+                    : 0f;
+                float runWidth = label.MeasureTextSize(run + "0", 0f, mode, 0f, mode).x - probe;
+                Assert.That(b.xMin, Is.EqualTo(content.x + head + (runWidth - b.width) * 0.5f).Within(pixel),
+                    where + ": badge " + i + " around its run");
+                Assert.That(b.width, Is.GreaterThanOrEqualTo(runWidth - pixel), where + ": and wide enough for it");
+                Assert.That(b.xMax, Is.LessThanOrEqualTo(content.xMax + KeyRunText.ExtraEm * size + pixel),
+                    where + ": badge " + i + " inside the label");
+            }
+        }
+
+        [Test]
+        public void ShowingTheSameTextAgainAllocatesNothing()
+        {
+            using var panel = Panel();
+            var label = Help(panel, 400f);
+            string plain = MessageView.Clean(Long);
+            Show(panel, label, plain);
+            Assume.That(KeyRunLabel.BadgesForTest(label, out _, out _, out _), Is.True);
+            // as a view sets its help at every update: the same string, and an equal one read again
+            string again = new string(plain.ToCharArray());
+            Assert.That(Allocations.Least(() =>
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    Ui.Text(label, plain);
+                    Ui.Text(label, again);
+                }
+            }), Is.EqualTo(0), "a label that shows its text already allocates nothing");
+            // (the test panel's own update allocates its reflection arguments: the label's part is measured alone)
+            Assert.That(Allocations.Least(() =>
+            {
+                for (int i = 0; i < 8; i++) KeyRunLabel.RelayoutForTest(label);
+            }), Is.EqualTo(0), "and a layout that moved nothing places nothing again");
+        }
+
+        [Test]
+        public void TheLookAndTheDeviceAreFollowed()
+        {
+            using var panel = Panel();
+            var label = Help(panel, 600f);
+            Show(panel, label, MessageView.Clean(Reels));
+            string keyboard = ButtonCodes.Label(0x31);
+            Assert.That(label.text, Does.Contain(KeyRunText.Run(keyboard, false)));
+            FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+            Show(panel, label, MessageView.Clean(Reels));
+            Assert.That(label.text, Does.Contain(KeyRunText.Run(keyboard, true)), "the Classic look's key colour");
+            ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+            string pad = ButtonCodes.Label(0x31);
+            Assume.That(pad, Is.Not.EqualTo(keyboard));
+            Show(panel, label, MessageView.Clean(Reels));
+            Assert.That(label.text, Does.Contain(KeyRunText.Run(pad, true)), "the pad's button");
+            Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True);
+            Assert.That(boxes.Length, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ATextWithoutGameKeysLeavesTheLabelPlain()
+        {
+            using var panel = Panel();
+            var label = Help(panel, 600f);
+            var draw = label.generateVisualContent;
+            // FFXU's own brackets are no keys, and nothing about a plain label changes for them
+            Show(panel, label, "[Esc] Back  <b>not a tag</b>");
+            Assert.That(KeyRunLabel.ActiveForTest(label, out _), Is.False);
+            Assert.That(label.text, Is.EqualTo("[Esc] Back  <b>not a tag</b>"));
+            Assert.That(label.enableRichText, Is.False);
+            // a game text with keys, then one without: the label is as it was
+            Show(panel, label, MessageView.Clean("<b> " + Reels));
+            Assert.That(KeyRunLabel.ActiveForTest(label, out _), Is.True);
+            Assert.That(label.text, Does.Contain("<noparse><</noparse>b>"), "the text's own '<' is no tag");
+            Show(panel, label, "Steal");
+            Assert.That(KeyRunLabel.ActiveForTest(label, out _), Is.False);
+            Assert.That(label.text, Is.EqualTo("Steal"));
+            Assert.That(label.enableRichText, Is.False, "rich text off again");
+            Assert.That(label.generateVisualContent, Is.EqualTo(draw), "its own draw again");
+            Assert.That(label.ClassListContains("key-run-label"), Is.False);
+        }
+
+        [Test]
+        public void CleanStillWritesBracketsAndRemembersWhereTheKeysAre()
+        {
+            string key = ButtonCodes.Label(0x31);
+            string plain = MessageView.Clean("{09:30}\n" + Results);
+            Assert.That(plain, Is.EqualTo("[" + key + "]: Next/Exit/Swap"), "logs, mods and comparisons read the same");
+            var spans = KeyRunText.KeysOf(plain);
+            Assert.That(spans, Is.EqualTo(new[] { 0, key.Length + 2 }));
+            Assert.That(KeyRunText.KeysOf("[" + key + "]: something FFXU wrote"), Is.Null,
+                "a text no game text made names no key");
+        }
+    }
+}

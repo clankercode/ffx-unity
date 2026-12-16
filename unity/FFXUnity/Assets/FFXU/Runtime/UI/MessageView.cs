@@ -373,7 +373,19 @@ namespace FFXU.Runtime.UI
 
         public static string LanguageCode(byte language) => language switch
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
-        public static string Clean(string text) => new Markup(false).Format(text);
+        /// <summary>
+        /// The game's text as plain text: a button's code is its label in brackets (<c>[C]</c>), the form logs, the mod
+        /// API and every comparison see. Lane B465: a plain text that names keys is remembered with where they are
+        /// (<see cref="KeyRunText.Remember"/>), so a label that shows it through <see cref="Ui.Text"/> draws each key
+        /// as a badge (<see cref="KeyRunLabel"/>), as a message window does.
+        /// </summary>
+        public static string Clean(string text)
+        {
+            var markup = new Markup(false);
+            string plain = markup.Format(text);
+            if (markup.Keys != null) KeyRunText.Remember(plain, markup.Keys);
+            return plain;
+        }
         public static string Rich(string text) => new Markup(true).Format(text);
 
         /// <summary>
@@ -909,6 +921,11 @@ namespace FFXU.Runtime.UI
             // lane B376: the TO pen's two colour nibbles, as TOSetDrawInfo keeps them: the face and the echo behind it
             private int _face;
             private int _echo;
+            /// <summary>
+            /// Lane B465: in a plain text, where each key's <c>[label]</c> stands (its <c>[</c> and just past its
+            /// <c>]</c>); null when it names none.
+            /// </summary>
+            internal List<int> Keys { get; private set; }
             internal Markup(bool rich, float penScale = ReferencePenScale)
             {
                 _rich = rich;
@@ -967,7 +984,13 @@ namespace FFXU.Runtime.UI
                 void Button(string label)
                 {
                     Span();
-                    if (!_rich) { output.Append('[').Append(label).Append(']'); return; }
+                    if (!_rich)
+                    {
+                        (Keys ??= new List<int>(4)).Add(output.Length);
+                        output.Append('[').Append(label).Append(']');
+                        Keys.Add(output.Length);
+                        return;
+                    }
                     if (keyClosed) output.Append(KeyRunText.Thin);
                     output.Append(KeyRunText.Pad).Append(KeyRunText.Open(_classic)).Append(label)
                         .Append(KeyRunText.Unbold).Append(KeyRunText.Pad);
@@ -1082,7 +1105,25 @@ namespace FFXU.Runtime.UI
                     }
                 }
                 EndLine();
-                return output.ToString().Trim('\r', '\n', ' ');
+                // lane B465: the keys' places as the trimmed text has them
+                int lead = 0;
+                while (lead < output.Length && (output[lead] == '\r' || output[lead] == '\n' || output[lead] == ' '))
+                    lead++;
+                string result = output.ToString().Trim('\r', '\n', ' ');
+                if (Keys != null)
+                {
+                    int kept = 0;
+                    for (int k = 0; k + 1 < Keys.Count; k += 2)
+                    {
+                        int start = Keys[k] - lead, end = Keys[k + 1] - lead;
+                        if (start < 0 || end > result.Length) continue;
+                        Keys[kept++] = start;
+                        Keys[kept++] = end;
+                    }
+                    Keys.RemoveRange(kept, Keys.Count - kept);
+                    if (kept == 0) Keys = null;
+                }
+                return result;
             }
         }
 
@@ -2427,7 +2468,9 @@ namespace FFXU.Runtime.UI
                 _runsIndent = float.NaN, _runsNatural = float.NaN, _runsPitch = float.NaN;
             private readonly List<KeyRunText.GlyphRun> _runs = new();
             private readonly List<VisualElement> _runBoxes = new();
-            private RunAt[] _runAt = Array.Empty<RunAt>();
+            private KeyRunText.RunBox[] _runAt = Array.Empty<KeyRunText.RunBox>();
+            private bool[] _runShown = Array.Empty<bool>();
+            private Func<string, float> _advance;
             // Lane B403: each run's ink, its top and its bottom in em (the font's figures); NaN when the font tells not
             private float[] _runInk = Array.Empty<float>();
             /// <summary>Lane B403: the lines of the body as its runs laid them out (0 when they did not).</summary>
@@ -2450,16 +2493,6 @@ namespace FFXU.Runtime.UI
             /// </summary>
             internal float RunPitch => float.IsNaN(_runsPitch) ? Pitch : _runsPitch;
             internal float BodyIndent => _bodyIndent;
-
-            /// <summary>
-            /// Lane B403: a badge as last placed: its line, and its box in points from the text's top left.
-            /// </summary>
-            private struct RunAt
-            {
-                public int Line;
-                public float X, Y, W, H;
-                public bool Shown;
-            }
 
             /// <summary>
             /// The body's text on its labels: its runs' layout when it has one (<c>_laid</c>, its lines broken around
@@ -2592,28 +2625,14 @@ namespace FFXU.Runtime.UI
                     RunBoxes.Add(made);
                     _runBoxes.Add(made);
                 }
-                if (_runAt.Length < n) Array.Resize(ref _runAt, Math.Max(n, _runAt.Length * 2));
-                if (_runInk.Length < 2 * n) Array.Resize(ref _runInk, Math.Max(2 * n, _runInk.Length * 2));
+                if (_runShown.Length < n) Array.Resize(ref _runShown, Math.Max(n, _runShown.Length * 2));
                 // the lines as the text engine lays them, the first line's baseline its share of the font's natural
                 // line below the text's top: the badges go under the glyphs as drawn
-                float size = _runsSize, pitch = RunPitch;
-                float ascent = KeyRunText.AscentRatio * RunNatural, outset = KeyRunText.ExtraEm * size;
+                float size = _runsSize, pitch = RunPitch, natural = RunNatural;
                 var body = Body.resolvedStyle;
                 var wrap = BodyWrap.resolvedStyle;
-                // where each run's ink stands (the body's font's figures): the badges of the text take one height
-                // over the tallest of them
                 var font = body.unityFontDefinition.fontAsset;
-                float stroke = Heavy ? body.unityTextOutlineWidth * 0.5f / size : 0f, tallest = 0f;
-                for (int i = 0; i < n; i++)
-                {
-                    if (KeyRunText.Ink(font, text, _runs[i], out float inkTop, out float inkBottom))
-                    {
-                        _runInk[2 * i] = inkTop;
-                        _runInk[2 * i + 1] = inkBottom;
-                        tallest = Mathf.Max(tallest, inkTop - inkBottom);
-                    }
-                    else _runInk[2 * i] = _runInk[2 * i + 1] = float.NaN;
-                }
+                float stroke = Heavy ? body.unityTextOutlineWidth * 0.5f / size : 0f;
                 // the badges are absolute (in the wrapper's padding box); the body's indent is its own padding
                 float left = wrap.paddingLeft + body.marginLeft + body.paddingLeft, perPoint = PointsPerPixel;
                 float up = wrap.paddingTop + body.marginTop + body.paddingTop + PitchedLineShift;
@@ -2621,66 +2640,24 @@ namespace FFXU.Runtime.UI
                 // cut substrings, so it runs only when what places the badges changed (else 0 B a frame)
                 if (ReferenceEquals(text, _placedText) && Same(content, _placedContent) && Same(left, _placedLeft)
                     && Same(up, _placedUp) && Same(perPoint, _placedPerPoint) && Same(pitch, _placedPitch)
-                    && Same(ascent, _placedAscent) && Same(stroke, _placedStroke) && Same(size, _placedSize)
+                    && Same(natural, _placedAscent) && Same(stroke, _placedStroke) && Same(size, _placedSize)
                     && ReferenceEquals(font, _placedFont))
                 {
                     PlacePitchedPad(n);
                     return;
                 }
                 _placedText = text; _placedContent = content; _placedLeft = left; _placedUp = up;
-                _placedPerPoint = perPoint; _placedPitch = pitch; _placedAscent = ascent; _placedStroke = stroke;
+                _placedPerPoint = perPoint; _placedPitch = pitch; _placedAscent = natural; _placedStroke = stroke;
                 _placedSize = size; _placedFont = font;
-                int line = 0, lineStart = 0;
+                // lane B465: one placement for a window and a plain label (KeyRunText.Place)
+                float height = KeyRunText.Place(text, _runs, font, size, stroke, natural, pitch, content, perPoint, 0f,
+                    16f, _advance ??= Advance, ref _runAt, ref _runInk);
+                _runsBox = height;
                 for (int i = 0; i < n; i++)
                 {
-                    var run = _runs[i];
-                    for (int k = lineStart; k < run.Start; k++)
-                        if (text[k] == '\n') { line++; lineStart = k + 1; }
-                    int lineEnd = text.IndexOf('\n', lineStart);
-                    if (lineEnd < 0) lineEnd = text.Length;
-                    BeforeRun(text, lineStart, run.Start, out int visibleEnd, out float pen, out float spaces,
-                        out bool right);
-                    float x0 = pen >= 0f ? pen * perPoint
-                        : visibleEnd > lineStart ? Advance(text.Substring(lineStart, visibleEnd - lineStart)) : 0f;
-                    x0 += spaces * perPoint;
-                    float x1 = pen >= 0f ? x0 + Advance(text.Substring(run.Start, run.End - run.Start))
-                        : Advance(text.Substring(lineStart, run.End - lineStart));
-                    if (right)
-                    {
-                        float edge = content - Advance(text.Substring(lineStart, lineEnd - lineStart));
-                        x0 += edge;
-                        x1 += edge;
-                    }
-                    // until the badges' height is known: the run's line, where its ink begins and how wide it is
-                    ref RunAt at = ref _runAt[i];
-                    at.Line = line;
-                    at.X = x0;
-                    at.W = x1 - x0;
-                }
-                // how much lower the badge of a line stands than one on the line before it that shares its
-                // column (a letter's after an arrow's): the badges of two lines keep a gap between them
-                float stagger = 0f;
-                for (int i = 0; i < n; i++)
-                    for (int j = 0; j < n; j++)
-                        if (_runAt[j].Line == _runAt[i].Line + 1 && _runAt[j].X < _runAt[i].X + _runAt[i].W
-                            && _runAt[i].X < _runAt[j].X + _runAt[j].W && !float.IsNaN(_runInk[2 * i])
-                            && !float.IsNaN(_runInk[2 * j]))
-                            stagger = Mathf.Max(stagger, (_runInk[2 * i] + _runInk[2 * i + 1]
-                                - _runInk[2 * j] - _runInk[2 * j + 1]) * 0.5f);
-                float heightEm = tallest > 0f
-                    ? KeyRunText.BoxHeightEm(tallest, stroke, pitch / size, stagger) : KeyRunText.HeightEm;
-                float height = Mathf.Max(16f, heightEm * size);
-                _runsBox = n > 0 ? height : 0f;
-                for (int i = 0; i < n; i++)
-                {
-                    ref RunAt at = ref _runAt[i];
-                    float middle = at.X + at.W * 0.5f;
-                    at.W = Mathf.Max(height, at.W + 2f * outset);
-                    at.X = middle - at.W * 0.5f;
-                    at.Y = ascent - BoxTop(i, heightEm) * size + at.Line * pitch;
-                    at.H = height;
+                    ref KeyRunText.RunBox at = ref _runAt[i];
                     var box = _runBoxes[i];
-                    if (!at.Shown) { at.Shown = true; Ui.Show(box, true); }
+                    if (!_runShown[i]) { _runShown[i] = true; Ui.Show(box, true); }
                     if (!Near(box.style.left, left + at.X)) box.style.left = left + at.X;
                     if (!Near(box.style.top, up + at.Y)) box.style.top = up + at.Y;
                     if (!Near(box.style.width, at.W)) box.style.width = at.W;
@@ -2716,74 +2693,9 @@ namespace FFXU.Runtime.UI
                             + BodyWrap.resolvedStyle.marginBottom);
                     if (!Near(Panel.style.paddingBottom, under)) Panel.style.paddingBottom = under;
                 }
-                for (int i = n; i < _runBoxes.Count && i < _runAt.Length; i++)
-                    if (_runAt[i].Shown) { _runAt[i].Shown = false; Ui.Show(_runBoxes[i], false); }
+                for (int i = n; i < _runBoxes.Count && i < _runShown.Length; i++)
+                    if (_runShown[i]) { _runShown[i] = false; Ui.Show(_runBoxes[i], false); }
                 Ui.Show(RunBoxes, n != 0);
-            }
-
-            /// <summary>
-            /// Lane B403: where the badge of run <paramref name="i"/> begins above its line's baseline, in em: the
-            /// middle of its glyph's ink, in a box <paramref name="heightEm"/> high; the fixed figure where the font
-            /// told not how the ink stands.
-            /// </summary>
-            private float BoxTop(int i, float heightEm) => float.IsNaN(_runInk[2 * i])
-                ? KeyRunText.TopEm
-                : KeyRunText.BoxTopEm(_runInk[2 * i], _runInk[2 * i + 1], heightEm);
-
-            /// <summary>
-            /// Lane B403: the head of a line, from <paramref name="lineStart"/> up to a run at <paramref name="run"/>:
-            /// <paramref name="visibleEnd"/> is where its last character before the run ends (the line's start: none),
-            /// and what the tags after that say for the run's place: a pen position (<c>&lt;pos=Npx&gt;</c>; -1 none)
-            /// with the pen spaces (<c>&lt;space=Npx&gt;</c>) after it, both in the tag's px (pixels on the screen),
-            /// and whether the line is right-aligned there.
-            /// </summary>
-            private static void BeforeRun(string text, int lineStart, int run, out int visibleEnd, out float pen,
-                out float spaces, out bool right)
-            {
-                visibleEnd = lineStart;
-                pen = -1f;
-                spaces = 0f;
-                right = false;
-                for (int i = lineStart; i < run;)
-                {
-                    if (text[i] != '<') { visibleEnd = ++i; pen = -1f; spaces = 0f; continue; }
-                    int close = text.IndexOf('>', i + 1);
-                    if (close < 0 || close >= run) break;
-                    int length = close - i + 1;
-                    if (NumberTag(text, i, "<pos=", length, out float at)) { pen = at; spaces = 0f; }
-                    else if (NumberTag(text, i, "<space=", length, out float by)) spaces += by;
-                    else if (IsTag(text, i, "<align=right>", length)) right = true;
-                    else if (IsTag(text, i, "</align>", length)) right = false;
-                    else if (IsTag(text, i, "<noparse>", length))
-                    {
-                        int end = text.IndexOf("</noparse>", i + 8, StringComparison.Ordinal);
-                        if (end < 0 || end + 9 > run) break;
-                        i = end + 9;
-                        visibleEnd = i;
-                        pen = -1f;
-                        spaces = 0f;
-                        continue;
-                    }
-                    i = close + 1;
-                }
-            }
-
-            private static bool IsTag(string text, int at, string tag, int length) =>
-                length == tag.Length && string.Compare(text, at, tag, 0, length, StringComparison.Ordinal) == 0;
-
-            /// <summary>
-            /// The number of a tag <c>&lt;<paramref name="name"/>N.Npx&gt;</c> of <paramref name="length"/> at
-            /// <paramref name="at"/>.
-            /// </summary>
-            private static bool NumberTag(string text, int at, string name, int length, out float value)
-            {
-                value = 0f;
-                int digits = length - name.Length - 3;
-                if (digits <= 0 || !IsTag(text, at, name, name.Length) || text[at + length - 3] != 'p'
-                    || text[at + length - 2] != 'x' || text[at + length - 1] != '>')
-                    return false;
-                return float.TryParse(text.Substring(at + name.Length, digits), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out value);
             }
 
             /// <summary>
@@ -2834,8 +2746,8 @@ namespace FFXU.Runtime.UI
             {
                 _placedText = null; // the next placement shows them again
 
-                for (int i = 0; i < _runBoxes.Count && i < _runAt.Length; i++)
-                    if (_runAt[i].Shown) { _runAt[i].Shown = false; Ui.Show(_runBoxes[i], false); }
+                for (int i = 0; i < _runBoxes.Count && i < _runShown.Length; i++)
+                    if (_runShown[i]) { _runShown[i] = false; Ui.Show(_runBoxes[i], false); }
                 Ui.Show(RunBoxes, false);
             }
 
@@ -2849,7 +2761,7 @@ namespace FFXU.Runtime.UI
                 var sb = new StringBuilder();
                 for (int i = 0; i < _runs.Count; i++)
                 {
-                    ref RunAt at = ref _runAt[i];
+                    ref KeyRunText.RunBox at = ref _runAt[i];
                     sb.Append(i == 0 ? "" : ";").Append(at.Line).Append(':')
                         .Append(Round(at.X)).Append(',').Append(Round(at.Y)).Append(',')
                         .Append(Round(at.W)).Append(',').Append(Round(at.H));
