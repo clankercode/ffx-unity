@@ -19,7 +19,8 @@ int32_t ffxu_save_editor_state(ffxu_game *g, const char *section, char *buf, uin
  * or ticket queue full; refused on the game thread in battle, with a game menu
  * or sphere grid open, during a save/load, room change, or cutscene with the
  * menu locked. set_room_flag is refused unless map is the running room and
- * save_offset one of its listed flags; reload re-enters the room by the
+ * save_offset one of its listed flags (never a story byte other rooms also
+ * read or write); reload re-enters the room by the
  * entrance in the save block, and when the room cannot reload (fade, dialog,
  * effect, no field control) the flag is put back and the edit fails.
  * Returns a ticket (> 0), or 0 with ffxu_last_error set. */

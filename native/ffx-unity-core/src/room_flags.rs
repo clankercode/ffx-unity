@@ -15,7 +15,8 @@
 //! [`scan`] reads a script: for every scalar byte variable in storage 0 it records the blocks guarded by a test of
 //! that variable against a constant (`pushv vN; push K; eq|ne; popa_jz|popa_jnz L`, or `pushv vN; popa_jz L`) that
 //! call a "door" native ([`DOOR_NATIVES`]), and every `push K; popv vN` that writes it. A flag is listed when at
-//! least one guarded block has a door effect. Edits are limited to listed flags ([`find`]).
+//! least one guarded block has a door effect and no other room's script uses the byte ([`SHARED_STORY_BYTES`]:
+//! story counters such as Mi'ihen's are left out). Edits are limited to listed flags ([`find`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -249,9 +250,31 @@ fn map_object(s: &impl ScriptView, w: usize) -> Option<i32> {
         .and_then(|p| int_of(s, w, p[0]))
 }
 
-/// Scans every worker of `s` for room flags, sorted by save offset.
+/// Storage 0 offsets that a room's scan would list but that other rooms' scripts also read or write: story
+/// counters and story flags such as Mi'ihen's `+0x99` (save + 0x285, set 1-8 across Mi'ihen, Mushroom Rock and
+/// Djose), Bikanel's `+0xa97`/`+0xa98` and Macalania's `+0x131`. Setting one here could break the story in those
+/// rooms, so [`scan`] leaves them out and no edit can reach them. The game-gated census
+/// `shared_story_bytes_match_every_shipped_script` rebuilds this list from every room script.
+pub const SHARED_STORY_BYTES: &[u32] = &[0x99, 0x131, 0xa11, 0xa31, 0xa3d, 0xa4c, 0xa97, 0xa98];
+
+/// True when `save_offset` is one of [`SHARED_STORY_BYTES`].
+#[must_use]
+pub fn is_shared_story_byte(save_offset: u32) -> bool {
+    save_offset.checked_sub(STORAGE0_IN_SAVE).is_some_and(|v| SHARED_STORY_BYTES.contains(&v))
+}
+
+/// The room's own door, gate and lift flags, sorted by save offset: [`scan_all`] without the story bytes other
+/// rooms share ([`SHARED_STORY_BYTES`]).
 #[must_use]
 pub fn scan(s: &impl ScriptView) -> Vec<RoomFlag> {
+    let mut flags = scan_all(s);
+    flags.retain(|f| !SHARED_STORY_BYTES.contains(&f.var_offset));
+    flags
+}
+
+/// Every flag that guards a door effect in `s`, sorted by save offset, including story bytes other rooms share.
+#[must_use]
+pub fn scan_all(s: &impl ScriptView) -> Vec<RoomFlag> {
     let o = ops();
     let mut flags: BTreeMap<u32, RoomFlag> = BTreeMap::new();
     let mut flag = |off: u32, signed: bool| -> u32 {
@@ -682,6 +705,17 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_other_rooms_share_is_not_listed() {
+        // Review B445: Mi'ihen's story counter (storage 0 +0x99, save + 0x285) moves a door in mihn0500 but is
+        // written by a dozen other rooms; setting it here could break the story there, so the scan leaves it out.
+        let mut fake = via_purifico();
+        fake.vars[0] = var(0, 0, 0x99);
+        let flags = scan(&fake);
+        assert!(find(&flags, STORAGE0_IN_SAVE + 0x99).is_none(), "{flags:?}");
+        assert!(find(&flags, 0x1f8).is_some(), "the room's own gate flag stays listed");
+    }
+
+    #[test]
     fn flag_json_reports_value_label_choices_and_direction() {
         let flags = scan(&via_purifico());
         let j = flag_json(find(&flags, 0x1f8).unwrap(), Some(1));
@@ -722,6 +756,71 @@ mod tests {
         assert_eq!((gate9.object, gate9.equal, gate9.value), (Some(9), true, 1));
         assert!(open.writers.iter().any(|w| w.worker == 43 && w.value == Some(1)), "{:?}", open.writers);
         assert!(flags.iter().all(|f| f.save_offset >= STORAGE0_IN_SAVE));
+    }
+
+    /// Every storage 0 byte a script touches through any variable opcode (scalars, arrays, references).
+    fn storage0_bytes(s: &Script) -> std::collections::BTreeSet<u32> {
+        let var_ops: Vec<u8> = ["pushv", "popv", "popv_1", "pushva", "popva", "popva_1", "pushvref"]
+            .iter()
+            .map(|n| by_name(n).unwrap_or_else(|| panic!("no opcode {n}")))
+            .collect();
+        let mut out = std::collections::BTreeSet::new();
+        for w in 0..s.worker_count() {
+            let Some(code) = ScriptView::code(s, w) else { continue };
+            for ins in code.iter().filter(|i| var_ops.contains(&i.opcode)) {
+                let Some((word, len)) = ins.operand.and_then(|v| ScriptView::variable(s, w, v)) else { continue };
+                if (word >> 25) & 7 != 0 {
+                    continue;
+                }
+                let size: u32 = match word >> 28 {
+                    0 | 1 => 1,
+                    2 | 3 => 2,
+                    _ => 4,
+                };
+                let base = word & 0x00ff_ffff;
+                out.extend(base..base + u32::from(len.max(1)) * size);
+            }
+        }
+        out
+    }
+
+    /// Game-gated census for [`SHARED_STORY_BYTES`]: rebuilt from every room script the map table loads, it is
+    /// exactly the set of bytes a room's scan would list that any other room's script also reads or writes.
+    #[test]
+    fn shared_story_bytes_match_every_shipped_script() {
+        let test = "room_flags::shared_story_bytes_match_every_shipped_script";
+        let Some(game_dir) = crate::test_support::game_dir(test) else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        // every room the map table can load, each script once (developer `test*.ebp` copies are unreachable)
+        let table = importer.map_table();
+        let mut paths: Vec<String> = table.levels.iter().flat_map(|l| l.events.iter().map(|e| e.script.clone())).collect();
+        paths.sort();
+        paths.dedup();
+        let mut rooms: Vec<(String, Script)> = Vec::new();
+        for path in paths {
+            let Ok(raw) = importer.read(&path) else { continue };
+            let Ok(c) = ffx_script::Container::parse(raw) else { continue };
+            rooms.push((path, c.script));
+        }
+        assert!(rooms.len() > 300, "{} event scripts", rooms.len());
+        let touched: Vec<_> = rooms.iter().map(|(_, s)| storage0_bytes(s)).collect();
+        let mut shared = std::collections::BTreeSet::new();
+        for (i, (_, s)) in rooms.iter().enumerate() {
+            for f in scan_all(s) {
+                let others: Vec<&str> = rooms
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != i && touched[j].contains(&f.var_offset))
+                    .map(|(_, (p, _))| p.rsplit('/').next().unwrap_or(p))
+                    .collect();
+                if !others.is_empty() {
+                    eprintln!("shared: var+{:#x} (save+{:#x}) also in {}", f.var_offset, f.save_offset, others.join(" "));
+                    shared.insert(f.var_offset);
+                }
+            }
+        }
+        let shared: Vec<u32> = shared.into_iter().collect();
+        assert_eq!(shared, SHARED_STORY_BYTES.to_vec(), "SHARED_STORY_BYTES is out of date: {shared:#x?}");
     }
 
     /// Game-gated sweep over every shipped field event: the scan never panics, and every listed flag has a door
