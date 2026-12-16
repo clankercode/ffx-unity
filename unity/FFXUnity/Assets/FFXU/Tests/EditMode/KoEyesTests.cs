@@ -160,11 +160,36 @@ namespace FFXU.Tests
             s.Actors.Add(new Actor { Slot = 6, Kind = 0, Id = 2, Model = "c002" });
             s.Actors.Add(new Actor { Slot = 9, Kind = 1, Id = 1, Model = "m001" });
             var slots = new HashSet<ushort>();
-            KoEyes.Slots(s, slots);
-            Assert.That(slots, Is.EquivalentTo(new ushort[] { 5 }));
-            s.World.Battle = false;
-            KoEyes.Slots(s, slots);
-            Assert.That(slots, Is.Empty, "out of battle no one is KO'd");
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: true); // B462 review: Remastered only
+                KoEyes.Slots(s, slots);
+                Assert.That(slots, Is.EquivalentTo(new ushort[] { 5 }));
+                s.World.Battle = false;
+                KoEyes.Slots(s, slots);
+                Assert.That(slots, Is.Empty, "out of battle no one is KO'd");
+            }
+            finally { FFXU.Runtime.Looks.LiveLook.ForgetForTest(); }
+        }
+
+        [Test]
+        public void TheClassicLookKeepsTheGamesOwnEyes()
+        {
+            var s = new Snapshot();
+            s.World.Battle = true;
+            s.Battlers.Add(new Battler { Index = 0, Exists = true, Dead = true });
+            s.Actors.Add(new Actor { Slot = 5, Kind = 0, Id = 1, Model = "c001" });
+            var slots = new HashSet<ushort>();
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: true);
+                KoEyes.Slots(s, slots);
+                Assert.That(slots, Is.Empty, "Classic draws the game's eyes, KO'd or not");
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: true);
+                KoEyes.Slots(s, slots);
+                Assert.That(slots, Is.EquivalentTo(new ushort[] { 5 }), "Remastered shuts them");
+            }
+            finally { FFXU.Runtime.Looks.LiveLook.ForgetForTest(); }
         }
 
         private (ClassicLibrary.Instance, MeshRenderer) Instance(params int[] materials)
