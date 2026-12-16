@@ -1258,7 +1258,6 @@ namespace FFXU.Modding
 
             string hpText = (!p.HideFill && p.ShowHp && p.MaxHp > 0)
                 ? HudTextFormat.CachedNumber(p.Hp, ref ps.CachedHpVal, ref ps.CachedHpStr) : null;
-            float hpEstW = hpText != null ? EstimateTextWidth(hpText, hpSize, 0.3f * s) : 0f;
 
             if (p.ShowName && !string.IsNullOrEmpty(p.Name) && fullA > 0.02f)
             {
