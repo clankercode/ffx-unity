@@ -39,6 +39,8 @@ namespace FFXU.Modding
         PartyChanged,
         // API 38 (lane B483; 36-37 are lanes B434/B436)
         LeaderChanged,
+        // API 41 (lane B473; 39 B484 and 40 B487 are other lanes')
+        ArenaRegionChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -142,6 +144,7 @@ namespace FFXU.Modding
             "equip_mark_changed",
             "party_changed",
             "leader_changed",
+            "arena_region_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -167,6 +170,8 @@ namespace FFXU.Modding
         private const int FirstApi35Event = (int)ModEvent.PartyChanged;
         /// <summary>Lane B483: the first event of API 38.</summary>
         private const int FirstApi38Event = (int)ModEvent.LeaderChanged;
+        /// <summary>Lane B473: the first event of API 41 (arena_region_changed).</summary>
+        private const int FirstApi41Event = (int)ModEvent.ArenaRegionChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -611,6 +616,8 @@ end";
             }
             // API 13 (lane B291): the monster arena's captures and list, and the first three's Capture weapons
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
+            // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
+            if (m.Manifest.Api >= 41) Api41Tables(m);
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -852,6 +859,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi41Event && m.Manifest.Api < 41) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 41 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi38Event && m.Manifest.Api < 38) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 38 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi35Event && m.Manifest.Api < 35) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi33Event && m.Manifest.Api < 33) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 33 (mod.toml says api = {m.Manifest.Api})");
@@ -1092,6 +1100,7 @@ end";
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
+            StopApi41(m); // lane B473
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1186,6 +1195,7 @@ end";
             if (m.Manifest.Api >= 18) PushState18(m, all);
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
+            if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

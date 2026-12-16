@@ -42,7 +42,7 @@ namespace FFXU.Runtime.Saves
         /// <summary>The Saves page's buttons for the highlighted save and the place the player is in.</summary>
         internal struct PageActions
         {
-            internal ActionState Load, Keep, Rename, Pin, Delete, QuickSave, LoadLatest;
+            internal ActionState Load, Keep, Rename, Pin, Delete, QuickSave, LoadLatest, Note;
         }
 
         private static string With(string text, string reason) => reason.Length == 0 ? text : $"{text} · {reason}";
@@ -52,6 +52,8 @@ namespace FFXU.Runtime.Saves
         /// Keep as a save is for the autosave and quick saves; Rename for everything but the autosave; Pin for quick
         /// saves; Delete for everything but the autosave. Browsing, keeping, renaming and deleting work everywhere.
         /// With Anywhere saves off (a pure run) Quick save and Keep as a save are not shown; the list and Load stay.
+        /// A note (lane B473) is for everything but the autosave and a damaged slot, as a name is. A quick save with
+        /// a note is pinned by it: Pin then reads "Pinned" and waits until the note is cleared.
         /// </summary>
         /// <param name="entry">The highlighted save, or null (an empty list, or a row still being read).</param>
         /// <param name="hasQuick">There is a quick save to load.</param>
@@ -60,16 +62,50 @@ namespace FFXU.Runtime.Saves
             bool whole = entry is { Damaged: false };
             bool autosave = entry is { Stock: true, Id: "0" };
             bool quick = entry is { Stock: false };
+            bool noted = entry != null && entry.Note.Length > 0;
             return new PageActions
             {
                 Load = new ActionState(With("Load", loadReason), true, whole && loadReason.Length == 0),
                 Keep = new ActionState("Keep as a save", anywhereOn, whole && (quick || autosave)),
                 Rename = new ActionState("Rename", true, whole && !autosave),
-                Pin = new ActionState(entry is { Stock: false, Kept: true } ? "Unpin" : "Pin", true, quick),
+                Pin = new ActionState(!quick ? "Pin" : noted ? "Pinned" : entry!.Kept ? "Unpin" : "Pin", true, quick && !noted),
                 Delete = new ActionState("Delete", true, entry != null && !autosave),
                 QuickSave = new ActionState(With("Quick save", saveReason), anywhereOn, saveReason.Length == 0),
                 LoadLatest = new ActionState(With("Load the latest quick save", loadReason), true, hasQuick && loadReason.Length == 0),
+                Note = new ActionState(noted ? "Edit note" : "Note", true, whole && !autosave),
             };
+        }
+
+        /// <summary>How a save is named in its note's question: "Q-23" for a quick save with a number, else its
+        /// label ("Save 4", or the name the player gave).</summary>
+        private static string NoteName(SaveEntry entry) => entry.ShortName.Length != 0 ? entry.ShortName : entry.Label;
+
+        /// <summary>
+        /// The note box's question (lane B473). The first note says what a note does; an empty box later clears it,
+        /// and the question says what becomes of the save's pin then.
+        /// </summary>
+        internal static string NotePrompt(SaveEntry entry)
+        {
+            string name = NoteName(entry);
+            if (entry.Note.Length == 0)
+                return entry.Stock ? $"A note for {name}? It is shown under the name."
+                    : $"A note for {name}? It is shown under the name, and a save with a note never rotates out.";
+            if (entry.Stock) return $"Change the note on {name}? An empty box clears it.";
+            return entry.Kept
+                ? $"Change the note on {name}? An empty box clears it; the save stays pinned."
+                : $"Change the note on {name}? An empty box clears it; the save then rotates again unless you pin it.";
+        }
+
+        /// <summary>The status line once a note was saved or cleared: what became of the save. It names the save by
+        /// its own number ("Q-23", "Save 4"), never by a name the player typed: the status line takes rich text.</summary>
+        internal static string NoteNotice(SaveEntry entry, bool cleared)
+        {
+            string name = entry.ShortName.Length != 0 ? entry.ShortName : entry.Stock ? (entry.Id == "0" ? "Autosave" : "Save " + entry.Id) : "This save";
+            if (cleared)
+                return entry.Stock ? $"{name}: note removed."
+                    : entry.Kept ? $"{name}: note removed. It stays pinned."
+                    : $"{name}: note removed. It rotates again unless you pin it.";
+            return entry.Stock ? $"{name}: noted." : $"{name}: noted. It never rotates out.";
         }
 
         /// <summary>Updates the game may run while it is held without that being play: each request made from the
