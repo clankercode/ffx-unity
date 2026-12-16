@@ -1510,6 +1510,26 @@ namespace FFXU.Tests.EditMode
             Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "LoadingView leaked MirrorCull materials over 20 battles");
         }
         [Test]
+        public void ResultsAreABattleSByWhatTheyCarry()
+        {
+            // Lane B461 review (the lead's two cases). A chest's own gear is a spoil for the exchange and never a drop:
+            // a record with no rows, no gil and no drops is a chest's exchange. A battle that gave nothing at all (an
+            // aeon's alone, a boss without a reward) carries nothing that tells it from a chest's: that case is the
+            // follow-up's (the game's g_AtelMenuOtakaraFlag is not in the snapshot)
+            var chest = new BattleEnd { Open = true, State = 0x20, GearFull = true };
+            Assert.That(BattleEndView.IsBattleResults(chest), Is.False, "a chest's exchange: its gear is not a drop");
+            Assert.That(BattleEndView.IsBattleResults(new BattleEnd { Open = true, State = 0x1c }), Is.False,
+                "a battle that gave nothing: not told from a chest's");
+            var rows = new BattleEnd();
+            rows.Rows.Add(new BattleEndRow { Character = 0, Kind = 2 });
+            Assert.That(BattleEndView.IsBattleResults(rows), Is.True, "the party's rows");
+            Assert.That(BattleEndView.IsBattleResults(new BattleEnd { GilWon = 120 }), Is.True, "the gil won");
+            var drops = new BattleEnd();
+            drops.Items.Add(new ItemStack { Id = 0x2010, Count = 1 });
+            Assert.That(BattleEndView.IsBattleResults(drops), Is.True, "a drop");
+        }
+
+        [Test]
         public void AChestsGearExchangeListsNothingOfAnEarlierBattle()
         {
             // The owner (2026-12-16): a chest opened after a battle showed "Stolen: Rikku, Soft x1" from that battle.
@@ -1547,6 +1567,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(view.ApSectionElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "no AP section: nothing was earned");
                 Assert.That(bonus.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "no overkill bonus");
                 Assert.That(view.TitleText, Is.EqualTo("Gear exchange"), "the title names what is on screen");
+                Assert.That((end.Rows.Count, end.GilWon, end.Items.Count), Is.EqualTo((0, 0u, 0)),
+                    "the chest's own gear is a spoil for the exchange, never a drop: no battle field is on the record");
                 Assert.That(phase.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "and no phase pill repeats it");
                 Assert.That(view.HeldVisibleRows, Is.GreaterThanOrEqualTo(1), "the exchange itself shows");
 
@@ -1558,6 +1580,15 @@ namespace FFXU.Tests.EditMode
                 Assert.That(view.StolenElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
                 Assert.That(view.ApSectionElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), "with its AP section");
                 Assert.That(view.TitleText, Is.EqualTo("Battle results"));
+
+                // Lane B461 review: a battle no party member took a turn in (an aeon's alone) has no rows. Its gil and
+                // its drops are still a battle's results: so is its title, and its steal is listed
+                end.Rows.Clear();
+                end.GilWon = 120;
+                end.Items.Add(new ItemStack { Id = 0x2010, Count = 1 });
+                for (int f = 0; f < 30; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.StolenRowsShown, Is.EqualTo(1), "a battle without party rows lists its own steal");
+                Assert.That(view.TitleText, Is.EqualTo("Battle results"), "gil and drops won are a battle's results, not a chest's");
             }
             finally
             {
