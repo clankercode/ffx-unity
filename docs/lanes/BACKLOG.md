@@ -4424,3 +4424,14 @@ Owner check 438. Follow-ups:
    room entry and name edits need a language change or restart; rooms spanning two areas take the lowest arena row.
 6. `--selftest-capture-helper=region` and docs/dev-tools.md don't cover the [x].
 7. Not run live after the review fixes; other languages, IL2CPP and windowed runs not run.
+
+## B437 npc-over-2d: LANDED c73ffc2c0 (lane 1d00ba318)
+Lead review: land with follow-ups; no behaviour change. Tests pin layer depth 10·z, far-first order and layer queues
+after the opaque world, and the genk06 depths from the game's cameras (n057 at 284.85, scene 0 backdrop at 2800,
+scene 1 counter cut-out at 247.7). Census of 78 rebuilt rooms in docs/rooms-3d-results.md. Post-land 182/184 (2 skip).
+Owner check 439 (option B yes/no; see "B437 option B" above). Follow-ups:
+1. Option B on a yes: depth-only cut-outs from other scenes, Remastered, 20 rooms.
+2. The order test checks FFXU's queue order, not the game's before-world flag (snapshot Layers.BeforeWorld).
+3. The census is static (from game files; per-room data in the lane's occlusion.json under .scratch/landed/); only
+   genk06 (save 48) and hiku00 (save 68) were checked live.
+4. Upstream `ViewProjection2` still untraced; 10·z comes from the shader.

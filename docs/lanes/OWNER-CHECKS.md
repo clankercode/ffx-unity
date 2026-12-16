@@ -3066,6 +3066,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      until you turn the setting on again.
      Result:
 
+439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
+     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
+     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
+     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
+     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
