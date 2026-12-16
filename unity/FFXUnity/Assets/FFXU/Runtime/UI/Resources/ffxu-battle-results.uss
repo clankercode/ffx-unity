@@ -298,34 +298,43 @@
 .br-card-sell { font-size: 15px; color: #ffe1aa; margin: 0 0 2px 0; }
 
 /* lane B430: STOLEN, what the party stole in the battle (Steal, Mug). The game pays a steal into the bag at once, so
-   the spoils' own lists never show it: the band sits apart from them in its own violet accent (never the sand of a
-   drop or the teal of a section), with a mark on every row, and feeds nothing to the 3D spoil tray. */
-.br-stolen-box { position: relative; overflow: hidden; flex-shrink: 0; }
-.br-stolen {
-    position: absolute; left: 0; right: 0; top: 0;
-    padding: 5px 12px 5px 12px;
-    background-color: rgba(198, 146, 255, 0.10); border-left-width: 3px; border-left-color: #c692ff; border-radius: 3px;
-}
-.br-stolen-head-row { flex-direction: row; align-items: center; justify-content: space-between; height: 22px; margin-bottom: 2px; }
-.br-stolen-head { font-size: 15px; color: #c692ff; -unity-font-style: bold; letter-spacing: 2px; }
-.br-stolen-more { font-size: 14px; color: #b1dccc; }
-.br-stolen-row { flex-direction: row; align-items: center; height: 32px; }
-.br-stolen-mark { width: 8px; height: 8px; margin-right: 10px; flex-shrink: 0; background-color: #c692ff; border-radius: 4px; }
-.br-stolen-thief { width: 110px; font-size: 17px; color: #e3c8ff; -unity-font-style: bold; margin-right: 12px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+   the spoils' own lists never show it. Lane B461 (the owner: the band across the panel was "much too wide" and fought
+   the design): a card of the spoils row in the panel's own card chrome (the .br-col rules, as Items and Equipment won
+   are), between the two; each row is the item with its count on the item's own line and, under it, its thief behind a
+   small violet mark. It feeds nothing to the 3D spoil tray. */
+.br-root .br-stolen-box { flex-grow: 0; flex-basis: 220px; }
+.br-root .br-stolen-box > * { flex-shrink: 0; }
+.br-stolen { flex-grow: 1; min-height: 0; overflow: hidden; }
+.br-stolen-head-row { flex-direction: row; align-items: center; justify-content: flex-end; height: 18px; margin-bottom: 2px; }
+.br-stolen-more { font-size: 14px; color: #9fbfb8; }
+.br-stolen-row { height: 46px; }
+.br-stolen-main { flex-direction: row; align-items: center; height: 24px; }
+.br-stolen-who { flex-direction: row; align-items: center; height: 18px; }
+.br-stolen-mark { width: 7px; height: 7px; margin: 0 7px 0 3px; flex-shrink: 0; background-color: #c692ff; border-radius: 4px; }
+.br-stolen-thief { font-size: 13px; color: #b1dccc; flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .br-stolen-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; align-items: center; justify-content: center; }
 .br-stolen-icon .ui-item-icon { width: 100%; height: 100%; margin: 0; flex-shrink: 0; }
-.br-stolen-name { font-size: 18px; color: #f4f5ec; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.br-stolen-count { font-size: 18px; color: #c692ff; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; }
+.br-stolen-name { font-size: 18px; color: #f4f5ec; flex-grow: 1; flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-stolen-count { font-size: 18px; color: #c692ff; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; white-space: nowrap; }
 .br-stolen Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
-.br-tight .br-stolen-row { height: 28px; }
-.br-short .br-stolen-row { height: 26px; }
-.br-short .br-stolen-head-row { height: 20px; margin-bottom: 1px; }
-.br-short .br-stolen-head { font-size: 13px; }
-.br-short .br-stolen-thief { width: 92px; font-size: 15px; }
-.br-short .br-stolen-name { font-size: 16px; }
-.br-short .br-stolen-count { font-size: 16px; }
-/* the same band in the Classic look (navy glass, lavender accent) */
-.br-classic .br-stolen { background-color: rgba(28, 22, 84, 0.78); border-left-color: #cdb9ff; border-radius: 2px; }
-.br-classic .br-stolen-head, .br-classic .br-stolen-count { color: #cdb9ff; }
-.br-classic .br-stolen-thief, .br-classic .br-stolen-name { color: #ffffff; }
+.br-tight .br-stolen-row { height: 42px; }
+.br-tight .br-stolen-name, .br-tight .br-stolen-count { font-size: 17px; }
+.br-short .br-stolen-row { height: 38px; }
+.br-short .br-stolen-main { height: 21px; }
+.br-short .br-stolen-who { height: 15px; }
+.br-short .br-stolen-head-row { height: 16px; margin-bottom: 1px; }
+.br-short .br-stolen-name, .br-short .br-stolen-count { font-size: 16px; }
+.br-short .br-stolen-thief { font-size: 12px; }
+/* the same card in the Classic look: white text, the lavender accent on the mark and the count */
+.br-classic .br-stolen-count { color: #cdb9ff; }
 .br-classic .br-stolen-mark { background-color: #cdb9ff; }
+.br-classic .br-stolen-name { color: #ffffff; }
+
+/* lane B461 review: the inline detail keeps one height for a whole exchange: the slot under it reserves the tallest */
+/* detail's height (stats, formula, two ability rows), read once from a hidden twin of the panel (br-detail-probe) */
+.br-detail-slot { flex-shrink: 0; }
+.br-gear-detail.br-detail-probe { position: absolute; left: 0; top: 0; width: 100%; visibility: hidden; }
+
+/* lane B461 review: the exchange stages its held column over the left pane, unseen, until the cross-fade's half, so */
+/* the list is read and has its height before anything of the exchange shows (the pane keeps its height meanwhile) */
+.br-col-held.br-staged { position: absolute; left: 6px; right: 6px; top: 0; visibility: hidden; }

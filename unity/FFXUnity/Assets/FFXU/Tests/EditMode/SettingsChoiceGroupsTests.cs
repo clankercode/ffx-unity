@@ -714,6 +714,93 @@ namespace FFXU.Tests
             Assert.That(_root.Query<Label>(name: "desc-whitespace-probe").First(), Is.Null, "no label may be added for it");
         }
 
+        [TestCase(2725, 1343, 0.75f, true)]
+        [TestCase(1024, 768, 1.62f, true)]
+        [TestCase(1024, 768, 1.62f, false)]
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(800, 450, 1.62f, true)]
+        [TestCase(800, 450, 1.62f, false)]
+        public void EverySettingsRowKeepsItsChipOnTheNameLine(int width, int height, float uiScale, bool classic)
+        {
+            // Lane B461 (the owner, 2026-12-16, Settings > Graphics at 2725x1343 and UI 75% in the Classic look: the
+            // chips of Pyreflies and Path detail "are on the next line instead of same line"): over every Settings
+            // page, every choice row that shows a chip keeps it beside its name on the name's line, whole inside the
+            // row. The first case is the owner's window; 1024x768 at 162% is the narrowest layout there is.
+            LiveLook.ResetForTest(classic: classic, pinned: classic);
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            float uiScaleBefore = UserSettings.Current.UiScale;
+            UserSettings.Current.UiScale = uiScale;
+            try
+            {
+                float panelScale = InterfaceScale.Panel(uiScale, width, height);
+                float ppu = InterfaceScale.PixelsPerUnit(width, height);
+                int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+                int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+                using var panel = new MenuPanel(logicalW, logicalH);
+                var go = new GameObject("chip rows layout test");
+                PauseView view = null;
+                try
+                {
+                    var ui = go.AddComponent<Ui>();
+                    view = new PauseView(panel.Root, ui);
+                    view.OpenForTest();
+                    var options = view.Options;
+                    options.SuppressSaveForTest = true;
+                    // the Anime4K quality row too, so every row that can show is laid out
+                    UserSettings.Current.Upscale.Kind = UpscalerKind.Anime4k;
+                    options.Show(null, null);
+                    var failures = new List<string>();
+                    var ownChips = new List<string>();
+                    // long, as a status can be: wider than many a row at the smallest window, to try "never wrap"
+                    const string planted = "Remastered (Remastered look), as the command line --look=remastered set it";
+                    int chipRows = 0;
+                    for (int page = 0; page < options.PageCount; page++)
+                    {
+                        options.SetCategory(page);
+                        view.FitShell();
+                        panel.Layout();
+                        // every visible choice row wears a chip for this reading: its own (the status the panel gives it,
+                        // as on the owner's Pyreflies and Path detail rows in the Classic look) or a planted one
+                        foreach (var row in options.ChoiceRowsOnPageForTest(page))
+                        {
+                            if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                            var own = row.Root.Q<Label>(className: "pc-choice-note");
+                            bool hasOwn = own != null && own.resolvedStyle.display != DisplayStyle.None;
+                            if (hasOwn) ownChips.Add($"{OptionsPanel.Categories[page]} / {row.Name}: '{own!.text}'");
+                            row.SetNote(hasOwn ? own!.text : planted);
+                        }
+                        panel.Layout();
+                        foreach (var row in options.ChoiceRowsOnPageForTest(page))
+                        {
+                            if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                            var note = row.Root.Q<Label>(className: "pc-choice-note");
+                            if (note == null || note.resolvedStyle.display == DisplayStyle.None) continue;
+                            chipRows++;
+                            string report = row.LayoutReport(out bool fits);
+                            if (!fits) failures.Add($"[{width}x{height}@{uiScale:0.##} {(classic ? "Classic" : "Remastered")} ({logicalW}x{logicalH})"
+                                + $" {OptionsPanel.Categories[page]} / {row.Name}, chip '{note.text}'] {report}");
+                        }
+                    }
+                    // the owner's two rows, with the chips the panel itself gives them
+                    string where = $"{width}x{height}@{uiScale:0.##} {(classic ? "Classic" : "Remastered")}";
+                    if (classic)
+                        foreach (string ownerRow in new[] { "Pyreflies", "Path detail" })
+                            Assert.That(ownChips, Has.Some.Contains(ownerRow + ":"),
+                                $"{where}: '{ownerRow}' shows its own chip (chips seen: {string.Join("; ", ownChips)})");
+                    Assert.That(chipRows, Is.GreaterThanOrEqualTo(1), "expected the rows with a chip to be laid out and verified");
+                    Assert.That(failures, Is.Empty, string.Join("\n", failures));
+                }
+                finally
+                {
+                    InterfaceScale.WindowForTest = default;
+                    view?.Dispose();
+                    UnityEngine.Object.DestroyImmediate(go);
+                }
+            }
+            finally { UserSettings.Current.UiScale = uiScaleBefore; }
+        }
+
         private sealed class MenuPanel : IDisposable
         {
             private readonly ScriptableObject _owner;

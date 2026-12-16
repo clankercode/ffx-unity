@@ -12,6 +12,7 @@ namespace FFXU.Runtime.SelfTests
     /// <summary>
     /// <c>--selftest-msg-pages --devsave=N --language=en --assume-focus [--pages-read-ms=MS] [--pages-seconds=S]
     /// [--pages-talk=W1,W2,...|all [--pages-talk-max=64]] [--pages-min-ms=MS] [--msg-trace]</c> (lane B294; the
+    /// <c>--pages-mark-dir=DIR</c> of lane B461 keeps a clip of the next-page mark's fade; the
     /// owner, 2026-12-13, Calm Lands at ×2: "show half then when I confirm to continue it shows the next one briefly
     /// and closes it ... only on screen for like 200ms"). It plays from the save and, with <c>--pages-talk</c>, talks
     /// to each listed worker in turn (<c>all</c>: 0 to <c>--pages-talk-max</c> - 1), the next once the last talk is
@@ -114,6 +115,11 @@ namespace FFXU.Runtime.SelfTests
         private int _talkIdx, _pages, _fast, _skipped, _progress, _talkPages;
         private double _talkAt = -1, _lastActivity;
         private bool _done, _ready;
+        // Lane B461 (--pages-mark-dir): the first page that says another follows is kept for a clip of its next-page mark
+        private string? _markDir;
+        private Page? _markPage;
+        private int _pending, _markFrames;
+        private const int MarkClipFrames = 96;
         private string _fastList = "", _skippedList = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -134,6 +140,15 @@ namespace FFXU.Runtime.SelfTests
             double now = Time.realtimeSinceStartupAsDouble;
             _bootDeadline = now + 150.0;
             _endAt = double.MaxValue;
+            // --pages-ui-scale=P (a percent or a factor): the Interface scale for the run, as --ui-scale gives other checks
+            if (InterfaceScale.Parse(GameSettings.Arg("pages-ui-scale")) is float runScale) UserSettings.Current.UiScale = runScale;
+            string? mark = GameSettings.Arg("pages-mark-dir");
+            if (mark != null)
+            {
+                _markDir = System.IO.Path.IsPathRooted(mark) ? mark : System.IO.Path.Combine(Paths.Data, mark);
+                System.IO.Directory.CreateDirectory(_markDir);
+                Debug.Log($"ffx msg-pages: the next-page mark's clip goes to {_markDir} ({MarkClipFrames} frames at 60 fps)");
+            }
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx msg-pages: start readMs={0:F0} minMs={1:F0} talk={2} skip={3}", _readSeconds * 1000, _minSeconds * 1000,
                 string.Join(",", _talks), MessageSkip.Label(MessageSkip.Active)));
@@ -174,6 +189,18 @@ namespace FFXU.Runtime.SelfTests
                 if (page != null && page.Text == text)
                 {
                     PollVoice(game, m.Window, page);
+                    // Lane B461: the first page that says another follows, once its window is open, is kept for a clip of
+                    // the next-page mark's fade: a JPEG a frame from 0.4 s to 2.0 s after it opened
+                    if (_markDir != null && page.More && m.State == 2 && (_markPage == null || ReferenceEquals(_markPage, page)))
+                    {
+                        _markPage = page;
+                        double open = now - page.OpenedAt;
+                        if (open >= 0.4 && _markFrames < MarkClipFrames)
+                        {
+                            if (_markFrames == 0) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(_markDir, "mark.png"));
+                            Picture(System.IO.Path.Combine(_markDir, $"{_markFrames++:0000}.jpg"));
+                        }
+                    }
                     // a reader's press once the page has been up long enough (and the window is open, not opening)
                     if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3
                         && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
@@ -233,6 +260,46 @@ namespace FFXU.Runtime.SelfTests
                 if (talksDone && _pages == 0 && now - _controlSince > 25.0) { Finish(false, "player control and no message page in 25 s"); return; }
             }
             else _controlSince = -1;
+        }
+
+        /// <summary>
+        /// Lane B461: the frame as a JPEG for <c>--pages-mark-dir</c>, turned upright where the device's V starts at the
+        /// top (Vulkan, Direct3D: the read-back's first row is then the screen's last), as FoliageSelfTest and BugReports
+        /// turn theirs; written off the main thread, at most 24 pictures wait to be written.
+        /// </summary>
+        private void Picture(string file)
+        {
+            if (_pending >= 24) return;
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            int w = rt.width, h = rt.height;
+            bool flip = SystemInfo.graphicsUVStartsAtTop;
+            _pending++;
+            UnityEngine.Rendering.AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+            {
+                RenderTexture.ReleaseTemporary(rt);
+                if (request.hasError) { _pending--; return; }
+                var data = new Unity.Collections.NativeArray<byte>(request.GetData<byte>(),
+                    Unity.Collections.Allocator.Persistent);
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        var raw = data.ToArray();
+                        int row = w * 4;
+                        if (flip)
+                            for (int y = 0; y < h / 2; y++)
+                                for (int x = 0; x < row; x++)
+                                {
+                                    int a = y * row + x, b = (h - 1 - y) * row + x;
+                                    (raw[a], raw[b]) = (raw[b], raw[a]);
+                                }
+                        System.IO.File.WriteAllBytes(file, ImageConversion.EncodeArrayToJPG(raw,
+                            UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88));
+                    }
+                    finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _pending); }
+                });
+            });
         }
 
         private void Close(Interop.FfxGame game, Page page, uint window, double now, uint update, double speed, string why)

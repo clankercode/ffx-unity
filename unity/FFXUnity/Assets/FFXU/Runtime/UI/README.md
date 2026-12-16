@@ -311,7 +311,7 @@ conveyor's ride) still look like a scene.
   `DevPanelScale`, their own setting), the state overlay, the movie view (a
   picture, not UI), the setup flow (first run, before settings exist) and the
   mods' panels (mods place them in their own units).
-- Self-test flags that take a UI scale (`--ui-scale`, `--gear-ui-scale`,
+- Self-test flags that take a UI scale (`--ui-scale`, `--gear-ui-scale`, `--pages-ui-scale`,
   `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take a
   percent (`150`, `150%`), a factor (`1.5`) or `min`/`max` (the window's floor
   or top). With `--selftest-ux --ux-shots=DIR`: the Esc menu, every Settings
@@ -860,6 +860,28 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   spoils give way. "Done" sends the game's Select
   and "Back" its Cancel, and each button names the key bound to it
   (`GameInput.BindingName`).
+  Lane B461 (the owner, 2026-12-16: the exchange "can change size when scrolling"):
+  the held list keeps one height from the top of the list to its bottom. On the
+  first laid-out frames of an exchange every held row is presented once (the box
+  clips all but the first) and `GearRowParts.RefreshLayout` reads the whole list;
+  a row that needs two lines anywhere makes every row two-line (`ForceLines`) for
+  the rest of the open, and the list is read again only when the column grows
+  narrower than it was read at and then stands still. A row's rects are NaN before
+  the first layout pass, which the reading's guard holds back (it used to let NaN
+  through and read every row as one line). The gear-full banner settles at its
+  label's measured height at every UI scale (`FullMeasuredMinH`, one line for the
+  estimate and for the Tick's reading): a label under 24 px, as at a small UI
+  scale, was asked for at its estimate by `Render` and at its own height by the
+  `Tick`, each frame, and the banner, with the panel under it, shrank for seconds
+  after the exchange opened. Checks: `BattleEndGearExchangeTests`
+  (`TheHeldListKeepsOneHeightFromTheTopOfTheListToItsBottom`, and
+  `EveryShownHeldRowEndsWhereTheMoreLabelBeginsOnEveryFrameOfAScroll`: the list
+  scrolled down row by row and back, a frame each, no row shown past either
+  "more" label). The live self-test (`--selftest-gear-exchange`) reads its rules
+  once the view's own animations have ended and judges a row by what is shown of
+  it: while the panel opens, the spoils row's height animation leaves the held
+  box a pixel shorter than its rows for some frames (release 224 as well), and
+  the box clips them.
 - **3D spoils** (lanes B107 / B121, `Battle/SpoilsModel.cs`, `Battle/SpoilsModelStage.cs`):
   on by default in both the Remastered and Classic looks (Settings › Interface › "3D spoils";
   `--spoils-3d=on|off` wins in both looks),
