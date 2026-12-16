@@ -231,9 +231,15 @@ fn a_battles_names_order_and_preview() {
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
     assert!(!view(g).in_battle);
+    // Lane B468: the answer comes before the jump's update resets the event frame (see `landed` in
+    // the library's tests): wait for a later update than the request's own too.
+    let asked = state()["updates"].as_u64().unwrap();
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     wait_for(g, 60, "the developer save", || {
-        state()["map"] == 0x46 && state()["event_frame"].as_u64().is_some_and(|n| n > 45)
+        let s = state();
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 45)
     });
     let _ = text(g, ffxu_request_results);
     let before = view(g);

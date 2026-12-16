@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_snapshot_update(g: *mut Game) -> i64;
     fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
+    fn ffxu_save_availability(g: *mut Game) -> i32;
     fn ffxu_request_save_pack(g: *mut Game) -> i32;
     fn ffxu_take_save_pack(
         g: *mut Game,
@@ -102,10 +103,18 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
         state(g)["event_frame"].as_u64().is_some_and(|n| n > 5)
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
+    // Lane B468: the developer save answers in the update that copies the save block, before the
+    // jump's update resets the event frame. Map and frame alone can hold one update early, and a
+    // pack asked for there is refused (before Besaid gives control). So wait for a later update
+    // than the request's own, and for the game's save rule.
+    let asked = state(g)["updates"].as_u64().unwrap();
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     let in_besaid = || {
         let s = state(g);
-        s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+            && unsafe { ffxu_save_availability(g) } == 1
     };
     wait_for(g, 60, "the developer save", in_besaid);
     let mut packed = vec![0_u8; 0x6900];
@@ -115,7 +124,10 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
         match unsafe { ffxu_take_save_pack(g, packed.as_mut_ptr(), 0x6900, text.as_mut_ptr(), 1024) } {
             0 => false,
             1 => true,
-            other => panic!("no save packed: {other}"),
+            other => panic!(
+                "no save packed: {other} ({})",
+                unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()
+            ),
         }
     });
     let auto = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X/ffx_000");

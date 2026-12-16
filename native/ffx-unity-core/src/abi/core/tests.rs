@@ -37,6 +37,38 @@ fn text(g: *mut Game, f: unsafe extern "C" fn(*mut Game, *mut c_char, u32) -> i3
         .into_owned()
 }
 
+fn state(g: *mut Game) -> serde_json::Value {
+    serde_json::from_str(&text(g, ffxu_state)).unwrap()
+}
+
+/// Lane B468: whether a move that answered in update `answered` (`updates` of the state read with
+/// its answer) has landed in `map`, with more than `frames` frames of its own scene. A developer
+/// save, a load or a map jump answers in the update that copies the save block or queues the jump;
+/// the update that resets the event frame runs after it. The state read with the answer already
+/// names the new map but still counts the old scene's frames, so map and frame alone can hold one
+/// update early. Without the answer at hand, pass the `updates` read before the request, plus one.
+fn landed(s: &serde_json::Value, map: u64, answered: u64, frames: u64) -> bool {
+    s["map"] == map
+        && s["updates"].as_u64().is_some_and(|n| n > answered)
+        && s["event_frame"].as_u64().is_some_and(|n| n > frames)
+}
+
+#[test]
+fn a_move_lands_after_the_update_that_answered_it() {
+    let sample = |map: u64, updates: u64, frame: u64| {
+        serde_json::json!({ "map": map, "updates": updates, "event_frame": frame })
+    };
+    // Read with developer save 7's answer: Besaid in the save block, the title's 54 frames still counted.
+    assert!(!landed(&sample(0x46, 63, 54), 0x46, 63, 30));
+    // The jump's update is over: the counter belongs to Besaid now.
+    assert!(!landed(&sample(0x46, 64, 0), 0x46, 63, 30));
+    assert!(landed(&sample(0x46, 94, 31), 0x46, 63, 30));
+    assert!(!landed(&sample(0x46, 94, 30), 0x46, 63, 30));
+    assert!(!landed(&sample(0x17, 94, 31), 0x46, 63, 30));
+    // Asked without the answer: the request's own update may be the one that answers.
+    assert!(!landed(&sample(0x46, 63, 54), 0x46, 62 + 1, 30));
+}
+
 fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(45);
     while !ready() {
@@ -401,7 +433,26 @@ fn headless_real_clock_and_besaid_devsave() {
         -1 => true,
         other => panic!("title unexpectedly packed a field save: {other}"),
     });
+    // Lane B468: a move's answer comes before the game has moved. The developer save is copied into
+    // the save block by the boundary that answers, and the jump's update, which resets the event
+    // frame, runs after it. A state read in between already says Besaid but still counts the
+    // title's frames (over 30): the old wait for "map 0x46 and 30 frames" passed there, the pack ran
+    // one update early, before Besaid gives control, and the game refused it (release 214: "Besaid
+    // did not pack a save: -1"). Hold that boundary open, so the window is always seen.
+    assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+    wait_for(g, || unsafe { ffxu_is_paused(g) } == 1);
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let game = g;
+    assert!(unsafe { &mut *game }.enqueue_boundary_job(move |_| {
+        held_tx.send(()).map_err(|e| e.to_string())?;
+        go_rx.recv_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        Ok("held the jump's update at its start".into())
+    }));
+    held_rx
+        .recv_timeout(Duration::from_secs(45))
+        .expect("the jump's update");
     let mut reply = String::new();
     wait_for(g, || {
         reply = text(g, ffxu_request_results);
@@ -409,15 +460,38 @@ fn headless_real_clock_and_besaid_devsave() {
     });
     eprintln!("DevSave(7): {reply}");
     assert!(!reply.contains("err "));
+    // The window: Besaid in the save block, the title's frames still on the counter, no save allowed.
+    let held = state(g);
+    assert_eq!(held["map"], 0x46, "{held}");
+    assert!(held["event_frame"].as_u64().is_some_and(|n| n > 30), "{held}");
+    assert_ne!(unsafe { ffxu_save_availability(g) }, 1, "{held}");
+    let answered = held["updates"].as_u64().unwrap();
+    assert!(!landed(&held, 0x46, answered, 30));
+    go_tx.send(()).expect("the held update goes on");
+    assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
+    // Landed: the answering update is over and the game's own save rule allows a save here.
     wait_for(g, || {
-        let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
-        s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+        landed(&state(g), 0x46, answered, 30) && unsafe { ffxu_save_availability(g) } == 1
     });
     assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
-    wait_for(g, || match take_pack() {
-        0 => false,
-        1 => true,
-        other => panic!("Besaid did not pack a save: {other}"),
+    wait_for(g, || {
+        let took = unsafe {
+            ffxu_take_save_pack(
+                g,
+                packed.as_mut_ptr(),
+                packed.len() as u32,
+                metadata.as_mut_ptr(),
+                metadata.len() as u32,
+            )
+        };
+        match took {
+            0 => false,
+            1 => true,
+            other => panic!(
+                "Besaid did not pack a save: {other} ({})",
+                unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_string_lossy()
+            ),
+        }
     });
     assert_eq!(u16::from_le_bytes([packed[0xfa], packed[0xfb]]), 0x46);
     assert_eq!(
@@ -827,6 +901,8 @@ fn headless_real_clock_and_besaid_devsave() {
     {
         let before = std::fs::read(&anywhere_auto_path).unwrap();
         assert_eq!(unsafe { ffxu_saves_test_hook(g, 3) }, 1);
+        // Lane B468 (`landed`): the request's own update may be the one that answers.
+        let answered = state(g)["updates"].as_u64().unwrap() + 1;
         assert_eq!(
             unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
             1
@@ -851,10 +927,7 @@ fn headless_real_clock_and_besaid_devsave() {
             "the autosave from before the failed write is back"
         );
         eprintln!("save guard: a failed write kept the previous autosave: {}", written[0]);
-        wait_for(g, || {
-            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
-            s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
-        });
+        wait_for(g, || landed(&state(g), 0x46, answered, 30));
     }
     // The owner's bug (2026-12-04): Load refused on a title reached again
     // after play. The way back (a game over's: the title's first visit, the
@@ -963,15 +1036,14 @@ fn headless_real_clock_and_besaid_devsave() {
             }
         );
         assert_eq!(load_code, 1, "round {round}: {result}");
+        // Lane B468 (`landed`): the load answers before its jump's update resets the event frame.
+        let answered = state(g)["updates"].as_u64().unwrap();
         assert_eq!(unsafe { ffxu_save_book(g) }, book);
         if through_load_page {
             assert_eq!(unsafe { ffxu_close_save_screen(g) }, 1);
             wait_for(g, || unsafe { ffxu_save_screen(g) } == 0);
         }
-        wait_for(g, || {
-            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
-            s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
-        });
+        wait_for(g, || landed(&state(g), 0x46, answered, 30));
     }
     // Lane R1: a fiend killed in a battle gives a death event (FFXU_TEST_BATTLE=1:
     // the fight takes about half a minute of taps on Enter).
@@ -1059,10 +1131,9 @@ fn headless_real_clock_and_besaid_devsave() {
         });
         eprintln!("B66 map jump 70 -> 17: {jump_reply}");
         assert!(jump_reply.contains("map jump queued: room 17"), "{jump_reply}");
-        wait_for(g, || {
-            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
-            s["map"] == 17 && s["event_frame"].as_u64().is_some_and(|n| n > 15)
-        });
+        // Lane B468 (`landed`): the jump is queued before the update that lands in room 17.
+        let answered = state(g)["updates"].as_u64().unwrap();
+        wait_for(g, || landed(&state(g), 17, answered, 15));
         eprintln!("B66 arrived at room 17 (bsvr00)");
     }
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
