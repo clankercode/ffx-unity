@@ -515,7 +515,7 @@ namespace FFXU.Runtime.UI
             // lane B449 (auto-sale-marks): gear like gear marked for sale is marked for sale as it arrives (default On)
             ChoiceRow(GamePage, "Auto-mark gear for sale", OffOnLabels, () => _prefs.AutoMarkGear ? 1 : 0,
                 i => _prefs.AutoMarkGear = i != 0,
-                description: "Gear you mark for sale is remembered. The same weapon or armour (owner, slots and auto-abilities alike) is marked for sale as soon as you get it, until you unmark one.");
+                description: "Remembers gear you mark for sale: the same weapon or armour (owner, slots, auto-abilities) is marked when you get it.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             ChoiceRow(GamePage, "Item pickups", PickupsLabels,
                 () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? 0 : ((PickupToasts.Forced ?? !_prefs.ClassicPickups) ? 1 : 0),
