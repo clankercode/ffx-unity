@@ -647,50 +647,9 @@ namespace FFXU.Tests
             // Owner report 2026-12-16_0125_lchb08 (2643x1347, UI scale 85% / panel 0.68):
             // .pc-mod-title-left had flex-wrap: wrap without flex-grow: 1, so fractional scaling dropped
             // 1.0.0 onto a second line below the mod name on many rows.
-            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            var owner = ScriptableObject.CreateInstance<PanelSettings>();
-            object panel = null;
-            UnityEngine.TextCore.Text.FontAsset fontAsset = null;
-            var hostGo = new GameObject("mods-version-layout-test");
-            PauseView pause = null;
-            try
+            using (var laid = new LaidOutPanel("mods-version-layout-test"))
             {
-                var uiAsm = typeof(VisualElement).Assembly;
-                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
-                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
-                panel = create.Invoke(null, new object[] { owner });
-                var basePanelType = panel.GetType();
-                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
-                var updater = basePanelType.GetField("m_VisualTreeUpdater", Any).GetValue(panel);
-                var updatePhase = updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
-                var phaseStyles = Enum.Parse(phaseType, "Styles");
-                var phaseLayout = Enum.Parse(phaseType, "Layout");
-                var phaseTransform = Enum.Parse(phaseType, "TransformClip");
-                var dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(panel);
-                var processEvents = dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
-                var scaleProp = basePanelType.GetProperty("scale", Any);
-                var pixelsPerPointProp = basePanelType.GetProperty("pixelsPerPoint", Any);
-
-                var root = (VisualElement)basePanelType.GetProperty("visualTree", Any).GetValue(panel);
-                root.AddToClassList("ui-game");
-                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-                if (theme != null) root.styleSheets.Add(theme);
-                var ffxu = Resources.Load<StyleSheet>("ffxu");
-                if (ffxu != null) root.styleSheets.Add(ffxu);
-                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
-                if (pcMenu != null) root.styleSheets.Add(pcMenu);
-                var font = Resources.Load<Font>("Lato-Regular");
-                if (font != null)
-                {
-                    fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
-                    if (fontAsset != null)
-                        root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(fontAsset));
-                }
-
-                var ui = hostGo.AddComponent<Ui>();
-                pause = new PauseView(root, ui);
-                pause.OpenForTest();
-                pause.Options.SuppressSaveForTest = true;
+                var pause = laid.Pause;
 
                 ModsPage.SetCards(new[]
                 {
@@ -719,23 +678,7 @@ namespace FFXU.Tests
 
                 foreach (var (w, h, uiScale) in cases)
                 {
-                    var reference = SafeArea.Reference(w, h);
-                    float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
-                    float panelScale = InterfaceScale.Panel(uiScale, w, h);
-                    float pixelsPerUnit = k * panelScale;
-                    if (scaleProp != null && scaleProp.CanWrite) scaleProp.SetValue(panel, panelScale);
-                    if (pixelsPerPointProp != null && pixelsPerPointProp.CanWrite) pixelsPerPointProp.SetValue(panel, k);
-                    root.style.width = w / pixelsPerUnit;
-                    root.style.height = h / pixelsPerUnit;
-
-                    for (int pass = 0; pass < 3; pass++)
-                    {
-                        updatePhase.Invoke(updater, new[] { phaseStyles });
-                        updatePhase.Invoke(updater, new[] { phaseLayout });
-                        updatePhase.Invoke(updater, new[] { phaseTransform });
-                        processEvents?.Invoke(dispatcher, null);
-                    }
-
+                    laid.LayoutAt(w, h, uiScale);
                     foreach (var card in pause.Options.ModCardsForTest)
                     {
                         var nameLabel = card.Header.Q<Label>(className: "pc-mod-name");
@@ -760,13 +703,325 @@ namespace FFXU.Tests
                     }
                 }
             }
-            finally
+        }
+
+        [Test]
+        public void AListRowShowsWhatTheModLastMadeAtTheNextSyncAndOpen()
+        {
+            // Review B485: Settings › Mods reads a card's list row each time it syncs the card: when the page opens or
+            // opens again, and whenever a mod's state changes on it (ModsPage.NotifyCardStateChanged). The lane's card
+            // held those reads back for "500 ms" counted on a clock of seconds (the page passes
+            // Time.realtimeSinceStartup), so for 500 s after its first read the checklist kept its old lines: a sphere
+            // taken, the page opened again, the same n / 10. The times here are seconds, as the page's are.
+            const string id = "list-ten";
+            var host = WriteListMod(3, Path.Combine(_tempDir, "mods-list-sync"), id);
+            var model = ListCard(host, id);
+            ModsPage.SetCards(new[] { model }, Array.Empty<ModsPage.Row>(), "1 running");
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+            var card = options.ModCardsForTest[0];
+            card.SetExpanded(true, 1.0, animate: false);
+            options.Tick(true, 1.1);
+            var entry = card.ActiveSettings[1];
+            Assert.That(entry.List, Is.Not.Null, "the list row is the card's second setting");
+            Assert.That(entry.ListTexts.Count, Is.EqualTo(10), "ten lines");
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("3 / 10"));
+
+            // the mod ran (an update handler found one more): the next sync shows it, a tenth of a second after a read
+            host.Fire(ModEvent.Update);
+            ModsPage.NotifyCardStateChanged();
+            options.Tick(true, 1.2);
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("4 / 10"), "the sync after the mod ran");
+            Assert.That(entry.ListBoxes[3].ClassListContains("pc-mod-list-box-on"), Is.True, "the fourth is found");
+            Assert.That(entry.ListBoxes[4].ClassListContains("pc-mod-list-box-on"), Is.False, "the fifth is not");
+
+            // and so does opening the page again: the page closed, the mod ran, the page opens a minute later
+            options.Hide();
+            host.Fire(ModEvent.Update);
+            options.Show(null, null);
+            options.Tick(true, 61.0);
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("5 / 10"), "a page opened again reads the list again");
+            Assert.That(entry.ListBoxes[4].ClassListContains("pc-mod-list-box-on"), Is.True, "the fifth is found");
+            Assert.That(entry.ListBoxes[5].ClassListContains("pc-mod-list-box-on"), Is.False, "the sixth is not");
+
+            // at rest the lines stay as they are through sync after sync (the mod is not asked: ModdingApi42Tests)
+            for (int i = 0; i < 5; i++)
             {
-                pause?.Dispose();
-                if (panel is IDisposable d) d.Dispose();
-                TextCoreTestFonts.Destroy(fontAsset);
-                UnityEngine.Object.DestroyImmediate(owner);
-                UnityEngine.Object.DestroyImmediate(hostGo);
+                ModsPage.NotifyCardStateChanged();
+                options.Tick(true, 61.1 + i);
+            }
+            Assert.That(entry.ListSummary!.text, Is.EqualTo("5 / 10"));
+            Assert.That(entry.ListTexts[9].text, Is.EqualTo("Mt. Gagazet"), "the same lines");
+
+            // While the lines stay as they are nothing is made for the row. The page syncs a card when it opens or a
+            // mod's state changes on it, never per frame, so a frame of the page with the list shown costs nothing; and
+            // the host gives the rows the card already has, so a sync of the card at rest builds nothing.
+            for (int i = 0; i < 5; i++) options.Tick(true, 62.0 + i); // the last sync's animation ends
+            Assert.That(Allocations.Least(() => options.Tick(true, 67.0)), Is.Zero,
+                "a frame of the Mods page with a list row shown must allocate nothing");
+            Allocations.None("a card with a list row synced again while its lines are the same",
+                () => card.SyncFromModel(model, 67.0, false));
+            host.UnloadAll();
+        }
+
+        /// <summary>
+        /// Review B485: a mod of API 42 made as the bundled Jecht Spheres is for the card: a bool row; a list row with
+        /// the ten areas, the first FOUND found and "FOUND / 10" at its right; an update handler that finds one more.
+        /// </summary>
+        private const string ListModLua = @"
+local AREAS = { 'Besaid', 'S.S. Liki', 'Luca', ""Mi'ihen Highroad"", 'Mushroom Rock Road', 'Moonflow', 'Thunder Plains',
+  'Macalania Woods - South', 'Macalania Woods - Spring', 'Mt. Gagazet' }
+local found = FOUND
+ffxu.ui.settings({
+  { key = 'counter', label = 'Count window', kind = 'bool', default = false },
+  { key = 'spheres', label = 'Jecht Spheres', kind = 'list', empty = 'No game is running: there is nothing to count yet.',
+    summary = function() return found .. ' / 10' end,
+    rows = function()
+      local rows = {}
+      for i = 1, #AREAS do rows[i] = { text = AREAS[i], found = i <= found } end
+      return rows
+    end },
+})
+ffxu.on('update', function() found = math.min(found + 1, 10) end)
+";
+
+        private ModHost WriteListMod(int found, string modsDir, string id)
+        {
+            string modDir = Path.Combine(modsDir, id);
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"" + id + "\"\nname = \"Jecht Spheres\"\nversion = \"1.2.0\"\napi = 42\nenabled = true\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"), ListModLua.Replace("FOUND", found.ToString()));
+            var host = new ModHost(new StubServices(), new ModState(), _ => null);
+            host.LoadAll(modsDir);
+            Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            return host;
+        }
+
+        /// <summary>The mod's card as ModRuntime fills it (its list row reads through the host).</summary>
+        private static ModsPage.ModCard ListCard(ModHost host, string id)
+        {
+            var def = host.Find(id).DeclaredSettings[1];
+            return new ModsPage.ModCard
+            {
+                Id = id,
+                Name = "Jecht Spheres",
+                Version = "1.2.0",
+                IsEnabled = () => true,
+                IsRunning = () => true,
+                Settings = new[]
+                {
+                    new ModsPage.ModSetting
+                    {
+                        Key = "counter", Label = "Count window", Kind = ModsPage.SettingKind.Bool,
+                        Labels = new[] { "Off", "On" }, ReadIndex = () => 0,
+                    },
+                    new ModsPage.ModSetting
+                    {
+                        Key = def.Key, Label = def.Label, Kind = ModsPage.SettingKind.List,
+                        ReadList = () => host.ReadModSettingList(id, def.Key),
+                    },
+                },
+            };
+        }
+
+        [Test]
+        public void TwoListsShowTheSameLinesWhenTheirRowsSayTheSame()
+        {
+            // Review B485: a list row keeps what it drew while two reads give the same lines
+            // (ModsPage.ModSettingList.SameLinesAs). The host gives the same array and the same strings again, which is
+            // told apart at once; another reader may give new ones that say the same.
+            ModsPage.ModSettingList Make() => new ModsPage.ModSettingList
+            {
+                Rows = new[]
+                {
+                    new ModsPage.ModSettingRow { Text = "Besaid", Found = true },
+                    new ModsPage.ModSettingRow { Text = "Luca", Found = false },
+                },
+                Note = "",
+                Summary = "1 / 10",
+            };
+            var a = Make();
+            var copy = a;
+            Assert.That(a.SameLinesAs(copy), Is.True, "the same array and strings");
+            Assert.That(a.SameLinesAs(Make()), Is.True, "another array and strings that say the same");
+
+            var b = Make();
+            b.Rows[1] = new ModsPage.ModSettingRow { Text = "Luca", Found = true };
+            Assert.That(a.SameLinesAs(b), Is.False, "a row is found");
+            b = Make();
+            b.Rows[1] = new ModsPage.ModSettingRow { Text = "Djose", Found = false };
+            Assert.That(a.SameLinesAs(b), Is.False, "another text");
+            b = Make();
+            b.Rows = new[] { b.Rows[0] };
+            Assert.That(a.SameLinesAs(b), Is.False, "fewer rows");
+            b = Make();
+            b.Summary = "2 / 10";
+            Assert.That(a.SameLinesAs(b), Is.False, "another summary");
+            b = Make();
+            b.Note = "none";
+            Assert.That(a.SameLinesAs(b), Is.False, "another note");
+
+            b = default; // no rows and no note: what a row without a reader gives
+            Assert.That(b.SameLinesAs(default), Is.True, "nothing and nothing");
+            Assert.That(a.SameLinesAs(b), Is.False, "rows and nothing");
+            b.Note = "No game is running";
+            Assert.That(a.SameLinesAs(b), Is.False, "a note where there were rows");
+        }
+
+        [Test]
+        public void TheJechtListFitsItsCardAtUi75And150Percent()
+        {
+            // Review B485: the checklist's ten lines are drawn with inline styles only, so nothing else sizes them. Each
+            // area name is one line inside the list, and the summary sits at the right of the label on the label's line:
+            // at UI 75 % and 150 %, 16:9 and 4:3 (4:3 at 150 % leaves the card the least room).
+            const string id = "list-ten";
+            var host = WriteListMod(10, Path.Combine(_tempDir, "mods-list-layout"), id);
+            using (var laid = new LaidOutPanel("mods-list-layout-test"))
+            {
+                ModsPage.SetCards(new[] { ListCard(host, id) }, Array.Empty<ModsPage.Row>(), "1 running");
+                laid.Pause.Options.SetCategory(OptionsPanel.ModsPageIndex);
+                laid.Pause.Options.Tick(true, 1.0);
+                var card = laid.Pause.Options.ModCardsForTest[0];
+                card.SetExpanded(true, 1.0, animate: false);
+                laid.Pause.Options.Tick(true, 1.1);
+                var entry = card.ActiveSettings[1];
+                Assert.That(entry.List, Is.Not.Null, "the list row");
+                Assert.That(entry.ListTexts.Count, Is.EqualTo(10), "ten lines");
+                var list = entry.Inner;
+                var label = list.Q<Label>(className: "pc-mod-list-label");
+                Assert.That(label, Is.Not.Null);
+                var cases = new[] { (1920, 1080, 0.75f), (1920, 1080, 1.50f), (1440, 1080, 0.75f), (1440, 1080, 1.50f) };
+                foreach (var (w, h, uiScale) in cases)
+                {
+                    laid.LayoutAt(w, h, uiScale);
+                    string at = $"{w}x{h} at UI {uiScale:0.##}";
+                    Rect box = list.worldBound;
+                    Rect lr = label.worldBound, sr = entry.ListSummary!.worldBound;
+                    Assert.That(lr.width, Is.GreaterThan(10f), "the label is laid out, " + at);
+                    Assert.That(sr.width, Is.GreaterThan(10f), "the summary is laid out, " + at);
+                    Assert.That(sr.xMin, Is.GreaterThanOrEqualTo(lr.xMax - 1f), "the summary sits right of the label, " + at);
+                    Assert.That(Mathf.Abs(sr.center.y - lr.center.y), Is.LessThan(6f), "the summary stays on the label's line, " + at);
+                    Assert.That(sr.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), "the summary ends inside the list, " + at);
+                    float oneLine = entry.ListTexts[0].layout.height; // "Besaid" cannot wrap
+                    Assert.That(oneLine, Is.GreaterThan(8f), "the lines are laid out, " + at);
+                    for (int i = 0; i < entry.ListTexts.Count; i++)
+                    {
+                        var text = entry.ListTexts[i];
+                        Assert.That(text.text, Is.EqualTo(SphereAreas[i]), at);
+                        Assert.That(text.layout.height, Is.EqualTo(oneLine).Within(0.5f), SphereAreas[i] + " is one line, " + at);
+                        Assert.That(text.worldBound.xMin, Is.GreaterThanOrEqualTo(box.xMin), SphereAreas[i] + " starts inside the list, " + at);
+                        Assert.That(text.worldBound.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), SphereAreas[i] + " ends inside the list, " + at);
+                    }
+                }
+            }
+            host.UnloadAll();
+        }
+
+        /// <summary>The ten areas of the Jecht Spheres checklist, in the bundled mod's order (the story's).</summary>
+        private static readonly string[] SphereAreas =
+        {
+            "Besaid", "S.S. Liki", "Luca", "Mi'ihen Highroad", "Mushroom Rock Road", "Moonflow", "Thunder Plains",
+            "Macalania Woods - South", "Macalania Woods - Spring", "Mt. Gagazet",
+        };
+
+        /// <summary>
+        /// An editor panel laid out by hand at a window size and UI scale: the game panel's style sheets and font, the
+        /// interface scale (<see cref="InterfaceScale.Panel"/>) and the root the game's panel has in that window. For
+        /// tests of where a mod card's text lands (B460's version tags; review B485's list row).
+        /// </summary>
+        private sealed class LaidOutPanel : IDisposable
+        {
+            private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+            private readonly object _panel;
+            private readonly System.Reflection.MethodInfo _updatePhase;
+            private readonly object _updater;
+            private readonly Type _phaseType;
+            private readonly object _dispatcher;
+            private readonly System.Reflection.MethodInfo _processEvents;
+            private readonly System.Reflection.PropertyInfo _scale;
+            private readonly System.Reflection.PropertyInfo _pixelsPerPoint;
+            private readonly PanelSettings _owner;
+            private readonly GameObject _hostGo;
+            private UnityEngine.TextCore.Text.FontAsset _fontAsset;
+
+            internal readonly VisualElement Root;
+            internal readonly PauseView Pause;
+
+            internal LaidOutPanel(string name)
+            {
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                _panel = create.Invoke(null, new object[] { _owner });
+                var basePanelType = _panel.GetType();
+                _phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = basePanelType.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { _phaseType }, null);
+                _dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(_panel);
+                _processEvents = _dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
+                _scale = basePanelType.GetProperty("scale", Any);
+                _pixelsPerPoint = basePanelType.GetProperty("pixelsPerPoint", Any);
+
+                Root = (VisualElement)basePanelType.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.AddToClassList("ui-game");
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var ffxuSheet = Resources.Load<StyleSheet>("ffxu");
+                if (ffxuSheet != null) Root.styleSheets.Add(ffxuSheet);
+                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
+                if (pcMenu != null) Root.styleSheets.Add(pcMenu);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
+                    if (_fontAsset != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_fontAsset));
+                }
+
+                _hostGo = new GameObject(name);
+                var ui = _hostGo.AddComponent<Ui>();
+                Pause = new PauseView(Root, ui);
+                Pause.OpenForTest();
+                Pause.Options.SuppressSaveForTest = true;
+            }
+
+            /// <summary>Lays the panel out as the game's would be in a <paramref name="w"/> × <paramref name="h"/> window
+            /// at UI scale <paramref name="uiScale"/> (1 = "100 %").</summary>
+            internal void LayoutAt(int w, int h, float uiScale)
+            {
+                var reference = SafeArea.Reference(w, h);
+                float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
+                float panelScale = InterfaceScale.Panel(uiScale, w, h);
+                float pixelsPerUnit = k * panelScale;
+                if (_scale != null && _scale.CanWrite) _scale.SetValue(_panel, panelScale);
+                if (_pixelsPerPoint != null && _pixelsPerPoint.CanWrite) _pixelsPerPoint.SetValue(_panel, k);
+                Root.style.width = w / pixelsPerUnit;
+                Root.style.height = h / pixelsPerUnit;
+
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    Phase("Styles");
+                    Phase("Layout");
+                    Phase("TransformClip");
+                    _processEvents?.Invoke(_dispatcher, null);
+                }
+            }
+
+            private void Phase(string name) => _updatePhase.Invoke(_updater, new[] { Enum.Parse(_phaseType, name) });
+
+            public void Dispose()
+            {
+                Pause?.Dispose();
+                if (_panel is IDisposable d) d.Dispose();
+                TextCoreTestFonts.Destroy(_fontAsset);
+                UnityEngine.Object.DestroyImmediate(_owner);
+                UnityEngine.Object.DestroyImmediate(_hostGo);
             }
         }
 
