@@ -779,10 +779,11 @@ end)
 `StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
 `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
-list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED** over a fiend that
-dies captured (`ffxu.float_word`: a soft ring closing in, or a net drawing shut, by its setting *Captured effect*). It
-redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work. It is off by default;
-Settings › Mods turns it on.
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
+dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
+soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
+It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1614,7 +1615,12 @@ shown in Cinzel, upper case. The optional `spec` table:
   Either way the arguments are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
-  screen when it starts is dropped: there is nothing to float over.
+  screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
+  last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
+  (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
+  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
+  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
+  apart by this.
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
@@ -1626,11 +1632,16 @@ shown in Cinzel, upper case. The optional `spec` table:
 
 ### The bundled mod: Capture helper
 
-The bundled `capture-helper` uses it to say **CAPTURED** when a fiend dies captured. The game counts a capture as
+The bundled `capture-helper` uses it to say **CAPTURED 7/10** when a fiend dies captured (lane B452: the count after
+the capture over `ffxu.state.arena.max`). The game counts a capture as
 the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
 knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
 the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
-`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture.
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture. Which capture it was: a row owes one word for
+each capture not yet said, so its count is compared with both the dying fiend's count when it was last seen alive and
+the last count a word named. Two of a kind at 5 taken in one hit (5 to 7) say 6/10 and then 7/10, in battler order;
+a kind captured twice in one battle gets its word each time; the capture that fills a row says 10/10. A float word
+takes 16 characters at most (`CAPTURED 10/10` is 14): longer or unusable numbers give the word alone.
 
 Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
 (`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
@@ -1823,7 +1834,11 @@ end)
   the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
   rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
   counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
-  0 B over 120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper ... --capture-kill`
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
+  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
+  capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
   (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
