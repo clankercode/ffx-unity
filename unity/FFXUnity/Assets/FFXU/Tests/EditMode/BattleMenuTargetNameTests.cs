@@ -1125,7 +1125,7 @@ namespace FFXU.Tests
             }
         }
 
-        // ---- lane B441 review: the check after a layout is never skipped ----
+        // ---- lane B441 review: the check after a layout is never skipped, and a first ask decides from a width ----
 
         /// <summary>
         /// (Review of lane B441.) A name the estimate finds room for but the layout has not (the estimate takes the
@@ -1170,6 +1170,38 @@ namespace FFXU.Tests
                 var chips = shown.Chips(1, row, label, count, where);
                 Assert.That(chips, Is.Not.Empty, $"the chips show ({where}){Parts(row)}");
             }
+        }
+
+        /// <summary>
+        /// (Review of lane B441.) A list's first layout asks the fit before any label has its style. Asked with no
+        /// width (it measured as nothing), the fit's answer was the smallest size: every row of a new list was first
+        /// set to the two-line size, and set right one layout later. No name is laid out at that size while the list is
+        /// first laid out.
+        /// </summary>
+        [Test]
+        public void NoNameIsLaidOutAtTheTwoLineSizeWhileTheListIsFirstLaidOut()
+        {
+            using var shown = new Shown();
+            var menu = shown.Menu;
+            var names = new[] { "Dingo", "Water Flan", "Dingo", "Dingo" };
+            shown.Show(names, new[] { "", "", "", "" }, new[] { 0UL, 0UL, 0UL, 0UL }, 0);
+            // the size and height of each row's name, as laid out, at every layout that moves it
+            var laidOut = new List<string>();
+            for (int i = 0; i < Rows; i++)
+            {
+                int index = i;
+                var label = NameLabel(menu.Targets.RowElement(i)!);
+                label.RegisterCallback<GeometryChangedEvent>(_ =>
+                    laidOut.Add(string.Format(CultureInfo.InvariantCulture, "row {0}: {1:F1} px, {2:F1} high",
+                        index, label.resolvedStyle.fontSize, label.layout.height)));
+            }
+            shown.LayOut(1920, 1080, 1.0f);
+            shown.LayOut(1920, 1080, 1.0f);
+            string twoLine = string.Format(CultureInfo.InvariantCulture, "{0:F1} px",
+                BattleListRowFit.FontSizeOf(LabelFitTier.TwoLine));
+            Assert.That(laidOut, Is.Not.Empty, "the names were laid out");
+            Assert.That(laidOut.Any(s => s.Contains(twoLine, StringComparison.Ordinal)), Is.False,
+                $"no name is laid out at the two-line size: {string.Join("; ", laidOut)}");
         }
     }
 }
