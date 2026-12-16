@@ -3110,6 +3110,18 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      changes.
      Result:
 
+444. **Boss bars: aeon gauges, solid glass, fitted names, steady anchors, the FINAL FORM glow** (B429 boss-bars-aeons,
+     5e4a41936).
+     - dome06 Yunalesca: the FINAL FORM behind her is a soft glow you can barely read, and its glow is not cut off at
+       an edge.
+     - Magus Sisters during the summon, their attacks and Delta Attack: the sisters' OD gauges stay under their bars,
+       and the glass behind bars and plates shows the scene blurred with no bright discs or dark holes.
+     - omeg00 (Black Element) and any fiend with a long name: no "..." on its plate; the name squeezes instead.
+     - A floating fiend (Dark Flan, Black Element) at ×1 and ×4: its bar no longer slides with the swing.
+     - A boss that dies: its OD gauge goes with it while the band holds its place; a replacement monster in the same
+       slot shows no gauge until the game shows its own.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

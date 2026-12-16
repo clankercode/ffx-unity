@@ -4499,3 +4499,24 @@ EditMode 440/440; live x-boss devsave 108 PASS (Strength 56 after a second save 
 3. The self-check opens no Status page; Overdrive mode names are a fallback list.
 4. Notes, no action: an edit to Yuna reaches her aeons' records at the next load or battle end (the game's way); a
    stat whose bonus is 0 reads 1 from the game's floor in the developers' state.
+
+## B429 boss-bars-aeons: LANDED 5e4a41936 (lane 66238cf8b)
+glm54-high review: land with follow-ups at eea46e051. Fixes: a gauge belongs to its monster, not its slot (1f5e85e7d,
+a wave or replacement inherited the last one's gauge; a dead owner's gauge is not drawn during the kill hold),
+HudNameFit NaN guard + name tests at 720/810/1080/1620 px (0a6c83c13), anchor test for speed changes (40ac7ee75).
+GraphicsSettings.asset +2 always-included shaders (Hidden/UIR/GaussianBlur, ColorEffect) so the watermark blur runs
+in players. Review 220/220; live x-boss devsave 110 summon bench PASS. Lead judged the lane's watermark before/after
+and aeon-attack frame right; review still 110-t32 (Magus Sisters, Sandy's Overdrive plate) right. Owner check 444.
+Follow-ups:
+1. The review's devsave 100 run (battle 72) never reached the Yunalesca battle (its stills show the dome06 field room),
+   so the boss band was not seen live in review; the lane's own pictures cover it.
+2. The watermark box is sized to the word: its outer ring (7.5 px) and 0.22 em shadow may be trimmed at the box edge.
+3. First use of the blur compiles the two shaders (possible first FINAL FORM hitch): warm them at boot.
+4. The watermark's cost while shown is estimated, not measured alone.
+5. Nothing pins the Cinzel advance table to the bundled TTF (a test reading `hmtx`).
+6. A very long name gets narrow (0.41 wide, 0.68 high on an ink plate at 720p): owner's call.
+7. `--bench=summon` on devsave 110 never reaches Yuna's own summon; charged gauge during a real summon and Delta
+   Attack are EditMode only.
+8. Native and encounters enemy Overdrive windows still follow the game's flag (hidden under summon magics).
+9. No allocation test for the plate name path.
+10. The lane's report counted 2479 tests for its filter; the prompt's filter selects 220. Use the prompt's filter.
