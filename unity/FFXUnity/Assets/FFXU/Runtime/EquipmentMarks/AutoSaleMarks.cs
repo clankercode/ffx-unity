@@ -29,6 +29,8 @@ namespace FFXU.Runtime.EquipmentMarks
         private static bool _armed;
         private static bool _reported;
         private static int _exchangeLeft;
+        /// <summary>Whether the log already told of the table change the busy game made: once each time.</summary>
+        private static bool _skipped;
 
         /// <summary>The watch (its state and counters), for tests and the debug view.</summary>
         public static AutoSaleWatch WatchState => Watch;
@@ -114,13 +116,27 @@ namespace FFXU.Runtime.EquipmentMarks
                     return;
                 }
 
+                bool wasActive = Watch.State == AutoSaleState.Active;
                 AutoSaleStep step = Watch.Step(stamp, frame.Quiet, frame.Saving);
                 if (step == AutoSaleStep.Off)
                 {
                     Disarm(game);
                     return;
                 }
-                if (step != AutoSaleStep.Changed) return;
+                if (step != AutoSaleStep.Changed)
+                {
+                    // A watching watch that waits again saw its table change while the game was busy (a load, a room
+                    // change, a save): that table is never compared. Said once each time, for the log.
+                    if (wasActive && !_skipped)
+                    {
+                        _skipped = true;
+                        Debug.Log("ffx auto-sale: the equipment table changed while "
+                            + (frame.Saving ? "a save or a load was under way" : "the game was not still")
+                            + "; not compared, the next table is a new baseline");
+                    }
+                    return;
+                }
+                _skipped = false;
 
                 stamp = game.EquipmentTable(Table);
                 if (stamp == 0) return;
@@ -140,6 +156,7 @@ namespace FFXU.Runtime.EquipmentMarks
         {
             Watch.Reset();
             _exchangeLeft = 0;
+            _skipped = false;
             if (!_armed) return;
             _armed = false;
             game.SetEquipmentWatch(false);
