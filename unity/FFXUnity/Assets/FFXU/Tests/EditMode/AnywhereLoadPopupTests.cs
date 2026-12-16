@@ -282,6 +282,86 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheSavesPageWearsTheEscMenuShellInMenuMode()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry() }, menu: true);
+            page.SetPlace("", "", true, "");
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var shell = page.HeaderForTest;
+            Assert.That(shell.Text, Is.EqualTo("FFX Unity › Saves"), "the crumbs name the page under the menu");
+            Assert.That(shell.LinkCount, Is.EqualTo(1), "only FFX Unity is a link");
+            Assert.That(shell.BackButton.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), "Back shows in the menu");
+            Assert.That(page.HelpTextForTest, Does.StartWith("[Esc] Back"));
+            string report = page.ShellReport();
+            Assert.That(report, Does.Not.Contain("FAULT"), report);
+
+            // Close is the whole menu's: the owner's CloseAll takes it; without one the page just closes.
+            int all = 0, closed = 0;
+            page.Closed += () => closed++;
+            page.CloseAll = () => { all++; return true; };
+            var close = page.Q<Button>("save-close")!;
+            host.SendPointerDown(close, close.worldBound.center);
+            host.SendPointerUp(close, close.worldBound.center);
+            Assert.That(all, Is.EqualTo(1), "× closes the Esc menu");
+            Assert.That(closed, Is.EqualTo(0), "the page itself is not left first");
+            page.CloseAll = null;
+
+            // The crumb and the Esc badge both go back a page.
+            Assert.That(shell.ClickCrumbForTest(0), Is.True);
+            Assert.That(closed, Is.EqualTo(1), "FFX Unity goes back to the menu's home");
+            page.Present(new[] { QuickEntry() }, menu: true);
+            Assert.That(page.KeysForTest.ClickForTest(0), Is.True, "the [Esc] Back badge takes a click");
+            Assert.That(closed, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TheSavesPageBadgesNameThePadsButtonsAndItsStartCloses()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry() }, menu: true);
+            page.SetPlace("", "", true, "");
+            page.SetPad(true, playStation: false);
+            Assert.That(page.HelpTextForTest, Does.StartWith("[B] Back"), page.HelpTextForTest);
+            Assert.That(page.HelpTextForTest, Does.Not.Contain("[Menu] Close"), "no Start badge without the owner's Close");
+            int all = 0;
+            page.CloseAll = () => { all++; return true; };
+            page.SetPad(true, playStation: true);
+            Assert.That(page.HelpTextForTest, Does.StartWith("[○] Back"), page.HelpTextForTest);
+            Assert.That(page.HelpTextForTest, Does.Contain("[Options] Close"), page.HelpTextForTest);
+            Assert.That(page.KeysForTest.ClickForTest(3), Is.True, "the Start badge takes a click");
+            Assert.That(all, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheCornerCheckFindsASquareFootAndPassesTheRoundedOne()
+        {
+            using var host = new LayoutHost();
+            var panel = new VisualElement();
+            panel.AddToClassList("ui-panel");
+            panel.style.width = 400; panel.style.height = 200;
+            panel.style.paddingLeft = 0; panel.style.paddingRight = 0; panel.style.paddingBottom = 0;
+            panel.style.borderBottomRightRadius = 12; panel.style.borderBottomLeftRadius = 4;
+            var body = new VisualElement { style = { flexGrow = 1 } };
+            var foot = new VisualElement { name = "foot" };
+            foot.style.height = 30;
+            foot.style.backgroundColor = new Color(0.1f, 0.1f, 0.1f, 1f);
+            panel.Add(body); panel.Add(foot);
+            host.Root.Add(panel);
+            host.LayoutAt(1920, 1080, 1.0f);
+            Assert.That(ShellChecks.CornerFaults(panel), Does.Contain("foot@bottom-right"), "a square foot pokes out");
+
+            foot.AddToClassList("panel-foot");
+            host.StepLayout();
+            Assert.That(ShellChecks.CornerFaults(panel), Is.Empty, ".panel-foot rounds it to the panel's inner radius");
+        }
+
+        [Test]
         public void RowDoubleClickLoadsImmediatelyWhenNothingCanBeLostAndRefusesWhenBlocked()
         {
             using var host = new LayoutHost();
