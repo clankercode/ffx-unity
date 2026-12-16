@@ -2829,6 +2829,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Please also look at it once in Classic (F7): the review could not run that view.
      Result:
 
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
