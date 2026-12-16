@@ -2899,6 +2899,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      one and watch the Primer Helper's count follow. Save, reload: the changes stay.
      Result:
 
+416. **Jecht Spheres on the map** (B436 jecht-sphere-map, cae7305b3, your request). In Settings › Mods the bundled
+     "Jecht Spheres" mod is on by default. In a room with a sphere you haven't taken (for example Moonflow - South
+     Wharf), the minimap and the room map show a lavender sphere marker, held on the minimap's rim when it is off the
+     edge; the label reads "Jecht Sphere n/9". Take the sphere: the marker dims (or hides, with Settings › Mods ›
+     Collected spheres: Hidden). Turning the game's Markers setting off hides it, and fog hides it as it hides a chest.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
