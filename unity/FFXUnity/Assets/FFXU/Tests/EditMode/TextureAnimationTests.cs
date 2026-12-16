@@ -342,4 +342,260 @@ public sealed class TextureAnimationTests
         });
         Assert.That(a.Shown, Is.GreaterThan(0));
     }
+
+    // ---- lane B451: a timer-driven cyclic loop (the airship NavMap radar) draws smoothly at its x1 real-time
+    // rate whatever the game speed; everything the game's script sets frame by frame stays on the game's frames --
+
+    [Test]
+    public void OnlyACyclicAnimationSeenWrappingIsTheSmoothLoopClass()
+    {
+        // the radar's driver — the game's timer or the field code that sets the 2D layers' frames each
+        // update — does not matter: Cyclic latches only from a fresh observed wrap, and that wrap is the
+        // class. A row never seen wrapping is not in it.
+        Assert.That(TextureAnimations.IsSmoothLoop(playing: true, cyclic: true), Is.True);
+        Assert.That(TextureAnimations.IsSmoothLoop(playing: false, cyclic: true), Is.True, "the live radar row: the field code steps it, playing 0");
+        Assert.That(TextureAnimations.IsSmoothLoop(playing: true, cyclic: false), Is.False, "not seen wrapping yet");
+        Assert.That(TextureAnimations.IsSmoothLoop(playing: false, cyclic: false), Is.False);
+    }
+
+    [Test]
+    public void TheLoopRateIsTheX1RealTimeRateWhateverTheGameSpeed()
+    {
+        // the game updates 30 times a second at x1 (B43), so a timer-driven animation stepping one frame an
+        // update turns 30 frames a real second: the same rate at x1, x2, x3 and x4
+        Assert.That(TextureAnimations.LoopRatePerSecond(1.0), Is.EqualTo(30.0).Within(1e-9));
+        Assert.That(TextureAnimations.LoopRatePerSecond(0.5), Is.EqualTo(15.0).Within(1e-9));
+        Assert.That(TextureAnimations.LoopRatePerSecond(2.0), Is.EqualTo(60.0).Within(1e-9));
+        // a nonsense estimate is clamped
+        Assert.That(TextureAnimations.LoopRatePerSecond(100.0), Is.EqualTo(240.0).Within(1e-9));
+        Assert.That(TextureAnimations.LoopRatePerSecond(-1.0), Is.EqualTo(0.0).Within(1e-9));
+    }
+
+    [Test]
+    public void TheLoopPlayheadBlendsCyclicallyAcrossTheWrap()
+    {
+        var (display, next, weight) = TextureAnimations.LoopDisplay(29.5, 30);
+        Assert.That(display, Is.EqualTo(29));
+        Assert.That(next, Is.EqualTo(0), "the wrap blends the last frame into the first");
+        Assert.That(weight, Is.EqualTo(0.5f).Within(1e-5));
+        (display, next, weight) = TextureAnimations.LoopDisplay(0.25, 30);
+        Assert.That(display, Is.EqualTo(0));
+        Assert.That(next, Is.EqualTo(1));
+        Assert.That(weight, Is.EqualTo(0.25f).Within(1e-5));
+        // far past one revolution, still the same place
+        (display, _, _) = TextureAnimations.LoopDisplay(90.75, 30);
+        Assert.That(display, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void FramesPerUpdateMovesTowardWhatTheGameMeasured()
+    {
+        // the game moved the target one frame over three updates: the estimate moves a third of the way
+        Assert.That(TextureAnimations.NextFramesPerUpdate(1.0, 1, 3), Is.EqualTo(0.8).Within(1e-9));
+        // one frame an update (the radar): the estimate stays
+        Assert.That(TextureAnimations.NextFramesPerUpdate(1.0, 1, 1), Is.EqualTo(1.0).Within(1e-9));
+        // a nonsense measurement is clamped to 4 frames an update: 0.7 + 4 * 0.3
+        Assert.That(TextureAnimations.NextFramesPerUpdate(1.0, 9, 1), Is.EqualTo(1.9).Within(1e-9));
+    }
+
+    [Test]
+    public void APlayingCyclicLoopDrawsSmoothlyAtItsX1RateAtOneAndThree()
+    {
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true; // lane B451: the 2D prerender room surface opts in (MapLayers' kind)
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+        Assert.That(a.Cyclic, Is.False, "nothing seen yet");
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(1.0).Within(1e-9), "the game's usual step");
+
+        // the game steps its timer: 1, 2, 0 (the wrap marks it cyclic), 1, 2, 0 ... one frame an update
+        // (updates 10..15), while the frontend draws at 60 fps
+        int[] path = { 1, 2, 0, 1, 2, 0 };
+        for (int i = 0; i < path.Length; i++)
+        {
+            var s = State((uint)(10 + i), ("0_8_184_140", (uint)path[i], 3, true));
+            animations.Apply(s.Bytes, s.Length);
+        }
+        Assert.That(a.Cyclic, Is.True, "0 after 2 is a wrap");
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(1.0).Within(1e-6));
+
+        // at x1, drawn frames advance the playhead smoothly (half a frame a draw at 60 fps), never a
+        // whole-frame 30 Hz jump, and the drawn frames blend across the wrap; the playhead is re-pinned by
+        // whole revolutions to stay near the game's frame, so measure the drawn rotation, not the raw position
+        double rot = 0, lastDeg = a.Position / 3.0 * 360.0, maxFrameStep = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            animations.Step(1f / 60f, 1.0, held: false, gameRunning: true);
+            double deg = a.Position / 3.0 * 360.0;
+            double adv = Math.Abs(Mathf.DeltaAngle((float)lastDeg, (float)deg));
+            rot += adv;
+            maxFrameStep = Math.Max(maxFrameStep, adv / 120.0);
+            lastDeg = deg;
+        }
+        Assert.That(rot, Is.EqualTo(3600.0).Within(180.0), "one second at the x1 rate: 30 frames = 10 revolutions of 3 frames");
+        Assert.That(maxFrameStep, Is.LessThan(0.75), "never a whole-frame jump in one draw (MaxStepPerDraw-like)");
+        Assert.That(a.BlendWeight, Is.GreaterThan(0f).And.LessThan(1f), "a fractional playhead blends");
+        Assert.That(a.DisplayFrame, Is.Not.EqualTo(a.BlendNext), "cyclic next");
+
+        // at x3 the drawn frames still show the game's updates one a drawn frame (the display is faster than
+        // 3x30 updates a second), so Apply sees the same per-update traffic and the EMA reads the same
+        // frames-per-update: the playhead turns at the same real-time rate (30 frames/s), not 3x.
+        rot = 0; lastDeg = a.Position / 3.0 * 360.0;
+        for (int i = 0; i < 60; i++)
+        {
+            animations.Step(1f / 60f, 3.0, held: false, gameRunning: true);
+            double deg = a.Position / 3.0 * 360.0;
+            rot += Math.Abs(Mathf.DeltaAngle((float)lastDeg, (float)deg));
+            lastDeg = deg;
+        }
+        Assert.That(rot, Is.EqualTo(3600.0).Within(180.0), "x3 turns no faster than x1 (still 30 frames a second)");
+
+        // held (under the menu) and a game that stopped updating (paused) freeze the loop
+        double before = a.Position;
+        animations.Step(1f / 60f, 1.0, held: true, gameRunning: true);
+        animations.Step(1f / 60f, 1.0, held: false, gameRunning: false);
+        Assert.That(a.Position, Is.EqualTo(before).Within(1e-6));
+
+        // the game stops playing it (its script takes the frame back): the exact game frame again
+        var stopped = State(40, ("0_8_184_140", 2, 3, false));
+        animations.Apply(stopped.Bytes, stopped.Length);
+        animations.Step(1f / 60f, 1.0, held: false, gameRunning: true);
+        Assert.That(a.DisplayFrame, Is.EqualTo(2), "back on the game's exact frame");
+        Assert.That(a.BlendWeight, Is.EqualTo(0f).Within(1e-6));
+        animations.Show();
+        Assert.That(layer.GetTexture(TexId), Is.SameAs(frames[2]));
+    }
+
+    [Test]
+    public void ASmoothOffRunKeepsTheGamesExactFrames()
+    {
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true; // lane B451: the 2D prerender room surface opts in (MapLayers' kind)
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+        int[] path = { 1, 2, 0, 1 };
+        for (int i = 0; i < path.Length; i++)
+        {
+            var s = State((uint)(10 + i), ("0_8_184_140", (uint)path[i], 3, true));
+            animations.Apply(s.Bytes, s.Length);
+        }
+        Assert.That(a.Cyclic, Is.True);
+        TextureAnimations.SmoothOffForTest = true;
+        try
+        {
+            animations.Step(1f / 60f, 1.0, held: false, gameRunning: true);
+            animations.Show();
+            Assert.That(a.DisplayFrame, Is.EqualTo(1), "the game's frame");
+            Assert.That(a.BlendWeight, Is.EqualTo(0f).Within(1e-6), "no blend");
+            Assert.That(layer.GetTexture(TexId), Is.SameAs(frames[1]));
+        }
+        finally { TextureAnimations.SmoothOffForTest = false; }
+    }
+
+    [Test]
+    public void AScriptSteppedCyclicLoopSmoothsLikeATimerLoop()
+    {
+        // the live NavMap radar row: the field code sets the 2D layer's frame each update (rcbgSceneProcLayer),
+        // so playing is 0; it still steps steadily (one frame every two updates) and wraps, which is the same
+        // cyclic loop and must smooth at its measured x1 real-time rate
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true; // lane B451: the 2D prerender room surface opts in (MapLayers' kind)
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+        Assert.That(a.Cyclic, Is.False);
+
+        // updates 10, 12, 14, 16 — one frame every two updates; the third change wraps 2 -> 0
+        int[] path = { 1, 2, 0, 1 };
+        for (int i = 0; i < path.Length; i++)
+        {
+            var s = State((uint)(10 + 2 * i), ("0_8_184_140", (uint)path[i], 3, false));
+            animations.Apply(s.Bytes, s.Length);
+        }
+        Assert.That(a.Cyclic, Is.True, "a fresh wrap while stepping marks the script row cyclic");
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(0.5).Within(0.25), "one frame per two updates (EMA still converging)");
+
+        // the same smooth-loop behaviour as the timer loop: fractional playhead, blend, no whole-frame step,
+        // and the drawn rotation is the measured rate (the EMA is still approaching 0.5)
+        double rot = 0, lastDeg = a.Position / 3.0 * 360.0, maxFrameStep = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            animations.Step(1f / 60f, 1.0, held: false, gameRunning: true);
+            double deg = a.Position / 3.0 * 360.0;
+            double adv = Math.Abs(Mathf.DeltaAngle((float)lastDeg, (float)deg));
+            rot += adv;
+            maxFrameStep = Math.Max(maxFrameStep, adv / 120.0);
+            lastDeg = deg;
+        }
+        double wantDeg = 30.0 * a.FramesPerUpdate * 120.0; // frames/s × degrees per frame, one second
+        Assert.That(rot, Is.EqualTo(wantDeg).Within(wantDeg * 0.05), "the drawn rotation is the measured x1 rate");
+        Assert.That(maxFrameStep, Is.LessThan(0.75), "never a whole-frame jump in one draw");
+        Assert.That(a.BlendWeight, Is.GreaterThan(0f).And.LessThan(1f), "a fractional playhead blends");
+
+        // at x3 the same real-time rate: the playhead keeps the x1-measured rate (Step is speed-free, and
+        // the live cadence EMA is fed at x1 and below only — see ACadenceAboveX1NeverFeedsTheRate)
+        rot = 0; lastDeg = a.Position / 3.0 * 360.0;
+        for (int i = 0; i < 60; i++)
+        {
+            animations.Step(1f / 60f, 3.0, held: false, gameRunning: true);
+            double deg = a.Position / 3.0 * 360.0;
+            rot += Math.Abs(Mathf.DeltaAngle((float)lastDeg, (float)deg));
+            lastDeg = deg;
+        }
+        Assert.That(rot, Is.EqualTo(wantDeg).Within(wantDeg * 0.05), "x3 turns no faster than x1");
+    }
+
+    [Test]
+    public void AStaleOneOffWrapNeverLoops()
+    {
+        // a script-set row that has not been stepped for over 8 updates and then wraps once (art jumping back
+        // across the frame list) is a script jump, not a loop: it never enters the class
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true;
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+
+        var first = State(100, ("0_8_184_140", 2, 3, false));
+        animations.Apply(first.Bytes, first.Length);
+        var second = State(118, ("0_8_184_140", 1, 3, false));
+        animations.Apply(second.Bytes, second.Length); // the row's first measured change: no stamp yet
+        var third = State(130, ("0_8_184_140", 0, 3, false));
+        animations.Apply(third.Bytes, third.Length); // wraps, but 12 updates since the last change
+        Assert.That(a.Cyclic, Is.False, "a stale one-off wrap is a script jump");
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(1.0).Within(1e-9), "no rate measured from it");
+
+        animations.Step(1f / 60f, 1.0, held: false, gameRunning: true);
+        animations.Show();
+        Assert.That(a.DisplayFrame, Is.EqualTo(0), "the game's exact frame");
+        Assert.That(a.BlendWeight, Is.EqualTo(0f).Within(1e-6), "no blend");
+        Assert.That(layer.GetTexture(TexId), Is.SameAs(frames[0]));
+    }
+
+    [Test]
+    public void ACadenceAboveX1NeverFeedsTheRate()
+    {
+        // above x1 the field code steps the row every update (its accumulator crosses on the speed-scaled
+        // dt — the live radar measures 0.5 frames per update at x1 but ~1.2 at x3), so a cadence seen there
+        // is the game's sped cap, not the animation's x1 pace: the EMA is fed at x1 and below only, while
+        // the wrap latch and its retirement stay live at any speed
+        var (animations, layer, own, frames) = Layer();
+        animations.SmoothLoops = true;
+        var a = animations.Animations[0];
+        for (int i = 0; i < 3; i++) animations.Set(a, i, frames[i]);
+
+        animations.MeasureCadence = false; // what Step leaves when the speed is above x1
+        int[] path = { 1, 2, 0, 1 };
+        for (int i = 0; i < path.Length; i++)
+        {
+            var s = State((uint)(200 + i), ("0_8_184_140", (uint)path[i], 3, false));
+            animations.Apply(s.Bytes, s.Length);
+        }
+        Assert.That(a.Cyclic, Is.True, "the wrap latch stays live at any speed");
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(1.0).Within(1e-9), "no cadence fed above x1");
+
+        // back at x1 the EMA resumes on the row's real cadence: one frame every two updates
+        animations.MeasureCadence = true;
+        var atX1 = State(205, ("0_8_184_140", 2, 3, false));
+        animations.Apply(atX1.Bytes, atX1.Length);
+        Assert.That(a.FramesPerUpdate, Is.EqualTo(0.85).Within(0.01), "0.7·1.0 + 0.3·(1 frame / 2 updates)");
+    }
 }
