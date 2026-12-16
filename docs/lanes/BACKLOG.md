@@ -3966,3 +3966,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
   for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
   devsave 105, a +10 mesh leak-test blip once.
+- B430 results-stolen LANDED 43a3ac305 (glm54-high review: land with follow-ups; fixes 389e80b5c long band vs held
+  list at 150%, bce0398fe counts above 255, self-test fixes 490921699/3d8c01524/b1208fb72/bdb87478f/e64d1e1d8/
+  5e917b515/82a57015c/fe19890c8; native 966/0/4, batch 64 POSTLAND OK 345/345, sweep 3/3). Owner check 398.
+  Follow-ups: (a) results with seven characters and eight items don't fit at UI 150% on 16:9 (item row 533 vs column
+  509; needs a row fit or a "more" line) and the seven-character exchange tray sometimes overruns at 150%; (b) empty
+  "AP earned" heading on a page with no AP rows; (c) not run live: Mug, 99 count, several thieves, multipart gap,
+  game over / room change resets; (d) ComputeHeldChromeHeight leaves the title's 4 px margin out; (e) battle UI
+  self-test misses results on a busy box; (f) tmc/xleft.sh should clean up dead launches' virtual displays when the
+  home disk fills (x-left home at 100%, 2026-12-16).

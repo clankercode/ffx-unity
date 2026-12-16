@@ -2774,6 +2774,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      out; Wedding dress still works.
      Result:
 
+398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
+     win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
+     a save from inside a battle: the next battle's results show no stale stolen rows. Known: after a flee with only a
+     steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
