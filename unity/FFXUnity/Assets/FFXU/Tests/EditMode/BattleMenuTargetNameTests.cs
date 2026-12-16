@@ -743,5 +743,386 @@ namespace FFXU.Tests
             Assert.That(tooLong, Is.Empty, "names a Target row cannot show whole:\n" + log);
             TestContext.WriteLine($"{smaller.Count} shown smaller than full size at some scale");
         }
+
+        // ---- lane B441 review: a row's size settles, and nothing changes again with nothing changed ----
+
+        private static readonly ulong Chips = Mask(BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitHaste);
+        /// <summary>The aimed row as a battle shows it: its HP line (the widest Sensor writes) and three status chips; nothing on the others.</summary>
+        private static readonly string[] AimedHp = { LongHp, "", "", "" };
+        private static readonly ulong[] AimedStatuses = { Chips, 0UL, 0UL, 0UL };
+        /// <summary>Every row as Sensor shows it: its HP line and three status chips.</summary>
+        private static readonly string[] EveryHp = { LongHp, LongHp, LongHp, LongHp };
+        private static readonly ulong[] EveryStatuses = { Chips, Chips, Chips, Chips };
+
+        /// <summary>A list of four names with <paramref name="first"/> in its first row.</summary>
+        private static string[] ListOf(string first, string other) => new[] { first, other, other, other };
+
+        /// <summary>Whether a row's label shows its text whole as laid out: on one line within its width, or wrapped within its height.</summary>
+        private static bool ShowsWhole(Label label, string text)
+        {
+            if (TierOf(label) != LabelFitTier.TwoLine) return TextWidth(label, text) <= label.contentRect.width + 1.5f;
+            var box = label.MeasureTextSize(text, label.contentRect.width, VisualElement.MeasureMode.AtMost, 0f, VisualElement.MeasureMode.Undefined);
+            return box.y <= label.contentRect.height + 1.5f;
+        }
+
+        /// <summary>
+        /// The error logs printed while <see cref="LogStage"/> had each value: a layout that never settles has Unity print
+        /// "Layout update is struggling to process current layout" with every update.
+        /// </summary>
+        private static readonly Dictionary<string, int> ErrorLogs = new();
+        private static string LogStage = "";
+
+        private static int ErrorLogsOf(string stage) => ErrorLogs.TryGetValue(stage, out int n) ? n : 0;
+
+        private static int EveryErrorLog => ErrorLogs.Values.Sum();
+
+        private static void CountErrorLog(string condition, string stackTrace, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+                ErrorLogs[LogStage] = ErrorLogsOf(LogStage) + 1;
+        }
+
+        /// <summary>
+        /// <paramref name="body"/> with error logs counted by <see cref="LogStage"/> instead of failing the test: the
+        /// tests below say themselves that there were none.
+        /// </summary>
+        private static void WithErrorLogsCounted(Action body)
+        {
+            ErrorLogs.Clear();
+            UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
+            Application.logMessageReceived += CountErrorLog;
+            try { body(); }
+            finally
+            {
+                Application.logMessageReceived -= CountErrorLog;
+                UnityEngine.TestTools.LogAssert.ignoreFailingMessages = false;
+            }
+        }
+
+        /// <summary>Counts the geometry changes under an element, all of them as they come, unhooked again after: what moves between two layouts.</summary>
+        private sealed class ChangeCounter
+        {
+            private readonly List<(VisualElement Element, EventCallback<GeometryChangedEvent> Callback)> _hooks = new();
+            internal int Count { get; private set; }
+
+            internal void Hook(VisualElement e)
+            {
+                EventCallback<GeometryChangedEvent> callback = _ => Count++;
+                e.RegisterCallback(callback);
+                _hooks.Add((e, callback));
+                for (int i = 0; i < e.childCount; i++) Hook(e[i]);
+            }
+
+            internal void Unhook()
+            {
+                foreach (var (element, callback) in _hooks) element.UnregisterCallback(callback);
+                _hooks.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Whether a long name's list is settled in the layout that shows it, and stays so: no error log (a list whose
+        /// layout never settles has Unity log "Layout update is struggling to process current layout" with every
+        /// update), nothing in it changing in the four layouts after, and the name whole.
+        /// </summary>
+        private static void AssertSettled(Shown shown, string name, int screen, string what)
+        {
+            var (w, h, scale) = Screens[screen];
+            string where = $"'{name}' at {w}x{h}, UI {scale:P0}";
+            int frameErrors = 0, restErrors = 0, changes = 0;
+            var counter = new ChangeCounter();
+            WithErrorLogsCounted(() =>
+            {
+                LogStage = "frame";
+                shown.Show(ListOf(name, "Dingo"), AimedHp, AimedStatuses, 0);
+                shown.LayOut(w, h, scale);
+                frameErrors = EveryErrorLog;
+                counter.Hook(shown.Menu.Targets.Root);
+                LogStage = "rest";
+                for (int i = 0; i < 4; i++) shown.Host.LayoutAt(w, h, scale);
+                counter.Unhook();
+                restErrors = EveryErrorLog - frameErrors;
+                changes = counter.Count;
+            });
+            var element = shown.Menu.Targets.RowElement(0)!;
+            var label = NameLabel(element);
+            string row = Parts(element);
+            Assert.That(frameErrors, Is.Zero, $"{what}: no error log while the list is first laid out ({where}){row}");
+            Assert.That(restErrors, Is.Zero, $"{what}: no error log while nothing changes ({where}): {restErrors}{row}");
+            Assert.That(changes, Is.Zero, $"{what}: nothing in the list changes while nothing changed ({where}): {changes} geometry changes over 4 layouts{row}");
+            Assert.That(ShowsWhole(label, name), Is.True, $"{what}: the name shows whole ({where}){row}");
+        }
+
+        /// <summary>
+        /// The size the fit estimates for a name from its width at the full size, with the room of the list's first row
+        /// as laid out at a screen: what <c>MenuList</c> measures every name on.
+        /// </summary>
+        private static LabelFitTier EstimateAt(Shown shown, string name, int screen)
+        {
+            var (w, h, scale) = Screens[screen];
+            var measure = new Label { pickingMode = PickingMode.Ignore };
+            measure.style.unityFontDefinition = shown.Host.Root.style.unityFontDefinition;
+            measure.style.fontSize = BattleListRowFit.BaseFontSize;
+            measure.style.letterSpacing = 0;
+            shown.Host.Root.Add(measure);
+            shown.Host.LayoutAt(w, h, scale);
+            var element = shown.Menu.Targets.RowElement(0)!;
+            float room = NameRoom(element, NameLabel(element));
+            float width = TextWidth(measure, name);
+            measure.RemoveFromHierarchy();
+            return BattleListRowFit.ChooseTier(room, width, BattleListRowFit.BaseFontSize, name.Length);
+        }
+
+        /// <summary>
+        /// A name is given the same size whatever size its row shows it at: the fit sizes it from one measurement, taken
+        /// on a label of the list's kept at the full size (<c>MenuList.BaseWidth</c>). Measured on the row's own label,
+        /// at whatever size that was, a name's width did not scale alike from size to size, so a name near the line
+        /// between two sizes got one size from one measurement and the other from another; and a row's shape changes
+        /// with its size, which asked the fit again. Such a row went from its short shape to its tall one and back on
+        /// every layout pass for good, with Unity's error each update (8 in the layout that first showed each of these
+        /// names, on the lane's code as reported). Found with names no game data has, at UI 85 % and 150 %.
+        /// </summary>
+        [TestCase(2, "ZQüdYNüNßdUNe RéHtMOéjäabéVSpñep")]
+        [TestCase(5, "ZQüdYNüNßdUNe RéHtMOéjäabéVSpñep")]
+        [TestCase(3, "GkCWnDMA-çGZDGçEpdh zsPQéZüXzRM")]
+        public void ANameIsGivenTheSameSizeWhateverSizeItsRowShowsItAt(int screen, string name)
+        {
+            using var shown = new Shown();
+            AssertSettled(shown, name, screen, "a name near the line between two sizes");
+            var tier = TierOf(NameLabel(shown.Menu.Targets.RowElement(0)!));
+            var estimate = EstimateAt(shown, name, screen);
+            Assert.That((int)tier, Is.GreaterThanOrEqualTo((int)estimate), $"no larger than the size estimated from its width at the full size ('{name}', screen {screen})");
+            Assert.That((int)tier, Is.LessThanOrEqualTo((int)estimate + 1), $"no smaller than one size under the estimate ('{name}', screen {screen})");
+        }
+
+        /// <summary>
+        /// A name wider at the size the fit estimates than that estimate takes room for (a size is an estimate of the
+        /// font's) steps down one size after the layout and keeps it (<c>Row.FitFloor</c>). Asked again once the row's
+        /// shape had changed, the fit named the size the layout had just found too wide, and the row went up and back
+        /// down on every layout pass for good: with every name measured alike but no note of the step down, 40920 rows
+        /// of the census below did not settle, and a name stepped down 3 to 7 times in one layout.
+        /// </summary>
+        [TestCase(0, "FàXOMzJd-XüFbsimrfñaGwDgSññ", LabelFitTier.Compact)]
+        [TestCase(0, "RDwehUizàwñ-çDggsmdmèRFlèä sRnL", LabelFitTier.Small)]
+        public void ANameWiderThanItsEstimateStepsDownOnceAndKeepsTheSmallerSize(int screen, string name, LabelFitTier steppedTo)
+        {
+            using var shown = new Shown();
+            AssertSettled(shown, name, screen, "a name wider at its estimated size than estimated");
+            var tier = TierOf(NameLabel(shown.Menu.Targets.RowElement(0)!));
+            var estimate = EstimateAt(shown, name, screen);
+            Assert.That(estimate, Is.EqualTo((LabelFitTier)((int)steppedTo - 1)), $"the fit estimates one size larger than the name keeps ('{name}', screen {screen})");
+            Assert.That(tier, Is.EqualTo(steppedTo), $"shown one size under the estimate, and kept there ('{name}', screen {screen})");
+        }
+
+        /// <summary>
+        /// Names for a census: 4000 random strings of 14-33 letters (Latin with accents, apostrophes, hyphens and spaces
+        /// among them; seed 441), then, where the game is installed, every fiend's name in every language of the game, as
+        /// a list shows it.
+        /// </summary>
+        private static List<string> LongNames()
+        {
+            var names = new List<string>();
+            var seen = new HashSet<string>();
+            var random = new System.Random(441);
+            const string alphabet = "abcdefghijklmnopqrstuv wxyzABCDEFGHIJKLMNOP QRSTUVWXYZ-'éèàçüöäßñ";
+            while (names.Count < 4000)
+            {
+                int len = random.Next(14, 34);
+                var sb = new StringBuilder(len);
+                for (int j = 0; j < len; j++) sb.Append(alphabet[random.Next(alphabet.Length)]);
+                string name = sb.ToString().Trim();
+                if (name.Length > 3 && seen.Add(name)) names.Add(name);
+            }
+            string? gameDir = Paths.Game;
+            if (!string.IsNullOrEmpty(gameDir) && File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+            {
+                string mods = Path.Combine(Path.GetTempPath(), "ffxu-b441-census-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(mods);
+                try
+                {
+                    foreach (string language in GameSettings.GameLanguages)
+                    {
+                        var state = new EnemyEditorState();
+                        state.LoadMonstersListJson(FfxGame.EditorMonstersList(gameDir, mods, language));
+                        foreach (var monster in state.Monsters)
+                        {
+                            string name = FFXU.Modding.AirshipDestinationText.StripTags(monster.Name) + " A";
+                            if (name.Length > 2 && seen.Add(name)) names.Add(name);
+                        }
+                    }
+                }
+                finally { try { Directory.Delete(mods, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// Every long name settles: the census's names, four to a list with every row showing its HP and chips, at each
+        /// window and UI scale. Each shows whole, nothing in the list changes in the layout after the one that shows it,
+        /// and no error log is printed. On the lane's code as reported 40828 of the 40,964 rows (four to a list) did not
+        /// settle, most with Unity's error each update; with every name measured at the full size but no note kept of a
+        /// step down, 40920. (The names of the game's own are the shortest of them: none needs a smaller size, and the
+        /// census above lays the longest of each language out in a row.)
+        /// </summary>
+        [Test]
+        public void EveryLongNameSettlesInItsFrameAndNothingChangesAfter()
+        {
+            var names = LongNames();
+            var rows = new string[Rows];
+            var bad = new List<string>();
+            var log = new StringBuilder();
+            var clock = new System.Diagnostics.Stopwatch();
+            using (var shown = new Shown())
+            {
+                var menu = shown.Menu;
+                var counter = new ChangeCounter();
+                WithErrorLogsCounted(() =>
+                {
+                    clock.Start();
+                    for (int s = 0; s < Screens.Length; s++)
+                    {
+                        var (w, h, scale) = Screens[s];
+                        // the change of screen settles with the first names, before the census counts
+                        for (int i = 0; i < Rows; i++) rows[i] = names[i];
+                        shown.Show(rows, EveryHp, EveryStatuses, 0);
+                        shown.LayOut(w, h, scale);
+                        for (int first = 0; first < names.Count; first += Rows)
+                        {
+                            for (int i = 0; i < Rows; i++) rows[i] = first + i < names.Count ? names[first + i] : "Dingo";
+                            ErrorLogs.Clear();
+                            LogStage = "frame";
+                            shown.Show(rows, EveryHp, EveryStatuses, 0);
+                            shown.LayOut(w, h, scale);
+                            int frameErrors = EveryErrorLog;
+                            counter.Hook(menu.Targets.Root);
+                            LogStage = "rest";
+                            shown.Host.LayoutAt(w, h, scale);
+                            counter.Unhook();
+                            int restErrors = EveryErrorLog;
+                            if (frameErrors + restErrors == 0 && counter.Count == 0) continue;
+                            for (int i = 0; i < Rows; i++)
+                            {
+                                var element = menu.Targets.RowElement(i)!;
+                                var label = NameLabel(element);
+                                bad.Add($"'{rows[i]}' at {w}x{h}, UI {scale:P0}: {TierOf(label)} at {label.resolvedStyle.fontSize:F1} px, {(ShowsWhole(label, rows[i]) ? "whole" : "cut")};"
+                                    + $" {frameErrors} error logs in its frame, {restErrors} after; {counter.Count} geometry changes in the layout after{Parts(element)}");
+                            }
+                        }
+                    }
+                    clock.Stop();
+                });
+            }
+            log.Append($"{names.Count} names, four to a list, at {Screens.Length} screens, in {clock.ElapsedMilliseconds} ms; {bad.Count} rows of a list that does not settle");
+            TestContext.WriteLine(log.ToString());
+            Assert.That(bad, Is.Empty, "a name does not settle in its row, or is cut:\n" + log + "\n" + string.Join("\n", bad.Take(16)));
+        }
+
+        /// <summary>
+        /// The rows as a battle changes them: names, HP lines, chips and the aim change in one update. Each row is right in
+        /// the frame its texts change (its name whole, its HP whole and not over the name, its chips inside the row and
+        /// not over the HP, on one line where the HP lies under the name); nothing in the list changes in the four layouts
+        /// after, with no error log; and asking the row rule again with nothing changed allocates nothing.
+        /// </summary>
+        [Test]
+        public void RowsAreRightInTheirFrameAndStillWithNothingChanged()
+        {
+            using var shown = new Shown();
+            if (!shown.Host.HasCjkFallbacks) Assert.Ignore("no Japanese, Korean or Chinese font of the game's list is installed here");
+            var menu = shown.Menu;
+            ulong twelve = Mask(BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitReflect,
+                BattleStatuses.BitHaste, BattleStatuses.BitRegen, BattleStatuses.BitAutoLife, BattleStatuses.BitNulBlaze,
+                BattleStatuses.BitNulTide, BattleStatuses.BitNulShock, BattleStatuses.BitNulFrost, BattleStatuses.BitShield,
+                BattleStatuses.BitBoost);
+            ulong five = Mask(BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitReflect, BattleStatuses.BitHaste, BattleStatuses.BitRegen);
+            ulong none = 0UL;
+            string[] shortNames = { "Dingo", "Water Flan", "Dingo", "Water Flan" };
+            string[] longNames = { "Seymour Natus", "Geneaux's Tentacle A", "Dingo", "Water Flan" };
+            string[] wideNames = { "ヘレティック・ヴァルファーレ A", "ＷＷＷＷＷＷＷＷ", "WWWWWWWW", "Auron" };
+            string[] noHp = { "", "", "", "" };
+            string[] hp0 = { "HP 22001 / 36000", LongHp, "", "" };
+            string[] hpAll = { LongHp, LongHp, LongHp, LongHp };
+            ulong[] noChips = { none, none, none, none };
+            ulong[] chips01 = { twelve, five, none, none };
+            var steps = new (string[] Names, string[] Hps, ulong[] Statuses, int Aim)[]
+            {
+                (shortNames, noHp, noChips, 0),
+                (longNames, hp0, chips01, 0),
+                (longNames, hp0, chips01, 1),
+                (longNames, noHp, chips01, 2),
+                (shortNames, hpAll, chips01, 3),
+                (shortNames, noHp, chips01, 2),
+                (wideNames, hpAll, chips01, 0),
+                (shortNames, noHp, noChips, -1),
+                (longNames, hp0, chips01, 2),
+            };
+            var unsettled = new List<string>();
+            var log = new StringBuilder();
+            int allocated = -1;
+            WithErrorLogsCounted(() =>
+            {
+                var counter = new ChangeCounter();
+                foreach (var (w, h, scale) in Screens)
+                {
+                    shown.Show(steps[0].Names, steps[0].Hps, steps[0].Statuses, steps[0].Aim);
+                    shown.LayOut(w, h, scale);
+                    foreach (var step in steps)
+                    {
+                        shown.Show(step.Names, step.Hps, step.Statuses, step.Aim);
+                        LogStage = "frame";
+                        shown.Host.LayoutAt(w, h, scale);
+                        string where = $"{w}x{h}, UI {scale:P0}, aiming at row {step.Aim}, '{step.Names[0]}'";
+                        CheckRows(shown, step.Names, step.Hps, where);
+                        int frameErrors = EveryErrorLog;
+                        counter.Hook(menu.Targets.Root);
+                        LogStage = "rest";
+                        for (int i = 0; i < 4; i++) shown.Host.LayoutAt(w, h, scale);
+                        counter.Unhook();
+                        int restErrors = EveryErrorLog - frameErrors;
+                        if (frameErrors + restErrors > 0) unsettled.Add($"{where}: {frameErrors} error logs in its frame, {restErrors} in the four layouts after");
+                        if (counter.Count > 0) unsettled.Add($"{where}: {counter.Count} geometry changes in 4 layouts with nothing changed");
+                        ErrorLogs.Clear();
+                    }
+                }
+                LogStage = "alloc";
+                allocated = Allocations.Least(() => RenderRows(menu));
+            });
+            log.AppendLine($"{steps.Length} updates at {Screens.Length} screens; the row rule asked again with nothing changed: {allocated} GC blocks");
+            Assert.That(allocated, Is.Zero, "the row rule allocates with nothing changed");
+            Assert.That(unsettled, Is.Empty, "a row's layout changes, or an error is logged, with nothing changed:\n" + log + string.Join("\n", unsettled));
+        }
+
+        private static readonly Action<BattleMenuView> RenderRows = (Action<BattleMenuView>)Delegate.CreateDelegate(typeof(Action<BattleMenuView>), RenderRowStatuses);
+
+        /// <summary>Asserts each row as laid out: its name whole, its HP whole, inside the row and beside the name or under it, its chips inside the row and over neither.</summary>
+        private static void CheckRows(Shown shown, string[] names, string[] hps, string where)
+        {
+            var menu = shown.Menu;
+            for (int i = 0; i < Rows; i++)
+            {
+                var row = menu.Targets.RowElement(i)!;
+                var label = NameLabel(row);
+                var count = row.Q<Label>(className: "ui-count");
+                string at = $"{where}, row {i} ('{names[i]}'){Parts(row)}";
+                Assert.That(ShowsWhole(label, names[i]), Is.True, $"the name is cut ({at})");
+                if (hps[i].Length > 0)
+                {
+                    Assert.That(count, Is.Not.Null, $"the HP label exists ({at})");
+                    Assert.That(count!.text, Is.EqualTo(hps[i]), $"the HP shows ({at})");
+                    Assert.That(count.contentRect.width, Is.GreaterThanOrEqualTo(TextWidth(count, hps[i]) - 1f), $"the HP is cut ({at})");
+                    Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(row.worldBound.xMax + .5f), $"the HP ends inside the row ({at})");
+                    Assert.That(count.worldBound.yMax, Is.LessThanOrEqualTo(row.worldBound.yMax + .5f), $"the HP ends inside the row ({at})");
+                    Assert.That(count.worldBound.xMin >= label.worldBound.xMax - .5f || Under(count.worldBound, label), Is.True, $"the HP is beside the name or under it ({at})");
+                }
+                var strip = menu.TargetStatusStripAt(i);
+                Assert.That(strip, Is.Not.Null, $"the row has a status strip ({at})");
+                // a strip with no chips hides its root; its chips keep their own style, so they are read only when it is shown
+                var chips = strip!.Root.style.display.value == DisplayStyle.None ? new List<Rect>() : shown.Chips(i, row, label, count, where);
+                if (hps[i].Length > 0 && Under(count!.worldBound, label))
+                {
+                    Assert.That(strip.RowLimit, Is.EqualTo(1), $"a row whose HP lies under its name limits its chips to one row ({at})");
+                    Assert.That(Spread(chips), Is.LessThanOrEqualTo(.5f), $"its chips lie on one line ({at}; chips at {Tops(chips)})");
+                }
+            }
+        }
     }
 }

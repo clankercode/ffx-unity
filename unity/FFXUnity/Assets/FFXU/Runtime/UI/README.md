@@ -788,7 +788,11 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     the strip (`TargetStatusStrip.OnPartGeometry`), and nothing in it measures a text (a label the panel has not
     laid out yet measured as nothing, or with another text's width); else a row that just got a long name kept
     two chip lines over its HP until its next update. A name too long for any one-line size (none of the game's
-    in eight languages; a mod's) wraps onto two lines in a row 10 px taller. Checks:
+    in eight languages; a mod's) wraps onto two lines in a row 10 px taller. A name is measured for its size on
+    one label of the list's, kept at the full size (`MenuList.BaseWidth`): measured on a row's own label at
+    whatever size it showed, the estimate changed with the size it was asked from, and a row whose two answers
+    differed changed shape on every layout pass for good (the lane's review). A size the layout finds too wide
+    for a name is not given to it again while the room is the same (`Row.FitFloor`). Checks:
     `BattleMenuTargetNameTests` (every fiend name of every language, UI 85/100/150 %, 16:9 and 4:3, the widest
     party names, and a row in the update its name and HP change); live: `--selftest-battle-ui-small` stages such
     rows (`BattleMenuView.StagedTargets`), asks each frame from the 8th to the 90th, fails with the rows as then
