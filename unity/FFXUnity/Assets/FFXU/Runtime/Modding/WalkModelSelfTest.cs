@@ -1,0 +1,446 @@
+// FFXU (lane B483, walk-model-mod): live self-check for mod API 38 and the bundled Walking model mod.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.ModelDetail;
+using Unity.Profiling;
+using UnityEngine;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// <c>--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
+    /// drives its Settings › Mods row as the player does.
+    /// <list type="bullet">
+    /// <item><c>walk</c> (a save that starts with control, e.g. 7): for Yuna, Auron and Rikku's FFX-2 Thief in Classic,
+    /// Remastered and Remastered with High-detail field models, the leader's slot must be drawn as the model the rules
+    /// pick (<see cref="WalkModel.Visual"/>) within 10 s, its pool key must say so, and the leader must walk 2 units
+    /// with the stick (pictures <c>&lt;member&gt;-&lt;look&gt;.png</c>). Then a room change (<c>--walk-jump</c>, default
+    /// Besaid village 17,0) keeps the walker; Story and turning the mod off put Tidus back; <c>--walk-cost=S</c> measures
+    /// S seconds each of no choice and of Auron walking (main-thread work minus waits, render, GPU; mean, p95, p99).</item>
+    /// <item><c>cutscene</c> (a save that opens on a scene, e.g. 71 in Bevelle; 6 and 15 give control at once): with
+    /// Auron chosen the leader must never be drawn as Auron while the player has had no control, and the choice must
+    /// come once control does (pictures <c>cutscene-*.png</c>).</item>
+    /// </list>
+    /// Each step fails after 5 s without progress (the room loads after 120 s).
+    /// </summary>
+    internal sealed class WalkModelSelfTest : MonoBehaviour
+    {
+        private const string ModId = "walk-model";
+        private const string Row = "walker";
+
+        private string _mode = "", _folder = "", _bundled = "", _stores = "", _shots = "";
+        private int _costSeconds, _jumpMap = 17, _jumpEntrance;
+        private bool _started, _finish;
+        private readonly List<string> _lines = new List<string>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Arg("selftest-walk-model") is not { Length: > 0 } mode) return;
+            var test = new GameObject("Walk model check").AddComponent<WalkModelSelfTest>();
+            DontDestroyOnLoad(test.gameObject);
+            test._mode = mode.Trim().ToLowerInvariant();
+            test._folder = Path.Combine(Paths.Data, "selftest-walk-mods");
+            test._bundled = Path.Combine(Paths.Data, "selftest-walk-bundled");
+            test._stores = Path.Combine(Paths.Data, "selftest-walk-stores");
+            string shots = GameSettings.Arg("walk-shots") ?? "";
+            test._shots = shots.Length == 0 ? Path.Combine(Paths.Data, "walk-shots")
+                : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
+            test._costSeconds = GameSettings.Int("walk-cost", 0);
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 } jump)
+            {
+                var p = jump.Split(',');
+                if (!int.TryParse(p[0], out test._jumpMap) || (p.Length > 1 && !int.TryParse(p[1], out test._jumpEntrance)))
+                { test.Finish(false, $"bad --walk-jump={jump} (use MAP,ENTRANCE)"); return; }
+            }
+            try { test.PrepareFolders(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            { test.Finish(false, "preparing the walk-model mod folder: " + e.Message); return; }
+            ModRuntime.FolderOverride = test._folder;
+            ModRuntime.BundledOverride = test._bundled;
+            ModRuntime.StoreOverride = test._stores;
+        }
+
+        private static void CopyDir(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var file in Directory.GetFiles(src))
+                if (!file.EndsWith(".meta", StringComparison.Ordinal))
+                    File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true);
+        }
+
+        private void PrepareFolders()
+        {
+            foreach (var dir in new[] { _folder, _bundled, _stores })
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(_folder);
+            Directory.CreateDirectory(_shots);
+            string src = Path.Combine(Application.streamingAssetsPath, "mods", ModId);
+            if (!Directory.Exists(src)) throw new IOException($"missing bundled mod folder {src}");
+            string dst = Path.Combine(_bundled, ModId);
+            CopyDir(src, dst);
+            string toml = Path.Combine(dst, "mod.toml");
+            string text = File.ReadAllText(toml);
+            if (!text.Contains("enabled = false")) throw new IOException("the bundled walk-model's mod.toml lacks 'enabled = false'");
+            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+        }
+
+        private void Update()
+        {
+            if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : Unknown());
+        }
+
+        private IEnumerator Unknown()
+        {
+            Finish(false, $"unknown mode '{_mode}' (use walk or cutscene)");
+            yield break;
+        }
+
+        // ---- waiting ----
+
+        /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
+        private IEnumerator Until(Func<bool> ok, double seconds, string what)
+        {
+            _waitOk = false;
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            while (!ok())
+            {
+                if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"waited {seconds:0} s for {what}: {Describe()}"); yield break; }
+                yield return null;
+            }
+            _waitOk = true;
+        }
+
+        private bool _waitOk;
+
+        private static Actor? Leader()
+        {
+            if (GameHost.Instance?.View.Current is null) return null;
+            foreach (var f in GameHost.Instance.View.Actors())
+                if (f.Actor.Player && f.Actor.Model.Length > 0) return f.Actor;
+            return null;
+        }
+
+        private static bool FieldReady()
+        {
+            if (GameHost.Instance?.View.Current is not { } s || StateView3D.Instance is not { } world) return false;
+            return !s.World.Battle && !s.World.MapChange && s.World.PlayerControl && world.MapLevel == s.World.Level
+                && world.ModelsPending == 0 && world.Posed.Models > 0;
+        }
+
+        private static string Describe()
+        {
+            var l = Leader();
+            var w = StateView3D.Instance;
+            string key = l != null && w != null ? w.PoolKeyForTest(l.Slot) ?? "-" : "-";
+            var s = GameHost.Instance?.View.Current;
+            return $"leader={l?.Model ?? "none"} slot={l?.Slot} key={key} walkSlot={w?.WalkSlotForTest} choice={WalkModel.ChosenMember}/"
+                + $"{WalkModel.ChosenOutfit} story={WalkModel.StoryModel} shown={WalkModel.ShownModel} status={WalkModel.Status} "
+                + $"control={s?.World.PlayerControl} level={s?.World.Level} classic={LiveLook.Classic} hd={ModelDetailSettings.HighDetailFieldEnabled}";
+        }
+
+        /// <summary>True when the leader is drawn as <paramref name="visual"/>: the decision and the instance on the slot agree.</summary>
+        private static bool DrawnAs(string visual)
+        {
+            var l = Leader();
+            if (l == null || StateView3D.Instance is not { } w) return false;
+            return WalkModel.Status == WalkModel.StatusShown && WalkModel.ShownModel == visual && w.WalkSlotForTest == l.Slot
+                && w.PoolKeyForTest(l.Slot) == WalkModel.PoolKey(l.Model, visual);
+        }
+
+        /// <summary>
+        /// Writes the frame as <c>&lt;name&gt;.png</c>, taking it again (15 frames apart, for up to 5 s) while it reads back
+        /// near black, as a room's fade-in does for its first frames (a busy shared GPU stretched one past 90 frames).
+        /// </summary>
+        private IEnumerator Shot(string name, bool scene = false)
+        {
+            Texture2D? rgba = null;
+            double luma = 0;
+            // a scene's own fades are dark by design: one capture, never a failure (the caller keeps only lit ones)
+            float until = Time.realtimeSinceStartup + (scene ? 0f : 5f);
+            for (int attempt = 0; attempt == 0 || Time.realtimeSinceStartup < until; attempt++)
+            {
+                if (rgba != null) { Destroy(rgba); for (int i = 0; i < 15; i++) yield return null; }
+                yield return new WaitForEndOfFrame();
+                rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                var px = rgba.GetPixels32();
+                long sum = 0;
+                int step = Math.Max(1, px.Length / 4096), n = 0;
+                for (int i = 0; i < px.Length; i += step, n++) sum += px[i].r + px[i].g + px[i].b;
+                luma = n > 0 ? sum / (n * 3.0) : 0;
+                if (luma >= 5) break;
+            }
+            string file = Path.Combine(_shots, name + ".png");
+            File.WriteAllBytes(file, rgba!.EncodeToPNG());
+            Destroy(rgba);
+            Debug.Log($"ffx selftest walk-model: picture {name}: {file} (mean luma {luma:0.0})");
+            _lastLuma = luma;
+            if (luma < 5 && !scene) Finish(false, $"picture {name} stayed black (mean luma {luma:0.0})");
+        }
+
+        private double _lastLuma;
+
+        /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
+        private static string ClothSources()
+        {
+            var l = Leader();
+            if (l == null || StateView3D.Instance?.ActorModel(l.Slot) is not { } model
+                || Runtime.Effects.EffectsRuntime.Instance?.Cloth is not { } cloth) return "-";
+            var sb = new System.Text.StringBuilder();
+            cloth.DescribeSources(model, sb);
+            return sb.Length > 0 ? sb.ToString() : "(none)";
+        }
+
+        private IEnumerator LoadMod()
+        {
+            _waitOk = false;
+            ModRuntime? mods;
+            double end = Time.realtimeSinceStartupAsDouble + 30;
+            while ((mods = ModRuntime.Instance) == null || !mods.On || mods.Host.Find(ModId) == null)
+            {
+                if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"walk-model never loaded (loader on: {mods?.On}; the check needs --mods)"); yield break; }
+                yield return null;
+            }
+            var mod = mods.Host.Find(ModId);
+            if (!mod.Running) { Finish(false, "walk-model failed: " + mod.Error); yield break; }
+            _waitOk = true;
+        }
+
+        private static bool Choose(string value) =>
+            ModRuntime.Instance is { } mods && mods.Host.SetModSettingValue(ModId, Row, value);
+
+        // ---- walk ----
+
+        private IEnumerator Walk(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            var mods = ModRuntime.Instance!;
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            Debug.Log("ffx selftest walk-model: field: " + Describe());
+
+            bool x2 = ModelDetailSettings.X2ArchiveAvailable;
+            var choices = new[] { ("yuna", "yuna", ""), ("auron", "auron", ""), (x2 ? "rikku-x2-thief" : "rikku", "rikku", x2 ? "x2-thief" : ""),
+                ("yuna-wedding", "yuna", "wedding") };
+            var looks = new[] { ("classic", true, false), ("remastered", false, false), ("remastered-hd", false, true) };
+            foreach (var (lookName, classic, hd) in looks)
+            {
+                LiveLook.Set(classic, "selftest-walk-model");
+                ModelDetailSettings.OverrideForTest(null, hd);
+                ModelDetailSettings.NotifyChanged();
+                foreach (var (value, member, outfit) in choices)
+                {
+                    if (!Choose(value)) { Finish(false, $"the mod has no '{Row}' row to set to {value}"); yield break; }
+                    if (WalkModel.ChosenMember != member || WalkModel.ChosenOutfit != outfit)
+                    { Finish(false, $"row {value} chose {WalkModel.ChosenMember}/{WalkModel.ChosenOutfit}"); yield break; }
+                    var leader = Leader();
+                    if (leader == null) { Finish(false, "no leader: " + Describe()); yield break; }
+                    string? want = WalkModel.Visual(leader.Model, ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic,
+                        WalkModel.ChoiceNeedsX2 && x2);
+                    if (want == null) { Finish(false, $"{value} in {lookName} picks no model for {leader.Model}"); yield break; }
+                    yield return Until(() => DrawnAs(want), 10, $"{value} drawn as {want} in {lookName}");
+                    if (!_waitOk) yield break;
+                    // walk: the walker moves with the leader, and the leader moves
+                    Vector3 from = Leader()!.Position;
+                    GameInput.SyntheticStick = new Vector2(0.2f, 1f);
+                    double walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
+                    bool kept = true;
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    GameInput.SyntheticStick = Vector2.zero;
+                    float moved = Vector3.Distance(from, Leader()!.Position);
+                    yield return Shot($"{value}-{lookName}");
+                    GameInput.SyntheticStick = new Vector2(-0.2f, -1f);
+                    walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    GameInput.SyntheticStick = Vector2.zero;
+                    string line = $"{value} {lookName}: drawn as {want} ({WalkModel.PoolKey(leader.Model, want)}), walked {moved:0.0} units, "
+                        + $"kept while walking {kept}";
+                    _lines.Add(line);
+                    Debug.Log("ffx selftest walk-model: " + line + "; cloth:" + ClothSources());
+                    if (!kept) { Finish(false, line + ": " + Describe()); yield break; }
+                    if (moved < 2f) { Finish(false, line + ": the leader did not walk"); yield break; }
+                }
+            }
+            LiveLook.Set(false, "selftest-walk-model");
+            ModelDetailSettings.OverrideForTest(null, null);
+            ModelDetailSettings.NotifyChanged();
+
+            if (_costSeconds > 0)
+            {
+                yield return Cost(mods);
+                if (_finish) yield break;
+            }
+
+            // a room change keeps the walker
+            if (!Choose("auron")) { Finish(false, "cannot choose auron"); yield break; }
+            yield return Until(() => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled,
+                LiveLook.Classic, false) ?? "?"), 10, "auron drawn before the room change");
+            if (!_waitOk) yield break;
+            int fromMap = host.View.Current!.World.Map;
+            if (!host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused"); yield break; }
+            yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
+            if (!_waitOk) yield break;
+            string room2 = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
+            yield return Until(() => DrawnAs(room2), 10, $"auron drawn in room {_jumpMap}");
+            if (!_waitOk) yield break;
+            yield return Shot($"auron-room-{_jumpMap}");
+            _lines.Add($"room {fromMap} -> {_jumpMap}: still drawn as {room2}");
+
+            // Story and turning the mod off put the story's Tidus back
+            if (!Choose("story")) { Finish(false, "cannot choose story"); yield break; }
+            yield return Until(() => !WalkModel.Chosen && WalkModel.Status == WalkModel.StatusOff && StateView3D.Instance!.WalkSlotForTest < 0,
+                5, "Story to put Tidus back");
+            if (!_waitOk) yield break;
+            Choose("lulu");
+            yield return Until(() => WalkModel.Status == WalkModel.StatusShown, 10, "lulu before turning the mod off");
+            if (!_waitOk) yield break;
+            mods.Host.SetEnabled(ModId, false);
+            yield return Until(() => !WalkModel.Chosen && StateView3D.Instance!.WalkSlotForTest < 0, 5, "turning the mod off to put Tidus back");
+            if (!_waitOk) yield break;
+            yield return Shot("mod-off");
+            _lines.Add("Story and mod off: Tidus back");
+            Finish(true, string.Join("; ", _lines));
+        }
+
+        // ---- cutscene ----
+
+        private IEnumerator Cutscene(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            if (!Choose("auron")) { Finish(false, "cannot choose auron"); yield break; }
+            // until the player first has control, the leader stays the story's (the scene plays with Tidus)
+            // every scene frame counts (a scene may flag no actor as the player: then there is nothing to swap)
+            int frames = 0, leaderFrames = 0, shownBefore = 0, shots = 0;
+            double nextShot = Time.realtimeSinceStartupAsDouble + 2, end = Time.realtimeSinceStartupAsDouble + 240, nextTap = 0;
+            bool control = false;
+            while (!control)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > end) { Finish(false, "the scene never gave control: " + Describe()); yield break; }
+                var s = host.View.Current;
+                control = s != null && s.World.PlayerControl && !s.World.MapChange && !s.World.Battle;
+                if (!control && s != null && !s.World.MapChange && !s.World.Battle)
+                {
+                    frames++;
+                    if (Leader() != null) leaderFrames++;
+                    if (StateView3D.Instance!.WalkSlotForTest >= 0 || WalkModel.Status == WalkModel.StatusShown) shownBefore++;
+                    if (now > nextShot && shots < 3)
+                    {
+                        yield return Shot($"cutscene-{shots + 1}", scene: true);
+                        if (_lastLuma >= 5) { shots++; nextShot = now + 4; } else nextShot = now + 1;
+                    }
+                    // talks wait for a press
+                    if (s.Messages.Count > 0 && now > nextTap && SelfTestInput.TapIfIdle(host, 0x1c)) nextTap = now + 0.6;
+                }
+                yield return null;
+            }
+            string before = $"{frames} scene frames ({leaderFrames} with a leader), {shownBefore} drawn as the walker";
+            Debug.Log("ffx selftest walk-model: " + before);
+            if (frames < 30) { Finish(false, $"too few scene frames to judge ({before})"); yield break; }
+            if (shownBefore > 0) { Finish(false, before + ": the scene must play with the story's Tidus"); yield break; }
+            string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
+            yield return Until(() => DrawnAs(want), 15, "auron once control came");
+            if (!_waitOk) yield break;
+            yield return Shot("cutscene-control");
+            Finish(true, before + $"; then drawn as {want} with control");
+        }
+
+        // ---- cost ----
+
+        private static ProfilerRecorder Recorder(string name)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        private IEnumerator Cost(ModRuntime mods)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var main = Recorder("CPU Main Thread Frame Time");
+            var wait = Recorder("CPU Main Thread Present Wait Time");
+            var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
+            var render = Recorder("CPU Render Thread Frame Time");
+            var gpu = Recorder("GPU Frame Time");
+            try
+            {
+                foreach (var (name, value) in new[] { ("none-1", "story"), ("auron-1", "auron"), ("none-2", "story"), ("auron-2", "auron") })
+                {
+                    Choose(value);
+                    double warm = Time.realtimeSinceStartupAsDouble + 2.0;
+                    while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
+                    bool shown = WalkModel.Status == WalkModel.StatusShown;
+                    if (shown != (value != "story")) { Finish(false, $"cost {name}: shown={shown}: {Describe()}"); yield break; }
+                    var work = new List<double>(8192); var renderMs = new List<double>(8192); var gpuMs = new List<double>(8192);
+                    var gap = new List<double>(8192);
+                    double end = Time.realtimeSinceStartupAsDouble + _costSeconds;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        yield return null;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = Ms(main);
+                        if (m > 0) work.Add(Math.Max(0, m - Math.Max(Math.Max(Ms(wait), 0), Math.Max(Ms(gfxWait), 0))));
+                        double r = Ms(render);
+                        if (r > 0) renderMs.Add(r);
+                        double g = Ms(gpu);
+                        if (g > 0) gpuMs.Add(g);
+                    }
+                    string line = $"cost {name} (frames {gap.Count}): mainWork {Stat(work)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}; gap {Stat(gap)} "
+                        + $"({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
+                    _lines.Add(line);
+                    Debug.Log("ffx selftest walk-model: " + line);
+                }
+            }
+            finally
+            {
+                if (main.Valid) main.Dispose();
+                if (wait.Valid) wait.Dispose();
+                if (gfxWait.Valid) gfxWait.Dispose();
+                if (render.Valid) render.Dispose();
+                if (gpu.Valid) gpu.Dispose();
+                Application.targetFrameRate = 60;
+            }
+        }
+
+        private static string Stat(List<double> values)
+        {
+            if (values.Count == 0) return "n/a";
+            values.Sort();
+            double sum = 0;
+            foreach (var v in values) sum += v;
+            double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * .95))];
+            double p99 = values[Math.Min(values.Count - 1, (int)(values.Count * .99))];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F3} / p95 {1:F3} / p99 {2:F3} ms", sum / values.Count, p95, p99);
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            GameInput.SyntheticStick = Vector2.zero;
+            string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-walk-model {_mode}: {why})";
+            if (pass) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            SelfTestExit.Quit(pass ? 0 : 1);
+        }
+    }
+}
