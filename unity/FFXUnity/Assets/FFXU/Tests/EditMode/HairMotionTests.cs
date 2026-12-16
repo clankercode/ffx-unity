@@ -101,10 +101,17 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(root); }
         }
 
+        private static float PathX(float speed, float stopAt, float t)
+        {
+            if (stopAt < 0f || t < stopAt) return speed * t;
+            float since = Mathf.Min(t - stopAt, .15f);
+            return speed * stopAt + speed * (since - since * since / .3f);
+        }
+
         /// <summary>A three-link hair chain hanging from a head bone, walked along +x at <paramref name="speed"/> units/s
         /// and stopped over 0.15 s at <paramref name="stopAt"/>. Returns the tip's x offset behind (-) or ahead (+) of the
         /// root's x, per frame.</summary>
-        private static float[] Walk(bool hairSpring, float speed, float stopAt, float seconds, float fps)
+        private static float[] Walk(bool hairSpring, float speed, float stopAt, float seconds, float fps, bool stepped30 = false)
         {
             var root = new GameObject("x2-hair-walk");
             try
@@ -135,12 +142,13 @@ namespace FFXU.Tests.EditMode
                 {
                     float t = f * dt;
                     float x;
-                    if (stopAt < 0f || t < stopAt) x = speed * t;
-                    else
+                    if (stepped30)
                     {
-                        float since = Mathf.Min(t - stopAt, .15f);
-                        x = speed * stopAt + speed * (since - since * since / .3f);
+                        // The game moves the body in 30 Hz updates; drawn frames interpolate between two of them.
+                        int k = Mathf.FloorToInt(t * 30f + 1e-4f);
+                        x = Mathf.Lerp(PathX(speed, stopAt, k / 30f), PathX(speed, stopAt, (k + 1) / 30f), t * 30f - k);
                     }
+                    else x = PathX(speed, stopAt, t);
                     root.transform.position = new Vector3(x, 0f, 0f);
                     cloth.Tick(null, 0, dt, 1f, cut: false, null, root.transform);
                     outX[f] = h3.transform.position.x - h0.transform.position.x;
@@ -174,6 +182,24 @@ namespace FFXU.Tests.EditMode
                 Assert.Less(ahead, 3.5f, $"at {fps} fps within its cone");
                 Assert.Less(late, .1f, $"at {fps} fps and settles");
             }
+        }
+        [Test]
+        public void Ffx2HairStopSwingsTheSameAtEveryDrawRateWhenTheGameMovesIn30HzSteps()
+        {
+            // Review B442: drawn frames interpolate 30 Hz game updates, so the rest tip's velocity changes in steps.
+            // Read per drawn frame, a 144 fps step is a short huge spike that the acceleration clamp cuts away.
+            float Swing(float fps)
+            {
+                float[] o = Walk(true, 12f, 1.5f, 3f, fps, stepped30: true);
+                float ahead = 0f;
+                for (int f = 0; f < o.Length; f++)
+                    if (f / fps > 1.5f) ahead = Mathf.Max(ahead, o[f]);
+                return ahead;
+            }
+            float s30 = Swing(30f), s60 = Swing(60f), s144 = Swing(144f);
+            Assert.Greater(s30, .3f, "the hair swings on past the head when she stops");
+            Assert.That(s60, Is.EqualTo(s30).Within(.1f * s30), $"60 fps {s60:F3} vs 30 fps {s30:F3}");
+            Assert.That(s144, Is.EqualTo(s30).Within(.1f * s30), $"144 fps {s144:F3} vs 30 fps {s30:F3}");
         }
     }
 }

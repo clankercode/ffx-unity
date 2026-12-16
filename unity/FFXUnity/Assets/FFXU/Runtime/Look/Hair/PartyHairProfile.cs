@@ -440,6 +440,10 @@ namespace FFXU.Runtime.Looks.Hair
             // a sudden stop or turn swings gracefully instead of exploding.
             // Velocity capped at 100 units/s so a tiny game step cannot turn a small move into a huge kick.
             Vector3 restVel = Vector3.ClampMagnitude((restTipWorld - state.PrevRestTip) / gameDt, MaxRestSpeed * scale);
+            // Review B442: the game moves bodies in 30 Hz updates and drawn frames interpolate between them, so the drawn
+            // velocity changes in steps. Smooth it over one game update before differencing, so a stop's acceleration
+            // spreads over the update instead of landing in one drawn frame (at 144 fps the clamp cut most of it away).
+            if (state.HasRestVelocity) restVel = SmoothRestVelocity(state.PrevRestVelocity, restVel, gameDt);
             Vector3 restAcc = state.HasRestVelocity ? (restVel - state.PrevRestVelocity) / gameDt : Vector3.zero;
             Vector3 inertiaAccel = -Vector3.ClampMagnitude(restAcc, MaxInertiaAccel * scale)
                 * (chain.InertiaScale * InertiaShare);
@@ -514,6 +518,13 @@ namespace FFXU.Runtime.Looks.Hair
             state.Initialized = true;
             return outDisp;
         }
+
+        /// <summary>Time constant of the rest-tip velocity smoothing: one game update (the game runs at 30 Hz).</summary>
+        public const float RestVelocitySmoothing = 1f / 30f;
+
+        /// <summary>Review B442: frame-rate independent low-pass of the rest tip's velocity (see <see cref="StepChain"/>).</summary>
+        internal static Vector3 SmoothRestVelocity(Vector3 previous, Vector3 raw, float dt) =>
+            previous + (raw - previous) * (1f - Mathf.Exp(-dt / RestVelocitySmoothing));
 
         private static HairColliders ClampCollidersToRest(in HairColliders c, Vector3 restTip, bool isUpright)
         {
