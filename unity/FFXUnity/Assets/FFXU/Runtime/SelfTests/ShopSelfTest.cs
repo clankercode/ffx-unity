@@ -9,6 +9,7 @@ using FFXU.Interop;
 using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle.Overdrive;
@@ -31,6 +32,9 @@ namespace FFXU.Runtime.SelfTests
     /// verifies exact gil &amp; equipment-count delta, checks Sell tab &amp; sells bought weapon back, exits cleanly.</item>
     /// <item><c>--selftest-shop=clip-mouse</c> / <c>--selftest-shop=clip-pad</c>: captures a 60 fps clip
     /// (<c>--shop-clip=DIR</c>) of a complete item purchase by mouse or by virtual gamepad.</item>
+    /// <item><c>--selftest-shop=cursor-sound</c> (lane B476): with Favourites pinned on top of the weapon Sell
+    /// list, presses Down/Up on a virtual gamepad and logs per press the taps FFXU fed and the game's cursor sounds
+    /// queued and dropped; PASS when every press that moved the list queued exactly one cursor sound.</item>
     /// <item><c>--selftest-shop=probe</c>: logs actors, talk choices, and shop stock for shop discovery.</item>
     /// </list>
     /// Enforces a 5 s stall fail guard on every wait.
@@ -214,6 +218,9 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 case "weapon":
                     yield return RunWeaponShopCheck(host, ui, timeout);
+                    break;
+                case "cursor-sound":
+                    yield return RunCursorSoundCount(host, ui, timeout);
                     break;
                 case "clip-mouse":
                     yield return RunClipMouse(host, ui, timeout);
@@ -560,6 +567,139 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
 
             Finish(true, $"weapon shop buy (-{price} gil, +1 {gearName}), compare pane, both looks & sell verified");
+        }
+
+        // Lane B476: the presses measured by RunCursorSoundCount.
+        private int _csMoves, _csTaps, _csPlayed, _csDropped, _csBad;
+
+        /// <summary>
+        /// Lane B476: one cursor sound per move the player makes. Marks every third sellable piece of the weapon
+        /// Sell list a Favourite, so one D-pad step is several of the game's rows, and presses Down and Up on a
+        /// virtual gamepad. Per press it logs the displayed rows, the game's rows, the taps FFXU fed and the game's
+        /// cursor sounds queued and dropped (<see cref="FfxGame.CursorSoundStats"/>). PASS when every press that
+        /// moved the list queued exactly one cursor sound, and the player's own presses still sound once with the
+        /// marks cleared (the game's order).
+        /// </summary>
+        private IEnumerator RunCursorSoundCount(GameHost host, Ui ui, double timeout)
+        {
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+
+            var shop = ui.Shop;
+            var game = host.Game!;
+            if (game.CursorSoundStats().Played < 0)
+            { Finish(false, "the native plug-in does not count cursor sounds"); yield break; }
+
+            shop.ClickTabForTest(1);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.InputReady, "cursor-sound SellList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+            if (!shop.State.IsWeaponShop)
+            { Finish(false, "expected weapon shop, but opened item shop"); yield break; }
+
+            // Every third sellable piece a Favourite: neighbours in the list FFXU shows are three of the game's rows apart.
+            var store = EquipmentMarksStore.Current;
+            store.ClearAll();
+            var sell = shop.State.Sell;
+            var gear = new List<int>();
+            for (int i = 0; i < sell.Count; i++)
+            {
+                var e = sell[i];
+                if (!e.IsEmpty && e.IsGear && e.Sellable && !e.Equipped) gear.Add(i);
+            }
+            int favourites = 0;
+            for (int k = 0; k + 1 < gear.Count && favourites < 3; k += 3)
+            {
+                var e = sell[gear[k]];
+                store.SetMark(GearIdentity.FromShopEntry(in e), EquipmentMark.Favourite);
+                favourites++;
+            }
+            yield return WaitSeconds(0.1);
+            if (!shop.Model.IsReordered || shop.Model.DisplayToGame.Count < 5 || favourites < 2)
+            {
+                store.ClearAll();
+                Finish(false, $"the Sell list cannot be reordered for the check: {sell.Count} rows, {gear.Count} sellable, {favourites} favourites");
+                yield break;
+            }
+            Debug.Log($"ffx selftest shop cursor-sound: {sell.Count} rows, {gear.Count} sellable, {favourites} favourites; displayed order {string.Join(",", shop.Model.DisplayToGame)}");
+
+            // Park the cursor on the first displayed row (a walk of FFXU's: not counted).
+            int first = shop.Model.DisplayToGame[0];
+            shop.Driver.ClickRow(first, allowConfirm: false, shop.State, Time.realtimeSinceStartupAsDouble);
+            yield return WaitUntil(() => !shop.Driver.Busy && shop.State.InputReady && shop.State.ListCursor == first, "cursor-sound: cursor to the first row");
+            if (_done) yield break;
+            yield return WaitSeconds(0.3);
+
+            _pad = InputSystem.AddDevice<Gamepad>("FFXU virtual shop pad");
+            InputSystem.QueueStateEvent(_pad, new GamepadState());
+            yield return WaitSeconds(0.3);
+
+            int downs = Math.Min(shop.Model.DisplayToGame.Count - 1, 9);
+            for (int i = 0; i < downs; i++)
+            {
+                yield return CursorSoundPress("down", GamepadButton.DpadDown);
+                if (_done) yield break;
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                yield return CursorSoundPress("up", GamepadButton.DpadUp);
+                if (_done) yield break;
+            }
+
+            // The game's own order: each press of the player's is one tap and still sounds once.
+            store.ClearAll();
+            yield return WaitSeconds(0.1);
+            for (int i = 0; i < 2; i++)
+            {
+                yield return CursorSoundPress("down, game order", GamepadButton.DpadDown);
+                if (_done) yield break;
+            }
+            yield return CursorSoundPress("up, game order", GamepadButton.DpadUp);
+            if (_done) yield break;
+
+            string summary = $"{_csMoves} moves, {_csTaps} taps fed, {_csPlayed} cursor sounds ({_csDropped} dropped), {_csBad} presses off";
+            if (_csBad > 0)
+            { Finish(false, $"{_csBad} of {_csMoves} presses did not queue exactly one cursor sound: {summary}"); yield break; }
+            yield return CloseShopViaCancel(host, ui);
+            if (_done) yield break;
+            Finish(true, summary);
+        }
+
+        /// <summary>One press of <see cref="RunCursorSoundCount"/>: press, wait for FFXU's walk, log taps and sounds.</summary>
+        private IEnumerator CursorSoundPress(string name, GamepadButton button)
+        {
+            var shop = Ui.Instance!.Shop;
+            var game = GameHost.Instance!.Game!;
+            var model = shop.Model;
+            int fromGame = shop.State.ListCursor;
+            int fromDisp = fromGame >= 0 && fromGame < model.GameToDisplay.Count ? model.GameToDisplay[fromGame] : -1;
+            int presses0 = GameInput.PressesSent[UpScan] + GameInput.PressesSent[DownScan];
+            var s0 = game.CursorSoundStats();
+
+            yield return PadTap(button);
+            double deadline = Time.realtimeSinceStartupAsDouble + StallSeconds;
+            while (shop.Driver.Busy || !shop.State.InputReady)
+            {
+                if (Time.realtimeSinceStartupAsDouble > deadline)
+                { Finish(false, $"press {name}: FFXU's walk did not end (cursor {shop.State.ListCursor})"); yield break; }
+                yield return null;
+            }
+            yield return WaitSeconds(0.35);
+
+            int toGame = shop.State.ListCursor;
+            int toDisp = toGame >= 0 && toGame < model.GameToDisplay.Count ? model.GameToDisplay[toGame] : -1;
+            var s1 = game.CursorSoundStats();
+            int fed = GameInput.PressesSent[UpScan] + GameInput.PressesSent[DownScan] - presses0;
+            int sounded = (int)(s1.Played - s0.Played);
+            int muted = (int)(s1.Dropped - s0.Dropped);
+            bool moved = toDisp != fromDisp;
+            if (moved) _csMoves++;
+            _csTaps += fed;
+            _csPlayed += sounded;
+            _csDropped += muted;
+            bool ok = sounded == (moved ? 1 : 0);
+            if (!ok) _csBad++;
+            Debug.Log($"ffx selftest shop cursor-sound: press {name}: displayed {fromDisp}->{toDisp}, game {fromGame}->{toGame} ({Math.Abs(toGame - fromGame)} rows), taps {fed}, cursor sounds played {sounded} dropped {muted}: {(ok ? "ok" : "OFF")}");
         }
 
         private IEnumerator RunClipMouse(GameHost host, Ui ui, double timeout)
