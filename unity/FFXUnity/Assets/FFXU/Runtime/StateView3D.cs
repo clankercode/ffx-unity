@@ -2697,6 +2697,9 @@ namespace FFXU.Runtime
                 var root = prop.Root.transform;
                 Vector3 at;
                 Quaternion turn;
+                // review (B482): the game's weapon frame the grip was carried from, for the off hand's grip
+                Vector3 gameAt = root.position;
+                Quaternion gameTurn = root.rotation;
                 if (retarget != null)
                 {
                     bool blendProp = retarget.LastBlend && retarget.LastAlpha < 1f && prop.FramePrevious != null;
@@ -2715,6 +2718,7 @@ namespace FFXU.Runtime
                         // snap and an interpolated prop root never disagree and detach the weapon.
                         if (!GameBonePose(h, null, 1f, w.ParentBone, out var handAt, out var handTurn)) continue;
                         var wCur = GameStateView.FieldTransform(w.World);
+                        gameAt = wCur.Origin; gameTurn = wCur.Rotation;
                         CarryGrip(handAt, handTurn, sockPos, sockRot, wCur.Origin, wCur.Rotation, out at, out turn);
                     }
                 }
@@ -2726,7 +2730,7 @@ namespace FFXU.Runtime
                 }
                 float moved = (at - root.position).magnitude;
                 root.SetPositionAndRotation(at, turn);
-                if (retarget != null) HoldOnSwap(prop, w, holder, h, retarget, at, turn, moved);
+                if (retarget != null) HoldOnSwap(prop, w, holder, h, retarget, gameAt, gameTurn, at, turn, moved);
                 SocketPlaced++;
                 Animation.RigReadAudit.NoteSocketPlaced();
                 if (moved > SocketFarthest) SocketFarthest = moved;
@@ -2763,7 +2767,7 @@ namespace FFXU.Runtime
         /// game's off hand holds it (both hands on a staff). One census line per holder and weapon.
         /// </summary>
         private void HoldOnSwap(ActorNode prop, Actor w, ActorNode holder, Actor h, Animation.RetargetState st,
-            Vector3 weaponAt, Quaternion weaponTurn, float moved)
+            Vector3 gameAt, Quaternion gameTurn, Vector3 weaponAt, Quaternion weaponTurn, float moved)
         {
             var shown = holder.Bones!;
             int follow = 0;
@@ -2789,8 +2793,10 @@ namespace FFXU.Runtime
             if (hasLine && Animation.HeldGear.OffArm(st.GameMap, h, w.ParentBone, out var off))
             {
                 hasArm = true;
-                var game = GameStateView.FieldTransform(w.World);
-                gripped = Animation.HeldGear.CloseOffHand(st, shown, h, off, game.Origin, game.Rotation, weaponAt, weaponTurn,
+                // review (B482): the game's hand as drawn (blended as the shown arm is), so a grip eases in and out
+                // between updates instead of stepping once an update
+                var handPrev = st.LastBlend && st.LastAlpha < 1f ? holder.FramePrevious : null;
+                gripped = Animation.HeldGear.CloseOffHand(st, shown, h, handPrev, st.LastAlpha, off, gameAt, gameTurn, weaponAt, weaponTurn,
                     part!.TransformPoint(lg), part!.TransformPoint(lt), out grip);
                 if (gripped) { GripsClosed++; LastGrip = grip; }
             }
