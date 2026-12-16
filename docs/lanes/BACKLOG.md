@@ -3913,6 +3913,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
   after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
   tests once and pass on a clean rerun.
+  Seen again 2026-12-16 in batch 89's post-land (1 of 303, B477 jecht-sphere-count); passed alone (1/1).
 - B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
   White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
   Owner check 384. No follow-ups.
@@ -4205,3 +4206,14 @@ registry so held help texts keep their keys + 0-alloc repeats; content-wide labe
 1. A label that sets `.text` directly (not `Ui.Text`) would still show `[X]`; the census found none.
 2. A label set once and never again does not repaint its badges on F7 or a device switch until its view sets it
    again: a static look/device revision checked in the paint callback (MarkDirtyRepaint on change) would fix it.
+
+## B477 jecht-sphere-count: LANDED 6f94da04c (lane 0e9a3bdb8)
+
+The bundled Jecht Spheres mod shows the count in every room: a folded field window `Jecht Spheres: n/9` (bottom
+left, on by default, Settings › Mods › Count window), an Esc › Mods action that reads it again, and a toast
+`Jecht Sphere n/9` when a sphere is taken. Lua only; reads on room load, the 16-update watch and setting changes.
+MiniMax-M4 lane; lead review: land with follow-ups (M4 quota ran out after the report). 296/296; batch 89 post-land
+302/303, the one failure the known reload flake above, 1/1 alone. Owner check 423. Follow-ups:
+1. A window closed by hand stays away until the count changes or the room reloads (`shown` keeps its title).
+2. A save loaded in a sphere room holding exactly one more sphere than the last read is toasted.
+3. Name the areas still to visit once the API gives a sphere's room name (B400 completionist can share it).

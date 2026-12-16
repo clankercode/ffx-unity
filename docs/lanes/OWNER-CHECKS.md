@@ -2949,6 +2949,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      key row should look as before.
      Result:
 
+423. **Jecht Sphere count in every room** (B477 jecht-sphere-count, 6f94da04c). Load any save: the bottom-left title
+     shows `Jecht Spheres: n/9` in every room; a click unfolds it; Settings › Mods › Jecht Spheres › Count window
+     hides it. Esc › Mods shows the same count. Take a sphere: the toast `Jecht Sphere n/9` appears and the title
+     counts up.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
