@@ -146,7 +146,6 @@ namespace FFXU.Runtime.RoomMap
                 { Finish(false, $"drawer failed: held {map.HoldsPause}, paused {host.Game!.IsPaused}, messages {host.View.Current!.Messages.Count}"); yield break; }
                 Press(Key.Enter); yield return Take(1); Release(); yield return Take(23);
                 if (!d.Enabled) { Finish(false, "switch off"); yield break; }
-                yield return Sample("open");
                 float best = float.MaxValue, nearestMiss = float.MaxValue;
                 for (int y = 120; y < map.DevSize.y - 100; y += 14)
                     for (int x = 130; x < map.DevSize.x - 130; x += 14)
@@ -190,6 +189,16 @@ namespace FFXU.Runtime.RoomMap
                 if (d.Motion.Active || !map.HoldsPause || !moved || !refused || late()) { Finish(false, "drawer sequence"); yield break; }
             }
             finally { clip.Close(); InputSystem.RemoveDevice(keys); InputSystem.RemoveDevice(mouse); }
+            // Keep the measured stationary window out of the uninterrupted 60 Hz capture.
+            var probe = InputSystem.AddDevice<Keyboard>();
+            InputSystem.QueueStateEvent(probe, new KeyboardState(Key.Backquote));
+            yield return null;
+            InputSystem.QueueStateEvent(probe, new KeyboardState());
+            yield return new WaitForSecondsRealtime(.5f);
+            if (map.Drawer?.Motion.Current != MapOpenState.Phase.Open || !map.Drawer.Enabled)
+            { InputSystem.RemoveDevice(probe); Finish(false, "reopen lost switch"); yield break; }
+            yield return Sample("open");
+            InputSystem.RemoveDevice(probe);
             uint update = host.View.Current!.Update;
             map.State.Close();
             while (!late() && (map.State.Active || host.View.Current!.Update < update + 5)) yield return null;
