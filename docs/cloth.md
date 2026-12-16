@@ -81,6 +81,10 @@ Which side of a bone a link is pushed to is the part that has broken most:
 - A link whose two joints are both clear of a bone can still cut through it between them. `PushLinkClearOfLimb` (B469,
   shin and foot) turns such a link about its origin until its nearest point is clear; the thigh has B438's
   segment-capsule test.
+- Leg tests run only for a link that can reach the part (`CanReach`, review B469): the link's segment within
+  `LegKeepSide` radii of the part's bounding sphere. Every leg test moves a link only when it is that close, so the
+  check changes no joint (`TheLegBroadPhaseChangesNoJoint`); it keeps waist-high ornaments, sleeves and hair from
+  paying for three leg capsules every substep and pass.
 - Hair chains collide with a head sphere and shoulder capsules (B185).
 
 ### Reset
