@@ -34,7 +34,9 @@ namespace FFXU.Modding
         private bool _done;
         private uint _frameAtClick;
         private SelfTestInput _input;
-        private Vector3? _gateEye, _gateAt;
+        private Bounds? _gateOpen;
+        private Vector3 _gateAt, _gateSide;
+        private float _gateReach;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -107,8 +109,7 @@ namespace FFXU.Modding
             var objStart = Objects(host);
             Log($"gate flag at start: {start}; {objStart.Count} map objects");
             yield return Shot("01-field-start");
-            yield return GateShot(host, "01b-gate-start");
-            if (_done) yield break;
+            if (start == 0) _gateOpen = GateBounds(host);
 
             // 2. Esc › Mods: the gate row, then "Set 1 & reload" (the gate the game closes behind the player)
             yield return Press(ui, "Set 1 & reload");
@@ -121,7 +122,7 @@ namespace FFXU.Modding
             var objClosed = Objects(host);
             Log($"closed: flag=1 entrance={state["entrance"]}; moved since start: {Moved(objStart, objClosed)}");
             yield return Shot("03-field-gate-closed");
-            yield return GateShot(host, "03b-gate-closed");
+            yield return GateShots(host, "03b-gate-closed", closed: true);
             if (_done) yield break;
 
             // 3. Esc › Mods again: "Set 0 & reload" opens it
@@ -136,7 +137,7 @@ namespace FFXU.Modding
             string moved = Moved(objClosed, objOpen);
             Log($"open: flag=0 entrance={state["entrance"]}; moved since closed: {moved}");
             yield return Shot("05-field-gate-open");
-            yield return GateShot(host, "05b-gate-open");
+            yield return GateShots(host, "05b-gate-open", closed: false);
             if (_done) yield break;
             if (moved == "none") { Finish(false, "no map object moved or changed visibility between the closed and open gate"); yield break; }
             if (!moved.Contains($"(group {GateGroup})", StringComparison.Ordinal))
@@ -271,42 +272,57 @@ namespace FFXU.Modding
             return sb.Length == 0 ? "none" : sb.ToString();
         }
 
+        /// <summary>The world bounds of the gate's drawn meshes (map group 8), or null.</summary>
+        private static Bounds? GateBounds(GameHost host)
+        {
+            var view = StateView3D.Instance;
+            Bounds? gate = null;
+            if (view == null || host.View.Current?.Objects is not { } objects) return null;
+            foreach (var o in objects)
+                for (int k = 0; k < o.Meshes.Count; k++)
+                {
+                    if (o.Meshes[k].Layer != GateGroup || !view.TryGetObjectTransform(o.Id, k, out var t, out _, out _)) continue;
+                    if (t == null || !t.TryGetComponent<Renderer>(out var r)) continue;
+                    if (gate is { } g) { g.Encapsulate(r.bounds); gate = g; } else gate = r.bounds;
+                }
+            return gate;
+        }
+
         /// <summary>
-        /// The gate from one free-camera spot (fixed at the first call, from the gate's bounds and the leader's side), so
-        /// the closed and open pictures compare. The game is held while the free camera is drawn.
+        /// The gate's doorway from two fixed free-camera spots, one on each side. The spots are set at the closed step
+        /// from the closed gate's bounds, so the closed and open pictures frame the same place.
+        /// The closed gate must sit lower than the open one (worker 21 lowers it into the doorway). The game is held
+        /// while the free camera is drawn.
         /// </summary>
-        private IEnumerator GateShot(GameHost host, string name)
+        private IEnumerator GateShots(GameHost host, string name, bool closed)
         {
             var modes = FFXU.Runtime.Cameras.CameraModes.Instance;
-            var view = StateView3D.Instance;
-            if (modes == null || view == null) { Finish(false, "no camera modes or 3D view for the gate picture"); yield break; }
-            if (_gateEye == null)
+            if (modes == null) { Finish(false, "no camera modes for the gate picture"); yield break; }
+            if (GateBounds(host) is not { } now) { Finish(false, $"no drawn mesh in map group {GateGroup} to frame"); yield break; }
+            if (closed)
             {
-                Bounds? gate = null;
-                if (host.View.Current?.Objects is { } objects)
-                    foreach (var o in objects)
-                        for (int k = 0; k < o.Meshes.Count; k++)
-                        {
-                            if (o.Meshes[k].Layer != GateGroup || !view.TryGetObjectTransform(o.Id, k, out var t, out _, out _)) continue;
-                            if (t == null || !t.TryGetComponent<Renderer>(out var r)) continue;
-                            if (gate is { } g) { g.Encapsulate(r.bounds); gate = g; } else gate = r.bounds;
-                        }
-                if (gate is not { } b) { Finish(false, $"no drawn mesh in map group {GateGroup} to frame"); yield break; }
-                var side = modes.LeaderPosition - b.center;
-                side.y = 0;
-                if (side.sqrMagnitude < 1e-4f) side = Vector3.back;
-                float reach = Mathf.Max(b.extents.magnitude * 2.2f, 2f);
-                _gateAt = b.center;
-                _gateEye = b.center + side.normalized * reach + Vector3.up * reach * 0.35f;
-                Log($"gate group {GateGroup}: bounds centre {b.center:F2} size {b.size:F2}; camera {_gateEye.Value:F2}");
+                if (_gateOpen is not { } open) { Finish(false, "no open-gate bounds from the start (the devsave's gate was not open)"); yield break; }
+                Log($"gate group {GateGroup}: open centre {open.center:F2} size {open.size:F2}; closed centre {now.center:F2} size {now.size:F2}");
+                if (now.center.y >= open.center.y - 0.01f)
+                { Finish(false, $"the closed gate is not lower than the open one ({now.center.y:F2} vs {open.center.y:F2})"); yield break; }
+                // aim at the doorway (the closed gate): shut it fills the frame, open the doorway is empty
+                _gateAt = now.center;
+                _gateReach = Mathf.Max(now.extents.magnitude * 1.5f, 2f);
+                // across the gate's thin axis, so each spot faces one side of it
+                _gateSide = now.size.x < now.size.z ? Vector3.right : Vector3.forward;
             }
+            else if (_gateReach <= 0) { Finish(false, "the gate camera was not set at the closed step"); yield break; }
             modes.Ask(FFXU.Runtime.Cameras.CameraMode.Free);
             yield return Wait(() => modes.Drawn == FFXU.Runtime.Cameras.CameraMode.Free, 5.0);
             if (modes.Drawn != FFXU.Runtime.Cameras.CameraMode.Free) { Finish(false, "the free camera was not drawn"); yield break; }
             yield return WaitFrames(2);
-            modes.PlaceFreeForTest(_gateEye.Value, _gateAt!.Value);
-            yield return WaitFrames(10);
-            yield return Shot(name);
+            foreach (var (side, tag) in new[] { (1f, "a"), (-1f, "b") })
+            {
+                var eye = _gateAt + _gateSide * (side * _gateReach) + Vector3.up * (_gateReach * 0.15f);
+                modes.PlaceFreeForTest(eye, _gateAt);
+                yield return WaitFrames(10);
+                yield return Shot($"{name}-{tag}");
+            }
             modes.Ask(FFXU.Runtime.Cameras.CameraMode.Game);
             yield return Wait(() => modes.Drawn == FFXU.Runtime.Cameras.CameraMode.Game, 5.0);
             yield return WaitFrames(4);
