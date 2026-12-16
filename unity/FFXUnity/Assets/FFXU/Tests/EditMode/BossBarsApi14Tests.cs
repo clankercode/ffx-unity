@@ -740,6 +740,54 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             Assert.That(odBar.Value, Is.EqualTo(1f).Within(1e-3f));
         }
 
+        // review B429: the gauge belongs to the monster, not to the slot. A wave or a replacement puts another monster in
+        // the same slot; it must not inherit the last one's shown gauge, and a dead owner's gauge is not drawn.
+        [Test]
+        public void AnotherMonsterInASlotWaitsForItsOwnBarAndADeadOwnersGaugeIsNotDrawn()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sandy", MonsterId = 0x1000 + 289, Hp = 8000, MaxHp = 8000, Targetable = true, Limit = 10, LimitMax = 20, LimitBar = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            ModHudBar od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the game's bar is up, so the gauge is drawn");
+
+            // A summon hides the game's bar: the same monster keeps its gauge (the lane's rule)
+            var b0 = _state.Battlers[0]; b0.LimitBar = false; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the same monster keeps its gauge through a summon");
+
+            // Another monster takes the slot while the game's bar is still down: no gauge until the game shows its own
+            b0.MonsterId = 0x1000 + 290; b0.Name = "Mindy"; b0.Limit = 5; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od == null || !od.Visible, Is.True, "a new monster in the slot does not inherit the last one's gauge");
+
+            // The game shows the new monster's bar: its gauge opens with its own numbers
+            b0.LimitBar = true; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od, Is.Not.Null);
+            Assert.That(od.Visible, Is.True, "the new monster's gauge opens with the game's bar");
+            Assert.That(od.Value, Is.EqualTo(0.25f).Within(1e-3f), "its own charge over its own maximum");
+
+            // Dead: the band holds before it fades, and the dead owner's gauge is not drawn in that time
+            b0.Hp = 0; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            od = GaugeBar(host);
+            Assert.That(od == null || !od.Visible, Is.True, "a dead owner's gauge is not drawn");
+        }
+
+        private static ModHudBar GaugeBar(ModHost host)
+        {
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") return b;
+            return null;
+        }
+
         // ---- 10. Per-tick Battler() field gating eliminates unchanged proxy rewrites --------------------------------
 
         [Test]

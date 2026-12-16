@@ -521,6 +521,13 @@ local function update_od(st, enemies)
   for i = 1, #enemies do
     local a = enemies[i]
     local cur = st.od_held[a.slot]
+    -- review B429: the gauge belongs to the monster, not the slot. When another monster takes a slot (a wave, a
+    -- replacement), the last one's shown gauge is dropped: the new one waits for the game's own bar like any other
+    if cur and cur.mid ~= a.monster_id then
+      st.od_held[a.slot] = nil
+      cur = nil
+      changed = true
+    end
     local charge = a.od or 0
     local max_od = a.od_max or 0
     -- lane B429: the game's limit-bar flag drops during summons, aeon attacks and aeon overdrives; a gauge the bars
@@ -530,7 +537,7 @@ local function update_od(st, enemies)
     if shown then
       local full = charge >= max_od
       if not cur then
-        st.od_held[a.slot] = { has = true, charge = charge, max = max_od, full = full, open = true }
+        st.od_held[a.slot] = { has = true, mid = a.monster_id, charge = charge, max = max_od, full = full, open = true }
         changed = true
       elseif not cur.has or cur.charge ~= charge or cur.max ~= max_od or cur.full ~= full or not cur.open then
         cur.has = true

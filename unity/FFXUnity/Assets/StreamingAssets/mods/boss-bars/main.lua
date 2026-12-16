@@ -371,7 +371,8 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
       tip = 6,
       rim = 1,
       value = od.max > 0 and (od.charge / od.max) or 0,
-      visible = od.open,
+      -- review B429: a dead owner's gauge is not drawn (the band keeps its room until it fades, so nothing jumps)
+      visible = od.open and not lead_dead,
       hide_fill = false,
       horizontal = true,
       fill_left = 0xFFD200,
@@ -673,7 +674,8 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       snap = (last_battle_id ~= st.battle),
     })
 
-    if od and od.has and od.open then
+    -- review B429: as the lead's: a dead owner's gauge is not drawn, the row keeps its room
+    if od and od.has and od.open and b.hp > 0 then
       ffxu.draw.bar(pfx .. "_od", {
         group = "boss_peers_row",
         shape = "tapered",
