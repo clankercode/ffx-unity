@@ -229,7 +229,11 @@ namespace FFXU.Tests
                 view.ShowForTest("Press {0b:32} to dive.", 256, 448);
                 Assert.That(view.KeyHintForTest(15, out _, out _), Is.False, "a sentence is not a key hint");
                 Assert.That(view.BodyTextForTest(15), Does.Contain("<b>X</b>"),
-                    "its key is drawn in the text as before");
+                    "its key is drawn in the text");
+                // lane B403: as a glyph run between two no-break spaces, no more the grey marked box
+                Assert.That(view.BodyTextForTest(15), Does.Contain(KeyRunText.Run("X", false)),
+                    "a glyph run between two no-break spaces");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark"), "without the marked box");
 
                 // the same window, reused: the block goes when its text is no longer a hint
                 view.ShowForTest(Swim, 256, 448);
@@ -383,7 +387,7 @@ namespace FFXU.Tests
         }
 
         /// <summary>An editor panel with the game's theme, sheet and font, laid out as a frame does.</summary>
-        private sealed class HintPanel : IDisposable
+        internal sealed class HintPanel : IDisposable
         {
             private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                 | BindingFlags.NonPublic;
@@ -428,6 +432,18 @@ namespace FFXU.Tests
                     if (_font != null)
                         Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
                 }
+            }
+
+            /// <summary>
+            /// Lane B403: the panel as the game draws a window of <paramref name="pixels"/> at the panel scale
+            /// <paramref name="scale"/> (the Interface scale): its root covers the window in the panel's units (the
+            /// pixels over the scale) and is scaled to the screen, as a panel's <c>PanelSettings.scale</c> does.
+            /// </summary>
+            internal void Window(Vector2Int pixels, float scale)
+            {
+                Root.style.width = pixels.x / scale;
+                Root.style.height = pixels.y / scale;
+                Root.style.scale = new StyleScale(new Scale(new Vector3(scale, scale, 1f)));
             }
 
             /// <summary>Styles, layout and clipping, twice, as a frame's panel update does.</summary>
