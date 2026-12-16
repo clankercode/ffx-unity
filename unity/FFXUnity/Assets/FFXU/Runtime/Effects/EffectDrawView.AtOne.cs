@@ -354,6 +354,8 @@ namespace FFXU.Runtime.Effects
             if (_atLatest.Draws.Count == 0) { if (_atHead.Running) _atEmptyResets++; AtOneReset(); return; }
             // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
             GrowthHold.WithholdHeld(_atLatest.Draws, _atLatest.Positions);
+            // lane B479: nor from vertices no primitive the always-1x mix draws uses
+            GrowthHold.WithholdUndrawn(_atLatest, _atLatest.Positions, atOne: true);
             // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
             // every newer capture would be refused and the effect would stand still
             if (!double.IsNaN(_atLatestTicks) && ticks < _atLatestTicks)
@@ -479,7 +481,9 @@ namespace FFXU.Runtime.Effects
                             for (int k = g; k < g + group && !jumped; k++)
                             {
                                 var p = a.Positions[m.First + k];
-                                jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                                var bp = _atMix.Positions[d.First + k];
+                                // B479 review: a target WithholdUndrawn left NeverBlend is not drawn, not a jump
+                                jumped = Blendable(p, a.Colours[m.First + k]) && ValidPoint(bp) && (bp - p).sqrMagnitude > warp2;
                             }
                             if (jumped) continue;
                             for (int k = g; k < g + group; k++)
@@ -552,7 +556,9 @@ namespace FFXU.Runtime.Effects
                     for (int k = g; k < g + group && !jumped; k++)
                     {
                         var p = a.Positions[m.First + k];
-                        jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                        var bp = _atMix.Positions[d.First + k];
+                        // B479 review: a target WithholdUndrawn left NeverBlend is not drawn, not a jump
+                        jumped = Blendable(p, a.Colours[m.First + k]) && ValidPoint(bp) && (bp - p).sqrMagnitude > warp2;
                     }
                     if (jumped) continue;
                     for (int k = g; k < g + group; k++)

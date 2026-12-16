@@ -5,5 +5,6 @@
 id = "capture-helper"
 name = "Capture helper"
 version = "1.3.0"
+author = "FFXU"
 api = 32
 enabled = false
