@@ -4217,3 +4217,13 @@ MiniMax-M4 lane; lead review: land with follow-ups (M4 quota ran out after the r
 1. A window closed by hand stays away until the count changes or the room reloads (`shown` keeps its title).
 2. A save loaded in a sphere room holding exactly one more sphere than the last read is toasted.
 3. Name the areas still to visit once the API gives a sphere's room name (B400 completionist can share it).
+
+## B468 native-flake-besaid: LANDED b65ecb85e (lane fbc407b2b)
+
+glm-5.4 lane; glm-5.4 review: land with follow-ups, 5 fix commits (tests and `native/README.md` only). Cause: arrival
+waits met inside the answering update; `landed()` is now anchored on a counter read after the request. Full native
+1013/0/4 twice in review; batch 90 post-land native 1013/0/4 (27 result lines) + EditMode 36/36. No owner check
+(tests only). Follow-ups:
+1. `map` and `story` in `ffxu_state` name the new place up to one update before the jump.
+2. Audit the C# self-tests' arrival waits for the same unanchored read.
+3. The rule assumes the jump runs in the answering update's step; measured for a developer save only.
