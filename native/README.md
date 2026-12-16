@@ -61,7 +61,10 @@ after the request and wait for a later update than that read plus one.
 Never anchor the wait on a read from before the request: under load the
 ask can be any number of updates late, and the wait passes inside the
 window again. A wait before a save pack also waits for
-`ffxu_save_availability` to be 1.
+`ffxu_save_availability` to be 1. `ffxu_state` reads `updates` before
+`map` and `event_frame`: a read torn across the answering update reports
+an older update with the newer frames, so the wait stays shut. Keep
+that order.
 
 Classic GLB cache format 7 fills gaps in `TEXCOORD_n` attributes. This lets
 Unity import the higher channels that carry colour morphs and cloth vertex
