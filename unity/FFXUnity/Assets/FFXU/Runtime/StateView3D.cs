@@ -945,9 +945,13 @@ namespace FFXU.Runtime
         private void AttachX2Canonical(ActorNode n, int seed)
         {
             var driver = new BoneDriver(n.Instance!);
-            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
-            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
-            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation);
+            string? gamePath = _library?.Path("chr", n.GameModel, quiet: true);
+            string? shownPath = _library?.Path("chr", n.Model, quiet: true);
+            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, gamePath) : null;
+            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, shownPath) : null;
+            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation,
+                Animation.HipsScaling.LegLength, Animation.RetargetFingers.Skeleton.Read(gamePath),
+                Animation.RetargetFingers.Skeleton.Read(shownPath));
             if (rig != null)
             {
                 driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
