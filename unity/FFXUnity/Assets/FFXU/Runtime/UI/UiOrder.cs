@@ -34,6 +34,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Safe-area layer for API 18 <c>show = "sphere"</c> mod windows (lane B365), while the compilation sphere's own screen is up:
         /// under the front tier (the Esc menu, toasts), above the game's own save panel and its dimmer.</summary>
         internal const string SphereOverlayLayerName = "mod-windows-sphere";
+        /// <summary>Safe-area layer for API 35 <c>show = "pc_menu"</c> mod windows (lane B422) over FFXU's Esc menu: a front layer,
+        /// right above the Esc menu's own and under the saves page, toasts and the rest of the front tier.</summary>
+        internal const string PcOverlayLayerName = "mod-windows-pc";
 
         /// <summary>
         /// Every front-tier layer on the game UI root, in one place. Elements with these names (or marked with
@@ -54,6 +57,7 @@ namespace FFXU.Runtime.UI
             "room-graph-layer",  // RoomGraphView
             "test-helper-layer", // TestHelper
             "operations-layer",  // OperationsMenu (F9)
+            "mod-windows-pc",    // ModWindows' API 35 layer over the Esc menu (lane B422; PcOverlayLayerName)
         };
 
         /// <summary>

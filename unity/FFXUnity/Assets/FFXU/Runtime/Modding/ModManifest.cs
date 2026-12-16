@@ -14,8 +14,8 @@ namespace FFXU.Modding
     public sealed class ModManifest
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
-        // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432 (smart-autobattle), 32 B412 (capture-float), 33 B449 (auto-sale-marks).
-        public const int CurrentApi = 33;
+        // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432 (smart-autobattle), 32 B412 (capture-float), 33 B449 (auto-sale-marks), 35 B422 (grant-party-window; 34 is B436's).
+        public const int CurrentApi = 35;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
