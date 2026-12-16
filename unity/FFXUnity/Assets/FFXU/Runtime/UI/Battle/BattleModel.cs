@@ -349,6 +349,25 @@ namespace FFXU.Runtime.UI.Battle
         public const int MaxSpoilModels = 8;
         public int SpoilModelCount;
         public readonly ushort[] SpoilModels = new ushort[MaxSpoilModels];
+        /// <summary>
+        /// Lane B430: one steal of the battle from the game's own hit record (Steal's item, Mug's item or gil):
+        /// <see cref="Actor"/> is the thief's battler index; an item has <see cref="Item"/> and <see cref="Count"/>;
+        /// stolen gil has <see cref="Gil"/>.
+        /// </summary>
+        public struct StolenInfo
+        {
+            public int Actor, Item, Count, Gil;
+            public bool IsGil => Item == 0;
+        }
+        /// <summary>Lane B430: the most steals one battle keeps (the native side keeps the same number).</summary>
+        public const int MaxStolen = 32;
+        /// <summary>
+        /// Lane B430: the battle's steals so far (the game pays them into the bag at once, so the results' own lists
+        /// don't have them), filled by <see cref="BattleData"/> from <c>ffxu_battle_stolen</c> (not part of the
+        /// "FXBV" bytes). Kept through the results screen, gone with the next battle.
+        /// </summary>
+        public int StolenCount;
+        public readonly StolenInfo[] Stolen = new StolenInfo[MaxStolen];
 
         public BattleView()
         {
@@ -362,7 +381,7 @@ namespace FFXU.Runtime.UI.Battle
             TargetMode = PartyTargetCount = MonsterTargetCount = 0;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
-            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = ReserveCount = SpoilModelCount = 0;
+            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = ReserveCount = SpoilModelCount = StolenCount = 0;
             GearKana = false;
             Water = -1;
             CursorType = -1;

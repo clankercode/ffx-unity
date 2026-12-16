@@ -1,7 +1,8 @@
 // FFXU (lane B402, battle-ui-polish): the battle results are skipped only when they are fully empty (no gil, no AP, no
 // items, no equipment, no level-up, nothing gained in the battle such as a steal), and the skip goes through the
 // game's own results states by tapping Confirm where the game waits for it, never writing game memory.
-// Made-up values only.
+// Lane B430: a steal the game's own hit record shows (the battle's steal count) counts as a gain even when the bag's
+// count did not move. Made-up values only.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -167,6 +168,60 @@ namespace FFXU.Tests.EditMode
             skip.Step(shut, 11, tap);
             skip.Observe(Snap(true, 100, null, 12, ((ushort)0x2000, (byte)2)));
             Assert.That(skip.Step(EmptyFlee(0x13), 20, tap), Is.True, "a later empty flee is skipped");
+        }
+
+        [Test]
+        public void ARecordedStealShowsOtherwiseEmptyResults()
+        {
+            // the bag already held 99 of the item: a steal into it moves nothing the inventory watch can see
+            var skip = new EmptyResultsSkip();
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2000, (byte)99)));
+            skip.Observe(Snap(true, 100, null, 2, ((ushort)0x2000, (byte)99)));
+            Assert.That(skip.Gained, Is.False);
+            Assert.That(skip.Step(EmptyFlee(0x13), 10, tap), Is.True, "without the steal count the results read as empty, as before");
+            Assert.That(taps, Is.EqualTo(1), "one Confirm while it was skipped");
+
+            // lane B430: the steal the game's own hit record shows (the battle's steal count) counts first
+            skip = new EmptyResultsSkip();
+            taps = 0;
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2000, (byte)99)));
+            Assert.That(skip.Step(EmptyFlee(0x13), 20, 1, tap), Is.False, "a steal alone: the screen shows");
+            Assert.That(skip.Step(EmptyFlee(0x1a), 21, 1, tap), Is.False, "to the end of the open");
+            Assert.That(skip.Step(EmptyFlee(0x1a), 22, 0, tap), Is.False, "also once the count is read as 0 again");
+            Assert.That(taps, Is.EqualTo(0), "a shown screen is never tapped by the skip");
+            Assert.That(skip.Skipping, Is.False);
+
+            // the next open is judged afresh
+            var shut = EmptyFlee(8); shut.Open = false;
+            skip.Step(shut, 23, tap);
+            Assert.That(skip.Step(EmptyFlee(0x13), 30, 0, tap), Is.True, "a later flee without a steal is skipped");
+        }
+
+        [Test]
+        public void AStealAloneShowsWithTheAutoBattleSkipOnAndIsTappedOnlyWhereItsRuleSays()
+        {
+            // lane B430 with lane B411: with the results skip of auto battle on, a steal still shows the screen,
+            // and only the waits that rule names are tapped for it, never the skip's own Confirm
+            var skip = new EmptyResultsSkip();
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2000, (byte)1)));
+            uint[] path = { 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1a, 0x1a };
+            uint update = 10;
+            foreach (uint state in path)
+            {
+                int before = taps;
+                Assert.That(skip.Step(EmptyFlee(state), true, update, 1, tap, true), Is.False,
+                    $"state {state}: a steal shows the screen, with the auto-battle skip on or off");
+                if (taps > before)
+                    Assert.That(AutoBattleResultsSkip.Taps(state, false), Is.True,
+                        $"state {state}: tapped only where the shown screen's rule says");
+                update++;
+            }
+            Assert.That(taps, Is.GreaterThan(0), "the shown screen's own waits are tapped for auto battle");
+            Assert.That(skip.Skipping, Is.False);
         }
 
         [Test]

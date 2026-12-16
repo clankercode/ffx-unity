@@ -36,6 +36,8 @@ namespace FFXU.Runtime.UI
         private readonly bool _wrap;
         private int _marked = -1;
         private string? _shownNote;
+        private Func<int, bool>? _available;
+        private bool[]? _shownUnavailable;
 
         // Selection transition animation (120 ms, cubic ease-out, unscaled time, 0 alloc).
         private bool _animating;
@@ -53,6 +55,26 @@ namespace FFXU.Runtime.UI
         internal IReadOnlyList<Button> Buttons => _buttons;
         /// <summary>True while the selection mark is mid-transition.</summary>
         internal bool IsAnimating => _animating;
+
+        /// <summary>
+        /// Lane B439: which buttons can be picked now (none given: all). A button that can't is greyed
+        /// (<c>pc-choice-unavailable</c>), steps pass over it and a click on it does nothing; the chosen one stays marked.
+        /// </summary>
+        internal Func<int, bool>? ChoiceAvailable
+        {
+            get => _available;
+            set
+            {
+                if (value == null && _shownUnavailable != null)
+                    for (int i = 0; i < _buttons.Length; i++) _buttons[i].RemoveFromClassList("pc-choice-unavailable");
+                _available = value;
+                _shownUnavailable = null;
+                RefreshAvailability();
+            }
+        }
+
+        /// <summary>Whether button <paramref name="index"/> can be picked now.</summary>
+        internal bool IsChoiceAvailable(int index) => _available == null || _available(index);
 
         /// <param name="read">The index chosen now.</param>
         /// <param name="write">Applies the index picked.</param>
@@ -167,8 +189,23 @@ namespace FFXU.Runtime.UI
         internal void Step(int direction)
         {
             if (direction == 0 || _buttons.Length == 0) return;
-            int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
+            int chosen = Chosen, next = StepAvailable(chosen, direction);
             if (next != chosen) Pick(next); // kept at an end it does not wrap from: nothing changes, nothing is applied
+        }
+
+        /// <summary>The nearest button that can be picked one or more steps from <paramref name="chosen"/> (itself if none).</summary>
+        private int StepAvailable(int chosen, int direction)
+        {
+            int next = chosen;
+            for (int tries = 0; tries < _buttons.Length; tries++)
+            {
+                int after = Step(next, direction, _buttons.Length, _wrap);
+                if (after == next) return chosen; // stopped at an end it does not wrap from
+                next = after;
+                if (next == chosen) return chosen;
+                if (IsChoiceAvailable(next)) return next;
+            }
+            return chosen;
         }
 
         /// <summary>One wheel notch of <paramref name="deltaY"/>: steps through the page's handler when it has one (so
@@ -177,7 +214,7 @@ namespace FFXU.Runtime.UI
         {
             int direction = PcMenuAudioRow.WheelStep(deltaY);
             if (direction == 0 || _buttons.Length == 0) return false;
-            int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
+            int chosen = Chosen, next = StepAvailable(chosen, direction);
             if (next != chosen) Click(next);
             return true;
         }
@@ -186,6 +223,7 @@ namespace FFXU.Runtime.UI
         internal void Pick(int index)
         {
             index = Keep(index, _buttons.Length);
+            if (!IsChoiceAvailable(index)) return;
             int prev = _marked;
             _write(index);
             _marked = prev;
@@ -195,6 +233,7 @@ namespace FFXU.Runtime.UI
         /// <summary>A button was clicked: the page's way (its cursor and save), or else the pick itself.</summary>
         private void Click(int index)
         {
+            if (!IsChoiceAvailable(Keep(index, _buttons.Length))) return;
             if (_onPick != null) _onPick(Keep(index, _buttons.Length));
             else Pick(index);
         }
@@ -205,6 +244,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Marks the chosen button (nothing to do while it is the one marked; starts the 120 ms transition on change when <paramref name="animate"/> is true).</summary>
         internal void Refresh(bool animate = true)
         {
+            RefreshAvailability();
             int chosen = Chosen;
             if (chosen == _marked) return;
             int prev = _marked;
@@ -223,6 +263,20 @@ namespace FFXU.Runtime.UI
                 _animTo = chosen;
                 _animStart = -1;
                 _animating = true;
+            }
+        }
+
+        /// <summary>Greys the buttons that can't be picked now (a class change only when one changes: nothing allocated).</summary>
+        private void RefreshAvailability()
+        {
+            if (_available == null && _shownUnavailable == null) return;
+            _shownUnavailable ??= new bool[_buttons.Length];
+            for (int i = 0; i < _buttons.Length; i++)
+            {
+                bool off = !IsChoiceAvailable(i);
+                if (off == _shownUnavailable[i]) continue;
+                _shownUnavailable[i] = off;
+                _buttons[i].EnableInClassList("pc-choice-unavailable", off);
             }
         }
 

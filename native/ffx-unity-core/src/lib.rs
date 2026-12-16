@@ -80,6 +80,8 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
 mod sensor; // lane B48 (sensor)
+mod summon_trace; // lane B434 (evrae-summon-stuck): --summon-trace command-state trace
+mod summon_wait; // lane B434 (evrae-summon-stuck): a summoner's approach that cannot arrive ends after a bound
 mod shop; // lane B102 (shop)
 mod skeleton_bounds; // lane B195 (cutscene-smooth): native fast path for updateBoundsFromSkeleton
 mod snapshots;

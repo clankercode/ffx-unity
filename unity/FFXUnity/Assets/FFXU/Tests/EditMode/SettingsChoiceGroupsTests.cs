@@ -195,7 +195,7 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.GraphicsPage, "Water", 3 },
             new object[] { OptionsPanel.GraphicsPage, "Smooth hands", 2 },
             new object[] { OptionsPanel.GraphicsPage, "High-detail field models", 2 },
-            new object[] { OptionsPanel.GraphicsPage, "Yuna", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Yuna", 3 },
             new object[] { OptionsPanel.GraphicsPage, "Rikku", 2 },
             new object[] { OptionsPanel.GraphicsPage, "Anti-aliasing", -1 },
             new object[] { OptionsPanel.GraphicsPage, "Upscaler", 5 },

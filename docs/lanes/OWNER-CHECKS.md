@@ -2760,6 +2760,32 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
      Result:
 
+394. **Evrae summon and Load during a stuck battle** (B434 evrae-summon-stuck, 84068bea8). On the airship deck
+     (Evrae), summon an aeon: it walks in and the battle goes on, at ×1 and at speed. In a battle that hangs, press
+     Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
+     ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
+     with Load pressed mid-animation should finish on its own first.
+     Result:
+
+397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
+     now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
+     menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
+     her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
+     out; Wedding dress still works.
+     Result:
+
+398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
+     win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
+     a save from inside a battle: the next battle's results show no stale stolen rows. Known: after a flee with only a
+     steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
+     Result:
+
+399. **CAPTURED over a captured fiend** (B412 capture-float, de7c73d64). Settings › Mods: turn on "capture-helper".
+     Equip a Capture weapon and capture a fiend that is not at 10 yet: a teal ring closes in over the fiend, CAPTURED
+     settles at its middle, holds, then rises away. A kill without a Capture weapon shows nothing. Settings › Mods ›
+     Capture helper › "Captured effect" swaps the ring for a net.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

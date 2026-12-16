@@ -146,35 +146,8 @@ namespace FFXU.Modding
             return id;
         }
 
-        private static uint ParseBadgeColor(DynValue v, uint fallback, string field)
-        {
-            if (v.IsNil()) return fallback;
-            if (v.Type == DataType.Number)
-            {
-                if (double.IsNaN(v.Number) || double.IsInfinity(v.Number) || v.Number < 0 || v.Number > 0xFFFFFF)
-                    throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' number must be in 0..0xFFFFFF");
-                return (uint)v.Number & 0xFFFFFFu;
-            }
-            if (v.Type != DataType.String)
-                throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' must be a color string or 0xRRGGBB number");
-            string s = v.String.Trim();
-            if (s.Length == 0)
-                throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' cannot be empty");
-            switch (s.ToLowerInvariant())
-            {
-                case "gold": return 0xF3C787;
-                case "teal": return 0x84C8BA;
-                case "cyan": return 0x7EF7D6;
-                case "crimson": case "red": return 0xFF7A88;
-                case "doom": case "purple": return 0xFF7A9C;
-                case "amber": case "orange": return 0xFFB86C;
-                case "green": return 0x8CE69B;
-                case "muted": return 0xA3ADAE;
-                case "text": case "white": return 0xF4F5F9;
-            }
-            if (ModColors.TryParse(s, out uint rgba)) return rgba >> 8;
-            throw new ScriptRuntimeException($"ffxu.badges.set: unknown {field} '{s}'");
-        }
+        private static uint ParseBadgeColor(DynValue v, uint fallback, string field) =>
+            ParseWordColor(v, fallback, field, "ffxu.badges.set");
 
         private static ModShow ParseBadgeShow(Table spec, int api)
         {
