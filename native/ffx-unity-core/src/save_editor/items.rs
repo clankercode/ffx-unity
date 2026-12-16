@@ -629,6 +629,12 @@ mod tests {
         fn refresh_menu_party(&mut self) -> Result<(), String> {
             unreachable!("slice 1's party routine is not called by slice 4")
         }
+        fn room_flags(&mut self) -> Result<Vec<crate::room_flags::RoomFlag>, String> {
+            unreachable!("B445's room flags are not read by slice 4")
+        }
+        fn reload_room(&mut self, _map: u16, _entrance: u8) -> Result<String, String> {
+            unreachable!("B445's room reload is not called by slice 4")
+        }
         fn save_item_use(&mut self, item: u32, n: i32) -> Result<i32, String> {
             self.calls.push(Called::ItemUse(item, n));
             Ok(ms_save_item_use(&mut self.mem, item, n))
