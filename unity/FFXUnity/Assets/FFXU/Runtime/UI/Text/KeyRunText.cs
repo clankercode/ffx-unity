@@ -532,33 +532,39 @@ namespace FFXU.Runtime.UI.Text
         // Lane B465: the plain texts that name keys, as MessageView.Clean made them: each key's [label] from its '['
         // to just past its ']'. Plain texts go on as they are (logs, the mod API, comparisons); a label set through
         // Ui.Text shows the keys of one as badges (KeyRunLabel). A text read again (a device's labels, another
-        // language) is remembered again; the oldest go when there are many.
-        private static readonly Dictionary<string, int[]> Keyed = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        // language) is remembered again.
+        // Review of B465: two generations of at most KeyedLimit texts each. When the newer is full it becomes the
+        // older and the older goes; a text remembered or looked up again moves to the newer. So a text a cache holds
+        // (a menu's help line) keeps its keys while at least KeyedLimit other keyed texts are read, never all at once
+        // (a clear of everything lost the keys of every cached help line until the next language or device change).
+        // The lock is for a text cleaned off the main thread; every caller today is on it, so it is never contended.
+        private static Dictionary<string, int[]> _keyed = new Dictionary<string, int[]>(StringComparer.Ordinal),
+            _keyedOlder = new Dictionary<string, int[]>(StringComparer.Ordinal);
         private static readonly object KeyedLock = new object();
-        private const int KeyedLimit = 1024;
+        internal const int KeyedLimit = 1024;
 
         /// <summary>
         /// Lane B465: <paramref name="plain"/> names keys at <paramref name="spans"/> (pairs: a <c>[label]</c>'s
-        /// <c>[</c> and the index just past its <c>]</c>), as <c>MessageView.Clean</c> wrote them.
+        /// <c>[</c> and the index just past its <c>]</c>), as <c>MessageView.Clean</c> wrote them. A text remembered
+        /// already with the same keys costs nothing (the game's messages are cleaned again at every update).
         /// </summary>
         internal static void Remember(string plain, List<int> spans)
         {
             if (string.IsNullOrEmpty(plain) || spans == null || spans.Count < 2) return;
-            var copy = spans.ToArray();
-            // and as a reader that trims it has it (the menus' help lines trim every white space)
-            string trimmed = plain.Trim();
-            int[] moved = null;
-            if (trimmed.Length != plain.Length && trimmed.Length > 0)
-            {
-                int lead = plain.IndexOf(trimmed, StringComparison.Ordinal);
-                moved = new int[copy.Length];
-                for (int k = 0; k < copy.Length; k++) moved[k] = copy[k] - lead;
-            }
             lock (KeyedLock)
             {
-                if (Keyed.Count >= KeyedLimit && !Keyed.ContainsKey(plain)) Keyed.Clear();
-                Keyed[plain] = copy;
-                if (moved != null) Keyed[trimmed] = moved;
+                if (Find(plain, out var known) && Same(known, spans)) return;
+                var copy = spans.ToArray();
+                Put(plain, copy);
+                // and as a reader that trims it has it (the menus' help lines trim every white space)
+                string trimmed = plain.Trim();
+                if (trimmed.Length != plain.Length && trimmed.Length > 0)
+                {
+                    int lead = plain.IndexOf(trimmed, StringComparison.Ordinal);
+                    var shifted = new int[copy.Length];
+                    for (int k = 0; k < copy.Length; k++) shifted[k] = copy[k] - lead;
+                    Put(trimmed, shifted);
+                }
             }
         }
 
@@ -569,7 +575,37 @@ namespace FFXU.Runtime.UI.Text
         internal static int[] KeysOf(string plain)
         {
             if (plain == null || plain.IndexOf('[') < 0) return null;
-            lock (KeyedLock) return Keyed.TryGetValue(plain, out var spans) ? spans : null;
+            lock (KeyedLock) return Find(plain, out var spans) ? spans : null;
+        }
+
+        /// <summary>A remembered text's keys; one found in the older generation moves to the newer (under the lock).</summary>
+        private static bool Find(string plain, out int[] spans)
+        {
+            if (_keyed.TryGetValue(plain, out spans)) return true;
+            if (!_keyedOlder.TryGetValue(plain, out spans)) return false;
+            _keyedOlder.Remove(plain);
+            Put(plain, spans);
+            return true;
+        }
+
+        private static void Put(string plain, int[] spans)
+        {
+            if (_keyed.Count >= KeyedLimit && !_keyed.ContainsKey(plain))
+            {
+                var older = _keyedOlder;
+                older.Clear();
+                _keyedOlder = _keyed;
+                _keyed = older;
+            }
+            _keyed[plain] = spans;
+        }
+
+        private static bool Same(int[] known, List<int> spans)
+        {
+            if (known.Length != spans.Count) return false;
+            for (int k = 0; k < known.Length; k++)
+                if (known[k] != spans[k]) return false;
+            return true;
         }
 
         /// <summary>
