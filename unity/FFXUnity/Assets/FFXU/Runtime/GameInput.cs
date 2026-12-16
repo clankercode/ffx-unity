@@ -726,6 +726,7 @@ namespace FFXU.Runtime
                 if (holdExpired)
                 {
                     _holdUntil[scan] = 0;
+                    _holdQuiet[scan] = false; // the quiet was the held tap's: nothing pressed after it is the walk's
                     _upUntil[scan] = update + 2;
                     _upLastUpdate[scan] = update;
                     _upLastProgress[scan] = now;
@@ -1363,6 +1364,9 @@ namespace FFXU.Runtime
             _lastSuppressGameMouse = false;
             Array.Clear(_taps, 0, _taps.Length);
             Array.Clear(_queued, 0, _queued.Length);
+            // Lane B476: the quiet of the dropped taps goes with them, or the next taps queued of the same key read it.
+            Array.Clear(_queuedQuiet, 0, _queuedQuiet.Length);
+            Array.Clear(_holdQuiet, 0, _holdQuiet.Length);
             Array.Clear(_holdUntil, 0, _holdUntil.Length);
             Array.Clear(_holdLastUpdate, 0, _holdLastUpdate.Length);
             Array.Clear(_upUntil, 0, _upUntil.Length);
