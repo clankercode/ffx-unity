@@ -44,6 +44,15 @@ namespace FFXU.Runtime.UI
         internal double DrawHoldMs { get; private set; }
         /// <summary>For the checks: the still drawn at the last open (its pixel size), or null.</summary>
         internal Texture? Map { get; private set; }
+        /// <summary>For the checks: the texture the picture shows now: null when it shows none, and when the one it was
+        /// given is gone (a destroyed object reads as null).</summary>
+        internal Texture? Picture => _picture.image;
+        /// <summary>For the checks: the picture was given a still and that is gone now, so what it draws is not the
+        /// room's map (lane B471: the owner's white box).</summary>
+        internal bool PictureLost => Map is { } given && _picture.image == null;
+        /// <summary>For the checks: the map's box where the panel has it, in panel units (screen pixels: times
+        /// <see cref="Ui.PanelScale"/>).</summary>
+        internal Rect MapWorldBounds => _frame.worldBound;
 
         internal PauseInfoView(VisualElement rail, VisualElement wordmark, Func<int, int, Texture?>? draw)
         {
