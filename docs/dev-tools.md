@@ -1261,20 +1261,39 @@ exchange, Bribe or Steal alike. No source is hooked. Native keeps `g_Equipment` 
 (`ffxu_equipment_watch`, `ffxu_equipment_stamp`, `ffxu_equipment_table`, `ffxu_equipment_record` in
 `native/include/ffx_unity_equipment.h`) with a stamp that moves only when a slot changes which piece it holds; the C#
 watch (`Runtime/EquipmentMarks/AutoSaleWatch.cs`, driven by `AutoSaleMarks.Tick`) compares the stamp each frame (0 B),
-reads the 4,400-byte table only after a change, and marks remembered gear in a slot that was empty or now holds a kind
-of piece the table has more of than before.
+reads the 4,400-byte table only after a change, and marks remembered gear that arrives.
 
+- What is an arrival: a piece the table holds more of than before, in a slot that was empty. That is every path but one,
+  since the game puts new gear in the first free slot. A list rebuilt or sorted moves a piece without a copy gained: not
+  new gear. The one other path is the results gear exchange (gear won with the inventory full,
+  states `0x1c..0x29`): a slot that comes to hold a piece the table had fewer of when the exchange began, that is the
+  won piece swapped in where a held piece stood. A held piece swapped out and back is not new gear.
 - Never marked: a favourite, gear somebody wears, a slot the game does not count as owned, gear already held when the
-  baseline was taken (after a load, a new game or a save written), a piece customized where it lies, the list moved up
-  by a sale, and a piece the player unmarked since it arrived. A kind leaves the remembered list when the last piece
-  of it marked for sale is unmarked or made a favourite. More than 24 slots changing at once is a new inventory:
+  baseline was taken, and any piece that changes where it lies outside the exchange: a piece customized or renamed
+  there, an ability taken off it, a list moved up by a sale.
+- A kind leaves the remembered list as soon as one piece of it is unmarked or made a favourite (a mod's `set` alike);
+  selling pieces keeps it, which is the point of the list. More than 24 slots changing at once is a new inventory:
   only the baseline moves.
+- A baseline is taken after the game has stood still a few frames, and again after every load, new game or change of
+  save. A table that changes while the game is not still (a map or a scene loading, a map jump, the title), while the
+  game's save machine runs, or from the press of a load to the loaded room being shown (the load cover), is never
+  compared: the watch waits and takes a new baseline. The log says so once each time (`ffx auto-sale: the
+  equipment table changed while ...; not compared, the next table is a new baseline`).
+- Gear that arrives while the game is not still (a story gift in a room change, say) is not marked either: that table is
+  never compared. The player marks it in the Equip page as before.
+- Limit: a full-inventory exchange of a won piece identical to the held one (same name, owner, slots and abilities)
+  leaves the table byte for byte the same, and the game's swap state is the cancel's too, so the watch cannot see it
+  and nothing marks it; its results row shows `$` all the same.
 - The battle results list shows `$` on gear won that will be marked, on the first frame (gear not yet in the inventory
   has no slot to mark, so the row shows what the remembered list will do).
 - Each marking logs `ffx auto-sale: N piece(s) marked for sale: slot 40 (name 0x0021)`. The marks file is version 2
-  (`remembered` beside `marks`; version 1 files load and are rewritten as version 2).
-- Cost: the native watch reads nothing while nobody asks for it, and is asked for only while the setting is on and
-  something is remembered; then one stamp (a P/Invoke) a frame.
+  (`remembered` beside `entries`). A version 1 file loads with its for-sale marks as the list and is written as
+  version 2 at once; a version 2 file is never seeded again. A file that does not load, or one from a newer FFXU,
+  gives what it can and an empty store otherwise, and the next write replaces it.
+- Cost: the native watch reads nothing while nobody asks for it (one atomic load an update), and is asked for only
+  while the setting is on and something is remembered; then an update with nothing changed is one 4,400-byte read and
+  a stamp (about 2,400 ns on local-box; the native test `an_update_with_nothing_changed_costs_microseconds`), and a frame
+  is one native call for the stamp (26-42 ns in two runs; `--selftest-auto-sale` logs it).
 - Lua: `docs/modding.md`, "API version 33" (`ffxu.equip_marks.set`, `remembered()`, `remember`, `forget`,
   `equip_mark_changed`).
 - `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`, run twice
@@ -1285,7 +1304,7 @@ of piece the table has more of than before.
   remembered list as the first run's marks file left it), fights the same battle (this first battle drops the same
   piece in every run), and passes when the results list shows `$` on the piece won from its first frame, the piece
   is marked for sale by itself as it arrives, and the Equip page shows it marked. Lines start
-  `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark).
+  `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark, and the stamp call's cost).
 
 ## Manual save round trip
 
