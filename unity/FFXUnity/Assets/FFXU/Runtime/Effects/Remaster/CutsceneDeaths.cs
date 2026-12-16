@@ -113,7 +113,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     _fired++; Played++;
                     Debug.Log($"ffxu cutscene death: burst {_fired}/{row.Bursts} of {row.Flies} lights from {points} body points");
                 }
-                if (_fired >= row.Bursts) { _fading = false; _done = true; }
+                // review (B447): the last burst lets the kept body go
+                if (_fired >= row.Bursts) { _fading = false; _done = true; smoke.ForgetHeldBody(); }
             }
 
             /// <summary>Finds the row's body in the room and notices the update the game starts its fade.</summary>
