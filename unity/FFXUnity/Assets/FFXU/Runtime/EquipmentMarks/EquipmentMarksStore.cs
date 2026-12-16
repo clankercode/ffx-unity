@@ -616,6 +616,7 @@ namespace FFXU.Runtime.EquipmentMarks
         /// fingerprint leaves the list, whatever other pieces of it are still marked. One piece unmarked says the
         /// kind is not all for sale, and gear the player unmarked is not marked again.</item>
         /// <item>Set by the auto-sale watch: the list is left as it is.</item>
+        /// <item>Any mark set to none leaves the store, a favourite too (lane B475), so Z cycles back to empty.</item>
         /// </list>
         /// </summary>
         public EquipmentMark SetMark(in GearIdentity gear, EquipmentMark mark, EquipmentMarkReason reason = EquipmentMarkReason.Player)
