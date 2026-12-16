@@ -852,6 +852,9 @@ fn apply_room_flag(
     if current != u32::from(map) {
         return Err(format!("the game is in room {current}, not room {map}; read the room's flags again"));
     }
+    if crate::room_flags::is_shared_story_byte(save_offset) {
+        return Err(format!("save+{save_offset:#x} is a story flag other rooms also use; it cannot be set here"));
+    }
     let flags = save.room_flags()?;
     let Some(flag) = crate::room_flags::find(&flags, save_offset) else {
         return Err(format!("save+{save_offset:#x} is not a door, gate or lift flag of room {map}"));
@@ -1504,13 +1507,20 @@ mod tests {
     #[test]
     fn room_flag_edit_refuses_other_rooms_unlisted_offsets_and_bad_values() {
         let mut b = MemBackend::new(198);
-        b.room_flags = Some(purifico_flags());
+        // even if a list carried Mi'ihen's shared story counter (save + 0x285), the edit refuses it
+        let mut flags = purifico_flags();
+        let mut story = flags[0].clone();
+        story.save_offset = 0x285;
+        story.var_offset = 0x99;
+        flags.push(story);
+        b.room_flags = Some(flags);
         let before: Vec<u8> = (0..0x1000u32).map(|i| b.mem.read::<u8>(SAVE_DATA_BASE + i)).collect();
         for (edit, why) in [
             (SaveEdit::SetRoomFlag { map: 197, save_offset: 0x1f8, value: 0, reload: false }, "room"),
             (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f7, value: 1, reload: false }, "not a door"),
             (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: -1, reload: false }, "does not fit"),
             (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 256, reload: false }, "does not fit"),
+            (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x285, value: 0, reload: false }, "story flag"),
         ] {
             let err = apply_edit(&mut b, &edit).expect_err("refused");
             assert!(err.contains(why), "{edit:?}: {err}");
