@@ -64,7 +64,8 @@ namespace FFXU.Tests.EditMode
                 Node(b, side + "Hand", la, new Vector3(0.1f * sx, -2.4f, 0f));
                 var ul = Node(b, side + "UpperLeg", hips, new Vector3(0.7f * sx, 0f, 0f));
                 var ll = Node(b, side + "LowerLeg", ul, new Vector3(0f, -4f, 0f));
-                Node(b, side + "Foot", ll, new Vector3(0f, -4f, 0f));
+                var foot = Node(b, side + "Foot", ll, new Vector3(0f, -4f, 0f));
+                Node(b, side + "Toes", foot, new Vector3(0f, -0.4f, -1.1f));
             }
             extra(b);
             var meshGo = new GameObject("body");
@@ -76,7 +77,7 @@ namespace FFXU.Tests.EditMode
             b.Driver = new StateView3D.BoneDriver(inst);
             b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
             b.View = new BodyView(b.Root);
-            foreach (var name in CanonicalRig.PersonRequired)
+            foreach (var name in CanonicalRig.PersonBones)
                 if (b.ByName.TryGetValue(name, out var t))
                 {
                     b.View.Map[name] = t;
@@ -297,13 +298,12 @@ namespace FFXU.Tests.EditMode
             try
             {
                 var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
-                Assert.That(specs.Count, Is.EqualTo(1));
-                Assert.That(specs[0].Bones[0], Is.Not.EqualTo(b.Index("waist")),
-                    "a chain never turns a joint that carries other branches (the other spray)");
+                foreach (var s in specs)
+                    Assert.That(s.Bones[0], Is.Not.EqualTo(b.Index("waist")),
+                        "a chain never turns a joint that carries other branches (the other spray)");
                 var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
 
-                Transform otherTip = b.ByName["sprayR1"], spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
-                Vector3 otherRest = otherTip.position;
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
                 Vector3 authored = (tip.position - spray.position).normalized;
                 Transform ua = b.ByName[CanonicalRig.LeftUpperArm], la = b.ByName[CanonicalRig.LeftLowerArm],
                     hand = b.ByName[CanonicalRig.LeftHand];
@@ -320,11 +320,268 @@ namespace FFXU.Tests.EditMode
                     if (f < 60) worstDeg = Mathf.Max(worstDeg, Vector3.Angle(authored, (tip.position - spray.position).normalized));
                     closest = Mathf.Min(closest, Vector3.Distance(tip.position, Closest(tip.position, la.position, hand.position)));
                 }
-                Assert.Less(Vector3.Distance(otherTip.position, otherRest), 0.01f, "the other spray stays where it is authored");
                 Assert.Less(worstDeg, 35f, "a spray authored out and up keeps its shape (it is not a hanging drape)");
                 Assert.GreaterOrEqual(closest, 0.85f * forearmR, "the spray stays outside the forearm");
             }
             finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>The rig map the importer writes for c121: one chain per feather spray, rooted at the waist joint.</summary>
+        private static (Body Body, RigMap Map) WeddingBothSprays()
+        {
+            var (b, _) = WeddingBody();
+            int El(string n) => b.Driver.Descs[b.Index(n)].Element;
+            Vector3 G(string n) { var p = b.ByName[n].position; return new Vector3(p.x, -p.y, p.z); }
+            var bones = new List<RigMap.Bone>();
+            foreach (var name in CanonicalRig.PersonRequired)
+                bones.Add(new RigMap.Bone(name, El(name), G(name), Quaternion.identity));
+            // c121.rig.json names only one spray (waist 4 → 7 → 8); the other (4 → 5 → 6) is a sibling strand.
+            var chain = new RigMap.Chain("Cloth.0", new[] { El("waist"), El("sprayR"), El("sprayR1") },
+                new[] { G("waist"), G("sprayR"), G("sprayR1") });
+            var map = RigMap.Create("c121", RigKind.Person, "test", b.Bones.Count, 14f, 0f, 9f, bones.ToArray(),
+                new[] { chain }, System.Array.Empty<RigMap.Socket>(), out string error);
+            Assert.IsNotNull(map, error);
+            return (b, map!);
+        }
+
+        [Test]
+        public void BothWeddingSpraysAreDriven()
+        {
+            // Owner report 1610_bvyt09 (B469): the feathers "still rotate weirdly". The map names one spray; the chain
+            // dropped the branching waist joint and drove that spray alone, so one spray swung and the other stood rigid
+            // beside it. Rule: when a chain's root joint carries other strands, each strand is its own chain.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var roots = new List<int>();
+                foreach (var s in specs) roots.Add(s.Bones[0]);
+                Assert.That(roots, Is.EquivalentTo(new[] { b.Index("sprayL"), b.Index("sprayR") }),
+                    "one chain per spray, none turning the waist");
+                foreach (var s in specs) Assert.That(s.BodyCollision && s.HairSpring, Is.True, "sprays are ornaments");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [TestCase(0.25f)]
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void WeddingSpraysReturnToTheirRestAfterRunsAndStops(float speed)
+        {
+            // Owner video (1610_bvyt09, x2 and x0.25): after each stop a spray flips up onto her shoulder blade and
+            // stays turned. The swinging arm shoved the tip past its cone (collision passes after the first ignored the
+            // cone) and the spring held it there. Rule: after N run/stop cycles at x0.25 to x4 the sprays are back at
+            // their authored direction once she stands, and never leave their cone on the way.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                Transform[] sprays = { b.ByName["sprayL"], b.ByName["sprayR"] };
+                Transform[] tips = { b.ByName["sprayL1"], b.ByName["sprayR1"] };
+                Transform hips = b.ByName[CanonicalRig.Hips];
+                var authored = new Vector3[2];
+                for (int k = 0; k < 2; k++)
+                    authored[k] = hips.InverseTransformDirection(tips[k].position - sprays[k].position).normalized;
+                Transform lua = b.ByName[CanonicalRig.LeftUpperArm], rua = b.ByName[CanonicalRig.RightUpperArm];
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], rul = b.ByName[CanonicalRig.RightUpperLeg];
+
+                float frame = 1f / 60f, dt = frame * speed;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                // Standing (arms hanging) the sprays settle where the arms let them; that is the rest they must return to.
+                for (float t = 0f; t < 1.5f; t += dt) cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                var standing = new Vector3[2];
+                for (int k = 0; k < 2; k++)
+                    standing[k] = hips.InverseTransformDirection(tips[k].position - sprays[k].position).normalized;
+                float gameT = 0f, worstMoving = 0f, worstRest = 0f;
+                var where = new System.Text.StringBuilder();
+                var moving = new System.Text.StringBuilder();
+                const int cycles = 6;
+                const float runFor = 0.8f, standFor = 1.2f;
+                for (int c = 0; c < cycles; c++)
+                {
+                    float start = gameT;
+                    while (gameT < start + runFor + standFor)
+                    {
+                        gameT += dt;
+                        float local = gameT - start;
+                        bool running = local < runFor;
+                        float ph = 2f * Mathf.PI * local / 0.6f;
+                        // Running: she moves forward and turns a little, the arms swing hard in towards the hips and the
+                        // legs stride; standing: everything still at the bind pose.
+                        float run = running ? 1f : 0f;
+                        // About 30 units/s (two body heights a second, her field run) and a sharp turn each cycle; she stops
+                        // dead, facing a new way, as the owner's run/stop clip does.
+                        float heading = (c % 2 == 0 ? 1f : -1f) * 70f * Mathf.Clamp01(local / 0.25f);
+                        b.Root.transform.rotation = Quaternion.Euler(0f, heading, 0f);
+                        b.Root.transform.position += b.Root.transform.rotation * Vector3.back * (run * 30f * dt);
+                        lua.localRotation = Quaternion.Euler(run * 50f * Mathf.Sin(ph), 0f, run * 25f);
+                        rua.localRotation = Quaternion.Euler(-run * 50f * Mathf.Sin(ph), 0f, -run * 25f);
+                        lul.localRotation = Quaternion.Euler(run * 40f * Mathf.Sin(ph), 0f, 0f);
+                        rul.localRotation = Quaternion.Euler(-run * 40f * Mathf.Sin(ph), 0f, 0f);
+                        cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                        for (int k = 0; k < 2; k++)
+                        {
+                            Vector3 d = hips.InverseTransformDirection(tips[k].position - sprays[k].position).normalized;
+                            float cone = Vector3.Angle(authored[k], d);
+                            if (cone > worstMoving && moving.Length < 300) moving.Append($" c{c}s{k}@{local:F2}:{cone:F1}");
+                            worstMoving = Mathf.Max(worstMoving, cone);
+                            if (local > runFor + standFor - 0.15f)
+                            {
+                                float a = Vector3.Angle(standing[k], d);
+                                if (a > worstRest && where.Length < 300) where.Append($" c{c}s{k}:{a:F1}");
+                                worstRest = Mathf.Max(worstRest, a);
+                            }
+                        }
+                    }
+                }
+                // A feather spray is stiff: it sways a little round its authored direction and never swings up over the
+                // shoulder blade, whatever the arm or a stop does to it.
+                TestContext.WriteLine($"x{speed}: swing {worstMoving:F1} deg ({moving}), rest {worstRest:F1} deg ({where})");
+                Assert.Less(worstMoving, 25f, $"x{speed}: a spray swung off its authored direction:{moving}");
+                Assert.Less(worstRest, 4f, $"x{speed}: after a stop a spray rests off where it stood by{where}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void AnArmPressedIntoASprayNeverPushesItPastItsCone()
+        {
+            // Owner video (1610_bvyt09, x0.25): a spray flips up over her shoulder blade when an arm comes down on it.
+            // CollideBody kept the cone on its first pass only ("the body wins" after that), so an arm lying across an
+            // ornament shoved it round the arm and up, far past its swing limit, and the spring held it there. Rule: an
+            // ornament (sprung to its authored shape) never leaves its cone; the body yields instead.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                Transform hips = b.ByName[CanonicalRig.Hips];
+                Transform[] sprays = { b.ByName["sprayL"], b.ByName["sprayR"] };
+                Transform[] tips = { b.ByName["sprayL1"], b.ByName["sprayR1"] };
+                Transform[] arms = { b.ByName[CanonicalRig.LeftUpperArm], b.ByName[CanonicalRig.RightUpperArm] };
+                var authored = new Vector3[2];
+                for (int k = 0; k < 2; k++)
+                    authored[k] = hips.InverseTransformDirection(tips[k].position - sprays[k].position).normalized;
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float worst = 0f;
+                var where = new System.Text.StringBuilder();
+                // The arms sweep through every pose across the sprays: in towards the hips, forward and back over them.
+                for (int pose = 0; pose < 24; pose++)
+                {
+                    float inward = -10f + 5f * (pose % 6), swing = -45f + 30f * (pose / 6);
+                    for (int f = 0; f < 40; f++)
+                    {
+                        arms[0].localRotation = Quaternion.Euler(swing, 0f, -inward);
+                        arms[1].localRotation = Quaternion.Euler(swing, 0f, inward);
+                        cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    }
+                    for (int k = 0; k < 2; k++)
+                    {
+                        Vector3 d = hips.InverseTransformDirection(tips[k].position - sprays[k].position).normalized;
+                        float a = Vector3.Angle(authored[k], d);
+                        if (a > worst && where.Length < 300) where.Append($" s{k}@in{inward}/sw{swing}:{a:F1}");
+                        worst = Mathf.Max(worst, a);
+                    }
+                }
+                Assert.LessOrEqual(worst, 45.5f, $"an arm pushed a spray past its 45 deg cone:{where}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>
+        /// A wedding-dress back panel: a long chain from the hips hanging behind the legs (c121 Cloth.3/Cloth.5 shape:
+        /// 1.3-unit links that fan out and back).
+        /// </summary>
+        private static Body PanelBody(out int[] panel)
+        {
+            var ids = new List<string>();
+            var b = Build(body =>
+            {
+                Transform p = Node(body, "panel0", body.ByName[CanonicalRig.Hips], new Vector3(-0.6f, 0f, 1.6f));
+                ids.Add("panel0");
+                for (int k = 1; k <= 6; k++)
+                {
+                    p = Node(body, "panel" + k, p, new Vector3(0f, -1.35f, 0.18f));
+                    ids.Add("panel" + k);
+                }
+            });
+            panel = new int[ids.Count];
+            for (int i = 0; i < ids.Count; i++) panel[i] = b.Index(ids[i]);
+            return b;
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ARunningBackKickStaysBehindTheDressPanel(float speed)
+        {
+            // Owner reports 1437_bvyt09_2 and 1806_bvyt09_a (B469): the foot and the back of the leg poke through the
+            // back of the dress while running. The panel's authored side of the leg was read in the hips' frame, so
+            // with the thigh swung back and the shin kicked up that side pointed in front of or under them; only link
+            // tips were tested; and the foot had no capsule. Rule (every chain with a body behind it): no link of the
+            // panel is inside a thigh, shin or foot capsule, sampled along the whole link, at x1 and x4.
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform ul = b.ByName[CanonicalRig.LeftUpperLeg], ll = b.ByName[CanonicalRig.LeftLowerLeg],
+                    foot = b.ByName[CanonicalRig.LeftFoot], toes = b.ByName[CanonicalRig.LeftToes];
+                float frame = 1f / 60f, dt = frame * speed;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float worst = 0f;
+                var where = new System.Text.StringBuilder();
+                int frames = Mathf.RoundToInt(3f / dt);
+                for (int f = 1; f <= frames; f++)
+                {
+                    float t = f * dt, ph = 2f * Mathf.PI * t / 0.7f;
+                    // Running stride: the thigh swings -35..+30 deg; the knee bends up to 110 deg on the back swing, so
+                    // the shin and foot kick up behind her into the panel.
+                    float thigh = 32f * Mathf.Sin(ph);
+                    float knee = 55f + 55f * Mathf.Sin(ph - 1.6f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -8f * t);
+                    ul.localRotation = Quaternion.Euler(thigh, 0f, 0f);
+                    ll.localRotation = Quaternion.Euler(-knee, 0f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (f < 20) continue;
+                    float thighR = Mathf.Clamp(Vector3.Distance(ul.position, ll.position) * 0.33f, 0.08f, 1.35f);
+                    float shinR = Mathf.Clamp(Vector3.Distance(ll.position, foot.position) * 0.20f, 0.05f, 0.85f);
+                    float footR = shinR * 0.7f;
+                    for (int j = 0; j + 1 < panel.Length; j++)
+                    {
+                        Vector3 p0 = b.Bones[panel[j]].position, p1 = b.Bones[panel[j + 1]].position;
+                        for (int s = 1; s <= 4; s++)
+                        {
+                            Vector3 p = Vector3.Lerp(p0, p1, s / 4f);
+                            float dT = 0.98f * thighR - Vector3.Distance(p, Closest(p, ul.position, ll.position));
+                            float dS = 0.98f * shinR - Vector3.Distance(p, Closest(p, ll.position, foot.position));
+                            float dF = 0.98f * footR - Vector3.Distance(p, Closest(p, foot.position, toes.position));
+                            float depth = Mathf.Max(dT, Mathf.Max(dS, dF));
+                            if (depth > worst)
+                            {
+                                worst = depth;
+                                char which = depth == dT ? 'T' : depth == dS ? 'S' : 'F';
+                                if (where.Length < 400) where.Append($" f{f}j{j}s{s}{which}:{depth:F2}");
+                            }
+                        }
+                    }
+                }
+                // A tenth of a unit (about 1 cm on a 14-unit Yuna): the knee's crease at a 110 deg bend, where the thigh's
+                // and shin's capsules meet, keeps a few hundredths for a frame. HEAD was 1.1 units, the heel through.
+                Assert.That(worst, Is.LessThanOrEqualTo(0.1f), $"x{speed}: the leg pokes through the panel by{where}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void TheWeddingOutfitHasYunasHairProfile()
+        {
+            // Owner report 1811_bvyt09_a (B469): "add hair physics to the wedding-model hair". The hair path keys on
+            // the shown model id, and the wedding models (c043, c121; pool key c002>c121) had no profile.
+            foreach (var id in new[] { "c121", "c043", "c002>c121", "c002>c043", "c102>c121" })
+                Assert.That(FFXU.Runtime.Looks.Hair.PartyHairProfile.ForModel(id), Is.SameAs(FFXU.Runtime.Looks.Hair.PartyHairProfile.Yuna), id);
+            Assert.That(FFXU.Runtime.Looks.Hair.PartyHairProfile.ForModel("c122"), Is.Null);
+            Assert.That(FFXU.Runtime.Looks.Hair.PartyHairProfile.ForModel("c021"), Is.Null);
         }
     }
 }
