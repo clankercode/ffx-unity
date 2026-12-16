@@ -348,6 +348,16 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>Lane B447: forgets the kept body (a new cutscene death starts).</summary>
         internal void ForgetHeldBody() { _heldCount = 0; _heldSlot = -1; }
 
+        /// <summary>For EditMode checks: the points of the body kept for a cutscene death's later bursts.</summary>
+        internal int HeldBodyPoints => _heldCount;
+
+        /// <summary>For EditMode checks: keeps <paramref name="points"/> body points for <paramref name="slot"/>.</summary>
+        internal void HoldBodyForTest(ushort slot, int points)
+        {
+            _heldBody ??= new Vector3[Points];
+            _heldCount = Mathf.Clamp(points, 0, Points); _heldSlot = slot;
+        }
+
         /// <summary>
         /// How many pyreflies a fiend's body releases: the approved dozen up to <see cref="CountRadius"/> bulk radius,
         /// then <see cref="FliesPerRadius"/> more for every world unit beyond it, capped at <see cref="MaxFlies"/> so
@@ -1520,6 +1530,8 @@ namespace FFXU.Runtime.Effects.Remaster
             _meshDirty = false;
             _placedDirty = false;
             _builtValid = false;
+            // review (B447): a room change, the Classic switch and quit all come through here
+            ForgetHeldBody();
         }
 
         private void Enqueue(ScriptableRenderContext context, Camera camera)

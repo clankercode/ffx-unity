@@ -120,5 +120,27 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); }
         }
 
+        [Test]
+        public void TheHeldBodyIsLetGoWhenTheBurstsEndAndOnKill()
+        {
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                smoke.HoldBodyForTest(8, 10);
+                Assert.That(smoke.HeldBodyPoints, Is.EqualTo(10));
+                smoke.Kill();
+                Assert.That(smoke.HeldBodyPoints, Is.EqualTo(0), "a room change, F7 or quit (all Kill) let the body go");
+
+                var w = new CutsceneDeaths.Watcher();
+                w.Tick(Seymour(1, 1f, drawn: true), 1f / 30, null, smoke);
+                w.Tick(Seymour(2, 0.97f, drawn: true), 1f / 30, null, smoke);
+                smoke.HoldBodyForTest(8, 10);
+                for (uint u = 3; u < 60; u++) w.Tick(Seymour(u, 0.5f, drawn: false), 1f / 30, null, smoke);
+                var row = CutsceneDeaths.Rows[CutsceneDeaths.Find("mtgz02", "m142")];
+                Assert.That(w.Played, Is.EqualTo(row.Bursts));
+                Assert.That(smoke.HeldBodyPoints, Is.EqualTo(0), "the last burst lets the body go");
+            }
+            finally { smoke.Dispose(); }
+        }
     }
 }
