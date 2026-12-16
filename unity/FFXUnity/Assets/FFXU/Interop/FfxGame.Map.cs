@@ -8,6 +8,12 @@ namespace FFXU.Interop
     public sealed partial class FfxGame
     {
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_map_place(IntPtr g, uint room, int triangle, float x, float z);
+
+        public bool PlaceOnMap(int room, int triangle, float x, float z) =>
+            IsDevBuild && _game != IntPtr.Zero && ffxu_map_place(_game, (uint)room, triangle, x, z) == 1;
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_save_place(IntPtr g);
 
         /// <summary>
@@ -101,6 +107,52 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero) return false;
             uint cap = bitmap != null ? (uint)bitmap.Length : 0u;
             return ffxu_map_fog(_game, lastGeneration, out info, bitmap, cap) != 0;
+        }
+
+        /// <summary>
+        /// Lane B436: one Jecht Sphere a room's event script places (<c>ffxu_jecht_sphere</c> in
+        /// <c>ffx_unity_map.h</c>): where it stands in field space (y down), its bit of the save's sphere flags,
+        /// whether the save holds that bit, and whether the game shows the sphere now.
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct JechtSphere
+        {
+            public float X, Y, Z;
+            public uint Bit, Taken, Shown;
+
+            public bool IsTaken => Taken != 0;
+            public bool IsShown => Shown != 0;
+        }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_jecht_spheres(IntPtr g, ushort map, [Out] JechtSphere[] out_, uint cap);
+
+        /// <summary>
+        /// Lane B436: copies up to <c>into.Length</c> placed spheres of room <paramref name="map"/> into
+        /// <paramref name="into"/>. -2 while the room's script is still being read (ask again), -1 with no game
+        /// running or no archive open (also for a room number that is not a <c>u16</c>), else the room's count.
+        /// </summary>
+        public int ReadJechtSpheres(int map, JechtSphere[] into)
+        {
+            if (_game == IntPtr.Zero || into == null || into.Length == 0 || map < 0 || map > 0xffff) return -1;
+            return ffxu_jecht_spheres(_game, (ushort)map, into, (uint)into.Length);
+        }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_jecht_sphere_progress(IntPtr g, out int taken, out int total, out uint mask);
+
+        /// <summary>
+        /// Lane B436: 1 with how many placed spheres the save holds (<paramref name="taken"/>), how many are placed
+        /// (<paramref name="total"/>) and which (bit n of <paramref name="mask"/> is sphere n's flag); 0 with no
+        /// game running.
+        /// </summary>
+        public int ReadJechtSphereProgress(out int taken, out int total, out int mask)
+        {
+            taken = total = mask = 0;
+            if (_game == IntPtr.Zero) return 0;
+            int ok = ffxu_jecht_sphere_progress(_game, out taken, out total, out uint bits);
+            mask = unchecked((int)bits);
+            return ok;
         }
     }
 }

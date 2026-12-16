@@ -4035,3 +4035,85 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
   (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
   and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
+
+- **B446 mod-actions-scroll LANDED 09ed8f75b** (lead review: land with follow-ups, 1 fix 5c46b7a73: description 16 px
+  in a 44 px box, status 15 px in 22 px; 90/90). Rich rows and inline buttons pick on mouse PointerMove only, so a
+  scroll under a still pointer no longer moves the cursor back. Owner check 408. Follow-up: the lane's stills predate
+  the size fix.
+
+- **B452 capture-count LANDED 1eff56f82** (glm54 review: land with follow-ups, fix 8f9b23444: a kept place answers
+  only for the fiend kind drawn there; 321/321). `CAPTURED n/10` over the fiend. Owner check 407. Follow-ups:
+  (1) two fiends of one kind in one battler number inside the 1 s grace can't be told apart (needs a per-number
+  generation or identity hash); a capture the badge missed (mod reload) words one count low; (2) the frame allocates
+  ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
+  (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
+  drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
+
+- **B403 game-text-key-icons LANDED f404da311** (lead review: land with follow-ups, fix f34b2c33e: key badges placed
+  only when their inputs change, 4 → 0 allocations a game update; 268/269). A button code in a message window's text
+  is a glyph run with a badge on the baseline (`KeyRunText`, `MessageView.Rich`); 2622 codes in 8 languages
+  (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
+  game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
+  before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
+
+- **B455 clip-end-of-frame LANDED 753a29227** (lead review: land with follow-ups). `FrameClip.Frame` refuses a frame
+  taken before the frame's cameras finish (counted `refused` in `frames.csv` and the trailer, warned once); the airship
+  radar and follow-smooth clips now capture after `WaitForEndOfFrame`; `EndOfFrameScan` pins every call (25 calls,
+  2 off before, 0 after). Batch 76 POSTLAND OK 113/113. Follow-ups: (1) 139 other immediate `ScreenCapture` calls in
+  Runtime, 39 off the end-of-frame path: one shared recorder; (2) ~20 clip log lines omit `refused`; (3) the scan
+  misses a clip reached by a cast.
+
+- **B466 minimap-dev-menu LANDED 8ef7205bd** (gpt-6.3-astra lane, lead review: land with follow-ups). `~`/pad Y in the
+  open room map slides in a Field Tools card (dev builds only): "Drag to teleport" switch, Place player, Copy position,
+  Copy room ID. Native `ffxu_map_place` runs at the parked boundary behind B66's gate and checks the triangle, its kind
+  and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
+  Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
+  fire on resume after a drop.
+
+- **B445 room-flags LANDED 70388e270** (Opus-high review: land with follow-ups, 4 fixes). Cause of the shut Via
+  Purifico gate: the game's own one-way flag save+0x1f8 in bvyt0900. Mod API 34 (room flag reads + typed set) and the
+  Room Flags cheat mod. Batch 78 POSTLAND OK (native, compile, 641/642, 1 skip). Owner check 411. Follow-ups: (1) room
+  warp/room graph warn when a one-way flag keeps the arrival door shut; (2) rows capped at 30 a room; (3)
+  `SHARED_STORY_BYTES` kept honest only where the game is installed.
+
+- **B453 esc-menu-shell LANDED 83f3397d0** (Opus-high review: land with follow-ups, merge + restored guard + capture
+  fix). `ShellChrome`: breadcrumb, Back/Close, clickable key badges, corner fix, on every FFXU window. Batch 78
+  POSTLAND OK. Owner check 412. Follow-ups: (1) `ShellBack` during a pending Change-parameters request matches Esc;
+  do both in `Back()` if either should wait; (2) pc-menu bench open_* gates flip run to run on x-left: median of
+  several opens before gating.
+
+- **B422 grant-party-window LANDED b0aa79d51** (glm-5.4 lane; lead review: land with follow-ups, fix 05f11da3b windows
+  on the Esc menu's layer draw opaque, alpha 235 let ~25% of page text through). Mod API 35: `pc_menu` windows,
+  `closable`/`on_close`, `remember`, the `table` item, `ffxu.party.progress()`, `party_changed`, `ffxu.menu.toggle`;
+  mod page output box; Grant AP 4.0.0 Party Status window. Batch 79 POSTLAND OK (native, compile, 895/895). Owner
+  check 413. Follow-ups: (1) `remember` is session-only (owner question in 413); (2) the lane's stills predate the
+  opacity fix.
+
+- **B444 sphere-playback-control LANDED e50bb3b54** (Opus-high review: land with follow-ups, fix a968229a0 the
+  leader-drawn run counts game updates, not frames). `SceneHold` treats a field with control on but no leader drawn
+  for 10 updates (save availability 2, no battle/menu/room change) as a scene: FFXU cameras, viewport, click-to-move,
+  map, skip button, bug reports and Lua `control` see no control. 1/395 owner snapshots held (the sphere). Batch 79
+  POSTLAND OK. Owner check 414. Follow-ups: (1) gemm0100 sphere (ChrHide then ControlEnable) live; (2) headless sweep
+  of every developer save for "scene hold: on"; (3) mouse look isn't suppressed (no effect today);
+  (4) `PoseSelfTest.WatchClip` writes JPEG rows bottom first (upside-down clips; clip tool, B455 area).
+
+- **B456 skip-selftest-flakes LANDED cb840e876** (glm-5.4 lane; Opus-medium review: land with follow-ups, fixes
+  eeb9403ab the trace line no longer empties the game's answer queue, 341c24f87 the restart wait is a tested rule and a
+  planted refusal still fails). Cutscene-skip self-test restarts wait for a frame the skip's start rule takes; the
+  host-cost harness waits for `FieldBack` and fails at once on the game's refusal. Batch 80 POSTLAND OK 138/138.
+  Follow-ups: (1) **7b@4 third battle never taken**: `g_BtlExe` stays 1 for 600 updates with `BTL_STATUS` 0 on bsil00
+  after a battle that ended at ×2; either `MsBattleExe` returns without starting (set_index size 0 / read manager busy)
+  or `MsBattleProcess` never runs (exec frames 0). Next: a native probe on MsBattleExe entry/return + exec frames;
+  (2) save 72 skip self-test times out on wall time when the player draws at ~1.3 fps: budget in game updates, or
+  find the slow draw (one `--exclusive` run); (3) the `selftest-timeout` FAIL line should print updates/s and fps.
+
+- **B457 save-editor-4 LANDED 3cbff2ae5** (Opus-high review: land with follow-ups, fix 1ef215bb6 Summoner's Soul,
+  Aeon's Soul and 0xa022 need confirm: the game's Aeons menu checks them). Native `save_editor/items.rs`: read
+  sections items/key_items/primers, typed edits through the game's own add/use/set/reset paths on slice 1's gate; Mod
+  API 36 (`ffxu.save.items/key_items/primers`, `ffxu.cheats.save_set_*`, `ffxu.data.key_item_name`); the Save
+  Editor's three-tab window built by `ffxu.task`. Batch 81 POSTLAND OK (native, compile, 381/381). Owner check 415.
+  Follow-ups: (1) toasts cover a centred mod window; (2) "v" fold mark (B460); (3) Mods-page cap 32 (31 used): raise
+  with a new API in slice 5; (4) the lists self-test could also release/re-hold Aeon's Soul live.

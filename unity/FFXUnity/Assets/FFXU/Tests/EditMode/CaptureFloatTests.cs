@@ -1,6 +1,7 @@
 // FFXU (lane B412, capture-float): EditMode tests for mod API 32 (ffxu.float_word) and the bundled capture-helper's
 // CAPTURED word: a mod on an older API does not see the call, its arguments are checked, queued words go when the mod
 // stops or clears its HUD, and the mod floats CAPTURED only when the game's arena count for a fiend it showed goes up.
+// Lane B452: the word names its capture (CAPTURED 7/10: the count after it over the arena's maximum).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -132,6 +133,22 @@ namespace FFXU.Tests.EditMode
             return host;
         }
 
+        /// <summary>
+        /// Lane B452: the bundled mod as a user copy with <paramref name="tail"/> appended to its chunk, so the tail
+        /// can call the mod's local word function (a local of a chunk is in scope at its end). Loaded as any user mod.
+        /// </summary>
+        private ModHost LoadCaptureHelperWithTail(string tail)
+        {
+            string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", Helper);
+            if (!File.Exists(Path.Combine(bundled, "main.lua"))) Assert.Ignore("capture-helper mod missing");
+            string dir = Path.Combine(_modsDir, Helper);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
+            File.WriteAllText(Path.Combine(dir, "main.lua"), File.ReadAllText(Path.Combine(bundled, "main.lua")) + "\n" + tail);
+            return CreateHost();
+        }
+
         private void AddFiend(int index, int arena, int captures) =>
             _state.Battlers.Add(new ModBattler { Index = index, Enemy = true, Name = "Fiend", ArenaId = arena, Captures = captures });
 
@@ -184,7 +201,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(33));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(37));
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 
@@ -362,6 +379,157 @@ namespace FFXU.Tests.EditMode
         // ---- the bundled capture-helper ------------------------------------------------------------------------------
 
         [Test]
+        public void WordTextNamesTheCaptureOverTheMaximum()
+        {
+            // The mod's own pure function, called once per case from a tail this test appends to a copy of its chunk:
+            // one log line per case, in order
+            var cases = new (string Args, string Want)[]
+            {
+                ("7, 10", "CAPTURED 7/10"), // the seventh capture of ten
+                ("1, 10", "CAPTURED 1/10"),
+                ("10, 10", "CAPTURED 10/10"), // a row this capture fills
+                ("3, 5", "CAPTURED 3/5"), // another maximum
+                ("123, 456", "CAPTURED 123/456"), // the longest word ffxu.float_word takes
+                ("1234, 5678", "CAPTURED"), // past it: the word alone, never a word the call refuses
+                ("nil, 10", "CAPTURED"),
+                ("7, nil", "CAPTURED"),
+                ("'7', 10", "CAPTURED"),
+                ("7.5, 10", "CAPTURED 7/10"),
+                ("-1, 10", "CAPTURED"),
+                ("0/0, 10", "CAPTURED"),
+                ("7, math.huge", "CAPTURED"),
+            };
+            var lua = new System.Text.StringBuilder("-- (a test's tail: it calls the word function once)\nlocal said = false\n"
+                + "ffxu.on('update', function()\n  if said then return end\n  said = true\n");
+            foreach (var c in cases) lua.Append("  ffxu.log(word_text(").Append(c.Args).Append("))\n");
+            lua.Append("end)\n");
+            var host = LoadCaptureHelperWithTail(lua.ToString());
+            var mod = host.Find(Helper);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var logs = _services.LogsByMod[Helper];
+            Assert.That(logs.Count, Is.EqualTo(cases.Length + 1), "the host's load line, then one line per case: " + string.Join(" | ", logs));
+            for (int i = 0; i < cases.Length; i++)
+                Assert.That(logs[i + 1], Is.EqualTo(cases[i].Want), $"word_text({cases[i].Args})");
+            foreach (var c in cases)
+                Assert.That(c.Want.Length, Is.LessThanOrEqualTo(ModHost.FloatWordTextMaxLength), c.Want);
+        }
+
+        [Test]
+        public void CaptureHelperNamesTheCaptureInTheWord()
+        {
+            // The sixth capture of a kind, at 6: the word says 7/10, the count after it over the arena's maximum
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 6);
+            SetEnemy(0, dead: true, captures: 7);
+            ArenaCount(13, 7);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            var w = host.HudWords[0];
+            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo((Helper, 20, "CAPTURED 7/10")));
+            Assert.That(w.Style, Is.EqualTo(ModHudWordStyle.Ring));
+            Assert.That(host.Find(Helper).Running, Is.True, host.Find(Helper).Error);
+        }
+
+        [Test]
+        public void TwoOfAKindTakenInOneHitSaySixThenSevenInOrder()
+        {
+            // Two of a kind at 5, both killed by one hit: the arena takes both (5 to 7). The words go in battler
+            // order, the first for the sixth capture and the second for the seventh.
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 5);
+            AddFiend(21, 13, 5);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            SetEnemy(0, dead: true, captures: 7);
+            SetEnemy(1, dead: true, captures: 7);
+            ArenaCount(13, 7);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(2), "one word per capture the arena took");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 6/10")), "said first");
+            Assert.That((host.HudWords[1].Battler, host.HudWords[1].Text), Is.EqualTo((21, "CAPTURED 7/10")), "said second");
+
+            // The same two seen dying before the arena's count rises: the words wait for it, and come out the same
+            var host2 = LoadCaptureHelper();
+            _state.Battlers.Clear();
+            EnterBattle(host2, 20, 13, 5);
+            ArenaCount(13, 5); // the arena's counts outlive a battle in this state: the row starts at 5 again
+            AddFiend(21, 13, 5);
+            EnemiesChanged(host2);
+            EnemiesChanged(host2);
+            _state.Battlers.Clear();
+            EnemiesChanged(host2);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(0), "nothing is said before the count has moved");
+            ArenaCount(13, 7);
+            host2.Fire(ModEvent.CapturesChanged);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(2));
+            Assert.That((host2.HudWords[0].Battler, host2.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 6/10")));
+            Assert.That((host2.HudWords[1].Battler, host2.HudWords[1].Text), Is.EqualTo((21, "CAPTURED 7/10")));
+
+            // Three of a kind at 5 killed together, the row taking two (5 to 7): two words, the third owes nothing
+            var host3 = LoadCaptureHelper();
+            _state.Battlers.Clear();
+            EnterBattle(host3, 20, 13, 5);
+            ArenaCount(13, 5);
+            AddFiend(21, 13, 5);
+            AddFiend(22, 13, 5);
+            EnemiesChanged(host3);
+            EnemiesChanged(host3);
+            _state.Battlers.Clear();
+            ArenaCount(13, 7);
+            _state.Update = 2;
+            host3.Fire(ModEvent.EnemiesChanged);
+            host3.Fire(ModEvent.CapturesChanged);
+            Assert.That(host3.HudWords.Count, Is.EqualTo(2));
+            Assert.That((host3.HudWords[0].Battler, host3.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 6/10")));
+            Assert.That((host3.HudWords[1].Battler, host3.HudWords[1].Text), Is.EqualTo((21, "CAPTURED 7/10")));
+        }
+
+        [Test]
+        public void EachCaptureOfAKindInTheBattleGetsItsOwnWord()
+        {
+            // Two of a kind at 3: one is taken, and the other some turns later (3 to 4, then 4 to 5). The second
+            // capture owes its word as the first did (lane B452: B412's mod said one word a row a battle).
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            AddFiend(21, 13, 3);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            SetEnemy(0, dead: true, captures: 4);
+            SetEnemy(1, dead: false, captures: 4); // the game reports the kind's count for the survivor too
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            Assert.That(host.HudWords[0].Battler, Is.EqualTo(20));
+            Assert.That(host.Badges.Find(Helper, 21, "capture")?.Text, Is.EqualTo("C 4/10"), "the other's badge reads the new count");
+
+            SetEnemy(1, dead: true, captures: 5);
+            ArenaCount(13, 5);
+            _state.Update = 3;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(2), "the second capture of the kind has its own word");
+            Assert.That(host.HudWords[1].Battler, Is.EqualTo(21), "over the fiend that was captured");
+            Assert.That((host.HudWords[0].Text, host.HudWords[1].Text), Is.EqualTo(("CAPTURED 4/10", "CAPTURED 5/10")),
+                "the arena's count after each capture");
+
+            // A third of the kind (4) that dies without a capture: the count does not move, so no word
+            AddFiend(22, 13, 5);
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            SetEnemy(2, dead: true, captures: 5);
+            _state.Update = 4;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(2), "an ordinary kill after a capture is no capture");
+        }
+
+        [Test]
         public void CaptureHelperRunsOnApi32AndHoldsNoUpdateOrFrameHandler()
         {
             var host = LoadCaptureHelper();
@@ -387,7 +555,7 @@ namespace FFXU.Tests.EditMode
 
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "a captured fiend gets one CAPTURED word");
             var w = host.HudWords[0];
-            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo((Helper, 20, "CAPTURED")));
+            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo((Helper, 20, "CAPTURED 4/10")), "3 to 4: the fourth of ten");
             Assert.That(w.Style, Is.EqualTo(ModHudWordStyle.Ring), "the soft ring is the default effect");
 
             // The arena's own event, right after, must not say it again
@@ -414,7 +582,7 @@ namespace FFXU.Tests.EditMode
             _state.Update = 2;
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "the row the badge showed is remembered");
-            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED")));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
 
             // Then the arena's own event, the fiend leaving the list, and another enemy event: still the one word
             host.Fire(ModEvent.CapturesChanged);
@@ -438,7 +606,7 @@ namespace FFXU.Tests.EditMode
             ArenaCount(13, 4);
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1));
-            Assert.That(host.HudWords[0].Battler, Is.EqualTo(20));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
 
             // A count that never rises (a kill by a weapon without Capture) says nothing
             var host2 = LoadCaptureHelper();
@@ -535,6 +703,35 @@ namespace FFXU.Tests.EditMode
             _state.Update = 2;
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "9 to 10 is a capture");
+            Assert.That(host.HudWords[0].Text, Is.EqualTo("CAPTURED 10/10"), "the capture that fills the row names its maximum");
+        }
+
+        [Test]
+        public void AKindAtTenOrMoreIsNeverWordedHoweverItsRowCountMoves()
+        {
+            // The arena keeps ten of a kind (the game counts no capture past that: its own rule, MsMonsterCapture). A
+            // fiend at 10 has no badge and is never tracked, so nothing is said for it whatever its row's count does:
+            // there is no eleventh capture to name, and none is named as one.
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 9);
+            AddFiend(21, 14, 10);
+            AddFiend(22, 15, 11); // a kind an edited arena keeps past its maximum
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            Assert.That(host.Badges.Find(Helper, 21, "capture"), Is.Null, "a full kind has no badge");
+            Assert.That(host.Badges.Find(Helper, 22, "capture"), Is.Null, "nor has one past its maximum");
+            SetEnemy(0, dead: true, captures: 10);
+            SetEnemy(1, dead: true, captures: 11);
+            SetEnemy(2, dead: true, captures: 12);
+            ArenaCount(13, 10);
+            ArenaCount(14, 11);
+            ArenaCount(15, 12);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "only the tracked fiend's capture is said");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 10/10")), "the tenth, which fills its row");
+            Assert.That(host.Find(Helper).Running, Is.True, host.Find(Helper).Error);
         }
 
         [Test]
@@ -555,8 +752,9 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.EnemiesChanged);
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "one slot left: one word");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 10/10")), "the lower battler has the word: the tenth capture");
 
-            // With room for both: two words
+            // With room for both (3 to 5): two words, the fourth and the fifth
             var host2 = LoadCaptureHelper();
             _state.Battlers.Clear();
             EnterBattle(host2, 20, 16, 3);
@@ -571,6 +769,8 @@ namespace FFXU.Tests.EditMode
             Assert.That(host2.HudWords.Count, Is.EqualTo(2));
             Assert.That(Count(host2.HudWords, 20), Is.EqualTo(1));
             Assert.That(Count(host2.HudWords, 21), Is.EqualTo(1));
+            Assert.That((host2.HudWords[0].Battler, host2.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
+            Assert.That((host2.HudWords[1].Battler, host2.HudWords[1].Text), Is.EqualTo((21, "CAPTURED 5/10")));
         }
 
         [Test]
@@ -596,6 +796,7 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "one capture, one word");
             Assert.That(host.HudWords[0].Battler, Is.EqualTo(21), "over the fiend that was captured, not the one that left");
+            Assert.That(host.HudWords[0].Text, Is.EqualTo("CAPTURED 4/10"));
         }
 
         [Test]
@@ -637,7 +838,7 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.EnemiesChanged);
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "one capture, one word");
-            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED")));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")));
         }
 
         [Test]
@@ -657,6 +858,8 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(2));
             Assert.That((Count(host.HudWords, 20), Count(host.HudWords, 21)), Is.EqualTo((1, 1)));
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 4/10")), "each kind its own count");
+            Assert.That((host.HudWords[1].Battler, host.HudWords[1].Text), Is.EqualTo((21, "CAPTURED 8/10")));
         }
 
         [Test]

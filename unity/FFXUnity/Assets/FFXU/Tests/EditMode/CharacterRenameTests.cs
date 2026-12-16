@@ -290,5 +290,36 @@ namespace FFXU.Tests.EditMode
                     : $"#{index}";
             public string GearName(uint gearNameRec) => "";
         }
+
+        [Test]
+        public void TheRenamePageWearsTheShellAndItsBadgesTakeClicks()
+        {
+            var view = new CharacterRenameView();
+            bool closed = false;
+            int all = 0;
+            view.Closed += () => closed = true;
+            view.Open(MakeCatalog(withAeons: false), pad: false, playStation: false);
+
+            Assert.That(view.HeaderForTest.Text, Is.EqualTo("FFX Unity › Rename characters"));
+            Assert.That(view.HeaderForTest.LinkCount, Is.EqualTo(1));
+            Assert.That(view.HelpTextForTest, Does.StartWith("[Esc] Back"), view.HelpTextForTest);
+            Assert.That(view.HelpTextForTest, Does.Contain("[Enter] Rename"));
+            Assert.That(view.HelpTextForTest, Does.Not.Contain("Esc]  "), "no doubled spaces in the badges");
+
+            view.SetPad(true, playStation: false);
+            Assert.That(view.HelpTextForTest, Does.StartWith("[B] Back"), view.HelpTextForTest);
+            view.SetPad(true, playStation: true);
+            Assert.That(view.HelpTextForTest, Does.StartWith("[○] Back"), view.HelpTextForTest);
+
+            // × closes the whole menu where the owner wired it, and leaves the page itself otherwise.
+            view.CloseAll = () => all++;
+            view.HeaderForTest.Close();
+            Assert.That(all, Is.EqualTo(1));
+            view.CloseAll = null;
+
+            Assert.That(view.KeysForTest.ClickForTest(0), Is.True, "the Back badge takes a click");
+            Assert.That(closed, Is.True);
+            Assert.That(view.IsOpen, Is.False);
+        }
     }
 }

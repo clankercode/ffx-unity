@@ -139,6 +139,69 @@ namespace FFXU.Tests
             Assert.That(CutsceneSkipSelfTest.SceneArrived(new Snapshot { World = new World { Map = 70, SceneLoading = true } }), Is.False);
         }
 
+        // Lane B456: the cancel-and-restart step of the skip self-check.
+        [Test]
+        public void TheRestartWaitsForAFrameTheSceneTakesASkipIn()
+        {
+            // The fault: the restart was demanded in the frame after the start, on whatever the scene showed there. A
+            // moment's control in the scene, or a menu the running skip taps through, refused it (Ignored) while the
+            // skip still ran; the frame the start's own rule accepts again is the one it waits for.
+            Assert.That(CutsceneSkipSelfTest.RestartReady(inTheScene: true, playerControl: false, startable: true), Is.True,
+                "the scene, no control, the start rule: cancel and restart");
+            Assert.That(CutsceneSkipSelfTest.RestartReady(true, playerControl: true, startable: true), Is.False,
+                "a moment's control in the scene");
+            Assert.That(CutsceneSkipSelfTest.RestartReady(true, false, startable: false), Is.False,
+                "a menu or a choice up: the start rule refuses");
+            Assert.That(CutsceneSkipSelfTest.RestartReady(inTheScene: false, playerControl: false, startable: true), Is.False,
+                "the scene ended, or another map loads");
+        }
+
+        [Test]
+        public void ARefusedRestartStillFailsAndOnlyALateOneIsWaitedFor()
+        {
+            // B456 review (masking): the wait must not turn a restart the scene refuses into a pass. Planted refusals: a
+            // frame the start rule never takes fails once the wait runs out; a skip that ended on its own fails at once.
+            const double limit = CutsceneSkipSelfTest.RestartWaitSeconds;
+            Assert.That(CutsceneSkipSelfTest.RestartWait(ready: true, skipping: true, waited: 0),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Go), "a frame the start rule takes: cancel and restart");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, true, limit * 0.5),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Wait), "late, within the wait");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, true, limit + 0.01),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Refused), "planted: refused for longer than the wait fails");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, false, 0),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.SkipEnded), "planted: the skip ended by itself fails at once");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, false, limit + 1),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.SkipEnded), "an ended skip is never waited for");
+            Assert.That(limit, Is.LessThanOrEqualTo(5), "the wait stays short (a stuck self-check stops within ~5 s)");
+        }
+
+        [Test]
+        public void ControlBackRefusesAStartThoughNothingElseDoes()
+        {
+            // The rule the restart waits on is the skip's own: control handed to the player inside the scene keeps a
+            // start out (the running skip goes on until its 15 updates of control have passed). The scene is a plain
+            // one: a blitzball script is never a cutscene, so the fixture's default event would refuse either way.
+            var scene = Scene(ev: "bj/bjyt0000");
+            scene.World.PlayerControl = false;
+            Assert.That(CutsceneSkip.CanStartInEngine(scene, false, false), Is.True, "the scene without control takes a skip");
+            var handed = Scene(ev: "bj/bjyt0000");
+            handed.World.PlayerControl = true;
+            Assert.That(CutsceneSkip.CanStartInEngine(handed, false, false), Is.False, "control handed to the player");
+        }
+
+        [Test]
+        public void TheCancelAndTheRestartComeAfterTheWaitInTheHarness()
+        {
+            string source = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+                "FFXU/Runtime/SelfTests/CutsceneSkipSelfTest.cs"));
+            int step = source.IndexOf("case 1:", System.StringComparison.Ordinal);
+            int wait = source.IndexOf("switch (RestartWait(", System.StringComparison.Ordinal);
+            int cancel = source.IndexOf("if (!ui.Pause.CancelCutsceneSkipForTest(game))", System.StringComparison.Ordinal);
+            Assert.That(step, Is.GreaterThanOrEqualTo(0), "the cancel-and-restart step");
+            Assert.That(wait, Is.GreaterThan(step), "waits for a startable frame");
+            Assert.That(cancel, Is.GreaterThan(wait), "and cancels only after that wait");
+        }
+
         [Test]
         public void DroppedTapScanDropsOnlyThatScanAndOnlyWhileSet()
         {

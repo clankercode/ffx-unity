@@ -62,6 +62,7 @@ mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scal
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
 mod map_jump; // lane B66 (room-warp)
+mod room_flags; // lane B445 (room-flags): save-byte flags that gate a room's doors, gates and lifts
 mod media;
 mod message_text;
 mod movie_eof;
@@ -77,6 +78,7 @@ mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one pr
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
+mod jecht_spheres; // lane B436 (jecht-sphere-map): the Jecht Spheres placed in the rooms
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census

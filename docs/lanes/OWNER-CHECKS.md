@@ -2829,6 +2829,76 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Please also look at it once in Classic (F7): the review could not run that view.
      Result:
 
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+
+407. **CAPTURED says which capture it was** (B452 capture-count). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and capture a fiend: the word over the fiend reads `CAPTURED 7/10`, the fiend kind's count after
+     the capture over ten, and should sit well over the fiend with both effects (*Soft ring* and *Net*). Kill two of a
+     kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
+     Result:
+
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
+     Result:
+
+409. **Game texts show a key badge, not a grey box** (B403 game-text-key-icons, f404da311, your 2026-12-16 reports).
+     Play with a keyboard, then an Xbox and a PlayStation pad, at Interface scale 100 % and 150 %. Wherever a game
+     message, choice, tutorial or blitzball help names a button (the Via Purifico "C: Confirm direction" hint, the
+     blitzball "Press C to select.", the tutorials, the warp list), the button is a small key badge in your device's
+     label and the look's key colour, on the words' baseline, with no grey box and no square brackets. Battle and menu
+     help lines still show `[X]` (B465).
+     Result:
+
+410. **Room map Field Tools: drag the player to a new spot** (B466 minimap-dev-menu, 8ef7205bd, your 2026-12-16
+     request). Dev build, in the field: M opens the room map, then ~ (pad Y) slides in Field Tools. With the switch off,
+     a drag orbits and the arrow can't be lifted. Turn on "Drag to teleport", drag the gold arrow (Shift/LB slows it),
+     try open sea (red ring, no drop), Esc or right-click cancels, then drop on floor. ~ closes only the tools; close
+     the map and walk on from the new spot. Also try Place player (arrows/stick, then Enter/A), Copy position and
+     Copy room ID. Pad, clipboard and camera/follower feel after a drop are untested.
+     Result:
+
+411. **Via Purifico gate: open a one-way gate again with Room Flags** (B445 room-flags, 70388e270, your report). In
+     Settings › Mods, turn on "Room Flags" and "Allow cheat mods". Load a save in the Via Purifico room where the gate
+     closed behind you, open Esc › Mods › Room Flags, and on the row "Map group 8 · save+0x1f8 = 1 · one-way" press
+     "Set 0 & reload". The room reloads and the gate is open again. Other rooms list their door, gate and lift flags
+     the same way; story flags other rooms also use are not listed.
+     Result:
+
+412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
+     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
+     something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
+     page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
+     then click ← Back: the rebinding stops. On a 4:3 window "Go to" appears in the left column.
+     Result:
+
+413. **Grant AP & Spheres: Party Status window** (B422 grant-party-window, b0aa79d51, your request). In Settings › Mods
+     turn on "Grant AP & Spheres" (and "Allow cheat mods"). Open Esc › Mods › Grant AP & Spheres and tick "Show party
+     status window": a Party Status table (S.Lv, S.Lv total, AP now / next with a bar) opens. It stays readable over
+     the Esc menu (no page text showing through), in the field and in battle. Drag it, close it with [×], tick the box
+     again: it reopens where you left it. Grant some AP: the rows update, and the mod's page shows the whole result in
+     its output box under the rows. Should the dragged spot be kept after you quit the game?
+     Result:
+
+414. **Yuna's sphere at the Mi'ihen agency plays as a scene** (B444 sphere-playback-control, e50bb3b54, your report).
+     Watch the sphere: WASD and clicks do nothing, the game's camera frames the scene, the room map stays off, a bug
+     report says cutscene, and walking in the field afterwards works. If you can, play it on a 120 Hz or faster
+     display: that is the case the review fix covers.
+     Result:
+
+415. **Save Editor: items, key items and Al Bhed Primers** (B457 save-editor-4, 3cbff2ae5, your request). In Settings ›
+     Mods turn on "Save Editor" and "Allow cheat mods". Esc › Mods › Save Editor › Items opens a window with three tabs.
+     Items: set a count, add an item you don't hold, remove one. Key Items: Summoner's Soul and Aeon's Soul show the
+     gold "game checks" mark; the first click is refused ("press again to confirm"), the second releases it; hold it
+     again and the Aeons menu's Customize/Learn rows come back. Jecht's Sphere releases in one click. Primers: toggle
+     one and watch the Primer Helper's count follow. Save, reload: the changes stay.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

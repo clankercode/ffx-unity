@@ -1561,9 +1561,9 @@ mod tests {
         /// `ModHost.ActionDescriptionLength`
         const DESCRIPTION: usize = 160;
         /// `ModHost.MaxActions`: the rows a mod may add, this mod's other ones included (the party row, seven
-        /// member rows and All 4)
+        /// member rows, All 4 and the status-window checkbox)
         const MAX_ACTIONS: usize = 32;
-        const OTHER_ROWS: usize = 9;
+        const OTHER_ROWS: usize = 10;
         /// how the mod joins a row's spheres on its label (`ROW_LABEL_SEP` in its main.lua)
         const ROW_SEP: &str = " · ";
         let lua =

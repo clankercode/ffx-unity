@@ -575,7 +575,9 @@ namespace FFXU.Runtime
                 : battle ? "a battle"
                 : s.Menus.MainMask != 0 || UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) || s.SphereGrid.Open ? "a game menu"
                 : Media.MovieView.Instance is { IsActive: true } ? "a movie"
-                : w.PlayerControl ? "the field (the player has control)" : "a cutscene or an event (the game has control)";
+                : SceneHold.PlayerControl(w) ? "the field (the player has control)"
+                : w.PlayerControl ? "a cutscene the game plays through a hidden walker (a recorded sphere; the game has control)"
+                : "a cutscene or an event (the game has control)";
             d.Settings.Add($"minimap {(minimap.Enabled ? "on" : "off")}, its markers {(minimap.Markers ? "on" : "off")}; speed level {s.Boosters.SpeedLevel}, " +
                 $"supercharge {(s.Boosters.Powerup ? "on" : "off")}, auto battle {(s.Boosters.AutoBattle ? "on" : "off")}");
             long a0 = Stopwatch.GetTimestamp();
