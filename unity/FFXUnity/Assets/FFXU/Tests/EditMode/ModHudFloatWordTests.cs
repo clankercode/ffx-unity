@@ -243,6 +243,31 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AHudViewMadeForWordsStaysOnceAGroupOrABadgeHasUsedIt()
+        {
+            // A view made only for float words goes once nothing needs it
+            bool forWords = true;
+            Assert.That(ModRuntime.HudViewGoes(true, ref forWords, 0, 0, 0, transient: true), Is.False, "a word playing");
+            Assert.That(ModRuntime.HudViewGoes(true, ref forWords, 0, 0, 1, transient: false), Is.False, "a word waiting");
+            Assert.That(forWords, Is.True, "nothing else has used the view yet");
+
+            // Once a HUD group or a badge has used it, it is a view like any other's: it stays, as before float words
+            Assert.That(ModRuntime.HudViewGoes(true, ref forWords, 1, 0, 0, transient: false), Is.False);
+            Assert.That(ModRuntime.HudViewGoes(true, ref forWords, 0, 1, 0, transient: false), Is.False);
+            Assert.That(ModRuntime.HudViewGoes(true, ref forWords, 0, 0, 0, transient: false), Is.False,
+                "not thrown away when the group and the badge are gone, to be made again for the next");
+            Assert.That(forWords, Is.False);
+
+            // Only a view there is, and only one made for words alone, can go
+            bool plain = false;
+            Assert.That(ModRuntime.HudViewGoes(true, ref plain, 0, 0, 0, transient: false), Is.False, "never made for words only");
+            bool gone = true;
+            Assert.That(ModRuntime.HudViewGoes(false, ref gone, 0, 0, 0, transient: false), Is.False, "no view to go");
+            bool words = true;
+            Assert.That(ModRuntime.HudViewGoes(true, ref words, 0, 0, 0, transient: false), Is.True, "nothing needs it: it goes");
+        }
+
+        [Test]
         public void FloatWordFollowsItsBattlerWhileItIsDrawnThenHoldsItsLastPlace()
         {
             using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"));

@@ -200,6 +200,22 @@ namespace FFXU.Modding
         public static bool HudViewForWordsMayGo(int groups, int badges, int words, bool transient) =>
             groups == 0 && badges == 0 && words == 0 && !transient;
 
+        /// <summary>Lane B412: a view made only for float words (no mod had a HUD group or a badge when it was made).</summary>
+        public static bool HudViewOnlyForWords(int groups, int badges) => groups == 0 && badges == 0;
+
+        /// <summary>
+        /// Lane B412: whether the runtime's HUD view goes this frame. Only a view that is there (<paramref name="hasView"/>)
+        /// and was made only for float words (<paramref name="forWords"/>) can go, and only once nothing needs a view
+        /// (<see cref="HudViewForWordsMayGo"/>). Once a HUD group or a badge has used such a view it is a view like any
+        /// other's and stays: <paramref name="forWords"/> is cleared, so the next of them does not make the view again.
+        /// </summary>
+        public static bool HudViewGoes(bool hasView, ref bool forWords, int groups, int badges, int words, bool transient)
+        {
+            if (!hasView || !forWords) return false;
+            if (!HudViewOnlyForWords(groups, badges)) forWords = false;
+            return forWords && HudViewForWordsMayGo(groups, badges, words, transient);
+        }
+
         /// <summary>
         /// Lane B412, for the live check: float words started since the mods came on, and words dropped because their
         /// battler was not on screen when they arrived (over every HUD view there has been).
@@ -448,15 +464,14 @@ namespace FFXU.Modding
             int groups = _host.HudGroups.Count, badges = _host.Badges.Badges.Count, words = _host.HudWords.Count;
             if (_hudView == null && HudViewWanted(groups, badges, words))
             {
-                // Lane B412: a mod that only floats words gets a view for as long as one has something to draw
-                _hudViewForWords = groups == 0 && badges == 0;
+                // Lane B412: a view made only for float words goes again once nothing needs it
+                _hudViewForWords = HudViewOnlyForWords(groups, badges);
                 _hudView = NewHudView();
             }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
             CountFloatWords();
-            // Lane B412: a group or a badge that arrived since keeps the view, like any other's
-            if (_hudViewForWords && _hudView != null
-                && HudViewForWordsMayGo(_host.HudGroups.Count, _host.Badges.Badges.Count, _host.HudWords.Count, _hudView.HasTransientContent(now)))
+            if (HudViewGoes(_hudView != null, ref _hudViewForWords, _host.HudGroups.Count, _host.Badges.Badges.Count,
+                _host.HudWords.Count, _hudView != null && _hudView.HasTransientContent(now)))
             {
                 _hudView.Dispose();
                 _hudView = null;
