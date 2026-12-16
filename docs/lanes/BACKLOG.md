@@ -4072,3 +4072,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
   Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
   fire on resume after a drop.
+
+- **B445 room-flags LANDED 70388e270** (Opus-high review: land with follow-ups, 4 fixes). Cause of the shut Via
+  Purifico gate: the game's own one-way flag save+0x1f8 in bvyt0900. Mod API 34 (room flag reads + typed set) and the
+  Room Flags cheat mod. Batch 78 POSTLAND OK (native, compile, 641/642, 1 skip). Owner check 411. Follow-ups: (1) room
+  warp/room graph warn when a one-way flag keeps the arrival door shut; (2) rows capped at 30 a room; (3)
+  `SHARED_STORY_BYTES` kept honest only where the game is installed.
+
+- **B453 esc-menu-shell LANDED 83f3397d0** (Opus-high review: land with follow-ups, merge + restored guard + capture
+  fix). `ShellChrome`: breadcrumb, Back/Close, clickable key badges, corner fix, on every FFXU window. Batch 78
+  POSTLAND OK. Owner check 412. Follow-ups: (1) `ShellBack` during a pending Change-parameters request matches Esc;
+  do both in `Back()` if either should wait; (2) pc-menu bench open_* gates flip run to run on x-left: median of
+  several opens before gating.

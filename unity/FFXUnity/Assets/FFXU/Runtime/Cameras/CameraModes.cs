@@ -292,7 +292,7 @@ namespace FFXU.Runtime.Cameras
             var scene = new CameraMath.Scene
             {
                 Battle = s.World.Battle,
-                PlayerControl = s.World.PlayerControl,
+                PlayerControl = SceneHold.PlayerControl(s.World), // lane B444: a held scene (a recorded sphere) is a scene
                 Menu = MenuUp(s),
                 Movie = Media.MovieView.Instance?.PictureVisible == true,
                 Scene3d = s.Camera.Scene3d,
@@ -351,11 +351,11 @@ namespace FFXU.Runtime.Cameras
             // (e.g. Sanubia's sand sphere, rain, snow, infinite shells) and drawMdl 0x10 winding tests match the drawn camera
             SyncOwnVfxCamera(host.Game, effective, camera);
             // lane B41: with the camera lock on, First person stays through talks and scenes; the leader is turned only while the player walks
-            TurnLeader(s.World.PlayerControl ? effective : CameraMode.Game, host);
+            TurnLeader(SceneHold.PlayerControl(s.World) ? effective : CameraMode.Game, host);
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
             // (lane B41: only while the player walks: with the camera lock on, a talk's choices keep their own arrows)
             GameInput.OwnModeDrawn = effective is CameraMode.Third or CameraMode.First;
-            GameInput.Turn = effective is CameraMode.Third or CameraMode.First && s.World.PlayerControl
+            GameInput.Turn = effective is CameraMode.Third or CameraMode.First && SceneHold.PlayerControl(s.World)
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
                 : GameInput.TurnIdentity;
             long camTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
