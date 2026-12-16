@@ -2914,6 +2914,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (4) To turn the hiding off: Settings › Mods › the Airship Helper card › "Hide when all destinations are found".
      Result:
 
+418. **Z cycles a mark back to empty** (B475 mark-cycle-fav, 9956aa140, your report from kino01). On the Equipment
+     page, pick a piece of gear and press Z four times: no mark, then For sale, then Favourite, then no mark again (the
+     favourite is cleared, not stuck). Set a favourite, save, reload: pressing Z still goes Favourite → none. A cleared
+     favourite is no longer kept out of auto-sale or pinned in shops.
+     Result:
+
+419. **Kimahri's mane, outfit cloth at speed, weapon grips** (B438 costume-cloth, 9d93a245a). Remastered look.
+     (1) Kimahri's mane and beard, close up: shaded, with no flat grey stripes, and no dark rim or halo against the
+     walls or sky. F7 to Classic: as before. (2) The FFX-2 or wedding outfits in battle at ×1 and ×4: scarves,
+     feathers and the skirt swing at game speed, stay on their own side of the legs and don't jump when the
+     character turns; hands grip the weapon instead of lying flat. Heeled shoes may still sink or float a little
+     (follow-up).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

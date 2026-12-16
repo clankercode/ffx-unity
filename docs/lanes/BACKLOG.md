@@ -4131,3 +4131,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   POSTLAND OK (344/344). Owner check 417. Follow-ups: (1) `SphereGridView` "Fill Empty Node" and `RoomGraphView`
   focused rows still write ▾/▸ as text: could use FoldMark; (2) third-party mods' own "> "/"v " prefixes stay text
   (documented); (3) no Classic picture of a folded title (no look-dependent path).
+- **B475 mark-cycle-fav LANDED 9956aa140** (lane 9afe0b950; MiniMax Flash read-only review: land with follow-ups,
+  lead doc fix 5aa9b90d7). `EquipmentMarksStore.SetMark`: any mark set to none leaves the store, a favourite too, so
+  Z cycles none → For sale → Favourite → none. Batch 84 POSTLAND OK. Owner check 418. Follow-ups: (1) SetMark
+  matches by slot only, so clearing a slot with a stale fingerprint removes it (as for-sale already did); (2) the
+  test could also assert the store's count is 0.
+- **B438 costume-cloth LANDED 9d93a245a** (lane 36572bb9e; Opus-high review: land with follow-ups, fix 33f7d84d9:
+  cloth takes the full game step, cap 0.25 s, up to 16 substeps, test `AScarfKeepsGameTimeAtFourTimesSpeed`). Hair
+  card cores get a depth-normals pass before SSAO (no flat grey mane, no halo); outfit cloth chain rules;
+  `RetargetFingers` for every canonical swap. Sweep 3/3 exact; filtered EditMode 346: 321/0/24 + 1 inconclusive
+  census; cost main +0.03/+0.11, render +0.04/+0.06, GPU +0.03/+0.03 ms, +8-9 draws. Batch 85 POSTLAND OK. Owner
+  check 419. Follow-ups: (1) heeled feet: nagi00_a repro, then anchor soles from the mesh in RetargetRig.Build;
+  (2) coupled-link scarf ends 0.26 off at ×4 (with B469); (3) stand-in mitten fingers don't curl; (4) bvyt11 shorts
+  glow, FFX-2 Yuna walk clip leading, model-detail clip mp4s upside down; (5) `xleft.sh run --headless` ignores
+  `--api glcore` silently: refuse or warn.
