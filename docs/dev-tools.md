@@ -1085,6 +1085,17 @@ end until 3 s after the field is back it logs, each frame, every texture created
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
+`--selftest-room-entry=DIR` (lane B479) is the same census on room entries: `--room-entry-rooms=SPEC,...` with each
+SPEC `SAVE:MAP[:ENT]` (load the developer save, jump to MAP by entrance ENT), `SAVE>MAP` (walk out of the save's room
+into MAP) or `SAVE:FROM[:ENT]>MAP` (jump to FROM, then walk into MAP); a map may be a room code (`kami04`). Each entry
+runs once per `--room-entry-looks=rem,cla` and `--room-entry-speeds=1,1.5`, from the first frame of the new room until
+`--room-entry-seconds=S` (3) after it is shown. Per entry, `DIR/TAG/` holds the texture census and flagged frames with
+their effect draws (`fx-flagged.txt`), `DIR/frames-TAG.tsv` a frame log (capture, growth-held and undrawn
+vertices, cover, whole-view brightness), `DIR/cells-TAG.tsv` a 16x9 brightness grid; `DIR/rooms.tsv` one line per entry
+(flagged frames, new textures, cell flicker, and `spike_frames`/`spike_max`: frames after the room is shown where a cell
+differs from both the frame before and after by 12+ the same way, i.e. one-frame flashes; a neighbour within 12 of
+it is skipped for the frame beyond, so a bad capture held for two drawn frames counts too). Walks turn encounters off
+(F3) first. `--room-entry-clip=N` keeps the first N frames as a clip (with `--fps-cap=60`).
 
 ### Summon bench and effect diagnostics (lane B271)
 
@@ -1107,7 +1118,9 @@ camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
 Two switches change effect draws for one run, to find which draw makes a fault. `--fx-skip=TEXT` leaves out of the
 effect build every draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`); always-1x draws (`AtOne`) and the
 falling-water shapes still draw. `--fx-hold-last-only` turns off the B271 and B296 exceptions of `GrowthHold`, so every
-growth is held for one update, as before. Use it for the "before" of a flicker or cost check. B296's exception covers
+growth is held for one update, as before. Use it for the "before" of a flicker or cost check. `--fx-blend-unwritten`
+(lane B479) lets the effect blend start from vertices that no drawn primitive uses (slots the game has not finished
+writing), as before B479, for the "before" of a one-frame flash check (kami04's mist rows). B296's exception covers
 quad batches that cross-fade by pairs, such as the Bevelle waterfall-foot splashes. For those effects, use
 `--falling-water-probe` with `--falling-water-warp`, `-probe-ids`, `-probe-trace`, `-probe-dump` and `-probe-clip`
 (see `Runtime/Look/FallingWater/README.md`).
