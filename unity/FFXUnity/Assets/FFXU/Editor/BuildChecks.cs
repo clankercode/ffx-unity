@@ -262,6 +262,18 @@ namespace FFXU.Editor
                 PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Application);
             else
                 Debug.LogWarning($"FFXU settings: no application icon at {iconPath}");
+            // 48 px and below read better from the small master (softer sea, lighter glow). Standalone slots of
+            // those sizes get it. Every larger slot is set to the main icon explicitly: a null slot is not scaled
+            // from the default icon, Unity fills it from the small one (the 256 px exe entry came out small-master).
+            var small = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/FFXU/Branding/FFXUIconSmall.png");
+            if (small != null && icon != null)
+            {
+                int[] sizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Standalone, IconKind.Application);
+                var slots = new Texture2D[sizes.Length];
+                for (int i = 0; i < sizes.Length; i++)
+                    slots[i] = sizes[i] <= 48 ? small : icon;
+                PlayerSettings.SetIcons(NamedBuildTarget.Standalone, slots, IconKind.Application);
+            }
             AssetDatabase.SaveAssets();
             PrintPlayerSettings();
         });

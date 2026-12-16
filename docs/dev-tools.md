@@ -1607,11 +1607,14 @@ macOS `.app` icns, and the Linux player's window/taskbar icon (`FFXUnity_Data/Re
 `Assets/FFXU/Tests/EditMode/AppIconTests.cs` fails when the default icon is unset, the texture is under 256 px, or
 the importer stops keeping it sharp (compression on, mipmaps off, alpha not transparency).
 
-- **Editing the art:** the SVG source lives outside the project, in `unity/FFXUnity/Branding/ffxu-icon.svg` (Unity
-  ignores it there; it must never end up inside `Assets/`). Re-render the PNG with
-  `rsvg-convert -w 1024 -h 1024 ffxu-icon.svg > FFXUIcon.png` (write it over `Assets/FFXU/Branding/FFXUIcon.png`;
-  Unity keeps the asset's GUID and the settings follow). Sizes 512/256/128/64/48/32/16 px for reference are
-  rendered the same way from the SVG.
+- **Editing the art:** the source is original and lives outside the project, in `unity/FFXUnity/Branding/` (Unity
+  ignores it there; it must never end up inside `Assets/`): Python scripts that draw everything (no fonts, no game
+  art; the night-sea `sky.npz` is generated from a fixed seed) plus `README.md`. Run `unity/FFXUnity/Branding/render.sh`
+  (needs numpy, Pillow, `rsvg-convert`, ImageMagick; writes to `Branding/out/`, git-ignored). It renders the
+  "Prism tails, plain letters" icon: copy `opt-prism-1024.png` over `Assets/FFXU/Branding/FFXUIcon.png` and
+  `opt-prism-small-1024.png` over `Assets/FFXU/Branding/FFXUIconSmall.png` (Unity keeps both GUIDs). The small master
+  (softer sea, lighter glow) feeds the Standalone 16/24/32/48 px icon slots, which `configure-splash` sets; larger
+  sizes are scaled by Unity from the default icon.
 - **Linux launcher entry:** `BuildChecks.BuildLinux64` writes `ffxu.desktop` and `ffxu.png` (256 px) beside the
   player. A desktop entry's paths must be absolute, and the build never knows an install location, so the file
   carries the `INSTALLDIR` placeholder; fill it where you install the player:

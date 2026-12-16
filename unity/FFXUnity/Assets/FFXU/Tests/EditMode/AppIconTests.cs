@@ -31,6 +31,26 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void StandaloneSmallSlotsUseTheSmallMaster()
+        {
+            const string smallPath = "Assets/FFXU/Branding/FFXUIconSmall.png";
+            int[] sizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Standalone, IconKind.Application);
+            Texture2D[] icons = PlayerSettings.GetIcons(NamedBuildTarget.Standalone, IconKind.Application);
+            Assert.That(icons.Length, Is.EqualTo(sizes.Length));
+            int checkedSlots = 0;
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                string expected = sizes[i] <= 48 ? smallPath : IconPath;
+                if (sizes[i] <= 48) checkedSlots++;
+                Assert.That(icons[i], Is.Not.Null, $"Standalone {sizes[i]} px slot is empty");
+                Assert.That(AssetDatabase.GetAssetPath(icons[i]), Is.EqualTo(expected),
+                    $"Standalone {sizes[i]} px slot must use {expected} (an empty slot falls back to the small master)");
+            }
+            Assert.That(checkedSlots, Is.GreaterThan(0), "no Standalone slot of 48 px or less was found");
+            Assert.That(AssetDatabase.LoadAssetAtPath<Texture2D>(smallPath).width, Is.GreaterThanOrEqualTo(256));
+        }
+
+        [Test]
         public void IconTextureIsAtLeast256Px()
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
