@@ -80,13 +80,13 @@ namespace FFXU.Runtime
         public static string StoryModel { get; private set; } = "";
         /// <summary>The model drawn on the leader ("" when there is none).</summary>
         public static string ShownModel { get; private set; } = "";
-        /// <summary>Why the choice is or is not drawn: off, shown, loading, story (a story leader or a cutscene), battle, no-rig.</summary>
+        /// <summary>Why the choice is or is not drawn: off, shown, loading, story (a story leader or a cutscene), battle, minigame, no-rig.</summary>
         public static string Status { get; private set; } = StatusOff;
         /// <summary>Bumped whenever <see cref="StoryModel"/>, <see cref="ShownModel"/> or <see cref="Status"/> change.</summary>
         public static int ShownRevision { get; private set; }
 
         public const string StatusOff = "off", StatusShown = "shown", StatusLoading = "loading", StatusStory = "story",
-            StatusBattle = "battle", StatusNoRig = "no-rig";
+            StatusBattle = "battle", StatusNoRig = "no-rig", StatusMinigame = "minigame";
 
         /// <summary>The member with id <paramref name="id"/> (case-insensitive), or -1.</summary>
         public static int MemberIndex(string? id)
@@ -258,6 +258,13 @@ namespace FFXU.Runtime
         public static bool KeepsWalker(bool battle, bool walkerOnSlot, bool storyReady, bool storyFailed, int heldFrames) =>
             !battle && walkerOnSlot && !storyReady && !storyFailed && heldFrames < MaxHandBackFrames;
 
+        /// <summary>
+        /// Review (B483): a mini-game runs (the low byte of <c>ffxu_minigame_state</c> is not 0: the Jecht Shot,
+        /// blitzball's and the booster's maps, game clocks, challenge loops, patrols, the conveyor, the lightning dodge).
+        /// The choice is not drawn there, as in battle.
+        /// </summary>
+        public static bool IsMinigame(uint state) => (state & 0xff) != 0;
+
         private static readonly Dictionary<string, Dictionary<string, string>> Keys = BuildKeys();
 
         private static Dictionary<string, Dictionary<string, string>> BuildKeys()
@@ -317,12 +324,15 @@ namespace FFXU.Runtime
 
             public bool On => _on;
 
-            /// <summary>One drawn frame: returns whether the choice applies to the leader now.</summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, bool cut, string level)
+            /// <summary>
+            /// One drawn frame: returns whether the choice applies to the leader now. A mini-game
+            /// (<paramref name="minigame"/>) is treated as battle: never drawn, and the state is kept for after it.
+            /// </summary>
+            public bool Step(bool playerControl, bool battle, bool mapChange, bool cut, string level, bool minigame = false)
             {
                 bool sameRoom = level == _level;
                 _level = level;
-                if (battle) return false;
+                if (battle || minigame) return false;
                 if (playerControl && !mapChange) _on = true;
                 else if (!playerControl && cut && sameRoom && !mapChange) _on = false;
                 return _on;

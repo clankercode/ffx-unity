@@ -183,6 +183,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void MinigamesDrawTheStorysLeaderAndKeepTheGate()
+        {
+            Assert.That(WalkModel.IsMinigame(0), Is.False);
+            Assert.That(WalkModel.IsMinigame(0x00010203u), Is.True, "the reason is the low byte; worker and pad above it");
+            Assert.That(WalkModel.IsMinigame(0xffff0000u), Is.False);
+            var g = new WalkModel.Gate();
+            Assert.That(g.Step(true, false, false, false, "kino01"), Is.True);
+            Assert.That(g.Step(true, false, false, false, "kino01", minigame: true), Is.False, "a game clock, the conveyor...");
+            Assert.That(g.Step(true, false, false, false, "kino01"), Is.True, "the walker is back after it");
+        }
+
+        [Test]
         public void ReportBumpsItsRevisionOnlyOnChange()
         {
             int r0 = WalkModel.ShownRevision;

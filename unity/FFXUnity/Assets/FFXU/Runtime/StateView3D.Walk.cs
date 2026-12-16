@@ -43,7 +43,10 @@ namespace FFXU.Runtime
             }
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
             bool control = SceneHold.PlayerControl(s.World);
-            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, view.Cut, s.World.Level);
+            // review (B483): mini-games (blitzball's maps, the Jecht Shot, chocobo and other timed games, the conveyor)
+            // draw the game's own leader, as battle does; read only while a choice is made
+            bool minigame = chosen && !battle && GameHost.Instance?.Game is { } game && WalkModel.IsMinigame(game.MinigameState());
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, view.Cut, s.World.Level, minigame);
             Actor? leader = null;
             foreach (var f in view.Actors())
                 if (f.Actor.Player && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
@@ -58,7 +61,7 @@ namespace FFXU.Runtime
             if (!on || !WalkModel.IsSwappableLeader(story))
             {
                 if (!HoldWalker(leader.Slot, slot, story, previous))
-                    WalkModel.Report(story, story, chosen ? WalkModel.StatusStory : WalkModel.StatusOff);
+                    WalkModel.Report(story, story, !chosen ? WalkModel.StatusOff : minigame ? WalkModel.StatusMinigame : WalkModel.StatusStory);
                 return;
             }
 
