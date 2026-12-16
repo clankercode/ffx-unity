@@ -13,7 +13,8 @@ namespace FFXU.Runtime.Cameras
     /// the camera should pull back a bit (within limits) to keep the body visible"). While a ragdoll lies and the battle
     /// shows one of its idle shots (the camera FFXU names and may pick, <see cref="UI.Battle.BattleCameras"/>: standing
     /// still at a shot's place, no action playing), the drawn camera steps back along its own view and then widens, as
-    /// little as keeps every part of every lying body inside the frame, at most <see cref="MostBack"/> body sizes back
+    /// little as keeps every part of every lying body inside the frame and clear of the HUD, a margin in from every edge
+    /// (<see cref="MarginFor"/>), at most <see cref="MostBack"/> body sizes back
     /// and <see cref="MostWiden"/> degrees wider. It eases in and out; the moment the game moves its camera (an action,
     /// a script's camera, a summon) the framing lets go of it at once, so a game camera is never fought. Only the drawn
     /// camera changes: nothing is written to the game. Setting "Keep KO'd fighters in view" (Game page, on by default);
@@ -25,8 +26,17 @@ namespace FFXU.Runtime.Cameras
         internal const float MostBack = 3f;
         /// <summary>The most the vertical field of view widens, in degrees, and the widest it may become.</summary>
         internal const float MostWiden = 15f, WidestFov = 75f;
-        /// <summary>How far inside the frame's edges a body is kept, as a share of the frame's width (or height).</summary>
-        internal const float Margin = .08f;
+        /// <summary>
+        /// How far inside the frame's edges, and the HUD panels' edges, a body is kept: a share of the lying body's own
+        /// size, in world units across the view (<see cref="MarginFor"/>). Lane B441 (owner, build 204: the framing
+        /// "is pulling back too much ... a lot of room around the character bodies"): a share of the frame asked for
+        /// a wide pull-back beside a panel; an eighth of a body is a modest margin at every distance.
+        /// </summary>
+        internal const float MarginShare = 1f / 8f;
+        /// <summary>A fighter's size when none lies to measure it (about 18 units, the step-back limit's unit too).</summary>
+        internal const float UsualSize = 18f;
+        /// <summary>The margin for a body of <paramref name="size"/> units: an eighth of it.</summary>
+        internal static float MarginFor(float size) => Mathf.Max(0, size) * MarginShare;
         /// <summary>How fast the framing follows what it needs, and lets go while the shot still shows (1/s).</summary>
         internal const float EaseIn = 3f, EaseOut = 6f;
 
@@ -104,8 +114,9 @@ namespace FFXU.Runtime.Cameras
             {
                 var m = camera.projectionMatrix;
                 int covers = GatherCovers(camera, Covers);
+                float size = BodySize();
                 reachable = Fit(camera.transform.position, camera.transform.rotation, m.m00, m.m02, m.m11, m.m12, camera.nearClipPlane,
-                    Points, count, Covers, covers, MostBack * BodySize(), WiderLimit(camera.fieldOfView), out needBack, out needWider);
+                    Points, count, Covers, covers, MarginFor(size), MostBack * size, WiderLimit(camera.fieldOfView), out needBack, out needWider);
                 if (needBack > 0 || needWider > 1) FramesNeeded++;
             }
             NeedBack = needBack; NeedWider = needWider; Reachable = reachable;
@@ -190,7 +201,7 @@ namespace FFXU.Runtime.Cameras
 
         private static float BodySize()
         {
-            float size = 18;
+            float size = UsualSize;
             if (RagdollDirector.Instance is not { } director) return size;
             var bodies = director.Bodies;
             for (int i = 0; i < bodies.Count; i++)
@@ -223,23 +234,24 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>
         /// The least the camera at <paramref name="eye"/> turned <paramref name="turn"/> must step back (along its own view)
-        /// and then widen to see every one of <paramref name="points"/> inside the frame, <see cref="Margin"/> in from its
-        /// edges. The projection is given by its terms (<c>m00</c>, <c>m02</c>, <c>m11</c>, <c>m12</c> of a Unity
+        /// and then widen to see every one of <paramref name="points"/> inside the frame and clear of the covered corners
+        /// <paramref name="covers"/>, <paramref name="margin"/> (world units across the view: <see cref="MarginFor"/>) in
+        /// from every edge. The projection is given by its terms (<c>m00</c>, <c>m02</c>, <c>m11</c>, <c>m12</c> of a Unity
         /// off-centre frustum, so the game's shift is kept); widening divides <c>m00</c> and <c>m11</c> by
         /// <paramref name="wider"/>. Back first, up to <paramref name="mostBack"/>; then wider, up to
         /// <paramref name="mostWider"/>. False when even both limits leave a point out (the limits are returned then).
         /// 0 and 1 when every point is in frame already. No allocation.
         /// </summary>
         internal static bool Fit(Vector3 eye, Quaternion turn, float m00, float m02, float m11, float m12, float near,
-            Vector3[] points, int count, Vector3[]? covers, int coverCount, float mostBack, float mostWider, out float back, out float wider)
+            Vector3[] points, int count, Vector3[]? covers, int coverCount, float margin, float mostBack, float mostWider, out float back, out float wider)
         {
             back = 0; wider = 1;
             if (count <= 0 || m00 <= 0 || m11 <= 0) return true;
-            float needAt1 = Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, 1);
+            float needAt1 = Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, margin, 1);
             if (needAt1 <= 0) return true;
             if (needAt1 <= mostBack) { back = needAt1; return true; }
             back = mostBack;
-            if (mostWider <= 1 || Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, mostWider) > mostBack)
+            if (mostWider <= 1 || Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, margin, mostWider) > mostBack)
             {
                 wider = Mathf.Max(1, mostWider);
                 return false;
@@ -249,31 +261,37 @@ namespace FFXU.Runtime.Cameras
             for (int k = 0; k < 24; k++)
             {
                 float mid = .5f * (lo + hi);
-                if (Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, mid) <= mostBack) hi = mid; else lo = mid;
+                if (Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, margin, mid) <= mostBack) hi = mid; else lo = mid;
             }
             wider = hi;
             // with the view that wide, step back only as far as still needed
-            back = Mathf.Max(0, Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, wider));
+            back = Mathf.Max(0, Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, margin, wider));
             return true;
         }
 
+        /// <summary><see cref="Fit"/> as the battle frames it when a fighter of the usual size lies (for the checks).</summary>
+        internal static bool Fit(Vector3 eye, Quaternion turn, float m00, float m02, float m11, float m12, float near,
+            Vector3[] points, int count, Vector3[]? covers, int coverCount, float mostBack, float mostWider, out float back, out float wider) =>
+            Fit(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, MarginFor(UsualSize), mostBack, mostWider,
+                out back, out wider);
+
         /// <summary>
-        /// How far back the camera must step for every point to be in frame, and out from under every covered corner, with
-        /// the view <paramref name="wider"/> times wider (at or below 0: in frame as it is; very large: no step back is enough).
+        /// How far back the camera must step for every point to be in frame, and out from under every covered corner, each
+        /// <paramref name="margin"/> in from the edge, with the view <paramref name="wider"/> times wider (at or below 0: in
+        /// frame as it is; very large: no step back is enough).
         /// </summary>
         private static float Needed(Vector3 eye, Quaternion turn, float m00, float m02, float m11, float m12, float near,
-            Vector3[] points, int count, Vector3[]? covers, int coverCount, float wider)
+            Vector3[] points, int count, Vector3[]? covers, int coverCount, float margin, float wider)
         {
             var into = Quaternion.Inverse(turn);
-            float edge = 1 - 2 * Margin;
             float most = float.MinValue;
             for (int i = 0; i < count; i++)
             {
                 var local = into * (points[i] - eye);
                 // a Unity frustum: the view space looks down -z, so at depth d in front of the eye (the camera's turned
                 // space, +z ahead) ndc x = m00 x / d - m02 (and y with m11, m12)
-                float needX = DepthFor(local.x, m00 / wider, -m02, edge);
-                float needY = DepthFor(local.y, m11 / wider, -m12, edge);
+                float needX = DepthFor(local.x, m00 / wider, -m02, margin);
+                float needY = DepthFor(local.y, m11 / wider, -m12, margin);
                 float need = Mathf.Max(Mathf.Max(needX, needY), near * 2) - local.z;
                 if (need > most) most = need;
             }
@@ -292,7 +310,8 @@ namespace FFXU.Runtime.Cameras
                     if (d <= near) continue;
                     for (int c = 0; c < coverCount; c++)
                     {
-                        float clear = ClearOf(covers[c], d, m00 / wider * local.x, -m02, m11 / wider * local.y, -m12);
+                        float clear = ClearOf(covers[c], d, m00 / wider * local.x, -m02, m11 / wider * local.y, -m12,
+                            m00 / wider * margin, m11 / wider * margin);
                         if (clear <= d) continue;
                         if (clear >= float.MaxValue / 8) return float.MaxValue / 4;
                         back = clear - local.z + 1e-3f; d = clear + 1e-3f; again = moved = true;
@@ -305,15 +324,17 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>
         /// The depth a point (at <paramref name="depth"/> now; ndc x = <paramref name="cx"/> + <paramref name="ux"/>/d, y
-        /// likewise) must reach to leave the covered corner <paramref name="cover"/> (kept <see cref="Margin"/> of the
-        /// frame clear of its edges) stepping back; 0 when it is not under it at this depth.
+        /// likewise) must reach to leave the covered corner <paramref name="cover"/> a margin clear stepping back, the
+        /// margin being <paramref name="mx"/> and <paramref name="my"/> ndc at depth 1 (it shrinks as the camera steps
+        /// back: a margin in world units); 0 when it is not under it at this depth.
         /// </summary>
-        private static float ClearOf(Vector3 cover, float depth, float ux, float cx, float uy, float cy)
+        private static float ClearOf(Vector3 cover, float depth, float ux, float cx, float uy, float cy, float mx, float my)
         {
-            // in t = 1/d each edge is a straight line: under the corner while k*(c + u t) < k*edge across, and below its top
-            float k = -cover.x, edge = cover.y - cover.x * 2 * Margin, top = cover.z + 2 * Margin;
-            if (!Under(k * cx, k * ux, k * edge, out float lo1, out float hi1)) return 0;
-            if (!Under(cy, uy, top, out float lo2, out float hi2)) return 0;
+            // in t = 1/d each edge is a straight line: under the corner while k*(c + (u - m) t) < k*edge across, and
+            // while (cy + (uy - my) t) is below its top
+            float k = -cover.x;
+            if (!Under(k * cx, k * ux - mx, k * cover.y, out float lo1, out float hi1)) return 0;
+            if (!Under(cy, uy - my, cover.z, out float lo2, out float hi2)) return 0;
             float lo = Mathf.Max(lo1, lo2), hi = Mathf.Min(hi1, hi2), t = 1 / depth;
             if (hi <= lo || t <= lo || t >= hi) return 0;
             return lo > 1e-6f ? 1 / lo : float.MaxValue / 4;
@@ -329,14 +350,16 @@ namespace FFXU.Runtime.Cameras
             return hi > lo;
         }
 
-        /// <summary>The depth at which a point <paramref name="off"/> to the side comes inside <c>±edge</c> of the frame.</summary>
-        private static float DepthFor(float off, float scale, float centre, float edge)
+        /// <summary>
+        /// The depth at which a point <paramref name="off"/> to the side (or above or below) comes in from the frame's edge
+        /// on its side, <paramref name="margin"/> world units (so the point a margin further out is at the edge).
+        /// </summary>
+        private static float DepthFor(float off, float scale, float centre, float margin)
         {
-            if (off == 0) return 0;
-            // ndc = scale * off / depth + centre must lie in [-edge, edge]
-            float room = off > 0 ? edge - centre : edge + centre;
+            // ndc = scale * (off + the margin toward the edge) / depth + centre must lie within [-1, 1]
+            float room = off > 0 ? 1 - centre : 1 + centre;
             if (room <= 1e-4f) return float.MaxValue / 4;
-            return scale * Mathf.Abs(off) / room;
+            return scale * (Mathf.Abs(off) + margin) / room;
         }
     }
 }
