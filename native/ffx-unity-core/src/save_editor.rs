@@ -839,7 +839,8 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
     }
 }
 
-/// Lane B445: writes one listed room flag; refuses other rooms, unlisted offsets and out-of-range values.
+/// Lane B445: writes one listed room flag; refuses other rooms, unlisted offsets and out-of-range values. With
+/// `reload`, the write and the room reload happen together or not at all.
 fn apply_room_flag(
     save: &mut impl SaveBackend,
     map: u16,
@@ -870,7 +871,16 @@ fn apply_room_flag(
     let as_value = |b: u8| if flag.signed { i32::from(b.cast_signed()) } else { i32::from(b) };
     let reloaded = if reload {
         let entrance = save.read_byte(SAVE_DATA_BASE + crate::room_flags::SAVE_ENTRANCE);
-        Some(save.reload_room(map, entrance).map_err(|e| format!("the flag was set, but the room did not reload: {e}"))?)
+        match save.reload_room(map, entrance) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                // all or nothing: a refused reload (fade, dialog, effect, no field control) puts the byte back
+                if after != before {
+                    save.write_byte(addr, before);
+                }
+                return Err(format!("the room cannot reload now, so the flag was not changed: {e}"));
+            }
+        }
     } else {
         None
     };
@@ -1173,6 +1183,8 @@ mod tests {
         menu_refreshes: u32,
         room_flags: Option<Vec<crate::room_flags::RoomFlag>>,
         reloads: Vec<(u16, u8)>,
+        /// Lane B445 review: the map-jump gate's refusal (a fade, a dialog, no field control), if any.
+        reload_refusal: Option<String>,
     }
 
     impl MemBackend {
@@ -1189,7 +1201,7 @@ mod tests {
             for chr in [0u8, 1, 2, 4] {
                 mem.write(ply(chr) + PLY_FLAGS, PLY_FLAG_JOIN | PLY_FLAG_JOINED);
             }
-            Self { mem, map, menu_refreshes: 0, room_flags: None, reloads: Vec::new() }
+            Self { mem, map, menu_refreshes: 0, room_flags: None, reloads: Vec::new(), reload_refusal: None }
         }
     }
 
@@ -1242,6 +1254,9 @@ mod tests {
             self.room_flags.clone().ok_or_else(|| "no event script is running".to_string())
         }
         fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String> {
+            if let Some(why) = &self.reload_refusal {
+                return Err(why.clone());
+            }
             self.reloads.push((map, entrance));
             Ok(format!("map jump queued: room {map} entrance {entrance}"))
         }
@@ -1469,6 +1484,21 @@ mod tests {
         assert_eq!(r["reloaded"], true);
         assert_eq!(r["reload_needed"], false);
         assert_eq!(b.reloads, vec![(198, 2)]);
+    }
+
+    #[test]
+    fn room_flag_edit_with_a_refused_reload_writes_nothing() {
+        // Review B445: a reload the map-jump gate refuses (fade, dialog, effect, no field control) must not leave the
+        // flag changed behind an error.
+        let mut b = MemBackend::new(198);
+        b.room_flags = Some(purifico_flags());
+        b.mem.write(SAVE_DATA_BASE + 0x1f8, 1u8);
+        b.reload_refusal = Some("a screen fade is running".into());
+        let err = apply_edit(&mut b, &SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: true })
+            .expect_err("reload refused");
+        assert!(err.contains("fade"), "{err}");
+        assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f8), 1, "the flag stays as it was");
+        assert!(b.reloads.is_empty());
     }
 
     #[test]
