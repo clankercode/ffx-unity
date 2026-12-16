@@ -158,7 +158,7 @@ namespace FFXU.Modding
         }
     }
 
-    public enum ModSettingKind : byte { Bool, Choice, Int }
+    public enum ModSettingKind : byte { Bool, Choice, Int, List }
 
     /// <summary>One editable setting row declared by an API 14 mod for Settings › Mods.</summary>
     public sealed class ModSettingDef
@@ -172,6 +172,11 @@ namespace FFXU.Modding
         public int Min, Max, Step = 1;
         public object DefaultValue;
         internal DynValue OnChange;
+
+        /// <summary>Lane B485 (mod API 42), a List row: its <c>rows</c> and <c>summary</c> functions, and the line shown while
+        /// it has no rows (<c>empty</c>). Nothing of it is a choice, so it holds no value and nothing is saved.</summary>
+        internal DynValue Rows, Summary;
+        public string EmptyText = "";
     }
 
     /// <summary>One RGB color triple (0xRRGGBB) for vertical 3-stop gradients.</summary>

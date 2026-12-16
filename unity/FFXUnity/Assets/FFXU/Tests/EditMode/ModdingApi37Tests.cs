@@ -23,7 +23,8 @@ namespace FFXU.Tests
         {
             public int Answer = 1;
             public bool Taken, Shown = true;
-            public int TakenCount = 2, TotalCount = 9, Mask = 0x105;
+            public int TakenCount = 2, TotalCount = 10, Mask = 0x105; // of the ten (lane B485); API 37's mods hear nine
+            public int Tenth;
             public int ProgressAnswer = 1;
             public readonly List<int> Asked = new List<int>();
             public int ProgressReads;
@@ -37,12 +38,13 @@ namespace FFXU.Tests
                 return Answer;
             }
 
-            public int JechtSphereProgress(out int taken, out int total, out int mask)
+            public int JechtSphereProgress(out int taken, out int total, out int mask, out int tenth)
             {
                 ProgressReads++;
                 taken = TakenCount;
                 total = TotalCount;
                 mask = Mask;
+                tenth = Tenth;
                 return ProgressAnswer;
             }
         }
@@ -421,10 +423,11 @@ namespace FFXU.Tests
             Assert.That(mod.Running, Is.True, mod.Error);
             Assert.That(mod.Bundled, Is.True);
             Assert.That(mod.Manifest.Enabled, Is.True, "on by default, as the other helper mods are");
-            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(2), "Settings › Mods: Collected spheres, Count window");
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(3), "Settings › Mods: Collected spheres, Count window, the checklist");
             Assert.That(mod.DeclaredSettings[0].Choices, Is.EqualTo(new[] { "dim", "hide" }));
-            Assert.That(mod.DeclaredSettings[1].Key, Is.EqualTo("count_window"));
-            Assert.That(mod.DeclaredSettings[1].DefaultValue, Is.EqualTo(true), "the count window is on by default");
+            Assert.That(mod.DeclaredSettings[1].Key, Is.EqualTo("counter"));
+            Assert.That(mod.DeclaredSettings[1].DefaultValue, Is.EqualTo(false), "the count window is off by default (lane B485)");
+            Assert.That(mod.DeclaredSettings[2].Kind, Is.EqualTo(ModSettingKind.List), "the checklist of the ten");
             Assert.That(host.Markers.Markers.Count, Is.EqualTo(0), "nothing before the first update");
             Assert.That(Serves(host.Markers), Is.False);
 
@@ -435,7 +438,7 @@ namespace FFXU.Tests
             Assert.That(star.Room, Is.EqualTo(235));
             Assert.That(star.Marker.Icon, Is.EqualTo(MarkerKind.Mod), "drawn as a mod's marker");
             Assert.That(star.Marker.Look, Is.EqualTo(MarkerKind.Mod), "with the star");
-            Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 2/9"));
+            Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 2/10"));
             Assert.That(star.Marker.Colour.a, Is.EqualTo(255), "not dimmed while still to take");
             // an unpinned marker beyond the minimap's edge is not drawn there (seen live on test-box, room 244)
             Assert.That(star.Marker.Pinned, Is.True, "kept on the rim while still to take, as a chest is");
@@ -461,7 +464,7 @@ namespace FFXU.Tests
             Assert.That(star, Is.Not.Null, "Dimmed: a taken sphere stays on the map");
             Assert.That(star.Marker.Colour.a, Is.EqualTo(ModMarkerRegistry.DoneAlpha), "dimmed");
             Assert.That(star.Marker.Pinned, Is.False, "a taken one is not kept on the rim, as an opened chest is not");
-            Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 3/9"), "the label counts again");
+            Assert.That(star.Marker.Label, Is.EqualTo("Jecht Sphere 3/10"), "the label counts again");
             Assert.That(mod.HandlerCount, Is.EqualTo(1), "nothing left to watch: the update handler goes");
             Updates(host, 32);
             Assert.That(services.ProgressReads, Is.EqualTo(3), "and so nothing more is read on an update");
