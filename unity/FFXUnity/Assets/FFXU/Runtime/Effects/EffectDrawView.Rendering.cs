@@ -512,7 +512,7 @@ namespace FFXU.Runtime.Effects
                 if (Remaster.EffectReplacements.SkipsDraw(i)) continue;
                 // lane B43 / B331: drawn on its own 1x clock (EffectDrawView.AtOne), after Remastered replacements so
                 // replaced fires/water keep priority and never double-draw
-                if (AtOneSkips(id, d.Key)) continue;
+                if (AtOneSkips(id, d)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0 && !state.Write) continue;
