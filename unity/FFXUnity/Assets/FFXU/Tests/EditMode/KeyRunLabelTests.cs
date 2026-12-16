@@ -353,6 +353,35 @@ namespace FFXU.Tests
             Assert.That(KeyRunText.KeysOf(again), Is.EqualTo(spans.ToArray()));
         }
 
+        /// <summary>
+        /// Review of B465 (the lane's follow-up, "V: Display Status"): a colon or a full stop right after a key keeps
+        /// a gap from the badge, in a message window and in a plain label alike: the badge reaches past its run's
+        /// padding, so the run is followed by a thin space before such a mark.
+        /// </summary>
+        [Test]
+        public void APunctuationMarkAfterAKeyKeepsClearOfItsBadge()
+        {
+            string key = ButtonCodes.Label(0x30);
+            Assert.That(MessageView.Rich(Status), Does.StartWith(KeyRunText.Run(key, false) + KeyRunText.Thin + ":"),
+                "a message window's run");
+            Assert.That(MessageView.Rich("Press {0b:30}."), Does.EndWith(KeyRunText.Run(key, false) + KeyRunText.Thin
+                + "."));
+            Assert.That(MessageView.Rich("Press {0b:30} now."), Does.Contain(KeyRunText.Run(key, false) + " now."),
+                "a space is gap enough");
+            using var panel = Panel();
+            var label = Help(panel, 600f);
+            Show(panel, label, MessageView.Clean(Status));
+            Assert.That(KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _), Is.True);
+            string text = label.text;
+            int colon = text.IndexOf(':');
+            Assert.That(colon, Is.GreaterThan(0));
+            var mode = VisualElement.MeasureMode.Undefined;
+            float probe = label.MeasureTextSize("0", 0f, mode, 0f, mode).x;
+            float pen = label.MeasureTextSize(text.Substring(0, colon) + "0", 0f, mode, 0f, mode).x - probe;
+            Assert.That(boxes[0].xMax, Is.LessThanOrEqualTo(label.contentRect.x + pen),
+                "the badge ends before the colon begins");
+        }
+
         [Test]
         public void CleanStillWritesBracketsAndRemembersWhereTheKeysAre()
         {
