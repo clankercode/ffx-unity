@@ -61,6 +61,11 @@ namespace FFXU.Runtime.SelfTests
         private readonly bool[] _arrows = new bool[4];
         private readonly List<Vector3> _stops = new();
         private readonly SelfTestProgress _stall = new("AirshipLang");
+        // Lane B459: --airship-rows=N1,N2,... moves the destination cursor down to each row (Down taps from the list's
+        // first cursor) and takes P-rowN.png there, for pictures of the red route arrow over sea and land
+        private int[]? _rowTargets;
+        private int _rowIndex, _rowTaps;
+        private double _rowSettleAt = -1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -87,6 +92,7 @@ namespace FFXU.Runtime.SelfTests
                 _navProbe = true;
             }
             if (GameSettings.Flag("airship-skip-orbit")) _orbitDone = true;
+            _rowTargets = ParseRows(GameSettings.Arg("airship-rows"));
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -225,6 +231,12 @@ namespace FFXU.Runtime.SelfTests
                         {
                             _orbitPhase = 0;
                         }
+                        else if (_rowTargets != null)
+                        {
+                            _rowIndex = 0;
+                            _rowSettleAt = -1;
+                            _nextTap = Time.realtimeSinceStartupAsDouble + 0.35;
+                        }
                         else if (_navProbe && _travelSpeed > 0)
                         {
                             _navStep = 0;
@@ -246,6 +258,12 @@ namespace FFXU.Runtime.SelfTests
                     {
                         afterList();
                     }
+                    return;
+                }
+
+                if (_rowTargets != null)
+                {
+                    DriveRowShots(host, s, now);
                     return;
                 }
 
@@ -602,6 +620,51 @@ namespace FFXU.Runtime.SelfTests
                 if (now - _travelConfirmAt > 15.0)
                     Finish(false, $"map did not change within 15 s after confirming destination at speed={_travelSpeed:F1}");
             }
+        }
+
+        /// <summary>Lane B459: the rows of <c>--airship-rows=N1,N2,...</c> (ascending, each 0..30), or null.</summary>
+        internal static int[]? ParseRows(string? arg)
+        {
+            if (string.IsNullOrWhiteSpace(arg)) return null;
+            var rows = new List<int>();
+            foreach (var part in arg!.Split(','))
+                if (int.TryParse(part.Trim(), System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out int r) && r >= 0 && r <= 30)
+                    rows.Add(r);
+            rows.Sort();
+            return rows.Count > 0 ? rows.ToArray() : null;
+        }
+
+        private void DriveRowShots(GameHost host, Snapshot s, double now)
+        {
+            var rows = _rowTargets!;
+            if (_rowIndex >= rows.Length)
+            {
+                Finish(true, $"row pictures {string.Join(",", rows)} taken");
+                return;
+            }
+            if (_rowTaps < rows[_rowIndex])
+            {
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2))
+                {
+                    _rowTaps++;
+                    _nextTap = now + 0.35;
+                    _rowSettleAt = -1;
+                }
+                return;
+            }
+            if (_rowSettleAt < 0) { _rowSettleAt = now; return; }
+            // the route arrow turns to the new destination over about a second
+            if (now - _rowSettleAt < 1.6) return;
+            int row = rows[_rowIndex++];
+            Debug.Log($"ffx selftest airship-lang: row {row} shown=[{ShownLayerList(s)}]");
+            if (string.IsNullOrEmpty(_shotsDir)) return;
+            _capturing = true;
+            StartCoroutine(CaptureShot(Path.Combine(_shotsDir!, $"{_shotPrefix}-row{row}.png"), () =>
+            {
+                _capturing = false;
+                _nextTap = Time.realtimeSinceStartupAsDouble + 0.25;
+            }));
         }
 
         private static bool PressRow(MenuList list, int row)
