@@ -362,7 +362,9 @@ namespace FFXU.Modding
         /// Lane B478: while a word plays on after its battle, the view's layer sits just over the battle results'
         /// backdrop (the results' glass paints over everything under the game's UI tier), and goes back under the
         /// game's UI when none is left. The backdrop comes up a few frames after the battle's flag, so it is asked
-        /// for until it is there; nothing moves on the other frames.
+        /// for until it is there; nothing moves on the other frames. While the layer is there only words are drawn (the
+        /// lane's review): the rest of a mod's HUD would show over the results' glass for the word's last moments, and
+        /// drop back under it when the word ended.
         /// </summary>
         private void PlaceWordsLayer(bool battle)
         {
@@ -448,6 +450,8 @@ namespace FFXU.Modding
             // Pass 1: evaluate fades, triggers, and screen-anchored groups (including boss band)
             int shownGroups = 0, shownBars = 0, shownPlates = 0;
             int followCount = 0;
+            // Lane B478 (its review): while the layer sits over the results for a word still playing, only words are drawn
+            bool wordsOnly = _overResults;
             var groups = _host.HudGroups;
             for (int i = 0; i < groups.Count; i++)
             {
@@ -455,6 +459,7 @@ namespace FFXU.Modding
                 if (!_groups.TryGetValue(g, out var gs)) continue;
                 gs.Scale = scale;
                 gs.Shown = false;
+                if (wordsOnly) { gs.FollowPlaced = false; continue; }
                 bool showPlace = !hidden && Wanted(g.Show, battle, gameMenu);
                 double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
                 bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, hidden, g.KeepForFloats, keep, gs.EverShown);
@@ -588,13 +593,13 @@ namespace FFXU.Modding
             }
 
             // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
-            DrawBadgeRows(battle, gameMenu, hidden, scale, animNow, dt, hasBossBand, bossBand, hudCount);
+            DrawBadgeRows(battle, gameMenu, hidden || wordsOnly, scale, animNow, dt, hasBossBand, bossBand, hudCount);
 
             // Pass 3c (lane B412): float words over their battlers (their ring is on the canvas, their net over the labels)
             DrawFloatWords(hidden, scale, animNow, dt);
 
             // Pass 4: draw detached floats that outlived removed bars/groups
-            if (!hidden)
+            if (!hidden && !wordsOnly)
             {
                 int detachedCacheIdx = 16;
                 for (int i = 0; i < _detached.Capacity; i++)
@@ -3102,12 +3107,15 @@ namespace FFXU.Modding
             float scale = Mathf.Max(0.35f, _canvasH / 1080f);
             bool anyGlass = false;
             int shownBars = 0, shownPlates = 0;
+            bool wordsOnly = _overResults; // as Tick: over the results only the words are drawn
             var groups = _host.HudGroups;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
                 if (!_groups.TryGetValue(g, out var gs)) continue;
                 gs.Scale = scale;
+                gs.Shown = false;
+                if (wordsOnly) continue;
                 bool showPlace = Wanted(g.Show, battle, false);
                 double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
                 bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, false, g.KeepForFloats, keep, gs.EverShown);
