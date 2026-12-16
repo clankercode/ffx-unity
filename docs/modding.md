@@ -1679,12 +1679,12 @@ stays; a mod at `api = 34` or lower sees none of the API 35 additions.
 
 ### The Output box on the Mods page
 
-Every mod's page in Esc › Mods has an **Output** box (lane B422), under its rows: what the mod's actions said, the newest
-last, up to 8 lines, each whole (2,000 characters at most, then "…"), in a smaller font, scrolling when there is more
-than fits. A line is added when an action answers something: what the mod said with `ffxu.ui.toast` while the menu was
-open (whole, where the toast's own row shows 120 characters), or the reason a refused action gives. A refusal, or a mod
-that stopped, is drawn in the error colour. **Clear** empties the box. A mod does nothing for it: older mods' pages have
-it too.
+Every mod's page in Esc › Mods has an **Output** box (lane B422), under its rows: what the mod's actions said, the
+newest last, up to 8 lines, each whole (2,000 characters at most, then "…"), in a smaller font, scrolling when there is
+more than fits. A line is added when an action answers something: what the mod said with `ffxu.ui.toast` while the menu
+was open (whole, where the toast's own row shows 120 characters), or the reason a refused action gives. A refusal, or a
+mod that stopped, is drawn in the error colour. **Clear** empties the box. A mod does nothing for it: older mods' pages
+have it too.
 
 ### Windows over FFXU's Esc menu, a window's close box, and where it reopens (`ffxu.ui.window`)
 
@@ -1708,8 +1708,8 @@ A grid with a head: a column a label, numbers to the right, a bar under a cell, 
 (at most 8): a string is a left-aligned column with that label; a table `{ label =, align = "left" | "center" | "right",
 width = }` says more (`width` in pixels; 0, the default, is as wide as the column's widest text). The first column takes
 the width the window has left and wraps its text there. `rows` is an array (at most 64) of rows; a row is an array of
-cells, one a column (more are dropped), with fields of its own: `color` (its text colour), `muted = true` (drawn dim) and
-`highlight = true` (a lighter background). A cell is:
+cells, one a column (more are dropped), with fields of its own: `color` (its text colour), `muted = true` (drawn dim)
+and `highlight = true` (a lighter background). A cell is:
 
 - a string, or a number (whole ones plain, the rest with up to two decimals);
 - a table `{ text =, color =, bar = }`: `text` (a string or a number), `color` the cell's own, and `bar` a number from
@@ -1728,17 +1728,17 @@ grid (`slv_total` every one ever gained: their sum); `ap` is the AP toward the n
 that level needs (0 at the last one). They are the game's own party data, read when a mod asks: a mod keeps none of it.
 The table is the host's and is filled again at each call (copy what must outlive the call).
 
-`ffxu.on("party_changed", fn)`: `fn()`, with no arguments, in the frame the party's progress changed (AP gained, a sphere
-level spent or gained, a member joining) and once when a game loads. FFXU reads the party once a frame for it, and only
-while some mod handles the event.
+`ffxu.on("party_changed", fn)`: `fn()`, with no arguments, in the frame the party's progress changed (AP gained, a
+sphere level spent or gained, a member joining) and once when a game loads. FFXU reads the party once a frame for it,
+and only while some mod handles the event.
 
 ### Checkbox rows (`ffxu.menu.toggle`)
 
 `ffxu.menu.toggle(id, label, fn[, opts])`: a checkbox row on the mod's page, placed as `ffxu.menu.action` places a row
-(the rows without a section first, then each section's rows under its header), under the same rules for `id` and `label`;
-the same `id` registers it again. Confirm runs `fn` under the event budget; its answer (`true` or `false`) is the row's
-new state, and with no answer the state flips. `opts` holds `description`, `section` and `checked` (the state as it is
-registered: the mod's own, as the host keeps none across a reload).
+(the rows without a section first, then each section's rows under its header), under the same rules for `id` and
+`label`; the same `id` registers it again. Confirm runs `fn` under the event budget; its answer (`true` or `false`) is
+the row's new state, and with no answer the state flips. `opts` holds `description`, `section` and `checked` (the state
+as it is registered: the mod's own, as the host keeps none across a reload).
 
 ```lua
 local open = false
