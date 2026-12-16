@@ -25,9 +25,9 @@ namespace FFXU.Modding
     /// with the stick (pictures <c>&lt;member&gt;-&lt;look&gt;.png</c>). Then a room change (<c>--walk-jump</c>, default
     /// Besaid village 17,0) keeps the walker; Story and turning the mod off put Tidus back; <c>--walk-cost=S</c> measures
     /// S seconds each of no choice and of Auron walking (main-thread work minus waits, render, GPU; mean, p95, p99).</item>
-    /// <item><c>cutscene</c> (a save that opens on a scene, e.g. 6, the Besaid arrival): with Auron chosen the leader
-    /// must never be drawn as Auron while the player has had no control, and the choice must come once control
-    /// does (pictures <c>cutscene-*.png</c>).</item>
+    /// <item><c>cutscene</c> (a save that opens on a scene, e.g. 71 in Bevelle; 6 and 15 give control at once): with
+    /// Auron chosen the leader must never be drawn as Auron while the player has had no control, and the choice must
+    /// come once control does (pictures <c>cutscene-*.png</c>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -162,11 +162,12 @@ namespace FFXU.Modding
         /// Writes the frame as <c>&lt;name&gt;.png</c>, taking it again (15 frames apart, for up to 5 s) while it reads back
         /// near black, as a room's fade-in does for its first frames (a busy shared GPU stretched one past 90 frames).
         /// </summary>
-        private IEnumerator Shot(string name)
+        private IEnumerator Shot(string name, bool scene = false)
         {
             Texture2D? rgba = null;
             double luma = 0;
-            float until = Time.realtimeSinceStartup + 5f;
+            // a scene's own fades are dark by design: one capture, never a failure (the caller keeps only lit ones)
+            float until = Time.realtimeSinceStartup + (scene ? 0f : 5f);
             for (int attempt = 0; attempt == 0 || Time.realtimeSinceStartup < until; attempt++)
             {
                 if (rgba != null) { Destroy(rgba); for (int i = 0; i < 15; i++) yield return null; }
@@ -183,8 +184,11 @@ namespace FFXU.Modding
             File.WriteAllBytes(file, rgba!.EncodeToPNG());
             Destroy(rgba);
             Debug.Log($"ffx selftest walk-model: picture {name}: {file} (mean luma {luma:0.0})");
-            if (luma < 5) Finish(false, $"picture {name} stayed black (mean luma {luma:0.0})");
+            _lastLuma = luma;
+            if (luma < 5 && !scene) Finish(false, $"picture {name} stayed black (mean luma {luma:0.0})");
         }
+
+        private double _lastLuma;
 
         /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
         private static string ClothSources()
@@ -317,7 +321,8 @@ namespace FFXU.Modding
             if (!_waitOk) yield break;
             if (!Choose("auron")) { Finish(false, "cannot choose auron"); yield break; }
             // until the player first has control, the leader stays the story's (the scene plays with Tidus)
-            int frames = 0, shownBefore = 0, shots = 0;
+            // every scene frame counts (a scene may flag no actor as the player: then there is nothing to swap)
+            int frames = 0, leaderFrames = 0, shownBefore = 0, shots = 0;
             double nextShot = Time.realtimeSinceStartupAsDouble + 2, end = Time.realtimeSinceStartupAsDouble + 240, nextTap = 0;
             bool control = false;
             while (!control)
@@ -326,17 +331,22 @@ namespace FFXU.Modding
                 if (now > end) { Finish(false, "the scene never gave control: " + Describe()); yield break; }
                 var s = host.View.Current;
                 control = s != null && s.World.PlayerControl && !s.World.MapChange && !s.World.Battle;
-                if (!control && s != null && Leader() != null)
+                if (!control && s != null && !s.World.MapChange && !s.World.Battle)
                 {
                     frames++;
+                    if (Leader() != null) leaderFrames++;
                     if (StateView3D.Instance!.WalkSlotForTest >= 0 || WalkModel.Status == WalkModel.StatusShown) shownBefore++;
-                    if (now > nextShot && shots < 3) { yield return Shot($"cutscene-{++shots}"); nextShot = now + 4; }
+                    if (now > nextShot && shots < 3)
+                    {
+                        yield return Shot($"cutscene-{shots + 1}", scene: true);
+                        if (_lastLuma >= 5) { shots++; nextShot = now + 4; } else nextShot = now + 1;
+                    }
                     // talks wait for a press
                     if (s.Messages.Count > 0 && now > nextTap && SelfTestInput.TapIfIdle(host, 0x1c)) nextTap = now + 0.6;
                 }
                 yield return null;
             }
-            string before = $"{frames} scene frames with a leader, {shownBefore} drawn as the walker";
+            string before = $"{frames} scene frames ({leaderFrames} with a leader), {shownBefore} drawn as the walker";
             Debug.Log("ffx selftest walk-model: " + before);
             if (frames < 30) { Finish(false, $"too few scene frames to judge ({before})"); yield break; }
             if (shownBefore > 0) { Finish(false, before + ": the scene must play with the story's Tidus"); yield break; }
