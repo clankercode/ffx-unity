@@ -985,6 +985,59 @@ end)
             TestContext.WriteLine($"worst step {worst:F3} units/frame");
         }
 
+        // review B429: the game's speed changes mid-stream (F2/F3 in a battle). The anchor runs on game time, so a change
+        // must neither snap it nor make it jumpier than the same swing at a steady speed.
+        [Test]
+        public void AnchorHoldsItsEnvelopeAcrossSpeedChangesMidStream()
+        {
+            var speeds = new[] { 1f, 2f, 4f };
+            var steady = new float[4];
+            for (int kind = 0; kind < 4; kind++)
+                foreach (float speed in speeds)
+                {
+                    SwingCensus(kind, speed, out float step, out _);
+                    steady[kind] = Math.Max(steady[kind], step);
+                }
+            int[] changes = { 1, 4, 2, 1, 4, 2 };
+            foreach (int frames in new[] { 15, 30, 60, 180 })   // a change every 0.25, 0.5, 1 or 3 real seconds
+                for (int kind = 0; kind < 4; kind++)
+                {
+                    var smoother = new OverheadAnchorSmoother();
+                    var body = new Vector3(5f, 0f, -3f);
+                    double g = 0d;
+                    Vector3 prev = default, lastFirst = default;
+                    float worstAtChange = 0f, worstBetween = 0f, range = 0f;
+                    const int warm = 180, settle = 180;
+                    int changing = changes.Length * frames;
+                    int total = warm + changing + settle;
+                    for (int f = 0; f <= total; f++)
+                    {
+                        int speed = f < warm ? 1 : f < warm + changing ? changes[(f - warm) / frames] : 1;
+                        var a = smoother.StepWorld(21, 777, body + SwingClass(kind, g), body, 18f, g, snap: false);
+                        string when = $"{SwingNames[kind]}, a change every {frames} frames, frame {f} at x{speed}";
+                        Assert.That(float.IsNaN(a.x) || float.IsNaN(a.y) || float.IsNaN(a.z), Is.False, when + ": a finite anchor");
+                        if (f > warm)
+                        {
+                            float step = Vector3.Distance(a, prev);
+                            int since = f - warm;
+                            // the first frames after a change, the last of them included: a change must not jump
+                            if (since % frames <= 6 && since < changing) worstAtChange = Math.Max(worstAtChange, step);
+                            else worstBetween = Math.Max(worstBetween, step);
+                        }
+                        int inLast = f - warm - changing;   // frames since the last change (back to x1)
+                        if (inLast == 0) lastFirst = a;
+                        else if (inLast >= settle / 2) range = Math.Max(range, Vector3.Distance(a, lastFirst));
+                        prev = a;
+                        g += speed / 60.0;
+                    }
+                    string what = $"{SwingNames[kind]}, a change every {frames} frames";
+                    Assert.That(worstAtChange, Is.LessThanOrEqualTo(steady[kind] * 1.5f + 1e-3f),
+                        what + $": no jump at a speed change ({worstAtChange:F3} units a frame; the steady worst is {steady[kind]:F3})");
+                    Assert.That(range, Is.LessThan(4.5f), what + $": back at x1 the anchor stays in its envelope ({range:F2})");
+                    TestContext.WriteLine($"{what}: worst at a change {worstAtChange:F3}, between changes {worstBetween:F3}, settled range {range:F2}");
+                }
+        }
+
         [Test]
         public void SteadyStateCaptureAndRonsoModsAllocateZeroBytesPerUpdate()
         {
