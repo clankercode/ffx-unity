@@ -6,7 +6,7 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI
 {
     /// <summary>
-    /// Lane B111 (pause-info): the Esc menu's left rail under the wordmark: the room's map (a still <see cref="MapView"/>
+    /// Lane B111 (pause-info): the Esc menu's left rail under the wordmark (lane B453: under the breadcrumb): the room's map (a still <see cref="MapView"/>
     /// draws once at each open) and two lines under it: where the player is, and the play time with the last save.
     /// Absolute in the rail, so the Settings categories keep their place; off screen on the Settings page. Filled by an
     /// open only: nothing here runs while the menu is shut.
@@ -19,7 +19,8 @@ namespace FFXU.Runtime.UI
         /// <summary>A space a line does not break at.</summary>
         private const char Kept = '\u00A0';
         private readonly VisualElement _rail, _block, _frame;
-        private readonly Label _wordmark, _place, _info;
+        private readonly VisualElement _wordmark;
+        private readonly Label _place, _info;
         private readonly Image _picture;
         private readonly Func<int, int, Texture?>? _draw;
         private bool _pending, _waiting, _hidden;
@@ -44,7 +45,7 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the still drawn at the last open (its pixel size), or null.</summary>
         internal Texture? Map { get; private set; }
 
-        internal PauseInfoView(VisualElement rail, Label wordmark, Func<int, int, Texture?>? draw)
+        internal PauseInfoView(VisualElement rail, VisualElement wordmark, Func<int, int, Texture?>? draw)
         {
             _rail = rail; _wordmark = wordmark; _draw = draw;
             _block = new VisualElement { name = "pc-info", pickingMode = PickingMode.Ignore };
@@ -181,6 +182,19 @@ namespace FFXU.Runtime.UI
         /// <summary>While <see cref="Waiting"/>: the lines as they are now, read again at each open frame until the name has
         /// come. The map is not touched.</summary>
         internal void Refresh(PlaceText info) => Lines(info);
+
+        /// <summary>Lane B453: the bottom of the block's shown parts on screen (world space: the section list under
+        /// them shows only where it clears them); NaN before a layout.</summary>
+        internal float ContentBottom
+        {
+            get
+            {
+                float bottom = _frame.resolvedStyle.display != DisplayStyle.None ? _frame.worldBound.yMax : _block.worldBound.yMin;
+                if (_place.resolvedStyle.display != DisplayStyle.None) bottom = Mathf.Max(bottom, _place.worldBound.yMax);
+                if (_info.resolvedStyle.display != DisplayStyle.None) bottom = Mathf.Max(bottom, _info.worldBound.yMax);
+                return bottom;
+            }
+        }
 
         /// <summary>The block stands aside (off screen) while the Settings categories are in the rail.</summary>
         internal void OnPage(bool options) { _hidden = options; OptionsPanel.Move(_block, !options); }
