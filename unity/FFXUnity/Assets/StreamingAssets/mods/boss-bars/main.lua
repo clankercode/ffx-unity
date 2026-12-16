@@ -371,7 +371,8 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
       tip = 6,
       rim = 1,
       value = od.max > 0 and (od.charge / od.max) or 0,
-      visible = od.open,
+      -- review B429: a dead owner's gauge is not drawn (the band keeps its room until it fades, so nothing jumps)
+      visible = od.open and not lead_dead,
       hide_fill = false,
       horizontal = true,
       fill_left = 0xFFD200,
@@ -673,7 +674,8 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       snap = (last_battle_id ~= st.battle),
     })
 
-    if od and od.has and od.open then
+    -- review B429: as the lead's: a dead owner's gauge is not drawn, the row keeps its room
+    if od and od.has and od.open and b.hp > 0 then
       ffxu.draw.bar(pfx .. "_od", {
         group = "boss_peers_row",
         shape = "tapered",
@@ -1034,8 +1036,10 @@ local function collect_enemies()
         e.targetable = b.targetable == true
         e.targeted = b.targeted == true
         e.overkill = b.overkill == true
-        e.od = b.limit or 0
-        e.od_max = b.limit_max or 0
+        -- lane B429: raw numbers (API 15) keep a shown gauge filling while the game hides its own limit bar
+        -- (summons, aeon attacks, aeon overdrives); limit_bar only decides when a gauge first appears
+        e.od = b.raw_limit or b.limit or 0
+        e.od_max = b.raw_limit_max or b.limit_max or 0
         e.od_shown = b.limit_bar == true
         e.on_screen = b.x ~= nil
         _enemy_buf[n] = e

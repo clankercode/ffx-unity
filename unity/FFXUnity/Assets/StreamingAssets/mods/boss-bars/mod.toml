@@ -2,7 +2,7 @@ id = "boss-bars"
 name = "Boss bars"
 version = "1.0.0"
 author = "FFXU"
-api = 14
+api = 15
 enabled = true
 description = "Herald boss HP bars, phase transitions, Overdrive gauges, helper plates, and anchored fiend plates."
 

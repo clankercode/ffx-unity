@@ -253,6 +253,54 @@ namespace FFXU.Modding
     /// Host-driven bar fill, lagging chip, heal preview, smooth Overdrive ease, and form refill climb on real time
     /// (seconds). Zero allocations.
     /// </summary>
+    /// <summary>
+    /// Lane B429: how a plate's name fits its room. A name is never cut: it squeezes (narrower letters) and, on a plate
+    /// that follows a fiend and so has room to grow, the plate widens first. The owner's omeg00 report: ink plates cut
+    /// "BLACK ELEMENT…" at 720p because the name was measured with generic letter widths, not Cinzel's.
+    /// </summary>
+    public static class HudNameFit
+    {
+        /// <summary>A following plate squeezes its name this far before it widens.</summary>
+        public const float PreferredSqueeze = 0.85f;
+        /// <summary>No name is squeezed narrower than this against its height; past it, it shrinks whole.</summary>
+        public const float FloorSqueeze = 0.6f;
+        /// <summary>A following plate widens to at most this many times its own width.</summary>
+        public const float MaxGrow = 1.5f;
+
+        /// <summary>The horizontal squeeze for a name of <paramref name="nameW"/> pixels in <paramref name="room"/>.</summary>
+        public static float Squeeze(float nameW, float room) =>
+            nameW <= room || nameW <= 0f ? 1f : Mathf.Max(FloorSqueeze, room / nameW);
+
+        /// <summary>
+        /// The name's scale to fit <paramref name="room"/> whole: width first (down to <see cref="FloorSqueeze"/>), then
+        /// both ways, so the name's width x <paramref name="sx"/> never passes the room and it keeps its proportions past
+        /// the floor.
+        /// </summary>
+        public static void Fit(float nameW, float room, out float sx, out float sy)
+        {
+            sx = 1f; sy = 1f;
+            // review B429: a width that is not a number (or none) is not squeezed; `<=` alone lets NaN through
+            if (!(nameW > 0f) || nameW <= room) return;
+            // A room that is not a positive number is no room: the smallest whole name, never NaN
+            if (!(room > 0f)) room = 0f;
+            float fit = Mathf.Max(0.05f, room / nameW);
+            sx = fit;
+            sy = fit >= FloorSqueeze ? 1f : fit / FloorSqueeze;
+        }
+
+        /// <summary>
+        /// The width a following plate needs so its name fits at <see cref="PreferredSqueeze"/>, between its own width and
+        /// <see cref="MaxGrow"/> times it. <paramref name="room"/> is the name's room at <paramref name="width"/>; the room
+        /// grows one for one with the plate.
+        /// </summary>
+        public static float GrownWidth(float width, float nameW, float room)
+        {
+            float need = nameW * PreferredSqueeze - room;
+            if (need <= 0f) return width;
+            return Mathf.Min(width + need, width * MaxGrow);
+        }
+    }
+
     public sealed class HudBarAnim
     {
         public const double DefaultChipHold = 0.60, DefaultChipDrain = 0.50, DefaultHealDur = 0.45;
@@ -1163,6 +1211,8 @@ namespace FFXU.Modding
             public float Scale, DefAx, DefAy;
             public ModShow Show;
             public int ClearSeq;
+            /// <summary>The battler the float's group followed (-1 none): it leaves when that slot's holder changes.</summary>
+            public int Follow;
             public bool Active;
         }
 
@@ -1172,7 +1222,7 @@ namespace FFXU.Modding
         public ref Entry At(int index) => ref _entries[index];
 
         public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now,
-            string groupId = "", string channelKey = "", ModShow show = ModShow.Battle, int clearSeq = 0)
+            string groupId = "", string channelKey = "", ModShow show = ModShow.Battle, int clearSeq = 0, int follow = -1)
         {
             if (channel == null || channel.Remaining(now) <= 0.0) return;
             int pick = -1;
@@ -1200,8 +1250,18 @@ namespace FFXU.Modding
                 DefAy = defAy,
                 Show = show,
                 ClearSeq = clearSeq,
+                Follow = follow,
                 Active = true,
             };
+        }
+
+        /// <summary>Lane B472: the detached floats whose group followed this battler (its slot has another holder now).</summary>
+        public void ClearFollow(int battler)
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (_entries[i].Active && _entries[i].Follow == battler) _entries[i] = default;
+            }
         }
 
         public bool TryPromote(string modId, string groupId, string channelKey, int value, ModHudFloatKind kind,
@@ -1512,9 +1572,12 @@ namespace FFXU.Modding
         // continuous across every glyph edge (no crisp front fill and no hollow interior punch-out).
         public const int WatermarkRingCopies = 8;
         public const int WatermarkTotalCopies = 1 + WatermarkRingCopies;
-        public const float WatermarkInnerRing = 1.8f;
-        public const float WatermarkOuterRing = 3.3f;
-        public const float WatermarkBlurRatio = 0.09f;
+        // Lane B429 (dome06, owner: "soft but not blurry ... much blurrier"): B340's 0.09 em blur and 1.8/3.3 px rings
+        // left solid letters with soft edges. The blur is now 0.22 em and the rings spread 4.0/7.5 px (54 px text), so
+        // the words dissolve into a glow you read by shape, as the reference's watermark does.
+        public const float WatermarkInnerRing = 4.0f;
+        public const float WatermarkOuterRing = 7.5f;
+        public const float WatermarkBlurRatio = 0.22f;
         public const float WatermarkFaceAlphaRatio = 0.50f;
         public const float WatermarkCenterShadowAlpha = 0.46f;
         public const float WatermarkInnerShadowAlpha = 0.28f;
@@ -1568,6 +1631,13 @@ namespace FFXU.Modding
         /// <summary>Soft SDF shadow blur radius (panel px) for a watermark label of <paramref name="fontSizePx"/>.</summary>
         public static float WatermarkBlurRadius(float fontSizePx) =>
             Mathf.Max(1.5f, fontSizePx * WatermarkBlurRatio);
+
+        /// <summary>
+        /// Lane B429: the Gaussian sigma (panel px) of the blur filter over a whole watermark word. The SDF shadows
+        /// soften only the glyph edges (the text shader keeps the face crisp); this blurs what is drawn.
+        /// </summary>
+        public const float WatermarkFilterRatio = 0.11f;
+        public static float WatermarkFilterSigma(float fontSizePx) => Mathf.Max(1f, fontSizePx * WatermarkFilterRatio);
 
         /// <summary>Offset (panel px) and shadow alpha for ring copy <paramref name="ringIdx"/> (0..7) of a soft watermark.</summary>
         public static void WatermarkRingCopy(int ringIdx, float fontSizePx, out float ox, out float oy, out float shadowAlpha)

@@ -236,9 +236,14 @@ namespace FFXU.Modding
         {
             m.Budget.Charge(4);
             if (_services is not IModJechtSpheres spheres) return NilWhy(JechtFn + ".progress", "this FFXU has no game behind it");
-            if (spheres.JechtSphereProgress(out int taken, out int total, out int mask) != 1)
+            if (spheres.JechtSphereProgress(out int taken, out int total, out int mask, out int tenth) != 1)
                 return NilWhy(JechtFn + ".progress", "no game is running");
-            return DynValue.NewTuple(DynValue.NewNumber(taken), DynValue.NewNumber(total), DynValue.NewNumber(mask));
+            // Lane B485: the count is of the ten spheres, the nine placed and the story's. A mod of API 37..41 keeps what
+            // it was promised, the placed nine alone; from API 42 the fourth answer says whether the story's is held.
+            if (m.Manifest.Api < 42)
+                return DynValue.NewTuple(DynValue.NewNumber(taken - tenth), DynValue.NewNumber(total - 1), DynValue.NewNumber(mask));
+            return DynValue.NewTuple(DynValue.NewNumber(taken), DynValue.NewNumber(total), DynValue.NewNumber(mask),
+                DynValue.NewBoolean(tenth != 0));
         }
 
         /// <summary><c>nil, why</c>: how an API 37 read refuses.</summary>

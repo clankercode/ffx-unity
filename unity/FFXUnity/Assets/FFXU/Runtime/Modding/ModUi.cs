@@ -194,6 +194,12 @@ namespace FFXU.Modding
         /// <summary>API 35: called after the player closed the window with its [×].</summary>
         internal DynValue OnClose;
         /// <summary>
+        /// API 41 (review B473): the key of one of the mod's own bool settings (<c>ffxu.ui.settings</c>). The [×] turns it
+        /// off before <see cref="OnClose"/> runs, as Settings › Mods would, so the card shows the window's setting as off.
+        /// Null when the window's [×] only closes it.
+        /// </summary>
+        public string CloseSetting;
+        /// <summary>
         /// API 35: the host keeps where the player last dropped the window, by its id, for as long as the mod runs, and
         /// opens it there in place of its anchor and of an unchanged <c>drag_x</c>/<c>drag_y</c>. Needs <see cref="Draggable"/>.
         /// </summary>

@@ -54,6 +54,13 @@ namespace FFXU.Runtime.Looks
         /// renderer to work out, on the frame it first appears. 0: as deep as the radii need. <see cref="Faded"/> sets it.
         /// </summary>
         public float PyramidRadius;
+        /// <summary>
+        /// Lane B429: the result is opaque (alpha 1) instead of keeping the source's alpha. For a blur drawn as a
+        /// texture over other things (the HUD glass): the frame's alpha is whatever the game's and the effects' last
+        /// writes left there, not coverage, and a blur that kept it let the dark backing under a bar show through
+        /// in the shapes of wings and effect discs.
+        /// </summary>
+        public bool Opaque;
 
         public static MaskedBlurSettings Default => new MaskedBlurSettings
         {

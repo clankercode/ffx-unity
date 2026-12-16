@@ -19,7 +19,7 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus
+    /// <c>--selftest-capture-helper=capture|no-capture|region --devsave=N --battle=F,G,N --mods --assume-focus
     /// [--give-capture=CHR[,CHR...]] [--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]
     /// [--capture-kill [--capture-kill-all] [--capture-effect=ring|net] [--capture-clip=S]]</c>: isolates the bundled <c>capture-helper</c>
     /// mod (copied with <c>enabled = true</c>) and checks, in the battle asked for:
@@ -40,6 +40,9 @@ namespace FFXU.Modding
     /// taps Confirm through the results as a player would: the word over the battle's last fiend must play whole over the
     /// battle's end (live to the end of its hold, on screen a second at least, at full alpha), stills
     /// <c>TAG-last-1..4.png</c> over it and <c>TAG-last-end.png</c>, <c>TAG-last-end2.png</c> after the battle.</item>
+    /// <item><c>region</c> (lane B473, mod API 41; no <c>--battle</c>): the mod's <em>Region window</em> setting is
+    /// written on as Settings › Mods writes it; in the field the window must list the room's region's arena fiends with
+    /// their counts (picture <c>TAG.png</c>), go with the setting off and come back with it on. <see cref="Region"/>.</item>
     /// </list>
     /// </summary>
     internal sealed class CaptureHelperSelfTest : MonoBehaviour
@@ -149,6 +152,54 @@ namespace FFXU.Modding
             StartCoroutine(Run(host));
         }
 
+        /// <summary>
+        /// Lane B473 (<c>--selftest-capture-helper=region</c>): the mod's region window in the field. The setting is
+        /// written as Settings › Mods writes it; the window must list the room's region's arena fiends with their counts,
+        /// go when the setting is turned off and come back with the same rows, and the mod must stay event-driven.
+        /// </summary>
+        private IEnumerator Region(ModRuntime mods, GameHost host)
+        {
+            string tag = string.IsNullOrEmpty(_shotTag) ? "region" : _shotTag;
+            if (!mods.Host.SetModSettingValue(ModId, "window", true))
+            { Finish(false, "capture-helper has no 'window' setting to turn on"); yield break; }
+            Debug.Log($"ffx selftest capture-helper: region window setting on ({mods.Host.FormatModSetting(ModId, "window")})");
+            double since = -1, waited = Time.realtimeSinceStartupAsDouble;
+            ModWindow window = null;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - waited > 150) { Finish(false, "the region window never came in the field: " + Describe(mods)); yield break; }
+                window = mods.Window(ModId, "capture-region");
+                bool field = host.View.Current is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                    && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0;
+                if (window != null && window.Items.Count > 0 && field) { if (since < 0) since = now; if (now - since > 1.5) break; }
+                else since = -1;
+                yield return null;
+            }
+            var rows = new List<string>();
+            for (int i = 0; i < window.Items.Count; i++) rows.Add(window.Items[i].Text + " " + window.Items[i].Value);
+            string listed = string.Join(", ", rows);
+            Debug.Log($"ffx selftest capture-helper: region window '{window.Title}' in map {host.View.Current?.World.Map}: {listed}; "
+                + $"draggable {window.Draggable}, shown windows {mods.WindowsShown}");
+            yield return Shot(tag);
+            // The setting off: the window goes; on again: the same rows are back
+            if (!mods.Host.SetModSettingValue(ModId, "window", false)) { Finish(false, "the window setting could not be turned off"); yield break; }
+            for (int i = 0; i < 30; i++) yield return null;
+            if (mods.Window(ModId, "capture-region") != null) { Finish(false, "with its setting off the region window is still open"); yield break; }
+            if (!mods.Host.SetModSettingValue(ModId, "window", true)) { Finish(false, "the window setting could not be turned on again"); yield break; }
+            ModWindow again = null;
+            for (int i = 0; i < 30 && again == null; i++) { again = mods.Window(ModId, "capture-region"); yield return null; }
+            if (again == null || again.Items.Count != rows.Count)
+            { Finish(false, $"the region window did not come back with its setting on: {(again == null ? "closed" : again.Items.Count + " row(s)")}"); yield break; }
+            for (int i = 0; i < rows.Count; i++)
+                if (again.Items[i].Text + " " + again.Items[i].Value != rows[i])
+                { Finish(false, $"row {i} changed when the window came back: '{rows[i]}' then '{again.Items[i].Text} {again.Items[i].Value}'"); yield break; }
+            if (mods.Host.Handles(ModEvent.Update) || mods.Host.Handles(ModEvent.Frame))
+            { Finish(false, "the capture helper holds an update or frame handler with the region window on"); yield break; }
+            Finish(true, $"region: the window '{window.Title}' lists {rows.Count} fiend(s) of the room's region in map {host.View.Current?.World.Map} ({listed}); "
+                + "it went with its setting off and came back with the same rows; no update or frame handler");
+        }
+
         private static bool HasCaptureRow(ModWindow w, int arenaId, int index)
         {
             if (w == null) return false;
@@ -182,7 +233,7 @@ namespace FFXU.Modding
         private IEnumerator Run(GameHost host)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
-            if (_mode != "capture" && _mode != "no-capture") { Finish(false, $"unknown mode '{_mode}' (use capture or no-capture)"); yield break; }
+            if (_mode != "capture" && _mode != "no-capture" && _mode != "region") { Finish(false, $"unknown mode '{_mode}' (use capture, no-capture or region)"); yield break; }
             if (_forceClassic) FFXU.Runtime.Looks.LiveLook.Set(true, "selftest-capture-helper");
 
             ModRuntime mods = null;
@@ -204,6 +255,8 @@ namespace FFXU.Modding
                 Debug.Log($"ffx selftest capture-helper: captured effect set to {_effect} ({mods.Host.FormatModSetting(ModId, "effect")})");
             }
 
+            // Lane B473: the region window in the field; no battle
+            if (_mode == "region") { yield return Region(mods, host); yield break; }
             if (GameSettings.Arg("battle") is not { Length: > 0 } battleArg) { Finish(false, "--battle=F,G,N is needed"); yield break; }
             string[] parts = battleArg.Split(',');
             if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int n))

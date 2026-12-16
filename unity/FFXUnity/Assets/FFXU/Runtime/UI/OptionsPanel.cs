@@ -2382,6 +2382,7 @@ namespace FFXU.Runtime.UI
                     for (int k = 0; k < settings.Count; k++)
                     {
                         var s = settings[k];
+                        if (s.Model.Kind == ModsPage.SettingKind.List) continue; // nothing to choose on a list row (B485)
                         rows.Add(new Row
                         {
                             Name = s.Model.Label,

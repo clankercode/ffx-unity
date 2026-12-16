@@ -314,7 +314,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | --- | --- | --- |
 | `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 2's event adds the result (API 1 handlers still get seconds alone): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
 | `turn` | battler index, name | a battler's turn begins (its command window, or its action) |
-| `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown) |
+| `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown; none for a number the last battle left listed, and none in a battle's first 30 game updates, which is one second of the game's at every speed) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
 | `look_changed` | `"classic"` or `"remastered"` | F7 or Settings switched the look |
 | `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes |
@@ -759,6 +759,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
     arena's own creations).
   - `species[1..139]`: the row's Species Conquest group (1001 and up; 1000 for none).
   - `max`: 10, the most captures the arena keeps of one fiend.
+  - `monsters[1..139]` (API 41): the row's own monster, its number in the kernel's list (`m123`); empty before the list
+    was read, 0 for a row without a monster.
 - `ffxu.state.capture`: the first three party members (the battle party in battle, the front line outside it).
   - `ready`: `true` while one of them has a weapon with Capture equipped.
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
@@ -795,7 +797,11 @@ soft ring closing in, or a net drawing shut, by its setting *Captured effect*). 
 6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed`, `captures_changed` and `battle_end`, and does no
 per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
 one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
-Mods turns it on.
+Mods turns it on. Since [API version 41](#api-version-41) (`api = 41`, version 1.4.0) it has a second setting,
+*Region window* (off): in the field, a small draggable window **Captures here** lists this region's arena fiends with
+captured/needed counts (`Ragora 3/10`), fiends at 10 dimmed. It hides outside regions with arena fiends. Its `[×]`
+turns *Region window* off, and Settings › Mods turns the window on again (`close_setting`). It draws on
+`arena_region_changed` and `captures_changed` only (`region.lua`).
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -822,7 +828,7 @@ disabled in Classic and when idle), and pools SDF labels with named bundled font
 | `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
 | `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
 | `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing` in design px, `plate_margin`, `min_scale`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
-| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups |
+| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups (until the battle ends or another begins, or another monster takes the slot a float's group followed; lane B472) |
 | `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
 | `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
 | `ffxu.draw.clear()` | removes all `ffxu.draw` elements owned by this mod (also called automatically on reload, stop, or disable) |
@@ -1368,12 +1374,14 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 36`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 39`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+to toggle it), and **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
+each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
+see [API version 39](#api-version-39)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
 built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
 budget, and a handler over it stops its mod.
 
@@ -1652,7 +1660,9 @@ shown in Cinzel, upper case. The optional `spec` table:
   told apart by this.
 - A word lasts `duration` + about 1.2 s. It does not end with its battle: it plays on to the end of its time over
   the battle's results (under the game's own screens; lane B478). It ends when its time is up, when the mod stops,
-  with `ffxu.draw.clear()`, and when another battle begins or the room changes.
+  with `ffxu.draw.clear()`, and when another battle begins or the room changes. The next battle ends it with or
+  without a frame out of battle between the two, and so does another monster listed under its battler's number
+  (lane B472).
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
   badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
@@ -1741,6 +1751,7 @@ have it too.
 | `"pc_menu"` in `show` | The window shows while FFXU's Esc menu is open, over the menu. A movie, the map, a save screen, the game's own Esc menu, a name entry or the sphere screen hide it, as they hide the other windows. |
 | `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
 | `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
+| `close_setting = "key"` | [API 41](#api-version-41). The key of one of the mod's own On/Off settings (`ffxu.ui.settings`). A click on the `[×]` turns that setting off, as Settings › Mods does: the value is saved, `ffxu.settings` follows and the setting's `on_change` runs; then `on_close` runs. For a window its setting shows: the `[×]` and the setting stay in step, and the window stays away until the player turns the setting on again. It needs `closable = true`. |
 | `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
 
 The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
@@ -1894,61 +1905,171 @@ worker that gives its actor the memory sphere's model (`SetModel 0x5045`), keeps
 `1450` (the scene at Lake Macalania) and its own bit of the save's sphere flags is clear, then places and shows it;
 its talk entry sets the bit and starts the memory scene. The census that proves it runs over every event script with
 the game (`native/ffx-unity-core/src/jecht_spheres.rs`): nine spheres on bits 0 to 8, 13 props in all, and no other
-script touches the two flag bytes. The game's tenth sphere is the recording Auron shows on the S.S. Winno
-(`swin0200`): no script sets a bit for it and no worker places it, so there is nothing to mark and it is not counted.
-The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
+script touches the two flag bytes. **The tenth** (lane B485, jecht-sphere-ten) is the one the story gives at Macalania
+Woods - Spring: `mcfr0300` (map 248) writes story 1442 and changes into the Spring's memory `mamm0300` (map 338), and
+that scene's exit writes story 1450 and returns to map 248. No script sets a bit for it and none counts a viewing (the
+game's own "all spheres" latch comes at 9), and the placed nine wait behind the same value (`story_progress` greater
+than 1450). So `progress()` counts it by its story value: held once `story_progress` is 1450 or more (API 42 below).
+The recording Auron shows on the S.S. Winno (`swin0200`, story 380 to 400) is not the tenth: it places no sphere and
+sets no bit. The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
 (`cdsp0700` sets it, `cdsp0000` reads and clears it). The key item *Jecht's Sphere* (`0xa020`) is never granted by
-a script: a save holds it exactly once a sphere was watched.
+a script: a save holds it exactly once a placed sphere was watched.
 
-| Bit | Event script | Map | x | y | z |
-| --- | --- | --- | --- | --- | --- |
-| 0 | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
-| 1 | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
-| 2 | `genk0600` | 235 | 186.859 | 0 | 13.668 |
-| 3 | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
-| 4 | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
-| 5 | `slik0300` | 154 | 10.986 | 0 | -7.824 |
-| 6 | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
-| 7 | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
-| 8 | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+| Bit | Area | Event script | Map | x | y | z |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | Besaid | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
+| 1 | Thunder Plains | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
+| 2 | Moonflow | `genk0600` | 235 | 186.859 | 0 | 13.668 |
+| 3 | Mi'ihen Highroad | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
+| 4 | Luca | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
+| 5 | S.S. Liki | `slik0300` | 154 | 10.986 | 0 | -7.824 |
+| 6 | Mt. Gagazet | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
+| 7 | Macalania Woods - South | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
+| 8 | Mushroom Rock Road | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+| the tenth | Macalania Woods - Spring | `mamm0300` (the story's: no bit, no prop) | 338 | - | - | - |
 
 A completionist mod (B400) reads the save's sphere flags through `progress()` rather than the save block itself: its
-count is `taken`/`total`, and `mask` says which bits are the placed spheres'. `here()` gives one room's spheres; the
-table above says which room each is in.
+count is `taken`/`total`, and `mask` says which bits are the placed spheres'. For a mod at API 42 or later the count is
+of the ten and a fourth answer says whether the story's sphere is held (API 42 below). `here()` gives one room's
+spheres; the table above says which room each is in.
 
 ### The bundled mod: Jecht Spheres
 
-`StreamingAssets/mods/jecht-spheres` (`api = 37`, on by default) marks with a star every sphere the current room's
-event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
-placed spheres the save holds). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
+`StreamingAssets/mods/jecht-spheres` (`api = 42`, on by default) marks with a star every sphere the current room's
+event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/10` (`n`: the
+spheres the save holds, of the ten; the markers stay the nine placed ones). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
 chest does. A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods › Jecht Spheres ›
 Collected spheres* says (*Dimmed*, the default; *Hidden*); a dimmed one is drawn only while it is inside the minimap's
 edge (an opened chest is not pinned either), and always in the room map. Every marker follows the game's own
 *Minimap markers* setting: off hides them.
 
-**The count** (lane B477). In every room the mod shows how many of the placed spheres the save holds (`n/9`; the
-S.S. Winno's sphere has no flag and is not counted):
+**The count** (lane B477; ten since lane B485). In every room the mod shows how many of the ten spheres the save
+holds (`n/10`: the nine the rooms place and the one the story gives at Macalania Woods):
 
-- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/9`; a click on the title
-  unfolds a bar and the note about the Winno's sphere, and that fold holds until the window is closed.
-  *Settings › Mods › Jecht Spheres › Count window* (on by default) takes the window away;
-- an Esc › Mods action `Jecht Spheres: n/9 found`, which reads the count again when confirmed and says it in a toast
-  (or why there is none);
-- a toast `Jecht Sphere n/9` when a sphere is taken: one more than the last read, after a room that showed a sphere
+- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/10`; a click on the title
+  unfolds a bar and a line saying that Macalania Woods's sphere comes with the story, and that fold holds until the
+  window is closed. It is **off by default**: *Settings › Mods › Jecht Spheres › Count window* turns it on, and the
+  window's `[×]` turns that setting off again (`close_setting`, API 41), so the card shows Off and the window stays
+  away until the setting is turned on once more. The row's key is `counter`; it was `count_window` while the window
+  was on by default (up to 1.1.0), and a saved file from then is not read as a choice for the new key, so every
+  player starts with the window off;
+- a checklist of all ten (lane B485), found or not, named by area, in the order the story reaches them: in the mod's
+  card under *Settings › Mods* (its `list` row, API 42 below) and in a window the Esc › Mods action
+  `Jecht Spheres: n/10 found` opens over the Esc menu when confirmed (`[x]` closes it; a second confirm closes it
+  too). With no game running both say so, instead of showing a list;
+- a toast `Jecht Sphere n/10` when a sphere is taken: one more than the last read, after a room that showed a sphere
   still to take (the watch below, or the next room's load when the pickup's scene leaves the room). A save that holds
   more spheres is not a sphere taken, and the first read after the mod loads never toasts.
 
 It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of a setting. Each
 time, once the room's script has been read, the count is read once (for the window, the Esc › Mods line, the toast
-and the label of the markers). Two update handlers exist only while they have something to wait for, and go when it
+and the label of the markers; the checklist is drawn from that read and reads nothing itself). Two update handlers
+exist only while they have something to wait for, and go when it
 is over: while the room's script is still being read (one ask an update, 240 updates at most), and while the room
 shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
 and dims or leaves the map at once). In every other room nothing runs on an update.
 
+## API version 38
+
+`api = 38` in `mod.toml` (lane B483, walk-model-mod). Everything in API 1 to 37 stays; a mod at `api = 37` or lower
+sees neither `ffxu.field` nor the `leader_changed` event. (API 39 is lane B484's, save-editor-2.)
+
+A mod can choose who the player walks as in the field: another party member, or one of their outfits, drawn on the
+field leader. **Drawing only.** The game's leader, its scripts, its party and the save never change; the choice is a
+mod's, and goes when the mod stops.
+
+### Who you walk as (`ffxu.field`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.set_leader_model(id[, outfit])` | Chooses the member `id` (`"tidus"`, `"yuna"`, `"auron"`, `"wakka"`, `"lulu"`, `"kimahri"`, `"rikku"`; any case) and, optionally, one of their outfits (`ffxu.field.members()` lists them). `nil` or `"tidus"` puts the story's leader back. Returns `true`, or `false, why` for an unknown member or outfit (the last choice stays). An `id` or `outfit` that is neither a string nor `nil` throws. Strings are cut to 32 letters. Costs 4. |
+| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"`, `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
+| `ffxu.field.members()` | Read-only rows `{ id, name, outfits = { { id, name, needs_x2 } } }` in the party's order, Tidus first. Costs 8. |
+| `ffxu.on("leader_changed", fn)` | `fn(shown_model, status)` when the model drawn on the leader, or the reason, changes; never for the state the mod loaded in. |
+
+The outfits: Yuna's `wedding` (the wedding dress), Yuna's `x2-gunner` and Rikku's `x2-thief` (FFX-2 models; they need
+`FFX2_Data.vbf` beside the game, and fall back to the member's own clothes without it, as an outfit that fails to load
+does).
+
+The rules:
+
+- **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
+  is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
+- **When.** While the player has control. When control goes (a talk, a chest, a cutscene's start) the walker stays
+  until the room's camera cuts: then the story's Tidus is back, under the cut, for the rest of the scene. Control back
+  brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot, chocobo and
+  other timed games, the conveyor, the lightning dodge) always draw the game's own party. When the walker goes, it
+  stays drawn until the story's Tidus is ready (a few frames at most), so the leader never vanishes.
+- **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
+  field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
+- **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
+  swaps are), so it walks, runs and turns with the leader's motions, and its feet stand where Tidus's would.
+- **One choice.** The last mod to call `set_leader_model` holds it; a stopped mod's choice goes with it.
+
+Why not the game's own leader switch: each room's event script makes its leader in worker 0's first entry
+(`SetModel`, `SetPartyIndex`, `SetPlayer`) and then asks for that character's own motion ids, its cutscenes animate it
+by worker, and the party index is saved. Changing that model or party index would ask another character for motions
+it lacks and could reach the save, so FFXU leaves it alone and changes only what is drawn.
+
+### The bundled mod: Walking model
+
+`StreamingAssets/mods/walk-model` (`api = 38`, off by default: turn it on in *Settings › Mods*). *Settings › Mods ›
+Walking model › Walk as* chooses: *Story (Tidus)*, Yuna, her wedding dress or FFX-2 Gunner, Auron, Wakka, Lulu,
+Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
+story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
+Tidus back. It runs only on a setting's change and on `leader_changed`: nothing each update.
+
+## API version 39
+
+`api = 39` in `mod.toml` (lane B484, save-editor-2: the party's and the aeons' attributes). Everything in API 1 to 37
+stays; a mod at `api = 38` or lower sees none of the API 39 additions. (38 is lane B483's walk-model-mod.)
+
+### Attributes, read-only
+
+`ffxu.save.stats(chr)` and `ffxu.save.abilities(chr)` read the running game's save block the way `ffxu.save.party()`
+does (API 26): a read-only table, `nil` with no game loaded. `chr` is 0..17: 0 Tidus, 1 Yuna, 2 Auron, 3 Kimahri,
+4 Wakka, 5 Lulu, 6 Rikku, 7 Seymour's guest record, 8 Valefor, 9 Ifrit, 10 Ixion, 11 Shiva, 12 Bahamut, 13 Anima,
+14 Yojimbo, 15 Cindy, 16 Sandy, 17 Mindy. Any other index throws.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.stats(chr)` | `{ name, aeon, joined, hp, mp, max_hp, max_mp, kills }` and the eight stats `strength`, `defense`, `magic`, `magic_defense`, `agility`, `luck`, `evasion`, `accuracy`, each as worn (with gear). `base_<stat>` is the same before gear: what an edit sets. `min_<stat>` is the least an edit takes (the sphere grid's, or Yuna's stats for an aeon); `base_max_hp`, `min_max_hp`, `base_max_mp`, `min_max_mp` are the same for the maximums; `limit_max_hp` and `limit_max_mp` are the most with what is worn (9,999 and 999, or 99,999 and 9,999 with Break HP / MP Limit). Party members also have `ap`, `total_ap`, `slv`, `slv_spent`, `next_ap`, `overdrive_mode` and `overdrive_modes`: 17 rows `{ mode, name, learned, learnable, required, left }` (`left` is what the counter still needs, `nil` when it does not count; a learned mode is `0`). Aeons have `nil` there: their values follow Yuna's. |
+| `ffxu.save.abilities(chr)` | `{ name, aeon, joined, tabs }`: the game's own ability pages of the character (skill, special, black, white; an aeon's own), each `{ tab, learned, abilities }`, an ability `{ cmd, name, learned, starting, grid, can_forget, refuse }`. `starting` and `grid` mark the ones a character starts with and the sphere grid teaches: they cannot be forgotten, and `refuse` says why (else `nil`). |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, in a battle,
+a cutscene or a locked menu; the edit runs at the next frame boundary through the game's own routines, lands in the
+running game and in its next in-game save, and anything the game cannot hold is refused with a toast that says why.
+A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_stat(chr, stat, value[, done])` | `stat` is `hp`, `mp`, `max_hp`, `max_mp` or one of the eight stat names. HP and MP are the current values (HP 0 is refused: it would knock the character out; never above the maximum). A maximum or a stat is set before gear, then the game's `MsSetSaveParam` works out what is worn: 9,999 HP and 999 MP at most unless Break HP / MP Limit is worn, a stat 255 at most and 1 at least (Evasion may be 0), and never below what the sphere grid gives (an aeon: Yuna's stats). `result` has `stat`, `value`, `value_before`, `value_after`, `base_before`, `base_after`, `hp_before` / `hp_after`, `mp_*`, `max_hp_*`, `max_mp_*`, `changed`. The game's own record is what `MsSetSaveParam` works out for it, so an edit moves only the value it names and survives a save and an in-game load (the bonus is what was written, and the load works the same out of it). A record holding values the game would not work out keeps them: the edit moves that one value by what the game moved it and no other value changes. A developer save read at boot is such a record until the first in-game load: the developers' loader copies the save block without the sphere grid's totals, so the value before gear reads as the bonus alone (developer save 108: Strength 15 where the game holds 55), and after an in-game save and reload it is the game's own record (Strength 55: the bonus is on top of the grid again). An aeon's record is the game's afterwards (its values are Yuna's; her other aeons take her new values at the next load or battle's end). |
+| `ffxu.cheats.save_set_ap(chr, ap[, done])` | A party member's AP (0..999,999,999). Raising goes through the game's `MsSaveAddAP`, so the total AP grows too, and never levels up: AP that would reach the next S.Lv is refused. `result` has `ap_before` / `ap_after`, `total_ap_*`, `slv_*`, `next_ap`, `changed`. |
+| `ffxu.cheats.save_set_slv(chr, slv[, done])` | A party member's S.Lv (0..99). `result` has `slv_before`, `slv_after`, `slv_spent`, `ap`, `next_ap`, `changed`. |
+| `ffxu.cheats.save_set_kills(chr, kills[, done])` | The kill counter (0..99,999,999) of any character or aeon. `result` has `kills_before`, `kills_after`, `changed`. |
+| `ffxu.cheats.save_set_overdrive_mode(chr, mode, learned[, done])` | A party member learns or forgets Overdrive mode `mode` (0..16) the game's way (learning sets its counter to 0, forgetting back to what it needs). Refused for a mode the character never learns, starts with or is using, and for the last one learned. `result` has `mode`, `learned`, `learned_before`, `modes_before`, `modes_after`, `left_after`, `changed`. |
+| `ffxu.cheats.save_set_overdrive_current(chr, mode[, done])` | Switches a party member's Overdrive mode to one it has learned. `result` has `mode`, `mode_before`, `mode_after`, `changed`. |
+| `ffxu.cheats.save_set_learned(chr, cmd, learned[, done])` | A character or aeon learns or forgets ability `cmd` (0x3000..0x305f) through `MsSetSaveCommand`. Starting abilities, ones the sphere grid teaches and the last learned one of a page stay: refused. `result` has `cmd`, `name` (the ability's), `tab`, `learned`, `learned_before`, `learned_in_tab`, `changed`. |
+
+Every `result` also has `chr`, `name`, `aeon`, `joined` and `ok`. A character who has not joined (an aeon not yet
+obtained) and Seymour's record are never edited.
+
+The bundled **Save Editor** mod's **Party & Aeons: Attributes** section is built on these calls (under "The bundled
+mod: Save Editor").
+
+Tests: EditMode `SaveEditorStatsTests` (the API 39 gate, read-only tables, the typed edit queue and its answers,
+refusal toasts, the bundled mod's 8 sections) and `SaveEditorTests`; native rule tests in `save_editor/stats.rs`
+(exact bytes for every write, the game's limits and floors, its refusals, the game's own routines on the developers'
+saves). Live: `--selftest-save-editor-attributes --devsave=108 --mods` opens the window from Esc › Mods, steps a
+stat, HP and a maximum, forgets an ability and learns it again, saves in game, reloads and checks that every edit
+stayed.
+
 ## API version 40
 
-`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 37 stays; a mod at `api = 39` or lower sees
-no `ffxu.authors`. (API 38 and 39 are other lanes'.)
+`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 39 stays; a mod at `api = 39` or lower sees
+no `ffxu.authors`. (API 39 is lane B484's.)
 
 | Name | What it does |
 | --- | --- |
@@ -1957,6 +2078,111 @@ no `ffxu.authors`. (API 38 and 39 are other lanes'.)
 `author` and `authors` are read at any API and shown as "by A, B" after the version on the mod's card in Settings › Mods.
 In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
 ffx-rust's own parse accepts); a file-only mod ignores a bad value.
+
+## API version 41
+
+`api = 41` in `mod.toml` (lane B473, mods-requests-2). Everything in API 1 to 40 stays; a mod at `api = 40` or lower
+sees neither table, cannot take the event, and a window of its that passes `close_setting` is made without it, as
+before. (API 38 is lane B483's, walk-model-mod; 39 is lane B484's, save-editor-2.)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.monsters[1..139]` | read-only: the arena list's own monster per row (its number in the kernel's list, so row 32 is `m123`); empty until the list was read, 0 for a row without a monster |
+| `ffxu.state.arena_region` | read-only: `known` (`false` until the room's region was found: the title, no save loaded, or a failed read), `area` (the Area Conquest area, 2 to 14; 0 outside regions with arena fiends) and `fiends`, an array of `{ row = <the arena list's row, 0-based>, name = "Ragora" }` in the list's order: every arena fiend of the region the room is in |
+| `ffxu.on("arena_region_changed", fn)` | `fn()`, with no arguments, when the region changed: another room (at once; `known` stays `false` until its encounters were read), the region found, or the arena's list read |
+| `close_setting = "key"` in a window's table | The window's `[×]` turns that On/Off setting of the mod off, as Settings › Mods does (a field of the window's table). The key's shape is checked when the window is made; if it is not one of the mod's On/Off settings when the player clicks, the click closes the window and the log says so. |
+
+How the region is found: FFXU reads the room's random encounters from the game's battle fields (the enemy editor's own
+read: every monster of every formation with a weight, in every group with a rate), once per room entered, on a thread.
+The room lies in the Area Conquest area of the lowest arena row among those monsters, and the region's fiends are that
+area's whole list. A room whose random encounters hold no arena fiend (a town, a boss room, the Monster Arena) has
+`known = true`, `area = 0` and no fiends. The answer of a room left before it came is dropped. The names are the
+kernel's, in the player's text language (`m123` without them). The arena list's monsters are read from the running game
+once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
+
+Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
+Capture helper's *Region window* is a window on this.
+
+```lua
+-- name the first fiend of the region the arena does not hold 10 of
+local function next_one()
+  local r, arena = ffxu.state.arena_region, ffxu.state.arena
+  for _, f in ipairs(r.fiends) do
+    if (arena.captures[f.row + 1] or 0) < arena.max then return f.name .. " " .. arena.captures[f.row + 1] .. "/" .. arena.max end
+  end
+end
+ffxu.on("arena_region_changed", function() ffxu.ui.toast(next_one() or "this room's region is done") end)
+```
+
+## API version 42
+
+`api = 42` in `mod.toml` (lane B485, jecht-sphere-ten). Everything in API 1 to 41 stays; a mod at `api = 41` or lower
+sees none of the API 42 additions. (API 41 is lane B473's, mods-requests-2.) Two additions, both made for the bundled
+Jecht Spheres mod, which now counts ten spheres.
+
+### `ffxu.jecht_spheres.progress()`: ten spheres, and whether the story's is held
+
+The game counts nine Jecht Spheres: the nine its rooms' event scripts place (API 37's census). The tenth is the one the
+story gives at Macalania Woods - Spring. No script sets a bit for it, so it is held once the story passed that scene:
+`story_progress` is 1450 or more, the value the scene's own exit writes. From API 42 `progress()` returns four values:
+
+```lua
+local taken, total, mask, tenth = ffxu.jecht_spheres.progress()
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `taken` | How many of the **ten** spheres the save holds: the placed ones and the story's. |
+| `total` | 10. |
+| `mask` | As before: bit `n` is set when placed sphere `n` is held (the table under API 37). The story's sphere has no bit. |
+| `tenth` | `true` once the save's story holds the tenth sphere, else `false`. A boolean, never a number. |
+
+Without a game it is still `nil, why`. A mod at API 37 to 41 keeps what it was promised: `taken` counts the placed nine
+alone, `total` is 9, and there is no fourth answer.
+
+### `ffxu.ui.settings`: the `list` row
+
+A fifth `kind`, `list` (after `bool`, `choice` and `int`): a read-only checklist in the mod's *Settings › Mods* card.
+It holds no value, is not saved, and has no cursor row: nothing on it can be chosen.
+
+```lua
+{
+  key = "spheres", label = "Jecht Spheres", kind = "list",
+  summary = function() return "7 / 10" end, -- optional: a short text at the right of the label
+  rows = function() -- the checklist
+    return { { text = "Besaid", found = true }, { text = "Luca", found = false } }
+  end,
+  empty = "No game is running: there is nothing to count yet.",
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `rows` | A function; needed. It returns an array of at most 16 rows, each a table `{ text = "...", found = true }` (`found` is `true`, `false` or left out, which is not found), in the order they are drawn: a small box, filled when found, then the text, dimmed when not found. It returns `nil` when there is nothing to list. |
+| `summary` | A function; optional. It returns one short line (32 characters at most), drawn at the right of the label. |
+| `empty` | A string; optional. The line drawn when `rows()` returns `nil` or an empty array, so the card never shows an empty list. Say why there: the bundled mod's is "No game is running: there is nothing to count yet." |
+
+`rows()` and `summary()` run like the mod's other handlers: under its event budget, and the same failures stop it. A
+`rows()` that returns anything but a table of `{ text, found }` rows (or `nil`) stops the mod, and the card shows the
+reason where the list would be. Both are called when the card makes the row, and again each time *Settings › Mods* syncs
+its cards: when it opens, and whenever a mod's state or settings change on it (a mod is loaded, switched on or off, or
+stops; a setting changes). The page does not poll a card that stays as it is, and the mod is asked again **only after
+its own code ran since the last call**: a handler, a task's slice, a menu action, a setting's `on_change`, another
+mod's `eval_condition` of its condition. So the list shows what the mod's code last made: keep what it needs in the
+mod's own variables, as the bundled mod keeps its last `progress()` read. A list that must follow something which
+changes without any of the mod's handlers running needs a handler for it (`update` runs once a game update). Keep the
+work out of both: a mod with an `update` handler is asked at every sync.
+
+`kind = "list"` in a mod below API 42 stops the mod when it loads: `ffxu.ui.settings: kind 'list' is mod API 42`.
+
+### The settings file keeps only what the player set
+
+`<data>/mod-settings/<id>.toml` (API 14) used to be written with every declared row's current value, so a row the player
+never touched was written too, and a default a mod changed later never reached that player. With API 42's host the file
+holds only the rows the player set (and those an older file already held); every other row keeps the mod's default.
+This is the host's doing and applies to every mod, whatever its `api`. When a default must reach everyone, change the
+row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
+`counter`, off).
 
 ## Live reload
 
@@ -1998,6 +2224,13 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
+  JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
+  answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
+  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
+  capture, it hides outside such regions, its `[×]` turns the setting off and it stays away until the setting is on
+  again); `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
+  setting is logged, and a click on a real `[×]` turns the setting off).
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
@@ -2007,6 +2240,14 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
+- EditMode `ModdingTests` (`ModdingApi38Tests.cs`) and `WalkModelTests` (API 38, lane B483): API 37 isolation and a
+  read-only `ffxu.field`; `set_leader_model` chooses a member and outfit (any case) and refuses unknown ones with the
+  reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
+  `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
+  member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
+  turning it off put Tidus back. Live: `--selftest-walk-model`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
@@ -2019,6 +2260,13 @@ end)
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
   the scripts, and the flag read counts the placed bits only.
+- EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
+  42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
+  developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
+  to 41 promised it; the `list` row (rows, summary, the empty line; refused below API 42); the settings file keeps
+  only what the player set. The bundled mod: `n/10` with no S.S. Winno wording, the checklist of ten by area in the
+  card and in the window over the Esc menu (or the line that says there is no game), the count window off until the
+  player turns it on, and its `[×]` turning that setting off.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
