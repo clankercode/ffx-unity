@@ -52,6 +52,10 @@ fn state(g: *mut Game) -> serde_json::Value {
 /// answer, or right after the request and add one (the update that answers is that one or the
 /// next). A read from before the request is no anchor: under load the ask can be any number of
 /// updates late, and the wait passes inside the window again.
+///
+/// One state read is several: `ffxu_state` reads `updates` first, then the map and the event
+/// frame. Torn across the answering update, it reports an older update with newer frames, which
+/// this rule refuses; read the other way round, a descheduled reader would land in the window.
 fn landed(s: &serde_json::Value, map: u64, answered: u64, frames: u64) -> bool {
     s["map"] == map
         && s["updates"].as_u64().is_some_and(|n| n > answered)
