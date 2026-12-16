@@ -212,6 +212,53 @@ namespace FFXU.Tests.EditMode
             Assert.Less(worst, 0.35f, $"scarf tip differs by {worst:F2} units between even and uneven frames");
         }
 
+        [Test]
+        public void AScarfKeepsGameTimeAtFourTimesSpeed()
+        {
+            // Review B438: at ×4 a 60 fps frame is 4/60 s of game time, at ×4 and 30 fps 8/60 s. Tick clamped the step to
+            // 0.05 s, so the cloth ran at three quarters of game time (half at 30 fps): it trailed and swung slowly. The
+            // same game time in steps of 1/120 s and of 4/60 or 8/60 s must give the same cloth.
+            float[] Run(float dt)
+            {
+                var b = ScarfBody(out var scarf);
+                try
+                {
+                    var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", scarf) })!;
+                    var tip = b.Bones[scarf[scarf.Length - 1]];
+                    var outZ = new List<float>();
+                    cloth.Tick(null, 0, 1f / 60f, 1f, cut: true, null, b.Root.transform);
+                    int frames = Mathf.RoundToInt(2f / dt), every = Mathf.RoundToInt(0.4f / dt);
+                    for (int f = 1; f <= frames; f++)
+                    {
+                        float t = f * dt;
+                        // Runs forward for half a second, then stops: the scarf trails, then swings back.
+                        b.Root.transform.position = new Vector3(0f, 0f, -8f * Mathf.Min(t, 0.5f));
+                        cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                        if (f % every == 0) outZ.Add(tip.position.z - b.Root.transform.position.z);
+                    }
+                    return outZ.ToArray();
+                }
+                finally { Object.DestroyImmediate(b.Root); }
+            }
+            float[] fine = Run(1f / 120f);
+            var report = new System.Text.StringBuilder();
+            float worstAll = 0f;
+            foreach (float dt in new[] { 4f / 60f, 8f / 60f })
+            {
+                float[] fast = Run(dt);
+                Assert.That(fast.Length, Is.EqualTo(fine.Length));
+                float worst = 0f;
+                for (int i = 0; i < fine.Length; i++) worst = Mathf.Max(worst, Mathf.Abs(fine[i] - fast[i]));
+                worstAll = Mathf.Max(worstAll, worst);
+                report.Append($" {dt * 60f:F0}/60 s: {worst:F2} ("
+                    + string.Join(",", System.Array.ConvertAll(fast, v => v.ToString("F2"))) + ");");
+            }
+            // The bound of AScarfMovesTheSameWhenFramesComeUnevenly: a child link sees its parent's move over a frame as
+            // one straight path, so long frames differ a little while the body moves (not a game-time error).
+            Assert.Less(worstAll, 0.35f, "scarf tip differs from 1/120 s steps (1/120: "
+                + string.Join(",", System.Array.ConvertAll(fine, v => v.ToString("F2"))) + ");" + report);
+        }
+
         /// <summary>
         /// Yuna's wedding dress (c121/c043): a waist joint carries two feather sprays, one each side, authored sticking
         /// out and up from the hips (the arms are out in the bind pose). The rig map's chain is [joint, spray, tip].
