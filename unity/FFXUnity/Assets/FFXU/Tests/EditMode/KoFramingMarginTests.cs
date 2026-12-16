@@ -2,8 +2,10 @@
 // HUD panels' edges: a share of the body's own size (world units across the view), not a share of the frame. Owner
 // report, build 204 (Calm Lands Arena, Earth Eater, two party members KO'd): "The camera pulled back after tidus
 // ragdolled, but it is pulling back too much I think. Like we have a lot of room around the character bodies." Lane
-// B425 kept 8 % of the frame at every edge and again around each panel: in that shot (18.2 degrees, about 188 units to
-// the party) a body beside the command menu was kept about 9 units clear of it, and the shot stepped about 52 units back.
+// B425 kept 8 % of the frame at every edge and again around each panel. In that shot (18.2 degrees, about 188 units to
+// the party) the rule as it was then stepped the whole 54 units back and widened the view by 6 to 24 %, and left a body
+// beside the command menu 12 to 14 units clear of it; this one leaves the same bodies 2.25 units clear
+// (TheRuleBeforeThisOneSteppedAllTheWayBackAndWidenedForTheSameBody keeps a copy of the old rule for that).
 #nullable enable
 using System.Text;
 using FFXU.Runtime.Cameras;
@@ -162,6 +164,113 @@ namespace FFXU.Tests
                 Assert.That(proj.m00 / wider * Mathf.Abs(p.x) / d, Is.LessThanOrEqualTo(proj.m00 * Mathf.Abs(p.x) / p.z + 1e-4f), $"stays as far inside the frame's sides: {p}");
                 Assert.That(proj.m11 / wider * Mathf.Abs(p.y) / d, Is.LessThanOrEqualTo(proj.m11 * Mathf.Abs(p.y) / p.z + 1e-4f), $"stays as far inside the frame's top and bottom: {p}");
             }
+        }
+
+        // ---- the rule before the lane (lane B425) as it was: to say what it did to the same body ----
+
+        private const float OldMargin = .08f;
+
+        private static bool OldFit(Matrix4x4 proj, Vector3[] body, Vector3[] covers, out float back, out float wider)
+        {
+            back = 0; wider = 1;
+            float need = OldNeeded(proj, body, covers, 1);
+            if (need <= 0) return true;
+            if (need <= MostBack) { back = need; return true; }
+            back = MostBack;
+            float most = KoFraming.WiderLimit(Fov);
+            if (OldNeeded(proj, body, covers, most) > MostBack) { wider = Mathf.Max(1, most); return false; }
+            float lo = 1, hi = most;
+            for (int k = 0; k < 24; k++)
+            {
+                float mid = .5f * (lo + hi);
+                if (OldNeeded(proj, body, covers, mid) <= MostBack) hi = mid; else lo = mid;
+            }
+            wider = hi;
+            back = Mathf.Max(0, OldNeeded(proj, body, covers, wider));
+            return true;
+        }
+
+        private static float OldNeeded(Matrix4x4 proj, Vector3[] body, Vector3[] covers, float wider)
+        {
+            float edge = 1 - 2 * OldMargin, most = float.MinValue;
+            foreach (var p in body)
+            {
+                float needX = OldDepthFor(p.x, proj.m00 / wider, edge), needY = OldDepthFor(p.y, proj.m11 / wider, edge);
+                most = Mathf.Max(most, Mathf.Max(Mathf.Max(needX, needY), Near * 2) - p.z);
+            }
+            if (covers.Length == 0) return most;
+            float back = Mathf.Max(0, most);
+            bool moved = false;
+            for (int pass = 0; pass <= body.Length * covers.Length; pass++)
+            {
+                bool again = false;
+                foreach (var p in body)
+                {
+                    float d = p.z + back;
+                    foreach (var c in covers)
+                    {
+                        float clear = OldClearOf(c, d, proj.m00 / wider * p.x, proj.m11 / wider * p.y);
+                        if (clear <= d) continue;
+                        if (clear >= float.MaxValue / 8) return float.MaxValue / 4;
+                        back = clear - p.z + 1e-3f; d = clear + 1e-3f; again = moved = true;
+                    }
+                }
+                if (!again) break;
+            }
+            return moved ? back : most;
+        }
+
+        private static float OldClearOf(Vector3 cover, float depth, float ux, float uy)
+        {
+            float k = -cover.x, edge = cover.y - cover.x * 2 * OldMargin, top = cover.z + 2 * OldMargin;
+            if (!UnderRange(0, k * ux, k * edge, out float lo1, out float hi1)) return 0;
+            if (!UnderRange(0, uy, top, out float lo2, out float hi2)) return 0;
+            float lo = Mathf.Max(lo1, lo2), hi = Mathf.Min(hi1, hi2), t = 1 / depth;
+            if (hi <= lo || t <= lo || t >= hi) return 0;
+            return lo > 1e-6f ? 1 / lo : float.MaxValue / 4;
+        }
+
+        /// <summary>The t &gt; 0 where <c>a + b t &lt; e</c>: from <paramref name="lo"/> to <paramref name="hi"/>; false: none.</summary>
+        private static bool UnderRange(float a, float b, float e, out float lo, out float hi)
+        {
+            lo = 0; hi = float.PositiveInfinity;
+            if (b > 0) hi = (e - a) / b;
+            else if (b < 0) lo = Mathf.Max(0, (e - a) / b);
+            else if (a >= e) return false;
+            return hi > lo;
+        }
+
+        private static float OldDepthFor(float off, float scale, float edge) => off == 0 ? 0 : scale * Mathf.Abs(off) / edge;
+
+        /// <summary>
+        /// What the rule before this one did to the bodies of this file's first test, and what this one does: there the
+        /// old rule went to its limit of step back and widened the shot, and left the body 12 to 14 units of room; here it
+        /// steps back as far as the body needs and no further, without widening, and leaves it the margin.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheRuleBeforeThisOneSteppedAllTheWayBackAndWidenedForTheSameBody(bool smallUi)
+        {
+            var proj = Matrix4x4.Perspective(Fov, 16f / 9, Near, 2000);
+            var menu = smallUi ? MenuAt85 : MenuAt100;
+            var log = new StringBuilder();
+            foreach (float under in new[] { .01f, .04f, .07f })
+            {
+                var body = BodyBesideTheMenu(menu[0], under, proj);
+                string how = $"UI {(smallUi ? 85 : 100)} %, a body {under:F2} of the frame under the menu";
+                Assert.That(OldFit(proj, body, menu, out float oldBack, out float oldWider), Is.True, $"the old rule reached it ({how})");
+                float oldClear = Clearance(body, proj, oldBack, oldWider, menu);
+                Assert.That(oldBack, Is.EqualTo(MostBack).Within(.05f), $"the old rule stepped back as far as it might ({how}): {oldBack:F2}");
+                Assert.That(oldWider, Is.InRange(1.06f, 1.24f), $"then widened the shot by 6 to 24 % ({how}): x{oldWider:F4}");
+                Assert.That(oldClear, Is.InRange(11.5f, 14f), $"and left the body 12 to 14 units of room ({how}): {oldClear:F2}");
+                Assert.That(Fit(proj, body, menu, out float back, out float wider), Is.True);
+                float clear = Clearance(body, proj, back, wider, menu);
+                Assert.That(back, Is.InRange(15f, 39f), $"this rule steps back 16 to 38 units for the same body ({how}): {back:F2}");
+                Assert.That(wider, Is.EqualTo(1f).Within(1e-3f), $"without widening the shot ({how})");
+                Assert.That(clear, Is.EqualTo(Margin).Within(.05f), $"and leaves the body the margin ({how}): {clear:F2}");
+                log.AppendLine($"{how}: as it was, back {oldBack:F2}, x{oldWider:F4}, {oldClear:F2} units of room; now back {back:F2}, x{wider:F4}, {clear:F2}");
+            }
+            TestContext.WriteLine(log.ToString());
         }
     }
 }
