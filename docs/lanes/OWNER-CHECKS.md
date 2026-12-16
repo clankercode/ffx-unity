@@ -3093,6 +3093,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      left it.
      Result:
 
+442. **Underwater KO bodies drift, KO eyes shut, overlay follows the camera** (B462 underwater-fixes, f80fede8f).
+     Underwater battle with a KO (Wakka's trial, or any battle in the sea): the KO'd body sways and turns with the
+     seaweed and drifts back to its spot; a big hit pushes it a moment later, like a wave. Its eyes close over
+     about a third of a second and stay shut, also through Esc, and open on revive. Switch to the Free camera and
+     back to Game: the underwater tint stays on the drawn view with no one-frame jump. F7 Classic: the eyes are
+     the game's own again. On land a KO'd body lies still, as before. Close-ups of Tidus and Wakka with eyes shut
+     were never taken, so look at their faces especially.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

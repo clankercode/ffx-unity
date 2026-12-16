@@ -4467,3 +4467,21 @@ without carry-over (agreed). Review 495/495. Owner check 441. Follow-ups:
 4. The card header's "N settings" counts the list row, which sets nothing.
 5. No self-test drives the menus: no live picture of the checklist; count window and [x] by EditMode only.
 6. A list row is asked every sync while its mod has an `update` handler (by design, documented).
+
+## B462 underwater-fixes: LANDED f80fede8f (lane 2817548a2)
+Opus-high review: land with follow-ups at 0a16c93f2. Fixes: overlay asks the vfx bypass again after a snapped
+framing (00a2c28d0), KO eyes only in the Remastered look (af5757041), land-unchanged test (5a830fe16),
+ProceduralBlink header (da5ce9828), `--ragdoll-closeup` stills (331f806c8, 0a16c93f2; census step limit 12 → 40 s).
+Review 428/432 (4 census skips), x-left census PASS default + wedding. Owner check 442. Follow-ups:
+1. Underwater ragdoll cost over its 0.4 ms limit: release 224 0.636/0.506 ms falling/lying, lane 0.645/0.640
+   (lying +0.134 ms Physics.Simulate, bodies kept awake to drift; drift itself 0.019 ms, 0 B). Options: sleep far or
+   out-of-view bodies and wake on a wave, fewer solver iterations afloat, or the owner raises the water limit.
+   Owner decision asked.
+2. x2_c001 / x2_c026 have neither eye path; c043's closed frame is unverified.
+3. Should KO eyes follow Ragdolls off? Today they shut whenever Remastered is on.
+4. Census step limit is fixed seconds; tie it to `Medium.Settle` plus the pictures asked for.
+5. c102/c121 shut lids are lid weight 1.00 = 34° (the blink angle); if not fully closed, a larger KO shut angle.
+6. No close-up of a c00x model (Tidus c001, Wakka c005) showing the closed `_anim_n1_` frame: the close-up aim
+   shows the back of the head on them (still 41); derive the face front from eye/nose bones and retake.
+7. A pink disc in the Tidus close-ups: which mesh it is was never named.
+8. The lane used `pgrep -f` once (rule slip; no harm found).
