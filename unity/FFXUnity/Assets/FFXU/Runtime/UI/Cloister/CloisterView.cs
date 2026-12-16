@@ -39,6 +39,8 @@ namespace FFXU.Runtime.UI.Cloister
         private uint _presentedVisit;
         private bool _speedHeld;
         private double _savedSpeed = 1.0;
+        /// <summary>Review of B443: a speed was picked by hand while the ×8 hold stood (<see cref="NoteHandSpeed"/>).</summary>
+        private bool _handPicked;
         private double _startPendingUntil;
         private string? _prizeName;
         private double _noticeUntil;
@@ -49,6 +51,14 @@ namespace FFXU.Runtime.UI.Cloister
         internal bool SkipActive => _state.Active;
         /// <summary>Lane B443: the cloister skip holds the game at its own speed (and gives the player's back itself).</summary>
         internal bool SpeedHeld => _speedHeld;
+        /// <summary>
+        /// Review of lane B443: a speed picked by hand while the skip holds ×8 (PauseView.NoteHandPickedSpeed): it
+        /// stays when the skip ends, as the cutscene skip's does (B215).
+        /// </summary>
+        internal void NoteHandSpeed()
+        {
+            if (_speedHeld) _handPicked = true;
+        }
         internal CloisterState State => _state;
         internal int Cursor => _cursor;
         internal bool Choice1Greyed => _greyed[0];
@@ -265,8 +275,9 @@ namespace FFXU.Runtime.UI.Cloister
             if (!_speedHeld) return;
             _speedHeld = false;
             _startPendingUntil = 0;
-            if (game != null && Math.Abs(game.Speed - CutsceneSkip.CloisterSkipSpeed) <= 1e-6)
-                game.SetSpeed(_savedSpeed);
+            if (game != null && CloisterRules.SpeedToGiveBack(game.Speed, _savedSpeed, _handPicked) is { } back)
+                game.SetSpeed(back);
+            _handPicked = false;
         }
 
         private void MoveCursor(int delta)

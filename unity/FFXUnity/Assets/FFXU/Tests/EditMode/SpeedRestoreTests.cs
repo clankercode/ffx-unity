@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Cloister;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -150,6 +151,20 @@ namespace FFXU.Tests
 
             string cloister = Source("UI/Cloister/CloisterView.cs");
             Assert.AreEqual(2, Count(cloister, "_savedSpeed = PlayerSpeed("), "both cloister holds save the player's speed");
+            // review of B443: every hold that gives a speed back hears of a hand pick, the cloister's ×8 too
+            StringAssert.Contains("Cloister?.NoteHandSpeed()", Between(pause, "internal void NoteHandPickedSpeed()", "internal double PlayerSpeed"));
+            StringAssert.Contains("CloisterRules.SpeedToGiveBack(game.Speed, _savedSpeed, _handPicked)", Between(cloister, "private void ReleaseSpeed(", "private void MoveCursor"));
+        }
+
+        [Test]
+        public void TheCloisterSkipGivesBackOnlyItsOwnX8()
+        {
+            const double skip = CutsceneSkip.CloisterSkipSpeed;
+            Assert.AreEqual(2, CloisterRules.SpeedToGiveBack(skip, 2, handPicked: false), "the skip's x8 goes back to x2");
+            Assert.IsNull(CloisterRules.SpeedToGiveBack(3, 2, handPicked: false), "a speed that is not the skip's stays");
+            // the review's case: x8 is also a speed on the player's list; picked by hand while the skip ran, it stays
+            Assert.IsNull(CloisterRules.SpeedToGiveBack(skip, 2, handPicked: true), "a hand-picked x8 is kept");
+            Assert.IsNull(CloisterRules.SpeedToGiveBack(4, 2, handPicked: true));
         }
 
         private static int Count(string text, string what)

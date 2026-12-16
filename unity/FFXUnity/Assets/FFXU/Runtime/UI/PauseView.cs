@@ -209,6 +209,7 @@ namespace FFXU.Runtime.UI
         internal void NoteHandPickedSpeed()
         {
             _skip.NoteHandSpeed();
+            Ui.Instance?.Cloister?.NoteHandSpeed(); // review of B443: the cloister skip's ×8 hold, too
             // lane B443: a mini-game's or a menu's ×1 hold gives nothing back over a speed picked by hand
             if (_minigame.NoteHandSpeed())
                 Debug.Log($"ffx minigame: speed picked by hand during {MinigameSpeed.ReasonName(_minigame.Reason)}, kept when it ends");
