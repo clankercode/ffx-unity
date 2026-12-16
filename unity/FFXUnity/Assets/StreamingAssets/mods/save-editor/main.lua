@@ -1,9 +1,9 @@
--- Save Editor (FFXU's own Lua mod, API 36; slices 1 and 4):
+-- Save Editor (FFXU's own Lua mod, API 39; slices 1, 2 and 4):
 -- Edits the running game's save block (g_SaveData, written by the next in-game save); never edits .dat files on disk.
 -- Sections are organized so later slices (attributes, gear, items/key items/primers, blitzball) add sections cleanly.
 -- Edit sections declare `cheats = true` so Esc › Mods keeps them collapsed and greyed while "Allow cheat mods" is off.
--- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() / items() / key_items() / primers() only on load,
--- map_loaded, edit callback, Refresh, or a click in the slice 4 window.
+-- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() / items() / key_items() / primers() / stats() /
+-- abilities() only on load, map_loaded, edit callback, Refresh, or a click in the slice 2 or slice 4 window.
 
 local DEFAULT_PARTY = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local RONSO_FIRST = 0x3068
@@ -575,6 +575,383 @@ ffxu.menu.row("lists", "Items · Key Items · Primers", {
   description = "Edits the running game's save block (saved on your next in-game save).",
 })
 
+-- ---- Slice 2 (API 39): the party's and the aeons' attributes and abilities, in a second window -----------------
+-- One character at a time: strips pick the character and the value, a strip steps it. Every edit is one queued
+-- ffxu.cheats call; the native side owns the limits and refuses with a toast that says why.
+local ATTR_WINDOW = "save-editor-attributes"
+local AEON_FIRST = 8 -- 7 is Seymour's guest record: never shown, never edited
+local PICK = {
+  { 0, 1, 2, 3, 4, 5, 6 }, -- the party
+  { 8, 9, 10, 11, 12 }, -- Valefor .. Bahamut
+  { 13, 14, 15, 16, 17 }, -- Anima, Yojimbo, the Magus Sisters
+}
+local NAMES = {
+  [0] = "Tidus", [1] = "Yuna", [2] = "Auron", [3] = "Kimahri", [4] = "Wakka", [5] = "Lulu", [6] = "Rikku",
+  [8] = "Valefor", [9] = "Ifrit", [10] = "Ixion", [11] = "Shiva", [12] = "Bahamut", [13] = "Anima", [14] = "Yojimbo",
+  [15] = "Cindy", [16] = "Sandy", [17] = "Mindy",
+}
+local STATS = { "strength", "defense", "magic", "magic_defense", "agility", "luck", "evasion", "accuracy" }
+local FULL = {
+  strength = "Strength", defense = "Defense", magic = "Magic", magic_defense = "Magic Defense",
+  agility = "Agility", luck = "Luck", evasion = "Evasion", accuracy = "Accuracy",
+}
+local KEY_SETS = { { "hp", "mp", "max_hp", "max_mp" }, STATS, { "ap", "slv", "kills" } }
+local KEY_LABELS = {
+  hp = "HP", mp = "MP", max_hp = "Max HP", max_mp = "Max MP", ap = "AP", slv = "S.Lv", kills = "Kills",
+  strength = "Str", defense = "Def", magic = "Mag", magic_defense = "MDef", agility = "Agi", luck = "Luck",
+  evasion = "Eva", accuracy = "Acc",
+}
+local STEPS = {
+  hp = { "-100", "-10", "-1", "+1", "+10", "+100", "max" },
+  mp = { "-100", "-10", "-1", "+1", "+10", "+100", "max" },
+  max_hp = { "-5000", "-500", "-100", "-1", "+1", "+100", "+500", "max" },
+  max_mp = { "-500", "-100", "-10", "-1", "+1", "+10", "+100", "max" },
+  ap = { "-10000", "-1000", "-100", "+100", "+1000", "+10000" },
+  slv = { "-10", "-1", "+1", "+10" },
+  kills = { "-1000", "-100", "-10", "-1", "+1", "+10", "+100" },
+}
+local STAT_STEP = { "-50", "-10", "-1", "+1", "+10", "+50", "min", "max" }
+local attr = { open = false, chr = 0, view = "stats", stat = "hp", tab = 1, od = "learn", stats = nil, gen = 0 }
+local attr_busy = false -- one edit at a time: the next press waits for the edit's answer
+local attr_edited -- set below refresh(): re-reads every section and draws the window
+local draw_attr
+
+local function comma(n)
+  if n == nil then return "-" end
+  local out = tostring(n):reverse():gsub("(%d%d%d)", "%1,") -- thousands from the right
+  out = out:gsub(",$", "") -- no comma before a number whose length is a multiple of three
+  return out:reverse()
+end
+
+local function clamp(v, lo, hi)
+  if v < lo then return lo end
+  if v > hi then return hi end
+  return v
+end
+
+-- One edit: `fn` is the ffxu.cheats call. The window redraws when the answer comes; a call the host refused before
+-- queueing (cheats off, a bad argument) gets no callback, so the next press is free again at once.
+local function edit(fn)
+  if attr_busy then return end
+  attr_busy = true
+  if not fn() then
+    attr_busy = false
+    draw_attr()
+  end
+end
+
+local function attr_answered()
+  attr_busy = false
+  attr_edited()
+end
+
+local function pick_chr(chr)
+  if attr_busy or attr.chr == chr then return end
+  attr.chr = chr
+  attr.stats = nil
+  attr.tab = 1
+  if chr >= AEON_FIRST then -- aeons have no AP, S.Lv or Overdrive modes of their own
+    attr.view = "stats"
+    if attr.stat == "ap" or attr.stat == "slv" then attr.stat = "hp" end
+  end
+  draw_attr()
+end
+
+local function step_stat(id)
+  -- "<key>:<step>" steps from what the editor sets; "<key>:max" and "<key>:min" go to the limit the game allows.
+  if attr_busy or attr.stats == nil then return end
+  local key, what = id:match("^([%w_]+):([%+%-]?%w+)$")
+  local s = attr.stats
+  local now, lo, hi
+  if key == "hp" then
+    now, lo, hi = s.hp, 1, s.max_hp
+  elseif key == "mp" then
+    now, lo, hi = s.mp, 0, s.max_mp
+  elseif key == "max_hp" then
+    -- what is worn pushes the maximum up by as much as it does now, so the limit leaves room for it
+    now, lo = s.base_max_hp, s.min_max_hp
+    hi = math.max(lo, s.limit_max_hp - math.max(0, s.max_hp - s.base_max_hp))
+  elseif key == "max_mp" then
+    now, lo = s.base_max_mp, s.min_max_mp
+    hi = math.max(lo, s.limit_max_mp - math.max(0, s.max_mp - s.base_max_mp))
+  elseif key == "ap" then
+    now, lo, hi = s.ap, 0, 999999999
+  elseif key == "slv" then
+    now, lo, hi = s.slv, 0, 99
+  elseif key == "kills" then
+    now, lo, hi = s.kills, 0, 99999999
+  elseif key ~= nil and s["base_" .. key] ~= nil then
+    now, lo, hi = s["base_" .. key], s["min_" .. key], 255
+  end
+  if now == nil then return end
+  local target = what == "max" and hi or what == "min" and lo or clamp(now + tonumber(what), lo, hi)
+  if target == now then return end
+  edit(function() return ffxu.cheats.save_set_stat(attr.chr, key, target, attr_answered) end)
+end
+
+local function toggle_ability(a)
+  if a == nil or attr_busy then return end
+  if a.learned and not a.can_forget then return end -- its line says why it stays
+  edit(function() return ffxu.cheats.save_set_learned(attr.chr, a.cmd, not a.learned, attr_answered) end)
+end
+
+local function pick_mode(m)
+  if m == nil or attr_busy or attr.stats == nil then return end
+  local using = attr.stats.overdrive_mode == m.mode
+  if attr.od == "use" then
+    if m.learned and not using then
+      edit(function() return ffxu.cheats.save_set_overdrive_current(attr.chr, m.mode, attr_answered) end)
+    end
+  elseif not using then -- the mode in use stays: the game's own rule
+    edit(function() return ffxu.cheats.save_set_overdrive_mode(attr.chr, m.mode, not m.learned, attr_answered) end)
+  end
+end
+
+draw_attr = function()
+  if not attr.open then return end
+  attr.gen = attr.gen + 1
+  local gen, chr, view = attr.gen, attr.chr, attr.view
+  -- The draw is a task, a slice a frame (as slice 4's): a newer draw supersedes an older one between slices.
+  local ok, reason = ffxu.task(function()
+    local who = ffxu.save.stats(chr)
+    local list, pt = nil, nil
+    if view == "abilities" then list = ffxu.save.abilities(chr) end
+    if who then pt = ffxu.save.party() end -- the party's own names
+    attr.stats = who
+    ffxu.yield()
+    if attr.gen ~= gen then return end
+    local party = chr < AEON_FIRST
+    if not party and (attr.stat == "ap" or attr.stat == "slv") then attr.stat = "hp" end
+    local status = "  [No game loaded]"
+    if who then
+      status = who.joined and "" or (who.aeon and "  [not obtained yet]" or "  [not joined yet]")
+    end
+    local items = {
+      { "text", (who and who.name or NAMES[chr]) .. status, size = 15, color = "title" },
+    }
+    if pt then
+      for _, m in ipairs(pt.members) do
+        if m.name then NAMES[m.index] = m.name end
+      end
+    end
+    for _, group in ipairs(PICK) do
+      local tabs = {}
+      for _, c in ipairs(group) do
+        tabs[#tabs + 1] = { id = "c" .. c, label = NAMES[c] or ("character " .. c), active = c == chr }
+      end
+      items[#items + 1] = { "tabs", tabs, on_click = function(id) pick_chr(tonumber(string.sub(id, 2))) end }
+    end
+    items[#items + 1] = { "tabs", {
+      { id = "stats", label = "Attributes", active = view == "stats" },
+      { id = "abilities", label = "Abilities", active = view == "abilities" },
+      { id = "overdrive", label = "Overdrive", active = view == "overdrive", disabled = not party },
+    }, on_click = function(id)
+      attr.view = id
+      draw_attr()
+    end }
+    if view == "stats" then
+      local key, s = attr.stat, who
+      for n, set in ipairs(KEY_SETS) do
+        local keys = set
+        if not party and n == 3 then keys = { "kills" } end -- of the party's own, an aeon has its kill counter only
+        if #keys > 0 then
+          local tabs = {}
+          for _, k in ipairs(keys) do tabs[#tabs + 1] = { id = k, label = KEY_LABELS[k], active = k == key } end
+          items[#items + 1] = { "tabs", tabs, on_click = function(id)
+            attr.stat = id
+            draw_attr()
+          end }
+        end
+      end
+      if s then
+        local row, extra, note, steps = nil, nil, nil, STEPS[key] or STAT_STEP
+        if key == "hp" then
+          row = { "row", "HP", comma(s.hp) .. " of " .. comma(s.max_hp), id = "value", highlight = true }
+          note = "Never above the maximum; 0 is refused: it would knock the character out."
+        elseif key == "mp" then
+          row = { "row", "MP", comma(s.mp) .. " of " .. comma(s.max_mp), id = "value", highlight = true }
+          note = "Never above the maximum."
+        elseif key == "max_hp" then
+          row = { "row", "Max HP (before gear)", comma(s.base_max_hp), id = "value", highlight = true }
+          extra = { "row", "With the gear worn", comma(s.max_hp), id = "geared" }
+          note = string.format("Up to %s with what is worn (9,999, or 99,999 with Break HP Limit); %s at least.",
+            comma(s.limit_max_hp), comma(s.min_max_hp))
+        elseif key == "max_mp" then
+          row = { "row", "Max MP (before gear)", comma(s.base_max_mp), id = "value", highlight = true }
+          extra = { "row", "With the gear worn", comma(s.max_mp), id = "geared" }
+          note = string.format("Up to %s with what is worn (999, or 9,999 with Break MP Limit); %s at least.",
+            comma(s.limit_max_mp), comma(s.min_max_mp))
+        elseif key == "ap" then
+          row = { "row", "AP", comma(s.ap), id = "value", highlight = true }
+          extra = { "row", "Next S.Lv at", comma(s.next_ap), id = "next" }
+          note = "Raising goes through the game's own AP routine and never levels up: set the S.Lv itself."
+        elseif key == "slv" then
+          row = { "row", "S.Lv", comma(s.slv), id = "value", highlight = true }
+          extra = { "row", "AP / next S.Lv at", comma(s.ap) .. " / " .. comma(s.next_ap), id = "next" }
+          note = "0 to 99. The AP must not already pay for the next level: lower the AP first."
+        elseif key == "kills" then
+          row = { "row", "Kills", comma(s.kills), id = "value", highlight = true }
+          note = "The game's own counter, up to 99,999,999."
+        else
+          row = { "row", FULL[key] .. " (before gear)", comma(s["base_" .. key]), id = "value", highlight = true }
+          extra = { "row", "With the gear worn", comma(s[key]), id = "geared" }
+          note = string.format("255 at most, %s at least (%s).", comma(s["min_" .. key]),
+            party and "the sphere grid gives it" or "Yuna's stats give it")
+        end
+        items[#items + 1] = row
+        if extra then items[#items + 1] = extra end
+        items[#items + 1] = { "text", note, size = 14, color = "muted" }
+        local tabs = {}
+        for _, step in ipairs(steps) do
+          tabs[#tabs + 1] = { id = key .. ":" .. step, label = step == "max" and "Max" or (step == "min" and "Min" or step) }
+        end
+        items[#items + 1] = { "tabs", tabs, on_click = step_stat }
+      end
+    elseif view == "abilities" then
+      local tabs, cards, page = {}, {}, nil
+      if list then
+        if attr.tab > #list.tabs then attr.tab = 1 end
+        page = list.tabs[attr.tab]
+        for i, t in ipairs(list.tabs) do
+          local page_name = FULL[t.tab] or (t.tab:gsub("^%l", string.upper))
+          tabs[#tabs + 1] = { id = tostring(i), label = string.format("%s (%d)", page_name, t.learned), active = i == attr.tab }
+        end
+        for i, a in ipairs(page.abilities) do
+          local sub
+          if a.learned then
+            sub = a.can_forget and "click to forget" or ("stays: " .. (a.refuse or "the game keeps it"))
+          elseif a.refuse then
+            sub = a.refuse
+          else
+            sub = "click to learn"
+          end
+          cards[#cards + 1] = {
+            badge = a.learned and "Learned" or "-",
+            badge_color = a.learned and "accent" or nil,
+            title = a.name,
+            sub = sub,
+            muted = not a.learned,
+            highlight = a.learned,
+          }
+          if i % CHUNK == 0 then
+            ffxu.yield()
+            if attr.gen ~= gen then return end
+          end
+        end
+      end
+      if #tabs > 0 then
+        items[#items + 1] = { "tabs", tabs, on_click = function(id)
+          attr.tab = tonumber(id)
+          draw_attr()
+        end }
+      end
+      items[#items + 1] = { "text", page and (#cards == 0 and "Nothing on this page." or "Click an ability to learn or forget it. Ones a character starts with, and ones the sphere grid teaches, stay.")
+        or "No ability list for this character.", size = 14, color = "muted" }
+      if #cards > 0 then
+        items[#items + 1] = { "cards", cards, id = "abilities", max_height = 400, on_select = function(row)
+          toggle_ability(page.abilities[row])
+        end }
+      end
+    else -- Overdrive: party members only
+      local cards, current = {}, nil
+      if who and who.overdrive_modes then
+        for i, m in ipairs(who.overdrive_modes) do
+          local using = who.overdrive_mode == m.mode
+          if using then current = m end
+          local sub
+          if attr.od == "use" then
+            sub = using and "in use" or (m.learned and "click to switch to it" or "not learned")
+          elseif using then
+            sub = "in use: switch to another before forgetting it"
+          elseif m.learned then
+            sub = "click to forget"
+          elseif m.learnable then
+            sub = m.left and (comma(m.left) .. " to go") or "not learned"
+          else
+            sub = "never learns this one"
+          end
+          cards[#cards + 1] = {
+            badge = using and "In use" or (m.learned and "Learned" or "-"),
+            badge_color = (using or m.learned) and "accent" or nil,
+            title = m.name,
+            sub = sub,
+            muted = not m.learned,
+            highlight = m.learned,
+          }
+        end
+      end
+      items[#items + 1] = { "tabs", {
+        { id = "learn", label = "Learn / Forget", active = attr.od == "learn" },
+        { id = "use", label = "Switch", active = attr.od == "use" },
+      }, on_click = function(id)
+        attr.od = id
+        draw_attr()
+      end }
+      items[#items + 1] = { "text", current and ("Overdrive: " .. current.name .. ". Click a mode to "
+        .. (attr.od == "use" and "switch to it." or "learn or forget it."))
+        or "No Overdrive data for this character.", size = 14, color = "muted" }
+      if #cards > 0 then
+        items[#items + 1] = { "cards", cards, id = "modes", max_height = 400, on_select = function(row)
+          pick_mode(who.overdrive_modes[row])
+        end }
+      end
+    end
+    ffxu.yield()
+    if attr.gen ~= gen then return end
+    items[#items + 1] = { "button", "Close", on_click = function()
+      attr.open = false
+      ffxu.ui.close(ATTR_WINDOW)
+    end }
+    ffxu.ui.window(ATTR_WINDOW, {
+      title = "Save Editor",
+      anchor = "center",
+      width = 440,
+      draggable = true,
+      collapsible = true,
+      show = "field",
+      items = items,
+    })
+  end)
+  if not ok then ffxu.log("Save Editor: could not start the attribute draw: " .. tostring(reason)) end
+end
+
+local function open_attr(view)
+  attr.open = true
+  attr.view = view
+  attr.stats = nil
+  draw_attr()
+end
+
+ffxu.menu.section("attributes", "Party & Aeons: Attributes", {
+  collapsed = false,
+  cheats = true,
+  description = "HP, MP, their maximums and the eight stats of every character and aeon, with AP, S.Lv, kills, Overdrive modes and abilities, in a window over the game.",
+})
+
+ffxu.menu.row("attributes", "Attributes · Abilities · Overdrive", {
+  {
+    id = "attributes",
+    label = "Attributes",
+    fn = function() open_attr("stats") end,
+    description = "HP, MP and their maximums (9,999 / 999 unless Break Limits are worn), the eight stats (255 at most), AP, S.Lv and kills: step buttons, the game's own limits (opens a window over the game).",
+  },
+  {
+    id = "abilities",
+    label = "Abilities",
+    fn = function() open_attr("abilities") end,
+    description = "Learned abilities page by page: click one to learn or forget it. Starting abilities and ones the sphere grid teaches stay.",
+  },
+  {
+    id = "overdrive",
+    label = "Overdrive",
+    fn = function() open_attr("overdrive") end,
+    description = "Overdrive modes learned and the one in use (party members).",
+  },
+}, {
+  section = "attributes",
+  description = "Edits the running game's save block (saved on your next in-game save).",
+})
+
 refresh = function()
   local party = ffxu.save.party()
   local ronso = ffxu.save.ronso()
@@ -588,9 +965,14 @@ refresh = function()
   register_ronso_rows(ronso)
   register_omega_rows(omega)
   if lists.open then draw_lists() end -- slice 4: an answered edit redraws its window
+  if attr.open then draw_attr() end -- slice 2: the same for the attributes window
 end
 
 lists_edited = function()
+  refresh()
+end
+
+attr_edited = function()
   refresh()
 end
 
