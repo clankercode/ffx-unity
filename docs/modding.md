@@ -1374,12 +1374,14 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 36`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 39`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+to toggle it), and **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
+each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
+see [API version 39](#api-version-39)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
 built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
 budget, and a handler over it stops its mod.
 
@@ -2017,9 +2019,56 @@ Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking 
 story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
 Tidus back. It runs only on a setting's change and on `leader_changed`: nothing each update.
 
+## API version 39
+
+`api = 39` in `mod.toml` (lane B484, save-editor-2: the party's and the aeons' attributes). Everything in API 1 to 37
+stays; a mod at `api = 38` or lower sees none of the API 39 additions. (38 is lane B483's walk-model-mod.)
+
+### Attributes, read-only
+
+`ffxu.save.stats(chr)` and `ffxu.save.abilities(chr)` read the running game's save block the way `ffxu.save.party()`
+does (API 26): a read-only table, `nil` with no game loaded. `chr` is 0..17: 0 Tidus, 1 Yuna, 2 Auron, 3 Kimahri,
+4 Wakka, 5 Lulu, 6 Rikku, 7 Seymour's guest record, 8 Valefor, 9 Ifrit, 10 Ixion, 11 Shiva, 12 Bahamut, 13 Anima,
+14 Yojimbo, 15 Cindy, 16 Sandy, 17 Mindy. Any other index throws.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.stats(chr)` | `{ name, aeon, joined, hp, mp, max_hp, max_mp, kills }` and the eight stats `strength`, `defense`, `magic`, `magic_defense`, `agility`, `luck`, `evasion`, `accuracy`, each as worn (with gear). `base_<stat>` is the same before gear: what an edit sets. `min_<stat>` is the least an edit takes (the sphere grid's, or Yuna's stats for an aeon); `base_max_hp`, `min_max_hp`, `base_max_mp`, `min_max_mp` are the same for the maximums; `limit_max_hp` and `limit_max_mp` are the most with what is worn (9,999 and 999, or 99,999 and 9,999 with Break HP / MP Limit). Party members also have `ap`, `total_ap`, `slv`, `slv_spent`, `next_ap`, `overdrive_mode` and `overdrive_modes`: 17 rows `{ mode, name, learned, learnable, required, left }` (`left` is what the counter still needs, `nil` when it does not count; a learned mode is `0`). Aeons have `nil` there: their values follow Yuna's. |
+| `ffxu.save.abilities(chr)` | `{ name, aeon, joined, tabs }`: the game's own ability pages of the character (skill, special, black, white; an aeon's own), each `{ tab, learned, abilities }`, an ability `{ cmd, name, learned, starting, grid, can_forget, refuse }`. `starting` and `grid` mark the ones a character starts with and the sphere grid teaches: they cannot be forgotten, and `refuse` says why (else `nil`). |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, in a battle,
+a cutscene or a locked menu; the edit runs at the next frame boundary through the game's own routines, lands in the
+running game and in its next in-game save, and anything the game cannot hold is refused with a toast that says why.
+A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_stat(chr, stat, value[, done])` | `stat` is `hp`, `mp`, `max_hp`, `max_mp` or one of the eight stat names. HP and MP are the current values (HP 0 is refused: it would knock the character out; never above the maximum). A maximum or a stat is set before gear, then the game's `MsSetSaveParam` works out what is worn: 9,999 HP and 999 MP at most unless Break HP / MP Limit is worn, a stat 255 at most and 1 at least (Evasion may be 0), and never below what the sphere grid gives (an aeon: Yuna's stats). `result` has `stat`, `value`, `value_before`, `value_after`, `base_before`, `base_after`, `hp_before` / `hp_after`, `mp_*`, `max_hp_*`, `max_mp_*`, `changed`. The game's own record is what `MsSetSaveParam` works out for it, so an edit moves only the value it names and survives a save and an in-game load (the bonus is what was written, and the load works the same out of it). A record holding values the game would not work out keeps them: the edit moves that one value by what the game moved it and no other value changes. A developer save read at boot is such a record until the first in-game load: the developers' loader copies the save block without the sphere grid's totals, so the value before gear reads as the bonus alone (developer save 108: Strength 15 where the game holds 55), and after an in-game save and reload it is the game's own record (Strength 55: the bonus is on top of the grid again). An aeon's record is the game's afterwards (its values are Yuna's; her other aeons take her new values at the next load or battle's end). |
+| `ffxu.cheats.save_set_ap(chr, ap[, done])` | A party member's AP (0..999,999,999). Raising goes through the game's `MsSaveAddAP`, so the total AP grows too, and never levels up: AP that would reach the next S.Lv is refused. `result` has `ap_before` / `ap_after`, `total_ap_*`, `slv_*`, `next_ap`, `changed`. |
+| `ffxu.cheats.save_set_slv(chr, slv[, done])` | A party member's S.Lv (0..99). `result` has `slv_before`, `slv_after`, `slv_spent`, `ap`, `next_ap`, `changed`. |
+| `ffxu.cheats.save_set_kills(chr, kills[, done])` | The kill counter (0..99,999,999) of any character or aeon. `result` has `kills_before`, `kills_after`, `changed`. |
+| `ffxu.cheats.save_set_overdrive_mode(chr, mode, learned[, done])` | A party member learns or forgets Overdrive mode `mode` (0..16) the game's way (learning sets its counter to 0, forgetting back to what it needs). Refused for a mode the character never learns, starts with or is using, and for the last one learned. `result` has `mode`, `learned`, `learned_before`, `modes_before`, `modes_after`, `left_after`, `changed`. |
+| `ffxu.cheats.save_set_overdrive_current(chr, mode[, done])` | Switches a party member's Overdrive mode to one it has learned. `result` has `mode`, `mode_before`, `mode_after`, `changed`. |
+| `ffxu.cheats.save_set_learned(chr, cmd, learned[, done])` | A character or aeon learns or forgets ability `cmd` (0x3000..0x305f) through `MsSetSaveCommand`. Starting abilities, ones the sphere grid teaches and the last learned one of a page stay: refused. `result` has `cmd`, `name` (the ability's), `tab`, `learned`, `learned_before`, `learned_in_tab`, `changed`. |
+
+Every `result` also has `chr`, `name`, `aeon`, `joined` and `ok`. A character who has not joined (an aeon not yet
+obtained) and Seymour's record are never edited.
+
+The bundled **Save Editor** mod's **Party & Aeons: Attributes** section is built on these calls (under "The bundled
+mod: Save Editor").
+
+Tests: EditMode `SaveEditorStatsTests` (the API 39 gate, read-only tables, the typed edit queue and its answers,
+refusal toasts, the bundled mod's 8 sections) and `SaveEditorTests`; native rule tests in `save_editor/stats.rs`
+(exact bytes for every write, the game's limits and floors, its refusals, the game's own routines on the developers'
+saves). Live: `--selftest-save-editor-attributes --devsave=108 --mods` opens the window from Esc › Mods, steps a
+stat, HP and a maximum, forgets an ability and learns it again, saves in game, reloads and checks that every edit
+stayed.
+
 ## API version 40
 
-`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 38 stays; a mod at `api = 39` or lower sees
+`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 39 stays; a mod at `api = 39` or lower sees
 no `ffxu.authors`. (API 39 is lane B484's.)
 
 | Name | What it does |
@@ -2034,7 +2083,7 @@ ffx-rust's own parse accepts); a file-only mod ignores a bad value.
 
 `api = 41` in `mod.toml` (lane B473, mods-requests-2). Everything in API 1 to 40 stays; a mod at `api = 40` or lower
 sees neither table, cannot take the event, and a window of its that passes `close_setting` is made without it, as
-before. (API 38 is lane B483's, walk-model-mod; 39 is another lane's.)
+before. (API 38 is lane B483's, walk-model-mod; 39 is lane B484's, save-editor-2.)
 
 | Name | What it does |
 | --- | --- |
