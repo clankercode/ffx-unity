@@ -1,4 +1,4 @@
--- Capture helper (FFXU's own Lua mod, API 32): in battle, while one of the first three party members has a Capture
+-- Capture helper (FFXU's own Lua mod, API 41): in battle, while one of the first three party members has a Capture
 -- weapon, registers a compact "C x/10" badge in the shared over-head badge row above each living arena fiend with
 -- fewer than 10 captures, and floats CAPTURED 7/10 over a fiend that dies captured: the fiend kind's count after the
 -- capture over the arena's maximum (ffxu.float_word: a soft ring closing in, or a net drawing shut, by the setting
@@ -121,6 +121,9 @@ ffxu.on("captures_changed", refresh)
 ffxu.on("battle_end", clear_all)
 ffxu.on("room_enter", refresh)
 
+-- The region window (region.lua): the arena fiends of the region the room lies in; its setting is the row below.
+local region = require("region")
+
 ffxu.ui.settings({
   {
     key = "effect",
@@ -130,5 +133,13 @@ ffxu.ui.settings({
     choices = { "ring", "net" },
     labels = { "Soft ring", "Net" },
     default = "ring",
+  },
+  {
+    key = "window",
+    label = "Region window",
+    description = "In the field, a small window lists this region's arena fiends with captured/needed counts. Drag it where you like.",
+    kind = "bool",
+    default = false,
+    on_change = function(_, value) region(value) end,
   },
 })
