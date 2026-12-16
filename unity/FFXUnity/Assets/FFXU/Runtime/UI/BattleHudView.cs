@@ -83,9 +83,9 @@ namespace FFXU.Runtime.UI
         private bool _popTimed;
         private int _popMap = -1, _popLook = -1;
         private string _popLevel = null;
-        // lane B472: the game never clears its list of numbers between battles, so one alive when a battle's updates
-        // stopped is listed again in the next battle's first ones. That battle's first read takes them as ghosts:
-        // each keeps a pop that is never drawn while the game lists it
+        // lane B472: a number alive when a battle's updates stopped may be listed again in the next battle's first
+        // ones (a battle begun from the field empties the game's list; an event battle following one may not). That
+        // battle's first read takes them as ghosts: each keeps a pop that is never drawn while the game lists it
         private bool _popInBattle, _popGhostRead;
         private readonly List<Pop> _ghosts = new(4);
         /// <summary>For the checks: a drawn damage number's battler, text, visibility and placed position/box.</summary>
@@ -348,8 +348,7 @@ namespace FFXU.Runtime.UI
         /// room change or the battle's end (its results or the field again) clears every number, the Classic/Remastered
         /// switch FFXU's copies. Under the game's own menu (<paramref name="battle"/> false) nothing is drawn, as
         /// before; what is tracked waits for the menu to close, its clock held (<see cref="_popTimed"/>).
-        /// Lane B472: a battle's first read finds the last battle's numbers still listed (the game never clears its
-        /// list) and takes each as a ghost, never drawn.
+        /// Lane B472: a battle's first read takes every number then listed as one of the last battle's, never drawn.
         /// </summary>
         internal void ReadPops(Snapshot s, bool fast, bool battle, float alpha, bool cut)
         {
