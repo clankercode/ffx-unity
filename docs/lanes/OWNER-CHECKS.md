@@ -3027,6 +3027,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      panels, so once the panel is fully up it is faint behind the glass (×4, two fiends); say if it should sit on top.
      Result:
 
+434. **Heels and boots stand on their soles** (B481 heeled-feet, e2c79d173). Put Yuna in her wedding dress, then in an
+     FFX-2 outfit. Look at her feet up close in battle (Omega Ruins if you can) and in the field, standing, then
+     walking and running. Before: the heel lay flat with the toe lifted in the air. Now: the heel stands on the heel
+     with the toe on the floor; boots sit flat on their soles. Tidus's, Rikku's (FFX and FFX-2) and the others' feet
+     look exactly as before.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

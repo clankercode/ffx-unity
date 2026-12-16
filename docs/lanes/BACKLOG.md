@@ -4358,3 +4358,12 @@ glm54-high review: land with follow-ups (4 fixes: only words over the results, o
 4. A load into the same map inside a word's 2.11 s does not clear it; per-mod `Reload(id)` keeps the grace.
 5. Fix B (flag reset on rebuild/dispose) has no test; the words-only rule has no live run with a second HUD mod.
 6. The owner's Garuda `25,0,6` in `kino01_a` not run live.
+
+## B481 heeled-feet: LANDED e2c79d173 (lane ef66145fd)
+Opus-medium review: land with follow-ups (tests run on a turned rig too, so all 3 catch the old aim; ModelDetail
+battle rule allows B482's c102/c107); 105/108, post-land 122/125 (3 census skips). The foot aim keeps the shoe's own
+pitch at the game's rest and passes on only the game's turn from rest. Owner check 434. Follow-ups:
+1. `soleGap` sees only the lowest vertex (the heel): measure heel and toe tip, so a lifted toe fails.
+2. No live walk/run clip of the heeled feet (idle stances only; the 30° turn is a unit test).
+3. Omega Ruins / nagi00_a not reached with dev saves (battle pictures are kami00_a).
+4. Optional mesh-measured sole anchor if an outfit's rest ever stands off its floor (none today, all within 0.04).
