@@ -70,7 +70,7 @@ namespace FFXU.Tests
         [Test]
         public void Api37AModAtApi37SeesNeitherTableWhileOneAtApi37Does()
         {
-            Write("old35", @"
+            Write("old36", @"
                 ffxu.on('update', function()
                     ffxu.log(string.format('%s %s %s', tostring(ffxu.map_markers), tostring(ffxu.jecht_spheres),
                         tostring(ffxu.map_markers == nil and ffxu.jecht_spheres == nil)))
@@ -88,10 +88,10 @@ namespace FFXU.Tests
             ", Toml("new37", 37));
 
             var host = Load();
-            Assert.That(host.Find("old35").Running, Is.True, host.Find("old35").Error);
+            Assert.That(host.Find("old36").Running, Is.True, host.Find("old36").Error);
             Assert.That(host.Find("new37").Running, Is.True, host.Find("new37").Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "old35"), Is.EqualTo("nil nil true"), "a mod at API 35 sees neither table");
+            Assert.That(LastLine(_services, "old36"), Is.EqualTo("nil nil true"), "a mod at API 36 sees neither table");
             Assert.That(LastLine(_services, "new37"), Is.EqualTo("function function function function function function false false"),
                 "API 37 gives both tables, read-only");
             host.UnloadAll();
@@ -298,7 +298,7 @@ namespace FFXU.Tests
                 ffxu.log(string.format('%d %d %s %d %s', ok, refused, kind, #ffxu.map_markers.list(), tostring(again)))
             ";
             Write("cap37", filler, Toml("cap37", 37));
-            for (int i = 0; i < 4; i++) Write("fill" + i, filler, Toml("fill" + i, 36));
+            for (int i = 0; i < 4; i++) Write("fill" + i, filler, Toml("fill" + i, 37));
 
             var host = Load();
             int ok = 0, refused = 0, own = 0, all = 0;
