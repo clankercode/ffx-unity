@@ -227,6 +227,29 @@ namespace FFXU.Tests.EditMode
                 Assert.That(SelfTestRates.IsCheckRun(new[] { arg }), Is.False, arg);
         }
 
+        [Test]
+        public void AFlagThatOnlyBeginsWithAProbeSNameIsNoCheck()
+        {
+            // The player reads a flag as itself alone (GameSettings.Flag) or with a value (GameSettings.Arg), and so a
+            // check of its own is started that way. `--shadow` starts the shadow harness; a developer may give an ordinary
+            // run `--shadows-keep-cards` to compare shadow settings, and the shadow self-test (`--selftest-shadows`)
+            // reads `--shadow-cost`. The review's first rule matched by prefix and took all of those for the harness.
+            foreach (string arg in new[]
+            {
+                "--shadows-keep-cards", "--shadows-sun=0,1,0", "--shadows-batch", "--shadows-hair-casts", "--shadow-cost=1",
+                "--shadow-walk=2", "--shadow-strict", "--falling-water-probe-trace=1",
+            })
+                Assert.That(SelfTestRates.IsCheckRun(new[] { "--devsave=7", arg }), Is.False, arg);
+
+            // The checks themselves: alone or with a value.
+            foreach (string check in new[]
+            {
+                "--shadow", "--shadow=1", "--selftest-firstrun", "--selftest-firstrun=1", "--loading-check", "--loading-check=out",
+                "--farplane-probe", "--farplane-probe=out", "--falling-water-probe", "--falling-water-probe=out",
+            })
+                Assert.That(SelfTestRates.IsCheckRun(new[] { "--devsave=7", check }), Is.True, check);
+        }
+
         private static readonly Regex QuitCall = new(@"\bSelfTestExit\s*\.\s*Quit\s*\(", RegexOptions.Compiled);
         private static readonly Regex ClassDeclared = new(@"\bclass\s+([A-Za-z_]\w*)", RegexOptions.Compiled);
         private static readonly Regex ComponentAdded = new(@"\bAddComponent\s*<\s*([A-Za-z_]\w*)\s*>", RegexOptions.Compiled);

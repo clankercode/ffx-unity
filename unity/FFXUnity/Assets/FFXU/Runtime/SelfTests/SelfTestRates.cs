@@ -206,17 +206,28 @@ namespace FFXU.Runtime
         /// Whether a command line runs a check: a run that ends the player itself, through <see cref="SelfTestExit.Quit"/>.
         /// Boot's one list of them and the picture and timing checks <see cref="BackgroundPolicy.IsCheckRun"/> names with it
         /// (<see cref="BackgroundPolicy.CheckFlags"/>, <see cref="Setup.LoadingScreen.PictureFlags"/>), and
-        /// <see cref="OwnFlagChecks"/>: the checks that end the player but start with a flag of their own. A player's own
-        /// launch has none of these, and keeps no readings.
+        /// <see cref="OwnFlagChecks"/>: the checks that end the player but start with a flag of their own, read as the
+        /// player reads a flag (<see cref="IsFlag"/>). A player's own launch has none of these, and keeps no readings.
         /// </summary>
         internal static bool IsCheckRun(string[] args)
         {
             if (BackgroundPolicy.IsCheckRun(args)) return true;
             foreach (string arg in args)
                 foreach (string flag in OwnFlagChecks)
-                    if (arg.StartsWith(flag, StringComparison.Ordinal)) return true;
+                    if (IsFlag(arg, flag)) return true;
             return false;
         }
+
+        /// <summary>
+        /// Whether <paramref name="arg"/> is the flag <paramref name="flag"/> itself, alone (<c>--shadow</c>,
+        /// <c>GameSettings.Flag</c>) or with a value (<c>--loading-check=DIR</c>, <c>GameSettings.Arg</c>), and not one
+        /// that only begins with its name: <c>--shadows-keep-cards</c> is an option a developer may give an ordinary run,
+        /// and <c>--shadow-cost</c> one of the shadow self-test, which <c>--selftest-shadows</c> starts. A match by
+        /// prefix took those for the harness and ran the meter in a run that is no check.
+        /// </summary>
+        private static bool IsFlag(string arg, string flag) =>
+            arg.StartsWith(flag, StringComparison.Ordinal)
+            && (arg.Length == flag.Length || (arg.Length > flag.Length && arg[flag.Length] == '='));
 
         /// <summary>
         /// Checks that end the player themselves, through <see cref="SelfTestExit.Quit"/>, but start with a flag of their own:
