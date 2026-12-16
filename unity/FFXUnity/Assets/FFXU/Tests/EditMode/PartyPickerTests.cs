@@ -10,6 +10,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Rect = UnityEngine.Rect;
+using Rig = FFXU.Runtime.Animation;
 
 namespace FFXU.Tests
 {
@@ -1444,6 +1445,131 @@ namespace FFXU.Tests
                     "wider ultrawide budget needs little or no pull-back while keeping Tidus facing the camera");
 
                 UnityEngine.Object.DestroyImmediate(mat);
+            }
+            finally
+            {
+                stage.Dispose();
+                UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// Lane B480: a figure standing on its feet (world y -1) with its head at +1, plus a dress chain hanging to
+        /// world y -3 (two nodes under a waist node) and a mesh that reaches as far. The root turns half about z as
+        /// the stage does, so local y is flipped. <paramref name="clothDress"/> skins the dress to a cloth submesh.
+        /// </summary>
+        private static (GameObject Root, ClassicLibrary.Instance Inst, Mesh Mesh, Transform Head, Transform Feet)
+            DressedFigure(string name, bool clothDress)
+        {
+            var root = new GameObject(name);
+            // y is where the node stands once staged; the stage's half turn about z flips it, so it is built at -y
+            Transform Node(int element, Transform parent, float y)
+            {
+                var t = new GameObject("SkeletonNode_" + element).transform;
+                t.SetParent(parent, false);
+                t.position = new Vector3(0f, -y, 0f);
+                return t;
+            }
+            var hips = Node(5, root.transform, 0f);
+            var head = Node(1, root.transform, 1f);
+            var feet = Node(2, root.transform, -1f);
+            var hem = Node(3, hips, -2f);
+            var train = Node(4, hem, -3f);
+            var mesh = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0f, -1f, 0f), new Vector3(0.2f, 1f, 0f), new Vector3(-0.2f, 1f, 0f),
+                    new Vector3(0f, 2f, 0f), new Vector3(0.4f, 3f, 0f), new Vector3(-0.4f, 3f, 0f),
+                },
+                subMeshCount = 2,
+            };
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+            var w = new BoneWeight[6];
+            w[0] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            w[1] = new BoneWeight { boneIndex0 = 1, weight0 = 1f };
+            w[2] = new BoneWeight { boneIndex0 = 2, weight0 = 1f };
+            w[3] = new BoneWeight { boneIndex0 = 3, weight0 = 1f };
+            w[4] = new BoneWeight { boneIndex0 = 4, weight0 = 1f };
+            w[5] = new BoneWeight { boneIndex0 = 4, weight0 = 1f };
+            mesh.boneWeights = w;
+            mesh.bindposes = new Matrix4x4[5];
+            var smrGo = new GameObject("Body");
+            smrGo.transform.SetParent(root.transform, false);
+            var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { feet, head, hips, hem, train };
+            var inst = new ClassicLibrary.Instance(root);
+            inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0,
+                clothSubmeshes: clothDress ? new[] { false, true } : null));
+            return (root, inst, mesh, head, feet);
+        }
+
+        /// <summary>The frame a figure whose fit spans <paramref name="feet"/> to <paramref name="head"/> should get.</summary>
+        private static (float CentreY, float Half) FeetToHeadFrame(Transform feet, Transform head)
+        {
+            var (cy, _, half) = PickerFraming.Fit(feet.position.y, head.position.y, 0f, 0f, PartyPickerStage.CellAspect);
+            return (cy, half);
+        }
+
+        [Test]
+        public void AWeddingDressBelowTheFeetDoesNotShrinkTheFigure()
+        {
+            // Owner report hiku08 (build 214): Yuna in the wedding dress (c121/c043) stood half the height of the others
+            // on the "Choose a member" picker: the dress chain hangs a body height below her soles and the picker sized
+            // her from every bone. With a rig map she is sized by her canonical bones, feet to head.
+            Rig.RigMaps.ResetForTest();
+            var stage = new PartyPickerStage();
+            var (root, inst, mesh, head, feet) = DressedFigure("c121_test", clothDress: false);
+            try
+            {
+                var bones = new System.Collections.Generic.List<Rig.RigMap.Bone>();
+                foreach (var n in Rig.CanonicalRig.PersonRequired)
+                {
+                    int e = n == Rig.CanonicalRig.Head ? 1
+                        : n == Rig.CanonicalRig.LeftFoot || n == Rig.CanonicalRig.RightFoot ? 2 : 5;
+                    bones.Add(new Rig.RigMap.Bone(n, e, Vector3.zero, Quaternion.identity));
+                }
+                var map = Rig.RigMap.Create("c121", Rig.RigKind.Person, "test", 6, 2f, 0f, 1f, bones.ToArray(),
+                    new[] { new Rig.RigMap.Chain("Cloth.0", new[] { 5, 3, 4 }) },
+                    Array.Empty<Rig.RigMap.Socket>(), out string error);
+                Assert.IsNotNull(map, error);
+                Rig.RigMaps.SetForTest("c121", map);
+
+                stage.StageMemberForTest("c121", inst);
+                var (centre, half, floorV) = stage.FrameForTest(0);
+                var want = FeetToHeadFrame(feet, head);
+                Assert.That(half, Is.EqualTo(want.Half).Within(1e-3f),
+                    "sized feet to head (the dress reaches 2 body heights below the head)");
+                Assert.That(centre.y, Is.EqualTo(want.CentreY).Within(1e-3f), "feet on the cell floor");
+                Assert.That(floorV, Is.EqualTo(PickerFraming.Bottom / (1f + PickerFraming.Top + PickerFraming.Bottom)).Within(1e-3f));
+            }
+            finally
+            {
+                stage.Dispose();
+                Rig.RigMaps.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void AClothChainBelowTheFeetDoesNotShrinkAFigureWithoutARigMap()
+        {
+            // Lane B480, the class: a model with no rig map (an FFX-2 costume, a wetsuit or a not yet mapped import) whose
+            // skirt or train bones carry only cloth is still sized by its body bones, not by the hanging chain.
+            Rig.RigMaps.ResetForTest();
+            var stage = new PartyPickerStage();
+            var (root, inst, mesh, head, feet) = DressedFigure("c999_test", clothDress: true);
+            try
+            {
+                stage.StageMemberForTest("c999", inst);
+                var (centre, half, _) = stage.FrameForTest(0);
+                var want = FeetToHeadFrame(feet, head);
+                Assert.That(half, Is.EqualTo(want.Half).Within(1e-3f), "the cloth-only chain is not part of the fit");
+                Assert.That(centre.y, Is.EqualTo(want.CentreY).Within(1e-3f));
             }
             finally
             {
