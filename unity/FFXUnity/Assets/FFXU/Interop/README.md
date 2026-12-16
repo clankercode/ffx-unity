@@ -127,7 +127,11 @@ buffer (zero work while slot `0xb` is shut). `FormationState`
 Triangle-menu Formation page's 192-byte `"FXFM"` v1 snapshot into a caller-reused buffer (lock-free,
 zero work while Formation is closed). `EquipmentState` (`ffxu_equipment_state`, `FfxGame.Equipment.cs`,
 `native/include/ffx_unity_equipment.h`) copies the Triangle-menu Equipment page's `"FXEQ"` v1 snapshot into a
-caller-reused buffer (lock-free, zero work while Equipment is closed). `WeaponModel` (`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
+caller-reused buffer (lock-free, zero work while Equipment is closed). Lane B449 adds the equipment table to the same
+file and class: `SetEquipmentWatch` (`ffxu_equipment_watch`) switches a native watch on `g_Equipment` on or off (the
+game's update does nothing while it is off), `EquipmentTableStamp` (`ffxu_equipment_stamp`) reads one 64-bit stamp a
+frame, `EquipmentTable` (`ffxu_equipment_table`) copies the 4,400-byte table only after the stamp moved, and
+`EquipmentRecord` (`ffxu_equipment_record`) reads one slot's 22 bytes for `ffxu.equip_marks.set`. `WeaponModel` (`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
 `w_name` + owner record to its `chr/wep/wNNN` 3D model number (zero when none). `ItemIcon` (`ffxu_item_icon`,
 `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps an item id (`0x2000..0x2fff`) to its 2D menu icon
 index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). Direct character and aeon

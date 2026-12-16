@@ -3983,3 +3983,55 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
   and a layout pin only, never side by side on a build; (d) run folders checked
   2026-12-16: none left on x-boss or x-left.
+- Lead fix 31e6a2dbd (owner report on build 208, nagi00_a): the B430 merge 6e4cc34de left `ffxu_autobattle_state`
+  without its `[DllImport]`, so with F4 auto battle on every call threw "Method has zero rva"; the battle HUD's tick
+  failed every update (field menu, shops, arena and messages stopped drawing; FFXU's own input switched off), and
+  `BattleData.AutoBattleWanted` stayed true after the battle. Guards: NativeExportsTests.EveryExternMethodHasAnImport
+  (red 48/49 without the fix, green 50/50) and SmartAutobattleReviewTests.TheWantedFlagIsClearedOutsideABattle.
+  Owner check 400. Follow-ups: (a) one failing view in Ui.LateUpdateCore stops every view after it: tick each view in
+  its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
+  native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
+  warning in the compile log.
+- B442 hair-motion LANDED 2da8c3753 (Opus-medium review: land with follow-ups, fix ff0307ae8: the rest velocity is
+  low-passed (1/30 s) so the stop swing is the same at every draw rate when the game moves in 30 Hz steps; driver
+  0.29 ms, 0 B). Owner check 401. Follow-ups: (a) c107's HD braids in the mtgz08/mtgz02 cutscenes (owner check; no
+  devsave); (b) x2_c202 (FFX-2 Yuna) missing from the pivot census cache: check its chain count; (c) x2_c001's cloth
+  chains name elements missing from the glb (B438); (d) x-left has no FFX2_Data.vbf, so FFX-2 model runs need x-boss.
+- B447 seymour-pyreflies LANDED 056810630 (Opus-medium review: land with follow-ups, 3 fixes: a fade-in is not a
+  death, a Load in the same room ends the fade, the held body is let go). Owner check 402. Follow-ups: (a)
+  PoseSelfTest `--pose-walk` goes on walking after the watched room, so the scene takes control and the run times out
+  in phase 0 after the clip: stop the walk at the watched room or end with PASS once the `--pose-clip-fade` clip is
+  done; (b) table rows, each needing a developer save and a traced room/model: Seymour's first end (Macalania
+  Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
+  on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
+  fire it (none known for mtgz02).
+- B443 speed-fixes LANDED 8fbdca981 (Opus-high review: land with follow-ups, 2 fixes: the cloister skip keeps a speed
+  picked by hand; the fold cap no longer flips 8/9 on a tick boundary; plus a skip-block census under the open-line
+  rule). Yunalesca ×4 13.0 vs 8.5 updates/s at −8% ticks/s, ×8 12.7 vs 9.2 at −11%; game clock unchanged. Owner check
+  403. Follow-ups: (a) dome04's voiced line held open at a wait has no developer save (owner check); (b) the `7b@N`
+  host-cost battle stalls at ×4 in both modes ("waiting for the battle to start"), a harness issue from before the
+  lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
+  right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
+  the battle start).
+- B454 scrollto-safe LANDED a8ffdd42d (65cf9e4c9; glm54-medium review: land with follow-ups, 2 fixes: ModActionsView.Tick
+  follows the cursor's row after a rebuild instead of dropping the re-scroll; the bare-ScrollTo scan reads all of
+  Assets/FFXU, skips comments, tests itself). From the owner's build 208 log (5 ArgumentExceptions). Batch 69 POSTLAND
+  OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
+  view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
+  next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
+- B451 navmap-radar-smooth LANDED d5eb34eff (609ae5b81; glm53-flash review: land with follow-ups, fix 30d21e7a1: a latched
+  cyclic loop stops drawing once the game stops stepping it). Cyclic 2D texture loops seen wrapping are drawn off a
+  real-time playhead at their ×1 rate with adjacent-frame blending (shared `TextureAnimations.cs`, map2d opt-in).
+  Retake CSVs: fixed ×1 blends on 359/365 frames, max step 0.33 frame; baseline sits on the 12° grid with 24° steps.
+  Probe ×1 0.51 / ×3 0.50 rev/s. Owner check 405. Follow-ups: (a) the `--airship-clip` capture records a dark frame
+  (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
+  (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
+  and made the first x1 clips byte-identical).

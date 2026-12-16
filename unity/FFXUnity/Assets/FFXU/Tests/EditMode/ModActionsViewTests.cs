@@ -656,6 +656,63 @@ namespace FFXU.Tests
             }
         }
 
+        // review of B454 (SafeScroll): a move keeps its row for the next Tick's re-scroll (rows built in the move's
+        // frame have no layout yet). When the mods republish before that Tick, Tick rebuilds first and the kept row is
+        // gone: the bare ScrollTo threw on it (the owner's build 208 log). Skipping it is not enough, the selected row
+        // would stay out of view: the re-scroll follows the same row's new element, one Tick later, once it has a layout
+        [Test]
+        public void ARepublishBeforeTheReScrollStillScrollsTheSelectedRow()
+        {
+            ModActions.Set(new[] { ScrollMod() });
+            using var panel = new TestUiPanel(1600, 900);
+            Build(panel.Root);
+            panel.Root[0].style.height = 900; // the ui-dimmer layer (ffxu.uss) is not loaded here: give it its height
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open Scroll Mod
+            page.ScrollForTest.style.minHeight = 160;
+            page.SetSectionCollapsedForTest("long", false); // 31 fresh rows, no layout yet
+            Assert.That(page.RowCount, Is.EqualTo(31));
+            page.ScrollForTest.contentViewport.style.minHeight = 160;
+            page.Select(25, false); // Move: its first ScrollTo finds no bounds; the re-scroll is queued for the next Tick
+            Assert.That(page.RescrollQueuedForTest, Is.True);
+            ModActions.Set(new[] { ScrollMod() }); // a mod republishes in that same frame: the next Tick rebuilds
+            panel.Layout();
+            page.Tick(); // the rebuild replaced the rows, so the kept row is gone
+            Assert.That(page.RowCount, Is.EqualTo(31), "the page shows the republished rows");
+            bool kept = page.RescrollQueuedForTest; // read here: the next Tick runs it and drops it
+            for (int i = 0; i < page.RowCount; i++) page.RowElementForTest(i).style.minHeight = 20; // as the stylesheet gives them
+            panel.Layout();
+            page.Tick(); // the re-scroll, now on a row with a layout
+            Assert.That(page.RescrollQueuedForTest, Is.False, "once");
+            panel.Layout(); // apply the scroll offset
+            VisualElement viewport = page.ScrollForTest.contentViewport;
+            Rect r = page.RowElementForTest(25).worldBound, v = viewport.worldBound;
+            Assert.That(r.height, Is.GreaterThan(0), "row 25 is laid out");
+            Assert.That(r.yMin, Is.GreaterThanOrEqualTo(v.yMin - 1f), "the selected row must start inside the viewport");
+            Assert.That(r.yMax, Is.LessThanOrEqualTo(v.yMax + 1f), "the selected row must end inside the viewport");
+            Assert.That(kept, Is.True, "the re-scroll follows the row's new element: kept, not dropped");
+        }
+
+        /// <summary>One mod with a long section, collapsed until opened (new objects each call, as each publish gives).</summary>
+        private static ModActionGroup ScrollMod()
+        {
+            var g = new ModActionGroup { ModId = "scroll", Name = "Scroll Mod" };
+            g.Sections.Add(new ModActionSection { Id = "long", Label = "Long Section", Collapsed = true });
+            for (int a = 0; a < 30; a++)
+            {
+                var act = new ModAction
+                {
+                    Id = a.ToString(), Label = "Row " + a, Description = "desc " + a, SectionId = "long",
+                    Run = () => null,
+                };
+                act.Buttons.Add(new ModActionButton { Id = a.ToString(), Label = "Go", Run = () => null });
+                g.Actions.Add(act);
+            }
+            return g;
+        }
+
         // lane B415 (review; lead check): nothing per frame. A shown page holding a locked section, in a real panel,
         // allocates nothing on an idle Tick; and the re-scroll a move queues runs on the next Tick and is cleared
         // there: once per move, not every frame

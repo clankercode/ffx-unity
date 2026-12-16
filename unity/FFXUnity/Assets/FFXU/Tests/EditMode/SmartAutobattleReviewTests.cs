@@ -28,6 +28,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheWantedFlagIsClearedOutsideABattle()
+        {
+            // Build 208: set only inside a battle, the flag stayed true in the field after a battle fought with F4 on,
+            // so every later game update fetched the record.
+            string runtime = Src("Runtime/Modding/ModRuntime.cs");
+            int outside = runtime.IndexOf("if (!_state.Battle)", runtime.IndexOf("private void AutoBattleEvents()"));
+            Assert.That(outside, Is.GreaterThan(0));
+            int ret = runtime.IndexOf("return;", outside);
+            Assert.That(runtime.Substring(outside, ret - outside), Does.Contain("BattleData.AutoBattleWanted = false;"));
+        }
+
+        [Test]
         public void ATurnOpenAcrossATakeoverChangeIsAnnouncedAgain()
         {
             string api = Src("Runtime/Modding/ModHost.Api31.cs");

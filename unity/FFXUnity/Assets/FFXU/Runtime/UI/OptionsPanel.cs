@@ -86,6 +86,9 @@ namespace FFXU.Runtime.UI
         internal Action OpenModActions;
         /// <summary>Lane B356: raised when "Music in the Esc menu" changes so an open Esc menu updates its audio hold live.</summary>
         internal Action EscMusicChanged;
+        /// <summary>Lane B443: raised when the Game page's speed row applies a speed to a running game (the Esc menu
+        /// sets it to <see cref="PauseView.NoteHandPickedSpeed"/>).</summary>
+        internal Action HandPickedSpeed;
         private Row _modActionsRow;
         private static float _brightness = 1;
         private static bool _pipelineCopied;
@@ -471,6 +474,8 @@ namespace FFXU.Runtime.UI
             {
                 _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
+                // lane B443: the player's pick; a mini-game's or a menu's ×1 hold gives nothing back over it
+                if (_game != null) HandPickedSpeed?.Invoke();
             }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true,
                 description: "How fast the game runs, from ¼× to 16×. Most timed mini-games drop to 1× while they run.");
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
@@ -507,6 +512,10 @@ namespace FFXU.Runtime.UI
             ChoiceRow(GamePage, FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.RowName, OffOnLabels, () => AutoBattleResultsEffective() ? 1 : 0,
                 i => { if (AutoBattleResultsOverridden) return; _prefs.SkipResultsInAutoBattle = i != 0; },
                 commandLine: AutoBattleResultsOverridden, description: FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.Description);
+            // lane B449 (auto-sale-marks): gear like gear marked for sale is marked for sale as it arrives (default On)
+            ChoiceRow(GamePage, "Auto-mark gear for sale", OffOnLabels, () => _prefs.AutoMarkGear ? 1 : 0,
+                i => _prefs.AutoMarkGear = i != 0,
+                description: "Gear you mark for sale is remembered. The same weapon or armour (owner, slots and auto-abilities alike) is marked for sale as soon as you get it, until you unmark one.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             ChoiceRow(GamePage, "Item pickups", PickupsLabels,
                 () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? 0 : ((PickupToasts.Forced ?? !_prefs.ClassicPickups) ? 1 : 0),
@@ -1143,8 +1152,8 @@ namespace FFXU.Runtime.UI
         private void ScrollRowIntoView(int page, Row row)
         {
             if (_pages[page].panel == null) return;
-            if (row.DescriptionLabel != null && row.IsVisible) _pages[page].ScrollTo(row.DescriptionLabel);
-            _pages[page].ScrollTo(row.Element);
+            if (row.DescriptionLabel != null && row.IsVisible) _pages[page].ScrollToIfChild(row.DescriptionLabel);
+            _pages[page].ScrollToIfChild(row.Element);
         }
 
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
@@ -2489,7 +2498,7 @@ namespace FFXU.Runtime.UI
             if (expand) _scrollOpeningCard = card;
             _modsAnimating = AnyModCardAnimating();
             if (_pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
-                _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                _pages[ModsPageIndex].ScrollToIfChild(_rows[ModsPageIndex][_row].Element);
         }
 
         private void OnModSettingStep(PcMenuModCard card, PcMenuModCard.SettingEntry entry, int dir)
@@ -2556,7 +2565,7 @@ namespace FFXU.Runtime.UI
             if (_scrollOpeningCard != null)
             {
                 if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
-                    _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                    _pages[ModsPageIndex].ScrollToIfChild(_rows[ModsPageIndex][_row].Element);
                 if (!_scrollOpeningCard.DrawerAnimatingOpen)
                     _scrollOpeningCard = null;
             }

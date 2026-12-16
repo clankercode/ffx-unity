@@ -275,6 +275,8 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
 - `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
 - `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
+  With `--pose-watch=S` (lane B447) it walks each room in turn first, then watches: a scene on the way plays (a warp skips it). `--pose-clip-fade` (with `--pose-watch-actor=MODEL` and `--pose-clip=N`) starts
+the 60 fps clip on the update the game starts fading that actor (a cutscene death), during the walk too.
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-garments[=MODELS|all]` (lane B247): with each report, measures the cloth surfaces of the named characters
@@ -1252,6 +1254,60 @@ Settings › Game › "Skip battle results in auto battle" (default On; lane B41
 - Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
 - `--selftest-results-load-flash --rlf-mode=auto` (with `--auto-battle-results=on`) fights `--rlf-battles=N` battles with auto battle and never taps in the results: it fails if one stays open 15 s or reaches the equipment exchange with the gear not full. `--rlf-mode=autooff` (with `--auto-battle-results=off`) checks the results wait 6 s with no press, then taps on as a player would. Each battle's line adds `autoTaps=` (the skip's Confirm taps), `resS=` and `resUpdates=` (how long the results stayed), `items=`, `gear=`, `levelUp=` and `ok=`.
 
+## Auto-mark gear for sale (lane B449)
+
+Settings › Game › "Auto-mark gear for sale" (default On) remembers each piece the player marks for sale by what it is
+(the `ffxu.equip_marks` fingerprint without its slot: name, owner, weapon or armour, slots and auto-abilities) and marks
+the next piece like it for sale as soon as it is in `g_Equipment`: a battle drop, a chest, a purchase, the equipment
+exchange, Bribe or Steal alike. No source is hooked. Native keeps `g_Equipment` as the newest update left it
+(`ffxu_equipment_watch`, `ffxu_equipment_stamp`, `ffxu_equipment_table`, `ffxu_equipment_record` in
+`native/include/ffx_unity_equipment.h`) with a stamp that moves only when a slot changes which piece it holds; the C#
+watch (`Runtime/EquipmentMarks/AutoSaleWatch.cs`, driven by `AutoSaleMarks.Tick`) compares the stamp each frame (0 B),
+reads the 4,400-byte table only after a change, and marks remembered gear that arrives.
+
+- What is an arrival: a piece the table holds more of than before, in a slot that was empty. That is every path but one,
+  since the game puts new gear in the first free slot. A list rebuilt or sorted moves a piece without a copy gained: not
+  new gear. The one other path is the results gear exchange (gear won with the inventory full,
+  states `0x1c..0x29`): a slot that comes to hold a piece the table had fewer of when the exchange began, that is the
+  won piece swapped in where a held piece stood. A held piece swapped out and back is not new gear.
+- Never marked: a favourite, gear somebody wears, a slot the game does not count as owned, gear already held when the
+  baseline was taken, and any piece that changes where it lies outside the exchange: a piece customized or renamed
+  there, an ability taken off it, a list moved up by a sale.
+- A kind leaves the remembered list as soon as one piece of it is unmarked or made a favourite (a mod's `set` alike);
+  selling pieces keeps it, which is the point of the list. More than 24 slots changing at once is a new inventory:
+  only the baseline moves.
+- A baseline is taken after the game has stood still a few frames, and again after every load, new game or change of
+  save. A table that changes while the game is not still (a map or a scene loading, a map jump, the title), while the
+  game's save machine runs, or from the press of a load to the loaded room being shown (the load cover), is never
+  compared: the watch waits and takes a new baseline. The log says so once each time (`ffx auto-sale: the
+  equipment table changed while ...; not compared, the next table is a new baseline`).
+- Gear that arrives while the game is not still (a story gift in a room change, say) is not marked either: that table is
+  never compared. The player marks it in the Equip page as before.
+- Limit: a full-inventory exchange of a won piece identical to the held one (same name, owner, slots and abilities)
+  leaves the table byte for byte the same, and the game's swap state is the cancel's too, so the watch cannot see it
+  and nothing marks it; its results row shows `$` all the same.
+- The battle results list shows `$` on gear won that will be marked, on the first frame (gear not yet in the inventory
+  has no slot to mark, so the row shows what the remembered list will do).
+- Each marking logs `ffx auto-sale: N piece(s) marked for sale: slot 40 (name 0x0021)`. The marks file is version 2
+  (`remembered` beside `entries`). A version 1 file loads with its for-sale marks as the list and is written as
+  version 2 at once; a version 2 file is never seeded again. A file that does not load, or one from a newer FFXU,
+  gives what it can and an empty store otherwise, and the next write replaces it.
+- Cost: the native watch reads nothing while nobody asks for it (one atomic load an update), and is asked for only
+  while the setting is on and something is remembered; then an update with nothing changed is one 4,400-byte read and
+  a stamp (about 2,400 ns on x-boss; the native test `an_update_with_nothing_changed_costs_microseconds`), and a frame
+  is one native call for the stamp (26-42 ns in two runs; `--selftest-auto-sale` logs it).
+- Lua: `docs/modding.md`, "API version 33" (`ffxu.equip_marks.set`, `remembered()`, `remember`, `forget`,
+  `equip_mark_changed`).
+- `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`, run twice
+  (`Runtime/SelfTests/AutoSaleSelfTest.cs`). The first run fights an equipment-dropping battle (the results row
+  shows no glyph while nothing is remembered), marks the piece won on the Equip page the way a player does, and
+  passes when the mark made the kind remembered; its log gives the kind as a
+  `--auto-sale-remember=NAME:OWNER:ARMOR:SLOTS:A0:A1:A2:A3` argument. The second run takes that argument (the
+  remembered list as the first run's marks file left it), fights the same battle (this first battle drops the same
+  piece in every run), and passes when the results list shows `$` on the piece won from its first frame, the piece
+  is marked for sale by itself as it arrives, and the Equip page shows it marked. Lines start
+  `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark, and the stamp call's cost).
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
@@ -1929,6 +1985,23 @@ and `ffxu speed-up: the game allows catch-up again`.
 keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
 
+**The fold's size above x1** (lane B443, the owner's dome06 report: Yunalesca at ×2 "much framier instead of smooth
+and sped up"). `Sg_FrameSync` folds every tick due since the last update, up to its own 0.3 s (9 ticks). In a heavy
+battle one update's host time grows with its ticks (x-left, Yunalesca: about 12 ms a tick), so a slow update leaves
+more due for the next and every update folds 7-9: 7-9 updates a second, a quarter second apart, which FFXU's blend
+draws as straight lines between poses (arcs flattened, turns cut). The same chain (`speed_up.rs`, `frame_sync`) caps
+the frame's `dt` above x1, outside voice-synced cut scenes and only on the frame's first `Sg_FrameSync`, so one
+update's predicted host work stays within 60 ms (`FOLD_BUDGET`): the cost per tick is `updateFFX`'s own time (a chain
+on `0x00822840`, never the drawing and pacing between updates) over the ticks the game really folded (`g_VoiceHold`
+after the call), 2 to 9 ticks. A light room never reaches the cap. x-left, Yunalesca at x4 (devsave 100, battle
+72,0,0): off 8.0 updates/s of 8.7 ticks, 69.4 ticks/s, 57 effect draws stepping; auto 13.0 updates/s of 5.1 ticks,
+65.8 ticks/s, 12 stepping. Neither reaches x4's 120 ticks/s there; the cap costs about 5% of the ticks for 60% more
+updates. (A first cut learned from the gap between updates, drawing included: the cost grew as the fold shrank, and
+the cap fell to 2, 44 ticks/s.)
+`--speed-fold=off|auto|N` (sets `FFXU_SPEED_FOLD`): `off` the game's 9 (the before), `N` a fixed cap in ticks (2-9),
+`auto` the default. With the flag given, `ffxu speed-fold: tally xS MODE: U updates/s, T ticks/s, ...` is logged
+every 5 s above x1, and a change of the cap as `ffxu speed-fold: xS folds at most N ticks an update`.
+
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
 
 Blitzball runs at the player's speed (lane B190, the owner, 2026-12-10: "the player probably wants it fast"): while
@@ -2404,6 +2477,7 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 - Voiced lines: the game closes one when its voice ends (`SndGetStreamState` 0), after the same game updates at any speed. Above ×1 `msg_skip` keeps reading the voice as playing on eligible field dialogue windows (sharing the per-page lock's battle, `MENU_MAIN_MASK`, tutorial/dummy-controller, movie-subtitle, choice/number, bank, and borderless corner-HUD-label predicate, lanes B307/B380; never while FFXU's cutscene skip runs, and ignoring windows open >30 ticks before an uncaptioned voice clip starts) until the line has been up as long as at ×1 (its updates over 30, at most 4 s) or Confirm is pressed while the line is up, during its voice too, so one press closes one line (`VOICE_HOLD` trace line); at ×1 nothing changes.
 - Continuous script polar camera orbits (lane B380, `native/ffx-unity-core/src/orbit_camera.rs`): bytecode-detected `{0x6011, 0x6005, 0x601a}` loops (Airship NavMap `hiku2100`, `hiku0800`, `lchb0806`, and Blitzball stadium pans `bltz0000`–`0006`) keep ×1 angular velocity above ×1 by scaling `MsCameraProcess` step counts; zero writes at ×1.
 - `--selftest-airship-lang --devsave=108 --assume-focus [--airship-shots=DIR] [--airship-prefix=P] [--airship-navmap-probe] [--airship-travel-speed=1|3] [--airship-skip-orbit]`: boards the Airship from Save 108, captures `P-main.png` and `P-list.png`, and with `--airship-navmap-probe` measures the terrain orbit turn rate at ×1 and ×3 (deg/real-s) and the time from confirming a destination (`L29` hidden) through Cid's voice line (`L0`/`L1` hidden) to the new map loading.
+- Radar smooth loop (lane B451, `Assets/FFXU/Runtime/TextureAnimations.cs`): cyclic texture animations — a row seen wrapping (frame 0 after the last) while it has been stepping within the last 8 updates, whichever driver sets it (the game's timer, or the field code that sets every 2D layer's frame each update, which is why the live Airship NavMap radar `0_7_98_144` on hiku21/hiku22 layer 7 reports playing 0) — get a real-time fractional playhead at the measured ×1 rate (`FramesPerUpdate` frames per update × 30 updates/s, measured at ×1 and below only — above ×1 the field code steps the row every update, the game's sped cap, so that cadence never feeds the EMA) with cyclic frame blending, so it draws at display rate with no 30 Hz steps and runs at the same speed at ×1/×3/×4 (like B380's orbits). A stale one-off wrap never loops and a script step after a long quiet retires the loop. Held (Esc menu), a stopped game, or `--no-ui-loop-smooth` fall back to the game's exact frames. The probe also samples the radar during its ×1/×3 orbit windows (`radar x1/x3: rate=… frames/s` log lines, `radar-x1.csv`/`radar-x3.csv` per drawn frame in `--airship-shots=DIR`) and fails when the ×3 rate differs from ×1 by more than 15%.
 
 ## Character rename and glyph warm-up checks (lane B263)
 

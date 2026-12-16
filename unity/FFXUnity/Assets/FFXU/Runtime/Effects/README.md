@@ -242,6 +242,15 @@ or the shared `dat_et/bat_eff/et_tex/` `16032` wisp with its `15456` core. Progr
 opening's) stay with B79. Classic, `--pyreflies=classic` and Effects: Classic draw the game's cards.
 `--selftest-field-pyreflies=DIR` writes the census (`census.tsv`, `rooms.tsv`) and both looks' pictures.
 
+**Cutscene deaths (lane B447).** A death the game plays in a cutscene (Seymour Flux on Gagazet, mtgz02) sends no
+effect event, so B109/B428's battle deaths never see it; the game only lowers the body's actor alpha. The table
+`Effects/Remaster/CutsceneDeaths.cs` (`Rows`: room code, model, `Bursts`, `Flies`, `Spacing`) names such deaths;
+`CutsceneDeaths.Watcher`, ticked by `RemasterRuntime.Tick` only while the pyreflies replacement is on and the look
+is Remastered, follows the row's body and, when its alpha first falls outside a battle (`FadeStarts`), plays the
+row's bursts from the body's own surface (`PyreSmoke.TriggerFromRig` with the row's fly count), `Spacing` seconds
+apart (`BurstsDue`). Seymour's row: 3 × 64 lights, the shared budget's whole (`MaxBurstFlies`). Another death is one
+more row (`CutsceneDeathsTests` checks each). Each burst logs `ffxu cutscene death:`.
+
 Left as the game's (follow-ups): Macalania Woods diamond motes (`mcfr*` `12864/13824/13888/13890/13920`), the
 Farplane's ribbon meshes (`ikai01` fp5-41), the aurora curtains (sins04/05/09, dome02, bvyt09), Guadosalam's orbs
 (`13856`/`13824` 128x64), the white glints that share genk01's file name (kino07-fp3, mihn00-fp4, lmyt01-fp0), the
