@@ -217,7 +217,7 @@ namespace FFXU.Runtime.UI
             if (_version != ModActions.Version) Rebuild(false);
             if (_rescrollElement != null)
             {
-                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
+                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollToIfChild(_rescrollElement);
                 _rescrollElement = null;
             }
             if (_level == Level.Logs) _logs.Tick();
@@ -728,7 +728,7 @@ namespace FFXU.Runtime.UI
             VisualElement e = RowElementForTest(row);
             if (e != null)
             {
-                _scroll.ScrollTo(e);
+                _scroll.ScrollToIfChild(e);
                 // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
                 // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
                 // the next Tick, once layout has run
