@@ -324,14 +324,24 @@ namespace FFXU.Modding
         private static bool IsBattleOnly(ModShow show) =>
             (show & ModShow.Battle) != 0 && (show & (ModShow.Field | ModShow.Menus)) == 0;
 
-        private void HandleTransitions(bool battle, int map)
+        private void HandleTransitions(bool battle, int map, bool battleStarted = false)
         {
             bool leftBattle = _wasBattle && !battle;
             bool mapChanged = _lastMap >= 0 && map > 0 && map != _lastMap;
             _wasBattle = battle;
             if (map > 0) _lastMap = map;
-            if (!leftBattle && !mapChanged) return;
+            // lane B472: a battle's start clears too (a pooled float of the last battle must not show in this one,
+            // with or without a frame between the two)
+            if (!leftBattle && !mapChanged && !battleStarted) return;
+            ClearBattleFloats();
+        }
 
+        /// <summary>
+        /// Lane B472: every pooled battle float goes: the detached ones, the words, and the channels of the battle-only
+        /// groups (those kept for their floats too).
+        /// </summary>
+        private void ClearBattleFloats()
+        {
             _detached.ClearBattleOnly();
             ClearFloatWords(); // lane B412: a word plays over a fiend in this battle only
             foreach (var gs in _groups.Values)
@@ -351,10 +361,23 @@ namespace FFXU.Modding
             }
         }
 
-        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null)
+        /// <summary>
+        /// Lane B472: another monster took enemy slot <paramref name="battler"/> (or a fallen one stands again): the
+        /// floats that followed it go: the live ones of its groups, the detached ones and its words.
+        /// </summary>
+        public void BattlerReplaced(int battler)
+        {
+            foreach (var gs in _groups.Values)
+                if (gs.Model.Follow == battler) gs.Channels.Clear();
+            _detached.ClearFollow(battler);
+            ClearBattlerWords(battler);
+        }
+
+        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null,
+            bool battleStarted = false)
         {
             if (!Attach()) return;
-            HandleTransitions(battle, s.World.Map);
+            HandleTransitions(battle, s.World.Map, battleStarted);
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
@@ -2487,7 +2510,7 @@ namespace FFXU.Modding
                             var ch = kv.Value;
                             if (ch.Remaining(now) <= 0.0) continue;
                             ResolveChannelAnchor(gs, kv.Key, ch, out float ax, out float ay);
-                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key, g.Show, g.ClearSeq);
+                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key, g.Show, g.ClearSeq, g.Follow);
                         }
                     }
                     string key = g.ModId + "\0" + g.Id;
@@ -3140,9 +3163,9 @@ namespace FFXU.Modding
         }
 
         /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
-        public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1)
+        public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1, bool battleStarted = false)
         {
-            HandleTransitions(battle, map);
+            HandleTransitions(battle, map, battleStarted);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
             ConsumeFloats(now, battle);
