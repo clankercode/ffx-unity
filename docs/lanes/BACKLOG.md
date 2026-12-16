@@ -4035,3 +4035,40 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
   (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
   and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
+
+- **B446 mod-actions-scroll LANDED 09ed8f75b** (lead review: land with follow-ups, 1 fix 5c46b7a73: description 16 px
+  in a 44 px box, status 15 px in 22 px; 90/90). Rich rows and inline buttons pick on mouse PointerMove only, so a
+  scroll under a still pointer no longer moves the cursor back. Owner check 408. Follow-up: the lane's stills predate
+  the size fix.
+
+- **B452 capture-count LANDED 1eff56f82** (glm54 review: land with follow-ups, fix 8f9b23444: a kept place answers
+  only for the fiend kind drawn there; 321/321). `CAPTURED n/10` over the fiend. Owner check 407. Follow-ups:
+  (1) two fiends of one kind in one battler number inside the 1 s grace can't be told apart (needs a per-number
+  generation or identity hash); a capture the badge missed (mod reload) words one count low; (2) the frame allocates
+  ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
+  (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
+  drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
+
+- **B403 game-text-key-icons LANDED f404da311** (lead review: land with follow-ups, fix f34b2c33e: key badges placed
+  only when their inputs change, 4 → 0 allocations a game update; 268/269). A button code in a message window's text
+  is a glyph run with a badge on the baseline (`KeyRunText`, `MessageView.Rich`); 2622 codes in 8 languages
+  (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
+  game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
+  before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
+
+- **B455 clip-end-of-frame LANDED 753a29227** (lead review: land with follow-ups). `FrameClip.Frame` refuses a frame
+  taken before the frame's cameras finish (counted `refused` in `frames.csv` and the trailer, warned once); the airship
+  radar and follow-smooth clips now capture after `WaitForEndOfFrame`; `EndOfFrameScan` pins every call (25 calls,
+  2 off before, 0 after). Batch 76 POSTLAND OK 113/113. Follow-ups: (1) 139 other immediate `ScreenCapture` calls in
+  Runtime, 39 off the end-of-frame path: one shared recorder; (2) ~20 clip log lines omit `refused`; (3) the scan
+  misses a clip reached by a cast.
+
+- **B466 minimap-dev-menu LANDED 8ef7205bd** (gpt-6.3-astra lane, lead review: land with follow-ups). `~`/pad Y in the
+  open room map slides in a Field Tools card (dev builds only): "Drag to teleport" switch, Place player, Copy position,
+  Copy room ID. Native `ffxu_map_place` runs at the parked boundary behind B66's gate and checks the triangle, its kind
+  and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
+  Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
+  fire on resume after a drop.

@@ -32,6 +32,14 @@ namespace FFXU.Runtime.UI
         private const float DetailsCompactBelow = 385f;
 
         private readonly Label _title;
+        /// <summary>Lane B453: the window shell's breadcrumb, Back and Close (menu mode), and the key badges.</summary>
+        private readonly ShellHeader _shell;
+        private readonly KeyBadgeRow _keys;
+        private readonly KeyHint[][][] _hintSets;
+        /// <summary>Lane B453: Close (×, the pad's Start) on the Esc menu's Saves page closes the whole menu, as on its
+        /// other pages; true when it did. Null or false: × leaves the page (the title's Load, a save sphere, the
+        /// game-stopped screen).</summary>
+        internal Func<bool>? CloseAll;
         private readonly VisualElement _panel, _body;
         private readonly ScrollView _detailsScroll;
         private readonly VisualElement _pictureFrame;
@@ -94,7 +102,7 @@ namespace FFXU.Runtime.UI
         private enum Zone { List, Bar, Actions }
         private readonly VisualElement _menuBar, _actionBar;
         private readonly Button _quickSave, _loadLatest, _keepAs, _rename;
-        private readonly Label _lastSaved, _hint;
+        private readonly Label _lastSaved;
         private readonly TextField _name = new() { maxLength = SaveLibrary.MaxLabel, isDelayed = false };
         private readonly List<(Button Button, Action Press)> _barItems = new(), _actionItems = new();
         private bool _menu, _anywhereOn = true, _confirmAccept, _renaming;
@@ -132,11 +140,20 @@ namespace FFXU.Runtime.UI
             _panel.style.maxHeight = Length.Percent(95);
 
             // Title + top-right [X] close button (leaves the page directly; never dual-use for cancelling a confirm).
-            _title = Ui.Label(_panel, "ui-title");
+            // Lane B453: the window shell's header: in menu mode the breadcrumb ("FFX Unity › Saves") stands where the
+            // title is, and Back (←) sits beside Close (×) at the top right, as on every Esc menu page.
+            var head = new VisualElement { name = "save-head", pickingMode = PickingMode.Ignore };
+            head.AddToClassList("save-head");
+            _panel.Add(head);
+            _title = Ui.Label(head, "ui-title");
             _title.AddToClassList("save-title");
-            _close = new Button(ClosePage) { name = "save-close", text = "×", focusable = false };
-            _close.AddToClassList("save-close");
-            _panel.Add(_close);
+            _shell = new ShellHeader(head, _panel, "save-close");
+            _shell.CrumbRow.AddToClassList("save-crumbs");
+            _shell.Buttons.AddToClassList("save-shell-buttons");
+            _shell.CrumbClicked = _ => ClosePage();
+            _shell.Back = GoBack;
+            _shell.Close = CloseClicked;
+            _close = _shell.CloseButton;
 
             _menuBar = Bar(); _menuBar.AddToClassList("save-menu-bar"); _panel.Add(_menuBar);
             Action quickSave = () => { if (Idle) QuickSave?.Invoke(); };
@@ -292,7 +309,10 @@ namespace FFXU.Runtime.UI
 
             // One line is always kept for the status, so the list does not jump as messages come and go.
             _panel.Add(_status); _status.AddToClassList("save-status");
-            _hint = Ui.Label(_panel, "save-hint", KeyHints[0]);
+            // lane B453: the key help as key badges (was a "[↑↓] Select a save    [X / Esc] Back" text line)
+            _keys = new KeyBadgeRow(_panel, "save-keys", 5);
+            _hintSets = BuildHints();
+            _keys.Show(_hintSets[0][0]);
 
             // ---- Popup confirmation overlay (lane B390) ----
             _confirmScrim = new VisualElement { name = "save-confirm-scrim", pickingMode = PickingMode.Position };
@@ -306,7 +326,7 @@ namespace FFXU.Runtime.UI
                 _lastNonRowClickTime = Time.realtimeSinceStartupAsDouble;
                 if (e.target == _confirmScrim && e.button == 0)
                 {
-                    if (_close.enabledSelf && _close.worldBound.Contains(e.position)) ClosePage();
+                    if (_close.enabledSelf && _close.worldBound.Contains(e.position)) CloseClicked();
                     else Cancel();
                     e.StopPropagation();
                 }
@@ -519,7 +539,10 @@ namespace FFXU.Runtime.UI
             style.backgroundColor = _menu ? new StyleColor(Color.clear) : new StyleColor(StyleKeyword.Null);
             _title.text = _menu ? "Saves" : _saving ? "Save game" : "Load a save";
             _primary.text = _saving ? "Save" : "Load";
-            Show(_menuBar, _menu); Show(_hint, _menu);
+            Show(_menuBar, _menu); Show(_keys.Root, _menu);
+            // lane B453: menu mode shows the breadcrumb and Back in the title's place; the game's own screens keep it
+            Show(_title, !_menu); Show(_shell.CrumbRow, _menu); _shell.ShowBack(_menu);
+            _shell.Crumbs(1, ShellHeader.Home, "Saves");
             Show(_copy, !_saving && !_menu);
             Show(_keepAs, _menu); Show(_rename, _menu);
             Show(_keep, !_saving); Show(_delete, !_saving);
@@ -596,23 +619,59 @@ namespace FFXU.Runtime.UI
             SwitchBook(false, null, id);
         }
 
-        private static readonly string[] KeyHints =
+        /// <summary>Lane B453: the key badges per device (keyboard, Xbox-style pad, PlayStation pad) and state (the list,
+        /// the bar or a save's actions, a confirmation, the rename box; the list again with the pad's Close), built once
+        /// with their clicks.</summary>
+        private KeyHint[][][] BuildHints()
         {
-            "[↑↓] Select a save    [←→] Book    [C / Enter] Actions    [X / Esc] Back",
-            "[←→] Select    [C / Enter] Choose    [↑↓] Back to the list    [X / Esc] Back",
-            "[←→ / Tab] Select    [C / Enter] Choose    [X / Esc] Cancel",
-            "[Enter] Rename    [Esc] Cancel",
-        };
-        private static readonly string[] PadHints =
+            var sets = new KeyHint[3][][];
+            Action back = GoBack, cancel = Cancel, accept = Accept, close = CloseClicked;
+            Action choose = () => Navigate(false, false, false, false, true);
+            sets[0] = new[]
+            {
+                new[] { new KeyHint(KeyBadgeRow.Esc, "Back", back), new KeyHint(KeyBadgeRow.UpDown, "Select a save"),
+                    new KeyHint(KeyBadgeRow.LeftRight, "Book"), new KeyHint("C / " + KeyBadgeRow.Enter, "Actions", choose) },
+                new[] { new KeyHint(KeyBadgeRow.Esc, "Back", back), new KeyHint(KeyBadgeRow.LeftRight, "Select"),
+                    new KeyHint("C / " + KeyBadgeRow.Enter, "Choose", choose), new KeyHint(KeyBadgeRow.UpDown, "Back to the list") },
+                new[] { new KeyHint(KeyBadgeRow.Esc, "Cancel", cancel), new KeyHint(KeyBadgeRow.LeftRight + " / " + KeyBadgeRow.Tab, "Select"),
+                    new KeyHint("C / " + KeyBadgeRow.Enter, "Choose", choose) },
+                new[] { new KeyHint(KeyBadgeRow.Esc, "Cancel", cancel), new KeyHint(KeyBadgeRow.Enter, "Rename", accept) },
+                null!,
+            };
+            sets[0][4] = sets[0][0];
+            for (int d = 1; d < 3; d++)
+            {
+                bool ps = d == 2;
+                string south = KeyBadgeRow.PadSouth(ps), east = KeyBadgeRow.PadEast(ps);
+                var list = new[] { new KeyHint(east, "Back", back), new KeyHint(KeyBadgeRow.DPad, "Select a save or book"),
+                    new KeyHint(south, "Actions", choose) };
+                sets[d] = new[]
+                {
+                    list,
+                    new[] { new KeyHint(east, "Back to the list", back), new KeyHint(KeyBadgeRow.DPad, "Select"),
+                        new KeyHint(south, "Choose", choose) },
+                    new[] { new KeyHint(east, "Cancel", cancel), new KeyHint(KeyBadgeRow.DPad, "Select"),
+                        new KeyHint(south, "Choose", choose) },
+                    new[] { new KeyHint(east, "Cancel", cancel), new KeyHint(south, "Rename", accept) },
+                    new[] { list[0], list[1], list[2], new KeyHint(KeyBadgeRow.PadStart(ps), "Close", close) },
+                };
+            }
+            return sets;
+        }
+        private bool _pad, _playStation;
+        /// <summary>Menu mode: whether the last press came from a pad, and which (the key badges name its buttons).</summary>
+        internal void SetPad(bool pad, bool playStation = false)
         {
-            "[D-pad] Select a save or book    [A] Actions    [B] Back",
-            "[D-pad] Select    [A] Choose    [B] Back to the list",
-            "[D-pad] Select    [A] Choose    [B] Cancel",
-            "[A] Rename    [B] Cancel",
-        };
-        private bool _pad;
-        /// <summary>Menu mode: whether the last press came from a pad (the hint line names its buttons).</summary>
-        internal void SetPad(bool pad) { if (_pad != pad) { _pad = pad; Highlight(); } }
+            if (_pad == pad && _playStation == playStation) return;
+            _pad = pad; _playStation = playStation;
+            Highlight();
+        }
+        /// <summary>Lane B453: the key help as shown, as text ("[Esc] Back    [↑↓] Select a save"), for the checks.</summary>
+        internal string HelpTextForTest => _keys.Text;
+        internal KeyBadgeRow KeysForTest => _keys;
+        internal ShellHeader HeaderForTest => _shell;
+        /// <summary>Lane B453: the shell's layout checks on this page (the self-check logs them).</summary>
+        internal string ShellReport() => ShellChecks.PageReport(_panel, _shell, _keys);
 
         /// <summary>Rows before the saves: the save screen's "New save".</summary>
         private int Head => _saving ? 1 : 0;
@@ -1530,8 +1589,18 @@ namespace FFXU.Runtime.UI
                 _actionItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Actions && i == _zoneIndex);
             _cancel.EnableInClassList("save-button-selected", Confirming && !_renaming && !_confirmAccept);
             _accept.EnableInClassList("save-button-selected", Confirming && !_renaming && _confirmAccept);
-            string hint = (_pad ? PadHints : KeyHints)[_renaming ? 3 : Confirming ? 2 : _zone == Zone.List ? 0 : 1];
-            if (_hint.text != hint) _hint.text = hint;
+            int state = _renaming ? 3 : Confirming ? 2 : _zone != Zone.List ? 1 : _pad && CloseAll != null ? 4 : 0;
+            _keys.Show(_hintSets[_pad ? _playStation ? 2 : 1 : 0][state]);
+        }
+
+        /// <summary>Lane B453: the top-right × (and the pad's Start, via the owner): closes the whole Esc menu where the
+        /// owner says so (<see cref="CloseAll"/>), else leaves the page.</summary>
+        private void CloseClicked()
+        {
+            if (_externalBusy || _busy) return;
+            if (Confirming) Cancel();
+            if (CloseAll?.Invoke() == true) return;
+            ClosePage();
         }
 
         /// <summary>The top-right [X] button: leaves the page directly (never dual-use for cancelling a confirm).</summary>

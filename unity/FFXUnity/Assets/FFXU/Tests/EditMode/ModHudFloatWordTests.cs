@@ -1,6 +1,9 @@
 // FFXU (lane B412, capture-float): EditMode tests for float words in the HUD view (mod API 32): the word condenses over
 // the middle of its battler, follows it, holds its place when the battler is gone, ends on time, at the battle's end and
 // when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
+// Lane B452: through the runtime, a word over a battler that left the screen within the last second starts where the
+// battler was last drawn, and is dropped after that. The place is the battler's own: not another kind of fiend listed
+// under its number since, and nothing after the battle ends, the room changes or a new battle begins (its review).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -598,6 +601,254 @@ namespace FFXU.Tests.EditMode
             Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "no root drawn: the head, and the caller's default reach");
             ModRuntime.BattlerCentre(600f, 200f, true, 640f, 190f, out x, out y, out reach);
             Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "a root that is not below the head is no body to measure");
+        }
+
+        // ---- lane B452: a word over a battler that has just left the screen ----------------------------------------
+
+        /// <summary>Where battler 20 was last drawn on the test canvas: its head at (700, 240), its feet at (700, 600).</summary>
+        private static ModRuntime.SmoothHeadCache LastPlace() => new ModRuntime.SmoothHeadCache
+        {
+            Valid = true, X = 700f / W, Y = 240f / H, Depth = 39.6f, HasBody = true, BodyX = 700f / W, BodyY = (H - 600f) / H,
+        };
+
+        /// <summary>
+        /// The runtime with no game behind it (made as ModdingApi16Tests' runtime test makes one), and the time its
+        /// lookup for a word is asked at.
+        /// </summary>
+        private sealed class RuntimeRig : IDisposable
+        {
+            internal readonly ModRuntime Runtime;
+            internal double Now = 100.0;
+            internal RuntimeRig() => Runtime = new GameObject("mod runtime, last drawn place test").AddComponent<ModRuntime>();
+            /// <summary>Where a word over <paramref name="battler"/> goes now: the runtime's own lookup.</summary>
+            internal bool Points(int battler, float w, float h, out HudBattlerPoints pt) => Runtime.TryGetBattlerPointsForTest(battler, w, h, Now, out pt);
+            /// <summary>Battler <paramref name="battler"/> was last drawn at <paramref name="now"/> at <paramref name="head"/>: as <see cref="ModRuntime.Screen2"/> keeps it, for the fiend listed under that number (its kind with it).</summary>
+            internal void Remember(int battler, double now, in ModRuntime.SmoothHeadCache head) => Runtime.RememberDrawnHeadForTest(battler, now, head);
+            /// <summary>A frame in (or out of) a battle, in room <paramref name="map"/>: the rule the runtime runs before it keeps any place.</summary>
+            internal void Frame(bool inBattle, int map) => Runtime.BattlePlaceFrameForTest(inBattle, map);
+            public void Dispose()
+            {
+                // as that test cleans up: the runtime's own host is unloaded by nothing here, and the cleanup must not
+                // hide a failure above
+                typeof(ModRuntime).GetField("_host", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(Runtime, null);
+                UnityEngine.Object.DestroyImmediate(Runtime.gameObject);
+                FFXU.Runtime.UI.ModActions.ResetForTest();
+            }
+        }
+
+        /// <summary>
+        /// One mod that floats CAPTURED 1/10 over battler 20 on its first update, and a view over it that asks the
+        /// runtime where battlers are. Its first update has run and the frame of it has been drawn.
+        /// </summary>
+        private ModHudView WordOverTheRuntime(RuntimeRig runtime)
+        {
+            var host = HostWith(Once("ffxu.float_word(20, 'CAPTURED 1/10', " + Hold + ")"));
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), W, H);
+            view.BattlerPointsForTest = runtime.Points;
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(runtime.Now, W, H);
+            return view;
+        }
+
+        [Test]
+        public void LastDrawnHeadsKeepEachBattlersPlaceForTheGraceAndNoLonger()
+        {
+            var last = new LastDrawnHeads();
+            Assert.That(last.TryGet(20, 10.0, 0, out _), Is.False, "nothing was drawn yet");
+            last.Remember(20, 10.0, LastPlace(), 0);
+            last.Remember(21, 10.4, new ModRuntime.SmoothHeadCache { Valid = true, X = 0.1f, Y = 0.9f }, 0);
+            Assert.That(last.TryGet(20, 10.0 + LastDrawnHeads.GraceSeconds, 0, out var head), Is.True, "the last moment of the grace");
+            Assert.That((head.X, head.Y, head.HasBody), Is.EqualTo((700f / W, 240f / H, true)), "the place it was drawn at, feet and all");
+            Assert.That(last.TryGet(20, 10.0 + LastDrawnHeads.GraceSeconds + 0.001, 0, out _), Is.False, "after that there is nothing to float over");
+            Assert.That(last.TryGet(21, 10.0 + LastDrawnHeads.GraceSeconds, 0, out var other), Is.True, "each battler has its own last frame");
+            Assert.That(other.X, Is.EqualTo(0.1f), "and its own place");
+            Assert.That(last.Age(20, 10.5), Is.EqualTo(0.5).Within(1e-9));
+            last.Remember(20, 12.0, LastPlace(), 0);
+            Assert.That(last.TryGet(20, 12.9, 0, out _), Is.True, "drawn again: the grace starts over");
+            last.Clear();
+            Assert.That(last.TryGet(20, 12.9, 0, out _), Is.False, "the battle or the room changed: nothing is kept");
+            Assert.That(double.IsNaN(last.Age(20, 12.9)), Is.True, "and nothing says when it was drawn");
+        }
+
+        /// <summary>Two kinds of fiend as the runtime lists them (<see cref="ModBattler.MonsterId"/>).</summary>
+        private const int KindA = 0x1000 + 59, KindB = 0x1000 + 77;
+
+        [Test]
+        public void AKeptPlaceAnswersForTheFiendDrawnThereAndNotForAnotherKindListedUnderItsNumberSince()
+        {
+            // Review of lane B452: within the grace, a fiend of another kind listed in a dead fiend's number and not
+            // drawn yet was given the dead fiend's place, and a word for it started there.
+            var last = new LastDrawnHeads();
+            last.Remember(20, 10.0, LastPlace(), KindA);
+            Assert.That(last.TryGet(20, 10.5, 0, out _), Is.True, "nothing is listed there (the fiend is gone): its place is what a word starts on");
+            Assert.That(last.TryGet(20, 10.5, KindA, out _), Is.True, "a fiend of the same kind is listed there (it dies listed, not drawn): its own place");
+            Assert.That(last.TryGet(20, 10.5, KindB, out _), Is.False, "a fiend of another kind is listed there, not drawn yet: the place is not its");
+            // No kind read on one side says nothing either way
+            last.Remember(20, 10.0, LastPlace(), 0);
+            Assert.That(last.TryGet(20, 10.5, KindB, out _), Is.True, "no kind was read when the place was kept");
+            last.Remember(20, 10.0, LastPlace(), KindA);
+            last.Remember(21, 10.0, LastPlace(), KindA);
+            Assert.That(last.TryGet(21, 10.5, KindB, out _), Is.False, "each number is asked on its own");
+            Assert.That(last.TryGet(21, 10.5, 0, out _), Is.True);
+        }
+
+        [Test]
+        public void LastDrawnHeadsIgnoreANumberWithNoSlotAndATimeThatIsNotOne()
+        {
+            var last = new LastDrawnHeads();
+            Assert.That(() => last.Remember(OverheadAnchorSmoother.MaxBattlers, 1.0, LastPlace(), 0), Throws.Nothing);
+            Assert.That(() => last.Remember(-1, 1.0, LastPlace(), 0), Throws.Nothing);
+            Assert.That(last.TryGet(OverheadAnchorSmoother.MaxBattlers, 1.0, 0, out _), Is.False);
+            Assert.That(last.TryGet(-1, 1.0, 0, out _), Is.False);
+            last.Remember(20, 1.0, LastPlace(), 0);
+            Assert.That(last.TryGet(20, double.NaN, 0, out _), Is.False, "no time to measure the grace by");
+        }
+
+        [Test]
+        public void AWordForAFiendThatLeftTheScreenAFrameAgoStartsWhereItWasLastDrawn()
+        {
+            // Measured live (windowed x-left, developer save 7): the hit's frame ran long (its sound banks load), the
+            // captured fiend was gone from the battler list by the next frame, and CAPTURED was dropped.
+            using var runtime = new RuntimeRig();
+            // the fiend's middle: 56% of the way from its head to its feet, and half its height around
+            var middle = (X: 700f, Y: 240f + 360f * 0.56f, Reach: 180f);
+            runtime.Remember(20, runtime.Now - 1.0 / 60.0, LastPlace());
+            var view = WordOverTheRuntime(runtime);
+            try
+            {
+                Assert.That((view.FloatWordsStarted, view.FloatWordsDropped), Is.EqualTo((1, 0)), "started, not dropped");
+                Assert.That(view.TryGetLiveFloatWord("words", 20, runtime.Now, out var info), Is.True);
+                Assert.That((info.X, info.Y, info.Reach), Is.EqualTo(middle), "over the fiend's middle where it was last drawn");
+                runtime.Now += 2.0;
+                view.TickDrawForTest(runtime.Now, W, H);
+                Assert.That(view.TryGetLiveFloatWord("words", 20, runtime.Now, out info), Is.True, "it plays on");
+                Assert.That((info.X, info.Y), Is.EqualTo((middle.X, middle.Y)), "and stays where the fiend was: nothing is drawn there to follow");
+            }
+            finally { view.Dispose(); }
+        }
+
+        [Test]
+        public void AWordIsDroppedOnceItsBattlerHasBeenOffTheScreenLongerThanTheGrace()
+        {
+            using var runtime = new RuntimeRig();
+            runtime.Remember(20, runtime.Now - LastDrawnHeads.GraceSeconds - 0.05, LastPlace());
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the grace is over: there is nothing to float over");
+            Assert.That(runtime.Points(21, W, H, out _), Is.False, "never drawn in this battle");
+            var view = WordOverTheRuntime(runtime);
+            try
+            {
+                Assert.That((view.FloatWordsStarted, view.FloatWordsDropped), Is.EqualTo((0, 1)), "dropped, as before");
+                Assert.That(view.LiveFloatWordCount, Is.EqualTo(0));
+            }
+            finally { view.Dispose(); }
+        }
+
+        // ---- lane B452 review: whose place a kept place is -----------------------------------------------------------
+
+        /// <summary>Slot 20 as the runtime lists a fiend: the monster <paramref name="kind"/> (0: none read), drawn or not.</summary>
+        private static ModBattler Slot20(int kind, bool onScreen = false) =>
+            new ModBattler { Index = 20, Enemy = true, MonsterId = kind, OnScreen = onScreen };
+
+        /// <summary>The runtime's battler list becomes exactly <paramref name="battlers"/> (as a new game update lists them).</summary>
+        private static void List(RuntimeRig runtime, params ModBattler[] battlers)
+        {
+            runtime.Runtime.State.Battlers.Clear();
+            foreach (var b in battlers) runtime.Runtime.State.Battlers.Add(b);
+        }
+
+        /// <summary>Where the fiend of <see cref="LastPlace"/> has its middle: 56% of the way from its head to its feet.</summary>
+        private static readonly (float X, float Y) LastMiddle = (700f, 240f + 360f * 0.56f);
+
+        [Test]
+        public void AKeptPlaceIsNotAnsweredAfterTheBattleEndsTheRoomChangesOrANewBattleBegins()
+        {
+            // The rule the runtime runs each frame (Screen2), through the runtime itself: a place kept in one battle
+            // and room is not answered in another, however soon that one asks. Outside a battle ffxu.float_word
+            // answers false anyway, so nothing starts on a place that outlives its battle.
+            using var runtime = new RuntimeRig();
+            runtime.Frame(inBattle: true, map: 5);
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: true, map: 5);
+            Assert.That(runtime.Points(20, W, H, out _), Is.True, "the next frame of the same battle in the same room keeps it");
+
+            runtime.Frame(inBattle: true, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the room changed");
+
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: false, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the battle ended");
+
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: true, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "a new battle began, in the room the last one was in");
+        }
+
+        [Test]
+        public void AWordForAFiendNewInASlotIsNotFloatedWhereTheLastOneStood()
+        {
+            // Slot 20's fiend was drawn a frame ago and left (a capture), and within the same second another kind of
+            // fiend is listed in slot 20, not drawn yet. A word asked over slot 20 now is for the new fiend: it has no
+            // place of its own yet, and the old fiend's place is not one to give it. Before the review it started there.
+            using var runtime = new RuntimeRig();
+            List(runtime, Slot20(0x1000 + 59, onScreen: true));
+            runtime.Remember(20, runtime.Now - 1.0 / 60.0, LastPlace());
+            List(runtime, Slot20(0x1000 + 77));
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the new fiend was never drawn: nothing to float over");
+            var view = WordOverTheRuntime(runtime);
+            try
+            {
+                Assert.That((view.FloatWordsStarted, view.FloatWordsDropped), Is.EqualTo((0, 1)), "dropped, as before the lane");
+                Assert.That(view.LiveFloatWordCount, Is.EqualTo(0));
+            }
+            finally { view.Dispose(); }
+        }
+
+        [Test]
+        public void AWordForAFiendStillListedAsItDiesAndNotDrawnStartsWhereItWasLastDrawn()
+        {
+            // How the game shows a dying fiend too (measured live, lane B412): still listed, alive but off the arena's
+            // list. Not drawn then, it is the fiend whose place was kept, and the word is its own. A kind of 0 (none
+            // read, as from an older library) says nothing either way: the place answers as it does with nothing listed.
+            foreach (int kind in new[] { 0x1000 + 59, 0 })
+            {
+                using var runtime = new RuntimeRig();
+                List(runtime, Slot20(0x1000 + 59, onScreen: true));
+                runtime.Remember(20, runtime.Now - 1.0 / 60.0, LastPlace());
+                List(runtime, Slot20(kind));
+                Assert.That(runtime.Points(20, W, H, out var pt), Is.True, $"the slot is listed with kind {kind}");
+                Assert.That((pt.CentreX, pt.CentreY), Is.EqualTo(LastMiddle), $"kind {kind}: the fiend's own kept place");
+            }
+        }
+
+        [Test]
+        public void KeepingAndReadingTheLastDrawnPlacesAllocatesNothing()
+        {
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            using var runtime = new RuntimeRig();
+            var head = LastPlace();
+            List(runtime, Slot20(0x1000 + 59, onScreen: true));
+            // A second of what each frame does for a drawn battler (Screen2 keeps one copy) and of what a word's
+            // start asks (the lookup), twenty battlers each way
+            long Second() => Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 60; f++)
+                {
+                    for (int b = 0; b < 20; b++) runtime.Remember(b, runtime.Now, head);
+                    for (int b = 0; b < 20; b++) runtime.Points(b, W, H, out _);
+                    runtime.Now += 1.0 / 60.0;
+                }
+                return AllocCounter.Since(before);
+            });
+            long bytes = Second();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            const int keeps = 200000;
+            for (int i = 0; i < keeps; i++) runtime.Remember(20, runtime.Now + i * 0.016, head);
+            watch.Stop();
+            TestContext.WriteLine($"last drawn places: keeping and reading 20 places a frame for 60 frames took {bytes} B; "
+                + $"one keep takes {watch.Elapsed.TotalMilliseconds * 1e6 / keeps:F0} ns");
+            Assert.That(bytes, Is.EqualTo(0), $"60 frames of keeping and reading 20 places must allocate 0 bytes (allocated {bytes} B)");
         }
     }
 }
