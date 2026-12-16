@@ -270,8 +270,18 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
-        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(state, itemsMenuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !itemsMenuOpen || state == null || !state.Open || state.SubMenuOpen

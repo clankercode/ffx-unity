@@ -293,7 +293,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             _attempts++;
             WalkTaps++;
-            host.TapUpdates(scan, 2);
+            host.TapUpdates(scan, 2, false);
             _sentAt = update;
             _waiting = true;
         }

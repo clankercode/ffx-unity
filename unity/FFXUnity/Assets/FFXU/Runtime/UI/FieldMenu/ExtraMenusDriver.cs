@@ -249,8 +249,18 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// The next scan to tap (0: wait or done). Clears the goal while the section is shut, blocked or the player
         /// acts, after 5 s or 80 taps.
         /// </summary>
-        public int NextScan(in ExtraSituation s, bool open, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(in ExtraSituation s, bool open, bool blocked, bool playerActed, double now) =>
+            NextScan(s, open, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(in ExtraSituation s, bool open, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             LastScan = 0;
             // lane B373: the hold ends when the game settles somewhere new; a passing state on the way (or a stale
             // window read while it closes) is not an answer to the commit

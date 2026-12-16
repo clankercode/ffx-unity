@@ -585,8 +585,8 @@ namespace FFXU.Runtime.UI.Shop
             bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0;
             bool playerActed = !blocked && _driver.Busy && _ignorePlayerActedFrame != Time.frameCount && PlayerActedThisFrame();
-            int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now);
-            if (scan != 0) host.TapUpdates(scan);
+            int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now, out bool quiet);
+            if (scan != 0) host.TapUpdates(scan, 2, quiet);
         }
 
         /// <summary>

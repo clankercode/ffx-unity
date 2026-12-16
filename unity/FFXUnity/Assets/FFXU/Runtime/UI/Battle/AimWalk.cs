@@ -104,8 +104,15 @@ namespace FFXU.Runtime.UI.Battle
         /// update the snapshot is from.
         /// </summary>
         internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
-            int cursorType, uint update, double now)
+            int cursorType, uint update, double now) =>
+            Tick(picking, character, count, side, mask, switchable, listed, cursorType, update, now, out _);
+
+        /// <summary>Lane B476: <paramref name="quiet"/> is true when the key is an extra tap of the walk (a cursor move
+        /// the game's cursor sound is not started for: one walk, one move of the player's, one sound).</summary>
+        internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
+            int cursorType, uint update, double now, out bool quiet)
         {
+            quiet = false;
             if (!picking) PickClosed();
             if (Want < 0)
             {
@@ -144,19 +151,20 @@ namespace FFXU.Runtime.UI.Battle
                 // a swap that didn't take (the other side's list is empty), no swap allowed, or too many swaps: stop
                 if (swapped || !switchable || _swaps >= Swaps) { Cancel(); return 0; }
                 _swaps++;
-                return Tap(keys.Swap, side, update, swap: true);
+                return Tap(keys.Swap, side, update, swap: true, out quiet);
             }
             if (_taps > 0 && character == _last && !_backward) _backward = true;
             if (_taps > 2 * Math.Max(1, count) + 1) { Cancel(); return 0; }
             _last = character; _taps++;
-            return Tap(_backward ? keys.Back : keys.Forward, side, update, swap: false);
+            return Tap(_backward ? keys.Back : keys.Forward, side, update, swap: false, out quiet);
         }
 
         private int Layout(int cursorType) => cursorType >= 0 ? cursorType : _learnt >= 0 ? _learnt : -1;
 
-        private int Tap(int key, int side, uint update, bool swap)
+        private int Tap(int key, int side, uint update, bool swap, out bool quiet)
         {
             _sentAt = update; _waiting = true; _sideAt = side; _swapTap = swap;
+            quiet = false;
             return key;
         }
     }

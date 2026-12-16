@@ -123,8 +123,18 @@ namespace FFXU.Runtime.UI.Arena
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever the menu closes, blocks, or the player acts.
         /// </summary>
-        public int NextScan(ArenaState state, bool maskUp, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(ArenaState state, bool maskUp, bool blocked, bool playerActed, double now) =>
+            NextScan(state, maskUp, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(ArenaState state, bool maskUp, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !maskUp || !state.Open || !state.Ready || state.Busy
                 || now - _startedAt > 4.0 || _attempts > 48)

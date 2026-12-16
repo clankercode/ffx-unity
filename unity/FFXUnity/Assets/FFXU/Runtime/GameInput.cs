@@ -623,7 +623,14 @@ namespace FFXU.Runtime
         /// released for at least two before the next queued press of the same key: taps measured in the game's
         /// updates, not wall time, so none is missed when updates come slowly.
         /// </summary>
-        public void TapUpdates(int scan, int updates)
+        public void TapUpdates(int scan, int updates) => TapUpdates(scan, updates, quiet: false);
+
+        /// <summary>
+        /// The same press. Lane B476: <paramref name="quiet"/> queues an extra tap of a walk FFXU makes of the game's
+        /// cursor for the player; the game's cursor sound is not started for it
+        /// (<see cref="StepPacedTap(int, long, double, bool, bool, out bool)"/>).
+        /// </summary>
+        public void TapUpdates(int scan, int updates, bool quiet)
         {
             if ((uint)scan > 255 || scan <= 1 || _pcCaptured || scan == DroppedTapScan) return;
             _queued[scan]++;
@@ -672,8 +679,17 @@ namespace FFXU.Runtime
         /// hitch-safe hold/release pacing without a native game handle. <paramref name="focused"/> says whether taps
         /// may go to the game at all (<see cref="Gates"/>: the window's focus, or FFXU's own input).
         /// </summary>
-        internal bool StepPacedTap(int scan, long update, double now, bool focused, bool paused)
+        internal bool StepPacedTap(int scan, long update, double now, bool focused, bool paused) =>
+            StepPacedTap(scan, update, now, focused, paused, out _);
+
+        /// <summary>
+        /// Lane B476: <paramref name="quiet"/> is true when this call began the hold of a press that was queued quiet
+        /// (<see cref="TapUpdates(int, int, bool)"/>): the frontend then keeps the game's cursor sound from starting
+        /// for that tap.
+        /// </summary>
+        internal bool StepPacedTap(int scan, long update, double now, bool focused, bool paused, out bool quiet)
         {
+            quiet = false;
             bool paced = false;
             if (_holdUntil[scan] != 0)
             {

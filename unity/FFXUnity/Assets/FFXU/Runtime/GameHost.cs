@@ -767,6 +767,12 @@ namespace FFXU.Runtime
         /// captures, and not while <see cref="HoldAutoInput">FFXU's own input holds</see> the game's focus).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
+        /// <summary>
+        /// Lane B476: the same press, queued quiet: an extra tap of a walk FFXU makes of the game's cursor for the
+        /// player. The game's cursor sound is not started for it: one walk is one move of the player's and sounds
+        /// once.
+        /// </summary>
+        public void TapUpdates(int scan, int updates, bool quiet) => _input.TapUpdates(scan, updates, quiet);
         internal bool TapUpdatesIfIdle(int scan, int updates = 2) => _input.TapUpdatesIfIdle(scan, updates);
         internal void ClearTap(int scan) => _input.ClearTap(scan);
         internal bool IsScanTapBusy(int scan) => _input.IsScanTapBusy(scan);
