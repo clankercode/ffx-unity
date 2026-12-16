@@ -278,7 +278,8 @@ namespace FFXU.Runtime.Animation
             RigMap shownMap,
             RetargetRig rig,
             bool drapeWithGravity = true,
-            float gravity = 98.1f)
+            float gravity = 98.1f,
+            bool ownMotions = true)
         {
             var result = new List<ClothChainSpec>();
             if (shownMap.Chains.Length == 0 || driver.BoneCount == 0) return result;
@@ -305,6 +306,10 @@ namespace FFXU.Runtime.Animation
                 // 112 deg, FFX-2 Yuna's hood 61) is an ornament: it springs to its authored shape and collides; only
                 // cloth authored hanging (skirt panels 6-37 deg, scarves 32) is draped with gravity.
                 bool ornament = isCloth && MeanRestAngleFromDown(chain, elemToBone, bones) > OrnamentAngleDeg;
+                // Lane B483: hair is authored where the member's own motions start it (Rikku's scarf tails 60 deg out
+                // from her head). Moved by another member's motions nothing poses those bones, so a spring to the
+                // authored shape holds them out stiff; there the hair hangs with gravity like a scarf.
+                if (isHair && !ownMotions) { isHair = false; isCloth = true; }
                 bool spring = isHair || ornament;
                 result.Add(new ClothChainSpec
                 {
