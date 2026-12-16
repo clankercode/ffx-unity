@@ -37,6 +37,8 @@ namespace FFXU.Modding
         EquipMarkChanged,
         // API 35 (lane B422; 34 is lane B445, room-flags)
         PartyChanged,
+        // API 38 (lane B483; 36-37 are lanes B434/B436)
+        LeaderChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -139,6 +141,7 @@ namespace FFXU.Modding
             "autobattle_turn", "autobattle_changed",
             "equip_mark_changed",
             "party_changed",
+            "leader_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -162,6 +165,8 @@ namespace FFXU.Modding
         private const int FirstApi33Event = (int)ModEvent.EquipMarkChanged;
         /// <summary>Lane B422: the first event of API 35.</summary>
         private const int FirstApi35Event = (int)ModEvent.PartyChanged;
+        /// <summary>Lane B483: the first event of API 38.</summary>
+        private const int FirstApi38Event = (int)ModEvent.LeaderChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -635,6 +640,7 @@ end";
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
+            if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -838,6 +844,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi38Event && m.Manifest.Api < 38) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 38 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi35Event && m.Manifest.Api < 35) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi33Event && m.Manifest.Api < 33) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 33 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi31Event && m.Manifest.Api < 31) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 31 (mod.toml says api = {m.Manifest.Api})");
@@ -958,6 +965,8 @@ end";
         public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
         public void Fire(ModEvent e, string a) => Fire(e, DynValue.NewString(a ?? ""), DynValue.Nil, DynValue.Nil, 1);
+        public void Fire(ModEvent e, string a, string b) =>
+            Fire(e, DynValue.NewString(a ?? ""), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
         public void Fire(ModEvent e, bool a) => Fire(e, a ? DynValue.True : DynValue.False, DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, double b, string c) =>
             Fire(e, DynValue.NewNumber(a), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
@@ -1069,6 +1078,7 @@ end";
             StopApi31(m); // lane B432
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
+            StopApi38(m); // lane B483
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
