@@ -4109,3 +4109,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   or `MsBattleProcess` never runs (exec frames 0). Next: a native probe on MsBattleExe entry/return + exec frames;
   (2) save 72 skip self-test times out on wall time when the player draws at ~1.3 fps: budget in game updates, or
   find the slow draw (one `--exclusive` run); (3) the `selftest-timeout` FAIL line should print updates/s and fps.
+
+- **B457 save-editor-4 LANDED 3cbff2ae5** (Opus-high review: land with follow-ups, fix 1ef215bb6 Summoner's Soul,
+  Aeon's Soul and 0xa022 need confirm: the game's Aeons menu checks them). Native `save_editor/items.rs`: read
+  sections items/key_items/primers, typed edits through the game's own add/use/set/reset paths on slice 1's gate; Mod
+  API 36 (`ffxu.save.items/key_items/primers`, `ffxu.cheats.save_set_*`, `ffxu.data.key_item_name`); the Save
+  Editor's three-tab window built by `ffxu.task`. Batch 81 POSTLAND OK (native, compile, 381/381). Owner check 415.
+  Follow-ups: (1) toasts cover a centred mod window; (2) "v" fold mark (B460); (3) Mods-page cap 32 (31 used): raise
+  with a new API in slice 5; (4) the lists self-test could also release/re-hold Aeon's Soul live.
+- **B436 jecht-sphere-map LANDED cae7305b3** (Opus lane; lead review: land with follow-ups). Mod API 37:
+  `ffxu.map_markers` set/list/remove/clear (16 per mod, 64 in all; minimap and room map, under the Markers setting and
+  fog; uncollected markers pinned to the minimap rim) and `ffxu.jecht_spheres.here()/progress()` over native
+  `ffxu_jecht_spheres` (positions from each room's event script; 9 placed spheres, the S.S. Winno one has no flag).
+  Bundled mod Jecht Spheres, on by default; Collected spheres: Dimmed or Hidden. Batch 82. Owner check 416.
+  Follow-ups: (1) ModdingApi37Tests has 40 lines over 120 chars; (2) B400 can reuse `progress()`'s mask; (3) no
+  developer save stands in a sphere room (uncollected case needs `--map-jump=235,0`).
+- **B460 small-ui-fixes-4 LANDED d9cd4801d** (lane 508e14e09; Opus-medium review: land with follow-ups, fix f0289decc:
+  a visit that began hidden re-shows when fewer than 9 are found). New `Runtime/UI/FoldMark.cs`: the fold chevron is
+  painted by the label in a fixed-width box, so titles don't move when folded (mod window titles, section heads, ▸/▾
+  rows, Esc › Mods fold rows). Airship Helper setting "Hide when all destinations are found" (on by default). Batch 83
+  POSTLAND OK (344/344). Owner check 417. Follow-ups: (1) `SphereGridView` "Fill Empty Node" and `RoomGraphView`
+  focused rows still write ▾/▸ as text: could use FoldMark; (2) third-party mods' own "> "/"v " prefixes stay text
+  (documented); (3) no Classic picture of a folded title (no look-dependent path).
