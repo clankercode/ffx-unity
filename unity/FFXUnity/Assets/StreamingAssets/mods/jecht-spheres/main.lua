@@ -7,7 +7,8 @@
 -- 42). How many the save holds, of ten, is a checklist of all ten (found or not, by area, in the order the story
 -- reaches them) in the mod's Settings › Mods card and in a window its Esc › Mods action opens over the Esc menu; a
 -- toast "Jecht Sphere n/10" when one is taken; and, off by default (Settings › Mods › Count window turns it on), a
--- small window in the field's bottom left corner, folded to its title "Jecht Spheres: n/10".
+-- small window in the field's bottom left corner, folded to its title "Jecht Spheres: n/10"; its [x] turns that
+-- setting off again (close_setting, API 41).
 -- Each count is one line in the log ("Jecht Spheres: 2 of 10 held: 1 placed, the story's true"), once a count.
 -- Event-driven: map_loaded, the first update after the mod loads or reloads, and a setting change. An update handler
 -- runs only while it has something to wait for: while the room's script is still being read, and while the room
@@ -97,7 +98,8 @@ end
 
 -- Shows the count: the window, folded to its title (only while the Count window setting is on), the Esc › Mods line,
 -- and the checklist window while it is open. The window is asked for again only when its title changed or it was
--- closed, the line only when its label did: the same count costs nothing to show again.
+-- closed, the line only when its label did: the same count costs nothing to show again. The window's [x] turns the
+-- Count window setting off, as Settings › Mods does (close_setting, API 41): its on_change comes here through sync.
 local function draw()
   if held == nil or ffxu.settings.counter == false then
     if shown ~= "" then
@@ -114,6 +116,9 @@ local function draw()
         width = 230,
         collapsible = true,
         collapsed = true, -- the same ask every time: a click on the title holds until the window is closed
+        closable = true,
+        close_setting = "counter", -- the [x] turns "Count window" off: Settings > Mods turns the window on again
+        on_close = function() shown = "" end,
         avoid_hud = true,
         items = {
           { "bar", held / total, label = "Found", value = held .. "/" .. total, height = 5 },
@@ -281,8 +286,8 @@ ffxu.ui.settings({
   {
     key = "counter",
     label = "Count window",
-    description = "A small count of the spheres found, bottom left in the field. Off by default; Esc › Mods and this " ..
-      "checklist always have the count.",
+    description = "A small count of the spheres found, bottom left in the field. Off by default; its [x] turns " ..
+      "it off. Esc › Mods and this checklist always have the count.",
     kind = "bool",
     default = false,
     on_change = function() sync() end,

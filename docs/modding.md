@@ -1944,9 +1944,11 @@ holds (`n/10`: the nine the rooms place and the one the story gives at Macalania
 
 - a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/10`; a click on the title
   unfolds a bar and a line saying that Macalania Woods's sphere comes with the story, and that fold holds until the
-  window is closed. It is **off by default**: *Settings › Mods › Jecht Spheres › Count window* turns it on. The row's
-  key is `counter`; it was `count_window` while the window was on by default (up to 1.1.0), and a saved file from then
-  is not read as a choice for the new key, so every player starts with the window off;
+  window is closed. It is **off by default**: *Settings › Mods › Jecht Spheres › Count window* turns it on, and the
+  window's `[×]` turns that setting off again (`close_setting`, API 41), so the card shows Off and the window stays
+  away until the setting is turned on once more. The row's key is `counter`; it was `count_window` while the window
+  was on by default (up to 1.1.0), and a saved file from then is not read as a choice for the new key, so every
+  player starts with the window off;
 - a checklist of all ten (lane B485), found or not, named by area, in the order the story reaches them: in the mod's
   card under *Settings › Mods* (its `list` row, API 42 below) and in a window the Esc › Mods action
   `Jecht Spheres: n/10 found` opens over the Esc menu when confirmed (`[x]` closes it; a second confirm closes it
@@ -2207,7 +2209,7 @@ end)
   to 41 promised it; the `list` row (rows, summary, the empty line; refused below API 42); the settings file keeps
   only what the player set. The bundled mod: `n/10` with no S.S. Winno wording, the checklist of ten by area in the
   card and in the window over the Esc menu (or the line that says there is no game), the count window off until the
-  player turns it on.
+  player turns it on, and its `[×]` turning that setting off.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
