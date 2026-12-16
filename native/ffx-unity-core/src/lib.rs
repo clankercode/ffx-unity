@@ -62,6 +62,7 @@ mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scal
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
 mod map_jump; // lane B66 (room-warp)
+mod room_flags; // lane B445 (room-flags): save-byte flags that gate a room's doors, gates and lifts
 mod media;
 mod message_text;
 mod movie_eof;

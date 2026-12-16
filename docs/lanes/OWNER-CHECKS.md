@@ -2854,6 +2854,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      help lines still show `[X]` (B465).
      Result:
 
+410. **Room map Field Tools: drag the player to a new spot** (B466 minimap-dev-menu, 8ef7205bd, your 2026-12-16
+     request). Dev build, in the field: M opens the room map, then ~ (pad Y) slides in Field Tools. With the switch off,
+     a drag orbits and the arrow can't be lifted. Turn on "Drag to teleport", drag the gold arrow (Shift/LB slows it),
+     try open sea (red ring, no drop), Esc or right-click cancels, then drop on floor. ~ closes only the tools; close
+     the map and walk on from the new spot. Also try Place player (arrows/stick, then Enter/A), Copy position and
+     Copy room ID. Pad, clipboard and camera/follower feel after a drop are untested.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
