@@ -214,11 +214,23 @@ namespace FFXU.Runtime.UI
                 if (age >= 1 && !FilterFocused) FfxuKeys.FocusField(_filter);
                 if (age >= FocusFrames) _focusFrom = -1;
             }
-            if (_version != ModActions.Version) Rebuild(false);
+            // true when this Tick rebuilds the rows: they are fresh, with no layout until this frame's layout pass
+            bool rebuilt = _version != ModActions.Version;
+            if (rebuilt) Rebuild(false);
             if (_rescrollElement != null)
             {
-                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
-                _rescrollElement = null;
+                // the cursor's row as it is now: a rebuild since the move (a section toggled in the same frame, or the
+                // republish handled above) replaced the rows, and the kept one is gone (lane B454: the bare ScrollTo
+                // threw on it, the owner's build 208 log)
+                VisualElement row = _rescrollRow == _cursor && _scroll.panel != null ? RowElementForTest(_rescrollRow) : null;
+                if (rebuilt && row != null)
+                    // the new rows have no layout yet: keep it one more Tick, then scroll (below), once
+                    _rescrollElement = row;
+                else
+                {
+                    if (row != null) _scroll.ScrollToIfChild(row);
+                    _rescrollElement = null;
+                }
             }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
@@ -728,10 +740,11 @@ namespace FFXU.Runtime.UI
             VisualElement e = RowElementForTest(row);
             if (e != null)
             {
-                _scroll.ScrollTo(e);
+                _scroll.ScrollToIfChild(e);
                 // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
                 // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
-                // the next Tick, once layout has run
+                // the next Tick, once layout has run (Tick follows the row's current element, should a rebuild have
+                // replaced this one by then: lane B454)
                 _rescrollElement = e;
                 _rescrollRow = row;
             }
@@ -875,7 +888,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
         internal ScrollView ScrollForTest => _scroll;
 
-        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check).</summary>
+        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check; Tick's re-scroll finds the
+        /// row's current element through it too).</summary>
         internal VisualElement RowElementForTest(int row) => _richMode
             ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
             : _list.RowElement(row);

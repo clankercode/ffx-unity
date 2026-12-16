@@ -1148,8 +1148,8 @@ namespace FFXU.Runtime.UI
         private void ScrollRowIntoView(int page, Row row)
         {
             if (_pages[page].panel == null) return;
-            if (row.DescriptionLabel != null && row.IsVisible) _pages[page].ScrollTo(row.DescriptionLabel);
-            _pages[page].ScrollTo(row.Element);
+            if (row.DescriptionLabel != null && row.IsVisible) _pages[page].ScrollToIfChild(row.DescriptionLabel);
+            _pages[page].ScrollToIfChild(row.Element);
         }
 
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
@@ -2494,7 +2494,7 @@ namespace FFXU.Runtime.UI
             if (expand) _scrollOpeningCard = card;
             _modsAnimating = AnyModCardAnimating();
             if (_pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
-                _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                _pages[ModsPageIndex].ScrollToIfChild(_rows[ModsPageIndex][_row].Element);
         }
 
         private void OnModSettingStep(PcMenuModCard card, PcMenuModCard.SettingEntry entry, int dir)
@@ -2561,7 +2561,7 @@ namespace FFXU.Runtime.UI
             if (_scrollOpeningCard != null)
             {
                 if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
-                    _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                    _pages[ModsPageIndex].ScrollToIfChild(_rows[ModsPageIndex][_row].Element);
                 if (!_scrollOpeningCard.DrawerAnimatingOpen)
                     _scrollOpeningCard = null;
             }
