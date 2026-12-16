@@ -3057,6 +3057,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      after about 6 s, never white.
      Result:
 
+438. **Notes on saves; Capture Helper "Captures here" window** (B473 mods-requests-2, 464cce83e). Esc › Saves,
+     highlight a save, Note: type a line and press Enter. It shows under the name in the list and in the details, and
+     that save is never cleaned up. Clear the box and press Enter to remove it; the save then rotates again unless
+     pinned. Settings › Mods › Capture helper: turn the mod on, then *Region window* on. In a region with arena fiends a
+     small **Captures here** window lists each fiend with `n/10` (dimmed at 10). Drag it where you like; it leaves in
+     towns and at the arena and comes back in the next region. Its [×] turns *Region window* off: the window stays away
+     until you turn the setting on again.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

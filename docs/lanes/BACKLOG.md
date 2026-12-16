@@ -4410,3 +4410,17 @@ Owner check 437. Follow-ups:
 7. Stale comment in `PauseMapWhiteTests.Rail` (~line 179); two Options-page self-test pictures measure nothing.
 8. `ModWindows.Picture` frees an edited picture file's old texture for every window showing it, while only the
    rebuilt window gets the new one; seen only by reading. Routing it through the door would cover it.
+
+## B473 mods-requests-2: LANDED 464cce83e (lane 9ea46d6e9)
+glm54-high review: land with follow-ups, 1 fix (API 41 window field `close_setting`: the region window's [x] turns
+the mod's setting off, so the window stays away until the setting is on again) and 2 nits. Notes on saves (a noted
+save is never rotated) and the Capture Helper region window, mod API 41. Review 702/705; post-land 709/712 (3 skip).
+Owner check 438. Follow-ups:
+1. A general `ffxu.set_setting` would need a deferred `on_change`; nothing needs it yet.
+2. A noted quick save never pinned by hand shows "Pinned" and its Pin row stays disabled until the note is cleared.
+3. A hand-written mod `settings.toml` outranks the card's saved value: `window = true` there brings it back after [x].
+4. Characters outside the Basic Multilingual Plane (emoji) are dropped from a note without a word.
+5. The Saves list has no filter to search notes; a stale-row edit case; enemy-editor encounter edits apply at the next
+   room entry and name edits need a language change or restart; rooms spanning two areas take the lowest arena row.
+6. `--selftest-capture-helper=region` and docs/dev-tools.md don't cover the [x].
+7. Not run live after the review fixes; other languages, IL2CPP and windowed runs not run.
