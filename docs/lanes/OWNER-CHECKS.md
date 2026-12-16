@@ -2891,6 +2891,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      display: that is the case the review fix covers.
      Result:
 
+415. **Save Editor: items, key items and Al Bhed Primers** (B457 save-editor-4, 3cbff2ae5, your request). In Settings ›
+     Mods turn on "Save Editor" and "Allow cheat mods". Esc › Mods › Save Editor › Items opens a window with three tabs.
+     Items: set a count, add an item you don't hold, remove one. Key Items: Summoner's Soul and Aeon's Soul show the
+     gold "game checks" mark; the first click is refused ("press again to confirm"), the second releases it; hold it
+     again and the Aeons menu's Customize/Learn rows come back. Jecht's Sphere releases in one click. Primers: toggle
+     one and watch the Primer Helper's count follow. Save, reload: the changes stay.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
