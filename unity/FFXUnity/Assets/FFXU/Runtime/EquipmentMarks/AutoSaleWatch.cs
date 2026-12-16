@@ -37,8 +37,10 @@ namespace FFXU.Runtime.EquipmentMarks
     /// with the baseline, slot by slot. Nothing here allocates after construction.
     /// </para>
     /// <para>
-    /// A slot holds new gear when it was empty (not in use) and is now in use. That is every arrival but one, since
-    /// the game puts new gear in the first free slot. The one other path is the results gear exchange, when the
+    /// New gear is a piece the table holds more copies of than it did. A slot holds new gear when it was empty (not
+    /// in use) and is now in use, and the table holds more of that piece than when it was last taken: every arrival
+    /// but one, since the game puts new gear in the first free slot, and none from a list rebuilt or sorted, which
+    /// writes a held piece where nothing stood without a copy gained. The one other path is the results gear exchange, when the
     /// inventory is full and a piece won takes a held piece's place: while the exchange is under way (the caller's
     /// <c>exchange</c> to <see cref="Apply"/>), a slot that comes to hold a piece where another stood is new gear if
     /// the table holds more copies of that piece than it did when the exchange began. A held piece swapped out and
@@ -240,9 +242,11 @@ namespace FFXU.Runtime.EquipmentMarks
                 int i = _changed[c];
                 int o = i * RecordBytes;
                 if (table[o + 2] == 0) continue;   // sold, dropped or swapped out: never new gear
-                // A free slot taken is new gear. A piece where another stood is new gear in an exchange only, and
-                // only while the table holds more of it than it did when the exchange began.
-                if (_baseline[o + 2] == 0 || _inExchange && Gained(table, o)) _arrivals[arrivals++] = i;
+                // New gear is a piece the table holds more of than before: for a free slot, than when the table was
+                // last taken; where another stood, than when the exchange began, and then only in an exchange. A
+                // list rebuilt or sorted writes a held piece where nothing stood without a copy gained.
+                if (!Gained(table, o, _baseline)) continue;
+                if (_baseline[o + 2] == 0 || _inExchange && Gained(table, o, _exchangeRef)) _arrivals[arrivals++] = i;
             }
 
             int marked = 0;
@@ -306,22 +310,20 @@ namespace FFXU.Runtime.EquipmentMarks
         }
 
         /// <summary>
-        /// Whether the table holds more copies of the piece now at <paramref name="o"/> (a record's offset in
-        /// <paramref name="table"/>: the piece that came in) than it did when the exchange began. Only a look in
-        /// an exchange calls it.
+        /// Whether <paramref name="table"/> holds more in-use copies of the piece now at <paramref name="o"/> (a
+        /// record's offset in it: the piece that came in) than <paramref name="before"/> does. Both counts go by that
+        /// piece: the one that stood there has left, and may have been one of a pair.
         /// </summary>
-        private bool Gained(byte[] table, int o)
+        private static bool Gained(byte[] table, int o, byte[] before)
         {
-            int now = 0, before = 0;
+            int now = 0, was = 0;
             for (int i = 0; i < Slots; i++)
             {
                 int p = i * RecordBytes;
-                // Both counts go by the piece that came in: the one that stood there has left, and may have been
-                // one of a pair.
                 if (table[p + 2] != 0 && SamePiece(table, o, table, p)) now++;
-                if (_exchangeRef[p + 2] != 0 && SamePiece(table, o, _exchangeRef, p)) before++;
+                if (before[p + 2] != 0 && SamePiece(table, o, before, p)) was++;
             }
-            return now > before;
+            return now > was;
         }
 
         /// <summary>Whether the two records hold the same piece (who wears it and its stats do not count).</summary>
