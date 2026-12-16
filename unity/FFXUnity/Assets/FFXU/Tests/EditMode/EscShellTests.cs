@@ -1,7 +1,9 @@
 // FFXU (lane B453, esc-menu-shell): the window shell's parts on their own: key badges as text and the crumbs' links.
 #nullable enable
+using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
@@ -64,6 +66,54 @@ namespace FFXU.Tests.EditMode
             Assert.That(shell.Crumb(1).style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(shell.CloseButton.focusable, Is.False, "the shell's buttons never take Tab's focus");
             Assert.That(shell.CloseButton.text, Is.EqualTo("×"));
+        }
+        // ---- review: the shell's Back and the Settings crumb during a Controls key capture ----
+
+        private GameObject? _host;
+        private PauseView? _view;
+
+        [TearDown]
+        public void TearDown()
+        {
+            _view?.Dispose(); _view = null;
+            if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
+            _host = null;
+        }
+
+        private OptionsPanel CapturingAKey()
+        {
+            _host = new GameObject("Esc shell capture test");
+            var ui = _host.AddComponent<Ui>();
+            _view = new PauseView(new VisualElement(), ui);
+            _view.OpenForTest();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Settings);
+            Assert.That(_view.Screen, Is.EqualTo("Options"));
+            var options = _view.Options;
+            options.SetCategory(OptionsPanel.ControlsPage);
+            options.BeginFfxuBindingForTest(FfxuAction.FpsHud);
+            Assert.That(options.Editing, Is.True, "a key capture is on");
+            return options;
+        }
+
+        [Test]
+        public void TheShellsBackDuringAKeyCaptureStopsTheCaptureAsEscDoes()
+        {
+            var options = CapturingAKey();
+            _view!.HeaderForTest.Back();
+            Assert.That(options.Editing, Is.False, "Back stops the capture, as Esc does; keys no longer go to the row");
+            Assert.That(_view.Screen, Is.EqualTo("Options"), "the page stays");
+            Assert.That(options.SelectedRowForTest, Is.GreaterThanOrEqualTo(0), "the cursor stays on the row it was binding");
+        }
+
+        [Test]
+        public void TheSettingsCrumbDuringAKeyCaptureStopsTheCapture()
+        {
+            var options = CapturingAKey();
+            _view!.TickOpen(null, false);
+            Assert.That(_view.HeaderForTest.ClickCrumbForTest(1), Is.True, "Settings is a link on a category");
+            Assert.That(options.Editing, Is.False, "the category list never keeps a capture running");
+            Assert.That(options.SelectedRowForTest, Is.EqualTo(-1), "on the category list");
         }
     }
 }
