@@ -25,8 +25,8 @@ namespace FFXU.Modding
         private double _battleTailUntil = double.NegativeInfinity;
 
         /// <summary>
-        /// Lane B478: true from battle_end until <see cref="BattleTailSeconds"/> have passed, a battle began or the
-        /// room changed. A capture and the end of its battle can reach a mod in one read, and the word comes with
+        /// Lane B478: true from battle_end until <see cref="BattleTailSeconds"/> have passed, a battle began, the room
+        /// changed or every mod was unloaded (<see cref="UnloadAll"/>). A capture and the end of its battle can reach a mod in one read, and the word comes with
         /// battle_end, the battle's flag already down.
         /// </summary>
         internal bool BattleTail => _clock() < _battleTailUntil;
