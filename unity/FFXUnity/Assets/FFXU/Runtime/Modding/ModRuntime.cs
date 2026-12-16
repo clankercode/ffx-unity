@@ -611,6 +611,7 @@ namespace FFXU.Modding
                 LightningEvent();
                 RonsoEvents(battleStarted);
                 CaptureEvents();
+                RegionEvents();
                 AirshipEvents(passwordChanged);
                 PrimerEvents();
                 ScanEvents();
@@ -770,6 +771,36 @@ namespace FFXU.Modding
             if (_captures.Changed(_state)) _host.Fire(ModEvent.CapturesChanged);
         }
 
+        // API 41 (lane B473): the arena fiends of the region the room lies in (ArenaRegion.cs)
+        private readonly ArenaRegionTracker _region = new ArenaRegionTracker();
+        private readonly ArenaRegionReader _regionReader = new ArenaRegionReader();
+        private readonly FFXU.Runtime.UI.Arena.ArenaCapturesState _arenaList = new FFXU.Runtime.UI.Arena.ArenaCapturesState();
+        private byte[] _arenaWire;
+
+        /// <summary>
+        /// Brings the room's region up to date: the arena list's own monster per row is read from the running game once
+        /// a save is loaded, and the room's random encounters are asked for once a room (on a thread, the answer taken
+        /// by a later call). Nothing is read while no running mod asks for API 41.
+        /// </summary>
+        private void RegionRead(FfxGame game)
+        {
+            if (!RunningApi(41)) { _region.Reset(_state); return; }
+            if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
+            {
+                _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
+                if (game.ArenaCaptures(_arenaWire) > 0 && _arenaList.Decode(_arenaWire))
+                    ArenaRegion.ReadArenaList(_state, _arenaList);
+            }
+            if (EditorReadContext(out string gameDir, out string lang)) _region.Read(_state, _regionReader, gameDir, Folder, lang);
+            else _region.Reset(_state);
+        }
+
+        /// <summary>`arena_region_changed` when the room's region changed (another room, or its region became known).</summary>
+        private void RegionEvents()
+        {
+            if (_region.TakePending()) _host.Fire(ModEvent.ArenaRegionChanged);
+        }
+
         private void TurnOn()
         {
             _on = true;
@@ -811,6 +842,7 @@ namespace FFXU.Modding
             _captureValid = false;
             _captures.Clear(_state);
             _captures.Reset();
+            _region.Reset(_state);
             _wasPasswordEntry = false;
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
@@ -955,6 +987,7 @@ namespace FFXU.Modding
             // API 13 (lane B291): the arena's captures and list, the first three's Capture weapons, the enemies' fiends;
             // read only while a running mod asks for API 13
             CaptureRead(game);
+            RegionRead(game);
             _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
             Battlers(s);
             Motions(s);

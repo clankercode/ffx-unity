@@ -233,6 +233,20 @@ namespace FFXU.Modding
             var onClose = m.Manifest.Api >= 35 ? spec.Get("on_close") : DynValue.Nil;
             if (!onClose.IsNil() && onClose.Type != DataType.Function && onClose.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_close must be a function");
+            // Review B473 (API 41): the [×] turns one of the mod's own bool settings off (close_setting). Additive like the
+            // fields above: a mod on an older API that passes it gets the window it always had. The key's shape is checked
+            // here; which setting it names is looked up when the player clicks (a mod may open a window before it has
+            // declared its settings).
+            var closeSettingValue = m.Manifest.Api >= 41 ? spec.Get("close_setting") : DynValue.Nil;
+            string closeSetting = null;
+            if (!closeSettingValue.IsNil())
+            {
+                if (closeSettingValue.Type != DataType.String || !IsSafeSettingKey(closeSettingValue.String))
+                    throw new ScriptRuntimeException("ffxu.ui.window: close_setting must be the key of one of the mod's bool settings (ffxu.ui.settings)");
+                if (!closable)
+                    throw new ScriptRuntimeException("ffxu.ui.window: close_setting needs a [×]: a title and closable = true, on a window that is not bare");
+                closeSetting = closeSettingValue.String;
+            }
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
                 || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight
@@ -253,6 +267,7 @@ namespace FFXU.Modding
             w.OnFold = onFold.IsNil() || !collapsible ? null : onFold;
             w.OnMove = onMove.IsNil() ? null : onMove;
             w.OnClose = onClose.IsNil() ? null : onClose;
+            w.CloseSetting = closeSetting;
             if (!remember && w.Remember) ForgetPlace(m.Id, w.Id);
             w.Remember = remember;
             if (!draggable)
