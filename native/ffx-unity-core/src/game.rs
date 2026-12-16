@@ -1179,6 +1179,7 @@ fn run_game(
     census.track("movie_eof", &mut table, crate::movie_eof::register);
     census.track("scene_thunks", &mut table, crate::scene_thunks::register); // lane B220 (farplane-stop): g_PhyreScene map-object thunks
     census.track("fmod_trace", &mut table, crate::fmod_trace::register);
+    census.track("cursor_sound", &mut table, crate::cursor_sound::register); // lane B476: the game's FMOD queue (cursor sound)
     census.track("cloth_note", &mut table, crate::cloth_note::register);
     let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
     census.track("abi/saves", &mut table, |t| {
