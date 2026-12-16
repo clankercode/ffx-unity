@@ -6,6 +6,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -42,12 +43,21 @@ namespace FFXU.Runtime.SelfTests
         private ulong _w1MainHash;
         // Lane B380: orbit rate & Cid-line-to-map-change probe state
         private int _orbitPhase; // 0: start x1, 1: sample x1, 2: settle x3, 3: sample x3, 4: done
+        // Lane B451: --airship-clip records each radar window as a 60 fps clip next to the CSVs
+        private bool _recordClip;
+        private FrameClip? _radarClip;
         private double _orbitStartAt, _orbitLastAz, _orbitDegSum, _orbitRateX1, _orbitRateX3;
         private long _orbitStartUpd;
         private bool _orbitHasAz;
         private int _travelPhase; // 0: move down 1 row, 1: confirm row -> L29, 2: wait 0.6s on L29, 3: confirm Yes, 4: wait voice/map
         private double _travelPhaseAt, _travelConfirmAt = -1, _travelVoiceDoneAt = -1;
         private long _travelConfirmUpd;
+        // Lane B451: the NavMap radar's drawn sweep during the orbit probe's x1 and x3 windows
+        private const string RadarAnimation = "0_7_98_144";
+        private readonly List<string> _radarRows = new();
+        private double _radarWindowAt = -1, _radarLastT = -1, _radarLastAng, _radarDegSum;
+        private double _radarMaxStep, _radarRateX1 = -1, _radarRateX3 = -1;
+        private int _radarSamples;
         private readonly bool[] _arrows = new bool[4];
         private readonly List<Vector3> _stops = new();
         private readonly SelfTestProgress _stall = new("AirshipLang");
@@ -69,6 +79,7 @@ namespace FFXU.Runtime.SelfTests
             string? prefix = GameSettings.Arg("airship-prefix");
             if (!string.IsNullOrEmpty(prefix)) _shotPrefix = prefix!;
             _navProbe = GameSettings.Flag("airship-navmap-probe");
+            _recordClip = GameSettings.Flag("airship-clip");
             string? ts = GameSettings.Arg("airship-travel-speed");
             if (!string.IsNullOrEmpty(ts) && double.TryParse(ts, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double parsedTs) && parsedTs > 0)
             {
@@ -129,9 +140,9 @@ namespace FFXU.Runtime.SelfTests
                     double dtVoice = _travelVoiceDoneAt > 0 ? _travelVoiceDoneAt - _travelConfirmAt : dtTotal;
                     double dtAfter = dtTotal - dtVoice;
                     string msg = FormattableString.Invariant(
-                        $"travel speed={_travelSpeed:F1} voiceDone={dtVoice:F3}s newMap={dtTotal:F3}s fadeAndLoad={dtAfter:F3}s destMap={s.World.Map} ({s.World.Level}) orbitX1={_orbitRateX1:F2} orbitX3={_orbitRateX3:F2}");
+                        $"travel speed={_travelSpeed:F1} voiceDone={dtVoice:F3}s newMap={dtTotal:F3}s fadeAndLoad={dtAfter:F3}s destMap={s.World.Map} ({s.World.Level}) orbitX1={_orbitRateX1:F2} orbitX3={_orbitRateX3:F2} radarX1={_radarRateX1:F2} radarX3={_radarRateX3:F2}");
                     Debug.Log("ffx selftest airship-navmap: " + msg);
-                    bool ok = _travelSpeed > 1.5 ? dtVoice < 2.0 : dtVoice < 5.0;
+                    bool ok = (_travelSpeed > 1.5 ? dtVoice < 2.0 : dtVoice < 5.0) && RadarRatesMatch();
                     Finish(ok, ok ? msg : $"dead wait after Cid's line: {msg}");
                     return;
                 }
@@ -389,6 +400,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (_orbitHasAz) _orbitDegSum += Mathf.DeltaAngle((float)_orbitLastAz, (float)az);
                 _orbitLastAz = az;
+                SampleRadar(now);
                 double dt = now - _orbitStartAt;
                 if (dt >= 3.0)
                 {
@@ -396,6 +408,7 @@ namespace FFXU.Runtime.SelfTests
                     long upds = s.Update - _orbitStartUpd;
                     Debug.Log(FormattableString.Invariant(
                         $"ffx selftest airship-navmap: orbit x1: rate={_orbitRateX1:F2} deg/s (deg={_orbitDegSum:F1}, dt={dt:F3}s, updates={upds})"));
+                    EndRadarWindow(now, "x1");
                     game.SetSpeed(3.0);
                     _orbitStartAt = now;
                     _orbitPhase = 2;
@@ -419,6 +432,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (_orbitHasAz) _orbitDegSum += Mathf.DeltaAngle((float)_orbitLastAz, (float)az);
                 _orbitLastAz = az;
+                SampleRadar(now);
                 double dt = now - _orbitStartAt;
                 if (dt >= 3.0)
                 {
@@ -427,6 +441,7 @@ namespace FFXU.Runtime.SelfTests
                     double ratio = _orbitRateX1 > 0.1 ? _orbitRateX3 / _orbitRateX1 : 0.0;
                     Debug.Log(FormattableString.Invariant(
                         $"ffx selftest airship-navmap: orbit x3: rate={_orbitRateX3:F2} deg/s (deg={_orbitDegSum:F1}, dt={dt:F3}s, updates={upds}, ratio={ratio:F2})"));
+                    EndRadarWindow(now, "x3");
                     game.SetSpeed(1.0);
                     _orbitPhase = 4;
                     _orbitDone = true;
@@ -436,11 +451,77 @@ namespace FFXU.Runtime.SelfTests
                     _nextTap = now + 0.35;
                     if (_orbitRateX1 < 10.0 || _orbitRateX1 > 20.0 || ratio < 0.85 || ratio > 1.15)
                         Finish(false, FormattableString.Invariant($"orbit speed mismatch: x1={_orbitRateX1:F2} deg/s, x3={_orbitRateX3:F2} deg/s, ratio={ratio:F2}"));
+                    else if (!RadarRatesMatch())
+                        Finish(false, FormattableString.Invariant($"radar speed mismatch: x1={_radarRateX1:F2} frames/s, x3={_radarRateX3:F2} frames/s"));
                     else if (_travelSpeed <= 0)
-                        Finish(true, FormattableString.Invariant($"orbit ok: x1={_orbitRateX1:F2} deg/s, x3={_orbitRateX3:F2} deg/s, ratio={ratio:F2}"));
+                        Finish(true, FormattableString.Invariant($"orbit ok: x1={_orbitRateX1:F2} deg/s, x3={_orbitRateX3:F2} deg/s, ratio={ratio:F2}; radar x1={_radarRateX1:F2} frames/s, x3={_radarRateX3:F2} frames/s"));
                 }
             }
         }
+
+        /// <summary>Lane B451: one drawn frame of the radar's playhead during an orbit window (armed by the first
+        /// sample, ended by <see cref="EndRadarWindow"/>): its drawn angle, the per-draw frame step, and a CSV of
+        /// every drawn frame when shots are asked.</summary>
+        private void SampleRadar(double now)
+        {
+            if (StateView3D.Instance is not { } world) return;
+            var radar = world.LayerAnimations?.FindForTest(RadarAnimation);
+            if (radar == null || radar.Frames.Length < 2) return;
+            double ang = radar.Position / radar.Frames.Length * 360.0;
+            if (_radarWindowAt < 0)
+            {
+                _radarWindowAt = now; _radarLastT = now; _radarLastAng = ang;
+                _radarDegSum = 0; _radarMaxStep = 0; _radarSamples = 0;
+                _radarRows.Clear();
+                _radarRows.Add("t,angle_deg,frame,blend");
+                if (_recordClip && !string.IsNullOrEmpty(_shotsDir))
+                {
+                    // The window's tag follows the orbit phase it samples in (1: x1, 3: x3).
+                    string tag = _orbitPhase == 3 ? "x3" : "x1";
+                    _radarClip = new FrameClip(Path.Combine(_shotsDir!, $"clip-radar-{tag}"), 300);
+                }
+                return;
+            }
+            _radarClip?.Frame((uint)Time.frameCount);
+            double dt = now - _radarLastT;
+            if (dt > 0)
+                _radarMaxStep = Math.Max(_radarMaxStep, Math.Abs(Mathf.DeltaAngle((float)_radarLastAng, (float)ang)) / 360.0 * radar.Frames.Length);
+            _radarDegSum += Mathf.DeltaAngle((float)_radarLastAng, (float)ang);
+            _radarLastAng = ang; _radarLastT = now; _radarSamples++;
+            if (_radarRows.Count < 4000)
+                _radarRows.Add(FormattableString.Invariant($"{now - _radarWindowAt:F3},{ang:F1},{radar.DisplayFrame},{radar.BlendWeight:F3}"));
+        }
+
+        private void EndRadarWindow(double now, string tag)
+        {
+            if (_radarWindowAt < 0 || _radarSamples < 10)
+            {
+                _radarWindowAt = -1;
+                _radarClip?.Close();
+                _radarClip = null;
+                return;
+            }
+            double dt = now - _radarWindowAt;
+            double framesPerSec = _radarDegSum / 360.0 / Math.Max(dt, 1e-6);
+            double degPerSec = Math.Abs(_radarDegSum) / Math.Max(dt, 1e-6);
+            if (tag == "x1") _radarRateX1 = framesPerSec; else _radarRateX3 = framesPerSec;
+            Debug.Log(FormattableString.Invariant(
+                $"ffx selftest airship-navmap: radar {tag}: rate={framesPerSec:F2} frames/s ({degPerSec:F1} deg/s) dt={dt:F3}s draws={_radarSamples} ({_radarSamples / Math.Max(dt, 1e-6):F1} fps) maxStep={_radarMaxStep:F2} frame"));
+            if (!string.IsNullOrEmpty(_shotsDir))
+            {
+                try { File.WriteAllLines(Path.Combine(_shotsDir!, $"radar-{tag}.csv"), _radarRows); }
+                catch (Exception e) { Debug.LogWarning($"ffx selftest airship-navmap: radar csv: {e.Message}"); }
+                if (_radarClip != null)
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx selftest airship-navmap: radar {tag} clip: {_radarClip.Frames} frames written ({_radarClip.Skipped} skipped) in {Path.Combine(_shotsDir!, $"clip-radar-{tag}")}"));
+            }
+            _radarClip?.Close();
+            _radarClip = null;
+            _radarWindowAt = -1;
+        }
+
+        private bool RadarRatesMatch() =>
+            _radarRateX1 > 0 && _radarRateX3 > 0 && Math.Abs(_radarRateX3 / _radarRateX1 - 1.0) <= 0.15;
 
         private void DriveTravelProbe(GameHost host, Interop.FfxGame game, Snapshot s, double now)
         {

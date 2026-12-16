@@ -762,7 +762,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _actionButtons.Count; i++)
                 _actionButtons[i].Button.EnableInClassList("save-button-selected", _padMode && _inActions && i == _actionIndex);
             if (_padMode && !_inActions && _keyIndex >= 0 && _keyIndex < _keyButtons.Count && _gridScroll.panel != null)
-                _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
+                _gridScroll.ScrollToIfChild(_keyButtons[_keyIndex]);
         }
 
         /// <summary>Keeps keyboard focus in the text field after a click on an adjacent mod overlay (API 17).</summary>

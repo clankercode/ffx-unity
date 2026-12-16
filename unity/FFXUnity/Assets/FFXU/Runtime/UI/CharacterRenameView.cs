@@ -339,7 +339,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _rowButtons.Count; i++)
                 _rowButtons[i].EnableInClassList("ui-row-selected", i == _cursor);
             if (_cursor >= 0 && _cursor < _rowButtons.Count && _scroll.panel != null)
-                _scroll.ScrollTo(_rowButtons[_cursor]);
+                _scroll.ScrollToIfChild(_rowButtons[_cursor]);
         }
 
         private void UpdateHelp()

@@ -217,7 +217,21 @@ namespace FFXU.Runtime.UI
         /// Lane B215: a speed chosen by hand while a cutscene skip runs (the operations menu's Speed row, a mod's
         /// speed request, the developer panel's field): the skip leaves it alone and it stays when the skip ends.
         /// </summary>
-        internal void NoteHandPickedSpeed() => _skip.NoteHandSpeed();
+        internal void NoteHandPickedSpeed()
+        {
+            _skip.NoteHandSpeed();
+            Ui.Instance?.Cloister?.NoteHandSpeed(); // review of B443: the cloister skip's ×8 hold, too
+            // lane B443: a mini-game's or a menu's ×1 hold gives nothing back over a speed picked by hand
+            if (_minigame.NoteHandSpeed())
+                Debug.Log($"ffx minigame: speed picked by hand during {MinigameSpeed.ReasonName(_minigame.Reason)}, kept when it ends");
+        }
+
+        /// <summary>
+        /// Lane B443: the speed a speed step starts from: the player's own, not the ×1 a mini-game's or a menu's hold
+        /// runs the game at (<see cref="MinigameSpeed.PlayerSpeed"/>). The owner's bvyt11 report: steps taken from the
+        /// conveyor's ×1 left the game at ×0.5 where they expected ×3.
+        /// </summary>
+        internal double PlayerSpeed(FfxGame game) => game == null ? 1 : _minigame.PlayerSpeed(game.Speed);
         internal bool SkipNoticeShown => IsShown(_skipNotice);
         internal string SkipNotice => _skipNotice.text;
         internal CutsceneSkip.StopReason LastSkipStop => _skip.LastStop;
@@ -280,6 +294,7 @@ namespace FFXU.Runtime.UI
             _mods = new ModActionsView(pages, ui); // lane B290
             _options.OpenModActions = () => OpenMods(true);
             _options.EscMusicChanged = RefreshAudioHold; // lane B356
+            _options.HandPickedSpeed = NoteHandPickedSpeed; // lane B443
             // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
             // new mesh, so moving the cursor does not allocate in the repaint.
             foreach (var list in new[] { _menu.Root, _categories.Root })
@@ -939,7 +954,8 @@ namespace FFXU.Runtime.UI
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
-            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap,
+            // lane B443: the skip gives back the player's speed, not a menu's or a mini-game's ×1 hold
+            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, PlayerSpeed(game), _setSpeed, _clearTap,
                 tutorialOnly: tutorialOnly, fromButton: fromButton, frame: Time.frameCount,
                 minigame: SkipCutsceneButton.MinigameReason(game));
             // lane B344: the native pacer starts (or stops) with the skip itself, not a frame later through Ui's push,
@@ -1012,13 +1028,15 @@ namespace FFXU.Runtime.UI
             SyncSkipInput();
             return cancelled;
         }
-        /// <summary>One step from the game's live speed: applied, saved like the Game page's row, and shown.</summary>
+        /// <summary>One step from the player's speed (<see cref="PlayerSpeed"/>): applied, saved like the Game page's
+        /// row, and shown; a mini-game's or a menu's hold then leaves it (<see cref="NoteHandPickedSpeed"/>).</summary>
         private void StepSpeed(FfxGame game, int step)
         {
-            int index = UserSettings.StepSpeed(game.Speed, step);
+            int index = UserSettings.StepSpeed(PlayerSpeed(game), step);
             double speed = UserSettings.Speeds[index];
             game.SetSpeed(speed);
             _options.SetSpeed(speed);
+            NoteHandPickedSpeed();
             Ui.Text(_speedNotice, UserSettings.SpeedNotices[index]);
             Shown(_speedNotice, true);
             _speedNoticeUntil = Time.realtimeSinceStartupAsDouble + SpeedNoticeSeconds;
@@ -1030,7 +1048,10 @@ namespace FFXU.Runtime.UI
         private void TickMinigame(FfxGame game, Snapshot s, double now)
         {
             if (game == null || !game.IsRunning) { _minigame.Reset(); return; }
-            if (_skip.Active) return;
+            // lane B443: nor while the cloister skip holds its ×8. Either skip took the player's speed from this hold
+            // (PlayerSpeed) and gives it back itself, so the hold is over: kept, it would give back a stale speed later
+            // or count the skip's speed as the player's.
+            if (_skip.Active || Ui.Instance?.Cloister?.SpeedHeld == true) { _minigame.Reset(); return; }
             uint state = game.MinigameState();
             int reason = MinigameSpeed.Effective((int)(state & 0xff), MinigameSpeed.LightningAtOne);
             if (reason == 0 && s != null) reason = MinigameSpeed.MenuReasonOf(s.Menus.MainMask, s.World.Battle);

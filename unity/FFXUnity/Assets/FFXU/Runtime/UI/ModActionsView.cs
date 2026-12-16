@@ -167,11 +167,23 @@ namespace FFXU.Runtime.UI
                 if (age >= 1 && !FilterFocused) FfxuKeys.FocusField(_filter);
                 if (age >= FocusFrames) _focusFrom = -1;
             }
-            if (_version != ModActions.Version) Rebuild(false);
+            // true when this Tick rebuilds the rows: they are fresh, with no layout until this frame's layout pass
+            bool rebuilt = _version != ModActions.Version;
+            if (rebuilt) Rebuild(false);
             if (_rescrollElement != null)
             {
-                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
-                _rescrollElement = null;
+                // the cursor's row as it is now: a rebuild since the move (a section toggled in the same frame, or the
+                // republish handled above) replaced the rows, and the kept one is gone (lane B454: the bare ScrollTo
+                // threw on it, the owner's build 208 log)
+                VisualElement row = _rescrollRow == _cursor && _scroll.panel != null ? RowElementForTest(_rescrollRow) : null;
+                if (rebuilt && row != null)
+                    // the new rows have no layout yet: keep it one more Tick, then scroll (below), once
+                    _rescrollElement = row;
+                else
+                {
+                    if (row != null) _scroll.ScrollToIfChild(row);
+                    _rescrollElement = null;
+                }
             }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
@@ -485,8 +497,17 @@ namespace FFXU.Runtime.UI
             Ui.Text(_empty, empty);
             Ui.Show(_empty, empty.Length > 0);
             int count = RowCount;
-            if (resetCursor || _cursor >= count) _cursor = 0;
+            bool backToStart = resetCursor || _cursor >= count;
+            if (backToStart) _cursor = 0;
             Present();
+            // lane B446: the scroll view keeps its offset through a rebuild, so a list that starts again on its first
+            // row (a filter typed over a scrolled list, a page opened over a scrolled one) showed its middle: the next
+            // Tick brings the first row into view
+            if (backToStart && _scroll.panel != null)
+            {
+                VisualElement first = RowElementForTest(0);
+                if (first != null) { _rescrollElement = first; _rescrollRow = 0; }
+            }
         }
 
         private void BuildRichActions(ModActionGroup group)
@@ -535,7 +556,7 @@ namespace FFXU.Runtime.UI
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
-            header.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+            header.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
             header.RegisterCallback<ClickEvent>(e =>
             {
                 Select(rowIndex, true);
@@ -577,15 +598,7 @@ namespace FFXU.Runtime.UI
                     var b = action.Buttons[i];
                     var btn = new Button { text = b.Label, tooltip = string.IsNullOrEmpty(b.Description) ? action.Description : b.Description, focusable = false, usageHints = UsageHints.DynamicColor };
                     btn.AddToClassList("pc-mod-btn");
-                    btn.RegisterCallback<PointerEnterEvent>(_ =>
-                    {
-                        if (_cursor != rowIndex || _buttonCursor != btnIdx)
-                        {
-                            _cursor = rowIndex;
-                            _buttonCursor = btnIdx;
-                            Present();
-                        }
-                    });
+                    btn.RegisterCallback<PointerMoveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) PointButton(rowIndex, btnIdx); });
                     btn.RegisterCallback<ClickEvent>(e =>
                     {
                         ClickInlineButton(rowIndex, btnIdx);
@@ -595,7 +608,7 @@ namespace FFXU.Runtime.UI
                     buttons[i] = btn;
                 }
 
-                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+                row.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
                 FfxuKeys.DisableFocusRecursive(row);
                 _rich.Add(row);
 
@@ -618,7 +631,7 @@ namespace FFXU.Runtime.UI
                 label.AddToClassList("pc-mod-action-label");
                 row.Add(label);
 
-                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+                row.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
                 row.RegisterCallback<ClickEvent>(e =>
                 {
                     Select(rowIndex, true);
@@ -651,10 +664,11 @@ namespace FFXU.Runtime.UI
             VisualElement e = RowElementForTest(row);
             if (e != null)
             {
-                _scroll.ScrollTo(e);
+                _scroll.ScrollToIfChild(e);
                 // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
                 // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
-                // the next Tick, once layout has run
+                // the next Tick, once layout has run (Tick follows the row's current element, should a rebuild have
+                // replaced this one by then: lane B454)
                 _rescrollElement = e;
                 _rescrollRow = row;
             }
@@ -718,6 +732,30 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B446: the pointer itself moved over rich row <paramref name="row"/> (a section header, an action row, a
+        /// button row). Only a move picks: UI Toolkit also sends an enter, with no move, to each row that scrolls under a
+        /// pointer standing still on the list (the owner's build 203: four Down presses went "thrust kick, stone breath,
+        /// aqua breath, doom, stone breath", the cursor jumping back to the row that came under the pointer). The plain
+        /// list's rows have had the same rule since lane B21 (MenuList). A pen or a finger has no hover.
+        /// </summary>
+        private void PointerOnRow(IPointerEvent e, int row)
+        {
+            if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) HoverRow(row);
+        }
+
+        /// <summary>Lane B446: the pointer itself moved onto inline button <paramref name="button"/> of rich row
+        /// <paramref name="row"/>: the row and that button take the turn (a move only, as <see cref="PointerOnRow"/>).</summary>
+        private void PointButton(int row, int button)
+        {
+            if (_cursor != row || _buttonCursor != button)
+            {
+                _cursor = row;
+                _buttonCursor = button;
+                Present();
+            }
+        }
+
+        /// <summary>
         /// Review of lane B435: the pointer entered row <paramref name="row"/>. The row takes the cursor unless it already has
         /// it (no redraw for a pointer moving inside the row).
         /// </summary>
@@ -746,7 +784,12 @@ namespace FFXU.Runtime.UI
         /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
         internal ScrollView ScrollForTest => _scroll;
 
-        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check).</summary>
+        /// <summary>Tests: the description and the status line under the list (lane B446: both keep one height).</summary>
+        internal VisualElement DescriptionElementForTest => _description;
+        internal VisualElement NoteElementForTest => _note;
+
+        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check; Tick's re-scroll finds the
+        /// row's current element through it too).</summary>
         internal VisualElement RowElementForTest(int row) => _richMode
             ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
             : _list.RowElement(row);

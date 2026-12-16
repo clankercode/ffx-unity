@@ -1,109 +1,107 @@
-ready a672aaa9
+ready e7eb6cefe
 
-# B190 speed-fixes: blitzball at the player's speed, no battle-intro music stutter above ×1
+# B443 speed-fixes: speed restore after holds, skip taps open lines, smooth heavy fights at speed
 
-Branch `lane/speed-fixes` from ffxu-dev c82f4308. Commits: 5f2e5079 (blitzball), 65d8eb13 (music holds + check + docs),
-ac6635c1 (map name in comments), a672aaa9 (count window ends with the battle).
+Branch `lane/speed-fixes`, four code commits on c97e5e4fb. Native was touched (`cutscene_skip.rs`, `speed_up.rs`);
+clippy, `test linux`, `build linux` and `install-unity linux` were run and passed.
 
-## 1. Blitzball runs at the player's speed
+## Item 1: bvyt11, speed back to "about ×0.25" (3d3458956)
 
-**Cause.** Two rules dropped a match to ×1:
-- reason 6 `BLITZ` (B170), while a `bltz*` event runs (`native/ffx-unity-core/src/minigame.rs`);
-- reason 3 `BOOSTER_MAP`: FFXU follows the game's own `g_SpdCtrlExcludedMaps` (62, 355, 385). The pool is map 62. The
-  owner's log (2026-12-10_0046_lchb08, player-log-tail lines 360 and 1417) shows exactly this one:
-  `ffx minigame: x1 for a booster map (state 0x00000003), player speed x2 kept`.
-  FFXU's speed is the host clock, not the PC booster, so the booster's own table never slowed a match by itself; only
-  FFXU's rule did.
+Cause: while a mini-game or menu hold runs the game at ×1, the speed keys and the operations rows stepped from that
+×1, so ×4 one step down became ×0.5 and was saved. A speed picked by hand during a hold was also lost: the hold gave
+its old speed back over the player's pick.
 
-**Fix.**
-- `minigame.rs:88` `pub const BLITZ_HOLDS: bool = false;` keeps reason 6 defined and reserved, off.
-- `minigame.rs:147` new input `blitz_loaded` (the game's blitzball flag `g_AtelEventBltzFlag`, `blitz_loaded()` at
-  `minigame.rs:463`), filled at `minigame.rs:591`.
-- `minigame.rs:166` the booster-map rule skips while the blitzball flag is set (unless `BLITZ_HOLDS`), so pool 62 and
-  355 run at the player's speed in a match or a drill. 385 (the chase of Sin) and Home's escape keep ×1: there the
-  flag is never set.
-- `minigame.rs:178` reason 6 only when `BLITZ_HOLDS`; `minigame.rs:590` the event scan skipped while off.
-- `Runtime/UI/MinigameSpeed.cs:76` comment: reason 6 off since B190.
-- Other mini-games (clocks, chocobo, butterflies, cactuars, Jecht Shot, Thunder Plains, conveyor) unchanged.
+Fix: `MinigameSpeed.PlayerSpeed` is the speed the hold will give back. `NoteHandSpeed` drops the hold's restore. Every
+hand setter (speed keys, operations rows, Game page button, mods, developer panel) now steps from the player's speed
+and tells the hold. The cloister and cutscene skip save the player's speed. The mini-game hold stands aside while
+either of them holds the speed. Class: all six setters go through the one path (census in `PauseView`,
+`BuiltInRows`, `OptionsPanel`, `CloisterView`, `MinigameSpeed`). `SpeedRestoreTests` replays the report.
 
-**Tests.** `minigame.rs:992` `game_clocks_and_blitzball_matches_are_mini_games` updated (drill 356, pool 62 and 355 with
-the flag: NONE; 385 and Home's escape: BOOSTER_MAP; raw pad in the pool: RAW_PAD); new `minigame.rs:1015`
-`blitzball_runs_at_the_players_speed`.
+## Item 2: dome04, skip waits on open lines (761b49fc5)
 
-## 2. Battle-intro music stutter above ×1
+Cause: B344's pacer pressed only `MODE_WAITING` lines and unvoiced lines. An open voiced line sat waiting for
+Confirm. The game's normal message pad advances on Confirm whatever the voice does, as mashing shows.
 
-**Cause.** Not the stream, the bus rate or the stretch. The room-load hold (B95, `StateView3D`) paused the whole mix
-(`AudioPause.Hold`, a 240-frame fade out, then back in) each time it engaged. Entering a battle engages it again and
-again: the owner's log (2026-12-09_2339_mihn00_a, player-log-tail lines 376-433) shows
-`room load hold engaged for /btlmap/mihn/mihn00_b/ ... 5 more times`, released after 29, 33, 11, 11, 11, 11 ms. Six
-fade-outs and fade-ins in the first second of the battle's music: the stutter. Above ×1 the game reaches the battle
-map sooner than FFXU's assets, so the hold engages more often; at ×1 it mostly doesn't. The foliage reveal hold paused
-the mix the same way.
+Fix: the pacer presses any open normal-pad line (in use, no timer, no auto-advance, no choice pad, state 1-3), voiced
+or not. Choices, select and input pads, auto lines and CTRL_WORK still refuse, as in B344.
+`--cutscene-skip-press=waiting` gives the old rule for A/B.
 
-**Fix (every music start, any speed).** A hold now pauses the sound only once it has lasted 0.25 s:
-- `Runtime/AudioPause.cs:84` `DeferredAudioHold` (Begin/Tick/End; `--load-hold-audio-delay=S` sets the delay, 0 = the
-  old way). The game's update hold alone already keeps new voices and scenes from starting unseen; what already plays
-  keeps playing through a short hold.
-- `Runtime/StateView3D.cs:399` hold → `LoadHoldAudio.Begin`, `:434` each held frame → `Tick`, `:443` release → `End`.
-- `Runtime/Look/Foliage/FoliageRuntime.cs:491/503/520` the same for the reveal hold.
-- `Runtime/AudioPause.cs:50` `NativePauses` counts every mix pause (for the check).
-- The Esc menu and "Pause while minimized" still pause the sound at once (unchanged owners).
+Live A/B, x-left headless, developer saves, open (new) vs wait (old):
 
-**Tests.** `Tests/EditMode/LoadHoldTests.cs:257` `ABattleLoadsShortHoldsLeaveTheMusicPlaying` (the owner's six holds:
-0 pauses), `:276` `ALongHoldStillPausesTheSoundAndGivesItBack`, `:298` `ADeferredHoldSharesTheSoundWithTheEscMenu`.
-
-**Live check.** `--selftest-results-load-flash --rlf-music-gaps`
-(`Runtime/SelfTests/ResultsLoadFlashTest.cs:72`, counted at `:206` and `:220`) counts, per battle, the mix's pauses
-(`startPauses`) and the output's underruns (`startUnderruns`) from the battle request until 2 s after the battle drew;
-fails on any.
-
-**Live results** (x-left, hidden, devsave 7, `--battle=3,0,0`, 10 won battles per run: 5 at ×2 then 5 at ×4,
-`--rlf-always1x=off`; "before" = `--load-hold-audio-delay=0`, the old way, same player):
-
-| run (player a672aaa9) | battle starts | mix pauses | output underruns |
+| devsave | open taps | open s (r1 / r2) | wait s (r1 / r2) |
 |---|---|---|---|
-| before, round 1 | 10 | 1 (#6, the first at ×4) | 0 |
-| after, round 1 | 10 | **0** | 0 |
-| before, round 2 | 10 | 3 (#1 ×2, #6 ×4) | 0 |
-| after, round 2 | 10 | **0** | 0 |
+| 6 | 6 | 14.49 / 12.55 | 12.63 / 12.52 |
+| 22 | 87 | 35.08 / 29.17 | 31.43 / 29.95 |
+| 71 | 0 | 3.75 | 2.08 |
+| 82 choice (worker 20) | 1 | FAIL r1, PASS r2 | PASS r2 |
 
-Before: 4 gaps in 20 starts; after: 0 in 20, at ×2 and ×4 (logs `.scratch/speed-fixes/logs/player2-*.log`). An earlier
-pair on player ac6635c1 gave before 3 / after 1. That one was the field room after a battle under 2 s long, not a
-battle start, so the count window now ends with the battle (a672aaa9). The holds that paused the sound in the before
-runs were 284 ms and 693 ms on the first battle and 6 ms on the first ×4 battle. The 0.25 s rule still pauses the
-sound for long holds, which is wanted (a voice or scene must not run on unseen). The underruns were 0 everywhere, so
-the queue never ran dry while a short hold kept the music playing.
+All runs PASS except the first open choice-82 run. It stalled 5 s in "choice wait field" on nagi00 (windows: none, no
+open line, so the new rule was not involved). The rerun passed both ways. The choice pad still refuses. Times are equal
+within the noise of a busy box. The devsaves have no voiced line held open at a wait, so dome04 itself was not
+reproduced live. Save 22 shows the new rule tapping 87 lines with no harm.
 
-**Blitzball live** (x-boss, hidden, devsave 28, `--speed=2 --minigame-expect=none`, 60 s each):
-- match (`--minigame-warp=62,0`, event bltz0000): `PASS (60 s with no hold, speed never below x2 (min x2))`;
-- tutorial drill (`--minigame-warp=356,0`, event bltz0006): same PASS line.
-Logs `.scratch/speed-fixes/logs/player-blitz-{match,drill}.log`.
+## Item 3: dome06, Yunalesca "framier" at high speed (ec8e339ea + e7eb6cefe)
 
-## Checks
+Cause: at ×2 and above in the Yunalesca fight, each update folded 7-9 game ticks (`Sg_FrameSync` caps dt at 0.3 s =
+9 ticks; the host needs about 10-12 ms a tick). That gave only 7-9 updates a second, so FFXU's blend drew straight
+lines a quarter second long between poses. The extra ticks bought almost no speed.
 
-- `tools/native.sh clippy`: clean. Native tests: 427 passed, 0 failed, 2 ignored (+ 1/1/1 doc and integration).
-  Build + `install-unity`: ok.
-- `tools/unity.sh check`: `FFXU compile ok`.
-- `tools/unity.sh test EditMode "Minigame|GameSpeed|Speed|Audio|Music|LoadHold"`: 87/87 passed
-  (`.scratch/unity-EditMode.jwU94Vnp.xml`).
-- After the window fix: `tools/unity.sh check` `FFXU compile ok` (logs/check4.log); player rebuilt and synced.
-- `tools/xleft.sh sweep 7 15 27` (player ac6635c1, same code bar the self-test): 3/3 PASS, 3 exact map/update
-  matches, mean RGB difference 9.357 / 6.896 / 6.667 (all within 12/255).
+Fix: `speed_up.rs` chains `Sg_FrameSync`. Above ×1, on a frame's first call and outside voice-synced scenes
+(`g_SyncOn`), it caps dt so that one update's predicted host work stays within 60 ms (2-9 ticks). The per-tick cost
+is timed around `updateFFX` itself (chained too) and divided by `g_VoiceHold`, the game's own count of ticks folded.
+Light rooms never reach the cap. `--speed-fold=off|auto|N` (`FFXU_SPEED_FOLD`) is the A/B switch and logs a 5 s
+tally. The first cut (ec8e339ea) learned the cost from the gap between updates, drawing and pacing included. A smaller
+fold then made each tick look dearer, so the cap fell to 2 (44 ticks/s). e7eb6cefe fixed that, and it has a test.
 
-Cost: the deferred hold is a few comparisons per held frame, and none outside a hold: no measurable main-thread,
-render-thread or GPU change (nothing is drawn).
+Class: the cap sits in the frame sync every update passes through, so it covers every heavy room and fight, not just
+Yunalesca. The Garuda census (devsave 7, ×4) runs 83.8 updates/s at 1.4-1.6 ticks each, so the cap never engages there.
 
-Pictures: none (sound and speed only; the numbers are the evidence). Logs: `.scratch/speed-fixes/logs/`.
+Live A/B, Yunalesca ×4 (devsave 100, `--battle=72,0,0`, party `00020401030506ff`), x-left, 60 fps clips:
 
-## Owner check text
+| | auto | off (game's 9) |
+|---|---|---|
+| updates/s | 13.0 | 8.0 |
+| ticks per update | 5.08 | 8.72 |
+| ticks/s | 65.8 | 69.4 |
+| updateFFX ms mean / p95 | 53.6 / 63.4 | 102.0 / 122.0 |
+| gap p50 / p95 | 79 / 94 ms | 126 / 157 ms |
+| stepping effect draws | 12 | 57 |
+| game clock | ×4.02 | ×4.09 |
 
-**Blitzball at your speed; no stutter in a battle's intro music** (lane B190 `speed-fixes`; next build).
-- At ×2, play a blitzball match and the blitzball tutorial drills: no "Game speed ×1" toast, they run at ×2 the whole
-  way (half-time and results too).
-- At ×2 and ×4, start a dozen battles (the Mi'ihen Highroad is where you heard it): each battle's intro music plays
-  through without fading out and back in.
-- The other mini-games still drop to ×1 with the toast.
+The cap moves between 5 and 6 at about 10 ms a tick. It gives 60% more updates for about 5% of the ticks. Round 1
+(gap-learned, superseded): auto 43.9 ticks/s at 2.02 per update. Frame time: the cost is the main thread's work
+inside `updateFFX`, not the gap.
 
-Check 165 (B170) changes: its blitzball line no longer holds. New text for its first bullet: "At ×2, play a Calm
-Lands chocobo course, the Remiem race, a Macalania butterfly hunt and a cactuar hide-and-seek. Each shows the toast,
-runs at ×1 while it's on, and goes back to ×2 about 2 s after it ends. Blitzball matches and drills stay at ×2 (B190)."
+## Tests
+
+- Native: clippy clean; `test linux` ALL-OK (27 result lines; core 850 passed / 0 failed / 2 ignored, incl. the new
+  fold tests `a_smaller_fold_does_not_talk_the_cap_down`); `build linux` + `install-unity linux` succeeded.
+- `tools/unity.sh check`: FFXU compile ok.
+- EditMode `Speed|CutsceneSkip|GameFrames|Smooth|PauseView|QuitCodes|SelfTestRetapGuard|FloatSortGuard|`
+  `AllocationWindowsRuleTests|UiOrderTests`: 357/357 passed (item 1 alone: 135/135).
+- Sweep 7 15 27: PASS 3/3, map and update exact, mean RGB difference 9.256 / 6.897 / 6.681.
+
+## Stills (`.scratch/speed-fixes/stills/`)
+
+- `yunalesca-x4-off-vs-auto.mp4`: side by side, 60 fps, 232 frames;
+- `yunalesca-x4-fold-auto.mp4`, `yunalesca-x4-fold-off.mp4`: each run alone at 60 fps;
+- `yunalesca-x4-auto-0120.jpg`, `yunalesca-x4-off-0120.jpg`: frame 120;
+- `skip-timings.txt` + `skip-runs/` (`open-*` / `wait-*` `.out` and `.lines`, r2 reruns): skip times and taps.
+
+## Lua-first
+
+Not Lua work: native frame pacing (a `Sg_FrameSync` / `updateFFX` hook) and the native skip pacer. The C# speed
+holds are core state, not UI.
+
+## Follow-ups
+
+- No mode reaches ×4's 120 ticks/s on a heavy boss. The host's ~10 ms a tick is the limit (69 off, 66 auto).
+  Cheaper ticks are a separate lane.
+- The C# fallback path (mode 0x10) has no fold cap. It only matters where the native hook is off.
+- dome04 itself was not reproduced live (no devsave holds a voiced line open). The owner should recheck it in a
+  build.
+- Choice 82 open r1 stalled 5 s in "choice wait field" with no window open. It passed on rerun; it looks like timing
+  on a busy box, so log it as a flake.
+- Garuda census: effect texture frames are skipped at 33% at ×4 (texture animations, not the fold).
+- `.scratch/speed-fixes/REVIEW.md` is a tracked leftover from the old B190 lane ("land 03446d3f"). It is not a review
+  of this lane, so the lead may delete it.

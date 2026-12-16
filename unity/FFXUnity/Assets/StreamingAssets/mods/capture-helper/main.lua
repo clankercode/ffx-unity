@@ -1,29 +1,47 @@
 -- Capture helper (FFXU's own Lua mod, API 32): in battle, while one of the first three party members has a Capture
 -- weapon, registers a compact "C x/10" badge in the shared over-head badge row above each living arena fiend with
--- fewer than 10 captures, and floats CAPTURED over a fiend that dies captured (ffxu.float_word: a soft ring closing
--- in, or a net drawing shut, by the setting below). The game counts a capture as the fiend dies, and FFXU reads the
--- arena's counts before the battler list. Measured live (developer save 7, two Piranhas): in the update the count
--- rises, the dying fiend is still listed and not yet dead, but already off the arena's list (no row); some updates
--- later it leaves the list. So a badged fiend that is dead, gone, or listed without its row is dying, and a capture
--- is a dying fiend's while its row's count rose since it was last seen alive and no word was said for that rise; a
--- dying fiend whose count has not risen yet waits for it until the battle ends. A fiend the badge saw only once does
--- not count (at a battle's first updates every enemy reads as row 0). Fiends at 10 and enemies the arena doesn't list
--- show nothing. Purely event-driven (battle_start, enemies_changed, captures_changed, battle_end, room_enter): no
--- per-update work.
+-- fewer than 10 captures, and floats CAPTURED 7/10 over a fiend that dies captured: the fiend kind's count after the
+-- capture over the arena's maximum (ffxu.float_word: a soft ring closing in, or a net drawing shut, by the setting
+-- below). The game counts a capture as the fiend dies, and FFXU reads the arena's counts before the battler list.
+-- Measured live (developer save 7, two Piranhas): in the update the count rises, the dying fiend is still listed and
+-- not yet dead, but already off the arena's list (no row); some updates later it leaves the list. So a badged fiend
+-- that is dead, gone, or listed without its row is dying, and a capture is a dying fiend's while its row's count rose
+-- since it was last seen alive and that rise has had no word yet; a dying fiend whose count has not risen yet waits
+-- for it until the battle ends. Two of a kind taken in one hit say 6/10 and then 7/10, in battler order. A fiend the
+-- badge saw only once does not count (at a battle's first updates every enemy reads as row 0). Fiends at 10 and
+-- enemies the arena doesn't list show nothing. Purely event-driven (battle_start, enemies_changed, captures_changed,
+-- battle_end, room_enter): no per-update work.
+
+-- ffxu.float_word takes 1 to 16 characters, and a longer word stops the mod.
+local word_max_len = 16
+
+-- The word for a capture: CAPTURED, then the count after it over the arena's maximum (CAPTURED 7/10: the seventh of
+-- ten). Without two whole numbers to show, or past what ffxu.float_word takes, the word alone.
+local function word_text(count, max)
+  if type(count) ~= "number" or type(max) ~= "number" then return "CAPTURED" end
+  local text = "CAPTURED " .. math.floor(count) .. "/" .. math.floor(max)
+  if #text > word_max_len or not text:match("^CAPTURED %d+/%d+$") then return "CAPTURED" end
+  return text
+end
 
 -- Each badged fiend, by battler index: the badge's text, its arena row and its count when it was last seen alive, and
 -- whether an earlier refresh saw it too.
 local shown = {}
--- This battle, by arena row: the CAPTURED words said; and the fiends that died before their row's count rose.
-local said, waiting = {}, {}
+-- This battle, by arena row: the count of the last CAPTURED word said (the captures up to it had their word); and the
+-- fiends that died before their row's count rose.
+local paid, waiting = {}, {}
 
 local function clear_all()
-  shown, said, waiting = {}, {}, {}
+  shown, paid, waiting = {}, {}, {}
   ffxu.badges.clear()
 end
 
 local function word_spec()
   return { style = ffxu.settings.effect == "net" and "net" or "ring" }
+end
+
+local function by_index(a, b)
+  return a.idx < b.idx
 end
 
 local function refresh()
@@ -56,7 +74,8 @@ local function refresh()
 
   -- The fiends seen before that are no longer badged are dying: dead, gone from the list, or still listed as alive
   -- but off the arena's list. (One still listed and alive with its row only lost its badge because its row filled:
-  -- not dying. The fresh deaths come first: a capture that shows with a death is theirs, not an older death's.)
+  -- not dying. The fresh deaths come first, a capture that shows with a death being theirs and not an older death's;
+  -- each list in battler order, so the words of one hit count up from the first fiend.)
   local dying, lost = {}, {}
   for idx, was in pairs(shown) do
     if not want[idx] then
@@ -67,15 +86,20 @@ local function refresh()
       end
     end
   end
+  table.sort(dying, by_index)
+  table.sort(waiting, by_index)
   for _, w in ipairs(waiting) do dying[#dying + 1] = w end
   waiting = {}
-  -- A row owes a word for each capture not yet said: fewer words were said than its count rose since the fiend was
-  -- last seen alive. Two of a kind with one slot left are one capture, one word.
+  -- A row owes a word for each capture not yet said: its count is above both the dying fiend's count when it was last
+  -- seen alive and the last count a word said for the row. The word names the next count. So two of a kind at 5 taken
+  -- in one hit (5 to 7) say 6/10 and then 7/10; with one slot left the second owes nothing; and a kind captured twice
+  -- in a battle has its word each time.
   for _, w in ipairs(dying) do
-    local now = caps ~= nil and w.row ~= nil and caps[w.row + 1] or nil
-    if now ~= nil and (said[w.row] or 0) < now - w.n then
-      said[w.row] = (said[w.row] or 0) + 1
-      ffxu.float_word(w.idx, "CAPTURED", word_spec())
+    local now = w.row ~= nil and caps ~= nil and caps[w.row + 1] or nil
+    local from = math.max(w.n, w.row ~= nil and paid[w.row] or 0)
+    if now ~= nil and now > from then
+      paid[w.row] = from + 1
+      ffxu.float_word(w.idx, word_text(from + 1, max), word_spec())
     else
       waiting[#waiting + 1] = w
     end

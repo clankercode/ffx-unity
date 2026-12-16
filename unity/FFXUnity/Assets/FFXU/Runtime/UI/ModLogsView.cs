@@ -264,7 +264,7 @@ namespace FFXU.Runtime.UI
         private void ScrollToCursor()
         {
             if (_scroll.panel == null) return;
-            if (_lineCursor >= 0 && _lineCursor < _shownLines.Count) _scroll.ScrollTo(_lines[_lineCursor]);
+            if (_lineCursor >= 0 && _lineCursor < _shownLines.Count) _scroll.ScrollToIfChild(_lines[_lineCursor]);
             else _scroll.scrollOffset = Vector2.zero;
         }
 
