@@ -2813,6 +2813,28 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - In a cloister, pick ×8 by hand during a skip: it stays at ×8 afterwards.
      Result:
 
+404. **Gear like gear you marked for sale is marked when you get it** (B449 auto-sale-marks, 8ca39ffe3, your 2026-12-16
+     request).
+     - Mark a piece for sale, then win, find or buy another just like it: it arrives marked, and the battle results
+       gear list shows the sale glyph on it. Settings has the switch (on by default).
+     - A piece you customize where it lies is not new gear and is never marked.
+     - Changed by the review, veto if you prefer the old rule: unmark (or favourite) any one piece of a kind and that
+       kind stops being auto-marked. Before, it only stopped once the last marked piece of the kind was unmarked.
+     Result:
+
+405. **The airship NavMap radar turns smoothly at its ×1 pace** (B451 navmap-radar-smooth, d5eb34eff, your 2026-12-16
+     screenshot).
+     - Open the airship destination screen at ×1, then at ×3: the radar sweep (bottom left) moves smoothly at your
+       frame rate, at the same speed both times (before, it stepped at ~15 frames a second and ran 3× faster at ×3).
+     - Please also look at it once in Classic (F7): the review could not run that view.
+     Result:
+
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

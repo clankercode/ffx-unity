@@ -4019,3 +4019,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
   view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
   next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
+- B451 navmap-radar-smooth LANDED d5eb34eff (609ae5b81; glm53-flash review: land with follow-ups, fix 30d21e7a1: a latched
+  cyclic loop stops drawing once the game stops stepping it). Cyclic 2D texture loops seen wrapping are drawn off a
+  real-time playhead at their ×1 rate with adjacent-frame blending (shared `TextureAnimations.cs`, map2d opt-in).
+  Retake CSVs: fixed ×1 blends on 359/365 frames, max step 0.33 frame; baseline sits on the 12° grid with 24° steps.
+  Probe ×1 0.51 / ×3 0.50 rev/s. Owner check 405. Follow-ups: (a) the `--airship-clip` capture records a dark frame
+  (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
+  (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
+  and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
