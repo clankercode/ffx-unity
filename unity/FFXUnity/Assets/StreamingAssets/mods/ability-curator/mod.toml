@@ -5,6 +5,7 @@
 id = "ability-curator"
 name = "Ability Curator"
 version = "1.0.0"
+author = "FFXU"
 api = 30
 enabled = false
 cheats = true
