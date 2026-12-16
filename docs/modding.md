@@ -1635,20 +1635,25 @@ none of the API 33 additions.
 
 Gear the player marks for sale is remembered by what it is (name, owner, armour or weapon, slots and auto-abilities).
 With the setting *Auto-mark gear for sale* on (the default), gear like it is marked for sale as soon as it arrives in
-the inventory. A kind leaves the list when the last piece of it marked for sale is unmarked or made a favourite.
+the inventory. A kind leaves the list as soon as one piece of it is unmarked or made a favourite, by the player or
+by a mod: selling pieces keeps it on, which is the point of the list.
 
 ### Setting marks, the remembered list, and `equip_mark_changed`
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.equip_marks.set(slot, "sale"\|"favourite"\|"none")` | Sets the mark of the gear in `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`) as the player would in the Equipment page: `"sale"` puts the gear's kind on the remembered list; `"favourite"`, or `"none"` on gear that was for sale, takes it off while no other piece of that kind is marked for sale. Returns the mark name it was given. Throws when the slot holds no gear known to the game (the game must be running). |
+| `ffxu.equip_marks.set(slot, "sale"\|"favourite"\|"none")` | Sets the mark of the gear in `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`) as the player would in the Equipment page: `"sale"` puts the gear's kind on the remembered list; `"favourite"`, or `"none"` on gear that was for sale, takes the gear's kind off it. Returns the mark name it was given. Throws when the slot holds no gear known to the game: an empty slot, no game, or no save loaded (the title still shows the last game's gear). |
 | `ffxu.equip_marks.remembered()` | Read-only array of the remembered kinds, oldest first: `{ name_id, owner, is_armor, slots, abilities }`, the same fields as `all()`'s entries (at most 256). Cached per store version. |
-| `ffxu.equip_marks.remember(fp)` | Puts a kind on the list. `fp` is a table like one entry of `remembered()` or `all()` (`name_id` and `owner` are required; `is_armor`, `slots` and `abilities` are optional). Returns `true` when the list changed. |
+| `ffxu.equip_marks.remember(fp)` | Puts a kind on the list. `fp` is a table like one entry of `remembered()` or `all()` (`name_id` and `owner` are required; `is_armor`, `slots` and `abilities` are optional). Returns `true` when the list changed. With no save loaded the list belongs to no save: it is written nowhere, and goes when a save is loaded. |
 | `ffxu.equip_marks.forget(fp)` | Takes a kind off the list. Returns `true` when it was on it. |
-| `ffxu.on("equip_mark_changed", fn)` | `fn(ev)` with `ev = { slot, mark, reason }`: `mark` is `"sale"`, `"favourite"` or `""` (none); `reason` is `"player"`, `"auto"` (the auto-sale watch) or `"mod"`. Raised once a frame for every mark set since the frame before. A mark removed by a sale or by a reconcile raises nothing. |
+| `ffxu.on("equip_mark_changed", fn)` | `fn(ev)` with `ev = { slot, mark, reason }`: `mark` is `"sale"`, `"favourite"` or `""` (none); `reason` is `"player"`, `"auto"` (the auto-sale watch) or `"mod"`. Raised once for every mark set, in the frame it was set, after that frame's `update`. A mark set inside an `equip_mark_changed` handler is announced in the next frame, never lost: a handler that answers every event with another mark makes one event a frame, not a loop. A mark removed by a sale or by a reconcile raises nothing. |
 
-The automatic marks come from FFXU's own watch on `g_Equipment`: never on gear somebody wears, gear the game does not
-count as owned, a favourite or gear already marked, and never again once the player has unmarked such a piece.
+The automatic marks come from FFXU's own watch on `g_Equipment` (`dev-tools.md`, "Auto-mark gear for sale"): never on
+gear somebody wears, gear the game does not count as owned, a favourite or gear already marked, and never again once
+the player has unmarked a piece of its kind. Gear arrives in a free slot (a drop, a purchase, a chest, Bribe, Steal),
+or by the results gear exchange, when a piece won takes a held piece's place with the inventory full. A piece changed
+where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
+A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
 
 ## Live reload
 
@@ -1690,6 +1695,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
+  isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
+  `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
+  mark makes one event a frame; `set` needs a loaded save. The remembered list's rule (one piece unmarked or made a
+  favourite takes its kind off; a sale keeps it); what the watch takes for an arrival (a free slot; the results gear
+  exchange, never a piece customized, renamed, unlearned or moved where it lies; nothing compared under a load, a room
+  change or the title; a whole table replaced); 0 B a frame; the marks file (the step up from version 1, a corrupt or newer
+  file, marks and list each save's own). Native `equipment_table`: what moves the stamp, nothing kept until asked,
+  and the cost of an update with nothing changed.
 - EditMode `AbilitiesUnlearnTests` & native `ability_curator` tests (API 30, lane B431): API 29 isolation; read-only
   `ffxu.abilities` tables (nil with no game, names from the game's text); the cheat gate (no request reaches the game
   while cheats are off); ticket queueing, callback, toast and the short refusal; `keep_unlearned` validation and push;
