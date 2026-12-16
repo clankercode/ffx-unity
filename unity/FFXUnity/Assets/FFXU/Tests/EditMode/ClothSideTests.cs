@@ -573,6 +573,102 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        /// <summary>Review B469: the deepest any panel joint or link sample sits inside a leg capsule, and how many panel
+        /// joints below the knee are in front of the shin (the side away from the panel's authored side).</summary>
+        private static (float Depth, int Front, string Where) PanelAgainstLeg(Body b, int[] panel)
+        {
+            Transform ul = b.ByName[CanonicalRig.LeftUpperLeg], ll = b.ByName[CanonicalRig.LeftLowerLeg],
+                foot = b.ByName[CanonicalRig.LeftFoot], toes = b.ByName[CanonicalRig.LeftToes];
+            float thighR = Mathf.Clamp(Vector3.Distance(ul.position, ll.position) * 0.33f, 0.08f, 1.35f);
+            float shinR = Mathf.Clamp(Vector3.Distance(ll.position, foot.position) * 0.20f, 0.05f, 0.85f);
+            float footR = shinR * ClothChainDriver.FootRadiusOfShin;
+            float worst = 0f;
+            int front = 0;
+            var where = new System.Text.StringBuilder();
+            // "Behind" the shin: the shin's own back (the panel is authored behind the legs, +z in the bind pose).
+            Vector3 back = ll.rotation * Vector3.forward;
+            for (int j = 0; j + 1 < panel.Length; j++)
+            {
+                Vector3 p0 = b.Bones[panel[j]].position, p1 = b.Bones[panel[j + 1]].position;
+                for (int s = 1; s <= 4; s++)
+                {
+                    Vector3 p = Vector3.Lerp(p0, p1, s / 4f);
+                    float dT = 0.98f * thighR - Vector3.Distance(p, Closest(p, ul.position, ll.position));
+                    float dS = 0.98f * shinR - Vector3.Distance(p, Closest(p, ll.position, foot.position));
+                    float dF = 0.98f * footR - Vector3.Distance(p, Closest(p, foot.position, toes.position));
+                    worst = Mathf.Max(worst, Mathf.Max(dT, Mathf.Max(dS, dF)));
+                }
+                Vector3 c = Closest(p1, ll.position, foot.position);
+                float along = Vector3.Dot(p1 - ll.position, (foot.position - ll.position).normalized);
+                if (along > 0f && along < Vector3.Distance(ll.position, foot.position)
+                    && (p1 - c).magnitude < 3f * shinR && Vector3.Dot(p1 - c, back) < 0f)
+                {
+                    front++;
+                    if (where.Length < 300) where.Append($" j{j + 1}:{(p1 - c).magnitude / shinR:F2}r");
+                }
+            }
+            return (worst, front, where.ToString());
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void APanelNeverStaysInFrontOfTheShinAfterACutMidKick(float speed)
+        {
+            // Review B469 (side rule): the shin and foot keep the side the link's origin is on. A spawn, room load, F7 or
+            // battle start that cuts mid-stride, or a long hitch that moves the leg a whole stride between two steps, can
+            // put a panel joint on the wrong (front) side of the shin. Rule: once she stands still, the panel hangs behind
+            // her legs again, whatever side a cut or a hitch left it on, at x1 and x4.
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform ul = b.ByName[CanonicalRig.LeftUpperLeg], ll = b.ByName[CanonicalRig.LeftLowerLeg];
+                float dt = speed / 60f;
+                var report = new System.Text.StringBuilder();
+                (float, int, string) worstEnd = (0f, 0, "");
+                // Cut at many points of the stride; also a 0.25 s hitch at the same points.
+                for (int k = 0; k < 12; k++)
+                {
+                    foreach (bool hitch in new[] { false, true })
+                    {
+                        ul.localRotation = Quaternion.identity;
+                        ll.localRotation = Quaternion.identity;
+                        b.Root.transform.position = Vector3.zero;
+                        cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                        float t = 0f, cutAt = 0.35f + k * 0.7f / 12f;
+                        bool done = false;
+                        while (t < cutAt + 0.7f)
+                        {
+                            float step = hitch && !done && t >= cutAt ? 0.25f : dt;
+                            t += step;
+                            float ph = 2f * Mathf.PI * t / 0.7f;
+                            ul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                            ll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                            b.Root.transform.position = new Vector3(0f, 0f, -8f * t);
+                            bool cut = !hitch && !done && t >= cutAt;
+                            if (step > dt || cut) done = true;
+                            cloth.Tick(null, 0, step, 1f, cut, null, b.Root.transform);
+                        }
+                        // Stop: the legs ease back to standing and she stands for two seconds.
+                        Quaternion u0 = ul.localRotation, l0 = ll.localRotation;
+                        for (float s = 0f; s < 2f; s += dt)
+                        {
+                            float a = Mathf.Clamp01(s / 0.3f);
+                            ul.localRotation = Quaternion.Slerp(u0, Quaternion.identity, a);
+                            ll.localRotation = Quaternion.Slerp(l0, Quaternion.identity, a);
+                            cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                        }
+                        var end = PanelAgainstLeg(b, panel);
+                        if (end.Depth > worstEnd.Item1 || end.Front > worstEnd.Item2) worstEnd = end;
+                        if ((end.Depth > 0.1f || end.Front > 0) && report.Length < 600)
+                            report.Append($" k{k}{(hitch ? "h" : "c")}: depth {end.Depth:F2} front {end.Front}{end.Where};");
+                    }
+                }
+                Assert.That(report.Length, Is.EqualTo(0), $"x{speed}: after a stop the panel is in or in front of the leg:{report}");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         [Test]
         public void TheWeddingOutfitHasYunasHairProfile()
         {
