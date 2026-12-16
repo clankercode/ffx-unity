@@ -63,6 +63,7 @@ namespace FFXU.Tests.EditMode
             Directory.CreateDirectory(_settingsDir);
             _services = new FakeServices();
             _state = new ModState();
+            _state.Battle = true; // a float word plays over a battler in a battle: the API tests float in one
         }
 
         [TearDown]
@@ -288,6 +289,57 @@ namespace FFXU.Tests.EditMode
             host.SetEnabled("gone", true);
             host.Fire(ModEvent.Update);
             Assert.That(host.HudWords.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void FloatWordAnswersFalseOutsideBattleAndQueuesNothing()
+        {
+            // Outside a battle there is no battler to float over, and a word ends with its battle: nothing is queued
+            // (and no HUD view is made only to drop it), where the other refusals still stop the mod
+            _state.Battle = false;
+            var host = RunHost("field", "ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED')))\nffxu.log(tostring(ffxu.float_word(20, 'X')))");
+            // (a mod's log starts with the host's line about loading it)
+            Assert.That(_services.LogsByMod["field"].GetRange(1, 2), Is.EqualTo(new[] { "false", "false" }));
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "nothing waits for a battle that is not on");
+            var bad = Run("fieldbad", "ffxu.float_word(20, 'X', { style = 'blob' })");
+            Assert.That(bad.Running, Is.False, "the arguments are still checked outside a battle");
+            Assert.That(bad.Error, Does.Contain("style must be one of"));
+        }
+
+        [Test]
+        public void FloatWordAnswersFalseWhenEveryQueueSlotIsTaken()
+        {
+            // Three mods float in one update: 6 and 6 words fill twelve of the sixteen places, the third gets four
+            var six = new string[6];
+            for (int i = 0; i < 6; i++) six[i] = $"ffxu.float_word({i}, 'X')";
+            WriteWordMod("m1", string.Join("\n", six));
+            for (int i = 0; i < 6; i++) six[i] = $"ffxu.float_word({6 + i}, 'X')";
+            WriteWordMod("m2", string.Join("\n", six));
+            var third = new string[6];
+            for (int i = 0; i < 6; i++) third[i] = $"ffxu.log(tostring(ffxu.float_word({12 + i}, 'X')))";
+            WriteWordMod("m3", string.Join("\n", third));
+            var host = CreateHost();
+            host.Fire(ModEvent.Update);
+            foreach (var id in new[] { "m1", "m2", "m3" }) Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            Assert.That(host.HudWords.Count, Is.EqualTo(ModHost.MaxHudWords));
+            Assert.That(_services.LogsByMod["m3"].GetRange(1, 6), Is.EqualTo(new[] { "true", "true", "true", "true", "false", "false" }),
+                "the fifth and sixth of the third mod find every place taken by other mods");
+            Assert.That(host.Find("m1").Running && host.Find("m2").Running, Is.True, "no mod is stopped for a full queue");
+        }
+
+        [Test]
+        public void FloatWordCountsAgainstTheUiBudgetAndItsLimitErrorCannotBeCaught()
+        {
+            // 300 UI calls a frame is every ffxu call's budget. The 301st is the mod's stop, pcall or no pcall
+            var lua = new System.Text.StringBuilder("local ok, err = pcall(function()\n");
+            for (int i = 0; i <= ModHost.UiCallsPerFrame; i++) lua.Append("  ffxu.float_word(").Append(i % 20).Append(", 'X')\n");
+            lua.Append("end)\nffxu.log('caught ' .. tostring(ok))\n");
+            var m = Run("budget", lua.ToString());
+            Assert.That(m.Running, Is.False, "a mod over the UI budget is stopped");
+            Assert.That(m.Error, Does.Contain($"more than {ModHost.UiCallsPerFrame} UI calls this frame"));
+            var logs = _services.LogsByMod["budget"];
+            Assert.That(logs.Count, Is.EqualTo(2), "the host's lines only (loaded, then the stop): the limit is not caught, nothing of the mod's runs after it");
+            Assert.That(logs[1], Does.Contain("more than 300 UI calls this frame"));
         }
 
         [Test]

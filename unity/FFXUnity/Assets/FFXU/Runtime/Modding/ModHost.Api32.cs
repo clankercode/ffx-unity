@@ -37,36 +37,47 @@ namespace FFXU.Modding
 
         private DynValue FloatWordCall(Mod m, CallbackArguments a)
         {
+            const string fn = "ffxu.float_word";
             UiCall(m, "float_word");
-            if (a.Count < 2) throw new ScriptRuntimeException("ffxu.float_word: expected (battler, text, spec)");
-            int battler = ParseBadgeBattler(a[0], "ffxu.float_word");
+            if (a.Count < 2) throw new ScriptRuntimeException($"{fn}: expected (battler, text, spec)");
+            int battler = ParseBadgeBattler(a[0], fn);
             var tv = a[1];
             if (tv.Type != DataType.String)
-                throw new ScriptRuntimeException($"ffxu.float_word: text must be a string of 1 to {FloatWordTextMaxLength} characters");
-            var w = new ModHudWordTrigger
-            {
-                ModId = m.Id, Battler = battler, Text = FloatWordText(tv.String, "ffxu.float_word"),
-                Style = ModHudWordStyle.Ring, Anchor = ModHudWordAnchor.Center, Rgb = DefaultWordRgb,
-                Size = 30f, Spacing = 0.18f, Duration = 0.9f, Rise = 44f, Scale = 1f, Glow = 1f, Seq = ++_hudWordSeq,
-            };
+                throw new ScriptRuntimeException($"{fn}: text must be a string of 1 to {FloatWordTextMaxLength} characters");
+            string text = FloatWordText(tv.String, fn);
+            int style = 0, anchor = 0;
+            uint rgb = DefaultWordRgb;
+            double size = 30, spacing = 0.18, duration = 0.9, rise = 44, x = 0, y = 0, scale = 1, glow = 1;
             if (a.Count > 2 && !a[2].IsNil())
             {
                 var sv = a[2];
-                if (sv.Type != DataType.Table) throw new ScriptRuntimeException("ffxu.float_word: spec must be a table");
+                if (sv.Type != DataType.Table) throw new ScriptRuntimeException($"{fn}: spec must be a table");
                 var spec = sv.Table;
-                var where = new Where("ffxu.float_word");
-                w.Style = (ModHudWordStyle)Choice(spec, "style", WordStyleNames, 0, where);
-                w.Anchor = (ModHudWordAnchor)Choice(spec, "anchor", WordAnchorNames, 0, where);
-                w.Rgb = ParseWordColor(spec.Get("color"), DefaultWordRgb, "color", "ffxu.float_word");
-                w.Size = (float)WordNumber(spec, "size", w.Size, 12, 64, "ffxu.float_word");
-                w.Spacing = (float)WordNumber(spec, "spacing", w.Spacing, -0.1, 1.0, "ffxu.float_word");
-                w.Duration = (float)WordNumber(spec, "duration", w.Duration, 0.2, 6.0, "ffxu.float_word");
-                w.Rise = (float)WordNumber(spec, "rise", w.Rise, -100, 200, "ffxu.float_word");
-                w.X = (float)WordNumber(spec, "x", 0, -2000, 2000, "ffxu.float_word");
-                w.Y = (float)WordNumber(spec, "y", 0, -2000, 2000, "ffxu.float_word");
-                w.Scale = (float)WordNumber(spec, "scale", 1, 0.5, 2.0, "ffxu.float_word");
-                w.Glow = (float)WordNumber(spec, "glow", 1, 0, 2.0, "ffxu.float_word");
+                var where = new Where(fn);
+                style = Choice(spec, "style", WordStyleNames, 0, where);
+                anchor = Choice(spec, "anchor", WordAnchorNames, 0, where);
+                rgb = ParseWordColor(spec.Get("color"), DefaultWordRgb, "color", fn);
+                size = WordNumber(spec, "size", size, 12, 64, fn);
+                spacing = WordNumber(spec, "spacing", spacing, -0.1, 1.0, fn);
+                duration = WordNumber(spec, "duration", duration, 0.2, 6.0, fn);
+                rise = WordNumber(spec, "rise", rise, -100, 200, fn);
+                x = WordNumber(spec, "x", x, -2000, 2000, fn);
+                y = WordNumber(spec, "y", y, -2000, 2000, fn);
+                scale = WordNumber(spec, "scale", scale, 0.5, 2.0, fn);
+                glow = WordNumber(spec, "glow", glow, 0, 2.0, fn);
             }
+
+            // A word plays over a battler in a battle and ends with it. Outside a battle there is nothing to float
+            // over, so nothing is queued and no HUD view is made only to drop it. The arguments are checked first,
+            // as always: a bad one stops the mod wherever it floats.
+            if (!_state.Battle) return DynValue.False;
+
+            var w = new ModHudWordTrigger
+            {
+                ModId = m.Id, Battler = battler, Text = text, Style = (ModHudWordStyle)style, Anchor = (ModHudWordAnchor)anchor,
+                Rgb = rgb, Size = (float)size, Spacing = (float)spacing, Duration = (float)duration, Rise = (float)rise,
+                X = (float)x, Y = (float)y, Scale = (float)scale, Glow = (float)glow, Seq = ++_hudWordSeq,
+            };
 
             // A new word for the same battler replaces the mod's queued one for it; a mod keeps at most
             // MaxHudWordsPerMod words waiting (its oldest goes first).
@@ -101,7 +112,7 @@ namespace FFXU.Modding
             var v = t.Get(key);
             if (v.IsNil()) return fallback;
             if (v.CastToNumber() is not double d || double.IsNaN(d) || double.IsInfinity(d))
-                throw new ScriptRuntimeException($"ffxu.float_word: '{key}' must be a number");
+                throw new ScriptRuntimeException($"{fn}: '{key}' must be a number");
             return Clamp(d, lo, hi);
         }
 

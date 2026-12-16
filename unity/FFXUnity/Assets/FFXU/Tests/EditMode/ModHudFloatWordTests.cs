@@ -77,7 +77,8 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "mod.toml"), "id = \"words\"\nname = \"words\"\nversion = \"1.0.0\"\napi = 32\nenabled = true\n");
             File.WriteAllText(Path.Combine(dir, "main.lua"),
                 "local n = 0\nffxu.on('update', function()\n  n = n + 1\n  " + body + "\nend)\n");
-            var host = new ModHost(new FakeServices(), new ModState());
+            // In a battle: a word plays over a battler in one, and ffxu.float_word answers false outside one
+            var host = new ModHost(new FakeServices(), new ModState { Battle = true });
             host.LoadAll(_modsDir, _bundledDir);
             Assert.That(host.Find("words").Running, Is.True, host.Find("words").Error);
             return host;

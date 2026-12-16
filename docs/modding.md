@@ -1603,7 +1603,9 @@ shown in Cinzel, upper case. The optional `spec` table:
 | `scale` | `1` | Grows or shrinks the whole thing (`0.5..2`). |
 | `glow` | `1` | The strength of the effect around the word: `0` leaves the word alone, `2` is twice as bright (`0..2`). |
 
-- It answers `true`, or `false` when every queue slot is taken by other mods (16 words at most wait at once).
+- It answers `true`. It answers `false` outside a battle (a word plays over a battler in one and ends with it: nothing is
+  queued for a battle that is not on) and when every queue slot is taken by other mods (16 words at most wait at once).
+  Either way the arguments are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
   screen when it starts is dropped: there is nothing to float over.
