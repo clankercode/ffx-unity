@@ -731,3 +731,21 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .message-bare.message-heavy .message-key-fill { white-space: nowrap; -unity-text-align: middle-left; }
 .message-bare.message-heavy .message-key { color: #ffe1aa; -unity-text-outline-width: 0; -unity-text-outline-color: rgba(0, 0, 0, 0); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
 .message-bare.message-heavy .message-keys-classic .message-key { color: #ffffff; }
+/* lane B403: a game text that names a button among its words (a tutorial, a prompt) draws the button as a run of the
+   line's own text, bold in the look's key colour (MessageView.Markup, KeyRunText), and this badge goes behind the run
+   (MessageView.Window.SyncRuns): the key hint's badge look at the line's size, its place set in code from the line's
+   baseline. In a bare heavy window the badges stand between the stroke layer and the fill, so a key's glyph has no
+   stroke of its own over its badge. Classic is the Classic badge (.message-key-runs-classic) */
+.message-key-runs { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.message-key-run {
+    position: absolute;
+    background-color: rgba(9, 26, 33, 0.92);
+    border-width: 1px;
+    border-color: #84c8ba;
+    border-radius: 3px;
+}
+.message-key-runs-classic .message-key-run {
+    background-color: rgba(24, 32, 48, 0.95);
+    border-color: #c8d8f0;
+    border-radius: 0;
+}
