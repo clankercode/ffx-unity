@@ -120,7 +120,8 @@ namespace FFXU.Runtime.Looks
     /// Oldroad bridge, mihn05, cast only its struts: the foliage look's plant cards). A triangle is overhead when walkable
     /// floor lies at least <see cref="Clearance"/> under its lowest corner, under its centre or, unless it is a steep wall
     /// face, under a corner. A part whose overhead triangles cover more than <see cref="PartMax"/> of the floor is a
-    /// ceiling or a dome; a room whose parts together roof more than <see cref="RoomMax"/> of it is indoors: neither casts.
+    /// ceiling or a dome; a room whose parts together (ceilings included) roof more than <see cref="RoomMax"/> of it is
+    /// indoors: neither casts, nor do the beams and lamps hung under the roof.
     /// </summary>
     internal static class OverheadCasters
     {
@@ -137,7 +138,8 @@ namespace FFXU.Runtime.Looks
         /// <summary>A part covering more than this share of the floor with overhead triangles is a ceiling or a dome.</summary>
         public const float PartMax = .25f;
 
-        /// <summary>A room whose overhead parts cover more than this share of its floor is indoors: nothing overhead casts.</summary>
+        /// <summary>A room whose overhead parts (ceilings and domes included) cover more than this share of its floor is
+        /// indoors: nothing overhead casts.</summary>
         public const float RoomMax = .5f;
 
         /// <summary>Whether the world-space triangle (a, b, c) hangs over the floor.</summary>
@@ -178,7 +180,8 @@ namespace FFXU.Runtime.Looks
         internal sealed class RoomPlan
         {
             public PartPlan?[] Parts = Array.Empty<PartPlan?>();
-            /// <summary>The share of the floor under all the kept parts' overhead triangles.</summary>
+            /// <summary>The share of the floor under all the non-sky parts' overhead triangles (ceilings included: a room
+            /// under one big ceiling is indoors even though the ceiling itself is not kept).</summary>
             public float RoomShare;
             /// <summary>Indoors (<see cref="RoomShare"/> over <see cref="RoomMax"/>): nothing overhead casts.</summary>
             public bool Roofed;
@@ -203,7 +206,9 @@ namespace FFXU.Runtime.Looks
                 room.Parts[p] = plan;
                 room.OverheadTriangles += plan.Triangles;
                 plan.Kept = !input.Sky && plan.Footprint <= PartMax;
-                if (plan.Kept) union.UnionWith(plan.Cells!);
+                // review B474: the roof counts every non-sky part, the ceilings PartMax drops too; counting only the
+                // kept parts let the beams under one big ceiling (bvyt10, djyt01, dome01) cast indoors
+                if (!input.Sky) union.UnionWith(plan.Cells!);
             }
             room.RoomShare = union.Contains(WholeFloor) ? 1 : Mathf.Min(1, union.Count / (float)floor.CellCount);
             room.Roofed = room.RoomShare > RoomMax;

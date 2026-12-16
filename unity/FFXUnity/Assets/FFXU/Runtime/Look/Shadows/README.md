@@ -93,8 +93,9 @@ so Classic draws exactly what it drew before.
   and transform): bridges, beams, arches, branches. A triangle counts when walkable floor lies at least
   `Clearance` (18 units, a person's height) under its lowest corner, judged at its centre or (for faces that are not
   steep walls) any corner. The walk mesh's blocked kinds (1, 14) are not floor. A part whose overhead triangles cover
-  more than `PartMax` (25%) of the floor is a ceiling or dome and is left out; a room whose remaining overhead parts
-  together cover more than `RoomMax` (50%) is roofed (indoors) and nothing overhead casts there. Sky parts,
+  more than `PartMax` (25%) of the floor is a ceiling or dome and is left out; a room whose non-sky overhead parts
+  (ceilings included) together cover more than `RoomMax` (50%) is roofed (indoors) and nothing overhead casts there,
+  so beams under one big ceiling cast nothing. Sky parts,
   bone-skinned and blend-shape parts, and plant submeshes foliage already casts (`DrawsPlantShadow`) are skipped. The
   cut is planned on a worker from the walk mesh and a snapshot of the parts' meshes; meshes are built about 1 ms a
   frame. Census over 224 rooms: uncast overhead triangles 382,936 → 253,231, rooms with any 196 → 117 (68 roofed);
