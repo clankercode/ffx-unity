@@ -18,6 +18,13 @@ or copy a report's saves.
    when scrolling which is unpleasant. we should make sure the left side is a constant height so we don't have that
    problem." (Scrolling the held list adds/removes the "↑ N more" row, so the panel grows by about 10 px.)
 
+5. `.scratch/owner-2026-12-16j/reports/2026-12-16_1945_omeg00_a/` (Settings › Graphics over a battle, build 216,
+   Classic look): "some of the spacing calculations with the chips are wrong so they're on the next line instead of
+   same line." Screenshot: the "Classic (Classic look)" / "Off (classic look)" chips beside Pyreflies and Path detail
+   drop under the row name, while Foliage, Vines, Shadows and Ambient occlusion keep theirs on the same line. Fix the
+   row layout for every settings row with a chip (name + chip measured together; the chip may shrink or the name
+   column grow, never wrap), with a test over all rows at the narrowest supported width.
+
 ## What is known
 
 - 1: `Runtime/UI/MessageView.cs` ~338 (the mark's triangle texture, built once) and ~2272 (B248: the game's

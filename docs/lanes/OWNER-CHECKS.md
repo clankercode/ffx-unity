@@ -2772,7 +2772,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
      her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
      out; Wedding dress still works.
-     Result:
+     Result: 2026-12-16 19:48 (build 216): "good that we have her wedding dress model in high poly in battle, looks a
+     lot better"; HD for every outfit in battle asked → B482.
 
 398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
      win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
