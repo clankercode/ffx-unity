@@ -44,6 +44,10 @@ namespace FFXU.Modding
         internal DynValue Fn;
         /// <summary>API 16: inline buttons on a button row (empty for a plain single-action row).</summary>
         public readonly List<ModMenuButton> Buttons = new List<ModMenuButton>();
+        /// <summary>API 35 (lane B422): a checkbox row (<c>ffxu.menu.toggle</c>). Confirm runs it and flips <see cref="Checked"/>.</summary>
+        public bool Toggle;
+        /// <summary>The checkbox's state: <c>checked</c> as it was registered, the handler's answer after each run.</summary>
+        public bool Checked;
     }
 
     public sealed partial class ModHost
@@ -103,6 +107,7 @@ namespace FFXU.Modding
             menu.Set("action", DynValue.NewCallback((c, a) => MenuAction(m, a), "action"));
             menu.Set("remove", DynValue.NewCallback((c, a) => MenuRemove(m, a), "remove"));
             if (m.Manifest.Api >= 16) Api16Menu(m, menu);
+            if (m.Manifest.Api >= 35) Api35Menu(m, menu); // lane B422
             ffxu.Set("menu", ReadOnly(m, menu, "ffxu.menu"));
 
             var cheats = new Table(script);
@@ -194,6 +199,7 @@ namespace FFXU.Modding
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
             m.LastRefusal = null;
+            if (action.Toggle) return RunToggle(m, action, actionId); // lane B422
             PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;

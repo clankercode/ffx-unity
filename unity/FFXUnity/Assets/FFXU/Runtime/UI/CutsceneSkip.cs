@@ -365,7 +365,7 @@ namespace FFXU.Runtime.UI
             s != null
             && !movieActive
             && !uiBlocked
-            && !s.World.PlayerControl
+            && !SceneHold.PlayerControl(s.World) // lane B444: a held scene (a recorded sphere) can be skipped
             && !s.World.Battle
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
@@ -696,7 +696,7 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
+            if (SceneHold.PlayerControl(s.World) && !s.World.MapChange && !s.World.SceneLoading)
             {
                 clearTap?.Invoke(ConfirmScan);
                 clearTap?.Invoke(PcMenuRouting.CancelScan);
@@ -715,7 +715,7 @@ namespace FFXU.Runtime.UI
             }
             _hasControlSince = false;
 
-            if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
+            if (SceneHold.PlayerControl(s.World) || s.World.MapChange || s.World.SceneLoading)
             {
                 ResetWaitingWindow();
                 return StopReason.None;

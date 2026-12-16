@@ -1,0 +1,135 @@
+// FFXU (lane B444, sphere-playback-control): a scene the game plays through a hidden walker is a cutscene.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Whether the game holds the scene while its control flag says the player has it. A recorded sphere's playback
+    /// (Yuna's sphere at the Mi'ihen agency, <c>is/isho0000</c>) runs its rail camera off an invisible walker: the
+    /// script makes the party leader the player, lifts it 50 units (<c>ChrSetOffset</c>), turns the menu off
+    /// (<c>CtrlSetByte1Bit4(0)</c>, the bit <c>AtelGetHyoukaMenuEnable</c> reads), hides the minimap and gives control
+    /// (<c>ControlEnable</c>). The game's control flag is then on for the whole scene, so FFXU took it for the field: the
+    /// player steered the walker (and with it the camera), click-to-move and the minimap came on, and a bug report
+    /// called it the field.
+    ///
+    /// The rule: the control flag is on, outside battles and room changes, no game menu is open (a menu's own
+    /// directions are never taken), the game refuses its menu (save availability 2, the game's own
+    /// <c>TOMenuTryOpen</c> test) and no player character has been drawn in the room for
+    /// <see cref="SettleUpdates"/> updates. In a real field scene the leader is drawn within a few updates of the room's
+    /// first frame (147 of 148 owner snapshots with control in the field; the one other is this scene), and once it has
+    /// been drawn for <see cref="SeenUpdates"/> updates in a row the room can't become held again, so a leader culled by
+    /// FFXU's own cameras or a menu briefly refused never takes the player's control away. A shorter draw (the walker on
+    /// the room's first update, before the script hides it) doesn't count; a leader drawn now always ends a hold.
+    /// </summary>
+    internal static class SceneHold
+    {
+        /// <summary>The save availability that says the game refuses its menu and saves here (<c>ffxu_save_availability</c>).</summary>
+        internal const int SaveBlocked = 2;
+
+        /// <summary>
+        /// Updates the rule must hold before the scene counts as held (1 s at 30 updates a second): a room's first
+        /// frames, before its leader is drawn, never take the player's keys away mid-walk.
+        /// </summary>
+        internal const uint SettleUpdates = 30;
+
+        /// <summary>
+        /// Updates in a row the leader must be drawn before the room counts as a field. The game draws a recorded
+        /// sphere's walker on the room's first update, before its script hides and lifts it (live, map 381); a field's
+        /// leader stays drawn.
+        /// </summary>
+        internal const uint SeenUpdates = 10;
+
+        /// <summary>The game holds the scene now: no player control from FFXU, the game's camera.</summary>
+        internal static bool Holds { get; private set; }
+
+        private static ushort _map = ushort.MaxValue;
+        private static string _level = "";
+        private static bool _leaderSeen, _counting, _told;
+        private static uint _since, _roomFirst, _drawnRun, _drawnLast;
+
+        /// <summary>The rule on one update's facts (see the class).</summary>
+        internal static bool Rule(bool playerControl, bool battle, bool mapChange, bool gameMenu, int saveAvailability,
+            bool leaderSeen) =>
+            playerControl && !battle && !mapChange && !gameMenu && saveAvailability == SaveBlocked && !leaderSeen;
+
+        /// <summary>A game menu is open (the main menu, a save screen, the sphere grid): its cursor reads the directions.</summary>
+        internal static bool GameMenu(Snapshot s) =>
+            s.Menus.MainMask != 0 || UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) || s.SphereGrid.Open;
+
+        /// <summary>Whether a player character is drawn (the game draws it: <see cref="GameStateView.Drawn"/>).</summary>
+        internal static bool LeaderDrawn(List<Actor> actors)
+        {
+            for (int i = 0; i < actors.Count; i++)
+                if (actors[i].Player && GameStateView.Drawn(actors[i])) return true;
+            return false;
+        }
+
+        /// <summary>The player has control as FFXU takes it: the game's flag, unless the game holds the scene.</summary>
+        internal static bool PlayerControl(World w) => w.PlayerControl && !Holds;
+
+        /// <summary>Takes this frame's snapshot and the game's save availability (once a frame, before input is read).</summary>
+        internal static void Tick(Snapshot? s, int saveAvailability)
+        {
+            if (s == null) { Clear(); return; }
+            var w = s.World;
+            if (w.Map != _map || !string.Equals(w.Level, _level, StringComparison.Ordinal))
+            {
+                _map = w.Map;
+                _level = w.Level;
+                _leaderSeen = false;
+                _counting = false;
+                _told = false;
+                _drawnRun = 0;
+                _roomFirst = s.Update;
+            }
+            bool drawn = !w.MapChange && LeaderDrawn(s.Actors);
+            // updates in a row, not frames: many frames show one update (a fast display, a held or paused game)
+            if (!drawn) _drawnRun = 0;
+            else if (_drawnRun == 0 || s.Update != _drawnLast) _drawnRun++;
+            _drawnLast = s.Update;
+            if (!_leaderSeen && _drawnRun >= SeenUpdates)
+            {
+                _leaderSeen = true;
+                if (!_told) { _told = true; Debug.Log($"ffx scene hold: map {w.Map} ({w.Event}): the leader drawn from update {s.Update + 1 - SeenUpdates} ({s.Update + 1 - SeenUpdates - _roomFirst} into the room, control {w.PlayerControl}): never held here"); }
+            }
+            // once a room: why a room with control and no leader drawn is not held (the facts the rule reads)
+            if (!_told && !_leaderSeen && w.PlayerControl && !w.Battle && !w.MapChange && s.Update - _roomFirst >= SettleUpdates
+                && (saveAvailability != SaveBlocked || GameMenu(s)))
+            {
+                _told = true;
+                Debug.Log($"ffx scene hold: map {w.Map} ({w.Event}): control with no leader drawn, not held: save availability {saveAvailability}, game menu {GameMenu(s)}");
+            }
+            bool was = Holds;
+            if (!Rule(w.PlayerControl, w.Battle, w.MapChange, GameMenu(s), saveAvailability, _leaderSeen || drawn))
+            {
+                _counting = false;
+                Holds = false;
+            }
+            else
+            {
+                if (!_counting) { _counting = true; _since = s.Update; }
+                Holds = s.Update - _since >= SettleUpdates;
+            }
+            if (Holds != was)
+                Debug.Log(Holds
+                    ? $"ffx scene hold: on at map {w.Map} ({w.Event}): the game gives control to a hidden walker with its menu off; FFXU keeps the player's directions and the game's camera"
+                    : $"ffx scene hold: off at map {w.Map} ({w.Event})");
+        }
+
+        /// <summary>Forgets the room (no game, or the tests).</summary>
+        internal static void Clear()
+        {
+            _map = ushort.MaxValue;
+            _level = "";
+            _leaderSeen = false;
+            _counting = false;
+            _told = false;
+            _drawnRun = 0;
+            Holds = false;
+        }
+    }
+}
