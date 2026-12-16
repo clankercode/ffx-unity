@@ -335,6 +335,41 @@ namespace FFXU.Tests
             Assert.That(driver.NextScan(s, true, false, false, 1.2), Is.EqualTo(EquipmentDriver.ScanConfirm));
             Assert.That(driver.Busy, Is.False);
         }
+        [Test]
+        public void DriverWalksNonWrappingGearListAndConfirmsOnTarget_OneCursorSoundPerWalk()
+        {
+        var rule = new CursorSoundWalkRule();
+            Assert.That(EquipmentDriver.ListStep(0, 3, 10, 0, 5), Is.EqualTo(EquipmentDriver.ScanDown));
+            Assert.That(EquipmentDriver.ListStep(3, 1, 10, 0, 5), Is.EqualTo(EquipmentDriver.ScanUp));
+            Assert.That(EquipmentDriver.ListStep(0, 8, 15, 0, 5), Is.EqualTo(EquipmentDriver.ScanR2));
+            Assert.That(EquipmentDriver.ListStep(10, 2, 15, 6, 5), Is.EqualTo(EquipmentDriver.ScanL2));
+            Assert.That(EquipmentDriver.ListStep(4, 4, 10, 0, 5), Is.EqualTo(0));
+
+            var driver = new EquipmentDriver();
+            var s = MakeState(listOpen: true, altMode: 0, cursor: 0);
+            uint upd = 10;
+            Assert.That(driver.ClickGearRow(2, s, 1.0), Is.True);
+
+            // Step 1: cursor 0 -> Down
+            s.Update = upd;
+            Assert.That(rule.Tap(driver.NextScan(s, true, false, false, 1.0, out bool q1), q1), Is.EqualTo(EquipmentDriver.ScanDown));
+            // Settle gate blocks immediate next call.
+            s.Update = upd + 1;
+            Assert.That(rule.Tap(driver.NextScan(s, true, false, false, 1.02, out bool q2), q2), Is.EqualTo(0));
+            // Game moved cursor to 1.
+            upd += EquipmentDriver.SettleUpdates;
+            s.Update = upd;
+            s.ListCursor = 1;
+            Assert.That(rule.Tap(driver.NextScan(s, true, false, false, 1.1, out bool q3), q3), Is.EqualTo(EquipmentDriver.ScanDown));
+            // Game moved cursor to 2 -> Confirm!
+            upd += EquipmentDriver.SettleUpdates;
+            s.Update = upd;
+            s.ListCursor = 2;
+            Assert.That(rule.Tap(driver.NextScan(s, true, false, false, 1.2, out bool q4), q4), Is.EqualTo(EquipmentDriver.ScanConfirm));
+            Assert.That(driver.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("EquipmentPageTests.cs.DriverWalksNonWrappingGearListAndConfirmsOnTarget");
+        }
+
 
         [Test]
         public void DriverSwitchesMembersWithShortestWrapAwareShouldersAndCancelsOpenListFirst()

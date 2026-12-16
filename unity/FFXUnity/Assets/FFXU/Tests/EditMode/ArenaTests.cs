@@ -676,5 +676,30 @@ namespace FFXU.Tests
                 count += CountVisualElements(node.hierarchy[i]);
             return count;
         }
+
+        [Test]
+        public void AWalkAcrossTheAreaGrid_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's, though the walk round the corner needs two taps.
+            var st = SampleAreaSelectState(targetRec: 10);
+            var driver = new ArenaDriver();
+            var rule = new CursorSoundWalkRule();
+            rule.Begin();
+            driver.ClickItem(21, allowConfirm: true, st, now: 1.0);
+            int first = rule.Tap(driver.NextScan(st, maskUp: true, blocked: false, playerActed: false, now: 1.0, out bool q1), q1);
+            Assert.That(first, Is.EqualTo(ArenaDriver.ScanDown).Or.EqualTo(ArenaDriver.ScanRight));
+            bool downFirst = first == ArenaDriver.ScanDown;
+            // the game's answer: one row down, or one column over
+            st.Update += 5;
+            st.TargetRec = (short)(downFirst ? 11 : 20);
+            int second = rule.Tap(driver.NextScan(st, true, false, false, 1.2, out bool q2), q2);
+            Assert.That(second, Is.EqualTo(ArenaDriver.ScanLeft).Or.EqualTo(ArenaDriver.ScanRight), "then across");
+            st.Update += 5;
+            st.TargetRec = 21;
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 1.4, out bool q3), q3), Is.EqualTo(0), "arrived: a first click never confirms");
+            Assert.That(driver.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("ArenaTests.AWalkAcrossTheAreaGrid_OneCursorSoundPerWalk");
+        }
+
     }
 }

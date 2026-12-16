@@ -498,6 +498,29 @@ namespace FFXU.Tests
             Assert.That(d.NextScan(notReady, true, false, false, 0), Is.EqualTo(0), "waits while the game takes no input");
             Assert.That(d.Busy, Is.True);
         }
+        [Test]
+        public void TheDriverWaitsForTheGameAndDropsItsGoalWhenThePlayerActs_OneCursorSoundPerWalk()
+        {
+        var rule = new CursorSoundWalkRule();
+            var d = new ExtraMenusDriver();
+            var s = List(ExtraWhere.Abilities, 0, 5);
+            s.Update = 100;
+            rule.Begin(); d.ClickRow(3, s, 0);
+            Assert.That(rule.Tap(d.NextScan(s, open: true, blocked: false, playerActed: false, now: 0, out bool q1), q1), Is.EqualTo(ExtraMenusDriver.ScanDown));
+            s.Update = 101; s.ListCursor = 1;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 0.01, out bool q2), q2), Is.EqualTo(0), "settles a few updates between taps");
+            s.Update = 100 + ExtraMenusDriver.SettleUpdates;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 0.1, out bool q3), q3), Is.EqualTo(ExtraMenusDriver.ScanDown));
+            s.Update += ExtraMenusDriver.SettleUpdates; s.ListCursor = 2;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, playerActed: true, now: 0.2, out bool q4), q4), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False, "the player's own key wins");
+            var notReady = List(ExtraWhere.Abilities, 0, 5); notReady.Ready = false;
+            rule.Begin(); d.ClickRow(2, notReady, 0);
+            Assert.That(rule.Tap(d.NextScan(notReady, true, false, false, 0, out bool q5), q5), Is.EqualTo(0), "waits while the game takes no input");
+            Assert.That(d.Busy, Is.True);
+            rule.AssertOneCursorSoundPerWalk("AeonsPageTests.cs.TheDriverWaitsForTheGameAndDropsItsGoalWhenThePlayerActs");
+        }
+
 
         [Test]
         public void TheSituationComesFromTheRecord()

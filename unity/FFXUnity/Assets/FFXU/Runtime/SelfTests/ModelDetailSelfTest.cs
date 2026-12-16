@@ -573,13 +573,16 @@ namespace FFXU.Runtime
 
             LogDiagnostics(world, snap, inBattle);
 
-            // Battle rule assertion: in battle, NO actor may ever be swapped to FFX c10x (FFX-2 x2_* swaps are allowed).
+            // Battle rule assertion: in battle, no actor is swapped to a field-only c10x model. Outfit swaps (x2_*, the
+            // wedding dress) are allowed, and so is the battle's own pick (review B481: B482 shows Yuna's and Rikku's
+            // c102/c107 in Remastered battle, so the old "no c10x" rule refused c107 unless --x2-rikku=on).
             if (inBattle)
             {
                 foreach (var a in snap.Actors)
                 {
                     string? vis = world.VisualModelName(a.Slot);
-                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot) && !ModelDetailSettings.IsCanonicalSwapModel(vis))
+                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot) && !ModelDetailSettings.IsCanonicalSwapModel(vis)
+                        && !string.Equals(vis, ModelDetailSettings.ResolveModel(a.Model, inBattle: true), StringComparison.OrdinalIgnoreCase))
                     {
                         if (paused) host.Game?.SetPaused(false);
                         Finish(false, $"battle rule violated: {a.Model}#{a.Slot} was swapped to {vis} in battle");
