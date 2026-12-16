@@ -1617,6 +1617,13 @@ namespace FFXU.Modding
         public static float WatermarkBlurRadius(float fontSizePx) =>
             Mathf.Max(1.5f, fontSizePx * WatermarkBlurRatio);
 
+        /// <summary>
+        /// Lane B429: the Gaussian sigma (panel px) of the blur filter over a whole watermark word. The SDF shadows
+        /// soften only the glyph edges (the text shader keeps the face crisp); this blurs what is drawn.
+        /// </summary>
+        public const float WatermarkFilterRatio = 0.11f;
+        public static float WatermarkFilterSigma(float fontSizePx) => Mathf.Max(1f, fontSizePx * WatermarkFilterRatio);
+
         /// <summary>Offset (panel px) and shadow alpha for ring copy <paramref name="ringIdx"/> (0..7) of a soft watermark.</summary>
         public static void WatermarkRingCopy(int ringIdx, float fontSizePx, out float ox, out float oy, out float shadowAlpha)
         {
