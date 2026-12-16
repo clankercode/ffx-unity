@@ -27,8 +27,9 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle
-    {
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
+        IModPartyProgress, IModJechtSpheres
+{
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
         public const double Debounce = 0.25, PollEvery = 2.0;
@@ -51,13 +52,38 @@ namespace FFXU.Modding
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
         private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
-        private struct SmoothHeadCache
+        /// <summary>
+        /// Lane B412: a battler's drawn place this frame: its head as canvas fractions (x and y from the top left
+        /// edge) and how far away it is, and its root (its feet) for the middle of its body: viewport x and y (y up
+        /// from the bottom edge). Lane B452: kept a moment after the battler leaves the screen (<see cref="LastDrawnHeads"/>).
+        /// </summary>
+        public struct SmoothHeadCache
         {
             public bool Valid;
             public float X, Y, Depth;
+            /// <summary>Where the battler's root (its feet) is drawn, for the middle of its body: viewport x and y (y up from the bottom edge).</summary>
+            public bool HasBody;
+            public float BodyX, BodyY;
+
+            /// <summary>Where a float word over this battler goes on a canvas of <paramref name="canvasW"/> x <paramref name="canvasH"/> pixels.</summary>
+            internal void Points(float canvasW, float canvasH, out HudBattlerPoints pt)
+            {
+                pt = default;
+                pt.HeadX = X * canvasW;
+                pt.HeadY = Y * canvasH;
+                pt.Depth = Depth;
+                bool hasBody = HasBody && BodyX >= -0.5f && BodyX <= 1.5f && BodyY >= -0.5f && BodyY <= 1.5f;
+                BattlerCentre(pt.HeadX, pt.HeadY, hasBody, BodyX * canvasW, (1f - BodyY) * canvasH,
+                    out pt.CentreX, out pt.CentreY, out pt.Reach);
+            }
         }
         private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
+        /// <summary>Lane B452: where each battler was last drawn, for a word over one that has just left the screen.</summary>
+        private readonly LastDrawnHeads _lastHeads = new LastDrawnHeads();
         private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
+        private ModHudView.BattlerPointsProvider _smoothPointsDelegate;
+        /// <summary>Lane B412: the HUD view exists only while a float word plays (no mod has a HUD group or a badge).</summary>
+        private bool _hudViewForWords;
         private int _smoothMap = -1;
         private bool _smoothBattle;
         /// <summary>Self-test toggle: bypasses anchor smoothing to measure raw vs smoothed jitter in the same battle.</summary>
@@ -106,6 +132,10 @@ namespace FFXU.Modding
         /// self-test).</summary>
         public string DrawnTitle(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.Drawn(w) : null;
+        /// <summary>Lane B460: a drawn window's fold mark: true open (points down), false folded (points right), null when
+        /// it has no mark or isn't drawn (for the self-tests).</summary>
+        public bool? DrawnFold(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.DrawnFold(w) : null;
         /// <summary>Live panel worldBound of a shown mod window, or null when hidden (for self-tests).</summary>
         internal Rect? DrawnWorldBound(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.WorldBoundOf(w) : null;
@@ -126,6 +156,180 @@ namespace FFXU.Modding
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
+        /// <summary>
+        /// Lane B412: where <paramref name="battler"/> is drawn on a canvas of <paramref name="canvasW"/> x
+        /// <paramref name="canvasH"/> pixels (its head, the middle of its body and half its drawn height), for a float
+        /// word that plays over it. False when the battler is not on screen, unless it left the screen within the last
+        /// second (lane B452): then where it was last drawn.
+        /// </summary>
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, out HudBattlerPoints pt) =>
+            TryGetBattlerPoints(battler, canvasW, canvasH, Time.realtimeSinceStartupAsDouble, out pt);
+
+        /// <summary>
+        /// The same, asked at <paramref name="now"/> (real time since start-up). Lane B452: a battler that is not on
+        /// screen now still answers with where it was last drawn while that was within <see cref="LastDrawnHeads.GraceSeconds"/>.
+        /// A fiend that dies while one long frame runs (the hit's sound banks load) is gone from the battler list by
+        /// the next frame, and the word a mod floats over it then (CAPTURED over a captured fiend) was dropped: there
+        /// was nothing to float over. The kept place is the battler's own: a fiend of another kind listed under the
+        /// same number since is not given it (review of lane B452).
+        /// </summary>
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt)
+        {
+            pt = default;
+            if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
+            {
+                _smoothHeads[battler].Points(canvasW, canvasH, out pt);
+                return true;
+            }
+            if (TryGetSmoothedHead(battler, canvasW, canvasH, out pt.HeadX, out pt.HeadY, out pt.Depth))
+            {
+                pt.CentreX = pt.HeadX;
+                pt.CentreY = pt.HeadY;
+                pt.Reach = 0f;
+                return true;
+            }
+            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, now, ListedMonsterId(battler), out var last))
+            {
+                last.Points(canvasW, canvasH, out pt);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B452: the kind of the fiend listed under battler number <paramref name="battler"/> now
+        /// (<see cref="ModBattler.MonsterId"/>): 0 when none is listed there, when it is a party member or an aeon, or
+        /// when no kind was read. Asked only for a battler that is neither drawn nor on screen this frame. The list is
+        /// a plain array of structs: nothing is allocated.
+        /// </summary>
+        private int ListedMonsterId(int battler)
+        {
+            var list = _state.Battlers;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Index == battler) return list[i].MonsterId;
+            return 0;
+        }
+
+        /// <summary>
+        /// Lane B452, for the EditMode tests (they reach no internals of this assembly): the same lookup at
+        /// <paramref name="now"/>, and a battler's last drawn place as <see cref="Screen2"/> keeps it: for the battler
+        /// listed under that number, with its kind.
+        /// </summary>
+        public bool TryGetBattlerPointsForTest(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt) =>
+            TryGetBattlerPoints(battler, canvasW, canvasH, now, out pt);
+        public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) =>
+            _lastHeads.Remember(battler, now, head, ListedMonsterId(battler));
+
+        /// <summary>
+        /// Lane B452: the frame's battle flag and room, before any battler place is kept for the frame. When the
+        /// battle flag changed since the last frame, or the room changed after the first frame, every kept place and
+        /// smoothed anchor is forgotten: battler numbers start over with a battle, and a room change leaves a battle
+        /// (or loads a save in one). The first frame only notes them.
+        /// </summary>
+        private void BattlePlaceFrame(bool inBattle, int map)
+        {
+            if (_smoothBattle != inBattle || (_smoothMap >= 0 && map != _smoothMap))
+            {
+                _smoothBattle = inBattle;
+                _smoothMap = map;
+                ForgetBattlerPlaces();
+            }
+            else if (_smoothMap < 0)
+            {
+                _smoothMap = map;
+            }
+        }
+
+        /// <summary>Every smoothed anchor and every kept last drawn place (the battle or the room changed).</summary>
+        private void ForgetBattlerPlaces()
+        {
+            _anchorSmoother.Clear();
+            Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
+            _lastHeads.Clear();
+        }
+
+        /// <summary>Lane B452 review, for the EditMode tests: <see cref="BattlePlaceFrame"/>, the rule the frames give it.</summary>
+        public void BattlePlaceFrameForTest(bool inBattle, int map) => BattlePlaceFrame(inBattle, map);
+
+        /// <summary>Lane B452, for the live check's log line: how long ago <paramref name="battler"/> was last drawn (NaN: never in this battle).</summary>
+        internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>
+        /// The middle of a battler from its head and its root (feet) on screen: a little below half way down (a body's
+        /// weight sits low) and half its height in pixels as the reach of an effect drawn around it. A battler whose
+        /// root is not drawn, or is not below its head, is taken at its head (reach 0: the caller's default).
+        /// </summary>
+        public static void BattlerCentre(float headX, float headY, bool hasBody, float bodyX, float bodyY,
+            out float x, out float y, out float reach)
+        {
+            if (!hasBody || bodyY <= headY + 4f)
+            {
+                x = headX;
+                y = headY;
+                reach = 0f;
+                return;
+            }
+            x = (headX + bodyX) * 0.5f;
+            y = headY + (bodyY - headY) * 0.56f;
+            reach = (bodyY - headY) * 0.5f;
+        }
+
+        private ModHudView NewHudView()
+        {
+            _smoothHeadDelegate ??= TryGetSmoothedHead;
+            _smoothPointsDelegate ??= TryGetBattlerPoints;
+            _wordsSeen = _wordsDroppedSeen = 0;
+            return new ModHudView(_host) { SmoothedHead = _smoothHeadDelegate, BattlerPoints = _smoothPointsDelegate };
+        }
+
+        /// <summary>
+        /// Lane B412: whether the HUD view is needed: a mod has a HUD group or a badge, or a float word is waiting or
+        /// playing.
+        /// </summary>
+        public static bool HudViewWanted(int groups, int badges, int words) => groups > 0 || badges > 0 || words > 0;
+
+        /// <summary>
+        /// Lane B412: the view made only for float words may go once nothing needs a view: no HUD group, no badge, no
+        /// word waiting, and nothing of the view still on screen (<paramref name="transient"/>: a word playing, a float
+        /// outliving its bar, a fading group).
+        /// </summary>
+        public static bool HudViewForWordsMayGo(int groups, int badges, int words, bool transient) =>
+            groups == 0 && badges == 0 && words == 0 && !transient;
+
+        /// <summary>Lane B412: a view made only for float words (no mod had a HUD group or a badge when it was made).</summary>
+        public static bool HudViewOnlyForWords(int groups, int badges) => groups == 0 && badges == 0;
+
+        /// <summary>
+        /// Lane B412: whether the runtime's HUD view goes this frame. Only a view that is there (<paramref name="hasView"/>)
+        /// and was made only for float words (<paramref name="forWords"/>) can go, and only once nothing needs a view
+        /// (<see cref="HudViewForWordsMayGo"/>). Once a HUD group or a badge has used such a view it is a view like any
+        /// other's and stays: <paramref name="forWords"/> is cleared, so the next of them does not make the view again.
+        /// </summary>
+        public static bool HudViewGoes(bool hasView, ref bool forWords, int groups, int badges, int words, bool transient)
+        {
+            if (!hasView || !forWords) return false;
+            if (!HudViewOnlyForWords(groups, badges)) forWords = false;
+            return forWords && HudViewForWordsMayGo(groups, badges, words, transient);
+        }
+
+        /// <summary>
+        /// Lane B412, for the live check: float words started since the mods came on, and words dropped because their
+        /// battler was not on screen when they arrived (over every HUD view there has been).
+        /// </summary>
+        internal int FloatWordsStarted { get; private set; }
+        internal int FloatWordsDropped { get; private set; }
+        private int _wordsSeen, _wordsDroppedSeen;
+
+        /// <summary>After a view's tick: takes its word counts (they only go up while the view lives) into the run's.</summary>
+        private void CountFloatWords()
+        {
+            if (_hudView == null) return;
+            FloatWordsStarted += _hudView.FloatWordsStarted - _wordsSeen;
+            _wordsSeen = _hudView.FloatWordsStarted;
+            FloatWordsDropped += _hudView.FloatWordsDropped - _wordsDroppedSeen;
+            _wordsDroppedSeen = _hudView.FloatWordsDropped;
+        }
+
         internal bool TryGetSmoothedHead(int battler, float canvasW, float canvasH, out float x, out float y, out float depth)
         {
             if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
@@ -264,11 +468,17 @@ namespace FFXU.Modding
             bool wanted = Wanted();
             if (!wanted)
             {
+                _saveLoaded = false;
                 if (_on) TurnOff();
                 TickBuiltInBadgesOnly();
                 return;
             }
-            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s)
+            {
+                _saveLoaded = false;
+                return;
+            }
+            _saveLoaded = SaveLoaded(s);
             if (!_on) TurnOn();
             double now = Time.realtimeSinceStartupAsDouble;
             _host.BeginFrame();
@@ -342,6 +552,8 @@ namespace FFXU.Modding
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
             Look();
             Pickups();
+            EquipMarks();
+            _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -350,16 +562,29 @@ namespace FFXU.Modding
             {
                 _windows.SetNameEntry(nameEntryOpen, passwordOpen);
                 _windows.SetSphere(_sphereOpen);
+                // lane B422: "pc_menu" windows stay over FFXU's Esc menu alone (a movie, the map, a save screen or the game's
+                // own Esc menu hides them with the rest)
+                _windows.SetPcMenu(pcMenu, _state.Movie || Runtime.RoomMap.MapView.Active || StateOverlay.FullOpen || escMenu
+                    || (GameHost.Instance?.Game?.SaveScreen > 0 && !_sphereOpen));
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _host.Badges.SyncBuiltIns(_state, _state.Classic);
-            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0))
+            int groups = _host.HudGroups.Count, badges = _host.Badges.Badges.Count, words = _host.HudWords.Count;
+            if (_hudView == null && HudViewWanted(groups, badges, words))
             {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
+                // Lane B412: a view made only for float words goes again once nothing needs it
+                _hudViewForWords = HudViewOnlyForWords(groups, badges);
+                _hudView = NewHudView();
             }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            CountFloatWords();
+            if (HudViewGoes(_hudView != null, ref _hudViewForWords, _host.HudGroups.Count, _host.Badges.Badges.Count,
+                _host.HudWords.Count, _hudView != null && _hudView.HasTransientContent(now)))
+            {
+                _hudView.Dispose();
+                _hudView = null;
+                _hudViewForWords = false;
+            }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
@@ -379,7 +604,7 @@ namespace FFXU.Modding
             {
                 _state.Battle = false;
                 if (_state.Battlers.Count > 0) _state.Battlers.Clear();
-                if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); }
+                if (_smoothBattle) { _smoothBattle = false; ForgetBattlerPlaces(); }
                 if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
                 if (_hudView != null)
                 {
@@ -405,12 +630,7 @@ namespace FFXU.Modding
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool baseHidden = BaseWindowsHidden(s);
             bool paused = game.IsPaused || s.World.Paused;
-            if (_hudView == null && _host.Badges.Badges.Count > 0)
-            {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
-            }
+            if (_hudView == null && _host.Badges.Badges.Count > 0) _hudView = NewHudView();
             _hudView?.Tick(s, baseHidden || nameEntryOpen, battle: true, gameMenu: mainMenu,
                 Time.realtimeSinceStartupAsDouble, paused: paused, windows: null);
         }
@@ -497,6 +717,7 @@ namespace FFXU.Modding
             _windows = null;
             _hudView?.Dispose();
             _hudView = null;
+            _hudViewForWords = false;
             _lastMap = -1;
             _lastTurn = -1;
             _wasBattle = false;
@@ -602,7 +823,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = w.PlayerControl;
+            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
@@ -966,18 +1187,7 @@ namespace FFXU.Modding
         /// hidden battle-camera actors and off-screen enemies report <see cref="ModBattler.OnScreen"/> false).</summary>
         private void Screen2(Snapshot s)
         {
-            bool inBattle = s.World.Battle;
-            if (_smoothBattle != inBattle || (_smoothMap >= 0 && s.World.Map != _smoothMap))
-            {
-                _smoothBattle = inBattle;
-                _smoothMap = s.World.Map;
-                _anchorSmoother.Clear();
-                Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
-            }
-            else if (_smoothMap < 0)
-            {
-                _smoothMap = s.World.Map;
-            }
+            BattlePlaceFrame(s.World.Battle, s.World.Map);
             var list = _state.Battlers;
             if (list.Count == 0) return;
             var cam = Ui.Camera;
@@ -993,6 +1203,8 @@ namespace FFXU.Modding
             var battleView = BattleData.Shared.View;
             float pxW = cam != null ? Mathf.Max(1f, cam.pixelWidth) : 1920f;
             float pxH = cam != null ? Mathf.Max(1f, cam.pixelHeight) : 1080f;
+            // Lane B452: the frame's time, kept with each place, for a word over a battler that has just left the screen
+            double now = Time.realtimeSinceStartupAsDouble;
             Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
             for (int i = 0; i < list.Count; i++)
             {
@@ -1034,13 +1246,18 @@ namespace FFXU.Modding
                             {
                                 var rawPx = new Vector2(smoothVp.x * pxW, (1f - smoothVp.y) * pxH);
                                 var smPx = _anchorSmoother.StepScreen(mb.Index, rawPx, cut);
-                                _smoothHeads[mb.Index] = new SmoothHeadCache
+                                var head = new SmoothHeadCache
                                 {
                                     Valid = true,
                                     X = smPx.x / pxW,
                                     Y = smPx.y / pxH,
                                     Depth = smoothVp.z > 0f ? smoothVp.z : 10f,
+                                    HasBody = hasBody && bodyVp.z > 0f,
+                                    BodyX = bodyVp.x,
+                                    BodyY = bodyVp.y,
                                 };
+                                _smoothHeads[mb.Index] = head;
+                                _lastHeads.Remember(mb.Index, now, head, mb.MonsterId);
                             }
                         }
                     }
@@ -1109,6 +1326,36 @@ namespace FFXU.Modding
             foreach (var (text, count, kind) in _pickups)
                 _host.Fire(ModEvent.ItemGot, text, count, kind switch { 0 => "gil", 2 => "item", 5 => "equipment", 10 => "key_item", _ => "other" });
             _pickups.Clear();
+        }
+
+        /// <summary>equip_mark_changed (lane B449): the marks set since the frame before, raised here from the store's queue.</summary>
+        private void EquipMarks() => _host.FirePendingEquipMarks(FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.Current);
+
+        /// <summary>
+        /// Whether a save is in play in <paramref name="snapshot"/>. A mod sets a mark only then: with no game, or
+        /// on the title, the equipment table still holds the last game's gear.
+        /// </summary>
+        public static bool SaveLoaded(FFXU.Api.Snapshot? snapshot) =>
+            snapshot != null && snapshot.Save.Valid
+            && !FFXU.Runtime.EquipmentMarks.AutoSaleMarks.OnTitle(snapshot);
+
+        /// <summary>Whether a save is in play this frame (<see cref="SaveLoaded"/>): <c>ffxu.equip_marks.set</c> needs one.</summary>
+        private bool _saveLoaded;
+
+        private byte[] _gearRecord;
+
+        /// <summary>Lane B449: the piece in a g_Equipment slot for <c>ffxu.equip_marks.set</c>, read from the game now.</summary>
+        public bool TryGetGear(int slot, out FFXU.Runtime.EquipmentMarks.GearIdentity gear)
+        {
+            gear = default;
+            if (!_saveLoaded) return false;   // no save in play: the table holds the last game's gear
+            if (slot < 0 || slot >= FFXU.Runtime.EquipmentMarks.GearIdentity.MaxSlots) return false;
+            var game = GameHost.Instance?.Game;
+            if (game == null) return false;
+            _gearRecord ??= new byte[22];
+            return game.EquipmentRecord(slot, _gearRecord)
+                && (gear = new FFXU.Runtime.EquipmentMarks.GearIdentity((ushort)slot,
+                    FFXU.Runtime.EquipmentMarks.GearFingerprint.FromTableRecord(_gearRecord))).Valid;
         }
 
         private void OnPickup(PickupClaim c, string text)
@@ -1359,6 +1606,9 @@ namespace FFXU.Modding
             {
                 string whole = _host != null ? _host.ToastWhole(modId) : "";
                 ModActions.SetNote(whole.Length > 0 ? whole : text);
+                // lane B422: the same, whole, in the mod's output box (ModOutputView)
+                string said = _host != null ? _host.ToastOutput(modId) : "";
+                ModActions.AddOutput(modId, said.Length > 0 ? said : text, error);
             }
         }
 
@@ -1784,6 +2034,8 @@ namespace FFXU.Modding
                         Label = a.Label,
                         Description = a.Description,
                         SectionId = a.SectionId,
+                        Toggle = a.Toggle,
+                        Checked = a.Checked,
                         Run = a.Buttons.Count == 0 ? (Func<string>)(() => WhyNot(modId, () => _host.RunAction(modId, actionId))) : null,
                     };
                     foreach (var b in a.Buttons)
@@ -2002,6 +2254,9 @@ namespace FFXU.Modding
             if (!_state.Battle)
             {
                 _lastAutoBattleTurnSeq = 0;
+                // Build 208: the flag was only ever set in a battle, so after one fought with F4 on it stayed true in the
+                // field and every game update went on fetching the record (and failing with it, see FfxGame.Battle.cs).
+                BattleData.AutoBattleWanted = false;
                 return;
             }
             // BattleData fetches the record only in frames that need it: with F4 off and nobody holding the
@@ -2227,6 +2482,37 @@ namespace FFXU.Modding
             return game.PrimersKnown();
         }
 
+        // ---- API 37 (lane B436): the Jecht Spheres the rooms' event scripts place -----------------------------------
+
+        /// <summary>Rows a <see cref="JechtSpheres"/> call reads: no room's script places many spheres.</summary>
+        private const int JechtRows = 16;
+        private readonly FfxGame.JechtSphere[] _jechtRows = new FfxGame.JechtSphere[JechtRows];
+
+        public int JechtSpheres(int map, ModJechtSphere[] into)
+        {
+            if (into == null || into.Length == 0) return -1;
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
+            int n = game.ReadJechtSpheres(map, _jechtRows);
+            if (n < 0) return n;
+            int rows = Math.Min(Math.Min(n, JechtRows), into.Length);
+            for (int i = 0; i < rows; i++)
+            {
+                var s = _jechtRows[i];
+                into[i] = new ModJechtSphere { X = s.X, Y = s.Y, Z = s.Z, Bit = (int)s.Bit, Taken = s.IsTaken, Shown = s.IsShown };
+            }
+            return n;
+        }
+
+        public int JechtSphereProgress(out int taken, out int total, out int mask)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game })
+            {
+                taken = total = mask = 0;
+                return 0;
+            }
+            return game.ReadJechtSphereProgress(out taken, out total, out mask);
+        }
+
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------
 
         public ModMapFogState ReadMapFog()
@@ -2358,6 +2644,38 @@ namespace FFXU.Modding
                     return 1;
                 default: return -1;
             }
+        }
+
+        private PartyApEntry[] _partyAp;
+
+        /// <summary>
+        /// Lane B422 (mod API 35): the party's progress for <c>ffxu.party.progress()</c>, read from the game's own party data
+        /// where it keeps it (the AP table of the party block), by index, into <paramref name="into"/> (the names as the save
+        /// has them). False when there is nothing to read. Allocates nothing while the names stay.
+        /// </summary>
+        public bool ReadPartyProgress(ModPartyProgress[] into)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || !s.Save.Valid)
+                return false;
+            _partyAp ??= new PartyApEntry[FfxGame.PartyApCount];
+            if (game.PartyApProgress(_partyAp) < 1) return false;
+            int n = Math.Min(into.Length, Math.Min(ModPartyProgress.Members, s.Save.Members.Count));
+            for (int i = 0; i < n; i++)
+            {
+                var p = s.Save.Members[i];
+                var e = _partyAp[i];
+                into[i] = new ModPartyProgress
+                {
+                    Index = i,
+                    Name = MemberName(game, i, p.Name),
+                    Joined = p.Joined,
+                    Slv = e.SlvAvailable,
+                    SlvSpent = e.SlvSpent,
+                    Ap = (int)Math.Min(e.ApTowardNext, int.MaxValue),
+                    ApNext = (int)Math.Min(e.NextSlvTotalAp, int.MaxValue),
+                };
+            }
+            return true;
         }
 
         public IReadOnlyList<ModMember> Members()

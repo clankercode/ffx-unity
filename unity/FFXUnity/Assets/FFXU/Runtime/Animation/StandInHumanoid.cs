@@ -157,8 +157,7 @@ namespace FFXU.Runtime.Animation
             m.SetVector("_MaterialColour", new Vector4(colour.r, colour.g, colour.b, 1f));
             m.SetVector("_VertexColour", Vector4.one);
             m.SetFloat("_AlphaThreshold", 0f);
-            m.SetFloat(ClassicMaterials.CardCoreCutId, ClassicMaterials.CardCoreDisabled);
-            m.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, false);
+            ClassicMaterials.SetCardCore(m, false);
             return m;
         }
 

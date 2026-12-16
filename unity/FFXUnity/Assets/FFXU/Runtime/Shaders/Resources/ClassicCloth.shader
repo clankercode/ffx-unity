@@ -244,5 +244,26 @@ Shader "FFXU/Classic/Cloth"
             #include "../ClassicSurface.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            // lane B438: the card core's depth and normal in the SSAO prepass (ClassicPost draws it after URP's
+            // depth-normals prepass while SSAO is on), so the core is shaded like the opaque body. Placed last.
+            Name "FFXU_CardCoreDepthNormals"
+            Tags { "LightMode"="FFXU_CardCoreDepthNormals" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_DEPTH_NORMALS 1
+            #define FFXU_CARD_CORE 1
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #define FFX_CHARACTER 1
+            #define FFX_CLOTH 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
     }
 }

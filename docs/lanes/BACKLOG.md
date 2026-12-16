@@ -16,6 +16,20 @@ sets up the native edit queue, `ffxu.save` reads and `ffxu.cheats.save_*` writes
   same bits).
 - **Slice 5: blitzball.** Players, contracts, techs, levels, league and tournament state (B384/B389 readers).
 
+## Mods
+
+- **Choose the field walking model** (owner, 2026-12-16 19:5x): "a plugin to choose the character model used in the
+  overworld (for walking around). In via purifico we get yuna as the walkable model, so it should be possible and
+  hopefully easy. This task also includes any lua API extensions required." A bundled Lua mod (Lua first) with a
+  Settings › Mods row or an Esc › Mods action to pick who the player walks as in the field: any party member (Tidus,
+  Yuna, Auron, Wakka, Lulu, Kimahri, Rikku), and their outfits where FFXU has them (FFX-2 swaps, B439 wedding dress).
+  Where to start: the game's own leader swap in Via Purifico (bvyt rooms put Yuna in control: find which script or
+  field variable picks the controlled character, and whether its walk/run motions and collision come with it);
+  B438/B439 `RetargetRig` canonical swaps for outfits; B414/B252 menu models. Grow the API as needed (e.g.
+  `ffxu.field.leader_model()` / `set_leader_model(id)`, a `leader_changed` event), with sandbox limits, a revert on
+  cutscenes and story scenes that need Tidus (or say why not), saves unchanged, and HD/Classic both. Also gives B439
+  follow-up (b), a self-test that walks a chosen member for field clips. Runner: Opus high (native/script research).
+
 ## Dev tools
 
 - **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
@@ -2400,6 +2414,12 @@ and room). Grouped by cause; started lanes first.
   or build no longer waits for a 5-6 min test run. Same 679 tests in the same order, same output lines and exit codes.
   Follow-ups: one combined failure summary when unit and doc tests both fail under `--no-fail-fast`; a future
   `CARGO_BIN_EXE_*` or dylib test dependency would need copying too (none today).
+- **release.sh menu-open busy-box excuse (release 221, 2026-12-17):** the x-boss check failed both tries on the bug
+  report's longest frame (21.4 ms, gate 18 ms). release.sh excuses only the `open_cold`/`open_warm` gates on a busy
+  x-boss, so no `.ok` was written. The lead reran on x-left `--exclusive` (player 1afc1bf48): try 1 cold open 9.3 ms
+  (gate 6), tries 2 and 3 PASS (cold 5.6/4.0, warm 1.7/2.2, bug report 15.5/13.9 ms); logged as a timing flake and
+  the pass marker written by hand. Fix: let the busy-box rule cover the `bug_report` gate too, or rerun the check on
+  x-left by itself, so a flake no longer needs a hand-written marker.
 
 ## Multiplayer rules to copy (from ffx-multiplayer)
 
@@ -3899,6 +3919,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
   after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
   tests once and pass on a clean rerun.
+  Seen again 2026-12-16 in batch 89's post-land (1 of 303, B477 jecht-sphere-count); passed alone (1/1).
 - B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
   White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
   Owner check 384. No follow-ups.
@@ -3960,3 +3981,306 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
   load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
   (d) mirror the native forced-end line into the Unity log.
+- B439 yuna-wedding-outfit LANDED 4c224f315 (Opus-high review: land with follow-ups, no fixes; ids checked from game
+  data: c121/c043 are the dress, c122/c044 Seymour's; tests fail first shown; batch 63 POSTLAND OK 470/479, 9
+  skipped). Owner check 397. Follow-ups: (a) authored cloth chain for the dress's back panel (with B438
+  costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
+  for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
+  devsave 105, a +10 mesh leak-test blip once.
+- B430 results-stolen LANDED 43a3ac305 (glm54-high review: land with follow-ups; fixes 389e80b5c long band vs held
+  list at 150%, bce0398fe counts above 255, self-test fixes 490921699/3d8c01524/b1208fb72/bdb87478f/e64d1e1d8/
+  5e917b515/82a57015c/fe19890c8; native 966/0/4, batch 64 POSTLAND OK 345/345, sweep 3/3). Owner check 398.
+  Follow-ups: (a) results with seven characters and eight items don't fit at UI 150% on 16:9 (item row 533 vs column
+  509; needs a row fit or a "more" line) and the seven-character exchange tray sometimes overruns at 150%; (b) empty
+  "AP earned" heading on a page with no AP rows; (c) not run live: Mug, 99 count, several thieves, multipart gap,
+  game over / room change resets; (d) ComputeHeldChromeHeight leaves the title's 4 px margin out; (e) battle UI
+  self-test misses results on a busy box; (f) tmc/xleft.sh should clean up dead launches' virtual displays when the
+  home disk fills (x-left home at 100%, 2026-12-16).
+- B412 capture-float LANDED 3ca33083b (merge 5f44044a8; glm54-high review: land with follow-ups; fixes 550d8b862
+  float_word false outside battle, c48535fc0 HUD view kept after a group or badge used it, bb0bed423 eight pinning
+  tests; EditMode 419/419, live ring capture + no-capture PASS on developer save 7; batch 65 POSTLAND OK 418/419,
+  1 skip). Mod API 32 (ffxu.float_word). Owner check 399. Follow-ups: (a) the UI budget's limit message names every
+  budgeted call `ffxu.ui.<name>` (class-wide, older than the lane); (b) the 8 live word slots are shared, so a
+  flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
+  and a layout pin only, never side by side on a build; (d) run folders checked
+  2026-12-16: none left on x-boss or x-left.
+- Lead fix 31e6a2dbd (owner report on build 208, nagi00_a): the B430 merge 6e4cc34de left `ffxu_autobattle_state`
+  without its `[DllImport]`, so with F4 auto battle on every call threw "Method has zero rva"; the battle HUD's tick
+  failed every update (field menu, shops, arena and messages stopped drawing; FFXU's own input switched off), and
+  `BattleData.AutoBattleWanted` stayed true after the battle. Guards: NativeExportsTests.EveryExternMethodHasAnImport
+  (red 48/49 without the fix, green 50/50) and SmartAutobattleReviewTests.TheWantedFlagIsClearedOutsideABattle.
+  Owner check 400. Follow-ups: (a) one failing view in Ui.LateUpdateCore stops every view after it: tick each view in
+  its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
+  native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
+  warning in the compile log.
+- B442 hair-motion LANDED 2da8c3753 (Opus-medium review: land with follow-ups, fix ff0307ae8: the rest velocity is
+  low-passed (1/30 s) so the stop swing is the same at every draw rate when the game moves in 30 Hz steps; driver
+  0.29 ms, 0 B). Owner check 401. Follow-ups: (a) c107's HD braids in the mtgz08/mtgz02 cutscenes (owner check; no
+  devsave); (b) x2_c202 (FFX-2 Yuna) missing from the pivot census cache: check its chain count; (c) x2_c001's cloth
+  chains name elements missing from the glb (B438); (d) x-left has no FFX2_Data.vbf, so FFX-2 model runs need x-boss.
+- B447 seymour-pyreflies LANDED 056810630 (Opus-medium review: land with follow-ups, 3 fixes: a fade-in is not a
+  death, a Load in the same room ends the fade, the held body is let go). Owner check 402. Follow-ups: (a)
+  PoseSelfTest `--pose-walk` goes on walking after the watched room, so the scene takes control and the run times out
+  in phase 0 after the clip: stop the walk at the watched room or end with PASS once the `--pose-clip-fade` clip is
+  done; (b) table rows, each needing a developer save and a traced room/model: Seymour's first end (Macalania
+  Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
+  on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
+  fire it (none known for mtgz02).
+- B443 speed-fixes LANDED 8fbdca981 (Opus-high review: land with follow-ups, 2 fixes: the cloister skip keeps a speed
+  picked by hand; the fold cap no longer flips 8/9 on a tick boundary; plus a skip-block census under the open-line
+  rule). Yunalesca ×4 13.0 vs 8.5 updates/s at −8% ticks/s, ×8 12.7 vs 9.2 at −11%; game clock unchanged. Owner check
+  403. Follow-ups: (a) dome04's voiced line held open at a wait has no developer save (owner check); (b) the `7b@N`
+  host-cost battle stalls at ×4 in both modes ("waiting for the battle to start"), a harness issue from before the
+  lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
+  right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
+  the battle start).
+- B454 scrollto-safe LANDED a8ffdd42d (65cf9e4c9; glm54-medium review: land with follow-ups, 2 fixes: ModActionsView.Tick
+  follows the cursor's row after a rebuild instead of dropping the re-scroll; the bare-ScrollTo scan reads all of
+  Assets/FFXU, skips comments, tests itself). From the owner's build 208 log (5 ArgumentExceptions). Batch 69 POSTLAND
+  OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
+  view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
+  next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
+- B451 navmap-radar-smooth LANDED d5eb34eff (609ae5b81; glm53-flash review: land with follow-ups, fix 30d21e7a1: a latched
+  cyclic loop stops drawing once the game stops stepping it). Cyclic 2D texture loops seen wrapping are drawn off a
+  real-time playhead at their ×1 rate with adjacent-frame blending (shared `TextureAnimations.cs`, map2d opt-in).
+  Retake CSVs: fixed ×1 blends on 359/365 frames, max step 0.33 frame; baseline sits on the 12° grid with 24° steps.
+  Probe ×1 0.51 / ×3 0.50 rev/s. Owner check 405. Follow-ups: (a) the `--airship-clip` capture records a dark frame
+  (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
+  (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
+  and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
+
+- **B446 mod-actions-scroll LANDED 09ed8f75b** (lead review: land with follow-ups, 1 fix 5c46b7a73: description 16 px
+  in a 44 px box, status 15 px in 22 px; 90/90). Rich rows and inline buttons pick on mouse PointerMove only, so a
+  scroll under a still pointer no longer moves the cursor back. Owner check 408. Follow-up: the lane's stills predate
+  the size fix.
+
+- **B452 capture-count LANDED 1eff56f82** (glm54 review: land with follow-ups, fix 8f9b23444: a kept place answers
+  only for the fiend kind drawn there; 321/321). `CAPTURED n/10` over the fiend. Owner check 407. Follow-ups:
+  (1) two fiends of one kind in one battler number inside the 1 s grace can't be told apart (needs a per-number
+  generation or identity hash); a capture the badge missed (mod reload) words one count low; (2) the frame allocates
+  ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
+  (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
+  drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
+
+- **B403 game-text-key-icons LANDED f404da311** (lead review: land with follow-ups, fix f34b2c33e: key badges placed
+  only when their inputs change, 4 → 0 allocations a game update; 268/269). A button code in a message window's text
+  is a glyph run with a badge on the baseline (`KeyRunText`, `MessageView.Rich`); 2622 codes in 8 languages
+  (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
+  game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
+  before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
+
+- **B455 clip-end-of-frame LANDED 753a29227** (lead review: land with follow-ups). `FrameClip.Frame` refuses a frame
+  taken before the frame's cameras finish (counted `refused` in `frames.csv` and the trailer, warned once); the airship
+  radar and follow-smooth clips now capture after `WaitForEndOfFrame`; `EndOfFrameScan` pins every call (25 calls,
+  2 off before, 0 after). Batch 76 POSTLAND OK 113/113. Follow-ups: (1) 139 other immediate `ScreenCapture` calls in
+  Runtime, 39 off the end-of-frame path: one shared recorder; (2) ~20 clip log lines omit `refused`; (3) the scan
+  misses a clip reached by a cast.
+
+- **B466 minimap-dev-menu LANDED 8ef7205bd** (gpt-6.3-astra lane, lead review: land with follow-ups). `~`/pad Y in the
+  open room map slides in a Field Tools card (dev builds only): "Drag to teleport" switch, Place player, Copy position,
+  Copy room ID. Native `ffxu_map_place` runs at the parked boundary behind B66's gate and checks the triangle, its kind
+  and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
+  Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
+  fire on resume after a drop.
+
+- **B445 room-flags LANDED 70388e270** (Opus-high review: land with follow-ups, 4 fixes). Cause of the shut Via
+  Purifico gate: the game's own one-way flag save+0x1f8 in bvyt0900. Mod API 34 (room flag reads + typed set) and the
+  Room Flags cheat mod. Batch 78 POSTLAND OK (native, compile, 641/642, 1 skip). Owner check 411. Follow-ups: (1) room
+  warp/room graph warn when a one-way flag keeps the arrival door shut; (2) rows capped at 30 a room; (3)
+  `SHARED_STORY_BYTES` kept honest only where the game is installed.
+
+- **B453 esc-menu-shell LANDED 83f3397d0** (Opus-high review: land with follow-ups, merge + restored guard + capture
+  fix). `ShellChrome`: breadcrumb, Back/Close, clickable key badges, corner fix, on every FFXU window. Batch 78
+  POSTLAND OK. Owner check 412. Follow-ups: (1) `ShellBack` during a pending Change-parameters request matches Esc;
+  do both in `Back()` if either should wait; (2) pc-menu bench open_* gates flip run to run on x-left: median of
+  several opens before gating.
+
+- **B422 grant-party-window LANDED b0aa79d51** (glm-5.4 lane; lead review: land with follow-ups, fix 05f11da3b windows
+  on the Esc menu's layer draw opaque, alpha 235 let ~25% of page text through). Mod API 35: `pc_menu` windows,
+  `closable`/`on_close`, `remember`, the `table` item, `ffxu.party.progress()`, `party_changed`, `ffxu.menu.toggle`;
+  mod page output box; Grant AP 4.0.0 Party Status window. Batch 79 POSTLAND OK (native, compile, 895/895). Owner
+  check 413. Follow-ups: (1) `remember` is session-only (owner question in 413); (2) the lane's stills predate the
+  opacity fix.
+
+- **B444 sphere-playback-control LANDED e50bb3b54** (Opus-high review: land with follow-ups, fix a968229a0 the
+  leader-drawn run counts game updates, not frames). `SceneHold` treats a field with control on but no leader drawn
+  for 10 updates (save availability 2, no battle/menu/room change) as a scene: FFXU cameras, viewport, click-to-move,
+  map, skip button, bug reports and Lua `control` see no control. 1/395 owner snapshots held (the sphere). Batch 79
+  POSTLAND OK. Owner check 414. Follow-ups: (1) gemm0100 sphere (ChrHide then ControlEnable) live; (2) headless sweep
+  of every developer save for "scene hold: on"; (3) mouse look isn't suppressed (no effect today);
+  (4) `PoseSelfTest.WatchClip` writes JPEG rows bottom first (upside-down clips; clip tool, B455 area).
+
+- **B456 skip-selftest-flakes LANDED cb840e876** (glm-5.4 lane; Opus-medium review: land with follow-ups, fixes
+  eeb9403ab the trace line no longer empties the game's answer queue, 341c24f87 the restart wait is a tested rule and a
+  planted refusal still fails). Cutscene-skip self-test restarts wait for a frame the skip's start rule takes; the
+  host-cost harness waits for `FieldBack` and fails at once on the game's refusal. Batch 80 POSTLAND OK 138/138.
+  Follow-ups: (1) **7b@4 third battle never taken**: `g_BtlExe` stays 1 for 600 updates with `BTL_STATUS` 0 on bsil00
+  after a battle that ended at ×2; either `MsBattleExe` returns without starting (set_index size 0 / read manager busy)
+  or `MsBattleProcess` never runs (exec frames 0). Next: a native probe on MsBattleExe entry/return + exec frames;
+  (2) save 72 skip self-test times out on wall time when the player draws at ~1.3 fps: budget in game updates, or
+  find the slow draw (one `--exclusive` run); (3) the `selftest-timeout` FAIL line should print updates/s and fps.
+
+- **B457 save-editor-4 LANDED 3cbff2ae5** (Opus-high review: land with follow-ups, fix 1ef215bb6 Summoner's Soul,
+  Aeon's Soul and 0xa022 need confirm: the game's Aeons menu checks them). Native `save_editor/items.rs`: read
+  sections items/key_items/primers, typed edits through the game's own add/use/set/reset paths on slice 1's gate; Mod
+  API 36 (`ffxu.save.items/key_items/primers`, `ffxu.cheats.save_set_*`, `ffxu.data.key_item_name`); the Save
+  Editor's three-tab window built by `ffxu.task`. Batch 81 POSTLAND OK (native, compile, 381/381). Owner check 415.
+  Follow-ups: (1) toasts cover a centred mod window; (2) "v" fold mark (B460); (3) Mods-page cap 32 (31 used): raise
+  with a new API in slice 5; (4) the lists self-test could also release/re-hold Aeon's Soul live.
+- **B436 jecht-sphere-map LANDED cae7305b3** (Opus lane; lead review: land with follow-ups). Mod API 37:
+  `ffxu.map_markers` set/list/remove/clear (16 per mod, 64 in all; minimap and room map, under the Markers setting and
+  fog; uncollected markers pinned to the minimap rim) and `ffxu.jecht_spheres.here()/progress()` over native
+  `ffxu_jecht_spheres` (positions from each room's event script; 9 placed spheres, the S.S. Winno one has no flag).
+  Bundled mod Jecht Spheres, on by default; Collected spheres: Dimmed or Hidden. Batch 82. Owner check 416.
+  Follow-ups: (1) ModdingApi37Tests has 40 lines over 120 chars; (2) B400 can reuse `progress()`'s mask; (3) no
+  developer save stands in a sphere room (uncollected case needs `--map-jump=235,0`).
+- **B460 small-ui-fixes-4 LANDED d9cd4801d** (lane 508e14e09; Opus-medium review: land with follow-ups, fix f0289decc:
+  a visit that began hidden re-shows when fewer than 9 are found). New `Runtime/UI/FoldMark.cs`: the fold chevron is
+  painted by the label in a fixed-width box, so titles don't move when folded (mod window titles, section heads, ▸/▾
+  rows, Esc › Mods fold rows). Airship Helper setting "Hide when all destinations are found" (on by default). Batch 83
+  POSTLAND OK (344/344). Owner check 417. Follow-ups: (1) `SphereGridView` "Fill Empty Node" and `RoomGraphView`
+  focused rows still write ▾/▸ as text: could use FoldMark; (2) third-party mods' own "> "/"v " prefixes stay text
+  (documented); (3) no Classic picture of a folded title (no look-dependent path).
+- **B475 mark-cycle-fav LANDED 9956aa140** (lane 9afe0b950; MiniMax Flash read-only review: land with follow-ups,
+  lead doc fix 5aa9b90d7). `EquipmentMarksStore.SetMark`: any mark set to none leaves the store, a favourite too, so
+  Z cycles none → For sale → Favourite → none. Batch 84 POSTLAND OK. Owner check 418. Follow-ups: (1) SetMark
+  matches by slot only, so clearing a slot with a stale fingerprint removes it (as for-sale already did); (2) the
+  test could also assert the store's count is 0.
+- **B438 costume-cloth LANDED 9d93a245a** (lane 36572bb9e; Opus-high review: land with follow-ups, fix 33f7d84d9:
+  cloth takes the full game step, cap 0.25 s, up to 16 substeps, test `AScarfKeepsGameTimeAtFourTimesSpeed`). Hair
+  card cores get a depth-normals pass before SSAO (no flat grey mane, no halo); outfit cloth chain rules;
+  `RetargetFingers` for every canonical swap. Sweep 3/3 exact; filtered EditMode 346: 321/0/24 + 1 inconclusive
+  census; cost main +0.03/+0.11, render +0.04/+0.06, GPU +0.03/+0.03 ms, +8-9 draws. Batch 85 POSTLAND OK. Owner
+  check 419. Follow-ups: (1) heeled feet: nagi00_a repro, then anchor soles from the mesh in RetargetRig.Build;
+  (2) coupled-link scarf ends 0.26 off at ×4 (with B469); (3) stand-in mitten fingers don't curl; (4) bvyt11 shorts
+  glow, FFX-2 Yuna walk clip leading, model-detail clip mp4s upside down; (5) `xleft.sh run --headless` ignores
+  `--api glcore` silently: refuse or warn.
+
+## B423 flicker-at-speed: LANDED a91061ef5 (lane c11e0be68)
+
+Held lights at ×3 use a per-room box for each ppp program/effect pair, learnt from owned draws and cleared only on a room
+change (B331's 512-key set filled at ×3 in about 1 s and was cleared on each speed switch). Opus-medium review: land
+with follow-ups, no fixes; 48/48, post-land 55/55; `fx.flicker` +0.005 ms, GC 1.21 → 0.73 KB/frame. Owner check 420.
+Follow-ups:
+1. Single-frame bright pops at ×3 when each kept state arrives (there before the lane).
+2. The period estimator reads the 3 s playhead rhythm in some 10 s windows.
+3. `Replaced` follows the last owned draw of a pair; make it sticky if a partly replaced effect shows unowned draws at
+   the wrong clock.
+
+## B459 airship-map-arrow: LANDED ba6d6abde (lane f7955df59)
+
+The route arrow card f176 has no texel at B336's 0.9 core cut, so its depth-less fringe pass was painted over by later
+blended draws. A blended two-pass card now keeps the B336 split only when at least 1 % of its drawn texels reach the
+core cut; otherwise it keeps the game's single depth-writing pass (census: 1,221 cards, 6 with no core plus token-core
+w074/w092/m020). Opus-high review: land with follow-ups, fix 2f63d540a (token-core rule); 129/129, live devsave 108
+both looks, sweep 3/3. Shadow casting unchanged. Owner check 421. Follow-ups:
+1. s022 and w074/w075/w092 have no live picture yet: look at one in a scene where they appear, both looks.
+2. m020 (Flame Flan) now one blended depth-writing pass: quick look in a battle, both looks.
+3. The airship self-test's 5 s stall limit is tight on a busy x-left (fails at the bridge before the map opens).
+
+## B467 selftest-rates: LANDED 019852b11 (lane 12c56af96)
+
+A failing self-test prints its game update and frame rates (since start and recent) after its FAIL line, so a starved
+box is told apart from a real failure. glm54-medium review: land with follow-ups, 3 fixes (all Quit-ending checks
+measured, whole-flag match, edge tests); 48/48, post-land OK. No owner check. Follow-ups:
+1. Runs ended by `tools/xleft.sh --timeout` (exit 124) print no FAIL or rates line: the tool could print the log's last
+   frame count or ask the player to quit.
+2. "Since start" begins ~0.3 s after the self-test's start; B456 follow-up 2 (timeouts in game updates) fixes the class.
+3. A flag given with a space (`--selftest-timeout 5`) is silently not read: warn "no value read for this flag".
+4. Not tried live or under IL2CPP: the first build should show the rates line after a FAIL line, IL2CPP too.
+5. After adding a self-test, run the review's `quitters.py` beside the guard test; the three shared flag lists match by
+   prefix inside `BackgroundPolicy.IsCheckRun`.
+
+## B465 plain-label-key-icons: LANDED cb629badb (lane 9a45c4ccc)
+
+Plain labels set through `Ui.Text` (help lines, results, Scan, tutorials) paint the game's key codes as badges, sharing
+B403's `KeyRunText` wrap and placement; only `{0b:xx}` spans recorded by `MessageView.Clean` become badges, so FFXU's
+own `[Esc]`/`[F7]` text and mod text stay text. Opus-high review: land with follow-ups, 3 fixes (two-generation
+registry so held help texts keep their keys + 0-alloc repeats; content-wide labels keep their line; thin space before
+`: . , ; ! ?` after a key, both paths); 149/149. Owner check 422. Follow-ups:
+1. A label that sets `.text` directly (not `Ui.Text`) would still show `[X]`; the census found none.
+2. A label set once and never again does not repaint its badges on F7 or a device switch until its view sets it
+   again: a static look/device revision checked in the paint callback (MarkDirtyRepaint on change) would fix it.
+
+## B477 jecht-sphere-count: LANDED 6f94da04c (lane 0e9a3bdb8)
+
+The bundled Jecht Spheres mod shows the count in every room: a folded field window `Jecht Spheres: n/9` (bottom
+left, on by default, Settings › Mods › Count window), an Esc › Mods action that reads it again, and a toast
+`Jecht Sphere n/9` when a sphere is taken. Lua only; reads on room load, the 16-update watch and setting changes.
+MiniMax-M4 lane; lead review: land with follow-ups (M4 quota ran out after the report). 296/296; batch 89 post-land
+302/303, the one failure the known reload flake above, 1/1 alone. Owner check 423. Follow-ups:
+1. A window closed by hand stays away until the count changes or the room reloads (`shown` keeps its title).
+2. A save loaded in a sphere room holding exactly one more sphere than the last read is toasted.
+3. Name the areas still to visit once the API gives a sphere's room name (B400 completionist can share it).
+
+## B468 native-flake-besaid: LANDED b65ecb85e (lane fbc407b2b)
+
+glm-5.4 lane; glm-5.4 review: land with follow-ups, 5 fix commits (tests and `native/README.md` only). Cause: arrival
+waits met inside the answering update; `landed()` is now anchored on a counter read after the request. Full native
+1013/0/4 twice in review; batch 90 post-land native 1013/0/4 (27 result lines) + EditMode 36/36. No owner check
+(tests only). Follow-ups:
+1. `map` and `story` in `ffxu_state` name the new place up to one update before the jump.
+2. Audit the C# self-tests' arrival waits for the same unanchored read.
+3. The rule assumes the jump runs in the answering update's step; measured for a developer save only.
+
+## B470 audio-volumes: LANDED 8b03706a5 (lane 0d04acf04)
+
+The player's Music/Voice/Effects level now lives in FFXU's mixer on the audio thread (5 ms ramp); in bus mode the
+game's 0x43-0x45 level commands get 100 and its save/config bytes stay as written. Opus-high review: land with
+follow-ups, 1 self-test fix 59539bd58 (the live check now starts its own battle); Garuda battle live PASS (Music 0
+and mute 0.00000). Batch 91 post-land: native 1019/0/4 (rebuilt + installed), EditMode 291/292 (1 skip). Owner
+check 424. Follow-ups:
+1. A bus/whole-mix mode switch leaves levels wrong until the game's next level update (only `--media-whole-mix`
+   switches today): apply the player level in the whole-mix path too, or force the FMOD levels on the switch.
+2. The census copies upstream's private `project_bus`/`event_bus`; make them public in the carried patch and call
+   them.
+3. Under `FFXU_VIRTUAL_CLOCK=1`/world-audit the sliders have no effect (whole mix pushed while bus mode is on): gate
+   bus mode on the real clock, or push buses there too.
+4. No mix-time counter for the audio thread (`fill_at` mean and p99): add one before the next mixer change.
+5. Map 334 (mihn02) not run itself (map 267 covers the path); rename `audio_bus_level_out` beside
+   `audio_bus_level_heard`.
+
+## B441 battle-small-4: LANDED b0ce424c9 (lane d00dbc436)
+
+glm54 review: land with follow-ups, 3 fixes (layout loop on long names, 1920x1080 UI 100% long name at 18 px on one
+line, new list rows first laid out at the two-line size) + a KO framing comparison test; lead checked the UI 100%
+picture. Batch 92 post-land: compile ok, EditMode 136/138 (2 skipped). Owner check 425. Follow-ups:
+1. Several fighters KO'd at once: the margin and widening limit come from the first lying body's size; take the
+   largest body down.
+2. Blue sticks on KO'd battlers (also in pictures before this lane and in build 213): for a ragdoll/cloth lane.
+3. The name-width estimate is optimistic about letter-spacing, so long names often take one step down after layout;
+   correct the term or accept.
+4. A UI-scale change with long names settles over more than one layout pass (bounded, no error).
+5. `MenuList._measure` is a child of `Root`: a list that indexes `Root`'s children by row must not turn on
+   `FitLongLabels` (none does today).
+6. Under a hidden strip root the chips keep `display: flex` (from B424).
+7. The self-test flips each row's text at each present, resetting the kept step-down (one extra layout pass).
+8. Not verified live: 1920x1080 itself (x-left is 1861x1024), frame cost, KO framing live.
+
+## B479 kami04-texture-flashes: LANDED 58c8923f4 (lane 20ae89fcf)
+
+Cause: kami04's mist sheets reuse unwritten vertex slots; the effect blend used them as blend starts, so one frame
+showed full-screen bands. Fix for every effect: `GrowthHold.WithholdUndrawn` (Build's own drawing rule). Opus-high
+review: land with follow-ups, 2 fixes (always-1x pop next to a withheld vertex deecc6671; census counts 2-frame
+flashes a8cf2532d); live 8/8, sweep 3/3, +0.027 ms. Batch 93 post-land: compile ok, EditMode 175/179 (4 skipped).
+Owner check 426. Follow-ups:
+1. Classic (and ×2 Remastered) jump entries draw the room at full brightness for 2 frames before the fade-in
+   (LoadingScreen / WarpWait timing).
+2. Room-entry census: start the spike window after `cover` clears in Classic.
+3. Lightning-aware census filter (skip frames where every cell is brighter).
+4. Census fails fast with a reason when no field room is reached or the devsave is missing (not 900 s then "0 of 0").
+5. A failed read-back drops the frame instead of storing a zero row.
+6. The census walker got stuck once in kami03 (walk Remastered ×1).
+7. docs/dev-tools.md: give the census's exit code 2 for a bad directory.
+

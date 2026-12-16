@@ -390,6 +390,35 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ABraidSwingsOnWithWeightAfterTheBodyStops()
+        {
+            // Owner report (mtgz08, lane B442): Rikku's HD braids were "not hair-like enough ... very stiff". A body that
+            // moves the braid's root one unit sideways in a quarter second and stops must leave the braid swinging on past
+            // its rest shape (follow-through) and still moving a second later, without flapping like a rope.
+            foreach (float fps in new[] { 30f, 60f, 144f })
+            {
+                var st = Strand(new Vector3(0, 10, 0), Vector3.down);
+                HairStrandSolver.Step(st, Vector3.down, None, float.NegativeInfinity, 0f, snap: true);
+                float dt = 1f / fps, overshoot = 0f, late = 0f;
+                for (int i = 1; i <= Mathf.CeilToInt(3f * fps); i++)
+                {
+                    float t = i * dt;
+                    float s = Mathf.Clamp01((t - .5f) / .25f);
+                    float x = .5f - .5f * Mathf.Cos(Mathf.PI * s);
+                    Place(st, new Vector3(x, 10, 0), Vector3.down);
+                    HairStrandSolver.Step(st, Vector3.down, None, float.NegativeInfinity, dt, snap: false);
+                    float off = st.Pos[K - 1].x - st.Rest[K - 1].x;
+                    if (t >= .75f) overshoot = Mathf.Max(overshoot, off);
+                    if (t >= 1.75f && t <= 2.25f) late = Mathf.Max(late, Mathf.Abs(off));
+                }
+                Assert.Greater(overshoot, .28f, $"at {fps} fps the braid swings on past its rest shape when the body stops");
+                Assert.Less(overshoot, .6f, $"at {fps} fps but not like a rope");
+                Assert.Greater(late, .045f, $"at {fps} fps it is still swinging a second after the stop");
+                Assert.Less(late, .2f, $"at {fps} fps and it is settling");
+            }
+        }
+
+        [Test]
         public void AHangingSegmentTurnsItsNormalsWithIt()
         {
             // Review (B305): a vertex on a re-hung segment is lit by a normal turned the same way (ClassicSurface.hlsl

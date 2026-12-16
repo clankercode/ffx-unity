@@ -165,7 +165,7 @@ namespace FFXU.Runtime.Effects
             }
             Rwtt.Release(clearState);
         }
-        private static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
+        internal static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
         private static readonly string? FxSkip = GameSettings.Arg("fx-skip") is { Length: > 0 } s ? s : null;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
@@ -213,6 +213,8 @@ namespace FFXU.Runtime.Effects
         internal const float WarpDistance = GameStateView.WarpDistance;
         /// <summary>Lane B27, for the checks: draws of the shown capture blended from the one before.</summary>
         internal int Blended => _blend.Blending ? _blend.Matched : 0;
+        /// <summary>Lane B479: vertices of the last kept capture not blended from because no drawn primitive uses them.</summary>
+        internal int UnwrittenWithheld => _blend.UnwrittenWithheld;
         /// <summary>Lane B27, for the checks: the positions drawn this frame (the blend's while blending, else the capture's).</summary>
         internal Vector3[] DrawnPositions
         {
@@ -512,7 +514,7 @@ namespace FFXU.Runtime.Effects
                 if (Remaster.EffectReplacements.SkipsDraw(i)) continue;
                 // lane B43 / B331: drawn on its own 1x clock (EffectDrawView.AtOne), after Remastered replacements so
                 // replaced fires/water keep priority and never double-draw
-                if (AtOneSkips(id, d.Key)) continue;
+                if (AtOneSkips(id, d)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0 && !state.Write) continue;
@@ -1147,8 +1149,15 @@ namespace FFXU.Runtime.Effects
                 for (int k = d.First; k < end; k++)
                 {
                     var p = c.Positions[k]; var col = c.Colours[k]; var uv = c.Uvs[k];
+                    string from = "";
+                    if (starts && _blend.StartColours.Length > k && _blend.StartPositions.Length > k)
+                    {
+                        // lane B479: where this vertex's blend starts (its own place and colour when not blended)
+                        Vector4 s = _blend.StartColours[k]; var sp = _blend.StartPositions[k];
+                        from = $" sp=({sp.x:F1},{sp.y:F1},{sp.z:F1}) s=({s.x:F3},{s.y:F3},{s.z:F3},{s.w:F3})";
+                    }
                     line($"  v{k - d.First} ok={ValidVertex(c, k, l.Textured)} p=({p.x:F1},{p.y:F1},{p.z:F1}) "
-                        + $"c=({col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3}) uv=({uv.x:F3},{uv.y:F3})");
+                        + $"c=({col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3}) uv=({uv.x:F3},{uv.y:F3})" + from);
                 }
                 if (everyVertex)
                 {

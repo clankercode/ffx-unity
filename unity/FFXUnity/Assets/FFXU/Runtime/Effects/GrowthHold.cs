@@ -445,6 +445,71 @@ namespace FFXU.Runtime.Effects
             }
         }
 
+        /// <summary>Lane B479: <c>--fx-blend-unwritten</c> turns <see cref="WithholdUndrawn"/> off (the old blend, for before/after runs).</summary>
+        internal static readonly bool BlendUnwritten = GameSettings.Flag("fx-blend-unwritten");
+
+        // lane B479: which vertices of the draw being looked at are corners of a drawn primitive (grown, never shrunk)
+        private static bool[] _drawn = new bool[1024];
+
+        /// <summary>
+        /// Lane B479: withholds, in a kept capture's blend arrays, every vertex that no primitive drawn from it uses: the
+        /// same rule as <see cref="EffectDrawView.AppendPrimitives(EffectDrawView.Frame, EffectDrawView.Draw, int[], int, byte[], bool, bool, bool)"/>
+        /// (each corner's point valid, its colour set where the look reads it, its UV a place on the texture where the
+        /// draw is textured, flat ground-special corners excepted). A slot the game has placed but not finished writing
+        /// is never seen, so it is never a blend start either. Without this the next capture, the same size and matched,
+        /// faded the slot in from its leftover colours: kami04's mist sheets grow a row of eight columns inside the same
+        /// vertex count, alpha 1.0 green and violet over the whole view for one frame, every second or so after
+        /// entering the room. A UV check alone missed part of it: some leftover corners hold UVs in range ((0,-16),
+        /// (0.25,0.25)) next to an unwritten one, so their triangle is dropped but they were still blended from.
+        /// <paramref name="atOne"/>: the always-1x mix's rule (colour always read, no ground exception). A draw without
+        /// indices is left alone. Returns how many vertices were withheld.
+        /// </summary>
+        internal static int WithholdUndrawn(EffectDrawView.Frame frame, Vector3[]? positions, byte[]? flags = null, bool atOne = false)
+        {
+            if (positions == null || frame.Uvs == null || BlendUnwritten || EffectDrawView.KeepUnset) return 0;
+            int withheld = 0;
+            byte[] vf = frame.VertexFlags();
+            var uvs = frame.Uvs;
+            var at = frame.Positions;
+            int[] wire = frame.Indices;
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                int stride = d.LineList ? 2 : 3;
+                int visible = Math.Min(d.VisibleVertices, Math.Min(frame.VertexCount, Math.Min(uvs.Length, positions.Length)) - d.First);
+                if (visible <= 0 || d.IndexCount < stride) continue;
+                var look = EffectDrawView.LookOf(d, frame.Blends);
+                bool testUv = look.Textured;
+                bool ground = !atOne && look.IsGroundSpecial;
+                int need = atOne || !look.IgnoresVertexColour ? EffectDrawView.Frame.PointValid | EffectDrawView.Frame.ColourSet
+                    : EffectDrawView.Frame.PointValid;
+                EffectDrawView.Grow(ref _drawn, visible);
+                Array.Clear(_drawn, 0, visible);
+                int end = d.IndexFirst + d.IndexCount - stride, vertices = d.VisibleVertices;
+                for (int k = d.IndexFirst; k <= end; k += stride)
+                {
+                    int a = wire[k], b = wire[k + 1], c = d.LineList ? a : wire[k + 2];
+                    if (a >= vertices || b >= vertices || c >= vertices || a == b || !d.LineList && (a == c || b == c)) continue;
+                    if (!Drawn(d.First + a) || !Drawn(d.First + b) || !d.LineList && !Drawn(d.First + c)) continue;
+                    if (a < visible) _drawn[a] = true;
+                    if (b < visible) _drawn[b] = true;
+                    if (c < visible) _drawn[c] = true;
+                }
+                for (int k = 0; k < visible; k++)
+                {
+                    if (_drawn[k]) continue;
+                    int v = d.First + k;
+                    positions[v] = NeverBlend;
+                    if (flags != null && v < flags.Length) flags[v] = 0;
+                    withheld++;
+                }
+
+                bool Drawn(int v) => (vf[v] & need) == need
+                    && (!testUv || ground && Math.Abs(at[v].y) <= 0.1f || EffectDrawView.UvSet(uvs[v]));
+            }
+            return withheld;
+        }
+
         /// <summary>Forgets every draw (a room change, the look switched off): the next capture is drawn whole.</summary>
         internal void Reset()
         {

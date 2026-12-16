@@ -777,6 +777,30 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     - `SphereGridView.PanelHeaderText` maps every Sphere Grid panel index to its `eiAbmStart` list (panel 4 = `WHITE MAGIC` / kind `0x45`, panel 5 = `BLACK MAGIC` / kind `0x44`).
     - `.pc-mod-title-row` and `.pc-mod-title-left` (`pc-menu.uss`) enforce `flex-wrap: nowrap` with `flex-grow: 1` and `flex-shrink: 0` on `.pc-mod-version` / `.pc-mod-badge` so version chips stay on the mod name line at every UI scale.
     - Live check: `--selftest-battle-ui-small --devsave=82 --mods --assume-focus --ui-scale=85|150 --battle-ui-small-shots=DIR` (`SelfTests/BattleUiSmallSelfTest.cs`).
+  - **Target names whole, rows of one height (lane B441).** A Target row's parts lie in a body that wraps
+    (`#targets .ui-row-body`, `MenuList.WrapUnderName`): a fiend's HP line and status chips that have no room
+    beside its name go under it, and a name is never cut with an ellipsis while a smaller size shows it whole
+    (`BattleListRowFit`). Every row is one height whatever the aim shows (a 41 px body: a name's line of 26 px over
+    the HP's of 15 px), so the list keeps its shape as the aim moves. Where a row has wrapped, its chips fill one
+    row and the rest sit behind `+N` (`TargetStatusStrip.UpdateRowLimit` in `BattleMenuView.cs`, decided from the
+    parts' room as laid out). The view is drawn once a game update, not once a frame, and a text new in that
+    update is laid out a frame later: the rule is asked again whenever the layout moves the name, the HP line or
+    the strip (`TargetStatusStrip.OnPartGeometry`), and nothing in it measures a text (a label the panel has not
+    laid out yet measured as nothing, or with another text's width); else a row that just got a long name kept
+    two chip lines over its HP until its next update. A name too long for any one-line size (none of the game's
+    in eight languages; a mod's) wraps onto two lines in a row 10 px taller. A name is measured for its size on
+    one label of the list's, kept at the full size (`MenuList.BaseWidth`): measured on a row's own label at
+    whatever size it showed, the estimate changed with the size it was asked from, and a row whose two answers
+    differed changed shape on every layout pass for good (the lane's review). A size the layout finds too wide
+    for a name is not given to it again while the room is the same (`Row.FitFloor`). The check after a layout
+    is told by the size the label shows against its tier's, not by the size at its last applying (a list shown
+    twice over at one size was never checked again, and the game's longest Japanese name stayed one size too
+    large at UI 100 %); at a list's first layout, where no label has a width to measure with yet, no size is
+    chosen (`BaseWidth` gives 0) until the next one. Checks:
+    `BattleMenuTargetNameTests` (every fiend name of every language, UI 85/100/150 %, 16:9 and 4:3, the widest
+    party names, and a row in the update its name and HP change); live: `--selftest-battle-ui-small` stages such
+    rows (`BattleMenuView.StagedTargets`), asks each frame from the 8th to the 90th, fails with the rows as then
+    laid out, and takes `06b-target-names`.
     The pass needs proof the action ran, and every status line is logged and
     pictured ("Steal", then "Stole Grenade x3!" at Tros, developer save 4,
     `--battle=4,0,0`). `--battle-ui-full-gauge=N` has the native library fill
@@ -956,6 +980,33 @@ by string value (`StringComparison.Ordinal`) so steady updates never re-parse or
 re-labels badges immediately when `ButtonGlyphs.Version` or `LiveLook.Classic` changes. Tests: `KeyHintTests`.
 Live: `--selftest-swim-hint --devsave=104` (dev-tools.md). FFXU's own menu help lines (`[Esc] Close    [Enter]
 Confirm`) are a different style and are not key hints.
+
+### Key icons in plain labels: help lines draw badges, not `[X]` (lane B465)
+
+Help boxes, kernel help, results hints and other plain `Label`s show decoded game text, so a `{0b:XX}` key used to
+show as `[C]`. One shared path now draws the same badges there as message windows do (lane B403's `KeyRunText`).
+- **Decode**: `MessageView.Clean` still returns plain text with `[label]` for each key, so logs, search, widths and
+  callers that compare strings keep working. When it writes a key, it records the key's character span with
+  `KeyRunText.Remember(plain, spans)`. The trimmed text is recorded too. The registry is locked and keeps at most
+  1024 texts. Every `UiText` cache (raw, kernel help, per-update battle help) goes through `Clean`, so every
+  keyed game text is registered.
+- **Show**: `Ui.Text(label, text)`, the shared setter, calls `KeyRunLabel.Show` first.
+  - A text with no `[` on a label that never had badges takes a fast path that does no work and allocates nothing.
+  - A registered text switches the label to rich text: each key becomes `KeyRunText.Rich`'s glyph run (no-break
+    spaces round a bold label, a thin space between adjacent keys, `<` escaped).
+  - A `GeometryChangedEvent` lays the badges out. `KeyRunText.Wrap` breaks the lines at the label's width, then
+    `KeyRunText.Place` puts each badge round its run on the text baseline. `Place` is the same function message
+    windows use (`MessageView`'s `PlaceRuns`).
+  - Badges are painted with Painter2D in `generateVisualContent` before the label's own text: rounded
+    `#84c8ba`-edged boxes in Remastered, square `#c8d8f0` boxes in Classic. They follow `LiveLook` and
+    `ButtonGlyphs` without a new decode.
+  - Showing the same text again does no work. A text without keys detaches the label and restores its old
+    rich-text and paint settings. `[Esc]` in FFXU's own help is not a game key and stays as written.
+- **Tests**: `KeyRunLabelTests` cover all 18 census arguments on 3 devices, the game's help texts through their
+  caches, the baseline and line count at Interface scales 0.85-1.5, at widths 600 and 230 and in both looks, zero
+  allocations on a repeat, look and device changes, detaching, and `Clean`'s spans.
+- **Live**: `--selftest-button-prompt --prompt-help` (dev-tools.md) takes a battle help box and a menu help box
+  for 3 devices in 2 looks.
 
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 

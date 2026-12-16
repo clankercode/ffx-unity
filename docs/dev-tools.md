@@ -247,6 +247,7 @@
   ClientMessage sent straight to the window (the ICCCM form, with a time stamp) was not seen by the player on tmc's
   KWin + Xwayland display.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
+- **The rates line of a failing check** (lane B467, `Runtime/SelfTests/SelfTestRates.cs`): a run that ends through `SelfTestExit.Quit` with a non-zero code logs `ffx selftest rates: updates/s <n>, fps <n>, over the last <s> s (and since start: updates/s <n>, fps <n> over <s> s)` right after its FAIL line, so a timeout on a starved box (few frames a second, as the B456 save 72 skip test at about 1.3 fps) reads apart from a real hang; the readings are taken once a second in check runs only, so a player's own launch measures nothing. A check run starts with a flag of Boot's `SelfEndingFlags` (or `--selftest-firstrun`), of `BackgroundPolicy.CheckFlags` or `LoadingScreen.PictureFlags` (for example `--look-test`, `--fx-sandbox`), or with a probe that ends the player itself (`--farplane-probe`, `--falling-water-probe`, `--shadow`, `--loading-check`); `SelfTestRatesTests` keep every check the player has in on that list, and a run that fails through `SelfTestExit.Quit` with none of these flags says `ffx selftest rates: not measured (this run kept no readings)`.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `WaitUntil`) with real-time timeouts across both slow boxes and fast 300 fps boxes. Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
@@ -275,6 +276,8 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
 - `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
 - `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
+  With `--pose-watch=S` (lane B447) it walks each room in turn first, then watches: a scene on the way plays (a warp skips it). `--pose-clip-fade` (with `--pose-watch-actor=MODEL` and `--pose-clip=N`) starts
+the 60 fps clip on the update the game starts fading that actor (a cutscene death), during the walk too.
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-garments[=MODELS|all]` (lane B247): with each report, measures the cloth surfaces of the named characters
@@ -350,6 +353,8 @@ returned by `Asset.MaterialsOf` so texture animations drive it too). Displaced h
 portrait check's dump (`ffx portraits: materials`) list every card `b=5/10 ... GLASS` with its queue; the pose check's line also marks the close-up model's hair slots
 `HAIR no cast` (lane B227), and that run fails when a hair slot still casts.
 
+**Cards without a core** (lane B459). Lane B336 draws a blended card in two passes: an opaque core (`FFXU_CardCore`, queue 2450, depth written, texels at alpha × `MaterialColour.a` ≥ `CardCoreCut` 0.9) and a fringe with no depth write. A card whose core is under `CardCoreMinShare` (1 %) of the texels its cut leaves (`ClassicMaterials.HasCardCore`, from the decoded texture's alpha histogram, `ClassicMaterials.AlphasOf`, made once on the decode worker) would draw nearly all of itself as fringe, and every later blended draw would paint over it: the map's blended sheets, the game's water at 3790/3800 and FFXU's Remastered water. Such a card keeps the game's own single pass instead: blended, depth written, core pass off, in its `CardQueue` slot. Census over 857 character models: 12 of 1,310 two-pass cards (1,221 blended, 89 coverage): 6 with no core texel (the airship map's route arrow `f176`, `s022` materials 0/4/5/6, `w075`) and 6 with a token core of 0.03 % at most (`w074`, `w092`, `m020` materials 0/2/3/4); the smallest real cores are 2.3 % (`m016`, `m232`, `m241`). Their shadow casting does not change: an enabled core pass already counted as a depth write (`ShadowSettings.Material`).
+
 ## Turn-bar avatars
 
 Each battler in the turn-order bar is its own model drawn live into a disc (`BattlePortraits`). The party are framed on
@@ -403,6 +408,13 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
   drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
   crop and light chosen.
 
+## Character outfits
+
+Settings › Graphics › Character models (lanes B302, B439, `Runtime/Look/ModelDetail/README.md`): Yuna is
+FFX / FFX-2 / Wedding dress, Rikku FFX / FFX-2. `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; a bare
+`--x2-yuna` means FFX-2) and `--x2-rikku[=on|off]` pick them for a run and lock the row; `--no-x2-data` acts as if
+`FFX2_Data.vbf` were missing (the FFX-2 buttons grey out; the wedding dress is FFX data and stays).
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
@@ -427,6 +439,15 @@ tools/xleft.sh fetch <stamp>/data/r5
   with a part held up: lowest part more than 3% of its size (+0.25) above the floor, or any part's bottom more than
   35%. `--ragdoll-shove=N` throws each drawing-only KO sideways along the camera's right (N body sizes a second), so
   it lands out of the shot and the framing can be seen keeping it in view (`--ko-framing=off` to compare).
+- Lane B441: the KO framing keeps a lying body a modest margin inside the frame and clear of the command menu: an
+  eighth of the body's own size (`KoFraming.MarginFor`: 2.25 units for a fighter of the usual 18), taken from the
+  bodies' real bounds. Before it was 8 % of the frame at every edge (lane B425), with at most three body sizes of
+  step back and then a wider shot. In the shot the tests take for the owner's (18.2 degrees, about 188 units to the
+  party, a fighter of the usual 18) that was 8.6 units across the view's sides and 4.8 above its bottom, and the
+  rule went the whole 54 units back and widened the view by 6 to 24 %, which left a body beside the command menu
+  12 to 14 units clear of it. For the same bodies the rule now steps back 16 to 38 units, unwidened, and leaves
+  them 2.25 units clear (`KoFramingMarginTests` keeps a copy of the old rule for that comparison). A `census:`
+  line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
 - `--ragdoll-verify` (lane B278) checks every ragdoll body, capsule, joint and the floor before each physics step and logs the first bad value with its owner (`ffx ragdolls: verify: <model>#<slot> body <n> (bone <name>): at (NaN, ...)`, at most 24 a session). Off, it costs nothing. The guard itself (`RagdollGuard`) is always on: a rig PhysX can't take is dropped and the fighter keeps the game's own pose (`ffx ragdolls: ... left to the game's own pose`). `--ragdoll-guard=off` turns it off, only to reproduce a crash with `--ragdoll-verify`.
 
 ## Shadows check
@@ -896,6 +917,7 @@ Measure frame rates with a GPU run on x-left (the plain `run` above): hidden run
 
 `Runtime/AlwaysAtOne.cs` keeps flickering lights and listed effects playing at the game's normal 1× rate (30 ticks a wall second) whatever the game speed:
 - **General flickering-light rule (lane B331, `Runtime/Effects/FlickerLightClassifier.cs`):** automatically picks static map field-program effects (`<level>-fp<n>`, never `magic-*` battle spells, unowned draws, `FrameBuffer`/`VideoTexture` refraction programs, far-coordinate/zero-size draws, or `PlacedByMatrix` `0x10f` actor-attached/script-placed effects) that draw predominantly additive light geometry (excluding flat horizontal water sheets `> 80 u` and UV-scrolling/drifting flat water ripples while keeping stationary static-UV floor/table light pools), stay stationary in world space, and loop in emitted brightness (`MinSamples = 10`, `MinReversals = 2`, `MinCv = 0.06`, `MinEffCv = 0.035`, `MinPeakSwingRatio = 0.15` with extremum-tracking hysteresis), via either a persistent fixed-vertex-count pulsing light draw or a compact stationary additive emitter (`<= 32 u`). Works in both Classic and Remastered (Remastered falling-water, underwater overlay, whole-ID `EffectReplacements`, and per-draw `EffectDrawFilter` such as `FieldPyreflies` keep priority before `AlwaysAtOne`, so nothing double-draws), with zero per-capture allocations and GPU-blended `_atMesh` updates (uploaded once per 30 Hz state bracket instead of every rendered frame).
+- **Held for the room (lane B423):** a light found pulsing stays on the 1× clock until the room changes, whatever the speed does after. Its particles are new ppp objects (a new draw key each), and one drawn in the update it dies, or born and gone between two updates, has no owner (fxowner resolves owners at the update's end). Such a draw belongs to the effect whose owned draws of the same ppp program (the key's low word) came nearest, from a per-room place map built from every capture while the setting is on, at ×1 too. A speed switch or a newly found light keeps it; only a room change clears it. B331 kept the particles' own keys instead (512 at most, never pruned, cleared on every switch): in `mtgz07` at ×3 the set was full within a second, and from then on each new particle of a held glow went to the game's clock (1895 frames of 60 s), which is why ×1 and back "fixed" it for a few seconds.
 - **Hand list (`AlwaysAtOne.Entries`, lane B43):** kept for what the rule cannot see — the Besaid falls (`bsil05_a-fp*` in battle, `bsil05-fp*` in the field) alongside the Besaid temple entries (`bsyt03-fp0`..`fp4`).
 
 An effect's id is `<level>-fp<n>` (its room or battle map, and its field program); the room check lists every drawn effect's id, its draws, vertices, textures, hand-list membership, and flicker-rule status. Settings › Game › "Flickering lights at normal speed" (default on) switches both the rule and the hand list; `--always-1x=on|off` sets it for a run.
@@ -906,6 +928,7 @@ tools/xleft.sh --host x-boss run --headless --timeout 300 -- --loadpack=PACK --l
 ```
 
 - `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced, its estimated real-time flicker period (in seconds and Hz), and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
+- `--room-anim-atone-log` (lane B423) logs once a wall second what the 1× clock holds (effects the rule picked, program places, unowned draws of a held light and how many went to the game's clock, clock starts and jumps), and adds the flicker period per 10 s window to each measurement. The check fails when any draw of a held light went to the game's clock above ×1.
 - `--room-anim-warp=MAP[,ENT]` warps directly from the loaded developer save (once the starting room settles) to map `MAP` (optional entrance `ENT`) before measuring. `--room-anim-probe` logs per-effect draw/vertex/motion/luminance summaries at the end of each measurement. `--room-anim-objects=ID,...` writes per-frame game vs drawn transforms (`xS-fpsN-objects.csv`) for those map object IDs; `--room-anim-cam=ex,ey,ez,tx,ty,tz[,fov]` overrides the camera during measurement.
 - `--selftest-flicker-census=DIR` (dev-only) surveys `--flicker-census-all` (shardable with `--flicker-census-shard=K/N`, dwell `--flicker-census-dwell=S`) or `--flicker-census-rooms=SAVE:MAP[:ENT],...` and writes `rooms.tsv`, `effects.tsv`, and `texanims.tsv`.
 - `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
@@ -1038,11 +1061,41 @@ first target (characters without it Attack), then flees,
 and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
 something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
 It saves `flee-results.png` while the results show.
+
+Stolen goods on the results (lane B430, `Runtime/UI/BattleEndView.cs`): the results list what the party stole under a
+STOLEN heading of their own, apart from the drops and never in the 3D spoil tray: one row per thief and item (the
+thief's name, the item, `×count`; at most 8 rows, then `+N more`) and one row per thief for gil taken with Mug (`name`,
+`N gil`), which is never added to the gil won. The rows come from the game's own steal records (`ffxu_battle_stolen`:
+thief, item, count and gil for every steal and Mug, taken by a hook on the command calculation, `MsCalcCommand`,
+because the game clears its steal flags within an update; the records stay through the results screen, which the game
+shows once its battle state is gone, until the next battle), not from the bag's counts, so a steal into a stack of 99
+shows too. A battle with only a steal keeps its results: the empty skip counts the recorded steals. With
+`--battle-ui-command=Steal` the self-test's line ends `stolen N, listed R (...)` (`results-*.png` of a won battle and
+`flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
+`--battle-ui-then-load` (lane B430's review), with `--battle-ui-command=Steal`, makes a quick save in the field before
+the battle, and once the command's steal is recorded, loads that save from inside the battle (the battle is left first,
+lane B148). Back on the field it sets the battle party of `--party` with the thief swapped for the first reserve, asks
+for the same battle again and fights it out with Confirm to its results, and passes only when that battle's first
+command window shows no steal in the view and its results list none (`next-battle-results.png`): a load, like a flee or
+a win, must not carry the steals of the battle before into the next one, and the thief out of the party keeps the next
+battle from taking a new one. The quick save goes to the run's own save folder; allow about 400 s
+(`--selftest-timeout=400`).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
+`--selftest-room-entry=DIR` (lane B479) is the same census on room entries: `--room-entry-rooms=SPEC,...` with each
+SPEC `SAVE:MAP[:ENT]` (load the developer save, jump to MAP by entrance ENT), `SAVE>MAP` (walk out of the save's room
+into MAP) or `SAVE:FROM[:ENT]>MAP` (jump to FROM, then walk into MAP); a map may be a room code (`kami04`). Each entry
+runs once per `--room-entry-looks=rem,cla` and `--room-entry-speeds=1,1.5`, from the first frame of the new room until
+`--room-entry-seconds=S` (3) after it is shown. Per entry, `DIR/TAG/` holds the texture census and flagged frames with
+their effect draws (`fx-flagged.txt`), `DIR/frames-TAG.tsv` a frame log (capture, growth-held and undrawn
+vertices, cover, whole-view brightness), `DIR/cells-TAG.tsv` a 16x9 brightness grid; `DIR/rooms.tsv` one line per entry
+(flagged frames, new textures, cell flicker, and `spike_frames`/`spike_max`: frames after the room is shown where a cell
+differs from both the frame before and after by 12+ the same way, i.e. one-frame flashes; a neighbour within 12 of
+it is skipped for the frame beyond, so a bad capture held for two drawn frames counts too). Walks turn encounters off
+(F3) first. `--room-entry-clip=N` keeps the first N frames as a clip (with `--fps-cap=60`).
 
 ### Summon bench and effect diagnostics (lane B271)
 
@@ -1065,7 +1118,9 @@ camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
 Two switches change effect draws for one run, to find which draw makes a fault. `--fx-skip=TEXT` leaves out of the
 effect build every draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`); always-1x draws (`AtOne`) and the
 falling-water shapes still draw. `--fx-hold-last-only` turns off the B271 and B296 exceptions of `GrowthHold`, so every
-growth is held for one update, as before. Use it for the "before" of a flicker or cost check. B296's exception covers
+growth is held for one update, as before. Use it for the "before" of a flicker or cost check. `--fx-blend-unwritten`
+(lane B479) lets the effect blend start from vertices that no drawn primitive uses (slots the game has not finished
+writing), as before B479, for the "before" of a one-frame flash check (kami04's mist rows). B296's exception covers
 quad batches that cross-fade by pairs, such as the Bevelle waterfall-foot splashes. For those effects, use
 `--falling-water-probe` with `--falling-water-warp`, `-probe-ids`, `-probe-trace`, `-probe-dump` and `-probe-clip`
 (see `Runtime/Look/FallingWater/README.md`).
@@ -1088,6 +1143,48 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 
 ```
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
+```
+
+## Volume sliders and buses (lane B470)
+
+FFXU mixes the game's sound one bus at a time (lane B24). Each bus is scaled by one of the player's sliders in FFXU's
+own mix (`AudioQueue::fill_at`, on Unity's audio thread), so a slider or mute applies at once, also while the game is
+held by the Esc menu or Settings. The game's own volume commands (0x43-0x45) stay at 100 in this mode, so nothing scales
+twice. A level change ramps over 5 ms. Master scales everything after the buses (`GameAudio.Gain`, above).
+
+| Bus | What plays on it | Slider |
+|---|---|---|
+| music | every event of `sound_pc/music/` and `music_ps2/` (178 events) | Music |
+| ambience | the sound effects' looping events in their `loop` group (1,894) | Sound effects |
+| voice | `voice/` (18,112 events) and the Shout bank | Voice |
+| effects | all other sound effects: `nonloop` (13,104) and the `loop` group's one-shots (74) | Sound effects |
+| movie | the game's own movie stream | Master only |
+
+The counts are the native census (`buses::level_census`, 1,260 FEV projects). It fails when a music-like sound
+(a music folder, or a group named for music or BGM) lands on a bus that the Music slider does not reach. Replacement
+tracks (F8, Unity clips) use the same levels: `AudioReplacementView` reads the player's levels
+(`ffxu_audio_holds` → `levels`) and reapplies them when Settings changes one, without waiting for a game update.
+Movies has its own slider for a replacement movie's soundtrack (`MovieView.Volume`).
+
+Whole-mix mode (`--media-whole-mix`, no buses) keeps the old path: the game's 0x43-0x45 commands carry the levels,
+applied at the game's next update.
+
+`--selftest-audio-volumes --audio --devsave=N [--audio-volumes-seconds=2] [--audio-volumes-cutscene]` waits for audible
+music, then sets Music full / 0 / muted / full through the Audio page's apply path, first with the Esc menu open on
+Settings › Audio and then in play. It logs the music bus at the mix output for each (`ffx audio-volumes:` lines) and
+passes when 0 and muted are under 2% of full and full comes back. The mix output per bus is the state's
+`audio_bus_level_heard` (`FfxGame.State.AudioBusLevelHeard`), after the player's levels; `audio_bus_level_out` is the
+bus before them (the stretch's output, which the stall checks use), logged as `in=`. With `--battle=F,G,N` it asks for
+that battle once the field has control (the flag alone starts no battle) and measures the battle's music.
+
+A headless run is always muted (`--mute`), so this check runs as a GPU run on x-left:
+
+```
+tools/xleft.sh run --timeout 240 -- --devsave=73 --language=en --audio --selftest-audio-volumes --selftest-timeout=200
+tools/xleft.sh run --timeout 280 -- --devsave=22 --language=en --audio --selftest-audio-volumes \
+  --audio-volumes-cutscene --selftest-timeout=240
+tools/xleft.sh run --timeout 280 -- --devsave=7 --language=en --audio --selftest-audio-volumes --battle=8,0,4 \
+  --selftest-timeout=240
 ```
 
 ## In the background (lanes B61, B69, B81)
@@ -1183,6 +1280,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--selftest-swim-hint --devsave=104 --language=en --assume-focus [--swim-hint-seconds=S] [--swim-hint-dump] [--swim-hint-shots=DIR]`: lane B361. Swims on from a developer save in water (104: Baaj's hall, where the game's swim hint, Square: Surface and Cross: Dive, opens in its bottom-right window about 14 s on; developer save 1 showed none in two runs) and logs each message window (fields, frame, drawn rect, raw codes, plain text). Once a window whose text names buttons is open, it switches keyboard, Xbox and PlayStation (`ButtonGlyphs.UseForTest`), plus Classic look, logs the key block (badge and word rects, fill visibility and corner margins) and takes `swim-hint-<device>.png` plus `swim-hint-classic.png`. Passes when every device's badges are its keys, the block is left-aligned with a visible white `.message-fill` overlay and 20–40 pt bottom-right edge margins; fails when no such window opens in S seconds (60) or the hint closes before the pictures. `--swim-hint-dump` also logs the lower half's texts when they change and the scene (control, battle, place) every 2 s.
 - `--selftest-airship-helper=shot-only --airship-helper-primers --devsave=108 --mods --assume-focus [--airship-helper-shots=DIR] [--airship-helper-prefix=PREFIX]`: lane B399. Bundles Primer Helper beside Airship Helper and, on the NavMap (map 382), wants the Primer Helper window folded on arrival, clear of the Airship Helper window and of the game's destination list (its left edge right of 42% of the panel), folded and unfolded; pictures `-01b-primers-folded` and `-01c-primers-open`. Run it at 16:9 and 21:9 (`tools/xleft.sh run --headless --size 1680x720`) in both looks (`--look=classic|remastered`).
 - `--selftest-ability-curator --devsave=108 --mods --assume-focus [--curator-shots=DIR]`: lane B431. Runs the bundled Ability Curator (enabled on a copy) with cheat mods on: Triangle › Abilities greys the action on a refused row, offers it on an allowed one (pictures in both looks), needs a second press, unlearns, and the open list loses the row; then saves, loads (the game gives the bit back from the Sphere Grid, the kept list clears it again), lists the ability on Esc › Mods (both looks, then locked with cheats off), learns it again with "Learn again", and last starts a battle where an edit is refused as "not in battle" (the run ends there: FFXU.Modding may not ask for a battle win). Pictures `01`-`10` in `curator-shots/`.
+- `--selftest-room-flags --devsave=73 --mods --assume-focus [--room-flags-shots=DIR]`: lane B445. Runs the bundled Room Flags mod (enabled on a copy) with cheat mods on, on a developer save in the Via Purifico gate room (map 198, bvyt09; devsaves 73-75): checks `ffxu.save.room_flags` lists the gate flag save+0x1f8 (the game's own one-way flag: line sensor w65 sets it behind the player, gate in map group 8 closes, nothing in the room clears it), then on Esc › Mods clicks the gate row's "Set 1 & reload" (the room re-enters by the save's entrance, gate closed) and "Set 0 & reload" (gate open), checking the save byte and that map group 8 (the gate) moved between the two. Pictures `01`-`05` in `room-flags-shots/`, with `03b-*`/`05b-*` of the doorway from two fixed free-camera spots (one each side), and a check that the closed gate sits lower than the open one.
 - `--selftest-primer-helper --devsave=32 --language=en --mods --assume-focus [--primer-lines=K] [--primer-seconds=S] [--primer-shots=DIR] [--primer-prefix=PREFIX]`: lane B365. On a developer save that knows some primers it writes four saves made from the game's own packed save of it with other primer words (Anywhere slots 200 and 250, Classic slot 472 and the Classic autosave: beyond the game's own compilation-sphere list), scans through the mod API and logs the time, checks the bundled Primer Helper window (title, the rows of saves holding a missing primer), the cheat-mods-off refusal (one toast, the letters unchanged), **Learn all primers from my saves**, **Learn all 26** (the window then says all 26 are known), and that a quick save and reload keeps all 26. With `--primer-lines=K` it then plays the reloaded scene, confirming what the game waits on, and wants K Al Bhed lines drawn in full (`letters 0x3ffffff`, drawn as stored); without it that part is skipped. Pictures `primer-helper-01-window` .. `-05-albhed-N` go to `primer-helper-shots/` in the data folder; `-01g-guide-open` (lane B399) is the window with the guide's first region opened. It fails when a step does not hold or within its time limit (60 s to the field, 120 s for the reload). With `--primer-copies=N` (lane B396) it then writes N copies of the save (Anywhere slots 1000 and up), scans them from Esc › Mods and from the window (Primer Helper must keep running; at most 8 rows plus `... N more saves`), runs `slow-poke`, a test mod it writes into the mods folder, until its time budget stops it (the toast must read "Slow Poke took too long and was stopped; see Mods › Logs"), shows its error in Esc › Mods › Logs and turns it on again; pictures `-05-many-window` and `-06-logs`.
 - `--selftest-tutorial-text --loadpack=<copy of an owner save> --assume-focus [--tutorial-battles=N] [--tutorial-seconds=S] [--tutorial-max-shots=K] [--tutorial-shots=DIR]` logs every message window (id, state, mode, flags, captured X/Y, the game's TO frame: anchor, position, rect) with its drawn box, and takes a picture of each. On Besaid road (`bsil07`, the owner's save 47) it walks to the Wakka and Lulu battle tutorials and plays them; it passes after N battles (2). `--tutorial-watch=S` only watches (and confirms) for S seconds, for a field scene. `--oaka-check` picks Lend at O'aka (owner's save 58) and passes after pictures of the number entry's digit mark on two digits. It fails after 5 s without progress. `--old-message-place` draws battle message windows at the script's point as before lane B47 (for before and after pictures).
 - `--selftest-tutorial=play|skip|auto --devsave=47 --battle-win [--tutorial-skip=on] [--look=classic|remastered] [--tutorial-shots=DIR] [--tutorial-cost=S]` (lane B196) checks a story tutorial (the game's tutorial controller, menu slot 0x16). From developer save 47 it jumps to Calm Lands' Belgemine (`--tutorial-map=0x4b --tutorial-entrance=0 --tutorial-worker=11`, the defaults), talks to her, takes her duel (`--battle-win` wins it), confirms the results screen, and waits for the aeon-skill tutorial. `play` answers each step, `skip` presses "Skip tutorial", `auto` presses nothing and needs `--tutorial-skip=on`. It fails on any frame over 1 s where no FFXU page draws the step (a blank tutorial), takes a picture per step (up to 60), and logs `ffx selftest tutorial: STATE ...` (story, map, gil, items, key items, AP, commands): the hash must match across the three modes. `--tutorial-cost=S` logs main/render/GPU for S seconds on the field and again inside the tutorial. It fails after 60 s without progress. Guadosalam's Customize tutorial: `--devsave=49 --tutorial-map=0x87 --tutorial-worker=29` (the event plays on entering `guad00`; no duel).
@@ -1202,6 +1300,26 @@ The game's message windows fade by the game's own opening and closing: the drawn
   owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
+  Lane B403: add `--prompt-bare` to draw `--prompt-line` as a plateless heavy line instead (a line whose text
+  names keys among its words is then drawn with a badge behind each key, on the line's baseline), and
+  `--prompt-line` may hold several lines (a real newline between them): the Zanarkand Dome's warp list,
+  `{09:30}`, a blank line, then `{07:e4}{0b:41}: Chamber of the Fayth` and more such lines, is drawn as the key
+  hint's block (lane B361's, as the swim hint is). Still names stay `prompt-{keyboard,xbox,playstation}.png`;
+  `--look=classic|remastered` picks the look. Add `--prompt-pitched` to draw the line in a window laid out at the
+  game's line pitch, as a blitzball list's window is.
+  Lane B465: add `--prompt-help` to draw two plain help labels instead, a battle help box
+  (`{09:30}Press {0b:31} at the right time!`) and a menu help box (`{0b:30}: Display Status`), lower left at
+  the title. Both go through `MessageView.Clean` and `Ui.Text`, as the game's help lines do. The check
+  takes `help-{remastered,classic}-{keyboard,xbox,playstation}.png` (6 pictures). It fails when a label still
+  shows `[` or draws no badge.
+- **Button code census (lane B403): `tools/button-codes.py`.** Run it as
+  `tools/button-codes.py --game-dir "$(tools/find-game.sh)" [--check] [--shapes] [--json PATH]`: it reads
+  every shipped text table straight from the game's archive (read-only: the event and battle message tables
+  and the kernel string areas, 8 languages) and counts each button icon code (`{0b:c}`: 2622 in 18 arguments,
+  all one FFXU draws an icon for). `--check` exits 1 when the game uses a code FFXU does not know
+  (`ButtonCodes.cs`), so a new table can never add one unseen; `--shapes` counts the codes by how their line's
+  keys sit (a key-hint block, a list in columns, a sentence). Nothing is written outside `--json`.
+
 
 ## Battle results backdrop check
 
@@ -1225,6 +1343,60 @@ Settings › Game › "Skip battle results in auto battle" (default On; lane B41
 - `--auto-battle-results=on|off` overrides the row for one run. A run that ends itself or loads a developer save has it Off unless asked, like `--tutorial-skip`: checks that turn F4 on tap Confirm through the results themselves. With `--bench-auto-battle`, pass `--auto-battle-results=on` to see the skip.
 - Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
 - `--selftest-results-load-flash --rlf-mode=auto` (with `--auto-battle-results=on`) fights `--rlf-battles=N` battles with auto battle and never taps in the results: it fails if one stays open 15 s or reaches the equipment exchange with the gear not full. `--rlf-mode=autooff` (with `--auto-battle-results=off`) checks the results wait 6 s with no press, then taps on as a player would. Each battle's line adds `autoTaps=` (the skip's Confirm taps), `resS=` and `resUpdates=` (how long the results stayed), `items=`, `gear=`, `levelUp=` and `ok=`.
+
+## Auto-mark gear for sale (lane B449)
+
+Settings › Game › "Auto-mark gear for sale" (default On) remembers each piece the player marks for sale by what it is
+(the `ffxu.equip_marks` fingerprint without its slot: name, owner, weapon or armour, slots and auto-abilities) and marks
+the next piece like it for sale as soon as it is in `g_Equipment`: a battle drop, a chest, a purchase, the equipment
+exchange, Bribe or Steal alike. No source is hooked. Native keeps `g_Equipment` as the newest update left it
+(`ffxu_equipment_watch`, `ffxu_equipment_stamp`, `ffxu_equipment_table`, `ffxu_equipment_record` in
+`native/include/ffx_unity_equipment.h`) with a stamp that moves only when a slot changes which piece it holds; the C#
+watch (`Runtime/EquipmentMarks/AutoSaleWatch.cs`, driven by `AutoSaleMarks.Tick`) compares the stamp each frame (0 B),
+reads the 4,400-byte table only after a change, and marks remembered gear that arrives.
+
+- What is an arrival: a piece the table holds more of than before, in a slot that was empty. That is every path but one,
+  since the game puts new gear in the first free slot. A list rebuilt or sorted moves a piece without a copy gained: not
+  new gear. The one other path is the results gear exchange (gear won with the inventory full,
+  states `0x1c..0x29`): a slot that comes to hold a piece the table had fewer of when the exchange began, that is the
+  won piece swapped in where a held piece stood. A held piece swapped out and back is not new gear.
+- Never marked: a favourite, gear somebody wears, a slot the game does not count as owned, gear already held when the
+  baseline was taken, and any piece that changes where it lies outside the exchange: a piece customized or renamed
+  there, an ability taken off it, a list moved up by a sale.
+- A kind leaves the remembered list as soon as one piece of it is unmarked or made a favourite (a mod's `set` alike);
+  selling pieces keeps it, which is the point of the list. More than 24 slots changing at once is a new inventory:
+  only the baseline moves.
+- A baseline is taken after the game has stood still a few frames, and again after every load, new game or change of
+  save. A table that changes while the game is not still (a map or a scene loading, a map jump, the title), while the
+  game's save machine runs, or from the press of a load to the loaded room being shown (the load cover), is never
+  compared: the watch waits and takes a new baseline. The log says so once each time (`ffx auto-sale: the
+  equipment table changed while ...; not compared, the next table is a new baseline`).
+- Gear that arrives while the game is not still (a story gift in a room change, say) is not marked either: that table is
+  never compared. The player marks it in the Equip page as before.
+- Limit: a full-inventory exchange of a won piece identical to the held one (same name, owner, slots and abilities)
+  leaves the table byte for byte the same, and the game's swap state is the cancel's too, so the watch cannot see it
+  and nothing marks it; its results row shows `$` all the same.
+- The battle results list shows `$` on gear won that will be marked, on the first frame (gear not yet in the inventory
+  has no slot to mark, so the row shows what the remembered list will do).
+- Each marking logs `ffx auto-sale: N piece(s) marked for sale: slot 40 (name 0x0021)`. The marks file is version 2
+  (`remembered` beside `entries`). A version 1 file loads with its for-sale marks as the list and is written as
+  version 2 at once; a version 2 file is never seeded again. A file that does not load, or one from a newer FFXU,
+  gives what it can and an empty store otherwise, and the next write replaces it.
+- Cost: the native watch reads nothing while nobody asks for it (one atomic load an update), and is asked for only
+  while the setting is on and something is remembered; then an update with nothing changed is one 4,400-byte read and
+  a stamp (about 2,400 ns on x-boss; the native test `an_update_with_nothing_changed_costs_microseconds`), and a frame
+  is one native call for the stamp (26-42 ns in two runs; `--selftest-auto-sale` logs it).
+- Lua: `docs/modding.md`, "API version 33" (`ffxu.equip_marks.set`, `remembered()`, `remember`, `forget`,
+  `equip_mark_changed`).
+- `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`, run twice
+  (`Runtime/SelfTests/AutoSaleSelfTest.cs`). The first run fights an equipment-dropping battle (the results row
+  shows no glyph while nothing is remembered), marks the piece won on the Equip page the way a player does, and
+  passes when the mark made the kind remembered; its log gives the kind as a
+  `--auto-sale-remember=NAME:OWNER:ARMOR:SLOTS:A0:A1:A2:A3` argument. The second run takes that argument (the
+  remembered list as the first run's marks file left it), fights the same battle (this first battle drops the same
+  piece in every run), and passes when the results list shows `$` on the piece won from its first frame, the piece
+  is marked for sale by itself as it arrives, and the Equip page shows it marked. Lines start
+  `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark, and the stamp call's cost).
 
 ## Manual save round trip
 
@@ -1662,17 +1834,36 @@ tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --m
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
+mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
 tools/native.sh install-unity" (the player also logs that warning once per run). Then:
-- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices; default `0`, or `0,1,2,3,4,5,6` with
+  `--capture-kill`, so whichever member strikes first captures) before the battle (no
   developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
   Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
   captures show a label (picture `TAG.png`, default `capture.png`);
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
+  presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
+  again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
+  died (none dropped), it must read `CAPTURED n/10` with n the row's new count (lane B452), and its arena row's count
+  must go up by one; in `no-capture` no word may start and no count may move. The log says where the word started
+  against the fiend's head and the middle of its body (canvas pixels), or, for a fiend already gone from the screen,
+  where it was last drawn and how long before (lane B452: such a word still starts); then which arena rows moved,
+  and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
+  `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
+  away).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
+  it (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
+  `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
+  each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
+  from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
@@ -1841,6 +2032,14 @@ The main thread reads the state in the frame of the key and writes no file: the 
 
 The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not listed before, each with its `report.md` header (the place, the mode, the build, the look and the text), and remembers them in `reports/.seen`. `--all` lists them again, `--dry` lists without remembering, `--new` prints the new folder names only, `--full` adds each whole report, `--saves` the copied saves' sizes, and folder names list those whatever their age. `--data` defaults to `$FFXU_DATA_DIR`.
 
+- `--selftest-esc-shell --devsave=7 --assume-focus --mods`: pictures of every Esc menu page in the window shell
+  (lane B453): Home, Saves, Special features, Rename characters, Quit, Mods, Settings › Display and Settings › Mods at
+  the first size and UI 100%, then Home, Settings › Mods and Mods at every other size, at UI 150% and in the Classic
+  look. `--esc-shell-sizes=WxH,...` (default `1920x1080,2520x1080,1440x1080`), `--esc-shell-shots=DIR` (default
+  `esc-shell-shots` under the data folder) and `--esc-shell-tag=TAG` (default `shell`) name the sizes, the folder and
+  the file prefix (`TAG-PAGE-WxH-SCALE.png`). Each page logs `ffx esc-shell: PAGE WxH scale S -> FILE | REPORT` with
+  the shell's layout checks (crumbs, Back/Close, badges, the foot's corners against the panel's: `ShellChecks`); a
+  `FAULT` in any fails the run. A page the save can't open is logged as skipped.
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
   B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
   (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two
@@ -1910,6 +2109,23 @@ and `ffxu speed-up: the game allows catch-up again`.
 `--speed-up-refusals` (sets `FFXU_SPEED_UP_REFUSALS=1`, which a player run through `tools/xleft.sh` can't be given)
 keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
+
+**The fold's size above x1** (lane B443, the owner's dome06 report: Yunalesca at ×2 "much framier instead of smooth
+and sped up"). `Sg_FrameSync` folds every tick due since the last update, up to its own 0.3 s (9 ticks). In a heavy
+battle one update's host time grows with its ticks (x-left, Yunalesca: about 12 ms a tick), so a slow update leaves
+more due for the next and every update folds 7-9: 7-9 updates a second, a quarter second apart, which FFXU's blend
+draws as straight lines between poses (arcs flattened, turns cut). The same chain (`speed_up.rs`, `frame_sync`) caps
+the frame's `dt` above x1, outside voice-synced cut scenes and only on the frame's first `Sg_FrameSync`, so one
+update's predicted host work stays within 60 ms (`FOLD_BUDGET`): the cost per tick is `updateFFX`'s own time (a chain
+on `0x00822840`, never the drawing and pacing between updates) over the ticks the game really folded (`g_VoiceHold`
+after the call), 2 to 9 ticks. A light room never reaches the cap. x-left, Yunalesca at x4 (devsave 100, battle
+72,0,0): off 8.0 updates/s of 8.7 ticks, 69.4 ticks/s, 57 effect draws stepping; auto 13.0 updates/s of 5.1 ticks,
+65.8 ticks/s, 12 stepping. Neither reaches x4's 120 ticks/s there; the cap costs about 5% of the ticks for 60% more
+updates. (A first cut learned from the gap between updates, drawing included: the cost grew as the fold shrank, and
+the cap fell to 2, 44 ticks/s.)
+`--speed-fold=off|auto|N` (sets `FFXU_SPEED_FOLD`): `off` the game's 9 (the before), `N` a fixed cap in ticks (2-9),
+`auto` the default. With the flag given, `ffxu speed-fold: tally xS MODE: U updates/s, T ticks/s, ...` is logged
+every 5 s above x1, and a change of the cap as `ffxu speed-fold: xS folds at most N ticks an update`.
 
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
 
@@ -2385,7 +2601,9 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 - With `--msg-trace` the native side adds `PAGE` (a new page's own lock), `PAGE_TURN` (Confirm on a finished page with another after it: the game turns one page) and `HOLD_LOCK` lines.
 - Voiced lines: the game closes one when its voice ends (`SndGetStreamState` 0), after the same game updates at any speed. Above ×1 `msg_skip` keeps reading the voice as playing on eligible field dialogue windows (sharing the per-page lock's battle, `MENU_MAIN_MASK`, tutorial/dummy-controller, movie-subtitle, choice/number, bank, and borderless corner-HUD-label predicate, lanes B307/B380; never while FFXU's cutscene skip runs, and ignoring windows open >30 ticks before an uncaptioned voice clip starts) until the line has been up as long as at ×1 (its updates over 30, at most 4 s) or Confirm is pressed while the line is up, during its voice too, so one press closes one line (`VOICE_HOLD` trace line); at ×1 nothing changes.
 - Continuous script polar camera orbits (lane B380, `native/ffx-unity-core/src/orbit_camera.rs`): bytecode-detected `{0x6011, 0x6005, 0x601a}` loops (Airship NavMap `hiku2100`, `hiku0800`, `lchb0806`, and Blitzball stadium pans `bltz0000`–`0006`) keep ×1 angular velocity above ×1 by scaling `MsCameraProcess` step counts; zero writes at ×1.
-- `--selftest-airship-lang --devsave=108 --assume-focus [--airship-shots=DIR] [--airship-prefix=P] [--airship-navmap-probe] [--airship-travel-speed=1|3] [--airship-skip-orbit]`: boards the Airship from Save 108, captures `P-main.png` and `P-list.png`, and with `--airship-navmap-probe` measures the terrain orbit turn rate at ×1 and ×3 (deg/real-s) and the time from confirming a destination (`L29` hidden) through Cid's voice line (`L0`/`L1` hidden) to the new map loading.
+- `--selftest-airship-lang --devsave=108 --assume-focus [--airship-shots=DIR] [--airship-prefix=P] [--airship-navmap-probe] [--airship-clip] [--airship-travel-speed=1|3] [--airship-skip-orbit] [--airship-rows=N,...]`: boards the Airship from Save 108, captures `P-main.png` and `P-list.png`, and with `--airship-navmap-probe` measures the terrain orbit turn rate at ×1 and ×3 (deg/real-s) and the time from confirming a destination (`L29` hidden) through Cid's voice line (`L0`/`L1` hidden) to the new map loading. With `--airship-clip` (lane B451; needs `--airship-shots=DIR`) each radar window is also recorded as a 60 fps clip, `clip-radar-x1` and `clip-radar-x3` in that folder. With `--airship-rows=N,...` (lane B459) it moves the destination cursor to each listed row and takes `P-rowN.png` there, logging `ffx selftest airship-lang: row N shown=[...]` (the route arrow over sea and land).
+- Clips record the drawn frame (lane B455, `Runtime/UI/Battle/Overdrive/FrameClip.cs`, the shared recorder behind the `--…-clip=DIR` flags): a picture is taken only from a coroutine after `yield return new WaitForEndOfFrame()`. A frame asked for at any other moment (Update, LateUpdate, after `yield return null`) is not taken: `Refused` counts it, `frames.csv` gets a `refused,update,time` row and ends with `# frames=N skipped=S refused=R`, and one warning per clip names the folder (the airship and follow-smooth log lines print the count too). `FrameClipTests` scans every source for a `FrameClip.Frame` call off that path. A clip holds one picture per drawn frame, uncapped where a check does not cap its frame rate (120-133 a second on x-left), so a 60 fps encode can play slower than real time; `real_time_s` gives each frame's time. Encode with `ffmpeg -framerate 60`, `-vf vflip` when the CSV's first line says the rows are bottom first.
+- Radar smooth loop (lane B451, `Assets/FFXU/Runtime/TextureAnimations.cs`): cyclic texture animations — a row seen wrapping (frame 0 after the last) while it has been stepping within the last 8 updates, whichever driver sets it (the game's timer, or the field code that sets every 2D layer's frame each update, which is why the live Airship NavMap radar `0_7_98_144` on hiku21/hiku22 layer 7 reports playing 0) — get a real-time fractional playhead at the measured ×1 rate (`FramesPerUpdate` frames per update × 30 updates/s, measured at ×1 and below only — above ×1 the field code steps the row every update, the game's sped cap, so that cadence never feeds the EMA) with cyclic frame blending, so it draws at display rate with no 30 Hz steps and runs at the same speed at ×1/×3/×4 (like B380's orbits). A stale one-off wrap never loops and a script step after a long quiet retires the loop. Held (Esc menu), a stopped game, or `--no-ui-loop-smooth` fall back to the game's exact frames. The probe also samples the radar during its ×1/×3 orbit windows (`radar x1/x3: rate=… frames/s` log lines, `radar-x1.csv`/`radar-x3.csv` per drawn frame in `--airship-shots=DIR`) and fails when the ×3 rate differs from ×1 by more than 15%.
 
 ## Character rename and glyph warm-up checks (lane B263)
 

@@ -123,6 +123,13 @@ namespace FFXU.Runtime.UI
         internal MenuList Targets => _targets;
         internal IReadOnlyList<int> TargetIds => _targetIds;
         internal IReadOnlyList<string> TargetNames => _targetNames;
+
+        /// <summary>
+        /// Lane B441: what a self-test stages in the Target list in the game's own place for a picture: each row's name, HP
+        /// line and status mask as far as its array reaches (null: the game's own, for every row). The rows are laid out,
+        /// and their chips packed, as for the game's own.
+        /// </summary>
+        internal (string?[] Names, string?[] Hps, ulong[] Statuses)? StagedTargets { get; set; }
         /// <summary>For checks (lane B272): displayed status mask on target list row <paramref name="row"/>.</summary>
         internal ulong TargetRowStatusMask(int row) =>
             (uint)row < (uint)_targetStrips.Count ? _targetStrips[row].ShownMask : 0UL;
@@ -272,6 +279,10 @@ namespace FFXU.Runtime.UI
             _panel.Add(_reserveRoot);
             _gil = new Battle.GilPanel(_panel, GilBack);
             _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
+            // lane B441: a target row wraps (the aimed fiend's HP and its chips go under a long name), and a name too long
+            // for the row beside its cursor steps down the fit tiers before it is ever cut
+            _targets.FitLongLabels = true;
+            _targets.WrapUnderName = true;
             _targets.Root.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) _listHovered = -1; });
             // The help line in a box of its own above the window, two lines high whatever it says (lane B21): as the
             // window's last child a help of another line count moved every row under a still pointer.
@@ -580,11 +591,18 @@ namespace FFXU.Runtime.UI
             _targetNames.Clear(); _targetHps.Clear();
             int active = TargetList.Build(BattleData.Shared.View, target, s.Battlers, _targetIds, _otherIds);
             if (active >= 0 && active < _targetIds.Count) _currentTarget = _targetIds[active];
+            var stagedRows = StagedTargets;
             for (int i = 0; i < _targetIds.Count; i++)
             {
                 int id = _targetIds[i];
-                _targetNames.Add(BattleHudView.Name(s, text, id));
-                _targetHps.Add(SensorModel.TargetHpText(sensor, id));
+                string rowName = BattleHudView.Name(s, text, id), rowHp = SensorModel.TargetHpText(sensor, id);
+                if (stagedRows is { } staged)
+                {
+                    if (i < staged.Names.Length && staged.Names[i] is { } name) rowName = name;
+                    if (i < staged.Hps.Length && staged.Hps[i] is { } hp) rowHp = hp;
+                }
+                _targetNames.Add(rowName);
+                _targetHps.Add(rowHp);
             }
             // lane B85: hovering a target row highlights its 3D body only (sends nothing); click aims, second click confirms
             _targets.Present(_targetNames, active, target.Side, null, (row, confirm) =>
@@ -639,20 +657,27 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>Lane B272/B424: updates 2-row compact status chips beside each target's name/HP inside <c>#targets</c>.</summary>
+        /// <summary>
+        /// Lane B272/B424: a target's status chips, in up to two rows beside its name inside <c>#targets</c>. Lane B441:
+        /// the row's parts wrap, so where there is no room beside the name they lie under it, and the strip then fills one
+        /// row (the rest behind "+N") for the row to keep its height.
+        /// </summary>
         private void RenderTargetRowStatuses()
         {
             var view = BattleData.Shared.View;
             bool classic = Looks.LiveLook.Classic;
             for (int i = 0; i < _targetIds.Count; i++)
             {
-                var rowEl = _targets.RowElement(i);
-                if (rowEl == null) continue;
+                var host = _targets.RowHost(i);
+                if (host == null) continue;
                 while (_targetStrips.Count <= i) _targetStrips.Add(new TargetStatusStrip(_statusTooltip));
                 var strip = _targetStrips[i];
-                strip.Attach(rowEl);
+                // among the row's parts (lane B441: in the body that wraps them): beside its name where there is room
+                strip.Attach(host);
                 var info = view.Find(_targetIds[i]);
-                ulong mask = info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
+                // lane B441: a self-test's staged mask in the game's own place
+                ulong mask = StagedTargets is { } staged && i < staged.Statuses.Length ? staged.Statuses[i] & BattleStatuses.DisplayMask
+                    : info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
                 // lane B387: with Doom, the tag carries its countdown (the count B375's over-head badge reads)
                 strip.Render(mask, BattleStatuses.DoomChipCount(info), classic);
             }
@@ -674,6 +699,7 @@ namespace FFXU.Runtime.UI
                 _root.AddToClassList("target-statuses");
                 Ui.Show(_root, false);
                 _strip = new BattleStatusChipStrip(_root, "target-status-tag", shortLabels: true, gap: 3f, hPad: 10f, charWidth: 6.6f, fallbackWidth: 220f, tooltip: tooltip);
+                _root.RegisterCallback<GeometryChangedEvent>(OnPartGeometry);
             }
 
             internal void Attach(VisualElement rowEl)
@@ -684,7 +710,125 @@ namespace FFXU.Runtime.UI
                     return;
                 }
                 _parent = rowEl;
+                _strip.RowLimit = BattleStatusChipStrip.MaxRows;
+                _root.EnableInClassList(UnderClass, false);
+                Watch(ref _watchedName, null);
+                Watch(ref _watchedCount, null);
                 KeepBeforeCount(rowEl, _root);
+            }
+
+            /// <summary>On the strip while its chips lie under the row's name: the theme gives them no margin above or below.</summary>
+            private const string UnderClass = "target-statuses-under";
+
+            /// <summary>
+            /// The least width the theme gives a name of two lines, as a part of its line (<c>min-width</c> of
+            /// <c>.ui-row-label-fit-wrap</c>): it leaves the chips' strip no room beside the name.
+            /// </summary>
+            private const float TwoLineLeast = 0.8f;
+            private VisualElement? _watchedName, _watchedCount;
+
+            /// <summary>
+            /// Lane B441: a row whose parts wrap (its HP, or these chips, lie under the name's line) has no room for a
+            /// second line of chips: the strip then fills one row and hides the rest behind "+N", and the row keeps its
+            /// height as the aim moves. Decided from the room the row's parts take on the name's line as laid out; until
+            /// the row has a width, from the layout as it was last laid out. The view is drawn once a game update, not
+            /// once a frame, and a name or HP line new in that update is laid out a frame later: so the rule is asked
+            /// again whenever the layout moves the name, the HP line or the strip (<see cref="OnPartGeometry"/>), and a
+            /// row is right in the frame its texts change, not at its next update (x-left, UI 150 %, 1 of 5 runs left a
+            /// row with its chips on two lines over its HP).
+            /// </summary>
+            private void UpdateRowLimit(bool chips)
+            {
+                var parts = _parent;
+                if (parts == null) return;
+                Label? name = null, count = null;
+                VisualElement? cursor = null;
+                for (int i = 0; i < parts.childCount; i++)
+                {
+                    var part = parts[i];
+                    if (part.ClassListContains("ui-row-label")) name = part as Label;
+                    else if (part.ClassListContains("ui-count")) count = part as Label;
+                    else if (part.ClassListContains("ui-cursor")) cursor = part;
+                }
+                if (name == null) return;
+                Watch(ref _watchedName, name);
+                Watch(ref _watchedCount, count);
+                bool under = false, wrapped = false;
+                float width = parts.contentRect.width;
+                if (width > .5f)
+                {
+                    // the name's line takes the cursor and the name, then what follows while it has room
+                    float line = 0f;
+                    if (cursor != null)
+                    {
+                        float mark = cursor.layout.width > .1f ? cursor.layout.width : cursor.resolvedStyle.minWidth.value;
+                        if (!(mark >= 0f)) mark = 0f;
+                        line += mark + cursor.resolvedStyle.marginLeft + cursor.resolvedStyle.marginRight;
+                    }
+                    // a name of two lines asks for the least width the theme gives it before it takes the line's room
+                    float nameRoom = name.ClassListContains(BattleListRowFit.ClassTwoLine) ? TwoLineLeast * width : Room(name);
+                    line += float.IsNaN(nameRoom) ? width : nameRoom + name.resolvedStyle.marginLeft + name.resolvedStyle.marginRight;
+                    float countRoom = Room(count);
+                    if (chips)
+                    {
+                        float least = _root.resolvedStyle.minWidth.value;
+                        if (!(least >= 0f)) least = 0f;
+                        least += _root.resolvedStyle.marginLeft;
+                        if (line + least > width + .5f) under = wrapped = true;
+                        else line += least;
+                    }
+                    // the HP line that has no room beside the name lies under it: no second line of chips then
+                    if (countRoom > 0f && line + countRoom > width + .5f) wrapped = true;
+                }
+                else
+                {
+                    for (int i = 0; i < parts.childCount; i++)
+                    {
+                        var part = parts[i];
+                        if (part == name || part == cursor) continue;
+                        if (part.style.display.value == DisplayStyle.None || part.layout.width <= .1f) continue;
+                        if (part.layout.yMin >= name.layout.yMax - .5f)
+                        {
+                            wrapped = true;
+                            if (part == _root) under = true;
+                        }
+                    }
+                }
+                _root.EnableInClassList(UnderClass, under);
+                _strip.RowLimit = wrapped ? 1 : BattleStatusChipStrip.MaxRows;
+            }
+
+            /// <summary>
+            /// The row's name, its HP line or the strip is laid out in a new place (a frame after a text changed, or the
+            /// row changed size): the rule is asked again with the layout's widths. It changes nothing where the row is
+            /// already as the rule would have it.
+            /// </summary>
+            private void OnPartGeometry(GeometryChangedEvent _)
+            {
+                if (_parent == null) return;
+                UpdateRowLimit(_strip.ShownMask != 0UL);
+            }
+
+            /// <summary>Asks <see cref="OnPartGeometry"/> of <paramref name="part"/> from now on and of the last one no longer.</summary>
+            private void Watch(ref VisualElement? watched, VisualElement? part)
+            {
+                if (ReferenceEquals(watched, part)) return;
+                if (watched != null) watched.UnregisterCallback<GeometryChangedEvent>(OnPartGeometry);
+                watched = part;
+                if (part != null) part.RegisterCallback<GeometryChangedEvent>(OnPartGeometry);
+            }
+
+            /// <summary>
+            /// The room a part laid out for the text it shows takes on its line, margins included; not a number where it
+            /// is not laid out (hidden, or shown first in this update). Nothing is measured here: a label the panel has
+            /// not laid out yet measured as nothing, or with another text's width (lane B441's traces), so the layout
+            /// tells and the rule is asked again when it moves the part.
+            /// </summary>
+            private static float Room(VisualElement? part)
+            {
+                if (part == null || part.layout.width <= .1f) return float.NaN;
+                var style = part.resolvedStyle;
+                return part.layout.width + style.marginLeft + style.marginRight;
             }
 
             private static void KeepBeforeCount(VisualElement rowEl, VisualElement strip)
@@ -707,7 +851,11 @@ namespace FFXU.Runtime.UI
 
             internal void Hide() => _strip.Hide();
 
-            internal void Render(ulong mask, int doomCount, bool classic) => _strip.Render(mask, doomCount, classic);
+            internal void Render(ulong mask, int doomCount, bool classic)
+            {
+                UpdateRowLimit(mask != 0);
+                _strip.Render(mask, doomCount, classic);
+            }
         }
 
         /// <summary>Where a target hand points: over the body where it is drawn this frame (lanes R5, B146).</summary>

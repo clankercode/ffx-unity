@@ -19,7 +19,7 @@ namespace FFXU.Runtime.RoomMap
     /// or a click outside its panel closes it.
     /// </summary>
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
-    public sealed class MapView : MonoBehaviour
+    public sealed partial class MapView : MonoBehaviour
     {
         /// <summary>The room map's default key (M; the game's default bindings leave it free, ffx-rust, platform.md).
         /// The key in use is the Controls page's (<see cref="FfxuAction.RoomMap"/>, lane B54).</summary>
@@ -53,19 +53,19 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping", "Primer"
+            "Exit", "Ping", "Primer", "Mod marker"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false, false
+            true, false, false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -224,7 +224,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s), {_counts[(int)MarkerKind.Mod]} mod marker(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -245,7 +245,7 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
+            bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null || GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
                 || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
@@ -318,10 +318,17 @@ namespace FFXU.Runtime.RoomMap
             // the game hides its own minimap whenever the player is not in control (events, talks, cutscenes)
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
-            bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(actors!);
+            // (lane B444: nor in a scene the game holds through a hidden walker, a recorded sphere's playback)
+            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && FindPlayer(actors!);
             _available = available;
             _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 
+            // Snapshots stay frozen until the boundary resumes. Carry only an acknowledged drop.
+            if (_placed.HasValue)
+            {
+                if (!_state.Active || s.Update != _placedUpdate || _map != _placedRoom) _placed = null;
+                else _player = _placed.Value;
+            }
             ReadInput(host, available, menu, dt);
             if (ForcedProgress is float forced && available) _state.Seek(forced);
             else _state.Advance(dt);
@@ -633,6 +640,7 @@ namespace FFXU.Runtime.RoomMap
         private void Forget()
         {
             _place = int.MinValue; _fallbackName = ""; _outline = Array.Empty<Vector3>();
+            _placed = null; ResetDrawer();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
             _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0; _fogSnapNext = true;
@@ -979,7 +987,7 @@ namespace FFXU.Runtime.RoomMap
 
         private void ReadInput(GameHost host, bool available, bool menu, float dt)
         {
-            if (BugReports.Active) { _clickOpen = _clickClose = _outsidePress = false; return; } // lane B183: the bug report box owns all input while open
+            if (BugReports.Active) { if (_dev != null) _dev.Dragging = false; _clickOpen = _clickClose = _outsidePress = false; return; } // lane B183: the bug report box owns all input while open
             var k = Keyboard.current;
             var pad = Gamepad.current;
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
@@ -992,14 +1000,18 @@ namespace FFXU.Runtime.RoomMap
             _menuShown = menu;
             bool clickOpen = _clickOpen, clickClose = _clickClose || OutsideClick(Mouse.current, focused);
             _clickOpen = _clickClose = false;
+            bool consumed = false;
+            if (_state.Current == MapOpenState.Phase.Open && BuildFlavor.IsDev && available && !menu && !toggle && !clickClose)
+                consumed = DeveloperInput(host, k, pad, focused && !FfxuKeys.TextFieldFocused(), dt, ref back);
             Decide(menu, available, toggle || clickOpen && !_state.HoldsGame, back || clickClose);
+            if (!_state.HoldsGame && _dev?.Motion.Active == true) ResetDrawer();
             // the player's keys, mouse and pad go to the room map, not to the game, until the closing keys are let go
             bool held = k != null && (FfxuKeys.Held(k, FfxuAction.RoomMap) || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
                 || pad != null && (pad.buttonEast.isPressed || pad.startButton.isPressed || pad.rightStickButton.isPressed);
             _holding = !_state.Active && _captured && held;
             bool capture = _state.Active || _holding;
             if (capture != _captured) { _captured = capture; host.Capture(this, capture); }
-            if (_state.Current != MapOpenState.Phase.Open || !focused) return;
+            if (_state.Current != MapOpenState.Phase.Open || !focused || consumed) return;
 
             var mouse = Mouse.current;
             float turn = 0, tilt = 0, zoom = 0;
@@ -1020,7 +1032,7 @@ namespace FFXU.Runtime.RoomMap
                 slide += l * (900 * dt);
                 zoom += (pad.leftTrigger.ReadValue() - pad.rightTrigger.ReadValue()) * 4 * dt;
             }
-            if (k != null)
+            if (k != null && _dev?.Motion.HoldsGame != true)
             {
                 turn += ((k.rightArrowKey.isPressed ? 1 : 0) - (k.leftArrowKey.isPressed ? 1 : 0)) * 120 * dt;
                 tilt += ((k.upArrowKey.isPressed ? 1 : 0) - (k.downArrowKey.isPressed ? 1 : 0)) * 70 * dt;
@@ -1192,6 +1204,7 @@ namespace FFXU.Runtime.RoomMap
             public int DestinationCount;
             /// <summary>Off: only the player.</summary>
             public bool All;
+            public Vector3? Placement;
 
             public void Collect(MapMarkerList markers)
             {
@@ -1221,7 +1234,7 @@ namespace FFXU.Runtime.RoomMap
                     var a = actors[i].Actor;
                     var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion);
                     if (kind == MarkerKind.None || kind != MarkerKind.Player && (!All || !MapMarkers.Present(a))) continue;
-                    var marker = MapMarker.Of(kind, actors[i].Root.Origin);
+                    var marker = MapMarker.Of(kind, kind == MarkerKind.Player && Placement.HasValue ? Placement.Value : actors[i].Root.Origin);
                     if (kind == MarkerKind.Player)
                     {
                         float yaw = a.Yaw;
@@ -1239,6 +1252,7 @@ namespace FFXU.Runtime.RoomMap
             mesh.Clear();
             Array.Clear(_counts, 0, _counts.Length);
             _list.Clear();
+            _own.Placement = still ? null : _placed;
             _own.Data = _data; _own.ExitNames = _exitNames; _own.Actors = actors;
             _own.Destinations = _destinations; _own.DestinationCount = _destinationCount; _own.All = settings.Markers || still;
             _own.Collect(_list);
@@ -1265,7 +1279,7 @@ namespace FFXU.Runtime.RoomMap
                 if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m.Icon, m.Position))
                     continue;
                 if (!projector.Project(m.Position, out var at)) continue;
-                float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                float r = MapMarkers.Radius(MapMarkers.LookOf(m)) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
                 if (fogFadeMarkers && !MapFog.AlwaysVisibleMarker(m.Icon))
                 {
                     alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
@@ -1291,7 +1305,7 @@ namespace FFXU.Runtime.RoomMap
                     alpha *= 1 - legend;
                     if (alpha < .02f) continue;
                 }
-                _at[i] = at; _radius[i] = r; _extent[i] = r * MapMarkers.Reach(m.Icon); _alpha[i] = alpha; _how[i] = how;
+                _at[i] = at; _radius[i] = r; _extent[i] = r * MapMarkers.Reach(MapMarkers.LookOf(m)); _alpha[i] = alpha; _how[i] = how;
             }
             // an exit, a save sphere and a chest on one spot sit side by side, clear of the player's arrow; what the player stands on stays under it
             MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 1.5f, _extent); // by what each shape covers: the arrow's point, a sphere's ring
@@ -1333,6 +1347,12 @@ namespace FFXU.Runtime.RoomMap
                     if (!float.IsNaN(m.Facing) && projector.Project(m.Position, out var from) && projector.Project(m.Position + MapMarkers.Facing(m.Facing) * 12, out var ahead)
                         && (ahead - from).sqrMagnitude > 1e-4f)
                         up = (ahead - from).normalized;
+                    if (m.Icon == MarkerKind.Player && !still && _dev is { Dragging: true })
+                    {
+                        // Leave a faint origin while its lifted twin follows the target.
+                        colour.a = (byte)(colour.a * .32f);
+                        _ghost.style.rotate = new Rotate(new Angle(Mathf.Atan2(up.x, up.y) * Mathf.Rad2Deg, AngleUnit.Degree));
+                    }
                     if (m.Icon == MarkerKind.Ping || m.Icon == MarkerKind.Destination || m.Icon == MarkerKind.Player && e > 0)
                     {
                         // a ring that spreads from it: a ping or story destination always, the player in the room map ("you are here")
@@ -1343,7 +1363,7 @@ namespace FFXU.Runtime.RoomMap
                         float phase = still && m.Icon == MarkerKind.Destination ? .35f : Mathf.Repeat(Time.unscaledTime * pulseRate, 1);
                         mesh.Add(at, Vector2.up, MapMarkers.PulseShape, pulseRadius, ring, 0, phase);
                     }
-                    mesh.Add(at, up, MapMarkers.Shape(m.Icon), r, colour, MapMarkers.Variant(m.Icon));
+                    mesh.Add(at, up, MapMarkers.Shape(MapMarkers.LookOf(m)), r, colour, MapMarkers.Variant(MapMarkers.LookOf(m)));
                 }
             SyncLegendItems();
         }
@@ -1431,6 +1451,7 @@ namespace FFXU.Runtime.RoomMap
                 if (!LegendAlways[i]) item.style.display = DisplayStyle.None;
                 _legendItems[i] = item;
             }
+            if (BuildFlavor.IsDev) Text(_chrome, "map-dev-key", "~  /  Y    Tools");
             var hints = Element(foot, "map-row");
             Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan");
             // the last hint is a button: M (or Esc) closes the map, and so does a click on it

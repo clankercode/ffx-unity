@@ -646,7 +646,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
     Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
-    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    (http://x-boss:10435/ffxu/underwater-2/index.html) or here.
     Result:
 96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
     9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
@@ -805,7 +805,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
     Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
     with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
-    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    gallery with matched clips is http://x-boss:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -859,7 +859,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 
 124. **Water re-taken, and the mirror only where it shows** (lane B127 `water-2`; landed a316aa75; next build). The
-    water gallery (http://xsm:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
+    water gallery (http://x-boss:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
     fixes: Clear and Clearer now see into the water, and Besaid's shore is soft. Your earlier notes there are kept.
     The planar mirror is now skipped while the scene hides the water, for example under Luca's Number 5 Dock deck
     (about 0.5 ms less main-thread work there). The "Reflection quality" row is gone: Low cost the same as High.
@@ -978,7 +978,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
      back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
      do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
-     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     sea look (balanced, deep or bright) in the gallery http://x-boss:10435/ffxu/water-3/ (balanced is the default
      until you pick).
      Gallery answered 19:58: Balanced (the default; nothing changes).
      Result:
@@ -2143,7 +2143,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
-     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     http://x-boss:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
      name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
      fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
      boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
@@ -2770,6 +2770,214 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
      window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
      art — your eyes on the window itself are the last word.)
+     Result:
+
+397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
+     now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
+     menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
+     her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
+     out; Wedding dress still works.
+     Result: 2026-12-16 19:48 (build 216): "good that we have her wedding dress model in high poly in battle, looks a
+     lot better"; HD for every outfit in battle asked → B482.
+
+398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
+     win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
+     a save from inside a battle: the next battle's results show no stale stolen rows. Known: after a flee with only a
+     steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
+     Result:
+
+399. **CAPTURED over a captured fiend** (B412 capture-float, de7c73d64). Settings › Mods: turn on "capture-helper".
+     Equip a Capture weapon and capture a fiend that is not at 10 yet: a teal ring closes in over the fiend, CAPTURED
+     settles at its middle, holds, then rises away. A kill without a Capture weapon shows nothing. Settings › Mods ›
+     Capture helper › "Captured effect" swaps the ring for a net.
+     Result:
+
+400. **Menus after F4 auto battle** (lead fix 31e6a2dbd, your 2026-12-16 report on 208). Fight a battle with F4 auto
+     battle on, then back in the field open the Triangle menu, a shop or the Monster Arena: they show and take keys as
+     before (in 208 they vanished until the game was held).
+     Result:
+
+401. **Hair follows the head with weight** (B442 hair-motion, 2da8c3753). Walk, turn and stop with Yuna, then FFX-2
+     Rikku (her ponytail hangs from the crown and keeps its shape through a turn), at any frame rate: the hair swings
+     the same on a stop at 30, 60 or 144 fps, with no trailing or jitter. Please also watch c107's HD
+     braids in the Gagazet cutscenes (mtgz08, mtgz02): no developer save reaches them.
+     Result:
+
+402. **Seymour's death on Gagazet releases pyreflies** (B447 seymour-pyreflies, 056810630, your 2026-12-16 06:40
+     request on 202). After the Seymour Flux fight, in the cutscene where he fades, Remastered sends three large
+     pyrefly bursts off his body as it fades. Classic shows nothing new.
+     Result:
+
+403. **Back to ×1 is ×1; a cutscene skip taps through lines; heavy fights stay smooth** (B443 speed-fixes, 8fbdca981,
+     your 2026-12-16 reports on 202/203).
+     - In a cutscene at ×4 or ×8, set the speed back to ×1: it plays at ×1 (in 203 it dropped to about ×0.25).
+     - Skip the Zanarkand Dome cutscene (dome04) with Skip: the skip now presses through open dialogue lines as your
+       Confirm mashing did, and stops for real choices. No developer save reaches the voiced line you reported, so
+       please try that one.
+     - Run the Yunalesca fight at ×4 and ×8: animations move smoothly instead of in steps (the game clock still runs at
+       the speed you picked).
+     - In a cloister, pick ×8 by hand during a skip: it stays at ×8 afterwards.
+     Result:
+
+404. **Gear like gear you marked for sale is marked when you get it** (B449 auto-sale-marks, 8ca39ffe3, your 2026-12-16
+     request).
+     - Mark a piece for sale, then win, find or buy another just like it: it arrives marked, and the battle results
+       gear list shows the sale glyph on it. Settings has the switch (on by default).
+     - A piece you customize where it lies is not new gear and is never marked.
+     - Changed by the review, veto if you prefer the old rule: unmark (or favourite) any one piece of a kind and that
+       kind stops being auto-marked. Before, it only stopped once the last marked piece of the kind was unmarked.
+     Result:
+
+405. **The airship NavMap radar turns smoothly at its ×1 pace** (B451 navmap-radar-smooth, d5eb34eff, your 2026-12-16
+     screenshot).
+     - Open the airship destination screen at ×1, then at ×3: the radar sweep (bottom left) moves smoothly at your
+       frame rate, at the same speed both times (before, it stepped at ~15 frames a second and ran 3× faster at ×3).
+     - Please also look at it once in Classic (F7): the review could not run that view.
+     Result:
+
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+
+407. **CAPTURED says which capture it was** (B452 capture-count). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and capture a fiend: the word over the fiend reads `CAPTURED 7/10`, the fiend kind's count after
+     the capture over ten, and should sit well over the fiend with both effects (*Soft ring* and *Net*). Kill two of a
+     kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
+     Result:
+
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
+     Result:
+
+409. **Game texts show a key badge, not a grey box** (B403 game-text-key-icons, f404da311, your 2026-12-16 reports).
+     Play with a keyboard, then an Xbox and a PlayStation pad, at Interface scale 100 % and 150 %. Wherever a game
+     message, choice, tutorial or blitzball help names a button (the Via Purifico "C: Confirm direction" hint, the
+     blitzball "Press C to select.", the tutorials, the warp list), the button is a small key badge in your device's
+     label and the look's key colour, on the words' baseline, with no grey box and no square brackets. Battle and menu
+     help lines still show `[X]` (B465).
+     Result:
+
+410. **Room map Field Tools: drag the player to a new spot** (B466 minimap-dev-menu, 8ef7205bd, your 2026-12-16
+     request). Dev build, in the field: M opens the room map, then ~ (pad Y) slides in Field Tools. With the switch off,
+     a drag orbits and the arrow can't be lifted. Turn on "Drag to teleport", drag the gold arrow (Shift/LB slows it),
+     try open sea (red ring, no drop), Esc or right-click cancels, then drop on floor. ~ closes only the tools; close
+     the map and walk on from the new spot. Also try Place player (arrows/stick, then Enter/A), Copy position and
+     Copy room ID. Pad, clipboard and camera/follower feel after a drop are untested.
+     Result:
+
+411. **Via Purifico gate: open a one-way gate again with Room Flags** (B445 room-flags, 70388e270, your report). In
+     Settings › Mods, turn on "Room Flags" and "Allow cheat mods". Load a save in the Via Purifico room where the gate
+     closed behind you, open Esc › Mods › Room Flags, and on the row "Map group 8 · save+0x1f8 = 1 · one-way" press
+     "Set 0 & reload". The room reloads and the gate is open again. Other rooms list their door, gate and lift flags
+     the same way; story flags other rooms also use are not listed.
+     Result:
+
+412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
+     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
+     something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
+     page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
+     then click ← Back: the rebinding stops. On a 4:3 window "Go to" appears in the left column.
+     Result:
+
+413. **Grant AP & Spheres: Party Status window** (B422 grant-party-window, b0aa79d51, your request). In Settings › Mods
+     turn on "Grant AP & Spheres" (and "Allow cheat mods"). Open Esc › Mods › Grant AP & Spheres and tick "Show party
+     status window": a Party Status table (S.Lv, S.Lv total, AP now / next with a bar) opens. It stays readable over
+     the Esc menu (no page text showing through), in the field and in battle. Drag it, close it with [×], tick the box
+     again: it reopens where you left it. Grant some AP: the rows update, and the mod's page shows the whole result in
+     its output box under the rows. Should the dragged spot be kept after you quit the game?
+     Result:
+
+414. **Yuna's sphere at the Mi'ihen agency plays as a scene** (B444 sphere-playback-control, e50bb3b54, your report).
+     Watch the sphere: WASD and clicks do nothing, the game's camera frames the scene, the room map stays off, a bug
+     report says cutscene, and walking in the field afterwards works. If you can, play it on a 120 Hz or faster
+     display: that is the case the review fix covers.
+     Result:
+
+415. **Save Editor: items, key items and Al Bhed Primers** (B457 save-editor-4, 3cbff2ae5, your request). In Settings ›
+     Mods turn on "Save Editor" and "Allow cheat mods". Esc › Mods › Save Editor › Items opens a window with three tabs.
+     Items: set a count, add an item you don't hold, remove one. Key Items: Summoner's Soul and Aeon's Soul show the
+     gold "game checks" mark; the first click is refused ("press again to confirm"), the second releases it; hold it
+     again and the Aeons menu's Customize/Learn rows come back. Jecht's Sphere releases in one click. Primers: toggle
+     one and watch the Primer Helper's count follow. Save, reload: the changes stay.
+     Result:
+
+416. **Jecht Spheres on the map** (B436 jecht-sphere-map, cae7305b3, your request). In Settings › Mods the bundled
+     "Jecht Spheres" mod is on by default. In a room with a sphere you haven't taken (for example Moonflow - South
+     Wharf), the minimap and the room map show a lavender sphere marker, held on the minimap's rim when it is off the
+     edge; the label reads "Jecht Sphere n/9". Take the sphere: the marker dims (or hides, with Settings › Mods ›
+     Collected spheres: Hidden). Turning the game's Markers setting off hides it, and fog hides it as it hides a chest.
+     Result:
+
+417. **Fold marks and the Airship Helper hiding at 9/9** (B460 small-ui-fixes-4, d9cd4801d, your reports). (1) In
+     any battle, click the "Smarter Autobattle" window title to fold and unfold it: the words don't move, only the
+     small chevron left of them turns from right to down. The same goes for section heads, ▸/▾ list rows and the
+     Esc › Mods fold rows. (2) On the airship with all 9 destinations found, open the destination screen: the Airship
+     Destinations window stays shut. (3) Esc › Mods › "Show / Hide Airship Helper window" still opens it by hand.
+     (4) To turn the hiding off: Settings › Mods › the Airship Helper card › "Hide when all destinations are found".
+     Result:
+
+418. **Z cycles a mark back to empty** (B475 mark-cycle-fav, 9956aa140, your report from kino01). On the Equipment
+     page, pick a piece of gear and press Z four times: no mark, then For sale, then Favourite, then no mark again (the
+     favourite is cleared, not stuck). Set a favourite, save, reload: pressing Z still goes Favourite → none. A cleared
+     favourite is no longer kept out of auto-sale or pinned in shops.
+     Result:
+
+419. **Kimahri's mane, outfit cloth at speed, weapon grips** (B438 costume-cloth, 9d93a245a). Remastered look.
+     (1) Kimahri's mane and beard, close up: shaded, with no flat grey stripes, and no dark rim or halo against the
+     walls or sky. F7 to Classic: as before. (2) The FFX-2 or wedding outfits in battle at ×1 and ×4: scarves,
+     feathers and the skirt swing at game speed, stay on their own side of the legs and don't jump when the
+     character turns; hands grip the weapon instead of lying flat. Heeled shoes may still sink or float a little
+     (follow-up).
+     Result: 2026-12-16 19:42 (build 216, omeg00_a battle): Yuna's heeled feet still off the ground → B481.
+
+420. **Gagazet cave lights keep their pace at ×3** (B423 flicker-at-speed, a91061ef5). Gagazet cave (mtgz07) with
+     "Flickering lights at normal speed" on: play at ×3 for a minute and switch between ×1 and ×3 a few times. The
+     crystal lights keep their slow ~2 s glow and never turn into a fast flicker. The Besaid temple and the Classic
+     braziers also keep their ×1 pace at ×3.
+     Result:
+
+421. **Airship map arrow whole over sea and land** (B459 airship-map-arrow, ba6d6abde). Board the airship and open the
+     destination map in both looks (F7). Move the cursor through the rows: the red arrow should be whole wherever it
+     sits, over sea or land. The same rule now also applies to models s022, w074, w075, w092 and m020 (Flame Flan):
+     where they appear, they should look as before, without parts that vanish behind water or effects. Their
+     real-time shadow does not change.
+     Result:
+
+422. **Key badges in plain help lines** (B465 plain-label-key-icons, cb629badb). Help lines show key badges, not `[X]`:
+     the battle Trigger/Reels help ("Press ○ at the right time!") and the menu's "△: Display Status". Check both looks
+     (F7) and a pad. The badge sits on the text line and follows the device, and a colon or full stop after it has a
+     small gap (message windows too). Classic badges are square and Remastered badges are rounded. FFXU's own Esc menu
+     key row should look as before.
+     Result:
+
+423. **Jecht Sphere count in every room** (B477 jecht-sphere-count, 6f94da04c). Load any save: the bottom-left title
+     shows `Jecht Spheres: n/9` in every room; a click unfolds it; Settings › Mods › Jecht Spheres › Count window
+     hides it. Esc › Mods shows the same count. Take a sphere: the toast `Jecht Sphere n/9` appears and the title
+     counts up.
+     Result:
+
+424. **Music, Voice and Effects sliders act at once** (B470 audio-volumes, 8b03706a5). In the field (e.g. Besaid),
+     open Esc › Settings and move Music to 0, then mute it: the music goes silent at once with the menu still open,
+     and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
+     and Sound effects: each changes only its own sounds, at once.
+     Result:
+
+425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
+     (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
+     on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
+     name's line and end inside the list, and no row changes shape by itself. Then KO a fighter beside the command
+     menu: the camera steps back until the body lies clear of the menu without widening the view.
+     Result:
+
+426. **No bands entering Agency Front** (B479 kami04-texture-flashes, 58c8923f4). From the Thunder Plains, enter
+     Agency Front (kami04) in both looks at ×1.5 and once at ×1: the first second inside shows no full-screen green or
+     violet bands, only the usual mist and lightning. Do the same entering kami00-kami03. If you still see one bright
+     frame on entering in Classic, say whether it is the whole room flashing bright before the fade-in (a known
+     follow-up) or coloured bands (this bug).
      Result:
 
 ## Done

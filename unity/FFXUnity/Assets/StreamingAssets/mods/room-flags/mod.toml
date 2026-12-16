@@ -1,0 +1,12 @@
+# FFXU's own Lua mod (docs/modding.md, API 34, lane B445): the running room's door, gate and lift flags. Lists the
+# save bytes the room's event script tests before it opens, closes, moves or hides a map object, with their values,
+# and sets one (optionally re-entering the room so its scripts place the object again). Edits the running game's
+# save block, never .dat files on disk. Off until Settings › Mods turns it on; the edit rows stay collapsed and greyed
+# while Settings › Mods › "Allow cheat mods" is off.
+id = "room-flags"
+name = "Room Flags"
+version = "1.0.0"
+api = 34
+enabled = false
+cheats = true
+description = "Show and set the current room's gate, door and lift flags (save bytes its scripts test), and re-enter the room."

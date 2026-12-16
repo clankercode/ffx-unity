@@ -11,6 +11,19 @@ copy a report's saves.
 3. `.scratch/owner-2026-12-16b/reports/2026-12-16_0444_hiku15/`: "Reminder: we still need to add fabric physics to
    ffx-2 yuna's skirt/dress thing." (task #302, also battle hands.)
 
+4. `.scratch/owner-2026-12-16f/reports/2026-12-16_1221_znkd06/` and `..._1221_znkd06_2/` (Zanarkand, the intro, build
+   208, screenshot): "yuna outfit features a bit weird through arm here." / "it's in the intro btw". The wedding
+   dress's feathers (B439) cut through her upper arm.
+5. `.scratch/owner-2026-12-16f/reports/2026-12-16_1337_hiku08/` (Airship bridge, field, build 209, screenshot) and
+   `..._1341_hiku08/` (a cutscene): "Something is wrong with Yuna's wedding dress and the feathers, they go through
+   her." and "here's a video of some more weridness with yuna's wedding outfit features:
+   ~/Videos/Screencasts/Screencast_20261216_134044.webm" (frames only into the lane's own `.scratch/`).
+6. `.scratch/owner-2026-12-16g/reports/2026-12-16_1359_nagi00_a/` (Calm Lands, a battle, build 209, screenshot):
+   "Yuna's hands need rigging for battle animations (wedding dress outfit / model)". The gloved hands stay flat and
+   open while the battle pose holds the staff.
+7. `.scratch/owner-2026-12-16g/reports/2026-12-16_1359_nagi00_a_2/` (same battle, screenshot): "Also, yuna in wedding
+   dress, her feet aren't quite touching the ground". The heeled shoes hang a little above the grass.
+
 ## What is known
 
 - Hair and cloth: `Runtime/Look/Hair/`, `ClassicLibrary.Hair.cs` (B198, B225, B245), `Runtime/Effects/ClothView.cs`,
@@ -22,6 +35,13 @@ copy a report's saves.
   the chain).
 
 ## Do
+
+00. (Items 6-7) The wedding-dress model in battle: its fingers follow the battle hand bones (grip the staff like
+   the stock model; the same class as task #302, FFX-2 Yuna battle hands), and its feet meet the ground (heel height or
+   root offset from the model, not a per-room nudge). Check every costume swap the same way.
+
+0. (Items 4-5) The wedding dress feathers (B439 follow-up (a): an authored cloth chain or fixed bones for them)
+   stay outside the arm and body in every pose: collide them with the arm/body, or bind them to the right bones.
 
 1. A seam census of every hair/fur/cloth edge in Remastered lighting (party, both costume sets); fix the shared cause.
 2. Rikku's scarf keeps its side: a fix in the chain/collider rule that holds for every chain near a leg.

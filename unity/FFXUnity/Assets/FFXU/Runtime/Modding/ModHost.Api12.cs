@@ -44,6 +44,10 @@ namespace FFXU.Modding
         internal DynValue Fn;
         /// <summary>API 16: inline buttons on a button row (empty for a plain single-action row).</summary>
         public readonly List<ModMenuButton> Buttons = new List<ModMenuButton>();
+        /// <summary>API 35 (lane B422): a checkbox row (<c>ffxu.menu.toggle</c>). Confirm runs it and flips <see cref="Checked"/>.</summary>
+        public bool Toggle;
+        /// <summary>The checkbox's state: <c>checked</c> as it was registered, the handler's answer after each run.</summary>
+        public bool Checked;
     }
 
     public sealed partial class ModHost
@@ -103,6 +107,7 @@ namespace FFXU.Modding
             menu.Set("action", DynValue.NewCallback((c, a) => MenuAction(m, a), "action"));
             menu.Set("remove", DynValue.NewCallback((c, a) => MenuRemove(m, a), "remove"));
             if (m.Manifest.Api >= 16) Api16Menu(m, menu);
+            if (m.Manifest.Api >= 35) Api35Menu(m, menu); // lane B422
             ffxu.Set("menu", ReadOnly(m, menu, "ffxu.menu"));
 
             var cheats = new Table(script);
@@ -115,6 +120,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 25) Api25Cheats(m, cheats);
             if (m.Manifest.Api >= 26) Api26Cheats(m, cheats);
             if (m.Manifest.Api >= 30) Api30Cheats(m, cheats); // lane B431
+            if (m.Manifest.Api >= 34) Api34Cheats(m, cheats); // lane B445 (room-flags)
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -193,6 +199,7 @@ namespace FFXU.Modding
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
             m.LastRefusal = null;
+            if (action.Toggle) return RunToggle(m, action, actionId); // lane B422
             PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
@@ -283,6 +290,8 @@ namespace FFXU.Modding
             ["no party member could take AP"] = "no AP was given",
             ["no item could be added"] = "no item added",
             ["inventory is full"] = "inventory full",
+            ["the inventory is full"] = "inventory full",
+            ["a key item the game checks for: press again to confirm"] = "press again to confirm",
             ["no next sphere level in the kernel table"] = "no next S.Lv",
             ["the game learned letters that were not asked for"] = "extra letters",
         };

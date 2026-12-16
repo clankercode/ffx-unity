@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Interop;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -19,16 +20,41 @@ namespace FFXU.Runtime.UI
         private const double ReleaseGuardCap = 0.5;
         private const float StickDeadzone = 0.55f;
 
-        private const string KeyboardHelp = "Type a name or click keys · [Enter] Confirm · Blank uses default";
-        private const string ManualKeyboardHelp = "Type a name or click keys · [Enter] Confirm · [Esc] Cancel · Blank uses default";
-        private const string XboxHelp = "[D-pad / Stick] Move · [A] Select · [B] Backspace · [LB / RB] Page · [Start] Confirm";
-        private const string ManualXboxHelp = "[D-pad / Stick] Move · [A] Select · [B] Backspace · [LB / RB] Page · [Start] Confirm · Select Cancel to close";
-        private const string PlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm";
-        private const string ManualPlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm · Select Cancel to close";
+        /// <summary>Lane B453: the key help as key badges, per mode (the game's naming, or a rename from the Esc menu:
+        /// manual) and device (keyboard, Xbox-style pad, PlayStation pad), built once. Was a "[Enter] Confirm" text line.
+        /// </summary>
+        private static readonly KeyHint[][] Hints = BuildHints();
+        private static KeyHint[][] BuildHints()
+        {
+            var sets = new KeyHint[6][];
+            for (int manual = 0; manual < 2; manual++)
+            {
+                var keys = new List<KeyHint> { new KeyHint("", "Type a name or click keys"), new KeyHint(KeyBadgeRow.Enter, "Confirm") };
+                if (manual == 1) keys.Add(new KeyHint(KeyBadgeRow.Esc, "Cancel"));
+                keys.Add(new KeyHint("", "Blank uses default"));
+                sets[manual * 3] = keys.ToArray();
+                for (int d = 1; d < 3; d++)
+                {
+                    bool ps = d == 2;
+                    var pad = new List<KeyHint>
+                    {
+                        new KeyHint(KeyBadgeRow.DPad + " / Stick", "Move"),
+                        new KeyHint(KeyBadgeRow.PadSouth(ps), "Select"),
+                        new KeyHint(KeyBadgeRow.PadEast(ps), "Backspace"),
+                        new KeyHint(ps ? "L1 / R1" : "LB / RB", "Page"),
+                        new KeyHint(ps ? "Options" : "Start", "Confirm"),
+                    };
+                    if (manual == 1) pad.Add(new KeyHint("", "Select Cancel to close"));
+                    sets[manual * 3 + d] = pad.ToArray();
+                }
+            }
+            return sets;
+        }
 
         private readonly VisualElement _overlay, _panel, _tabsRow, _grid, _actionsRow;
         private readonly ScrollView _gridScroll;
-        private readonly Label _title, _prompt, _counter, _status, _help, _overflowLabel;
+        private readonly Label _title, _prompt, _counter, _status, _overflowLabel;
+        private readonly KeyBadgeRow _help;
         private readonly TextField _input;
         private readonly List<Button> _tabButtons = new();
         private readonly List<Button> _keyButtons = new();
@@ -137,7 +163,8 @@ namespace FFXU.Runtime.UI
             _actionsRow.AddToClassList("name-entry-actions");
             _panel.Add(_actionsRow);
 
-            _help = Ui.Label(_panel, "name-entry-help", KeyboardHelp);
+            _help = new KeyBadgeRow(_panel, "name-entry-help", 6);
+            _help.Show(Hints[0]);
 
             Ui.Show(_overlay, false);
         }
@@ -714,12 +741,12 @@ namespace FFXU.Runtime.UI
             _status.EnableInClassList("name-entry-status-over", isOver);
         }
 
+        /// <summary>Lane B453: the key help as shown, as text, for the checks.</summary>
+        internal string HelpTextForTest => _help.Text;
+
         private void UpdateHelp()
         {
-            string help = _manual
-                ? (!_padMode ? ManualKeyboardHelp : (_playStation ? ManualPlayStationHelp : ManualXboxHelp))
-                : (!_padMode ? KeyboardHelp : (_playStation ? PlayStationHelp : XboxHelp));
-            Ui.Text(_help, help);
+            _help.Show(Hints[(_manual ? 3 : 0) + (!_padMode ? 0 : _playStation ? 2 : 1)]);
         }
 
         private void UpdateTabVisuals()
@@ -735,7 +762,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _actionButtons.Count; i++)
                 _actionButtons[i].Button.EnableInClassList("save-button-selected", _padMode && _inActions && i == _actionIndex);
             if (_padMode && !_inActions && _keyIndex >= 0 && _keyIndex < _keyButtons.Count && _gridScroll.panel != null)
-                _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
+                _gridScroll.ScrollToIfChild(_keyButtons[_keyIndex]);
         }
 
         /// <summary>Keeps keyboard focus in the text field after a click on an adjacent mod overlay (API 17).</summary>

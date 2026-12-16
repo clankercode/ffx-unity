@@ -7,6 +7,7 @@ using FFXU.Interop;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Text;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -19,7 +20,14 @@ namespace FFXU.Runtime.SelfTests
     /// button in each. It fails when nothing moves for 10 s, when its walk has not moved the player for 5 s, and after
     /// 400 s. <c>--prompt-line=TEXT</c> instead draws
     /// TEXT (the game's codes, e.g. <c>{09:30}{0b:32}: Go down.</c>) in a message window of the check's own at the
-    /// title, through the same layout, and takes the pictures of that.
+    /// title, through the same layout, and takes the pictures of that; with <c>--prompt-bare</c> as a plateless
+    /// line (lane B403: a line that names keys among its words is then pictured with their badges, both styles),
+    /// with <c>--prompt-pitched</c> in a window laid out at the game's line pitch (a blitzball list's).
+    /// <c>--prompt-help</c> (lane B465) instead shows, at the title, the battle's help box and the Items page's help
+    /// box with the game's own help texts that name keys (btl_txt's "Press {0b:31} at the right time!", mmain_txt's
+    /// "{0b:30}: Display Status"), set as every view sets them (<see cref="MessageView.Clean"/>, then
+    /// <see cref="Ui.Text"/>), and takes a picture for each look and device (<c>help-LOOK-DEVICE.png</c>); it fails
+    /// when a label shows a key as <c>[X]</c> rather than a badge.
     /// </summary>
     internal sealed class ButtonPromptTest : MonoBehaviour
     {
@@ -28,6 +36,11 @@ namespace FFXU.Runtime.SelfTests
         private readonly SelfTestProgress _stall = new("ButtonPrompt");
         private double _started, _nextPress, _nextTap;
         private int _shot = -1, _wait, _presses;
+        private bool _bare, _pitched, _helpMode;
+        private Label? _battleHelp, _menuHelp;
+        private VisualElement? _menuBox;
+        private const string BattleHelpLine = "{09:30}Press {0b:31} at the right time!";
+        private const string MenuHelpLine = "{0b:30}: Display Status";
         private double _titleAt, _nextLog;
         private string _dir = "", _line = "";
         private string? _inject;
@@ -46,7 +59,17 @@ namespace FFXU.Runtime.SelfTests
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
             _inject = GameSettings.Arg("prompt-line");
+            (_bare, _pitched) = StyleFor(Environment.GetCommandLineArgs());
+            _helpMode = GameSettings.HasFlag(Environment.GetCommandLineArgs(), "prompt-help");
         }
+
+        /// <summary>
+        /// The style <c>--prompt-line</c> is drawn in: both are flags that stand alone, so a value's reader never
+        /// finds them (they were read that way first: every "bare" and "pitched" still was a plate at the text's own
+        /// pitch).
+        /// </summary>
+        internal static (bool bare, bool pitched) StyleFor(string[] args) =>
+            (GameSettings.HasFlag(args, "prompt-bare"), GameSettings.HasFlag(args, "prompt-pitched"));
 
         private void LateUpdate()
         {
@@ -60,13 +83,23 @@ namespace FFXU.Runtime.SelfTests
             if (_shot >= 0) { Shoot(ui, now); return; }
             // _titleAt: the last frame the title was not up (so the title has stood still since then)
             if (ui.Messages.TitleChoices.Cursor < 0 || s.World.Fading || StateView3D.Instance?.MapLevel != s.World.Level) _titleAt = now;
+            // --prompt-help: the plain help labels, once the title is up
+            if (_helpMode && _shot < 0 && ui.Messages.TitleChoices.Cursor >= 0 && now - _titleAt > 1)
+            {
+                if (!BuildHelp(ui)) { Finish(false, "no UI root for the help boxes"); return; }
+                _line = BattleHelpLine; _shot = 0; _wait = 0;
+                Debug.Log("ffx: button-prompt: help boxes shown");
+                return;
+            }
             // --prompt-line: the line drawn in FFXU's window as the game's would be (the scene itself is out of reach
             // of a check: the opening's stairs), once the title is up
             if (_inject != null && _shot < 0 && ui.Messages.TitleChoices.Cursor >= 0 && now - _titleAt > 1)
             {
-                ui.Messages.ShowForTest(_inject, 64, 300);
+                ui.Messages.TestPitched = _pitched;
+                ui.Messages.ShowForTest(_inject, 64, 300, bare: _bare);
                 _line = _inject; _shot = 0; _wait = 0;
-                Debug.Log($"ffx: button-prompt: drawn the line {_inject}");
+                Debug.Log($"ffx: button-prompt: drawn the line {_inject}{(_bare ? " (bare)" : "")}"
+                    + $"{(_pitched ? " (game pitch)" : "")}");
                 return;
             }
             if (!_pressed && _presses > 0 && ui.Messages.TitleChoices.Cursor < 0) { _pressed = true; _started = now; }
@@ -193,9 +226,70 @@ namespace FFXU.Runtime.SelfTests
             if (stalled) Finish(false, _stall.Message);
         }
 
+        /// <summary>
+        /// Lane B465: the battle's help box (BattleMenuView's, <c>.battle-help</c>) and the Items page's
+        /// (<c>.items-help</c>), each a plain label made by <see cref="Ui.Label"/>, over the lower half of the title.
+        /// </summary>
+        private bool BuildHelp(Ui ui)
+        {
+            if (ui.OverlayRoot is not { } root) return false;
+            var safe = Ui.Safe(root);
+            var holder = new VisualElement { name = "prompt-help-check", pickingMode = PickingMode.Ignore };
+            holder.style.position = Position.Absolute;
+            holder.style.left = 80;
+            holder.style.bottom = 60;
+            holder.style.width = 560;
+            if (Resources.Load<StyleSheet>("ffxu-battle") is { } battle) holder.styleSheets.Add(battle);
+            if (Resources.Load<StyleSheet>("ffxu-items") is { } items) holder.styleSheets.Add(items);
+            safe.Add(holder);
+            var battleBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            battleBox.AddToClassList("battle-help-box");
+            battleBox.style.position = Position.Relative;
+            battleBox.style.marginBottom = 24;
+            holder.Add(battleBox);
+            _battleHelp = Ui.Label(battleBox, "battle-help");
+            _menuBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _menuBox.AddToClassList("items-help-box");
+            holder.Add(_menuBox);
+            _menuHelp = Ui.Label(_menuBox, "items-help");
+            return true;
+        }
+
+        /// <summary>Lane B465: one look and device a few frames, then the picture; each label must draw badges.</summary>
+        private void ShootHelp()
+        {
+            int count = 2 * Devices.Length;
+            if (_shot >= count) { Finish(true, $"help boxes drew badges in {count} pictures"); return; }
+            bool classic = _shot >= Devices.Length;
+            var device = Devices[_shot % Devices.Length];
+            if (_wait == 0)
+            {
+                Looks.LiveLook.Set(classic, "prompt-help");
+                ButtonGlyphs.UseForTest(device);
+                _menuBox?.EnableInClassList("items-classic", classic);
+                if (_menuBox?.parent is { } holder) holder.EnableInClassList("items-classic", classic);
+            }
+            // as a view does at every update: the cleaned text through the shared setter
+            Ui.Text(_battleHelp!, MessageView.Clean(BattleHelpLine));
+            Ui.Text(_menuHelp!, MessageView.Clean(MenuHelpLine));
+            if (++_wait < 8) return;
+            string look = classic ? "classic" : "remastered";
+            foreach (var label in new[] { _battleHelp!, _menuHelp! })
+            {
+                bool drawn = FFXU.Runtime.UI.Text.KeyRunLabel.BadgesForTest(label, out var boxes, out _, out _);
+                Debug.Log($"ffx: button-prompt: help {look} {device}: \"{label.text.Replace('\n', ' ')}\" "
+                    + $"badges {(drawn ? boxes.Length : 0)}");
+                if (!drawn || label.text.Contains("[")) { Finish(false, $"{look} {device}: [X] in \"{label.text}\""); return; }
+            }
+            ScreenCapture.CaptureScreenshot(Path.Combine(_dir,
+                $"help-{look}-{device.ToString().ToLowerInvariant()}.png"));
+            _shot++; _wait = 0;
+        }
+
         /// <summary>One device a few frames: set it, let the window draw, take the picture, check the drawn text.</summary>
         private void Shoot(Ui ui, double now)
         {
+            if (_helpMode) { ShootHelp(); return; }
             if (_shot >= Devices.Length) { Finish(true, $"\"{MessageView.Clean(_line)}\" named on {Devices.Length} devices"); return; }
             var device = Devices[_shot];
             if (_wait == 0) ButtonGlyphs.UseForTest(device);

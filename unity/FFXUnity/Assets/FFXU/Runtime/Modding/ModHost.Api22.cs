@@ -33,6 +33,7 @@ namespace FFXU.Modding
             tbl.Set("get", DynValue.NewCallback((c, a) => EquipMarksGetCall(m, a), "get"));
             tbl.Set("all", DynValue.NewCallback((c, a) => EquipMarksAllCall(m), "all"));
             tbl.Set("counts", DynValue.NewCallback((c, a) => EquipMarksCountsCall(m), "counts"));
+            if (m.Manifest.Api >= 33) Api33EquipMarks(m, tbl); // lane B449: set, remembered, remember, forget
             ffxu.Set("equip_marks", ReadOnly(m, tbl, "ffxu.equip_marks"));
         }
 
@@ -42,6 +43,9 @@ namespace FFXU.Modding
             m.EquipMarksCachedStore = null;
             m.EquipMarksAllValue = null;
             m.EquipMarksCountsValue = null;
+            m.EquipRememberedValue = null;
+            m.EquipRememberedStore = null;
+            m.EquipRememberedVersion = -1;
         }
 
         private EquipmentMarksStore ActiveEquipMarks() =>

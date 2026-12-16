@@ -194,7 +194,9 @@ namespace FFXU.Runtime
         // Lane B302 (x2-models): Settings › Graphics › Character models ("Yuna: FFX / FFX-2", "Rikku: FFX / FFX-2").
         // Stored as outfit ids ("" = FFX default, "x2-gunner" / "x2-thief" = FFX-2 default outfits) so additional
         // dresspheres can be added later without changing the settings schema. Works in both Remastered and Classic.
-        // Command line: --x2-yuna[=on|off|ffx|x2|x2-gunner], --x2-rikku[=on|off|ffx|x2|x2-thief].
+        // Lane B439: Yuna also takes "wedding" (her wedding dress, FFX data: needs no FFX2_Data.vbf).
+        // Command line: --x2-yuna[=on|off|ffx|x2|x2-gunner|wedding] (or --yuna-outfit=ffx|x2|wedding),
+        // --x2-rikku[=on|off|ffx|x2|x2-thief].
         public string YunaModel = "";
         public string RikkuModel = "";
 
@@ -202,6 +204,11 @@ namespace FFXU.Runtime
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
         public int QuickSlots = 10;
+
+        // lane B449 (auto-sale-marks): "Auto-mark gear for sale: On / Off" on the Game page. True (the default): gear marked
+        // for sale is remembered by what it is, and gear like it is marked for sale as soon as it arrives in the
+        // inventory, until the player unmarks one.
+        public bool AutoMarkGear = true;
 
         // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
@@ -528,7 +535,7 @@ namespace FFXU.Runtime
             run.HighDetailFieldModels = Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-detail-field-models"))
                 ?? Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-poly-models"))
                 ?? (flag("high-detail-field-models") || flag("high-poly-models") ? true : HighDetailFieldModels);
-            run.YunaModel = Looks.ModelDetail.ModelDetailSettings.ResolveYunaOverride(arg("x2-yuna"), flag("x2-yuna"))
+            run.YunaModel = Looks.ModelDetail.ModelDetailSettings.ResolveYunaOverride(arg("yuna-outfit") ?? arg("x2-yuna"), flag("x2-yuna"))
                 ?? YunaModel;
             run.RikkuModel = Looks.ModelDetail.ModelDetailSettings.ResolveRikkuOverride(arg("x2-rikku"), flag("x2-rikku"))
                 ?? RikkuModel;

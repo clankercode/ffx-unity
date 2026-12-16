@@ -15,6 +15,11 @@ namespace FFXU.Runtime.UI.Cloister
     /// </summary>
     internal sealed class CloisterView
     {
+        /// <summary>Lane B453: the window's key help as key badges, built once.</summary>
+        private static readonly KeyHint[] Hints =
+        {
+            new KeyHint(KeyBadgeRow.UpDown, "Select"), new KeyHint(KeyBadgeRow.Enter, "Confirm"), new KeyHint(KeyBadgeRow.Esc, "Dismiss"),
+        };
         private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e, SpaceScan = 0x39;
 
         private readonly VisualElement _panel;
@@ -39,6 +44,8 @@ namespace FFXU.Runtime.UI.Cloister
         private uint _presentedVisit;
         private bool _speedHeld;
         private double _savedSpeed = 1.0;
+        /// <summary>Review of B443: a speed was picked by hand while the ×8 hold stood (<see cref="NoteHandSpeed"/>).</summary>
+        private bool _handPicked;
         private double _startPendingUntil;
         private string? _prizeName;
         private double _noticeUntil;
@@ -47,6 +54,16 @@ namespace FFXU.Runtime.UI.Cloister
 
         internal bool OfferVisible => _panelVisible;
         internal bool SkipActive => _state.Active;
+        /// <summary>Lane B443: the cloister skip holds the game at its own speed (and gives the player's back itself).</summary>
+        internal bool SpeedHeld => _speedHeld;
+        /// <summary>
+        /// Review of lane B443: a speed picked by hand while the skip holds ×8 (PauseView.NoteHandPickedSpeed): it
+        /// stays when the skip ends, as the cutscene skip's does (B215).
+        /// </summary>
+        internal void NoteHandSpeed()
+        {
+            if (_speedHeld) _handPicked = true;
+        }
         internal CloisterState State => _state;
         internal int Cursor => _cursor;
         internal bool Choice1Greyed => _greyed[0];
@@ -76,11 +93,10 @@ namespace FFXU.Runtime.UI.Cloister
             _reasonLabel.style.marginTop = 6;
             Ui.Show(_reasonLabel, false);
 
-            var hint = Ui.Label(_panel, "ui-copy", "[↑↓] Select    [Enter] Confirm    [Esc] Dismiss");
-            hint.style.fontSize = 14;
-            hint.style.color = new Color(0.675f, 0.878f, 0.831f, 1f);
-            hint.style.marginTop = 4;
-            hint.style.marginBottom = 0;
+            // lane B453: the key help as key badges (was "[↑↓] Select    [Enter] Confirm    [Esc] Dismiss" text)
+            var hint = new KeyBadgeRow(_panel, "cloister-keys", 3);
+            hint.Root.style.marginTop = 4;
+            hint.Show(Hints);
 
             Ui.Show(_panel, false);
 
@@ -229,7 +245,7 @@ namespace FFXU.Runtime.UI.Cloister
             }
             if (!_speedHeld)
             {
-                _savedSpeed = _game.Speed > 0 ? _game.Speed : 1.0;
+                _savedSpeed = PlayerSpeed(_game);
                 _speedHeld = true;
             }
             _startPendingUntil = Time.realtimeSinceStartupAsDouble + 1.0;
@@ -249,6 +265,13 @@ namespace FFXU.Runtime.UI.Cloister
             LastResult = "Skip cancelled";
         }
 
+        /// <summary>Lane B443: the speed to give back: the player's, not a menu's or a mini-game's ×1 hold.</summary>
+        private static double PlayerSpeed(FfxGame game)
+        {
+            double speed = Ui.Instance?.Pause is { } pause ? pause.PlayerSpeed(game) : game.Speed;
+            return speed > 0 ? speed : 1.0;
+        }
+
         private void ReleaseSpeed(FfxGame? game, GameHost? host)
         {
             _confirmer.ResetAll();
@@ -256,8 +279,9 @@ namespace FFXU.Runtime.UI.Cloister
             if (!_speedHeld) return;
             _speedHeld = false;
             _startPendingUntil = 0;
-            if (game != null && Math.Abs(game.Speed - CutsceneSkip.CloisterSkipSpeed) <= 1e-6)
-                game.SetSpeed(_savedSpeed);
+            if (game != null && CloisterRules.SpeedToGiveBack(game.Speed, _savedSpeed, _handPicked) is { } back)
+                game.SetSpeed(back);
+            _handPicked = false;
         }
 
         private void MoveCursor(int delta)
@@ -338,7 +362,7 @@ namespace FFXU.Runtime.UI.Cloister
                 HidePanel();
                 if (!_speedHeld)
                 {
-                    _savedSpeed = game.Speed > 0 ? game.Speed : 1.0;
+                    _savedSpeed = PlayerSpeed(game);
                     _speedHeld = true;
                     game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                 }

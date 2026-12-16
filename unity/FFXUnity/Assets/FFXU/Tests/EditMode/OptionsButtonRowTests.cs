@@ -101,6 +101,49 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AnUnavailableChoiceIsGreyedSkippedAndNeverPicked()
+        {
+            // Lane B439: Yuna's row (FFX / FFX-2 / Wedding dress) greys FFX-2 alone when FFX2_Data.vbf is missing.
+            int chosen = 0, told = -1, toldCount = 0;
+            bool middleOk = false;
+            var row = new PcMenuChoiceRow(new VisualElement(), "Yuna", new[] { "FFX", "FFX-2", "Wedding dress" }, () => chosen,
+                i => chosen = i, -1, null, i => { told = i; toldCount++; chosen = i; }, wrap: true);
+            Assert.That(row.Buttons[1].ClassListContains("pc-choice-unavailable"), Is.False, "no availability: nothing greyed");
+            row.ChoiceAvailable = i => i != 1 || middleOk;
+            Assert.That(row.Buttons[1].ClassListContains("pc-choice-unavailable"), Is.True, "FFX-2 greyed");
+            Assert.That(row.Buttons[0].ClassListContains("pc-choice-unavailable"), Is.False);
+            Assert.That(row.Buttons[2].ClassListContains("pc-choice-unavailable"), Is.False, "wedding dress stays live");
+            row.Step(1);
+            Assert.That(chosen, Is.EqualTo(2), "Right from FFX passes over FFX-2");
+            row.Step(1);
+            Assert.That(chosen, Is.EqualTo(0), "and wraps back to FFX");
+            row.Step(-1);
+            Assert.That(chosen, Is.EqualTo(2), "Left from FFX wraps to the wedding dress");
+            row.ClickForTest(1);
+            Assert.That((chosen, toldCount), Is.EqualTo((2, 0)), "a click on the greyed button does nothing");
+            row.Pick(1);
+            Assert.That(chosen, Is.EqualTo(2), "nor does a pick");
+            Assert.That(row.Wheel(1f), Is.True);
+            Assert.That((told, chosen), Is.EqualTo((0, 0)), "the wheel passes over it too");
+            middleOk = true;
+            row.Refresh();
+            Assert.That(row.Buttons[1].ClassListContains("pc-choice-unavailable"), Is.False, "archive back: FFX-2 live again");
+            row.Step(1);
+            Assert.That(chosen, Is.EqualTo(1));
+            row.ChoiceAvailable = null;
+            Assert.That(row.Buttons[1].ClassListContains("pc-choice-unavailable"), Is.False);
+            // a row whose every other button is unavailable keeps its choice
+            int only = 0;
+            var lone = new PcMenuChoiceRow(new VisualElement(), "Lone", new[] { "a", "b", "c" }, () => only, i => only = i);
+            lone.ChoiceAvailable = i => i == 0;
+            lone.Step(1);
+            lone.Step(-1);
+            Assert.That(only, Is.EqualTo(0));
+            // refreshing an unchanged row allocates nothing
+            Allocations.None("PcMenuChoiceRow.Refresh with availability", () => lone.Refresh());
+        }
+
+        [Test]
         public void WheelRoutesThroughThePageHandlerAndRespectsWrap()
         {
             int chosen = 1, told = -1, toldCount = 0;

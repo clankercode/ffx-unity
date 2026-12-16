@@ -254,7 +254,26 @@ if [[ $native_plan == run ]]; then
     begin native clippy; waitmem
     tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
     begin native test; waitmem
-    tools/native.sh test >> "$log" 2>&1 || fail native test; end
+    ntest=$(mktemp "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")
+    if ! tools/native.sh test > "$ntest" 2>&1; then
+        cat "$ntest" >> "$log"
+        # As for EditMode below (owner, 2026-12-16: flaky tests never block a progress build): rerun only the failed
+        # tests, each alone, once. Up to 5; a rerun that passes is logged as a flake and the build goes on.
+        mapfile -t failed_native < <(awk '/^failures:$/ {f=1; next} f && /^    [A-Za-z_][A-Za-z0-9_:]*$/ {print $1}
+            /^test result:/ {f=0}' "$ntest" | sort -u)
+        rm -f "$ntest"
+        (( ${#failed_native[@]} >= 1 && ${#failed_native[@]} <= 5 )) || fail native test
+        step "native test: ${#failed_native[@]} failed (${failed_native[*]}); rerunning each alone once"
+        for t in "${failed_native[@]}"; do
+            tools/native.sh test linux "$t" -- --exact >> "$log" 2>&1 || fail "native test (failed again on rerun: $t)"
+        done
+        mkdir -p "$keep"
+        printf '%s native flake (failed in the full run, passed alone): %s\n' "$(date -Is)" "${failed_native[@]}" \
+            >> "$keep/flakes.txt"
+        step "native test: rerun passed; flake logged in $keep/flakes.txt"
+    else
+        cat "$ntest" >> "$log"; rm -f "$ntest"
+    fi; end
     same_head
     [[ -z $(native_dirty) ]] || fail "the native inputs changed during the build"
     mkdir -p "$proven"

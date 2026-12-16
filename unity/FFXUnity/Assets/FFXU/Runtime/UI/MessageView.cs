@@ -162,6 +162,65 @@ namespace FFXU.Runtime.UI
             _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
 
         /// <summary>
+        /// Lane B403, for the checks: the badges behind the key runs of window <paramref name="id"/> (a text that names
+        /// buttons), as last laid out: one group per badge, "<c>line:x,y,w,h</c>": its line from the text's first (0)
+        /// and its box in points from the text's top-left corner without its indent (x: the badge's left edge). Null
+        /// when the window has none laid out.
+        /// </summary>
+        internal string KeyRunsForTest(int id) =>
+            _windows.TryGetValue(id, out var w) ? w.RunsForTest() : null;
+
+        /// <summary>
+        /// Lane B403, for the checks: window <paramref name="id"/>'s body label (its text, measures, place).
+        /// </summary>
+        internal TextElement BodyLabelForTest(int id) => _windows.TryGetValue(id, out var w) ? w.Body : null;
+
+        /// <summary>Lane B403, for the checks: window <paramref name="id"/>'s plate (its laid-out box).</summary>
+        internal VisualElement PlateForTest(int id) => _windows.TryGetValue(id, out var w) ? w.Panel : null;
+
+        /// <summary>
+        /// Lane B403, for the checks: the figures a badge is placed from, in points: the body's font size, the
+        /// natural line of its font (how far apart its lines lie without a tag; the first line's baseline its share
+        /// below the text's top), how far apart the text engine lays its lines (that, or a pitched body's tag's),
+        /// how far a pitched body is moved down to centre its lines, its indent, and its badges' height. False when
+        /// the window has no runs laid out.
+        /// </summary>
+        internal bool RunMetricsForTest(int id, out float size, out float lineHeight, out float pitch, out float shift,
+            out float indent, out float box)
+        {
+            if (_windows.TryGetValue(id, out var w) && w.RunsLaid)
+            {
+                size = w.RunSize;
+                lineHeight = w.RunNatural;
+                pitch = w.RunPitch;
+                shift = w.PitchedLineShift;
+                indent = w.BodyIndent;
+                box = w.RunBoxHeight;
+                return true;
+            }
+            size = lineHeight = pitch = shift = indent = box = 0f;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B403, for the checks: where window <paramref name="id"/>'s badges stand among the body wrapper's
+        /// children: 0 behind its text, 1 between the text and its fill (the heavy style); -1 none.
+        /// </summary>
+        internal int RunLayerForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.RunBoxes.parent == w.BodyWrap
+                ? w.BodyWrap.IndexOf(w.RunBoxes) : -1;
+
+        /// <summary>
+        /// Lane B403, for the checks: places every shown window and lays out its key runs, as a frame does after its
+        /// layout pass.
+        /// </summary>
+        internal void PlaceForTest()
+        {
+            foreach (var w in _windows.Values)
+                if (w.Shown) w.PlaceAndSync();
+        }
+
+        /// <summary>
         /// Lane B154: every window's band shown or hidden for the "Subtitle background" setting
         /// (<see cref="BandWanted"/>).
         /// </summary>
@@ -314,7 +373,19 @@ namespace FFXU.Runtime.UI
 
         public static string LanguageCode(byte language) => language switch
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
-        public static string Clean(string text) => new Markup(false).Format(text);
+        /// <summary>
+        /// The game's text as plain text: a button's code is its label in brackets (<c>[C]</c>), the form logs, the mod
+        /// API and every comparison see. Lane B465: a plain text that names keys is remembered with where they are
+        /// (<see cref="KeyRunText.Remember"/>), so a label that shows it through <see cref="Ui.Text"/> draws each key
+        /// as a badge (<see cref="KeyRunLabel"/>), as a message window does.
+        /// </summary>
+        public static string Clean(string text)
+        {
+            var markup = new Markup(false);
+            string plain = markup.Format(text);
+            if (markup.Keys != null) KeyRunText.Remember(plain, markup.Keys);
+            return plain;
+        }
         public static string Rich(string text) => new Markup(true).Format(text);
 
         /// <summary>
@@ -845,13 +916,21 @@ namespace FFXU.Runtime.UI
         {
             private readonly bool _rich;
             private readonly float _pen;
+            // lane B403: the look's key colour (Classic draws its keys white, as its key badges are)
+            private readonly bool _classic;
             // lane B376: the TO pen's two colour nibbles, as TOSetDrawInfo keeps them: the face and the echo behind it
             private int _face;
             private int _echo;
+            /// <summary>
+            /// Lane B465: in a plain text, where each key's <c>[label]</c> stands (its <c>[</c> and just past its
+            /// <c>]</c>); null when it names none.
+            /// </summary>
+            internal List<int> Keys { get; private set; }
             internal Markup(bool rich, float penScale = ReferencePenScale)
             {
                 _rich = rich;
                 _pen = penScale > 0 && float.IsFinite(penScale) ? penScale : ReferencePenScale;
+                _classic = FFXU.Runtime.Looks.LiveLook.Classic;
             }
 
             // a PS2 x distance as UI points (invariant digits: a rich-text tag, not a number shown)
@@ -864,6 +943,8 @@ namespace FFXU.Runtime.UI
                 string color = null;
                 bool align = false;
                 bool digitCursor = false;
+                // lane B403: the last thing written was a key's run (two in a row get a thin space between)
+                bool keyClosed = false;
                 text = text.Trim('\r', '\n', ' ');
                 void Span()
                 {
@@ -881,6 +962,7 @@ namespace FFXU.Runtime.UI
                     // Lane B47 (step 6): match the game's teal digit highlight box (0x80008080) in FFXU's palette
                     output.Append("<mark=#2bb6c966 padding=\"4,4,1,1\"><color=#ffe085><b><u>");
                     digitCursor = true;
+                    keyClosed = false;
                 }
                 void EndDigitCursor()
                 {
@@ -891,24 +973,39 @@ namespace FFXU.Runtime.UI
                 void EndLine()
                 {
                     EndDigitCursor();
+                    keyClosed = false;
                     if (color != null) { output.Append("</color>"); color = null; }
                     if (align) { output.Append("</align>"); align = false; }
                 }
-                // A button's label: boxed and in the text's own size (rich), or in brackets (plain).
+                // Lane B403: a button's label. Rich: a glyph run in the line's own text (<see cref="KeyRunText"/>),
+                // bold in the look's key colour between two no-break spaces that pad its badge, so it has the line's
+                // size and sits on its baseline (the window sets a badge behind each run, Window.SyncRuns). Two keys
+                // the game writes one after the other get a thin space between their runs. Plain: in brackets.
                 void Button(string label)
                 {
                     Span();
-                    if (_rich)
-                        output.Append("<mark=#ffffff26 padding=\"4,4,0,0\"><b>").Append(label).Append("</b></mark>");
-                    else output.Append('[').Append(label).Append(']');
+                    if (!_rich)
+                    {
+                        (Keys ??= new List<int>(4)).Add(output.Length);
+                        output.Append('[').Append(label).Append(']');
+                        Keys.Add(output.Length);
+                        return;
+                    }
+                    if (keyClosed) output.Append(KeyRunText.Thin);
+                    output.Append(KeyRunText.Pad).Append(KeyRunText.Open(_classic)).Append(label)
+                        .Append(KeyRunText.Unbold).Append(KeyRunText.Pad);
+                    keyClosed = true;
                 }
                 void Glyph(char c)
                 {
                     if (c == '\r') return;
                     if (c == '\n') { EndLine(); output.Append(c); return; }
                     Span();
+                    // review of B465: a colon or a stop keeps clear of the badge just before it
+                    if (_rich && keyClosed && KeyRunText.HugsKey(c)) output.Append(KeyRunText.Thin);
                     if (_rich && c == '<') output.Append("<noparse><</noparse>");
                     else output.Append(c);
+                    keyClosed = false;
                 }
                 for (int i = 0; i < text.Length; i++)
                 {
@@ -933,6 +1030,8 @@ namespace FFXU.Runtime.UI
                     switch (code)
                     {
                         case 0x07:
+                            // lane B403: a pen move or a pen space is a gap of its own between two keys
+                            keyClosed = false;
                             if (arg == 0x31 || arg == 0x38)
                             {
                                 // Restarting a printed line resets its pen, not the entire message.
@@ -1008,7 +1107,25 @@ namespace FFXU.Runtime.UI
                     }
                 }
                 EndLine();
-                return output.ToString().Trim('\r', '\n', ' ');
+                // lane B465: the keys' places as the trimmed text has them
+                int lead = 0;
+                while (lead < output.Length && (output[lead] == '\r' || output[lead] == '\n' || output[lead] == ' '))
+                    lead++;
+                string result = output.ToString().Trim('\r', '\n', ' ');
+                if (Keys != null)
+                {
+                    int kept = 0;
+                    for (int k = 0; k + 1 < Keys.Count; k += 2)
+                    {
+                        int start = Keys[k] - lead, end = Keys[k + 1] - lead;
+                        if (start < 0 || end > result.Length) continue;
+                        Keys[kept++] = start;
+                        Keys[kept++] = end;
+                    }
+                    Keys.RemoveRange(kept, Keys.Count - kept);
+                    if (kept == 0) Keys = null;
+                }
+                return result;
             }
         }
 
@@ -1355,9 +1472,9 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Review of lane B200: strips <c>&lt;mark...&gt;</c> and <c>&lt;/mark&gt;</c> tags for the heavy stroke layer
-        /// so button pills (<see cref="Markup"/>) are drawn once on the fill layer rather than outlined into an opaque
-        /// slab
-        /// on the stroke layer. Returns <paramref name="text"/> unchanged (no allocation) when it has no mark tag.
+        /// so a marked highlight is drawn once on the fill layer rather than outlined into an opaque slab on the stroke
+        /// layer (a digit cursor's, lane B47; lane B403's key runs carry no mark: their badge is an element behind the
+        /// text). Returns <paramref name="text"/> unchanged (no allocation) when it has no mark tag.
         /// </summary>
         internal static string StripMarks(string text)
         {
@@ -1834,6 +1951,7 @@ namespace FFXU.Runtime.UI
                 }
                 w.SyncTight();
                 w.Place();
+                w.SyncRuns();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
@@ -2012,6 +2130,12 @@ namespace FFXU.Runtime.UI
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
             DrawTestLine();
         }
+
+        /// <summary>
+        /// Lane B403, for the checks and <c>--prompt-pitched</c>: the test line's window is laid out at the game's
+        /// line pitch (<see cref="GameLinePitch"/>) while this is set, as a blitzball list's window is.
+        /// </summary>
+        internal bool TestPitched { get; set; }
         private string _testLine;
         private int _testX, _testY;
         private bool _testBare;
@@ -2043,7 +2167,12 @@ namespace FFXU.Runtime.UI
                 ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text, HasSpeakerMark(line))
                 : ("", layout.Body);
             w.SetSpeaker(parts.Item1, nameStyle);
-            w.SetBodyText(parts.Item2);
+            // lane B403: --prompt-pitched lays the test window out at the game's line pitch, as a blitzball list's
+            // window is (its body's lines a pitch apart through the pitch tag), to picture its key badges there
+            w.SetGamePitch(TestPitched && parts.Item2.Length != 0
+                ? GameLinePitch(viewKnown ? view : new Vector2(1280, 720)) : float.NaN, LineCount(parts.Item2),
+                Vector2.zero);
+            w.SetBodyText(w.Pitched ? w.PitchTag + parts.Item2 : parts.Item2);
             bool keyHint = w.SetKeyHint(line, ButtonGlyphs.Version);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0 && !keyHint);
             Ui.Show(w.Rows.Root, false);
@@ -2061,6 +2190,7 @@ namespace FFXU.Runtime.UI
             w.Draw();
             w.ShowMore(true);
             w.X = _testX; w.Y = _testY; w.Place();
+            w.SyncRuns();
         }
 
         /// <summary>
@@ -2097,6 +2227,8 @@ namespace FFXU.Runtime.UI
         {
             internal readonly VisualElement Panel, Root, BodyWrap;
             internal readonly Label Body;
+            /// <summary>Lane B403: the badges behind the body's key runs (<see cref="SyncRuns"/>).</summary>
+            internal readonly VisualElement RunBoxes;
             internal readonly MenuList Rows;
             internal readonly WindowFade Fade = new();
             internal readonly int Id;
@@ -2150,6 +2282,11 @@ namespace FFXU.Runtime.UI
             /// where a kept top left a name tag at the old size's height, off its stat row.
             /// </summary>
             private float _shift = float.NaN;
+            // Lane B403: the top a subtitle last took and the rounded height it was placed from; whether it moved on
+            // the last place (the next layout shows how its height rounds there), and whether it keeps that top
+            // against the rounding of its own height (Place)
+            private float _placedTop = float.NaN, _placedHeight;
+            private bool _fresh, _keeps;
 
             private readonly Label _speaker;
             private int _speakerStyle = -1;
@@ -2308,7 +2445,8 @@ namespace FFXU.Runtime.UI
 
             /// <summary>
             /// Lane B200: the body's text, and the fill's copy of it (no per-frame allocation; review of B200:
-            /// <c>&lt;mark&gt;</c> tags are stripped on the heavy stroke layer and cached until the text changes).
+            /// <c>&lt;mark&gt;</c> tags are stripped on the heavy stroke layer and cached until the text changes). Lane
+            /// B403: a text that names buttons has its lines broken around its key runs (<see cref="SyncRuns"/>).
             /// </summary>
             internal void SetBodyText(string text)
             {
@@ -2316,12 +2454,334 @@ namespace FFXU.Runtime.UI
                 if (!string.Equals(text, _rawBody, StringComparison.Ordinal))
                 {
                     _rawBody = text;
-                    _strokeBody = StripMarks(text);
+                    _hasRuns = KeyRunText.Has(text);
+                    _laid = "";
+                    _laidRuns = false;
+                    LaidLines = 0;
+                    // a text without runs takes its badges with it
+                    if (!_hasRuns) HideRuns();
                 }
-                Ui.Text(Body, Heavy ? _strokeBody : _rawBody);
-                Ui.Text(Fill, _rawBody);
+                ApplyBodyText();
             }
-            private string _rawBody = "", _strokeBody = "";
+            private string _rawBody = "", _shownBody = "", _shownStroke = "";
+            private string _laid = "";
+            private bool _hasRuns, _laidRuns, _shownNoWrap, _runsHeavy;
+            private float _runsWidth = float.NaN, _runsSize = float.NaN, _runsHeight = float.NaN,
+                _runsIndent = float.NaN, _runsNatural = float.NaN, _runsPitch = float.NaN;
+            private readonly List<KeyRunText.GlyphRun> _runs = new();
+            private readonly List<VisualElement> _runBoxes = new();
+            private KeyRunText.RunBox[] _runAt = Array.Empty<KeyRunText.RunBox>();
+            private bool[] _runShown = Array.Empty<bool>();
+            private Func<string, float> _advance;
+            // Lane B403: each run's ink, its top and its bottom in em (the font's figures); NaN when the font tells not
+            private float[] _runInk = Array.Empty<float>();
+            /// <summary>Lane B403: the lines of the body as its runs laid them out (0 when they did not).</summary>
+            internal int LaidLines { get; private set; }
+            internal bool RunsLaid => _laidRuns;
+            internal float RunSize => _runsSize;
+            /// <summary>Lane B403: the badges' height as last placed (points); 0 when there are none.</summary>
+            internal float RunBoxHeight => _runsBox;
+            private float _runsBox;
+            /// <summary>
+            /// Lane B403: the natural line of the body's font, as its label lays its lines (<see cref="Pitch"/> where
+            /// that could not be measured): the first line's baseline is its share of it
+            /// (<see cref="KeyRunText.AscentRatio"/>) below the text's top, whoever sets the lines' pitch after it.
+            /// </summary>
+            internal float RunNatural => float.IsNaN(_runsNatural) ? Pitch : _runsNatural;
+            /// <summary>
+            /// Lane B403: how far the body's lines lie apart as the text engine lays them (<see cref="RunNatural"/>,
+            /// or what a pitched body's tag makes it; <see cref="Pitch"/> where it could not be measured): the
+            /// badges take it, never the window's pitch.
+            /// </summary>
+            internal float RunPitch => float.IsNaN(_runsPitch) ? Pitch : _runsPitch;
+            internal float BodyIndent => _bodyIndent;
+
+            /// <summary>
+            /// The body's text on its labels: its runs' layout when it has one (<c>_laid</c>, its lines broken around
+            /// the runs, the label set never to break them itself), else the text as given, with
+            /// <see cref="StripMarks"/> on the heavy stroke layer. Sets nothing that is already set.
+            /// </summary>
+            private void ApplyBodyText()
+            {
+                string shown = _laidRuns ? _laid : _rawBody;
+                if (!string.Equals(shown, _shownBody, StringComparison.Ordinal))
+                {
+                    _shownBody = shown;
+                    _shownStroke = StripMarks(shown);
+                }
+                if (_laidRuns != _shownNoWrap)
+                {
+                    _shownNoWrap = _laidRuns;
+                    Body.style.whiteSpace = _laidRuns ? WhiteSpace.NoWrap : (StyleEnum<WhiteSpace>)StyleKeyword.Null;
+                    Fill.style.whiteSpace = _laidRuns ? WhiteSpace.NoWrap : (StyleEnum<WhiteSpace>)StyleKeyword.Null;
+                }
+                Ui.Text(Body, Heavy ? _shownStroke : shown);
+                Ui.Text(Fill, shown);
+            }
+
+            /// <summary>
+            /// Lane B403: the body's key runs (<see cref="KeyRunText"/>) laid out: its lines broken at the width the
+            /// window gives its text by <see cref="KeyRunText.Wrap"/> (a line ends before a key or after it, never
+            /// inside one) and a badge (<c>.message-key-run</c>) put behind each run, on its line, around its glyph.
+            /// Run when the text is set and after each layout pass (<see cref="PlaceAndSync"/>): the lines are broken
+            /// again when the width, the font size, the line height, the indent or the weight changed. A text without
+            /// runs costs one check.
+            /// </summary>
+            internal void SyncRuns()
+            {
+                if (!_hasRuns) return;
+                if (Body.panel == null || BodyWrap.style.display.value == DisplayStyle.None)
+                {
+                    Ui.Show(RunBoxes, false);
+                    return;
+                }
+                RunBoxes.EnableInClassList("message-key-runs-classic", FFXU.Runtime.Looks.LiveLook.Classic);
+                float width = RunWidth(), size = Body.resolvedStyle.fontSize, height = FontLineHeight();
+                bool known = Same(width, width) && Same(size, size) && size > 0f && height > 0f;
+                float room = known ? width - _bodyIndent - 0.5f : 0f;
+                if (known && room > 1f)
+                {
+                    if (!_laidRuns || !Same(width, _runsWidth) || !Same(size, _runsSize) || !Same(height, _runsHeight)
+                        || !Same(_bodyIndent, _runsIndent) || Heavy != _runsHeavy)
+                    {
+                        _runsWidth = width; _runsSize = size; _runsHeight = height; _runsIndent = _bodyIndent;
+                        _runsHeavy = Heavy;
+                        _runsNatural = AdvanceOf("");
+                        _runsPitch = PitchTag.Length > 0 ? AdvanceOf(PitchTag) : _runsNatural;
+                        if (!(_runsNatural > 1f) || !float.IsFinite(_runsNatural))
+                            _runsNatural = Pitched ? Pitch : height;
+                        if (!(_runsPitch > 1f) || !float.IsFinite(_runsPitch))
+                            _runsPitch = Pitched ? Pitch : _runsNatural;
+                        _probe = Measure("0");
+                        _laid = KeyRunText.Wrap(_rawBody, room, Measure);
+                        _laidRuns = true;
+                        LaidLines = LineCount(_laid);
+                        if (Pitched) Body.style.height = LaidLines * Pitch;
+                    }
+                }
+                else if (_laidRuns)
+                {
+                    _laidRuns = false;
+                    LaidLines = 0;
+                    if (Pitched) Body.style.height = _pitchLines * Pitch;
+                }
+                ApplyBodyText();
+                if (_laidRuns) PlaceRuns(Body.contentRect.width > 1f ? Body.contentRect.width : width);
+                else Ui.Show(RunBoxes, false);
+            }
+
+            /// <summary>
+            /// Lane B403: how wide the body's text may be (points): the window's width limit (the share of the view it
+            /// may take, less any limit <see cref="Place"/> gave it) without the panel's and the body wrapper's own
+            /// paddings, borders and margins. NaN when the view is not laid out.
+            /// </summary>
+            private float RunWidth()
+            {
+                var view = Root.contentRect.size;
+                if (!(view.x > 1f) || !float.IsFinite(view.x)) view = Root.layout.size;
+                if (!(view.x > 1f) || !float.IsFinite(view.x)) return float.NaN;
+                float limit = view.x * _defaultShare;
+                if (_maxWidth > 0f && _maxWidth < limit) limit = _maxWidth;
+                var panel = Panel.resolvedStyle;
+                var wrap = BodyWrap.resolvedStyle;
+                return limit - panel.paddingLeft - panel.paddingRight - panel.borderLeftWidth - panel.borderRightWidth
+                    - wrap.marginLeft - wrap.marginRight - wrap.paddingLeft - wrap.paddingRight;
+            }
+
+            private float Measure(string text) =>
+                Body.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f,
+                    VisualElement.MeasureMode.Undefined).x;
+
+            /// <summary>
+            /// Lane B403: how far <paramref name="text"/> moves the pen (points), with a digit after it: the label's
+            /// measure of a text that ends in a space leaves the space out, and half of one is a visible step sideways.
+            /// <c>_probe</c> is the digit's own width.
+            /// </summary>
+            private float Advance(string text) => Measure(text + "0") - _probe;
+            private float _probe;
+
+            private static bool Same(float a, float b) => !float.IsNaN(a) && Mathf.Abs(a - b) < 0.01f;
+
+            /// <summary>
+            /// Lane B403: a badge behind each run of <c>_laid</c>, from the label's own measures of its line: where the
+            /// run's padding begins and ends (a pen move or pen spaces before it are honoured, their px the screen's
+            /// pixels as the text engine takes them, <see cref="PointsPerPixel"/>; a right-aligned line is taken from
+            /// its right edge, <paramref name="content"/> the text's width), and on its line around its
+            /// glyph: the text's badges one height (over the tallest of their inks, the font's figures,
+            /// <see cref="KeyRunText.Ink"/>, and no taller than the lines leave,
+            /// <see cref="KeyRunText.BoxHeightEm(float, float, float, float)"/>), each with the ink of its glyph in
+            /// its middle (<see cref="KeyRunText.BoxTopEm"/>; where the font tells not, <see cref="KeyRunText.TopEm"/>
+            /// em above the line's baseline, the line's ascent below its top, <see cref="KeyRunText.HeightEm"/> em
+            /// high), on the lines as the text engine lays them (<see cref="AdvanceOf"/>), never narrower than high.
+            /// Sets a style only when the badge moved.
+            /// </summary>
+            private void PlaceRuns(float content)
+            {
+                string text = _laid;
+                KeyRunText.Find(text, _runs);
+                int n = _runs.Count;
+                while (_runBoxes.Count < n)
+                {
+                    var made = new VisualElement { name = "message-key-run", pickingMode = PickingMode.Ignore };
+                    made.AddToClassList("message-key-run");
+                    RunBoxes.Add(made);
+                    _runBoxes.Add(made);
+                }
+                if (_runShown.Length < n) Array.Resize(ref _runShown, Math.Max(n, _runShown.Length * 2));
+                // the lines as the text engine lays them, the first line's baseline its share of the font's natural
+                // line below the text's top: the badges go under the glyphs as drawn
+                float size = _runsSize, pitch = RunPitch, natural = RunNatural;
+                var body = Body.resolvedStyle;
+                var wrap = BodyWrap.resolvedStyle;
+                var font = body.unityFontDefinition.fontAsset;
+                float stroke = Heavy ? body.unityTextOutlineWidth * 0.5f / size : 0f;
+                // the badges are absolute (in the wrapper's padding box); the body's indent is its own padding
+                float left = wrap.paddingLeft + body.marginLeft + body.paddingLeft, perPoint = PointsPerPixel;
+                float up = wrap.paddingTop + body.marginTop + body.paddingTop + PitchedLineShift;
+                // Lead review: Render calls this at every game update while a text with keys is shown; its measures
+                // cut substrings, so it runs only when what places the badges changed (else 0 B a frame)
+                if (ReferenceEquals(text, _placedText) && Same(content, _placedContent) && Same(left, _placedLeft)
+                    && Same(up, _placedUp) && Same(perPoint, _placedPerPoint) && Same(pitch, _placedPitch)
+                    && Same(natural, _placedAscent) && Same(stroke, _placedStroke) && Same(size, _placedSize)
+                    && ReferenceEquals(font, _placedFont))
+                {
+                    PlacePitchedPad(n);
+                    return;
+                }
+                _placedText = text; _placedContent = content; _placedLeft = left; _placedUp = up;
+                _placedPerPoint = perPoint; _placedPitch = pitch; _placedAscent = natural; _placedStroke = stroke;
+                _placedSize = size; _placedFont = font;
+                // lane B465: one placement for a window and a plain label (KeyRunText.Place)
+                float height = KeyRunText.Place(text, _runs, font, size, stroke, natural, pitch, content, perPoint, 0f,
+                    16f, _advance ??= Advance, ref _runAt, ref _runInk);
+                _runsBox = height;
+                for (int i = 0; i < n; i++)
+                {
+                    ref KeyRunText.RunBox at = ref _runAt[i];
+                    var box = _runBoxes[i];
+                    if (!_runShown[i]) { _runShown[i] = true; Ui.Show(box, true); }
+                    if (!Near(box.style.left, left + at.X)) box.style.left = left + at.X;
+                    if (!Near(box.style.top, up + at.Y)) box.style.top = up + at.Y;
+                    if (!Near(box.style.width, at.W)) box.style.width = at.W;
+                    if (!Near(box.style.height, height)) box.style.height = height;
+                }
+                PlacePitchedPad(n);
+            }
+
+            // last placement's inputs (lead review of B403): PlaceRuns skips its measures while they hold
+            private string _placedText;
+            private float _placedContent = float.NaN, _placedLeft = float.NaN, _placedUp = float.NaN,
+                _placedPerPoint = float.NaN, _placedPitch = float.NaN, _placedAscent = float.NaN,
+                _placedStroke = float.NaN, _placedSize = float.NaN;
+            private UnityEngine.TextCore.Text.FontAsset _placedFont;
+
+            /// <summary>
+            /// Lane B403: a pitched body is its lines' pitches high with its own padding inside that (lane B167),
+            /// and its lines are the tag's measure from below that padding: the badges of its last line can stand
+            /// past the body's end. A window with no rows under its body has the plate keep room for them below
+            /// the text, the game's own room there when that is wider. Run after every placement (it reads the
+            /// layout pass's results), and it hides badges past <paramref name="n"/>.
+            /// </summary>
+            private void PlacePitchedPad(int n)
+            {
+                if (Pitched && Rows.Root.style.display.value == DisplayStyle.None
+                    && Body.layout.height > 0f)
+                {
+                    // the badges and the body lie in one frame, the wrapper's (the layout pass keeps both current)
+                    float under = _pitchPad.y;
+                    for (int i = 0; i < n; i++)
+                        under = Mathf.Max(under, _runBoxes[i].layout.yMax - Body.layout.yMax
+                            - Body.resolvedStyle.marginBottom - BodyWrap.resolvedStyle.paddingBottom
+                            + BodyWrap.resolvedStyle.marginBottom);
+                    if (!Near(Panel.style.paddingBottom, under)) Panel.style.paddingBottom = under;
+                }
+                for (int i = n; i < _runBoxes.Count && i < _runShown.Length; i++)
+                    if (_runShown[i]) { _runShown[i] = false; Ui.Show(_runBoxes[i], false); }
+                Ui.Show(RunBoxes, n != 0);
+            }
+
+            /// <summary>
+            /// Lane B403: points per pixel of the body's panel (the inverse of its scaled pixels per point). The text
+            /// engine takes a rich-text tag's <c>px</c> as pixels on the screen: <c>&lt;pos=Npx&gt;</c> puts the pen N
+            /// pixels from the line's start at every panel scale (the stills at 85, 100 and 125% show it), and so the
+            /// badge goes under the glyph as drawn. 1 where the body is in no panel.
+            /// </summary>
+            private float PointsPerPixel
+            {
+                get
+                {
+                    float px = Body.panel != null ? Body.scaledPixelsPerPoint : 1f;
+                    return px > 0f && float.IsFinite(px) ? 1f / px : 1f;
+                }
+            }
+
+            private static bool Near(StyleLength style, float value) =>
+                style.keyword == StyleKeyword.Undefined && Mathf.Abs(style.value.value - value) < 0.05f;
+
+            /// <summary>
+            /// Lane B403: the badges stand behind the body's text, and in the heavy style between its stroke layer and
+            /// its fill (the fill's glyph covers the stroke's, so the key has none of its own over its badge).
+            /// </summary>
+            private void OrderRuns()
+            {
+                int at = BodyWrap.IndexOf(RunBoxes);
+                if (Heavy)
+                {
+                    if (at != 0) RunBoxes.SendToBack(); // order: lane B403, the badges stand behind the body's stroke
+                    FFXU.Runtime.UI.UiOrder.PlaceAfter(RunBoxes, Body);
+                }
+                else if (at != 0) RunBoxes.SendToBack(); // order: lane B403, the badges stand behind the body's text
+            }
+
+            /// <summary>Lane B403: no runs shown (the window closed or its text is a key hint's block).</summary>
+            private void ClearRuns()
+            {
+                _laid = "";
+                _laidRuns = false;
+                LaidLines = 0;
+                HideRuns();
+                ApplyBodyText();
+            }
+
+            /// <summary>Lane B403: every badge hidden (the text names no key now).</summary>
+            private void HideRuns()
+            {
+                _placedText = null; // the next placement shows them again
+
+                for (int i = 0; i < _runBoxes.Count && i < _runShown.Length; i++)
+                    if (_runShown[i]) { _runShown[i] = false; Ui.Show(_runBoxes[i], false); }
+                Ui.Show(RunBoxes, false);
+            }
+
+            /// <summary>
+            /// Lane B403, for the checks: the badges as placed ("<c>line:x,y,w,h</c> each, in points from the text's
+            /// top left).
+            /// </summary>
+            internal string RunsForTest()
+            {
+                if (!_laidRuns || _runs.Count == 0) return null;
+                var sb = new StringBuilder();
+                for (int i = 0; i < _runs.Count; i++)
+                {
+                    ref KeyRunText.RunBox at = ref _runAt[i];
+                    sb.Append(i == 0 ? "" : ";").Append(at.Line).Append(':')
+                        .Append(Round(at.X)).Append(',').Append(Round(at.Y)).Append(',')
+                        .Append(Round(at.W)).Append(',').Append(Round(at.H));
+                }
+                return sb.ToString();
+            }
+
+            private static string Round(float value) =>
+                (Mathf.RoundToInt(value * 100f) / 100f).ToString("0.##", CultureInfo.InvariantCulture);
+
+            /// <summary>
+            /// Lane B403: after a layout pass: the window is placed, then its key runs (their width may have moved).
+            /// </summary>
+            internal void PlaceAndSync()
+            {
+                Place();
+                SyncRuns();
+            }
 
             /// <summary>
             /// Lane B200: the bare line's style: the heavy style (Lato Bold, the stroke outside the glyph, no shadow),
@@ -2339,7 +2799,8 @@ namespace FFXU.Runtime.UI
                 Body.style.unityFontDefinition = _ui == null || !Bare ? new StyleFontDefinition(StyleKeyword.Null)
                     : _ui.SubtitleBoldFont;
                 Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
-                Ui.Text(Body, heavy ? _strokeBody : _rawBody);
+                ApplyBodyText();
+                OrderRuns();
             }
             private bool _styled, _styledBare;
 
@@ -2392,7 +2853,8 @@ namespace FFXU.Runtime.UI
                 }
                 // the body takes exactly its lines' pitches, so the first row is the next line down
                 BodyWrap.style.marginTop = 0f; BodyWrap.style.marginBottom = 0f;
-                Body.style.height = bodyLines * pitch;
+                // lane B403: with more lines once its key runs broke them (SyncRuns)
+                Body.style.height = (_laidRuns ? LaidLines : bodyLines) * pitch;
                 // the game's frame padding above and below the text (its style's, through the 416 rows)
                 Panel.style.paddingTop = padding.x; Panel.style.paddingBottom = padding.y;
             }
@@ -2627,6 +3089,14 @@ namespace FFXU.Runtime.UI
                 _speaker.enableRichText = false;
                 Ui.Show(_speaker, false);
                 Panel.Add(BodyWrap);
+                // Lane B403: the badges behind the body's key runs (SyncRuns), under the text, and under its fill in
+                // the heavy style
+                RunBoxes = new VisualElement { name = "message-key-runs", pickingMode = PickingMode.Ignore };
+                RunBoxes.AddToClassList("message-key-runs");
+                RunBoxes.style.position = Position.Absolute;
+                RunBoxes.style.left = 0; RunBoxes.style.top = 0; RunBoxes.style.right = 0; RunBoxes.style.bottom = 0;
+                Ui.Show(RunBoxes, false);
+                BodyWrap.Add(RunBoxes);
                 // Lane B361: a key hint's rows (SetKeyHint), drawn in place of the body's text
                 Keys = new VisualElement { name = "message-keys", pickingMode = PickingMode.Ignore };
                 Keys.AddToClassList("message-keys");
@@ -2661,8 +3131,9 @@ namespace FFXU.Runtime.UI
                 // lane B154: and only until a click has confirmed it once (no second pick landing in the next window
                 // the game opens in the same place before this one is seen to close)
                 Rows.GameMenuOpen = () => Seen && State == 2 && Openness != -2 && Pick.Armed(Rows.Confirms);
-                Panel.RegisterCallback<GeometryChangedEvent>(_ => Place());
-                Root.RegisterCallback<GeometryChangedEvent>(_ => Place());
+                // lane B403: and its key runs are laid out again after the pass (their width may have moved)
+                Panel.RegisterCallback<GeometryChangedEvent>(_ => PlaceAndSync());
+                Root.RegisterCallback<GeometryChangedEvent>(_ => PlaceAndSync());
             }
 
             /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
@@ -2697,18 +3168,53 @@ namespace FFXU.Runtime.UI
             internal void CentrePitchedLines()
             {
                 if (!Pitched) { ApplyPitchedLineHeight(float.NaN); return; }
-                if (Body.panel == null) return;
+                float lineHeight = FontLineHeight();
+                if (lineHeight > 0f) ApplyPitchedLineHeight(lineHeight);
+            }
+
+            /// <summary>
+            /// The body's font line height at its size, one line measured (again only when the size, weight or face
+            /// changes; lane B403's key runs read it too); 0 when it cannot be measured (no panel yet).
+            /// </summary>
+            private float FontLineHeight()
+            {
+                if (Body.panel == null) return 0f;
                 float size = Body.resolvedStyle.fontSize;
-                if (!(size > 0f) || !float.IsFinite(size)) return;
-                if (float.IsNaN(_lineHeight) || Mathf.Abs(size - _measuredSize) > 0.01f || Heavy != _measuredHeavy
-                    || Bare != _measuredBare)
-                {
-                    var m = Body.MeasureTextSize("Ag", 0f, VisualElement.MeasureMode.Undefined, 0f,
-                        VisualElement.MeasureMode.Undefined);
-                    if (!(m.y > 0f) || !float.IsFinite(m.y)) return;
-                    _lineHeight = m.y; _measuredSize = size; _measuredHeavy = Heavy; _measuredBare = Bare;
-                }
-                ApplyPitchedLineHeight(_lineHeight);
+                if (!(size > 0f) || !float.IsFinite(size)) return 0f;
+                if (!float.IsNaN(_lineHeight) && Mathf.Abs(size - _measuredSize) <= 0.01f && Heavy == _measuredHeavy
+                    && Bare == _measuredBare)
+                    return _lineHeight;
+                var m = Body.MeasureTextSize("Ag", 0f, VisualElement.MeasureMode.Undefined, 0f,
+                    VisualElement.MeasureMode.Undefined);
+                if (!(m.y > 0f) || !float.IsFinite(m.y)) return 0f;
+                _lineHeight = m.y; _measuredSize = size; _measuredHeavy = Heavy; _measuredBare = Bare;
+                return _lineHeight;
+            }
+
+            /// <summary>
+            /// Lane B403: how far apart the text engine lays the body's lines that begin with <paramref name="lead"/>
+            /// (points): the label's own measure of <see cref="PitchLines"/> lines less one, over the lines between.
+            /// A one-line measure is a box rounded up to the pixel, and not the lines' advance: in the player at
+            /// 100% the font's lines lie 31.2 px apart where that box is 32 px, so badges set a line apart by the
+            /// box drifted 0.8 px a line from their glyphs. 0 where it cannot be measured.
+            /// </summary>
+            private float AdvanceOf(string lead)
+            {
+                var mode = VisualElement.MeasureMode.Undefined;
+                float one = Body.MeasureTextSize(lead + "0", 0f, mode, 0f, mode).y;
+                float many = Body.MeasureTextSize(lead + LinesBlock, 0f, mode, 0f, mode).y;
+                float advance = (many - one) / (PitchLines - 1);
+                return advance > 1f && float.IsFinite(advance) ? advance : 0f;
+            }
+
+            private const int PitchLines = 32;
+            private static readonly string LinesBlock = BlockOf(PitchLines);
+
+            private static string BlockOf(int lines)
+            {
+                var sb = new StringBuilder(lines * 2);
+                for (int i = 0; i < lines; i++) sb.Append(i == 0 ? "0" : "\n0");
+                return sb.ToString();
             }
 
             /// <summary>
@@ -2756,6 +3262,7 @@ namespace FFXU.Runtime.UI
                 SetSubtitle(false);
                 SyncSubtitleScale(1f, -1f);
                 SetMore(false);
+                ClearRuns();
                 SetKeyHint(null, -1);
                 _subtitleInput = null;
                 SetSpeaker("", 0);
@@ -2829,7 +3336,8 @@ namespace FFXU.Runtime.UI
                 }
                 ApplyWidthLimit(view, maxWidth);
                 SyncTight();
-                if (Subtitle && Mathf.Abs(_appliedScale - 1f) > 1e-4f && _appliedPx > 0f)
+                bool snapped = Subtitle && Mathf.Abs(_appliedScale - 1f) > 1e-4f && _appliedPx > 0f;
+                if (snapped)
                 {
                     at.x = SubtitleScale.SnapToPixel(at.x, _appliedPx);
                     at.y = SubtitleScale.SnapToPixel(at.y, _appliedPx);
@@ -2839,9 +3347,26 @@ namespace FFXU.Runtime.UI
                 if (Panel.style.left.keyword != StyleKeyword.Undefined
                     || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
                     Panel.style.left = at.x;
-                if (Panel.style.top.keyword != StyleKeyword.Undefined
-                    || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)
-                    Panel.style.top = at.y;
+                // Lane B403: a subtitle's top lies on its text's pixel grid, and the layout rounds the window's height
+                // to whole points from the fraction of that top. A line whose height is not whole points rounds one
+                // point taller on one grid position than on the next, so placed from that rounded height its anchor
+                // would move it to the other position, and back, for ever (Unity's "Layout update is struggling").
+                // A moved subtitle takes the first one-point change of its rounded height as that rounding, and keeps
+                // its top until more than that moves it.
+                float top = at.y;
+                bool away = Panel.style.top.keyword == StyleKeyword.Undefined
+                    || Mathf.Abs(Panel.style.top.value.value - top) > 0.05f;
+                bool rounding = snapped && size.y != _placedHeight && Mathf.Abs(size.y - _placedHeight) <= 1.01f;
+                _keeps = (_keeps || (_fresh && rounding)) && snapped;
+                _fresh = false;
+                if (away && !(_keeps && rounding && Mathf.Abs(top - _placedTop) <= 2.01f))
+                {
+                    Panel.style.top = top;
+                    _placedTop = top;
+                    _placedHeight = size.y;
+                    _fresh = true;
+                    _keeps = false;
+                }
             }
         }
     }
