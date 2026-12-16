@@ -32,6 +32,8 @@ namespace FFXU.Modding
             internal ModWindow Window;
             internal VisualElement Root, Body;
             internal Label Title;
+            /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
+            internal FoldMark.Mark FoldMark;
             internal WindowDrag.Controller Drag;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
             internal Button Close;
@@ -441,6 +443,7 @@ namespace FFXU.Modding
                     v.Title = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
                     v.Title.AddToClassList("ui-title");
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
+                    v.FoldMark = FoldMark.Attach(v.Title, FoldBox);
                     v.Root.Add(v.Title);
                     // Lane B395 + B399 + B421: non-draggable collapsible windows fold immediately on PointerDown
                     // (through _host.ToggleFold for API 27 on_fold); draggable windows use WindowDrag (drag >= 4px
@@ -737,6 +740,7 @@ namespace FFXU.Modding
                     Round(sec, 3);
                     var head = TextLabel(13, TitleColor);
                     head.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    FoldMark.Attach(head, SectionFoldBox);
                     var hint = TextLabel(11, Muted);
                     hint.style.marginLeft = 8;
                     hint.style.unityTextAlign = TextAnchor.MiddleRight;
@@ -806,7 +810,10 @@ namespace FFXU.Modding
             v.Title.style.borderBottomWidth = drag ? 1 : 0;
             v.Title.style.borderBottomColor = drag ? Edge : Color.clear;
             v.Title.style.paddingBottom = drag ? 4 : 0;
-            v.Title.text = fold ? (w.Collapsed ? "> " : "v ") + w.Title : w.Title;
+            // Lane B460: the mark is a drawn chevron in its own box left of the words (not a "> "/"v " glyph of two
+            // widths), so the title's words sit at one x folded and open
+            if (v.Title.text != w.Title) v.Title.text = w.Title;
+            FoldMark.Set(v.FoldMark, fold, !w.Collapsed);
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
@@ -1041,7 +1048,10 @@ namespace FFXU.Modding
             var head = (Label)sec[0];
             var hint = (Label)sec[1];
             bool folded = item.Disabled || item.Collapsed;
-            head.text = (folded ? "> " : "v ") + item.Text;
+            // Lane B460: a drawn chevron in a fixed box (FoldMark), not a "> "/"v " glyph, so the words never move
+            if (head.text != item.Text) head.text = item.Text;
+            var mark = FoldMark.Of(head);
+            FoldMark.Set(mark, true, !folded);
             hint.text = item.Hint;
             hint.style.display = item.Hint.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (item.Disabled)
@@ -1049,6 +1059,7 @@ namespace FFXU.Modding
                 sec.style.backgroundColor = SectionDisabledBack;
                 sec.style.borderLeftColor = ChipMutedBorder;
                 head.style.color = Muted;
+                FoldMark.Tint(mark, Muted);
                 sec.style.opacity = 0.58f;
             }
             else
@@ -1056,11 +1067,15 @@ namespace FFXU.Modding
                 sec.style.backgroundColor = SectionBack;
                 sec.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
                 head.style.color = item.Color != 0 ? Rgba(item.Color) : TitleColor;
+                FoldMark.Tint(mark, item.Color != 0 ? Rgba(item.Color) : TitleColor);
                 sec.style.opacity = 1f;
             }
         }
 
         // ---- API 35: the table (lane B422) ---------------------------------------------------------------------------
+
+        /// <summary>Lane B460: the fold mark's box in a window title (16 px text) and in a section row (13 px text).</summary>
+        private const float FoldBox = 18f, SectionFoldBox = 15f, ListFoldBox = 24f, ListPad = 8f;
 
         private const float CloseSize = 20f, CellPad = 4f, BarHeight = 4f, FirstColumnMin = 56f;
         private static readonly Color RowStripe = new Color32(255, 255, 255, 14);
@@ -1494,7 +1509,7 @@ namespace FFXU.Modding
                 var b = new Button { focusable = false };
                 b.style.unityTextAlign = TextAnchor.MiddleLeft;
                 b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
-                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = 8;
+                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad;
                 b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
                 b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
                 b.style.fontSize = 15;
@@ -1502,13 +1517,22 @@ namespace FFXU.Modding
                 b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
                 b.RegisterCallback<PointerLeaveEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = new Color(0, 0, 0, 0); });
                 b.clicked += () => Clicked(w, list, row);
+                FoldMark.Attach(b, ListFoldBox);
                 list.Add(b);
             }
             for (int i = 0; i < item.Rows.Count; i++)
             {
                 var b = (Button)list[i];
                 bool selected = item.Selected == i + 1;
-                b.text = item.Rows[i];
+                // Lane B460: a row that starts with "▸ "/"▾ " (a region that opens, say) draws a chevron in a fixed box
+                // and the rest of its words, so they sit at one x folded and open
+                string text = item.Rows[i];
+                bool folds = FoldMark.Split(text, out bool open, out string rest);
+                var mark = FoldMark.Of(b);
+                FoldMark.Set(mark, folds, open, ListPad);
+                if (folds) text = rest;
+                if (b.text != text) b.text = text;
+                if (folds) FoldMark.Tint(mark, selected ? SelectedText : TextColor);
                 b.userData = selected;
                 b.style.backgroundColor = selected ? Selected : new Color(0, 0, 0, 0);
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
@@ -1696,6 +1720,10 @@ namespace FFXU.Modding
 
         /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
         internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
+
+        /// <summary>Lane B460: a shown window's fold mark: null when it has none, true pointing down (open), false right
+        /// (folded); null too when the window isn't drawn (for the self-tests).</summary>
+        internal bool? DrawnFold(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? FoldMark.State(v.FoldMark) : null;
 
         /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
         internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;

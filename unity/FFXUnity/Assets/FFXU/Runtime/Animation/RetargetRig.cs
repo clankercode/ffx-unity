@@ -169,7 +169,9 @@ namespace FFXU.Runtime.Animation
             RigMap? shownMap,
             NativeBoneDesc[] descs,
             Quaternion alignRotation,
-            HipsScaling hips = HipsScaling.LegLength)
+            HipsScaling hips = HipsScaling.LegLength,
+            RetargetFingers.Skeleton? gameSkeleton = null,
+            RetargetFingers.Skeleton? shownSkeleton = null)
         {
             if (gameMap == null || shownMap == null || descs.Length == 0
                 || gameMap.Kind != RigKind.Person || shownMap.Kind != RigKind.Person)
@@ -184,7 +186,14 @@ namespace FFXU.Runtime.Animation
                     if (name.Length > 0) shownNames[i] = name;
                 }
             }
-            var rig = Build(gameMap, shownNames, descs, alignRotation, 1f, Vector3.zero, hips);
+            // Lane B438: the fingers follow the game's fingers (both hands), not only the body
+            (int, int)[]? hands = null;
+            if (gameSkeleton != null && shownSkeleton != null
+                && gameMap.TryBone(CanonicalRig.LeftHand, out var gl) && shownMap.TryBone(CanonicalRig.LeftHand, out var sl)
+                && gameMap.TryBone(CanonicalRig.RightHand, out var gr) && shownMap.TryBone(CanonicalRig.RightHand, out var sr))
+                hands = new[] { (gl.Element, sl.Element), (gr.Element, sr.Element) };
+            var rig = Build(gameMap, shownNames, descs, alignRotation, 1f, Vector3.zero, hips, null,
+                hands != null ? (gameSkeleton!, shownSkeleton!, hands) : null);
             return rig.Mapped > 0 ? rig : null;
         }
 
@@ -195,7 +204,8 @@ namespace FFXU.Runtime.Animation
         /// </summary>
         public static RetargetRig Build(RigMap game, IReadOnlyList<string?> shownNames, NativeBoneDesc[] descs,
             Quaternion alignRotation, float alignScale, Vector3 alignOffset, HipsScaling hips = HipsScaling.LegLength,
-            IReadOnlyList<(string ChainName, int[] BoneIndices)>? shownChains = null)
+            IReadOnlyList<(string ChainName, int[] BoneIndices)>? shownChains = null,
+            (RetargetFingers.Skeleton Game, RetargetFingers.Skeleton Shown, (int Game, int Shown)[] Hands)? fingers = null)
         {
             int n = descs.Length;
             var bones = new RetargetBone[n];
@@ -275,6 +285,13 @@ namespace FFXU.Runtime.Animation
                         }
                     }
                 }
+            }
+            if (fingers is { } f)
+            {
+                var boneOfElement = new Dictionary<int, int>(n);
+                for (int i = 0; i < n; i++)
+                    if (descs[i].Element >= 0 && !boneOfElement.ContainsKey(descs[i].Element)) boneOfElement.Add(descs[i].Element, i);
+                mapped += RetargetFingers.Map(bones, gRot, boneOfElement, rA, f.Game, f.Shown, f.Hands, Slot);
             }
             // aims: the first canonical target mapped on both sides whose game rest is not on this bone's joint
             float eps = Mathf.Max(1e-3f, game.Height * 1e-3f);
