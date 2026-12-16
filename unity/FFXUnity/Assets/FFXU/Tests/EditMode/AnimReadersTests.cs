@@ -784,5 +784,128 @@ namespace FFXU.Tests
             }
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
+            // ---- lane B482: swaps hold the game's gear ----
+
+        /// <summary>Lane B482: the grip weight is full near the weapon's line and gone a forearm away.</summary>
+        [Test]
+        public void GripWeightIsFullOnTheLineAndGoneAForearmAway()
+        {
+            Assert.That(HeldGear.GripWeight(0f, 2f), Is.EqualTo(1f));
+            Assert.That(HeldGear.GripWeight(1.1f, 2f), Is.EqualTo(1f), "within 0.6 forearms: a grip");
+            Assert.That(HeldGear.GripWeight(1.6f, 2f), Is.InRange(0.01f, 0.99f), "between: fading");
+            Assert.That(HeldGear.GripWeight(2.0f, 2f), Is.EqualTo(0f), "a forearm away: not on the weapon");
+            Assert.That(HeldGear.GripWeight(0.5f, 0f), Is.EqualTo(0f), "no forearm: no grip");
+            Assert.That(HeldGear.GripWeight(float.NaN, 2f), Is.EqualTo(0f));
+        }
+
+        /// <summary>Lane B482: the two-bone solve puts the hand on a staff's grip line, keeps both bone lengths and the elbow's side.</summary>
+        [Test]
+        public void TwoBoneSolvePutsTheHandOnTheGripLine()
+        {
+            var root = new GameObject("arm");
+            try
+            {
+                var upper = new GameObject("upper").transform; upper.SetParent(root.transform, false);
+                var lower = new GameObject("lower").transform; lower.SetParent(upper, false); lower.localPosition = new Vector3(2.5f, 0f, 0.3f);
+                var hand = new GameObject("hand").transform; hand.SetParent(lower, false); hand.localPosition = new Vector3(2.3f, 0f, -0.3f);
+                float lab = lower.localPosition.magnitude, lbc = hand.localPosition.magnitude;
+                Vector3 a = new Vector3(1.5f, -3f, 2.5f), b = new Vector3(1.5f, 3f, 2.5f); // a staff held in front
+                Vector3 grip = HeldGear.ClosestOnSegment(hand.position, a, b) + new Vector3(0f, 0.4f, 0f);
+                Assert.That(HeldGear.DistanceToSegment(hand.position, a, b), Is.GreaterThan(1f), "the hand starts off the staff");
+                Vector3 elbowSide = Vector3.Cross(hand.position - upper.position, lower.position - upper.position);
+                Assert.IsTrue(HeldGear.SolveTwoBone(upper, lower, hand, grip, Quaternion.Euler(0f, 30f, 0f), 1f));
+                Assert.That(HeldGear.DistanceToSegment(hand.position, a, b), Is.LessThan(0.02f), "the hand is on the grip line");
+                Assert.That((hand.position - grip).magnitude, Is.LessThan(0.02f));
+                Assert.That((lower.position - upper.position).magnitude, Is.EqualTo(lab).Within(1e-3f));
+                Assert.That((hand.position - lower.position).magnitude, Is.EqualTo(lbc).Within(1e-3f));
+                Assert.That(Quaternion.Angle(hand.rotation, Quaternion.Euler(0f, 30f, 0f)), Is.LessThan(0.1f));
+                Vector3 after = Vector3.Cross(hand.position - upper.position, lower.position - upper.position);
+                Assert.That(Vector3.Dot(after.normalized, elbowSide.normalized), Is.GreaterThan(0f), "the elbow keeps its side");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        /// <summary>
+        /// Lane B482 (owner report 1946): on a retargeted holder the off hand closes on a two-handed weapon where the game's
+        /// off hand holds it: the shown hand ends within a tenth of a forearm of the shown weapon's grip line, though the
+        /// shown arm (another model's proportions) left it off the staff.
+        /// </summary>
+        [Test]
+        public void OffHandClosesOnTheStaffOnARetargetedHolder()
+        {
+            var (node, _, driver, st, _) = BuildStandInFixture();
+            var batch = new PoseBatch();
+            try
+            {
+                var a = BuildActor(0.5f);
+                var ft = GameStateView.FieldTransform(a.World);
+                node.transform.SetPositionAndRotation(ft.Origin, ft.Rotation);
+                node.transform.localScale = StateView3D.RootScale(a.World);
+                batch.BeginFrame();
+                batch.Enqueue(driver, a, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                // the game's staff: rooted at the right hand's weapon socket (17), running through the game's left hand
+                Assert.IsTrue(StateView3D.GameBonePose(a, null, 1f, 17, out var gAt, out var gTurn));
+                Assert.IsTrue(StateView3D.GameBonePose(a, null, 1f, 7, out var gLeft, out _));
+                Vector3 axis = (gLeft - gAt).normalized;
+                Vector3 gTip = gAt + axis * ((gLeft - gAt).magnitude + 2f);
+                Assert.IsTrue(st.ElementFrame(17, driver, a, null, 1, 1f, out var sAt, out var sTurn), "the socket rides the nearest mapped bone");
+                var carry = sTurn * Quaternion.Inverse(gTurn);
+                Vector3 lineA = sAt, lineB = sAt + carry * (gTip - gAt);
+                Assert.IsTrue(HeldGear.OffArm(st.GameMap, a, 17, out var off));
+                Assert.That(off.Hand, Is.EqualTo(7), "the off hand is the left");
+                // another model's proportions: the shown left arm swings off the staff
+                int bu = st.ShownBoneOf(off.Upper), bl = st.ShownBoneOf(off.Lower), bh = st.ShownBoneOf(off.Hand);
+                var upper = driver.BoneTransform(bu);
+                upper.rotation = Quaternion.AngleAxis(25f, Vector3.forward) * upper.rotation;
+                float forearm = (driver.BoneTransform(bh).position - driver.BoneTransform(bl).position).magnitude;
+                float before = HeldGear.DistanceToSegment(driver.BoneTransform(bh).position, lineA, lineB);
+                Assert.That(before, Is.GreaterThan(0.25f * forearm), "the shown hand starts off the staff");
+                Assert.IsTrue(HeldGear.CloseOffHand(st, driver, a, off, gAt, gTurn, sAt, sTurn, lineA, lineB, out var grip));
+                Assert.That(grip.Weight, Is.EqualTo(1f), "the game's hand is on its staff");
+                Assert.That(grip.ShownAfter, Is.LessThan(0.1f * forearm),
+                    $"shown hand {grip.ShownAfter:F3} from the grip line (forearm {forearm:F3}, before {before:F3})");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>
+        /// Lane B482 (owner report 1944): a weapon whose holder's shown rig has no bone for the game's weapon socket (an
+        /// outfit swap: the socket is unmapped) still sits in the shown hand: the socket rides the nearest mapped bone, and
+        /// the weapon's place is within a fraction of a forearm of the shown hand, both still and blended between updates.
+        /// </summary>
+        [Test]
+        public void SwapWithNoWeaponSocketStillHoldsTheWeapon()
+        {
+            var (node, _, driver, st, _) = BuildStandInFixture();
+            var batch = new PoseBatch();
+            try
+            {
+                Assert.That(st.ShownBoneOf(17), Is.LessThan(0), "the shown rig has no bone for the weapon socket");
+                var a0 = BuildActor(0.1f);
+                var a1 = BuildActor(0.6f);
+                var ft = GameStateView.FieldTransform(a1.World);
+                node.transform.SetPositionAndRotation(ft.Origin, ft.Rotation);
+                node.transform.localScale = StateView3D.RootScale(a1.World);
+                batch.BeginFrame();
+                batch.Enqueue(driver, a1, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                int rh = st.ShownBoneOf(10), rl = st.ShownBoneOf(9);
+                float forearm = (driver.BoneTransform(rh).position - driver.BoneTransform(rl).position).magnitude;
+                Assert.IsTrue(st.ElementFrame(17, driver, a1, null, 1, 1f, out var sAt, out var sTurn));
+                Assert.IsTrue(StateView3D.GameBonePose(a1, null, 1f, 17, out var gAt, out var gTurn));
+                Vector3 gWeapon = gAt + gTurn * new Vector3(0.2f, 1.5f, 0.1f);
+                StateView3D.CarryGrip(gAt, gTurn, sAt, sTurn, gWeapon, gTurn, out var at, out _);
+                Vector3 shownHand = driver.BoneTransform(rh).position;
+                Assert.That((sAt - shownHand).magnitude, Is.LessThan(0.5f * forearm), "the socket is at the shown hand");
+                Assert.That((at - sAt).magnitude, Is.EqualTo((gWeapon - gAt).magnitude).Within(1e-3f), "the grip keeps the game's offset");
+                batch.BeginFrame();
+                batch.Enqueue(driver, a1, a0, 2, 0.5f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.ElementFrame(17, driver, a1, a0, 2, 0.5f, out var bAt, out _), "blended frames keep the socket");
+                Assert.That((bAt - driver.BoneTransform(rh).position).magnitude, Is.LessThan(0.5f * forearm));
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
     }
 }

@@ -24,8 +24,11 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
   `RetargetJob` drawn-moment pipeline (`PoseJobs.cs`), with zero-GC per-frame blending at ×1–×4 and 60–144 fps and
   nearest-mapped-bone following for detached unmapped helpers (excluding cloth-driven bones). The old pairwise
   `RetargetOffset` path in `ComputeLocalsJob` was removed.
-- **Battle always uses normal battle models** (`Snapshot.World.Battle || IsBattleLevel`). Cutscenes that already
-  request `c10x` keep their own pool key and full native facial/cloth animation.
+- **Battle uses normal battle models** (`Snapshot.World.Battle || IsBattleLevel`), except Yuna and Rikku: lane B482
+  (`HighDetailBattleEnabled`, `BattleHighDetail`) shows `c102`/`c107` in Remastered battle in every outfit (FFX here,
+  FFX-2 and wedding swaps below). Classic keeps the game's battle models; menu figures keep theirs
+  (`ResolveMenuModel`). The other characters stay on battle models (cost and battle-only parts: see the B482 report).
+  Cutscenes that already request `c10x` keep their own pool key and full native facial/cloth animation.
 - Handles compatibility gaps on swapped `c00x -> c10x` field actors (lanes B90, B116, B158):
   1. **Jaw, eyes, and fingers (`ModelRetarget.cs`):** disambiguates the midline head from lateral wrists, maps
      `faceRoot`'s real jaw (option point 13) to the low model's jaw while releasing legacy dummy jaw copies
@@ -62,6 +65,13 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
   scenes' own `c121`/`c043` keep their models, so the swap is a no-op there.
 - Outfit models have their own skeletons (`IsCanonicalSwapModel`): posed through the canonical rig with their own
   cloth chains (gravity drape), held props on the retargeted holder's socket, never the `c00x`→`c10x` bone match.
+- Held props (lane B482, `Animation/HeldGear.cs`): every retargeted holder takes its prop on its socket
+  (`HeldGear.PlanFor`); a socket the shown rig lacks rides the nearest mapped bone. Joints of the prop that follow
+  the holder's arm in the game (Rikku's claw over her forearm) are matched once and follow the shown arm; the
+  other hand closes on two-handed weapons (staves) by a two-bone IK weighted by how close the game's own hand is.
+  Rikku's claw replaces her forearm in the game (hidden-parts bit 1 on `c007`): a swap collapses the bone of the
+  game's element 11 instead (`HiddenPartElement`), so the claw takes the sleeve's place rather than being hidden
+  (B302's hide is gone).
 - CLI: `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; bare `--x2-yuna` is FFX-2), `--x2-rikku[=on|off]`,
   `--no-x2-data`. A command-line value locks the row.
 
