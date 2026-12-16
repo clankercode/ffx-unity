@@ -1701,7 +1701,7 @@ stays; a mod at `api = 35` or lower sees none of the API 36 additions. (35 is la
 | Call | What it returns |
 | --- | --- |
 | `ffxu.save.items()` | `{ capacity, used, free, first_free, held, ids }`. `held` is the bag in the game's order: `{ slot (0-based), item, count }` for each slot in use. `free` counts the slots the game treats as free and `first_free` is the first of them (`nil` when the bag is full). `ids` lists the 112 item ids, `0x2000..0x206f`. |
-| `ffxu.save.key_items()` | `{ total, held, items }`: every key item of the loaded game's catalogue in id order, each `{ id (0xa000 on), held, story }`. `story` is true for the key items a shipped event script asks for by id (the celestial weapons' items and the Magus Sisters'): releasing one takes a second press. Al Bhed Primers are key items too (`0xa004..0xa01d`). |
+| `ffxu.save.key_items()` | `{ total, held, items }`: every key item of the loaded game's catalogue in id order, each `{ id (0xa000 on), held, story }`. `story` is true for the key items a shipped event script asks for by id (the celestial weapons' items and the Magus Sisters') and for the ones the game's own Aeons menu asks for (Summoner's Soul and Aeon's Soul, which show its Customize and Learn rows): releasing one takes a second press. Al Bhed Primers are key items too (`0xa004..0xa01d`). |
 | `ffxu.save.primers()` | `{ known_mask, known_count, counter, primers }`: the 26 Al Bhed Primers, `primers[n] = { n (1..26), item, known, held }`. `known` is the letter the player has learned (the bit the Primer Helper reads) and `held` its key item. `counter` is the save's own count of primers picked up, which the editor leaves alone. |
 
 ### Editing them (cheat-gated)
@@ -1731,8 +1731,9 @@ built on these calls.
 Tests: EditMode `SaveEditorTests` (the API 36 gate, read-only tables, the typed edit queue and its answers, refusal
 toasts, the bundled mod's 7 sections, 0 B between events) and `NativeExports` (no new export); native rule tests in
 `save_editor/items.rs` (exact bytes for an item count, an add and a removal, a key item bit, a primer bit and its
-letter, the game's own item routine on the developers' saves, the catalogue walk against the shipped kernel table, and
-the story list rebuilt from the shipped event scripts). Live: `--selftest-save-editor-lists --devsave=108 --mods`
+letter, the game's own item routine on the developers' saves, the catalogue walk against the shipped kernel table,
+the story list rebuilt from the shipped event and battle scripts, and the key items the game's own Aeons menu routine
+asks for). Live: `--selftest-save-editor-lists --devsave=108 --mods`
 opens the window from Esc › Mods, sets a count, adds and removes an item, holds a key item, releases a story key item
 on the second press, toggles a primer and watches the Primer Helper's window follow, then saves in game, reloads and
 checks that every edit stayed.
