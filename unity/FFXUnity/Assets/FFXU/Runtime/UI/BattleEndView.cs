@@ -744,7 +744,18 @@ namespace FFXU.Runtime.UI
             _heldWalkLastDist = -1;
         }
 
-        internal void Render(Snapshot s, UiText text)
+        /// <summary>
+    /// Lane B461 review: whether results on screen are a battle's, by what they carry. A chest's gear exchange has no
+    /// party rows, no gil won and no drops (its gear is a spoil for the exchange, never a drop), so any of the three
+    /// makes the results a battle's. A battle with none of the three (an aeon's alone, a boss that gives nothing) is
+    /// not told from a chest's by anything in the snapshot: a follow-up, the game's g_AtelMenuOtakaraFlag.
+    /// </summary>
+    internal static bool IsBattleResults(BattleEnd e)
+    {
+        return e.Rows.Count > 0 || e.GilWon > 0 || e.Items.Count > 0;
+    }
+
+    internal void Render(Snapshot s, UiText text)
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             long bytes = CountAllocations ? FFXU.Runtime.Allocation.AllocCounter.TotalBytes() : -1;
@@ -824,7 +835,11 @@ namespace FFXU.Runtime.UI
             // Lane B461: a battle's results carry the party's rows. A chest's gear exchange opens the same screen with
             // no battle behind it and none of a battle's own fields: no rows, so no steals, no AP heading, no overkills
             // (the game clears its own: gil, drops, AP; the steals stayed on the native side until the next battle)
-            bool battle = e.Rows.Count > 0;
+            // Lane B461 review: the party's rows are not the only battle field. A battle no party member took a turn in
+            // (an aeon's alone) has no rows, and passed for a chest's exchange: any of the battle's own lists decides
+            // now (IsBattleResults). The snapshot has no surer word: its battle flag is already off while the results are
+            // on screen (the live self-test logs it), and the game's own flag for a chest is not in the snapshot
+            bool battle = IsBattleResults(e);
 
             _count = Math.Min(r.Count, _rows.Length);
             bool snapInitial = _firstOpenRender;

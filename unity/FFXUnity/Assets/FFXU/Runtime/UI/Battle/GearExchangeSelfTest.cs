@@ -382,7 +382,21 @@ namespace FFXU.Runtime.UI.Battle
                 yield return CaptureShot($"06-results-three-thieves-{look}-{aspect}");
                 Debug.Log($"ffx gear-exchange: staged a chest's exchange after a steal: title='{chestTitle}' stolen rows={chestRows}; "
                     + $"one thief's results: title='{oneTitle}' stolen rows={oneRows}; "
-                    + $"three thieves' results: title='{view.TitleText}' stolen rows={view.StolenRowsShown}");
+                    + $"three thieves' results: title='{view.TitleText}' stolen rows={view.StolenRowsShown}; "
+                    + $"the snapshot's battle flag with the results on screen: World.Battle={snapNow.World.Battle}");
+                // Lane B461 review: a battle no party member took a turn in (an aeon's alone) has no rows. Its gil and
+                // its drops are a battle's results all the same: the title and the steal are its own
+                var aeonFight = new BattleEnd { Open = true, State = 0x1c, GilWon = 120, GilLeft = 0, GilStep = 30, Ap = new byte[4 * BattleView.MaxCharacters] };
+                aeonFight.Items.Add(new ItemStack { Id = 0x2010, Count = 1 });
+                view.Staged = aeonFight;
+                view.StagedView = oneThiefView;
+                yield return new WaitForSecondsRealtime(1.5f);
+                int aeonRows = view.StolenRowsShown;
+                string aeonTitle = view.TitleText;
+                if (aeonRows != 1 || aeonTitle != "Battle results")
+                    problems.Add($"a battle without party rows is not shown as a battle's results (stolen rows {aeonRows}, title '{aeonTitle}')");
+                yield return CaptureShot($"07-results-no-party-rows-{look}-{aspect}");
+                Debug.Log($"ffx gear-exchange: a battle without party rows, staged: title='{aeonTitle}' stolen rows={aeonRows}");
                 view.Staged = null;
                 view.StagedView = null;
                 view.StagedGearRecords = null;
