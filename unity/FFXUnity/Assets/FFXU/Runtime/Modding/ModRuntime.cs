@@ -215,6 +215,37 @@ namespace FFXU.Modding
         public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) =>
             _lastHeads.Remember(battler, now, head, ListedMonsterId(battler));
 
+        /// <summary>
+        /// Lane B452: the frame's battle flag and room, before any battler place is kept for the frame. When the
+        /// battle flag changed since the last frame, or the room changed after the first frame, every kept place and
+        /// smoothed anchor is forgotten: battler numbers start over with a battle, and a room change leaves a battle
+        /// (or loads a save in one). The first frame only notes them.
+        /// </summary>
+        private void BattlePlaceFrame(bool inBattle, int map)
+        {
+            if (_smoothBattle != inBattle || (_smoothMap >= 0 && map != _smoothMap))
+            {
+                _smoothBattle = inBattle;
+                _smoothMap = map;
+                ForgetBattlerPlaces();
+            }
+            else if (_smoothMap < 0)
+            {
+                _smoothMap = map;
+            }
+        }
+
+        /// <summary>Every smoothed anchor and every kept last drawn place (the battle or the room changed).</summary>
+        private void ForgetBattlerPlaces()
+        {
+            _anchorSmoother.Clear();
+            Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
+            _lastHeads.Clear();
+        }
+
+        /// <summary>Lane B452 review, for the EditMode tests: <see cref="BattlePlaceFrame"/>, the rule the frames give it.</summary>
+        public void BattlePlaceFrameForTest(bool inBattle, int map) => BattlePlaceFrame(inBattle, map);
+
         /// <summary>Lane B452, for the live check's log line: how long ago <paramref name="battler"/> was last drawn (NaN: never in this battle).</summary>
         internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, Time.realtimeSinceStartupAsDouble);
 
@@ -563,7 +594,7 @@ namespace FFXU.Modding
             {
                 _state.Battle = false;
                 if (_state.Battlers.Count > 0) _state.Battlers.Clear();
-                if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); _lastHeads.Clear(); }
+                if (_smoothBattle) { _smoothBattle = false; ForgetBattlerPlaces(); }
                 if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
                 if (_hudView != null)
                 {
@@ -1146,19 +1177,7 @@ namespace FFXU.Modding
         /// hidden battle-camera actors and off-screen enemies report <see cref="ModBattler.OnScreen"/> false).</summary>
         private void Screen2(Snapshot s)
         {
-            bool inBattle = s.World.Battle;
-            if (_smoothBattle != inBattle || (_smoothMap >= 0 && s.World.Map != _smoothMap))
-            {
-                _smoothBattle = inBattle;
-                _smoothMap = s.World.Map;
-                _anchorSmoother.Clear();
-                Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
-                _lastHeads.Clear();
-            }
-            else if (_smoothMap < 0)
-            {
-                _smoothMap = s.World.Map;
-            }
+            BattlePlaceFrame(s.World.Battle, s.World.Map);
             var list = _state.Battlers;
             if (list.Count == 0) return;
             var cam = Ui.Camera;
