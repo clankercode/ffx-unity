@@ -16,6 +16,7 @@ namespace FFXU.Runtime
         private UI.PcMenuBackdrop.CapturePass _menuCapture;
         private BeginPass _begin;
         private CardCorePass _cardCore;
+        private CardCorePrepass _cardCorePrepass;
         private UiOverlayPass _uiOverlay;
         private DecodePass _decode;
         private GlowPass _glowBefore, _glowAfter;
@@ -33,6 +34,7 @@ namespace FFXU.Runtime
             _material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
             _begin = new BeginPass();
             _cardCore = new CardCorePass();
+            _cardCorePrepass = new CardCorePrepass();
             _uiOverlay = new UiOverlayPass();
             _decode = new DecodePass(_material);
             _glowBefore = new GlowPass(_material, RenderPassEvent.AfterRenderingTransparents);
@@ -41,7 +43,12 @@ namespace FFXU.Runtime
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
             if (_cardCore != null && data.cameraData.cameraType != CameraType.Preview)
+            {
                 renderer.EnqueuePass(_cardCore);
+                // lane B438: the cores' depth and normals for SSAO (only while URP's depth-normals prepass runs)
+                if (_cardCorePrepass != null && Looks.AmbientOcclusion.DepthNormalsPrepassPass.Wanted)
+                    renderer.EnqueuePass(_cardCorePrepass);
+            }
             if (_material == null || data.cameraData.camera != StateView3D.ClassicCamera) return;
             renderer.EnqueuePass(_begin);
             // Main shares the before-Glow event and is enqueued later. DTT always follows glow.
@@ -58,11 +65,33 @@ namespace FFXU.Runtime
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 
         /// <summary>
-        /// Lane B336: run the opaque character card core pass after URP's AfterOpaque SSAO pass (so SSAO does not
-        /// project background wall creases onto hair cards absent from DepthNormals) and before GroundShadowView,
-        /// HorizonFillPass, RoomSideFill, and RenderTransparents.
+        /// Lane B336: the opaque character card core pass, after the opaque body and before GroundShadowView,
+        /// HorizonFillPass, RoomSideFill, and RenderTransparents. Lane B438: before URP's AfterOpaque SSAO too (it runs at
+        /// <c>BeforeRenderingTransparents</c>), so the core is shaded like the skin beside it, by its own depth and normal
+        /// (<see cref="CardCorePrepass"/>); B336 drew it after the SSAO, which left Kimahri's beard a lighter U on his
+        /// darkened chin in Remastered.
         /// </summary>
-        internal const RenderPassEvent CardCoreEvent = RenderPassEvent.BeforeRenderingTransparents;
+        internal const RenderPassEvent CardCoreEvent = RenderPassEvent.AfterRenderingOpaques;
+
+        /// <summary>
+        /// Lane B438: the card cores join URP's depth-normals prepass (their <c>FFXU_CardCoreDepthNormals</c> pass), so
+        /// SSAO reads the core's own depth and normal and never darkens it by the wall or body behind it (B336's creases).
+        /// </summary>
+        private sealed class CardCorePrepass : Looks.AmbientOcclusion.DepthNormalsPrepassPass
+        {
+            private static readonly ShaderTagId Tag = new ShaderTagId(ClassicMaterials.CardCoreDepthNormalsPassName);
+            protected override string PassName => "FFXU character card core depth normals";
+            protected override RendererListHandle RendererList(RenderGraph graph, ContextContainer frameData)
+            {
+                var rendering = frameData.Get<UniversalRenderingData>();
+                var camera = frameData.Get<UniversalCameraData>();
+                var light = frameData.Get<UniversalLightData>();
+                var draw = RenderingUtils.CreateDrawingSettings(Tag, rendering, camera, light, SortingCriteria.CommonOpaque);
+                var filter = new FilteringSettings(RenderQueueRange.transparent, camera.camera.cullingMask);
+                return graph.CreateRendererList(new RendererListParams(rendering.cullResults, draw, filter));
+            }
+            protected override void Draw(RasterCommandBuffer cmd) { }
+        }
 
         private sealed class CardCorePass : ScriptableRenderPass
         {
