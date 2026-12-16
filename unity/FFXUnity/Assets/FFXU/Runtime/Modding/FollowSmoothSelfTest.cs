@@ -66,7 +66,6 @@ namespace FFXU.Modding
         private readonly List<string> _lines = new List<string>();
         private bool _measuring;
         private int _bvBehind, _bvMatch, _bvAhead;
-        private FrameClip? _clip;
         private string _report = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -123,17 +122,21 @@ namespace FFXU.Modding
                 for (double t = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < t;) { Fight(host); yield return null; }
                 if (first && clipDir != null)
                 {
-                    // the clip at 60 fps (the owner's clips), its own window before the measured one
+                    // the clip at 60 fps (the owner's clips), its own window before the measured one; each picture after
+                    // WaitForEndOfFrame, when the frame is drawn (FrameClip refuses one taken earlier, lane B455)
                     Application.targetFrameRate = 60;
-                    _clip = new FrameClip(Path.GetFullPath(Path.Combine(Paths.Data, clipDir)), 60 * 6);
-                    for (double t = Time.realtimeSinceStartupAsDouble + 6; Time.realtimeSinceStartupAsDouble < t && _clip.Frames < 360;)
-                    { Fight(host); yield return null; }
-                    var clip = _clip;
-                    _clip = null;
+                    var clip = new FrameClip(Path.GetFullPath(Path.Combine(Paths.Data, clipDir)), 60 * 6);
+                    var endOfFrame = new WaitForEndOfFrame();
+                    for (double t = Time.realtimeSinceStartupAsDouble + 6; Time.realtimeSinceStartupAsDouble < t && clip.Frames < 360;)
+                    {
+                        Fight(host);
+                        yield return endOfFrame;
+                        if (GameHost.Instance?.View.Current is { } cs) clip.Frame(cs.Update);
+                    }
                     clip.Close();
                     double wait = Time.realtimeSinceStartupAsDouble + 10;
                     while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < wait) yield return null;
-                    _lines.Add($"clip: {clip.Frames} frames ({clip.Skipped} skipped) at 60 fps, speed x{speed}, in {clipDir}");
+                    _lines.Add($"clip: {clip.Frames} frames ({clip.Skipped} skipped, {clip.Refused} refused) at 60 fps, speed x{speed}, in {clipDir}");
                     Application.targetFrameRate = fps;
                     for (double t = Time.realtimeSinceStartupAsDouble + .5; Time.realtimeSinceStartupAsDouble < t;) { Fight(host); yield return null; }
                 }
@@ -226,7 +229,6 @@ namespace FFXU.Modding
 
         private void LateUpdate()
         {
-            if (_clip != null && GameHost.Instance?.View.Current is { } cs) _clip.Frame(cs.Update);
             if (!_measuring || GameHost.Instance is not { View: { Current: { } s } view } || Ui.Camera is not { } cam) return;
             if (view.Cut || Pause()) { ResetContinuity(); return; }
             var bv = BattleData.Shared.View;
