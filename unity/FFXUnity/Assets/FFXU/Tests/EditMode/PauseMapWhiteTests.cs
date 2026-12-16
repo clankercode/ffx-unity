@@ -206,7 +206,7 @@ namespace FFXU.Tests.EditMode
             public void Dispose()
             {
                 if (_panel is IDisposable d) d.Dispose();
-                if (_font != null) Object.DestroyImmediate(_font);
+                if (_font != null) TextCoreTestFonts.Destroy(_font);
                 LivePicture.Clear();
                 for (int i = 0; i < _made.Length; i++)
                     if (_made[i] is { } still && still != null) Object.DestroyImmediate(still);
