@@ -16,6 +16,20 @@ sets up the native edit queue, `ffxu.save` reads and `ffxu.cheats.save_*` writes
   same bits).
 - **Slice 5: blitzball.** Players, contracts, techs, levels, league and tournament state (B384/B389 readers).
 
+## Mods
+
+- **Choose the field walking model** (owner, 2026-12-16 19:5x): "a plugin to choose the character model used in the
+  overworld (for walking around). In via purifico we get yuna as the walkable model, so it should be possible and
+  hopefully easy. This task also includes any lua API extensions required." A bundled Lua mod (Lua first) with a
+  Settings › Mods row or an Esc › Mods action to pick who the player walks as in the field: any party member (Tidus,
+  Yuna, Auron, Wakka, Lulu, Kimahri, Rikku), and their outfits where FFXU has them (FFX-2 swaps, B439 wedding dress).
+  Where to start: the game's own leader swap in Via Purifico (bvyt rooms put Yuna in control: find which script or
+  field variable picks the controlled character, and whether its walk/run motions and collision come with it);
+  B438/B439 `RetargetRig` canonical swaps for outfits; B414/B252 menu models. Grow the API as needed (e.g.
+  `ffxu.field.leader_model()` / `set_leader_model(id)`, a `leader_changed` event), with sandbox limits, a revert on
+  cutscenes and story scenes that need Tidus (or say why not), saves unchanged, and HD/Classic both. Also gives B439
+  follow-up (b), a self-test that walks a chosen member for field clips. Runner: Opus high (native/script research).
+
 ## Dev tools
 
 - **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
