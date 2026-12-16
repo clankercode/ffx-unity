@@ -138,6 +138,8 @@ namespace FFXU.Runtime.Animation
             // Lane B438: each joint's bind-pose place in the chain root's parent space. A link's authored side of a leg,
             // arm or the torso is read from these, not from its simulated parent (which has already swung).
             public readonly Vector3[] RestInRoot;
+            // Lane B469: each joint's bind-pose place in the left and right thigh's frames (joint-major; null: no legs).
+            public Vector3[]? RestInThigh;
             public bool Initialized;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver)
@@ -187,12 +189,14 @@ namespace FFXU.Runtime.Animation
         private readonly Transform? _leftUpperLeg, _leftLowerLeg, _leftFoot;
         private readonly Transform? _rightUpperLeg, _rightLowerLeg, _rightFoot;
         private readonly Transform? _leftLowerArm, _leftHand, _rightLowerArm, _rightHand;
+        private readonly Transform? _leftToes, _rightToes;
+        private Matrix4x4 _mLThigh, _mRThigh;
         // review (B302): the body bones (chest, hips, legs, head) are read once per Tick into these, not once per link
         // per capsule: a draped link did ~20 Transform.position reads (each a native call walking the hierarchy).
         // Chain bones are leaves under these, so nothing in the tick moves them and the values are exact.
         private bool _hasDrape;
         private Vector3 _pHead, _pChest, _pHips, _pLUpper, _pLLower, _pLFoot, _pRUpper, _pRLower, _pRFoot;
-        private Vector3 _pLArm, _pLFore, _pLHand, _pRArm, _pRFore, _pRHand;
+        private Vector3 _pLArm, _pLFore, _pLHand, _pRArm, _pRFore, _pRHand, _pLToes, _pRToes;
         /// <summary>For diagnostics and tests: largest angular deflection from rest (degrees) in the last tick.</summary>
         public float LastMaxAngleDeg { get; private set; }
         /// <summary>Number of chains managed by this driver.</summary>
@@ -204,8 +208,11 @@ namespace FFXU.Runtime.Animation
             Transform? leftArmBone, Transform? rightArmBone,
             Transform? leftUpperLeg, Transform? leftLowerLeg, Transform? leftFoot,
             Transform? rightUpperLeg, Transform? rightLowerLeg, Transform? rightFoot,
-            Transform? leftLowerArm, Transform? leftHand, Transform? rightLowerArm, Transform? rightHand)
+            Transform? leftLowerArm, Transform? leftHand, Transform? rightLowerArm, Transform? rightHand,
+            Transform? leftToes, Transform? rightToes)
         {
+            _leftToes = leftToes;
+            _rightToes = rightToes;
             _leftLowerArm = leftLowerArm;
             _leftHand = leftHand;
             _rightLowerArm = rightLowerArm;
@@ -248,7 +255,7 @@ namespace FFXU.Runtime.Animation
                 retargetView?.RegisterChain(spec.Name, st.Transforms);
             }
             if (states.Count == 0) return null;
-            return new ClothChainDriver(
+            var cloth = new ClothChainDriver(
                 states.ToArray(),
                 rigView?.Bone(CanonicalRig.Head),
                 rigView?.Bone(CanonicalRig.Chest),
@@ -264,8 +271,55 @@ namespace FFXU.Runtime.Animation
                 rigView?.Bone(CanonicalRig.LeftLowerArm),
                 rigView?.Bone(CanonicalRig.LeftHand),
                 rigView?.Bone(CanonicalRig.RightLowerArm),
-                rigView?.Bone(CanonicalRig.RightHand));
+                rigView?.Bone(CanonicalRig.RightHand),
+                rigView?.Bone(CanonicalRig.LeftToes),
+                rigView?.Bone(CanonicalRig.RightToes));
+            cloth.SetThighRests(driver);
+            return cloth;
         }
+
+        /// <summary>
+        /// Lane B469: each colliding chain joint's bind-pose place in each thigh's frame. The thigh turns about the hip,
+        /// so a joint carried with it keeps its authored side of the thigh however far the leg swings. Read in the hips'
+        /// frame (B438), "behind the thigh" lay in front of a thigh swung back, and the leg came through the back of the
+        /// wedding dress while running.
+        /// </summary>
+        private void SetThighRests(StateView3D.BoneDriver driver)
+        {
+            if (_leftUpperLeg == null && _rightUpperLeg == null) return;
+            int n = driver.BoneCount, li = -1, ri = -1;
+            for (int b = 0; b < n; b++)
+            {
+                var t = driver.BoneTransform(b);
+                if (t == _leftUpperLeg) li = b;
+                else if (t == _rightUpperLeg) ri = b;
+            }
+            if (li < 0 && ri < 0) return;
+            var descs = driver.Descs;
+            var rest = new Matrix4x4[n];
+            for (int b = 0; b < n; b++)
+            {
+                Matrix4x4 local = descs[b].RestMatrix;
+                int p = descs[b].Parent;
+                rest[b] = p >= 0 && p < b ? rest[p] * local : local;
+            }
+            Matrix4x4 toL = li >= 0 ? rest[li].inverse : Matrix4x4.identity;
+            Matrix4x4 toR = ri >= 0 ? rest[ri].inverse : Matrix4x4.identity;
+            foreach (var st in _chains)
+            {
+                if (!Collides(st.Spec)) continue;
+                int joints = st.Spec.Bones.Length;
+                var r = new Vector3[joints * 2];
+                for (int j = 0; j < joints; j++)
+                {
+                    Vector3 at = rest[st.Spec.Bones[j]].GetColumn(3);
+                    r[2 * j] = li >= 0 ? toL.MultiplyPoint3x4(at) : new Vector3(float.NaN, 0f, 0f);
+                    r[2 * j + 1] = ri >= 0 ? toR.MultiplyPoint3x4(at) : new Vector3(float.NaN, 0f, 0f);
+                }
+                st.RestInThigh = r;
+            }
+        }
+
 
         private static bool Collides(ClothChainSpec spec) => spec.DrapeWithGravity || spec.BodyCollision;
 
@@ -310,23 +364,12 @@ namespace FFXU.Runtime.Animation
                 // from her head). Moved by another member's motions nothing poses those bones, so a spring to the
                 // authored shape holds them out stiff; there the hair hangs with gravity like a scarf.
                 if (isHair && !ownMotions) { isHair = false; isCloth = true; }
-                bool spring = isHair || ornament;
-                result.Add(new ClothChainSpec
-                {
-                    Name = name,
-                    Bones = bones.ToArray(),
-                    Mode = ClothMode.Physics,
-                    DrapeWithGravity = drapeWithGravity && isCloth && !ornament,
-                    BodyCollision = ornament,
-                    OutwardBias = 0.12f,
-                    Gravity = spring ? HairGravity : gravity,
-                    Stiffness = ornament ? OrnamentStiffness : isCloth ? 5.5f : HairStiffness,
-                    Drag = isCloth ? 0.25f : 0.28f,
-                    MaxAngleDeg = isCloth && !ornament ? 75f : 45f,
-                    HairSpring = spring,
-                    DampingRatio = HairDampingRatio,
-                    Inertia = HairInertia,
-                });
+                result.Add(SpecFor(name, bones.ToArray(), isCloth, ornament, drapeWithGravity, gravity));
+                // Lane B469: a cloth chain that starts below a branching joint (the wedding dress's waist joint carries
+                // both feather sprays; the map names one) left the joint's other strands rigid beside the one that
+                // swings. Each other unnamed strand of that joint, as long as this one, is driven the same way.
+                if (isCloth) AddSiblingStrands(driver, rig, shownMap, elemToBone, childCount, elems, bones, result,
+                    name, ornament, drapeWithGravity, gravity);
             }
             return result;
         }
@@ -428,6 +471,81 @@ namespace FFXU.Runtime.Animation
                 }
             }
             return result;
+        }
+
+        private static void AddSiblingStrands(StateView3D.BoneDriver driver, RetargetRig rig, RigMap shownMap,
+            Dictionary<int, int> elemToBone, int[] childCount, int[] elems, List<int> bones, List<ClothChainSpec> result,
+            string name, bool ornament, bool drapeWithGravity, float gravity)
+        {
+            int joint = driver.Descs[bones[0]].Parent;
+            if (joint < 0 || Array.IndexOf(elems, driver.Descs[joint].Element) < 0) return;
+            if (!CarriesOtherStrand(driver, childCount, joint, bones[0])) return;
+            int sibling = 0;
+            for (int b = 0; b < driver.BoneCount; b++)
+            {
+                if (b == bones[0] || driver.Descs[b].Parent != joint || SlotOf(rig, b) >= 0) continue;
+                var strand = Strand(driver, rig, childCount, b, bones.Count);
+                // Same shape only: as many links, and ending where the named strand ends (a leaf when it is one).
+                int end = strand[strand.Count - 1], namedEnd = bones[bones.Count - 1];
+                if (strand.Count != bones.Count || (childCount[end] == 0) != (childCount[namedEnd] == 0)
+                    || NamedOrDriven(shownMap, elemToBone, result, strand)) continue;
+                result.Add(SpecFor($"{name}.{++sibling}", strand.ToArray(), true, ornament, drapeWithGravity, gravity));
+            }
+        }
+
+        /// <summary>Whether any bone of <paramref name="strand"/> is in another rig-map chain or already driven.</summary>
+        private static bool NamedOrDriven(RigMap map, Dictionary<int, int> elemToBone, List<ClothChainSpec> result,
+            List<int> strand)
+        {
+            foreach (var spec in result)
+                foreach (int b in spec.Bones)
+                    if (strand.Contains(b)) return true;
+            foreach (var chain in map.Chains)
+                foreach (int e in chain.Elements)
+                    if (elemToBone.TryGetValue(e, out int b) && strand.Contains(b)) return true;
+            return false;
+        }
+
+        private static int SlotOf(RetargetRig rig, int bone) => bone < rig.Bones.Length ? rig.Bones[bone].Slot : -1;
+
+        /// <summary>Lane B469: the unbranched run of unmapped bones from <paramref name="start"/>, at most
+        /// <paramref name="max"/> long (the sibling strand of a chain under the same branching joint).</summary>
+        private static List<int> Strand(StateView3D.BoneDriver driver, RetargetRig rig, int[] childCount, int start, int max)
+        {
+            var strand = new List<int>(max) { start };
+            int cur = start;
+            while (strand.Count < max && cur < childCount.Length && childCount[cur] == 1)
+            {
+                int next = -1;
+                for (int b = cur + 1; b < driver.BoneCount; b++)
+                    if (driver.Descs[b].Parent == cur) { next = b; break; }
+                if (next < 0 || SlotOf(rig, next) >= 0) break;
+                strand.Add(next);
+                cur = next;
+            }
+            return strand;
+        }
+
+        private static ClothChainSpec SpecFor(string name, int[] bones, bool isCloth, bool ornament, bool drapeWithGravity,
+            float gravity)
+        {
+            bool spring = !isCloth || ornament;
+            return new ClothChainSpec
+            {
+                Name = name,
+                Bones = bones,
+                Mode = ClothMode.Physics,
+                DrapeWithGravity = drapeWithGravity && isCloth && !ornament,
+                BodyCollision = ornament,
+                OutwardBias = 0.12f,
+                Gravity = spring ? HairGravity : gravity,
+                Stiffness = ornament ? OrnamentStiffness : isCloth ? 5.5f : HairStiffness,
+                Drag = isCloth ? 0.25f : 0.28f,
+                MaxAngleDeg = isCloth && !ornament ? 75f : 45f,
+                HairSpring = spring,
+                DampingRatio = HairDampingRatio,
+                Inertia = HairInertia,
+            };
         }
 
         /// <summary>Lane B442: hair spring settings for replacement models, in model units (FFX-2 Rikku is about 14 tall,
@@ -746,7 +864,7 @@ namespace FFXU.Runtime.Animation
                 Vector3 authoredTip = rootToWorld.MultiplyPoint3x4(st.RestInRoot[i + 1]);
                 Vector3 restDir = targetDir;
                 Vector3 restTip = origin + targetDir * len;
-                if (collides) CollideBody(st, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
+                if (collides) CollideBody(st, i + 1, ref restDir, ref restTip, origin, authoredTip, targetDir, len, worldScale);
 
                 if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f
                     || (spec.HairSpring && st.RestPrimed[i] && (restTip - st.PrevRest[i]).sqrMagnitude > len * len * 100f))
@@ -776,7 +894,7 @@ namespace FFXU.Runtime.Animation
                         dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
                         dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
                         resolvedTip = origin + dir * len;
-                        if (collides) CollideBody(st, ref dir, ref resolvedTip, origin, authoredTip, targetDir, len, worldScale);
+                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, authoredTip, targetDir, len, worldScale);
                     }
                     else
                     {
@@ -809,7 +927,7 @@ namespace FFXU.Runtime.Animation
                             {
                                 // The body is read once a frame; a substep sees it moved with the link's origin.
                                 Vector3 shift = o - origin, xs = x - shift;
-                                CollideBody(st, ref dir, ref xs, origin, authoredTip, targetDir, len, worldScale);
+                                CollideBody(st, i + 1, ref dir, ref xs, origin, authoredTip, targetDir, len, worldScale);
                                 x = xs + shift;
                             }
                             v = (x - before) / h;
@@ -966,8 +1084,8 @@ namespace FFXU.Runtime.Animation
         /// Lane B438: pushes a link tip out of the body capsules, each to the side its authored tip
         /// (<paramref name="authoredTip"/>) is on, then keeps the link inside its cone and at its length.
         /// </summary>
-        private void CollideBody(ChainState st, ref Vector3 dir, ref Vector3 tip, Vector3 origin, Vector3 authoredTip,
-            Vector3 targetDir, float len, float worldScale)
+        private void CollideBody(ChainState st, int joint, ref Vector3 dir, ref Vector3 tip, Vector3 origin,
+            Vector3 authoredTip, Vector3 targetDir, float len, float worldScale)
         {
             // Repeated (until nothing pushes): keeping the link's length after a push can carry the tip back into a capsule
             // it was just pushed out of (a feather pushed off the forearm lands on the length sphere again, partly inside;
@@ -976,7 +1094,7 @@ namespace FFXU.Runtime.Animation
             // link lying on a thigh lifted forward back through the leg and out underneath it.
             for (int pass = 0; pass < CollidePasses; pass++)
             {
-                if (!ResolveBodyCapsules(ref tip, origin, authoredTip, worldScale)) return;
+                if (!ResolveBodyCapsules(st, joint, ref tip, origin, authoredTip, worldScale)) return;
                 Vector3 pushedDir = tip - origin;
                 if (pushedDir.sqrMagnitude <= 1e-10f) { tip = origin + dir * len; return; }
                 dir = pass == 0 ? ClampCone(targetDir, pushedDir.normalized, st.Spec.MaxAngleDeg) : pushedDir.normalized;
@@ -1035,9 +1153,14 @@ namespace FFXU.Runtime.Animation
             if (_rightArmBone != null) _pRArm = _rightArmBone.position;
             if (_rightLowerArm != null) _pRFore = _rightLowerArm.position;
             if (_rightHand != null) _pRHand = _rightHand.position;
+            if (_leftToes != null) _pLToes = _leftToes.position;
+            if (_rightToes != null) _pRToes = _rightToes.position;
+            if (_leftUpperLeg != null) _mLThigh = _leftUpperLeg.localToWorldMatrix;
+            if (_rightUpperLeg != null) _mRThigh = _rightUpperLeg.localToWorldMatrix;
         }
 
-        private bool ResolveBodyCapsules(ref Vector3 tip, Vector3 origin, Vector3 authoredTip, float worldScale)
+        private bool ResolveBodyCapsules(ChainState st, int joint, ref Vector3 tip, Vector3 origin, Vector3 authoredTip,
+            float worldScale)
         {
             bool pushed = false;
             float torsoLen = _chestBone != null && _hipsBone != null
@@ -1053,26 +1176,15 @@ namespace FFXU.Runtime.Animation
                     pushed |= PushOutCapsule(ref tip, origin, authoredTip, _pChest, neckTop, torsoR * 0.85f);
                 }
             }
+            // Lane B469: one rule for both legs: thigh, shin and foot (to the toes).
             if (_leftUpperLeg != null && _leftLowerLeg != null)
-            {
-                float thighR = Mathf.Clamp(Vector3.Distance(_pLUpper, _pLLower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, authoredTip, _pLUpper, _pLLower, thighR, thighR * LegKeepSide);
-            }
+                pushed |= PushOutLeg(st, joint, 0, ref tip, origin, authoredTip, worldScale, _leftFoot != null,
+                    _pLUpper, _pLLower,
+                    _pLFoot, _leftToes != null ? _pLToes : _pLFoot);
             if (_rightUpperLeg != null && _rightLowerLeg != null)
-            {
-                float thighR = Mathf.Clamp(Vector3.Distance(_pRUpper, _pRLower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, authoredTip, _pRUpper, _pRLower, thighR, thighR * LegKeepSide);
-            }
-            if (_leftLowerLeg != null && _leftFoot != null)
-            {
-                float shinR = Mathf.Clamp(Vector3.Distance(_pLLower, _pLFoot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, authoredTip, _pLLower, _pLFoot, shinR, shinR * LegKeepSide);
-            }
-            if (_rightLowerLeg != null && _rightFoot != null)
-            {
-                float shinR = Mathf.Clamp(Vector3.Distance(_pRLower, _pRFoot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, authoredTip, _pRLower, _pRFoot, shinR, shinR * LegKeepSide);
-            }
+                pushed |= PushOutLeg(st, joint, 1, ref tip, origin, authoredTip, worldScale, _rightFoot != null,
+                    _pRUpper, _pRLower,
+                    _pRFoot, _rightToes != null ? _pRToes : _pRFoot);
             // Lane B438: the arms. Upper arm and forearm capsules (no hand: fingers close round weapons and props).
             if (_leftArmBone != null && _leftLowerArm != null)
                 pushed |= PushOutArm(ref tip, origin, authoredTip, _pLArm, _pLFore, _leftHand != null ? _pLHand : _pLFore, worldScale);
@@ -1080,6 +1192,97 @@ namespace FFXU.Runtime.Animation
                 pushed |= PushOutArm(ref tip, origin, authoredTip, _pRArm, _pRFore, _rightHand != null ? _pRHand : _pRFore, worldScale);
             return pushed;
         }
+
+        /// <summary>The joint's authored place carried by thigh <paramref name="side"/> (0 left, 1 right).</summary>
+        private Vector3 InThigh(ChainState st, int joint, int side, Vector3 authoredTip)
+        {
+            var r = st.RestInThigh;
+            if (r == null) return authoredTip;
+            Vector3 local = r[2 * joint + side];
+            if (float.IsNaN(local.x)) return authoredTip;
+            return (side == 0 ? _mLThigh : _mRThigh).MultiplyPoint3x4(local);
+        }
+
+        private bool PushOutLeg(ChainState st, int joint, int side, ref Vector3 tip, Vector3 origin, Vector3 authoredTip,
+            float worldScale, bool hasFoot, Vector3 upper, Vector3 lower, Vector3 foot, Vector3 toes)
+        {
+            // Review B469 (cost): each part's tests run only when the link can reach the part. Every test here moves a
+            // link only when its tip is within LegKeepSide radii of the bone or its segment within one radius, so a
+            // link whose segment stays clear of a sphere round the part (half the bone plus LegKeepSide radii) is left
+            // exactly as the tests would leave it. The lane ran thigh, shin and foot tests (and the thigh-frame side)
+            // for every colliding link, every substep and pass, waist-high ornaments too (+0.36 ms in battle).
+            bool pushed = false;
+            float thighR = Mathf.Clamp(Vector3.Distance(upper, lower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
+            if (!LegBroadPhase || CanReach(origin, tip, upper, lower, thighR * LegKeepSide))
+            {
+                LegPartTests++;
+                pushed = PushOutCapsule(ref tip, origin, InThigh(st, joint, side, authoredTip), upper, lower, thighR,
+                    thighR * LegKeepSide);
+            }
+            if (!hasFoot) return pushed;
+            float shinR = Mathf.Clamp(Vector3.Distance(lower, foot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
+            if (!LegBroadPhase || CanReach(origin, tip, lower, foot, shinR * LegKeepSide))
+            {
+                LegPartTests++;
+                pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, lower, foot, shinR), lower, foot,
+                    shinR, shinR * LegKeepSide);
+                pushed |= PushLinkClearOfLimb(ref tip, origin, lower, foot, shinR);
+            }
+            // Lane B469: the foot, heel to toes (the owner saw the foot come through the back of the dress running).
+            if ((toes - foot).sqrMagnitude > 1e-8f)
+            {
+                float footR = shinR * FootRadiusOfShin;
+                if (!LegBroadPhase || CanReach(origin, tip, foot, toes, footR * LegKeepSide))
+                {
+                    LegPartTests++;
+                    pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, foot, toes, footR), foot, toes,
+                        footR, footR * LegKeepSide);
+                    pushed |= PushLinkClearOfLimb(ref tip, origin, foot, toes, footR);
+                }
+            }
+            return pushed;
+        }
+
+        /// <summary>
+        /// Review B469: whether the link <paramref name="origin"/>-<paramref name="tip"/> comes within
+        /// <paramref name="reach"/> of the bone <paramref name="a"/>-<paramref name="b"/>, by a sphere round the bone
+        /// (never false when it does; a little slack for rounding).
+        /// </summary>
+        private static bool CanReach(Vector3 origin, Vector3 tip, Vector3 a, Vector3 b, float reach)
+        {
+            Vector3 mid = (a + b) * 0.5f;
+            float r = (b - a).magnitude * 0.5f + reach;
+            r = r * 1.001f + 1e-4f;
+            Vector3 ot = tip - origin;
+            float ot2 = ot.sqrMagnitude;
+            float t = ot2 > 1e-12f ? Mathf.Clamp01(Vector3.Dot(mid - origin, ot) / ot2) : 0f;
+            return (origin + ot * t - mid).sqrMagnitude < r * r;
+        }
+
+        /// <summary>Review B469: the leg's broad phase (off only in tests that compare it with the full tests).</summary>
+        internal static bool LegBroadPhase = true;
+
+        /// <summary>Review B469, for tests: leg parts (thigh, shin, foot) whose tests ran since the last reset.</summary>
+        internal int LegPartTests;
+
+        /// <summary>
+        /// Lane B469: which side of the shin or foot a link's tip belongs on: the side its origin (the joint before,
+        /// already placed) is on, when that is clear of the bone; else the authored side (B438). Cloth is one sheet, so a
+        /// joint stays on the side of the lower leg its parent joint is on, however the knee bends. Read in the hips'
+        /// frame, "behind the shin" pointed into the back of the knee once the shin kicked back, and the heel came
+        /// through the back of the wedding dress.
+        /// </summary>
+        internal static Vector3 SideOf(Vector3 origin, Vector3 authoredTip, Vector3 a, Vector3 b, float radius)
+        {
+            Vector3 ab = b - a;
+            float ab2 = ab.sqrMagnitude;
+            Vector3 off = origin - ClosestOnSegment(origin, a, b);
+            if (ab2 > 1e-8f) off -= ab * (Vector3.Dot(off, ab) / ab2);
+            return off.sqrMagnitude > radius * radius ? origin : authoredTip;
+        }
+
+        /// <summary>Lane B469: the foot capsule's radius as a share of the shin's.</summary>
+        internal const float FootRadiusOfShin = 0.7f;
 
         /// <summary>Lane B438: within this many radii of a thigh or shin a link stays on its authored side of the leg.</summary>
         private const float LegKeepSide = 1.5f;
@@ -1188,6 +1391,38 @@ namespace FFXU.Runtime.Animation
             float len = (tip - origin).magnitude;
             if (through.sqrMagnitude <= 1e-10f) return false;
             tip = origin + through.normalized * len;
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B469 (shin and foot): a link whose joints are both clear of the lower leg can still cut through it
+        /// between them (a heel kicked up into a hanging panel). The link turns about its origin until its nearest point
+        /// is on the bone's surface. Only the lower leg: a scarf lying over a thigh is held by the joint rules (B438).
+        /// </summary>
+        private static bool PushLinkClearOfLimb(ref Vector3 tip, Vector3 origin, Vector3 a, Vector3 b, float radius)
+        {
+            // A joint already pressed in a little (the substep before) still has its link turned out; a deep one is
+            // the joint rules' to move.
+            if (DistToSegment(origin, a, b) < radius * 0.8f || DistToSegment(tip, a, b) < radius) return false;
+            ClosestSegmentSegment(origin, tip, a, b, out float s, out float u);
+            if (s <= 0.02f || s >= 0.98f) return false;
+            Vector3 onLink = origin + (tip - origin) * s;
+            Vector3 n = onLink - (a + (b - a) * u);
+            float d = n.magnitude;
+            if (d >= radius) return false;
+            if (d <= 1e-5f)
+            {
+                // Through the axis: out along the side the origin is on.
+                n = origin - ClosestOnSegment(origin, a, b);
+                d = n.magnitude;
+                if (d <= 1e-5f) return false;
+                n *= 1e-4f / d;
+                d = 1e-4f;
+            }
+            float len = (tip - origin).magnitude;
+            tip += n * ((radius - d) / (d * s));
+            Vector3 dir = tip - origin;
+            if (dir.sqrMagnitude > 1e-10f) tip = origin + dir.normalized * len;
             return true;
         }
 

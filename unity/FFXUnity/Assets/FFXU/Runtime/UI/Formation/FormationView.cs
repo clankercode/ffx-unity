@@ -289,11 +289,11 @@ namespace FFXU.Runtime.UI.Formation
                 ClearOwnedTaps(host, TapMaskAll);
             else if (playerActed)
                 ClearOwnedTaps(host, TapMaskNav);
-            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed, now);
+            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed, now, out bool quiet);
             if (scan != 0)
             {
                 RecordOwnedTap(host, scan);
-                host.TapUpdates(scan);
+                host.TapUpdates(scan, 2, quiet);
             }
         }
 

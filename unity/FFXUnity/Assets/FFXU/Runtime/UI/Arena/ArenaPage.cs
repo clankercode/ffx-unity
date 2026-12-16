@@ -459,11 +459,11 @@ namespace FFXU.Runtime.UI.Arena
             if (!maskUp || effBlocked || playerActed)
                 ClearOwnedTaps(host, TapMaskAll);
 
-            int scan = _driver.NextScan(_state, maskUp, effBlocked, playerActed, now);
+            int scan = _driver.NextScan(_state, maskUp, effBlocked, playerActed, now, out bool quiet);
             if (scan != 0)
             {
                 RecordOwnedTap(host, scan);
-                host.TapUpdates(scan);
+                host.TapUpdates(scan, 2, quiet);
             }
         }
 

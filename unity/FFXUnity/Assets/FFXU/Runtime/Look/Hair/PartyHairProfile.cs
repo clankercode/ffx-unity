@@ -284,6 +284,9 @@ namespace FFXU.Runtime.Looks.Hair
             int gt = modelId!.LastIndexOf('>');
             string id = gt >= 0 ? modelId.Substring(gt + 1) : modelId;
             if (id.Length != 4 || (id[0] != 'c' && id[0] != 'C')) return null;
+            // Lane B469: Yuna's wedding models (c043 the game's, c121 the FFX-2 one) wear Yuna's hair.
+            if (string.Compare(id, 1, "043", 0, 3, StringComparison.Ordinal) == 0
+                || string.Compare(id, 1, "121", 0, 3, StringComparison.Ordinal) == 0) return Yuna;
             if (id[1] != '0' && id[1] != '1') return null;
             if (id[2] != '0') return null;
             return id[3] switch
