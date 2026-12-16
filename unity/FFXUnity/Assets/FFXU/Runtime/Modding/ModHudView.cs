@@ -83,6 +83,8 @@ namespace FFXU.Modding
             internal int CachedHpVal = int.MinValue, CachedMaxVal = int.MinValue;
             internal string CachedHpStr, CachedMaxStr;
             internal string CachedUpperSrc, CachedUpper;
+            internal int CachedFitMaxVal = int.MinValue;
+            internal string CachedFitMaxStr;
         }
 
         private const int MaxGradSlices = 14;
@@ -496,7 +498,7 @@ namespace FFXU.Modding
                         if (gs.Plates.Count > 0 && _plates.TryGetValue(gs.Plates[0], out var ps))
                         {
                             StepPlateExpansion(ps, dt);
-                            float fullW = ps.Model.Width;
+                            float fullW = FollowFullWidth(ps, scale);
                             float compactW = ps.Model.CompactWidth > 0f ? ps.Model.CompactWidth : 112f;
                             w = (compactW + (fullW - compactW) * ps.FullFactor) * scale;
                             h = ps.Model.Height * scale;
@@ -1089,6 +1091,18 @@ namespace FFXU.Modding
             if (Mathf.Abs(ps.FullFactor - target) < 0.002f) ps.FullFactor = target;
         }
 
+        // Lane B429: a following plate's full width (model units), widened for a long name. Measured against the HP
+        // text at full HP, so the width holds still while the HP counts down.
+        private static float FollowFullWidth(PlateState ps, float scale)
+        {
+            var p = ps.Model;
+            if (!p.ShowName || string.IsNullOrEmpty(p.Name) || scale <= 0f) return p.Width;
+            string upper = CachedUpper(p.Name, ref ps.CachedUpperSrc, ref ps.CachedUpper);
+            string hp = !p.HideFill && p.ShowHp && p.MaxHp > 0
+                ? HudTextFormat.CachedNumber(p.MaxHp, ref ps.CachedFitMaxVal, ref ps.CachedFitMaxStr) : null;
+            return FollowPlateWidth(p, upper, hp, p.Width * scale, scale) / scale;
+        }
+
         private void DrawPlate(GroupState gs, PlateState ps, double now, float alpha, ref bool anyGlass)
         {
             var p = ps.Model;
@@ -1219,19 +1233,19 @@ namespace FFXU.Modding
             if (p.ShowName && !string.IsNullOrEmpty(p.Name) && fullA > 0.02f)
             {
                 string upper = CachedUpper(p.Name, ref ps.CachedUpperSrc, ref ps.CachedUpper);
-                float avail = (hpText != null ? padR - hpEstW - 6f * s : padR) - padL;
+                float avail = PlateNameRoom(p, upper, hpText, x1 - x0, s, out float estNameW);
                 if (avail > 14f * s)
                 {
                     float ls = HudHeraldStyle.FiendNameLetterSpacing * s;
-                    float estNameW = EstimateTextWidth(upper, nameSize, ls);
-                    float sx = estNameW > avail ? Mathf.Clamp(avail / estNameW, 0.72f, 1f) : 1f;
+                    // Lane B429: measured in the name's own font and squeezed (then shrunk) to fit whole; never cut
+                    HudNameFit.Fit(estNameW, avail, out float sx, out float sy);
                     uint nTop = p.Dead ? ColDeadText : 0xFFFFFFu;
                     uint nMid = p.Dead ? 0x848A9Du : 0xE6E9F6u;
                     uint nLow = p.Dead ? 0x777C8Fu : 0xC8CDE6u;
                     uint nBot = p.Dead ? ColRimDead : 0xAEB5D6u;
                     PlaceLabel(upper, p.FontName, nameSize, ls, nTop,
-                        alpha * fullA, padL, baseline - nameSize * 0.94f + (1f - fullA) * 3f * s, 0, true, false, sx, 1f, avail / sx,
-                        true, nMid, nLow, nBot);
+                        alpha * fullA, padL, baseline - nameSize * 0.94f * sy + (1f - fullA) * 3f * s, 0, true, false,
+                        sx, sy, 0f, true, nMid, nLow, nBot);
                 }
             }
             if (hpText != null)
@@ -1292,10 +1306,13 @@ namespace FFXU.Modding
             if (showName && fullA > 0.02f)
             {
                 string upper = CachedUpper(p.Name, ref ps.CachedUpperSrc, ref ps.CachedUpper);
-                float avail = (hpText != null ? right - hpText.Length * hpSize * 0.56f - 5f * s : right) - left;
+                float avail = PlateNameRoom(p, upper, hpText, x1 - x0, s, out float estNameW);
                 if (avail > 10f * s)
+                {
+                    HudNameFit.Fit(estNameW, avail, out float sx, out float sy);
                     PlaceLabel(upper, p.FontName, nameSize, 0.5f * s, p.Dead ? ColDeadText : ColInk,
-                        alpha * fullA, left, by0 - 2f * s - nameSize, 0, true, false, 1f, 1f, avail);
+                        alpha * fullA, left, by0 - 2f * s - nameSize * sy, 0, true, false, sx, sy, 0f);
+                }
             }
             if (hpText != null)
             {
@@ -1358,8 +1375,12 @@ namespace FFXU.Modding
             if (p.ShowName && !string.IsNullOrEmpty(p.Name))
             {
                 string upper = CachedUpper(p.Name, ref ps.CachedUpperSrc, ref ps.CachedUpper);
+                string coHp = (!p.HideFill && p.ShowHp && p.MaxHp > 0) ? ps.CachedHpStr : null;
+                string coMax = coHp != null && p.ShowMaxHp ? ps.CachedMaxStr : null;
+                float room = PlateNameRoom(p, upper, coHp, x1 - x0, s, out float estNameW, coMax);
+                HudNameFit.Fit(estNameW, Mathf.Max(8f * s, room), out float sx, out float sy);
                 PlaceLabel(upper, p.FontName, nameSize, 1.6f * s, p.Dead ? ColDeadText : 0xFFFFFF, alpha,
-                    x0 + 31f * s, y0 + 20f * s - nameSize * 0.96f, 0, true, false, 1f, 1f, (x1 - x0) * 0.48f);
+                    x0 + 31f * s, y0 + 20f * s - nameSize * 0.96f * sy, 0, true, false, sx, sy, 0f);
             }
 
             // Inner blade glass + fills + rim outline
@@ -2283,6 +2304,59 @@ namespace FFXU.Modding
                         true, true, true, true, true, true);
                 }
             }
+        }
+
+        /// <summary>
+        /// Lane B429: the room a plate of <paramref name="width"/> pixels leaves its name, beside its HP (and max HP) text,
+        /// as each plate kind lays them out, and the name's width in its own font (<paramref name="nameW"/>).
+        /// </summary>
+        public static float PlateNameRoom(ModHudPlate p, string upperName, string hpText, float width, float s,
+            out float nameW, string maxText = null)
+        {
+            float nameSize = Mathf.Max(10f, p.NameSize * s);
+            float hpSize = Mathf.Max(10f, p.HpSize * s);
+            bool cinzel = IsCinzelFont(p.FontName);
+            switch (p.Style)
+            {
+                case ModHudPlateStyle.CoBoss:
+                {
+                    nameW = HudGeom.EstimateTextWidth(upperName, nameSize, 1.6f * s, cinzel);
+                    float right = width - 16f * s;
+                    if (hpText != null)
+                    {
+                        float maxW = maxText != null ? EstimateTextWidth(maxText, Mathf.Max(10f, p.MaxSize * s), 0f) : 0f;
+                        right -= maxW + (maxW > 0f ? 2f * s : 0f) + EstimateTextWidth(hpText, hpSize, 0.3f * s) + 6f * s;
+                    }
+                    return right - 31f * s;
+                }
+                case ModHudPlateStyle.Ink:
+                {
+                    nameW = HudGeom.EstimateTextWidth(upperName, nameSize, HudHeraldStyle.FiendNameLetterSpacing * s, cinzel);
+                    float iw = Mathf.Max(4f, width - 4f * s);
+                    float tip = Mathf.Min(11f * s, iw * 0.25f);
+                    float padL = 2f * s + tip + 2f * s, padR = width - 2f * s - tip - 2f * s;
+                    return (hpText != null ? padR - EstimateTextWidth(hpText, hpSize, 0.3f * s) - 6f * s : padR) - padL;
+                }
+                default:
+                {
+                    nameW = HudGeom.EstimateTextWidth(upperName, nameSize, 0.5f * s, cinzel);
+                    float left = 6f * s, right = width - 6f * s;
+                    return (hpText != null ? right - hpText.Length * hpSize * 0.56f - 5f * s : right) - left;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lane B429: the width a plate that follows a fiend takes so its name fits: <paramref name="baseW"/> pixels, or
+        /// wider (up to <see cref="HudNameFit.MaxGrow"/> times) when the name would squeeze past
+        /// <see cref="HudNameFit.PreferredSqueeze"/>. Plates laid out by a mod (helpers, co-bosses) keep their width.
+        /// </summary>
+        public static float FollowPlateWidth(ModHudPlate p, string upperName, string hpText, float baseW, float s)
+        {
+            if (string.IsNullOrEmpty(upperName) || !p.ShowName) return baseW;
+            if (p.Style != ModHudPlateStyle.Ink && p.Style != ModHudPlateStyle.Tile) return baseW;
+            float room = PlateNameRoom(p, upperName, hpText, baseW, s, out float nameW);
+            return HudNameFit.GrownWidth(baseW, nameW, room);
         }
 
         private static bool IsCinzelFont(string font) =>

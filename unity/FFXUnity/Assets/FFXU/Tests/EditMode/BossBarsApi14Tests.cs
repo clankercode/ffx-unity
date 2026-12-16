@@ -2074,5 +2074,85 @@ end)";
 
             view.Dispose();
         }
+
+        // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
+
+        // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge.
+        private static void AssertNameClearOfHp(ModHudView view, string name, float size, float ls, string hp, string what)
+        {
+            Assert.That(view.TryGetActiveLabelForTest(name, false, out _, out var fill, out var box), Is.True, what + ": name drawn");
+            Assert.That(fill.style.textOverflow.value, Is.Not.EqualTo(TextOverflow.Ellipsis), what + ": the name is never cut with an ellipsis");
+            Assert.That(fill.style.overflow.value, Is.EqualTo(Overflow.Visible), what + ": the name is never clipped");
+            float sx = box.style.scale.value.value.x, sy = box.style.scale.value.value.y;
+            Assert.That(sx / sy, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze - 1e-4f), what + ": letters squeezed no narrower than the floor");
+            float nameRight = box.style.translate.value.x.value + HudGeom.EstimateTextWidth(name, size, ls, true) * sx;
+            Assert.That(view.TryGetActiveLabelForTest(hp, false, out _, out _, out var hpBox), Is.True, what + ": HP drawn");
+            Assert.That(nameRight, Is.LessThanOrEqualTo(hpBox.style.translate.value.x.value + 0.5f),
+                what + ": the whole name ends before the HP number starts");
+        }
+
+        [Test]
+        public void LongPlateNamesSqueezeAndAreNeverCut()
+        {
+            // The owner's omeg00 report: "BLACK ELEMENT…" on ink plates at 720p. Every plate kind, long names, fixed
+            // layout (helpers, co-bosses): the name squeezes to fit and is never cut.
+            WriteMod("names", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 200, width = 1100, height = 120, visible = true })
+ffxu.draw.plate('ink1', { group = 'g', style = 'ink', x = 0, y = 0, width = 200, height = 26, name = 'Black Element', hp = 7600, max_hp = 7600, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink2', { group = 'g', style = 'ink', x = 0, y = 40, width = 220, height = 28, name = 'Sinspawn Gragagas', hp = 36000, max_hp = 36000, value = 1, name_size = 14, hp_size = 17 })
+ffxu.draw.plate('tile1', { group = 'g', style = 'tile', x = 260, y = 0, width = 200, height = 26, name = 'Greater Sandworm', hp = 5400, max_hp = 5400, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('co1', { group = 'g', style = 'co_boss', x = 520, y = 0, width = 400, height = 50, name = 'Sinspawn Echuilles', hp = 2000, max_hp = 2000, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+");
+            var host = CreateHost();
+            Assert.That(host.Find("names").Running, Is.True, host.Find("names").Error);
+            SetBattleState(0u);
+            var view = new ModHudView(host);
+            const float w = 1280f, h = 720f;
+            float s = h / 1080f;
+            view.AttachForTest(new VisualElement(), w, h);
+            double t = 1.0;
+            view.TickDrawForTest(t, w, h);
+            AdvanceDraw(view, ref t, 1.0, w, h);
+
+            float ls = HudHeraldStyle.FiendNameLetterSpacing * s;
+            AssertNameClearOfHp(view, "BLACK ELEMENT", Mathf.Max(10f, 12.5f * s), ls, "7,600", "ink, Black Element");
+            AssertNameClearOfHp(view, "SINSPAWN GRAGAGAS", Mathf.Max(10f, 14f * s), ls, "36,000", "ink helper, Sinspawn Gragagas");
+            AssertNameClearOfHp(view, "GREATER SANDWORM", Mathf.Max(10f, 12.5f * s), 0.5f * s, "5,400", "tile, Greater Sandworm");
+            AssertNameClearOfHp(view, "SINSPAWN ECHUILLES", Mathf.Max(10f, 17f * s), 1.6f * s, "2,000", "co-boss, Sinspawn Echuilles");
+            view.Dispose();
+        }
+
+        [Test]
+        public void FollowingPlateWidensForALongNameUpToACapAfterSqueezing()
+        {
+            // A fiend's plate follows the fiend and has room to grow: the name squeezes to the preferred squeeze first,
+            // then the plate widens (up to a cap), and only past the cap does the squeeze go on toward the floor.
+            const float s = 720f / 1080f;
+            foreach (var style in new[] { ModHudPlateStyle.Ink, ModHudPlateStyle.Tile })
+            {
+                string what = style.ToString();
+                var p = new ModHudPlate { Style = style, Width = 200f, Height = 26f, NameSize = 12.5f, HpSize = 14.5f, Hp = 7600, MaxHp = 7600, ShowName = true, ShowHp = true };
+                float baseW = p.Width * s;
+
+                // A short name needs nothing
+                Assert.That(ModHudView.FollowPlateWidth(p, "DINGO", "7,600", baseW, s), Is.EqualTo(baseW).Within(1e-3f), what + ": short name");
+
+                // Black Element: fits at the preferred squeeze or wider, never wider than it needs
+                float bw = ModHudView.FollowPlateWidth(p, "BLACK ELEMENT", "7,600", baseW, s);
+                float room = ModHudView.PlateNameRoom(p, "BLACK ELEMENT", "7,600", bw, s, out float nameW);
+                Assert.That(nameW * HudNameFit.PreferredSqueeze, Is.LessThanOrEqualTo(room + 0.01f), what + ": Black Element fits at the preferred squeeze");
+                Assert.That(bw, Is.LessThanOrEqualTo(baseW * HudNameFit.MaxGrow + 1e-3f), what + ": capped");
+
+                // A very long name widens to the cap, then squeezes (never below the floor) to fit
+                string longName = "WENDIGO GUADO GUARDIAN";
+                float lw = ModHudView.FollowPlateWidth(p, longName, "7,600", baseW, s);
+                Assert.That(lw, Is.GreaterThan(baseW + 1f), what + ": a long name widens the plate");
+                Assert.That(lw, Is.LessThanOrEqualTo(baseW * HudNameFit.MaxGrow + 1e-3f), what + ": never past the cap");
+                float lroom = ModHudView.PlateNameRoom(p, longName, "7,600", lw, s, out float lnameW);
+                float sx = HudNameFit.Squeeze(lnameW, lroom);
+                Assert.That(sx, Is.GreaterThanOrEqualTo(HudNameFit.FloorSqueeze), what + ": squeeze floor");
+                Assert.That(lnameW * sx, Is.LessThanOrEqualTo(lroom + 0.01f), what + ": the long name fits whole");
+            }
+        }
     }
 }
