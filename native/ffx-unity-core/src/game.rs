@@ -529,6 +529,7 @@ impl Game {
         crate::items::reset();
         crate::abilities::reset();
         crate::extra_menus::reset();
+        crate::cursor_sound::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
         crate::host_cost::set_telemetry_enabled(false);

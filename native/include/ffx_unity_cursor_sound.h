@@ -10,7 +10,8 @@
  * cursor sound; the walk's other taps are fed quiet, and while such a tap is
  * being fed the game's cursor sound (SE 1) is not queued to its FMOD thread.
  * Nothing else changes: other sounds, and every cursor sound the player's own
- * key presses make. */
+ * key presses make. A window that is open when the game stops is closed
+ * with it. */
 
 /* Lane B476: from now, the game's cursor sound is not started for the next
  * few game updates: FFXU has begun to feed a tap that is an extra one of a
