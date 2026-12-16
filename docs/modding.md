@@ -1655,6 +1655,83 @@ or by the results gear exchange, when a piece won takes a held piece's place wit
 where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
 A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
 
+## API version 35
+
+`api = 35` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 33 stays; a mod at `api = 33` or lower
+sees none of the API 35 additions. (API 34 is lane B445's, room-flags.)
+
+A mod can put its own markers on the minimap and the room map, and can read the Jecht Spheres the rooms' event
+scripts place. Both tables are read-only.
+
+### Map markers (`ffxu.map_markers`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). Returns `true`. |
+| `ffxu.map_markers.remove(id)` | Takes the mod's marker `id` away. `true` when the mod had it. |
+| `ffxu.map_markers.clear()` | Takes every marker of the mod away. Returns how many there were. |
+| `ffxu.map_markers.list()` | The mod's own markers, read-only, in the order they were added: rows `{ id, room, x, y, z, icon, state, color, label, pinned, size }`. Built once and kept until one of the mod's markers changes. |
+
+The rules:
+
+- **Each mod's markers are its own.** Ids belong to the mod: two mods may use one id, and a mod cannot see, replace or
+  remove another's. A stopped mod's markers go with it.
+- **Caps.** 16 markers a mod, over every room, and 64 over every mod. A 17th (or a 65th) `set` throws; setting a
+  marker the mod already holds is never a new one.
+- **Where they show.** In the room `spec.room` names, on the minimap and in the room map alike, and only while the
+  game's *Markers* setting is on. Under fog of war a mod's marker is hidden like a chest. The room map's legend lists it as *Mod marker* while one is drawn.
+  Markers of other rooms stay held for their room and are not drawn.
+- **Refusals.** A call that cannot be drawn throws (a `pcall` catches it) and changes nothing: a missing `room`, `x`,
+  `y` or `z`; a `room` that is not a whole number in `0..65535`; a coordinate that is not a finite number; an unknown
+  `icon`, `state` or `color`; a `size` or `label` of the wrong kind; an id with other letters than those above.
+
+### The Jecht Spheres (`ffxu.jecht_spheres`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.jecht_spheres.here()` | The spheres the current room's event script places: `rows, "ok"`, read-only rows `{ x, y, z, bit, taken, shown }` in the script's order (at most 16; no room places more than one). `x, y, z` is where the sphere stands, in field space; `bit` is its bit of the save's sphere flags (`0..8`); `taken` is true when the save holds that bit; `shown` is true when the game shows the sphere now (not taken, and the story is past its script's gate, `story_progress > 1450`). `nil, "reading"` while the room's script is still being read: ask again next update. `nil, "none"` when no game runs or no archive is open (also before the first room). |
+| `ffxu.jecht_spheres.progress()` | `taken, total, mask`: how many of the placed spheres the save holds, how many are placed (9), and which bits are placed (bit `n` of `mask` is sphere `n`'s flag: `0x1ff`). Nil with the reason when no game runs. Reads the save only: it answers while a room's script is still being read. |
+
+Nothing is a list in FFXU. Each sphere's room, place and bit come from the room's own event script: a type-1
+worker that gives its actor the memory sphere's model (`SetModel 0x5045`), keeps it hidden until the story is past
+`1450` (the scene at Lake Macalania) and its own bit of the save's sphere flags is clear, then places and shows it;
+its talk entry sets the bit and starts the memory scene. The census that proves it runs over every event script with
+the game (`native/ffx-unity-core/src/jecht_spheres.rs`): nine spheres on bits 0 to 8, 13 props in all, and no other
+script touches the two flag bytes. The game's tenth sphere is the recording Auron shows on the S.S. Winno
+(`swin0200`): no script sets a bit for it and no worker places it, so there is nothing to mark and it is not counted.
+The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
+(`cdsp0700` sets it, `cdsp0000` reads and clears it). The key item *Jecht's Sphere* (`0xa020`) is never granted by
+a script: a save holds it exactly once a sphere was watched.
+
+| Bit | Event script | Map | x | y | z |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
+| 1 | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
+| 2 | `genk0600` | 235 | 186.859 | 0 | 13.668 |
+| 3 | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
+| 4 | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
+| 5 | `slik0300` | 154 | 10.986 | 0 | -7.824 |
+| 6 | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
+| 7 | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
+| 8 | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+
+A completionist mod (B400) reads the save's sphere flags through `progress()` rather than the save block itself: its
+count is `taken`/`total`, and `mask` says which bits are the placed spheres'. `here()` gives one room's spheres; the
+table above says which room each is in.
+
+### The bundled mod: Jecht Spheres
+
+`StreamingAssets/mods/jecht-spheres` (`api = 35`, on by default) marks with a star every sphere the current room's
+event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
+placed spheres the save holds). A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods ›
+Jecht Spheres › Collected spheres* says (*Dimmed*, the default; *Hidden*).
+
+It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of its setting. Two
+update handlers exist only while they have something to wait for, and go when it is over: while the room's script is
+still being read (one ask an update, 240 updates at most), and while the room shows a sphere the save does not hold
+yet (one count read every 16 updates, so a sphere taken in the room dims or leaves the map at once). In every other
+room nothing runs on an update.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1695,6 +1772,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi35Tests.cs`) and native `jecht_spheres` tests (API 35, lane B436): API 34
+  isolation; `set` (a replace, each icon, a named and a `#rrggbb` colour, the size clamp, `done`), `list` rows
+  (read-only, kept until a marker changes), `remove`, `clear`; 18 refusals with nothing kept; each mod's markers its
+  own, the map draws only the room's, and they go when the mod stops; 16 a mod and 64 over every mod; `here()` and
+  `progress()` with rows, `reading`, `none` and no game; the bundled mod: the star, its label, Dimmed and Hidden,
+  the count read every 16 updates only while the room has a sphere to take, the read's retry and its limit of 240
+  updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
+  props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
+  the scripts, and the flag read counts the placed bits only.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
