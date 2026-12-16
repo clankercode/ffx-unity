@@ -1,5 +1,4 @@
-# B485 jecht-sphere-ten: count all 10 Jecht Spheres (the tenth: most likely Lake Macalania's), a found/missing
-# checklist, and the count window off by default
+# B485 jecht-sphere-ten: count all 10 Jecht Spheres, a found/missing checklist, count window off by default
 
 Owner question, 2026-12-17 00:1x: "with the jecht sphere things, why is there 9 and not 10 locations? also one sphere
 is on the ss liki, not the ss winno i think."
