@@ -164,7 +164,7 @@ namespace FFXU.Modding
                 if (s != null && s.World.Map == 382 && world != null && world.MapLevel == s.World.Level
                     && !world.MapLayersForChecks.Pending(world.MapAssetLevel)
                     && world.LayerAnimations?.Loading != true
-                    && modRt != null && modRt.IsWindowShown(ModId, ModId))
+                    && modRt != null)
                 {
                     mainW1 = WindowMessage(s, 1);
                     if (mainW1 != null) break;
@@ -176,6 +176,22 @@ namespace FFXU.Modding
             yield return new WaitForSecondsRealtime(0.7f);
 
             var rt = ModRuntime.Instance;
+            // Lane B460: with every destination found on arrival, "Hide when all destinations are found" (on by default)
+            // keeps the window shut; Esc › Mods opens it by hand. A save below nine shows it by itself, as before.
+            if (rt != null && game.AirshipDestinations() == (int)FfxGame.AirshipDiscoverableMask)
+            {
+                yield return new WaitForSecondsRealtime(1.0f);
+                if (rt.IsWindowShown(ModId, ModId))
+                {
+                    Finish(false, "airship-helper window showed itself on arrival with all 9 destinations found (hide_when_all_found is on)");
+                    yield break;
+                }
+                Debug.Log("ffx selftest airship-helper: 9/9 on arrival: window stays shut; opening it from Esc › Mods");
+                string err = rt.Host.RunAction(ModId, "toggle-window");
+                if (err != null) { Finish(false, $"Esc › Mods toggle-window refused: {err}"); yield break; }
+                double openBy = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (Time.realtimeSinceStartupAsDouble < openBy && !rt.IsWindowShown(ModId, ModId)) yield return null;
+            }
             var win = rt?.Window(ModId, ModId);
             if (rt == null || win == null || !rt.IsWindowShown(ModId, ModId))
             {
@@ -281,7 +297,7 @@ namespace FFXU.Modding
             while (Time.realtimeSinceStartupAsDouble < waitUntil && !win.Collapsed) yield return null;
             string folded = rt.DrawnTitle(ModId, ModId) ?? "";
             Debug.Log($"ffx selftest airship-helper: unlocked all: mask=0x{game.AirshipDestinations():x3} collapsed={win.Collapsed} title='{folded}' toast='{rt.Toasts[rt.Toasts.Count - 1]}'");
-            if (!win.Collapsed || !folded.StartsWith("> ", StringComparison.Ordinal) || !folded.Contains("(9/9)", StringComparison.Ordinal))
+            if (!win.Collapsed || rt.DrawnFold(ModId, ModId) != false || !folded.Contains("(9/9)", StringComparison.Ordinal))
             {
                 Finish(false, $"helper did not fold at 9/9 (collapsed={win.Collapsed} title='{folded}')");
                 yield break;
@@ -670,7 +686,7 @@ namespace FFXU.Modding
             }
             if (!pw.Collapsed) { Finish(false, "primer-helper window is not folded on arrival"); done(false); yield break; }
             string foldTitle = rt.DrawnTitle(PrimerModId, PrimerModId) ?? "";
-            if (!foldTitle.StartsWith("> ", StringComparison.Ordinal))
+            if (rt.DrawnFold(PrimerModId, PrimerModId) != false)
             {
                 Finish(false, $"primer-helper window folded but is drawn as '{foldTitle}'");
                 done(false);
@@ -684,7 +700,7 @@ namespace FFXU.Modding
             yield return new WaitForSecondsRealtime(0.7f);
             if (pw.Collapsed) { Finish(false, "primer-helper window did not unfold"); done(false); yield break; }
             string openTitle = rt.DrawnTitle(PrimerModId, PrimerModId) ?? "";
-            if (!openTitle.StartsWith("v ", StringComparison.Ordinal))
+            if (rt.DrawnFold(PrimerModId, PrimerModId) != true)
             {
                 Finish(false, $"primer-helper window unfolded but is drawn as '{openTitle}'");
                 done(false);
