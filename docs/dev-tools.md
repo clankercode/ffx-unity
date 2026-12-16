@@ -829,8 +829,11 @@ Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run 
    - In the battle: the key and the page refuse to save with "Not in battle" (Quick save), Load and Load the latest quick save stay usable (lane B148: the battle is left first), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
    - Without `--battle` the run ends after the field part.
 2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
+3. `--selftest-saves-menu=note --devsave=7` (lane B473): the field part up to Keep as a save, then Note on the kept save: the box with the typed
+   note (`saves-menu-note-typing`), and after Accept the note under the name and in the details (`saves-menu-note`); the sidecar must hold it and
+   the status line say "Save 1: noted.".
 
-Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
+Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`, `saves-menu-note-typing`, `saves-menu-note`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
 
 ### Both books after any load (lane B187)
 
@@ -1880,6 +1883,10 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
+- Mode `region` (lane B473, mod API 41; no `--battle`): `--selftest-capture-helper=region --devsave=N --mods --assume-focus` writes the mod's
+  *Region window* setting on as Settings › Mods writes it; in the field the window **Captures here** must list the room's region's arena fiends
+  with captured/needed counts (the log line names them; picture `TAG.png`, default `region.png`), go with the setting off and come back with the
+  same rows, and the mod must hold no update or frame handler.
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
   `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
