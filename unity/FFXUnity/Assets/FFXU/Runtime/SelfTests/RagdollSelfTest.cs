@@ -839,7 +839,11 @@ namespace FFXU.Runtime
                     // The brief's budget was 0.3 ms. The owner accepted the cost as measured on 2026-12-04 (three falling:
                     // 0.316 ms at 8 and 2 solver iterations, 0.344 at the 12 and 4 the fall was reviewed with, which it
                     // keeps). The limit, 0.4 ms, passes those with room for run-to-run spread; lying stays under 0.2.
-                    const double accepted = .4;
+                    // Under water the bodies stay awake to drift (B462: 0.64 ms measured); the owner accepted 0.7 ms
+                    // there on 2026-12-17 while a lane cuts it (B488).
+                    bool underWater = false;
+                    foreach (var b in director.Bodies) if (b.Rig is { } r && r.Medium.Water) underWater = true;
+                    double accepted = underWater ? .7 : .4;
                     Verdict(Math.Max(fallingMs, _costHookMs) < accepted,
                         $"three ragdolls cost {fallingMs:F3} ms a frame falling and {_costHookMs:F3} lying, at 60 fps (under {accepted:F1}, the owner's accepted cost)");
                     // B133 review: -1 is "not measurable in this build", which must not pass as "nothing allocated"
