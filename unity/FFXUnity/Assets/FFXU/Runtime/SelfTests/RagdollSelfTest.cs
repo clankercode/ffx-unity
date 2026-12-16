@@ -532,7 +532,7 @@ namespace FFXU.Runtime
                     {
                         CensusLine(world, director, s, body, rig, battler);
                         Shot($"census-b{battler}-rest", s);
-                        if (_afloat) { _afloatAt = now; _afloatStep = 0; _clip?.Start($"afloat-b{battler}", 690); }
+                        if (_afloat) { _afloatAt = now; _afloatStep = 0; _deadline = now + 15; _clip?.Start($"afloat-b{battler}", 690); } // the 11 s hold has its own time
                     }
                     // lane B462, --ragdoll-afloat: the body afloat in the current (eyes shut), then game cam -> free cam ->
                     // game cam, recorded, before the revive
