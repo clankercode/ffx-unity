@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.IO;
 using System.Threading;
 using Unity.Collections;
@@ -11,7 +12,13 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
     /// A self-check's clip (lane B28): each frame it is given, read back from the GPU without waiting and written as
     /// JPEG on a worker thread, so it does not slow what it records; each frame's update and real time go to
     /// <c>frames.csv</c>, whose first line says whether the rows were read bottom first (flip them when encoding with
-    /// <c>ffmpeg -framerate 60</c>). Call <see cref="Frame"/> after the frame is drawn (at the end of the frame).
+    /// <c>ffmpeg -framerate 60</c>).
+    /// <para>Lane B455: <see cref="Frame"/> takes the picture only once the frame is drawn, which is when a coroutine
+    /// resumes from <c>yield return new WaitForEndOfFrame()</c> (Unity: wait until the frame rendering is complete
+    /// before capturing). Called at any other moment, from Update or LateUpdate, the screen has nothing drawn on it
+    /// yet and every frame of the clip is near black (B451's airship radar clips), so such a call is refused:
+    /// <see cref="Refused"/> counts it, the CSV gets a <c>refused,update,time</c> row, and one warning per clip says
+    /// so. The source rule in <c>FrameClipTests</c> keeps every caller on the end-of-frame path.</para>
     /// </summary>
     internal sealed class FrameClip
     {
@@ -19,9 +26,21 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private readonly StreamWriter _csv;
         private readonly int _max;
         private int _pending;
+        private bool _closed, _warned;
         internal int Frames { get; private set; }
         internal int Pending => Volatile.Read(ref _pending);
         internal int Skipped { get; private set; }
+        /// <summary>Lane B455: frames asked for at a moment the screen was not drawn, so not taken.</summary>
+        internal int Refused { get; private set; }
+
+        /// <summary>Tests take the place of the capture (the editor does not render in batch mode): a taken frame's
+        /// update goes here instead of to the screen capture.</summary>
+        internal Action<uint>? CaptureForTests { get; set; }
+
+        // Lane B455: the frame (Time.frameCount) whose cameras have finished rendering, as the render pipeline says at
+        // the end of each frame; -1 until the first one. A frame is drawn from then until the next frame starts.
+        private static int _renderedFrame = -1;
+        private static bool _hooked;
 
         internal FrameClip(string dir, int max)
         {
@@ -31,17 +50,42 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _csv = new StreamWriter(Path.Combine(dir, "frames.csv")) { AutoFlush = true };
             _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
             _csv.WriteLine("frame,update,real_time_s");
+            if (Application.isPlaying && !_hooked) { _hooked = true; RenderPipelineManager.endFrameRendering += FrameRendered; }
         }
 
+        /// <summary>Lane B455: whether this frame's cameras have finished rendering and the next frame has not started,
+        /// the only time a capture shows the frame the self-test sees.</summary>
+        internal static bool AtEndOfFrame => Drawn(Volatile.Read(ref _renderedFrame), Time.frameCount);
+
+        /// <summary>A frame is drawn from the moment its cameras finished rendering (<paramref name="renderedFrame"/>,
+        /// -1 for none) until the frame counter leaves it.</summary>
+        internal static bool Drawn(int renderedFrame, int frame) => renderedFrame == frame;
+
+        /// <summary>Notes the frame whose cameras finished rendering: the render pipeline's end-of-frame callback, or a
+        /// test (the editor does not render in batch mode).</summary>
+        internal static void NoteFrameRendered(int frame) => Volatile.Write(ref _renderedFrame, frame);
+
+        private static void FrameRendered(ScriptableRenderContext context, Camera[] cameras) => NoteFrameRendered(Time.frameCount);
+
+        /// <summary>Takes this frame's picture and logs it with <paramref name="update"/>. Call it from a coroutine
+        /// after <c>yield return new WaitForEndOfFrame()</c>, once a frame; anywhere else it is refused.</summary>
         internal void Frame(uint update)
         {
+            if (_closed) { Refuse(update, "the clip is closed"); return; }
             if (Frames >= _max) return;
+            if (!AtEndOfFrame) { Refuse(update, "this frame is not drawn yet"); return; }
             if (Pending > 24) { Skipped++; _csv.WriteLine($"skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
-            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
-            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
             string file = Path.Combine(_dir, $"{Frames:0000}.jpg");
             _csv.WriteLine($"{Frames},{update},{Time.realtimeSinceStartupAsDouble:F4}");
             Frames++;
+            if (CaptureForTests != null) { CaptureForTests(update); return; }
+            Capture(file);
+        }
+
+        private void Capture(string file)
+        {
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
             Interlocked.Increment(ref _pending);
             int w = rt.width, h = rt.height;
             AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
@@ -62,6 +106,24 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             });
         }
 
-        internal void Close() => _csv.Dispose();
+        private void Refuse(uint update, string why)
+        {
+            Refused++;
+            if (!_closed) _csv.WriteLine($"refused,{update},{Time.realtimeSinceStartupAsDouble:F4}");
+            if (_warned) return;
+            _warned = true;
+            Debug.LogWarning($"ffx clip: Frame({update}) refused ({why}): the picture would not be the frame the self-test sees. "
+                + "Call Frame from a coroutine after `yield return new WaitForEndOfFrame()`; each refused frame is counted. " + _dir);
+        }
+
+        /// <summary>Ends the CSV with its counts (<c>frames</c>, <c>skipped</c>, <c>refused</c>). A frame asked for after
+        /// this is counted and refused.</summary>
+        internal void Close()
+        {
+            if (_closed) return;
+            _csv.WriteLine($"# frames={Frames} skipped={Skipped} refused={Refused}");
+            _closed = true;
+            _csv.Dispose();
+        }
     }
 }
