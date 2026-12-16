@@ -384,5 +384,55 @@ namespace FFXU.Tests.EditMode
             Assert.Greater(own, 40f, "on her own motions the authored shape (57 deg) is kept (" + own.ToString("F1") + " deg)");
             Assert.Less(other, 20f, "on another member's motions the tails hang (" + other.ToString("F1") + " deg)");
         }
+
+        [Test]
+        public void UnmappedClothBonesHangOnAnotherMembersMotions()
+        {
+            // Lane B483 (walk as Rikku): her blue strips are skinned to c007 bones 32-37 and 64-69, off each shoulder,
+            // named SkeletonNode_N and in no rig-map chain. Authored straight out sideways (a zero-length pivot, then
+            // links along x), they stuck out stiffly under Tidus's motions. Chains carrying cloth skin now hang.
+            var strip = new[] { "pivot", "s0", "s1", "s2", "s3" };
+            var brow = new[] { "brow0", "brow1", "brow2" };
+            Body b = Build(body =>
+            {
+                var p = Node(body, "pivot", body.ByName[CanonicalRig.Chest], new Vector3(-1.2f, 0.3f, 0.3f));
+                p = Node(body, "s0", p, Vector3.zero);
+                p = Node(body, "s1", p, new Vector3(-1.5f, 0f, 0f));
+                p = Node(body, "s2", p, new Vector3(-3f, 0f, 0f));
+                Node(body, "s3", p, new Vector3(-3f, 0f, 0f));
+                var q = Node(body, "brow0", body.ByName[CanonicalRig.Head], new Vector3(0f, 0.5f, -0.5f));
+                q = Node(body, "brow1", q, new Vector3(0.5f, 0f, 0f));
+                Node(body, "brow2", q, new Vector3(0.5f, 0f, 0f));
+            });
+            try
+            {
+                var cloth = new bool[b.Bones.Count];
+                cloth[b.Index("s1")] = cloth[b.Index("s2")] = true;
+                var specs = ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, cloth, new HashSet<int>());
+                Assert.That(specs.Count, Is.EqualTo(1), "only the chain carrying cloth, not the brow");
+                Assert.That(specs[0].Bones, Is.EqualTo(System.Array.ConvertAll(strip, b.Index)), "from the pivot to the tip");
+                Assert.IsTrue(specs[0].DrapeWithGravity);
+                var taken = new HashSet<int> { b.Index("s1") };
+                Assert.That(ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, cloth, taken).Count, Is.LessThanOrEqualTo(1));
+                foreach (var s in ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, cloth, taken))
+                    Assert.That(s.Bones, Has.No.Member(b.Index("s1")), "bones a rig-map chain drives are left to it");
+
+                float Angle()
+                {
+                    float sum = 0f;
+                    for (int i = 2; i < strip.Length; i++)
+                        sum += Vector3.Angle(Vector3.down, b.ByName[strip[i]].position - b.ByName[strip[i - 1]].position);
+                    return sum / (strip.Length - 2);
+                }
+                Assert.Greater(Angle(), 80f, "authored straight out");
+                var driver = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                const float dt = 1f / 60f;
+                driver.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                for (int f = 1; f <= 120; f++) driver.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                float hung = Angle();
+                Assert.Less(hung, 25f, "the strip hangs (" + hung.ToString("F1") + " deg)");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
     }
 }
