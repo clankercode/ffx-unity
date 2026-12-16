@@ -225,6 +225,7 @@ namespace FFXU.Runtime.UI.SphereGrid
         private int _panelIndex = -1;
         private int _panelTargetRow = -1;
         private bool _panelConfirm;
+        private bool _panelWheel; // lane B476: a wheel notch asked for this panel goal (one move of the player's each)
         private bool _panelConfirmed;
 
         // Cursor walk state (reused across Move/Use sub-goals).
@@ -383,6 +384,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             _panelTargetRow = targetRow;
             _panelConfirm = confirm;
             _panelConfirmed = false;
+            _panelWheel = false;
             return true;
         }
 
@@ -403,13 +405,16 @@ namespace FFXU.Runtime.UI.SphereGrid
                 int next = Math.Clamp(_panelTargetRow + step, 0, panel.EntryCount - 1);
                 if (next == _panelTargetRow) return false;
                 _panelTargetRow = next;
+                _panelWheel = true;
                 return true;
             }
 
             if (_goal != GoalKind.None) return false;
             int target = Math.Clamp(panel.Cursor + step, 0, panel.EntryCount - 1);
             if (target == panel.Cursor) return false;
-            return StartPanelRow(panel.Panel, target, confirm: false);
+            if (!StartPanelRow(panel.Panel, target, confirm: false)) return false;
+            _panelWheel = true;
+            return true;
         }
 
         /// <summary>Opens the game's Command panel (Move / Use) using paced game inputs (mouse-only button).</summary>
@@ -456,6 +461,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             _panelIndex = -1;
             _panelTargetRow = -1;
             _panelConfirmed = false;
+            _panelWheel = false;
             ResetCursorWalker();
 
             StatusTitle = "";
@@ -1115,7 +1121,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                     return StepDecision.Wait();
                 int wantRow = _moveConfirm ? 0 : 1;
                 if (panel.Cursor != wantRow)
-                    return StepDecision.Tap(panel.Cursor < wantRow ? ScanDown : ScanUp);
+                    return PanelTap(panel, panel.Cursor < wantRow ? ScanDown : ScanUp);
                 return StepDecision.Tap(ScanConfirm, onIssued: IssuedAction.MoveAnswered);
             }
 
@@ -1202,7 +1208,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (board.MoveLocked || (panel != null && panel.EntryCount > 0 && panel.Entries[0].Locked))
                     return StepDecision.Fail("Move is locked (no S.Lv)");
                 if (panel != null && panel.Cursor != 0)
-                    return StepDecision.Tap(ScanUp);
+                    return PanelTap(panel, ScanUp);
                 return StepDecision.Tap(ScanConfirm);
             }
 
@@ -1348,7 +1354,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (panel.Entries[row].Locked)
                     return StepDecision.Fail("Sphere cannot be used here");
                 if (panel.Cursor != row)
-                    return StepDecision.Tap(panel.Cursor < row ? ScanDown : ScanUp);
+                    return PanelTap(panel, panel.Cursor < row ? ScanDown : ScanUp);
                 return StepDecision.Tap(ScanConfirm);
             }
 
@@ -1363,7 +1369,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (board.UseLocked || (panel != null && panel.EntryCount > 1 && panel.Entries[1].Locked))
                     return StepDecision.Fail("Use is locked (no usable sphere)");
                 if (panel != null && panel.Cursor != 1)
-                    return StepDecision.Tap(panel.Cursor < 1 ? ScanDown : ScanUp);
+                    return PanelTap(panel, panel.Cursor < 1 ? ScanDown : ScanUp);
                 return StepDecision.Tap(ScanConfirm);
             }
 
@@ -1487,6 +1493,25 @@ namespace FFXU.Runtime.UI.SphereGrid
             return StepDecision.Done();
         }
 
+        /// <summary>
+        /// Lane B476 review: one direction tap of the panel on screen. A request of the player's is one walk
+        /// whatever screens it crosses (the command card's row, the sphere list's rows, the node route, the
+        /// confirm card's row): the first tap the game answers sounds, the others are fed quiet
+        /// (<see cref="CursorWalk"/>).
+        /// </summary>
+        private StepDecision PanelTap(SphereGridPanel? panel, int scan)
+        {
+            if (panel != null) _walk.Observe(panel.Cursor, panel.Panel);
+            return _walk.Quiet(CursorWalk.MovesCursor(scan)) ? StepDecision.Quiet(scan, 0, -1) : StepDecision.Tap(scan);
+        }
+
+        /// <summary>
+        /// A panel list walked for the player. A click is one walk; every wheel notch is one move of the player's,
+        /// so a goal the wheel asked for sounds each of its taps.
+        /// </summary>
+        private StepDecision PanelStep(SphereGridPanel? panel, int scan) =>
+            _panelWheel ? StepDecision.Tap(scan) : PanelTap(panel, scan);
+
         private StepDecision StepPanelRow(SphereGridPanel? panel)
         {
             if (_panelConfirmed) return StepDecision.Done();
@@ -1506,15 +1531,15 @@ namespace FFXU.Runtime.UI.SphereGrid
 
             int cols = panel.Columns > 1 ? panel.Columns : 1;
             if (cols == 1)
-                return StepDecision.Tap(cur < _panelTargetRow ? ScanDown : ScanUp);
+                return PanelStep(panel, cur < _panelTargetRow ? ScanDown : ScanUp);
 
             int curRow = cur / cols;
             int tgtRow = _panelTargetRow / cols;
             if (curRow != tgtRow)
-                return StepDecision.Tap(curRow < tgtRow ? ScanDown : ScanUp);
+                return PanelStep(panel, curRow < tgtRow ? ScanDown : ScanUp);
             int curCol = cur % cols;
             int tgtCol = _panelTargetRow % cols;
-            return StepDecision.Tap(curCol < tgtCol ? ScanRight : ScanLeft);
+            return PanelStep(panel, curCol < tgtCol ? ScanRight : ScanLeft);
         }
 
         private static StepDecision StepOpenCommandMenu(SphereGridMode mode, SphereGridPanel? panel)
