@@ -1636,9 +1636,10 @@ shown in Cinzel, upper case. The optional `spec` table:
 
 - It answers `true`. It answers `false` outside a battle (nothing is queued for a battle that is not on), with one
   exception: for 2.5 s after `battle_end` a word is still taken, because a mod words the battle's last capture in
-  `battle_end`, when the capture and the battle's end reach it in one read (lane B478). Also `false` when every
-  queue slot is taken by other mods (16 words at most wait at once). Either way the arguments are checked first: a
-  bad one still stops the mod.
+  `battle_end`, when the capture and the battle's end reach it in one read (lane B478). The 2.5 s end early when
+  the next battle begins, the room changes or every mod is unloaded (mods off, or all of them reloaded). Also
+  `false` when every queue slot is taken by other mods (16 words at most wait at once). Either way the arguments
+  are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
   screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the

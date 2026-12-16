@@ -292,6 +292,7 @@ end";
         {
             foreach (var m in _mods) Stop(m);
             _mods.Clear();
+            EndBattleTail(); // lane B478: no mod is left that saw the battle's end (its review)
             Version++;
         }
 
