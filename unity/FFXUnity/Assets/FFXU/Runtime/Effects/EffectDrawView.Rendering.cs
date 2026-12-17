@@ -129,6 +129,9 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<string, List<string>> _textureFamilies = new(8);
         private readonly Dictionary<string, HashSet<string>> _textureFamilyMembers = new(8);
         private readonly HashSet<string> _syncDecodeFailed = new(32);
+        // the game handed to Build (Ticks set it, test builds leave it null): a missing effect texture may be
+        // decoded on this thread while a capture is built, instead of popping in one update later
+        private FfxGame _buildGame;
         // cap each synchronous missing-texture decode so a cold batch cannot freeze a frame for seconds
         private const double SynchronousTextureDecodeBudgetSeconds = 0.012;
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
@@ -424,7 +427,8 @@ namespace FFXU.Runtime.Effects
             // held/frozen through this path by StateView3D's effect-texture gate while the room is incoming.
             WarmMissingTextureSequences(game, fetch, Time.realtimeSinceStartupAsDouble, SynchronousTextureDecodeBudgetSeconds);
             long built = BenchProbe.Begin();
-            Build((uint)wanted, fetch, alpha, game);
+            _buildGame = game;
+            Build((uint)wanted, fetch, alpha);
             BenchProbe.End("fx.build-all", built);
         }
 
@@ -482,7 +486,7 @@ namespace FFXU.Runtime.Effects
             return false;
         }
 
-        private void Build(uint update, TextureFetcher fetch, float alpha = 1, FfxGame game = null)
+        private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
             // Lane B527: while building a capture for presentation, a missing effect texture may be decoded on
             // this thread within a small budget instead of popping in one update later (the animated water).
@@ -560,7 +564,7 @@ namespace FFXU.Runtime.Effects
                 // vertex colour, the white boxes of the sun's glare, is never right).
                 if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) { used = first; continue; }
                 probe = BenchProbe.Begin();
-                var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch, game != null, game);
+                var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch, _buildGame != null, _buildGame);
                 BenchProbe.End("fx.build-material", probe);
                 if (!material)
                 {
