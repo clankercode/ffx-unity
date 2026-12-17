@@ -34,9 +34,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         // ---- the way back ----
         public bool Returning;
-        /// <summary>B502: a party swap took the actor's row away while the member still lies KO'd: the rig is kept
-        /// dormant (paused, no override) and rebound when the row is back, instead of being dropped.</summary>
-        public bool Retained;
         public RagdollReturn Way;
         /// <summary>The update (with the drawing's share of the next) the revive was drawn at.</summary>
         public float ReviveAt;
