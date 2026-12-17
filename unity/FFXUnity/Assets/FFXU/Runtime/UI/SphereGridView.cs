@@ -3350,8 +3350,10 @@ namespace FFXU.Runtime.UI
                 {
                     var amt = type.Amounts[a];
                     Ui.Show(row.SubRoots[a], true);
-                    string txt = "    " + type.Name + " +" + amt.DisplayAmount + "  " + amt.Activated + "/" + amt.Total;
-                    if (row.SubTexts[a] != txt) { row.SubTexts[a] = txt; row.SubLabels[a].text = txt; }
+                    string name = type.Name + " +" + amt.DisplayAmount;
+                    if (row.SubNameTexts[a] != name) { row.SubNameTexts[a] = name; row.SubNames[a].text = name; }
+                    string count = amt.Activated + "/" + amt.Total;
+                    if (row.SubCountTexts[a] != count) { row.SubCountTexts[a] = count; row.SubCounts[a].text = count; }
                     row.SubFills[a].style.width = new Length(type.Total == 0 ? 0f : 100f * amt.Activated / Math.Max(1, amt.Total), LengthUnit.Percent);
                 }
                 else Ui.Show(row.SubRoots[a], false);
@@ -4188,9 +4190,11 @@ namespace FFXU.Runtime.UI
             internal readonly Label ExtraLabel;
             internal readonly VisualElement Fill;
             internal readonly VisualElement[] SubRoots = new VisualElement[MaxStatsSubRows];
-            internal readonly Label[] SubLabels = new Label[MaxStatsSubRows];
+            internal readonly Label[] SubNames = new Label[MaxStatsSubRows];
+            internal readonly Label[] SubCounts = new Label[MaxStatsSubRows];
             internal readonly VisualElement[] SubFills = new VisualElement[MaxStatsSubRows];
-            internal readonly string[] SubTexts = new string[MaxStatsSubRows];
+            internal readonly string[] SubNameTexts = new string[MaxStatsSubRows];
+            internal readonly string[] SubCountTexts = new string[MaxStatsSubRows];
             internal string TypeName = "";
             internal string NameShown = "", CountShown = "", ExtraShown = "";
             internal bool Expanded;
@@ -4220,23 +4224,34 @@ namespace FFXU.Runtime.UI
                 ExtraLabel.AddToClassList("sg-stats-extra");
                 Root.Add(ExtraLabel);
                 parent.Add(Root);
-                // Sub-rows live after the row in the same column.
+                // Sub-rows live after the row in the same column and use the same grid cells:
+                // only the label is indented; bar, count and the empty "+N left" cell share the
+                // parent rows' columns (B515 send-back: one grid for every row).
                 for (int a = 0; a < MaxStatsSubRows; a++)
                 {
                     var sub = new VisualElement { pickingMode = PickingMode.Ignore };
                     sub.AddToClassList("sg-stats-subrow");
-                    SubLabels[a] = new Label { pickingMode = PickingMode.Ignore };
-                    SubLabels[a].AddToClassList("sg-stats-sublabel");
-                    sub.Add(SubLabels[a]);
+                    var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+                    spacer.AddToClassList("sg-stats-spacer");
+                    sub.Add(spacer);
+                    SubNames[a] = new Label { pickingMode = PickingMode.Ignore };
+                    SubNames[a].AddToClassList("sg-stats-subname");
+                    sub.Add(SubNames[a]);
                     var sTrack = new VisualElement { pickingMode = PickingMode.Ignore };
                     sTrack.AddToClassList("sg-stats-track");
-                    sTrack.AddToClassList("sg-stats-subtrack");
                     SubFills[a] = new VisualElement { pickingMode = PickingMode.Ignore };
                     SubFills[a].AddToClassList("sg-stats-fill");
                     sTrack.Add(SubFills[a]);
                     sub.Add(sTrack);
+                    SubCounts[a] = new Label { pickingMode = PickingMode.Ignore };
+                    SubCounts[a].AddToClassList("sg-stats-count");
+                    sub.Add(SubCounts[a]);
+                    var subExtra = new Label { pickingMode = PickingMode.Ignore };
+                    subExtra.AddToClassList("sg-stats-extra");
+                    sub.Add(subExtra);
                     SubRoots[a] = sub;
-                    SubTexts[a] = "";
+                    SubNameTexts[a] = "";
+                    SubCountTexts[a] = "";
                     Ui.Show(sub, false);
                     parent.Add(sub);
                 }
