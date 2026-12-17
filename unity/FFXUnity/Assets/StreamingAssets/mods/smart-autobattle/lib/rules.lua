@@ -622,13 +622,6 @@ end
 
 function M.eval_when(expr, ctx) return when_fails(expr, ctx) == nil end
 
-  local wl = lower(want)
-  for i = 1, #enemies do
-    local nm = enemies[i].name
-    if nm and lower(nm):find(wl, 1, true) then return enemies[i].index end
-  end
-  return nil
-end
 
 -- Pick a target index for `target_spec` given `cmd` and active chest protection.
 function M.pick_target(target_spec, ctx, cmd, protect_chest)
