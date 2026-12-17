@@ -195,28 +195,35 @@ namespace FFXU.Tests
         [Test]
         public void ANormalModNeverGetsTheDevTable()
         {
-            // The same host and loader a player has: what a mod's sandbox holds is checked in the mod's own
-            // script, before and after an eval call that has ffxu.dev (it is set on the eval Mod alone, and
-            // that Mod is never on the host's list).
+            // The same host and loader a player has. What a mod's sandbox holds is asked in the mod's own
+            // script, through what a mod sees: at load, and in its update handler after an eval call on the
+            // same host that has ffxu.dev (it is set on the eval Mod alone, and that Mod is never on the
+            // host's list).
             string folder = Path.Combine(_dir, "plain-mod");
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "mod.toml"),
                 "id = \"plain-mod\"\nname = \"Plain\"\nversion = \"1\"\napi = " + ModManifest.CurrentApi + "\n");
-            File.WriteAllText(Path.Combine(folder, "main.lua"), "return 1");
+            File.WriteAllText(Path.Combine(folder, "main.lua"),
+                "local function say(where)\n" +
+                "  ffxu.log(where .. ': ffxu=' .. type(ffxu) .. ' dev=' .. type(ffxu.dev))\n" +
+                "end\n" +
+                "say('load')\n" +
+                "ffxu.on('update', function() say('update') end)\n");
             var host = Host();
             host.LoadAll(_dir);
-            var mod = host.Find("plain-mod");
-            Assert.That(mod, Is.Not.Null, "the mod loaded through the normal loader");
-            Assert.That(mod.Script.DoString("return type(ffxu.state)").String, Is.EqualTo("table"), "its sandbox is the mod sandbox");
+            Assert.That(host.Mods.Count, Is.EqualTo(1), "the mod loaded through the normal loader");
+            Assert.That(host.Find("plain-mod").Running, Is.True, host.Find("plain-mod").Error);
+            Assert.That(_services.Lines, Has.Some.EqualTo("plain-mod: load: ffxu=table dev=nil"), "no ffxu.dev for a mod");
 
-            Assert.That(mod.Script.DoString("return type(ffxu.dev)").String, Is.EqualTo("nil"), "no ffxu.dev for a mod");
-            var session = NoMemory(host);
-            var r = session.Run("return type(ffxu.dev) .. ':' .. type(ffxu.dev.wait)", 200, 1000);
+            var r = NoMemory(host).Run("return type(ffxu.dev) .. ':' .. type(ffxu.dev.wait)", 200, 1000);
             Assert.That(r.Ok, Is.True, r.Error);
-            Assert.That(r.ValueJson, Is.EqualTo("\"table:function\""), "the eval call has it");
-            Assert.That(host.Find(ModHost.EvalModId), Is.Null, "and is still not a mod on the host");
+            Assert.That(r.ValueJson, Is.EqualTo("\"table:function\""), "the eval call on the same host has it");
+
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("lua-eval"), Is.Null, "the eval Mod is not a mod on the host");
             Assert.That(host.Mods.Count, Is.EqualTo(1));
-            Assert.That(mod.Script.DoString("return type(ffxu.dev)").String, Is.EqualTo("nil"), "nor after the call");
+            Assert.That(_services.Lines, Has.Some.EqualTo("plain-mod: update: ffxu=table dev=nil"),
+                "nor after the call, in a mod's own handler");
             Assert.That(_services.Errors, Is.Empty);
         }
 
@@ -452,12 +459,12 @@ namespace FFXU.Tests
             // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
             var longError = session.Run("error(string.rep('x', 20000))", 2000, 5000);
             Assert.That(longError.Ok, Is.False);
-            Assert.That(longError.Error.Length, Is.LessThanOrEqualTo(EvalSession.MaxErrorChars + 32));
+            Assert.That(longError.Error.Length, Is.LessThanOrEqualTo(ModHost.MaxErrorChars + 32));
             StringAssert.EndsWith("...(truncated)", longError.Error);
             var deep = session.Run("local function f(n) if n == 0 then error('deep-boom') end return f(n - 1) end\nreturn f(200)", 2000, 5000);
             Assert.That(deep.Ok, Is.False);
-            Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(EvalSession.MaxTraceChars + 32));
-            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(EvalSession.MaxTraceFrames), "exactly the cap's frames");
+            Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(ModHost.MaxTraceChars + 32));
+            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(ModHost.MaxTraceFrames), "exactly the cap's frames");
             StringAssert.Contains("more)", deep.Traceback, "the frames past the cap are counted, not listed");
         }
 
@@ -587,9 +594,11 @@ namespace FFXU.Tests
     internal sealed class EvalServices : IModServices
     {
         public readonly List<string> Errors = new List<string>();
+        /// <summary>Every log line of a real mod on the host, "mod id: text".</summary>
+        public readonly List<string> Lines = new List<string>();
         /// <summary>Every pause request in order ("on" / "off").</summary>
         public readonly List<string> Pauses = new List<string>();
-        public void Log(string modId, string text, bool error) { if (error) Errors.Add(modId + ": " + text); }
+        public void Log(string modId, string text, bool error) { Lines.Add(modId + ": " + text); if (error) Errors.Add(modId + ": " + text); }
         public void Toast(string modId, string text, bool error) { }
         public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
         public string RequestSpeed(double speed) => null;

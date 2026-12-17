@@ -168,7 +168,7 @@ namespace FFXU.Modding
         /// stale one under a reply's temporary name would otherwise turn that reply away for good).
         /// One that cannot be removed is left alone.
         /// </summary>
-        internal static void TryDelete(string path)
+        public static void TryDelete(string path)
         {
             try { File.Delete(path); } // nothing there is fine; a directory is never removed (refused, caught)
             catch (IOException) { }
