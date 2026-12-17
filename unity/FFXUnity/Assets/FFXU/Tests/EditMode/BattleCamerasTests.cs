@@ -155,6 +155,21 @@ namespace FFXU.Tests
                         Assert.That(free!.contentRect.width, Is.GreaterThan(10f), $"Free collapsed at {where}");
                         Assert.That(free.worldBound.xMin, Is.GreaterThanOrEqualTo(rootRect.xMin - 1f), $"Free off left at {where}");
                         Assert.That(free.worldBound.xMax, Is.LessThanOrEqualTo(rootRect.xMax + 1f), $"Free off right at {where}");
+                        // Lane B528 fix (lead): the bar must clear the turn-order list on the right edge: its
+                        // rect (anchored right: Margin, width CtbBar.RowWidth, as BattleHudView places it)
+                        // must not meet the bar's.
+                        // The bar tool sits in the battle-safe container (full panel at 100% in LayoutHost;
+                        // the real safe inset only widens the gap). CTB: right Margin, width RowWidth.
+                        float ctbLeft = rootRect.xMax - BattleLayout.Margin - CtbBar.RowWidth;
+                        Assert.That(bar.Tool.worldBound.xMax, Is.LessThanOrEqualTo(ctbLeft + 1f),
+                            $"the bar runs over the turn order at {where}: bar {bar.Tool.worldBound} vs ctb left {ctbLeft} (root {rootRect})");
+                        // Fix (lead): the Free key cap sits beside "Free", not over it.
+                        var cap = free.Q<Label>("battle-cameras-free-key");
+                        Assert.That(cap, Is.Not.Null, where);
+                        var label = free.Q<Label>(null);
+                        if (label != null && label.name != "battle-cameras-free-key")
+                            Assert.That(cap!.worldBound.xMin, Is.GreaterThanOrEqualTo(label.worldBound.xMax - 1f),
+                                $"the F cap covers the Free label at {where}: cap {cap.worldBound} label {label.worldBound}");
                     }
                 }
             }
