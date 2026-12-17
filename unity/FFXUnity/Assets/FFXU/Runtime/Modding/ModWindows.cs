@@ -1523,7 +1523,10 @@ namespace FFXU.Modding
         /// </summary>
         private void GamepadScroll()
         {
-            if (_nameEntryOpen || _hidden) return;
+            // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
+            // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
+            bool overMenu = _hidden && _pcActive;
+            if (_nameEntryOpen || (_hidden && !overMenu)) return;
             var pad = Gamepad.current;
             if (pad == null) { _padL2Held = _padR2Held = false; return; }
             float rsy = pad.rightStick.y.ReadValue();
@@ -1533,6 +1536,7 @@ namespace FFXU.Modding
             bool r2Edge = r2 && !_padR2Held;
             _padL2Held = l2;
             _padR2Held = r2;
+            if (overMenu) l2Edge = r2Edge = false;
             if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
 
             // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
