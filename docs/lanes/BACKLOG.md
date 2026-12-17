@@ -84,6 +84,19 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B500 release-checks-2: LANDED 8f6c036ed (lane 89b5e3e32)
+B490 follow-up 3 + B493 follow-up 2. tools/release.sh: a sixth check, `save-editor` on x-left (the save-editor
+attributes self-test; needs `--mods --language=en`); one `$keep/NAME.state` per check (set_check_state) read by both
+the summary and the end table, so a menu-open WARN no longer prints x-boss's FAIL row; named verdict lines
+`ffx selftest NAME: PASS|FAIL` accepted. New tools/tests/test_release_checks_table.sh (5 cases). glm-5.3-flash lane,
+glm54-medium review: land with follow-ups, fix 3a393b352 (a verdict word must stand alone: `PASSING`/`FAILED` detail
+lines are not verdicts; one rule shared with the menu-open confirm) + docs 0773e6b35. Follow-ups:
+1. The save-editor check has run live only on x-boss (22 s): read build 231's `save-editor` row on x-left;
+   `FFXU_RELEASE_SKIP=save-editor` drops it for one build.
+2. Seven named self-tests log `ffx selftest NAME PASS: ...` (space, no colon); if one joins the checks, widen the
+   verdict regex (release.sh:365/:373) first (today it would fail safe).
+3. The table reads `FAIL (no result line)` for a timeout after a PASS line; a reason in the state would show why.
+
 ## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
 Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
 fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
