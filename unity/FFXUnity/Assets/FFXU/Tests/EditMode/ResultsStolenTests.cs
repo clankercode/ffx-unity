@@ -339,6 +339,69 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        /// <summary>Lane B526 (owner 2026-12-17): with stolen items AND equipment drops, the spoils are three columns:
+        /// 1) Gil over item drops, 2) Stolen, 3) Equipment won — wide enough that the longest made-up item, gear and
+        /// character names are not elided (gear may go two-line, as its rows already allow).</summary>
+        [TestCase(1600, 900, TestName = "16:9")]
+        [TestCase(2738, 1338, TestName = "owner 2738x1338")]
+        public void StolenAndGearDropsStackGilOverItemsAndNothingIsElided(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                const string longItem = "Supreme Elixir of the Farplane Dawn Chorus";
+                const string longGear = "Detector Ultra Longname Guardian Spear of Kimahri";
+                const string longThief = "Kimahri Ronso The Longnamed";
+                var text = Text();
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[Potion] = longItem;
+                kernel[Tonic] = longItem;
+                var end = Results(gilWon: 500, state: 0x13, drops: (Potion, 2));
+                end.GearSpoils.Add(new GearSpoil { Used = true, Id = 0x7000, NameId = 100, Character = 6 });
+                var gear = (Dictionary<long, string>)typeof(UiText).GetField("_gear", Any)!.GetValue(text)!;
+                gear[FfxGame.GearRecord(end.GearSpoils[0])] = longGear;
+                var s = Snap(end, longThief, "Yuna", "Auron");
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 3, 0));
+                view.StagedGearRecords = new byte[24];
+                // one won-gear record (id 0x7000, name 100, chr 6) so the row parts read dots/value
+                view.StagedGearRecords[0] = 0x00; view.StagedGearRecords[1] = 0x70;
+                view.StagedGearRecords[2] = 100; view.StagedGearRecords[4] = 6; view.StagedGearRecords[9] = 4;
+                Settle(host, view, s, text);
+                string where = $"{width}x{height}";
+                Assert.That(view.SpoilsFit, Is.True, $"{where}: {view.SpoilsFitReport}");
+                // column 1 stacks: Gil above Items, both left of Stolen; Equipment won is its own wide column
+                var gil = view.GilSectionElement.worldBound;
+                var items = view.ItemsColumn.worldBound;
+                var stolen = view.StolenElement.worldBound;
+                var gearCol = view.GearColumn.worldBound;
+                Assert.That(gil.yMax, Is.LessThanOrEqualTo(items.yMin + 1f), $"{where}: Gil sits over Items (stacked column 1), gil {gil} items {items}");
+                Assert.That(Math.Abs(gil.xMin - items.xMin), Is.LessThan(2f), $"{where}: Gil and Items share column 1");
+                Assert.That(items.xMax, Is.LessThanOrEqualTo(stolen.xMin + 0.5f), $"{where}: Stolen is column 2");
+                Assert.That(stolen.xMax, Is.LessThanOrEqualTo(gearCol.xMin + 0.5f), $"{where}: Equipment won is column 3");
+                Assert.That(gearCol.width, Is.GreaterThanOrEqualTo(300f), $"{where}: Equipment won is wide enough ({gearCol.width:0})");
+                Assert.That(stolen.width, Is.GreaterThanOrEqualTo(260f), $"{where}: Stolen is wide enough ({stolen.width:0})");
+                // nothing elided: texts whole, and the gear name either fits its row or the row went two-line
+                var drop = view.ItemRowElement(0)!;
+                Assert.That(TextOf(drop, "br-item-name"), Is.EqualTo(longItem), where);
+                var srow = StolenRows(view)[0];
+                Assert.That(RowText(srow), Is.EqualTo((longThief, longItem, "×3")), where);
+                var probe = view.GearColumn.Q<Label>(className: "br-gear-probe");
+                Assert.That(probe, Is.Not.Null, $"{where}: gear probe present");
+                Assert.That(probe!.text, Is.EqualTo(longGear), where);
+                var gearName = view.GearColumn.Q<Label>(className: "ui-copy");
+                Assert.That(gearName, Is.Not.Null, where);
+                bool fitsOneLine = probe.layout.width <= gearName!.layout.width + 1f;
+                Assert.That(fitsOneLine || view.GearRowTwoLine(0), Is.True,
+                    $"{where}: gear name needs {probe.layout.width:0} in {gearName.layout.width:0}, two-line={view.GearRowTwoLine(0)}");
+            }
+            finally { BattleEndView.SuppressBackdrop = false; SpoilsModelStage.SuppressRender = false; }
+        }
+
         [Test]
         public void MugGilStaysApartFromTheGilWon()
         {

@@ -84,7 +84,7 @@ namespace FFXU.Tests
             "{\"n\":3,\"item\":40966,\"known\":false,\"held\":false}" +
             "]}";
 
-        internal sealed class FakeSaveServices : IModServices, IModCheats, IModItemCheats, IModSaveEditor
+        internal sealed class FakeSaveServices : IModServices, IModCheats, IModItemCheats, IModSaveEditor, IModBlitzScorers, IModBlitzTechNames
         {
             public bool Allowed;
             public bool GameLoaded = true;
@@ -102,6 +102,19 @@ namespace FFXU.Tests
             private long _nextTicket = 1;
 
             public string StatsJson = "", AbilitiesJson = ""; // lane B484: "stats:N" and "abilities:N" answer these
+            public string GearJson = ""; // lane B499: "gear" answers this
+            // lane B518 (save-editor-5): the bundled save editor's names; "blitzball" answers BlitzJson
+            public string BlitzJson = "";
+            public readonly Dictionary<int, string> BlitzPlayerNames = new Dictionary<int, string> { { 0, "Tidus" }, { 2, "Wakka" } };
+            public readonly Dictionary<int, string> BlitzTeamNames = new Dictionary<int, string> { { 0, "Luca Goers" }, { 5, "Besaid Aurochs" }, { 255, "Free agents" } };
+            public readonly Dictionary<int, string> BlitzTechNames = new Dictionary<int, string> { { 1, "Sphere Shot" }, { 3, "Venom Shot" }, { 17, "Jecht Shot" }, { 31, "Wither Shot" } };
+            public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzScorers() => new FFXU.Runtime.UI.Blitz.BlitzScorers();
+            public string ResolveBlitzPlayerName(int playerId) => BlitzPlayerNames.TryGetValue(playerId, out string n) ? n : "#" + playerId;
+            public string ResolveBlitzTeamName(int teamId) => BlitzTeamNames.TryGetValue(teamId, out string n) ? n : "";
+            public string ResolveBlitzTechName(int techId) => BlitzTechNames.TryGetValue(techId, out string n) ? n : "";
+            public void SetBlitzCardSection(string modId, string sectionId, string title, string emptyText, bool standalone,
+                IReadOnlyList<FFXU.Runtime.UI.Blitz.BlitzCardRow> rows) { }
+            public bool ClearBlitzCardSection(string modId, string sectionId) => false;
             public bool CheatsAllowed => Allowed;
             public void Log(string modId, string message, bool error) => Logged.Add((modId, message, error));
             public void Toast(string modId, string message, bool error) => Toasts.Add((modId, message, error));
@@ -144,7 +157,9 @@ namespace FFXU.Tests
                 if (section == "items") { json = ItemsJson; return true; }
                 if (section == "key_items") { json = KeyItemsJson; return true; }
                 if (section == "primers") { json = PrimersJson; return true; }
+                if (section == "blitzball") { json = BlitzJson; return json.Length > 0; } // lane B518
                 // lane B484: one sample for every character; nothing read while the field is empty
+                if (section == "gear") { json = GearJson; return json.Length > 0; } // lane B499
                 if (section.StartsWith("stats:", StringComparison.Ordinal)) { json = StatsJson; return json.Length > 0; }
                 if (section.StartsWith("abilities:", StringComparison.Ordinal)) { json = AbilitiesJson; return json.Length > 0; }
                 json = "";
@@ -307,7 +322,7 @@ namespace FFXU.Tests
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             var manifest = ModManifest.Parse(tomlText, "save-editor", out string err);
             Assert.That(manifest, Is.Not.Null, err);
-            Assert.That(manifest.Api, Is.EqualTo(39));
+            Assert.That(manifest.Api, Is.EqualTo(47), "the bundled Save Editor asks for API 47 (lane B518)");
             Assert.That(manifest.Enabled, Is.False, "bundled save-editor must be opt-in (enabled = false)");
             Assert.That(manifest.Cheats, Is.True, "bundled save-editor must declare cheats = true");
 
@@ -321,7 +336,7 @@ namespace FFXU.Tests
             var mod = host.Find("save-editor");
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(mod.Sections, Has.Count.EqualTo(8));
+            Assert.That(mod.Sections, Has.Count.EqualTo(10)); // 9 entries before slice 2; slice 3's "gear" and slice 5's "blitzball" bring it to 10
             Assert.That(mod.Actions.Count, Is.LessThanOrEqualTo(ModHost.MaxActions));
 
             // Verify edit sections require cheats while status + omega-progress do not
@@ -335,6 +350,7 @@ namespace FFXU.Tests
             Assert.That(byId["omega-progress"].RequiresCheats, Is.False);
             Assert.That(byId["items-key-primers"].RequiresCheats, Is.True);
             Assert.That(byId["attributes"].RequiresCheats, Is.True); // lane B484
+            Assert.That(byId["blitzball"].RequiresCheats, Is.True); // lane B518
 
             // Publish into ModActionsView with cheats OFF: edit sections must be collapsed & greyed (locked)
             _uiHost = new GameObject("SaveEditorViewTest");
@@ -359,6 +375,8 @@ namespace FFXU.Tests
             Assert.That(page.IsSectionCollapsed("items-key-primers"), Is.True);
             Assert.That(page.IsSectionLocked("attributes"), Is.True); // lane B484
             Assert.That(page.IsSectionCollapsed("attributes"), Is.True);
+            Assert.That(page.IsSectionLocked("blitzball"), Is.True); // lane B518
+            Assert.That(page.IsSectionCollapsed("blitzball"), Is.True);
             Assert.That(page.IsSectionLocked("status"), Is.False);
             Assert.That(page.IsSectionCollapsed("status"), Is.False);
 

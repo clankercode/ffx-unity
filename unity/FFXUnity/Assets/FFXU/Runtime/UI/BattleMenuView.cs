@@ -1691,7 +1691,9 @@ namespace FFXU.Runtime.UI
             var mouse = UnityEngine.InputSystem.Mouse.current;
             var host = GameHost.Instance;
             var pointer = mouse != null ? mouse.position.ReadValue() : new Vector2(-1, -1);
-            bool input = host != null && host.Focused && !host.Captured && !PcMenuRouting.Claimed;
+            // lane B497: not while the battle's free camera has the mouse
+            bool input = host != null && host.Focused && !host.Captured && !PcMenuRouting.Claimed
+                && !Cameras.CameraModes.BattleInputTaken;
             if (_targeting && s != null && camera != null && StateView3D.Instance is { } world && _root.panel != null)
             {
                 var panel = _root.panel.visualTree.worldBound;

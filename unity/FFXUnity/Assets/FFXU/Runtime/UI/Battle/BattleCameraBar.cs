@@ -12,7 +12,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <summary>
     /// Lane B52 (<c>BattleCameras.md</c>): the battle camera toolbar. With "Battle camera controls" on
     /// (<see cref="Enabled"/>), a small indicator hangs from the top middle of a battle: the camera's number of the
-    /// list, or "auto". Hovering it, or clicking it, opens a slim bar with previous, next, the camera's name and Auto;
+    /// list, or "auto". Hovering it, or clicking it, opens a slim bar with previous, next, the camera's name, Free (lane
+    /// B528: what F does, key-capped) and Auto;
     /// the pointer's leaving closes it again unless a click pinned it. The key ("." by default, on Settings ›
     /// Controls, shown on the next button as a key cap) and the pad's L3 step forward, round the list and back to
     /// auto; the bar's first button steps back.
@@ -41,7 +42,8 @@ namespace FFXU.Runtime.UI.Battle
         /// counts. Command line only: the player's settings.json is never written by it.
         /// </summary>
         internal static readonly bool? Forced = ForcedSetting(GameSettings.Arg("battle-cameras"),
-            GameSettings.Arg("selftest-battle-cameras") != null || GameSettings.Flag("selftest-battle-cameras"));
+            GameSettings.Arg("selftest-battle-cameras") != null || GameSettings.Flag("selftest-battle-cameras")
+            || GameSettings.Flag("selftest-battle-free-camera")); // lane B497: its check needs the bar too
 
         /// <summary>
         /// Whether the toolbar is on: this run's override, else the saved setting. Read every update, so a change on
@@ -126,7 +128,11 @@ namespace FFXU.Runtime.UI.Battle
         private readonly BattleCameras _cameras;
         private readonly VisualElement _tool, _bar;
         private readonly Label _indicator, _name, _keyCap, _padCap;
-        private readonly Button _prev, _next, _auto;
+        private readonly Button _prev, _next, _auto, _free;
+        private readonly Label _freeKeyCap, _freeLabel;
+        /// <summary>Lane B528: how many times the Free button was clicked (for the checks).</summary>
+        internal int FreeClicks { get; private set; }
+        private Key _shownFreeKey = (Key)(-1);
         private bool _drawn, _open, _pinned, _wasEnabled;
         private double _leftAt = -1;
         /// <summary>The ask of a moment ago (the native side confirms it within an update or two), and when it was made.</summary>
@@ -170,6 +176,22 @@ namespace FFXU.Runtime.UI.Battle
             // the key and the pad's L3 step forward too (as Settings › Controls lists them), each as a key cap
             _keyCap = Cap(_next, "battle-cameras-key");
             _padCap = Cap(_next, "battle-cameras-pad");
+            // Lane B528 item 3: the Free button, doing exactly what F does; lit while the battle's free camera is on.
+            // Not focusable, like the bar's other buttons: the bar never takes UI Toolkit's focus (the command window
+            // keeps its keys, and a focused button is clicked again by the confirm key's submit). Its keyboard and pad
+            // way is the key on its cap, as the next button's is for stepping.
+            _free = new Button { focusable = false, usageHints = UsageHints.DynamicColor, name = "battle-cameras-free" };
+            _free.AddToClassList("cam-button");
+            _free.AddToClassList("cam-free");
+            // Fix (lead 2): a label child beside the cap, like ArrowButton's glyph beside the next button's
+            // caps. Button.text would lay the cap over the built-in text ("F[F]e" at 1280x720).
+            _freeLabel = new Label { pickingMode = PickingMode.Ignore, name = "battle-cameras-free-label", text = "Free" };
+            _free.Add(_freeLabel);
+            _freeKeyCap = Cap(_free, "battle-cameras-free-key");
+            _shownFreeKey = FfxuKeys.KeyOf(FfxuAction.FreeCamera);
+            Ui.Text(_freeKeyCap, FfxuKeys.KeyName(_shownFreeKey));
+            _free.RegisterCallback<ClickEvent>(e => { if (e.button != 0) return; FreeClicks++; ToggleFree(); e.StopPropagation(); });
+            _bar.Add(_free);
             _auto = new Button { focusable = false, usageHints = UsageHints.DynamicColor, name = "battle-cameras-auto" };
             _auto.AddToClassList("cam-button");
             _auto.AddToClassList("cam-auto");
@@ -180,12 +202,21 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_tool, false);
         }
 
+        /// <summary>Lane B497: what the indicator and the bar's name say while the battle's camera is the player's.</summary>
+        // Lane B528 fix round 2: short enough that the lit bar clears the turn order's name tag at 1280x720
+        // (the long form ran over the "now" row's tag; the bar's own Free button says what is on).
+        internal const string FreeIndicator = "Camera · free", FreeName = "Free · Auto to go back";
+
         /// <summary>The bar's tool (indicator and bar), for the checks.</summary>
         internal VisualElement Tool => _tool;
         internal bool Drawn => _drawn;
         internal bool Open => _open;
         internal string Indicator => _indicator.text;
         internal string Name => _name.text;
+        /// <summary>Lane B528: the Free button's text ("Free" plus the bound key, as drawn).</summary>
+        internal string FreeText => _freeLabel.text + " " + _freeKeyCap.text;
+        /// <summary>The Free button, for the checks.</summary>
+        internal Button FreeButton => _free;
 
         /// <summary>A step button: its arrow; a click asks for the camera <paramref name="d"/> steps away.</summary>
         private Button ArrowButton(string style, string glyph, int d)
@@ -226,6 +257,12 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool GameMenuOpen(Snapshot s) => (s.Menus.MainMask & GameMenus) != 0;
 
         /// <summary>
+        /// Lane B497: whether the bar's Auto button is lit: only while the game's own camera is picked (Auto) and the
+        /// battle's free camera has not taken it (<paramref name="free"/>: "Camera · free" is not Auto).
+        /// </summary>
+        internal static bool AutoOn(bool free, int pick) => pick < 0 && !free;
+
+        /// <summary>
         /// Whether anything is drawn: the setting is on, a battle runs with its list read, nothing of the game's own is
         /// over it (a message window, the status line, one of its menus, the PC menu, the battle's end), and a camera of
         /// the list shows or one is picked. An action's own camera (no shot showing, nothing picked) hides it, as a
@@ -250,7 +287,9 @@ namespace FFXU.Runtime.UI.Battle
             // until it has gone four seconds without a reader)
             if (!enabled && _wasEnabled && c.Pick >= 0) c.PickShot(game, Auto);
             _wasEnabled = enabled;
-            bool show = Shown(enabled, s, c.HasList, c.Showing, c.Pick, c.Pending, statusLine);
+            // lane B497: the battle's free camera counts as a pick (the bar is the way back to the battle's cameras)
+            bool free = Cameras.CameraModes.BattleFreeNow;
+            bool show = Shown(enabled, s, c.HasList, c.Showing, c.Pick, c.Pending || free, statusLine);
             _drawn = show;
             if (!show)
             {
@@ -266,17 +305,26 @@ namespace FFXU.Runtime.UI.Battle
             int pick = _asked ?? c.Pick;
             int n = c.Shots.Count;
             // what is drawn: the ask (so a second step in the same update starts from it), the wait, the game's shot
-            long shown = (((long)(uint)c.Serial * 17 + (pick + 2)) * 2 + (c.Pending ? 1 : 0)) * (n + 1) + Math.Min(Math.Max(c.GameShot, 0), n);
+            long shown = ((((long)(uint)c.Serial * 17 + (pick + 2)) * 2 + (c.Pending ? 1 : 0)) * (n + 1) + Math.Min(Math.Max(c.GameShot, 0), n)) * 2
+                + (free ? 1 : 0);
             if (shown != _shown)
             {
                 _shown = shown;
                 string count = (pick + 1).ToString(CultureInfo.InvariantCulture) + " / " + n.ToString(CultureInfo.InvariantCulture);
-                Ui.Text(_indicator, pick >= 0 ? "Camera " + count + (c.Pending ? " …" : "") : "Camera · auto");
-                Ui.Text(_name, pick >= 0 && pick < n ? count + "   " + c.Shots[pick].Name
+                Ui.Text(_indicator, free ? FreeIndicator : pick >= 0 ? "Camera " + count + (c.Pending ? " …" : "") : "Camera · auto");
+                Ui.Text(_name, free ? FreeName : pick >= 0 && pick < n ? count + "   " + c.Shots[pick].Name
                     : "Auto   ·   " + c.Shots[Math.Min(Math.Max(c.GameShot, 0), n - 1)].Name);
-                _tool.EnableInClassList("cam-pick", pick >= 0);
+                _tool.EnableInClassList("cam-pick", pick >= 0 || free);
                 _tool.EnableInClassList("cam-wait", c.Pending);
-                _auto.EnableInClassList("cam-on", pick < 0);
+                _auto.EnableInClassList("cam-on", AutoOn(free, pick));
+                _free.EnableInClassList("cam-on", free);
+            }
+            // Lane B528: the Free button's key cap follows a rebind at once, as the next button's does.
+            Key freeKey = FfxuKeys.KeyOf(FfxuAction.FreeCamera);
+            if (freeKey != _shownFreeKey)
+            {
+                _shownFreeKey = freeKey;
+                Ui.Text(_freeKeyCap, FfxuKeys.KeyName(freeKey));
             }
             // this run's key (a rebind on Settings › Controls, or --bind, shows here at once)
             Key key = FfxuKeys.KeyOf(FfxuAction.CameraNext);
@@ -300,12 +348,32 @@ namespace FFXU.Runtime.UI.Battle
         {
             var c = _cameras;
             if (!c.HasList) return;
+            // lane B497: a camera of the battle's (or Auto) after the free camera: back to the battle's cameras, at the
+            // pick asked (the step key starts from the pick the free camera left)
+            if (Cameras.CameraModes.BattleFreeNow)
+            {
+                Cameras.CameraModes.DropBattleFree();
+                _shown = long.MinValue;
+            }
             int now = _asked ?? c.Pick;
             int next = d == 0 ? Auto : Stepped(now, c.Shots.Count, d);
             if (next == now && c.Pick == next) return;
             if (!c.PickShot(game, next)) return;
             _asked = next;
             _askedAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: the Free button: exactly what F does where it is pressed (CameraModes' one rule for
+        /// the key) -- the same step, the same refusal toast, and the battle's hold (or not) comes from it. With
+        /// nothing drawn there is nothing to do.
+        /// </summary>
+        internal void ToggleFree()
+        {
+            if (!_drawn) return;
+            if (Cameras.CameraModes.Instance is not { } modes) { _shown = long.MinValue; return; }
+            modes.ToggleBattleFree();
+            _shown = long.MinValue; // redraw the lit state at once
         }
 
         /// <summary>Every frame: the bar closes once the pointer has left it, and the key and the pad's L3 step forward.</summary>

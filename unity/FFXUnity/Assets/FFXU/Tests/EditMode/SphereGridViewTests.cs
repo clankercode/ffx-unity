@@ -1411,5 +1411,36 @@ namespace FFXU.Tests
             });
             Assert.That(allocLock, Is.EqualTo(0), "Steady frame with lock inspector open must allocate 0 GC blocks");
         }
+
+        [Test]
+        public void HaltingARunWithEscapeOrStopToastsStoppedNotCancelled()
+        {
+            // Owner check 456: Stop / Esc during a Move & Sweep run says "Stopped"; closing the Auto-fill preview is unchanged.
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = view.Board;
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01);
+            board.SetKind(1, bits: 0x0001, amount: 4, command: 0, glyph: 0x02);
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 1);
+            board.AddNode(60, 0, kind: 1);
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            board.AddSphere(0x2046, sphereId: 0, count: 5, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, MakeTestUiText());
+
+            view.InspectNodeForTest(2);
+            Assert.That(view.StartSweepForTest(), Is.True, "a sweep run is under way");
+            Assert.That(view.DriverActive, Is.True);
+            Assert.That(view.HandleEscape(), Is.True);
+            Assert.That((string)type.GetField("_lastToastShown", Flags).GetValue(view), Is.EqualTo("Stopped"));
+        }
     }
 }

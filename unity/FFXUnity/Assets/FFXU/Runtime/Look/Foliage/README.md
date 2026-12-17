@@ -95,6 +95,64 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
 - **Hanging and climbing vines (`FloraVines`, `Hidden/FFXU/Look/FloraVine`, `FloraTextures.VineAtlas`)**: Generates vertical hanging strands, overhead catenary garlands and surface-hugging climbing vines in naturally wooded rooms from branch/arch undersides, tall canopy vertices and steep trunks/rock walls. Every hanging/catenary vine enforces strict walk-path headroom (`>= 3.6 m` within `2.6 m` of the walk mesh) and water clearance; every climbing vine snaps each upward step to solid trunk/rock triangles via a 3D spatial grid and stops cleanly when a surface ends. Drawn in one combined procedural mesh in `FloraDrawPass` with distance fade and Low-quality density scaling.
 - **Settings & flags**: `Vines: Off / On` (`--vines=on|off`) and `Path detail: Off / On` (`--path-detail=on|off`) under Settings › Graphics, live-switchable (B67) and greyed/Off in Classic.
 
+## The scene classifier (lane B404 `macalania-flora`, 2026-12-17)
+
+The rules above read green: Macalania's blue crystal leaves, ice ground and crystal-wood trunks failed every one of
+them, so its woods were not even a "natural" room. `Look/Flora/SceneClassifier.cs` is the general step under every
+region's flora: it sorts each material of a room into a kind of surface from what the material draws as, what its
+texture looks like and where its geometry sits against the walk mesh, never from a list of rooms:
+
+- **Kinds**: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal, ice, wood, paving);
+  wall, trunk, mound (low lumps with an unpatterned texture: roots, root mounds, boulders; straight bands or a
+  mirrored motif mean built trim, which is a prop), canopy, crystal tree, crystal foliage, undergrowth, prop.
+- **Facts per material** (metres): height range and width, upright share, level area, welded islands (count and the
+  median height, width and triangles of a piece), the median height above and distance from the walk mesh, the
+  texture's mean colour, hue and saturation, cut share and raggedness, and the material's effects (water, additive,
+  blended, scrolling, the game's ice shader, the runtime's sky test).
+- **Per spot** (`ScenePatchRules.Density`): none on the walk mesh, rising past its edge, fuller off to the sides than
+  along the camera's line, thinner near the camera, none on steep faces.
+- **Exceptions**: one small table (`SceneClassifier.Exceptions`), empty: every misreading so far was a rule to fix.
+
+`tools/scene-census.py` applies the same rules to every 3D room offline (`docs/scene-census.md`: counts per kind per
+region and per room; contact sheets with `--sheets`). What a look over the sheets found: Macalania's woods now read
+as crystal ground, mounds (roots), crystal-wood trunks (stacked segments), crystal trees and crystal foliage; the lake and road
+(`maca`) as ice ground and mounds; the leftover large props there are the bark walkways and crystal arches (built
+things, correctly not ground or plants). Kilika, Besaid and the Moonflow keep their green kinds. Two yellow-green
+ground textures (`djyt00`, `mihn05`) sit on the green rule's edge (hue 55) and read as grass.
+A bank of roots or rocks made of 40 or more welded pieces, each at least a metre tall and across and none of them
+a bare quad, is a mound too (`IsBank`): the spring's root banks (`mcfr03`, `mcfr04`, `mcfr12`, `mcfr13`) and a few
+Moonflow, Djose, Guadosalam and Calm Lands root banks; nothing in Kilika, Luca or the airship moved.
+`FloraRegions` picks a region's flora set from the room's region (`RoomGraphRegions`); only Macalania has one so far.
+
+### The Macalania set (`Look/Flora/FloraMacalania.cs`, `FloraCrystal.shader`)
+
+Five original faceted pieces, at most 48 triangles each, instanced: crystal-leaf ground cover (rosettes), tall
+crystal sprays, small luminous flowers, ice and crystal shards gathered at the walk mesh's edge, and motes drifting
+over the ground and still water. They grow only on the ground kinds the classifier names (crystal, ice, soil, rock,
+mounds), never on the walked floor. Density falls off near the path and the camera and rises at the sides and in the
+distance; ground far below the walk (mcfr00's lower forest floor, 10 m down) gets about a third. Towards the camera
+each rooted piece leaves once it would cover 12-24% of the view's height (its own share, by seed), so the foreground
+keeps a few small pieces and none stands between the camera and the path; a mote never grows past a spark of about 1%
+of the view and keeps 3-8 m clear of the lens. Every piece wears a window of one of the room's own textures (round
+4): the worker's 64² probe tile of each crystal and ground texture gives up to six square windows, 3/8 of the
+texture wide, the most opaque and brightest first (`TextureWindows`), and the texture's glow (the mean of its
+brightest tenth). Each piece projects its faces onto its window (`PieceData.Uvs`); draws go per kind and texture
+(`BuiltData.Groups`), each with the material's own `_Tex`, colour, emissiveness and scroll. The piece's colour tints
+the texel by its ratio to a mean (hue kept): leaves, sprays and flowers against the texture's mean, so the lit
+windows read luminous like the room's crystal cards; shards against the mean of the windows they wear (`Worn`), so
+they average to their ground. Light comes from the ground's baked vertex colour, raised toward the light the room
+bakes into its own crystal cards (`Lift`, never darker; leaves .7, shards .3), and the rim, back light, glint and tip
+glow take the texture's own glow colour, scaled by that light, so a
+piece in a dark hollow is never brighter than its place. Sway comes from the room's wind (`FoliageWindTable`, calm in
+`mcfr`). The vines (`FloraVine.shader`) take the region's leading crystal texture: the atlas gives the leaf's shape
+and a soft vein shading, the room texture (`_Tex` window) its surface, and its glow shines toward the tip; a strand
+that would fill the view fades (`FloraViewFade`); Kilika's vines keep their look. Story rooms use no flag: the set
+reads only the room's geometry, so every visit to a room looks the same.
+
+Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-set=default` (the general flora
+in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per
+material: kind, facts, pieces). `--foliage-cost` adds a last `+crystal` phase in a room with a region set.
+
 ## Settings and flags
 
 - "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.

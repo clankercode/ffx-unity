@@ -99,6 +99,22 @@ namespace FFXU.Modding
             internal string CachedUpperSrc, CachedUpper;
             internal float MeasuredWidth;
             internal float SuffixMeasuredWidth;
+            // Lane B494: the watermark warm-up's cached upper- and lower-case forms of the text
+            internal string WarmUpperSrc, WarmUpper, WarmLowerSrc, WarmLower;
+            // Lane B494: the watermark text and font its label was prepared for (or, under --no-watermark-prepare, whose
+            // preparation was skipped), whether the probe of its first real draw ran, and the warm-up tick it was last
+            // placed on
+            internal string PreparedSrc, PreparedFont;
+            internal bool PreparedUpper, PreparedDrawn;
+            // Lane B521 (items 2, 6): the count a count-watermark was prepared for; the warm text's flag.
+            internal int PreparedCount = int.MinValue;
+            internal bool WarmDone;
+            internal int WarmGen;
+            internal string WarmDoneFont, WarmDoneText;
+            internal bool WarmDoneCount;
+            internal int WmPlacedTick = -1;
+            // Lane B494 (its review): the pooled label made for this word by its preparation, which its draws take
+            internal PooledLabel PreparedLabel;
         }
 
         private sealed class GradSlice
@@ -135,6 +151,9 @@ namespace FFXU.Modding
             internal float StrokeSize = -1f;
             internal float HaloRadius = -1f;
             internal uint HaloColor = uint.MaxValue;
+            // Lane B494 (its review): the watermark word whose label this is (prepared for it, or being drawn on it);
+            // null for any other label. Left to that word unless nothing else is free.
+            internal TextState ReservedFor;
         }
 
         private sealed class HudOverlayCanvas : VisualElement
@@ -284,16 +303,23 @@ namespace FFXU.Modding
 
         public ModHudView(ModHost host) => _host = host;
 
-        private bool Attach()
+        // Lane B521 (item 1): Attach split so a test can re-attach. FindHudRoot finds the live document's safe area;
+        // BuildLayers builds the view's layers on a root.
+        private bool FindHudRoot(out VisualElement root, out VisualElement safeArea)
         {
-            if (_rootLayer != null && _rootLayer.panel != null) return true;
-            if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
-            if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) < 0) return false;
+            root = null; safeArea = null;
+            if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } r) return false;
+            if (ui.SafeArea is not { } sa || r.IndexOf(sa) < 0) return false;
+            root = r; safeArea = sa;
+            return true;
+        }
+
+        private void BuildLayers(VisualElement parent)
+        {
+            _rootLayer?.RemoveFromHierarchy();
             _rootLayer = new VisualElement { name = "mod-hud-root", pickingMode = PickingMode.Ignore };
             _rootLayer.style.position = Position.Absolute;
             _rootLayer.style.left = 0; _rootLayer.style.top = 0; _rootLayer.style.right = 0; _rootLayer.style.bottom = 0;
-            UiOrder.AddUnderGameUi(root, _rootLayer);
-            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             _canvas = new HudMeshCanvas();
             _rootLayer.Add(_canvas);
             _underLabelLayer = new VisualElement { name = "mod-hud-under-labels", pickingMode = PickingMode.Ignore };
@@ -307,10 +333,48 @@ namespace FFXU.Modding
             _rootLayer.Add(_labelLayer);
             _frontCanvas = new HudOverlayCanvas();
             _rootLayer.Add(_frontCanvas);
+            if (parent != null) parent.Add(_rootLayer);
             _labels.Clear();
             _underLabels.Clear();
+            // Lane B494 (its review): the pools are new, so no word has a prepared label any more: each is prepared
+            // again before it next shows
+            foreach (var pair in _texts)
+            {
+                pair.Value.PreparedLabel = null;
+                pair.Value.PreparedSrc = null;
+            }
             _hudVersion = -1;
+        }
+
+        /// <summary>The view's layer is in a panel: the document it was built under is still alive.</summary>
+        private bool Attached => _rootLayer != null && _rootLayer.panel != null;
+
+        private bool Attach()
+        {
+            if (Attached) return true;
+            return FindHudRoot(out var root, out _) && AttachTo(root);
+        }
+
+        // Lane B521 (item 1), its review: the player's attach once the root is known. The layers are built again and put
+        // under the game's UI. Attach comes here with the live document's root and the test seam (ReattachForTest) with
+        // one of its own: the two differ in that lookup only.
+        private bool AttachTo(VisualElement root)
+        {
+            BuildLayers(null);
+            UiOrder.AddUnderGameUi(root, _rootLayer);
+            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             return true;
+        }
+
+        /// <summary>
+        /// Lane B521 (item 1): the player's attach (<see cref="Attach"/>) on a root the test gives. While the view's
+        /// layer is still in a panel it builds nothing, as in the player; once its panel is gone (the document was
+        /// rebuilt) the next call builds the layers again under this root.
+        /// </summary>
+        public bool ReattachForTest(VisualElement root)
+        {
+            if (Attached) return true;
+            return AttachTo(root);
         }
 
         private double AdvanceClock(double wallNow, bool paused, out double dt)
@@ -419,6 +483,7 @@ namespace FFXU.Modding
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
+            WarmWatermarkFonts(); // lane B494: before anything is placed, a few glyphs per frame
 
             _canvasW = _rootLayer.layout.width;
             _canvasH = _rootLayer.layout.height;
@@ -615,6 +680,7 @@ namespace FFXU.Modding
                 {
                     var gs = _followGroups[_followOut[i].Slot];
                     DrawGroup(gs, animNow, dt, gs.Alpha * gs.FollowAlpha, ref anyGlass, ref shownBars, ref shownPlates);
+                    PrepareWatermarkLabel(gs);
                 }
             }
 
@@ -624,6 +690,7 @@ namespace FFXU.Modding
                 var g = groups[i];
                 if (g.Follow >= 0 || !_groups.TryGetValue(g, out var gs) || !gs.Shown) continue;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+                PrepareWatermarkLabel(gs);
             }
 
             // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
@@ -1525,14 +1592,8 @@ namespace FFXU.Modding
 
             if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(t.Suffix)) return;
 
-            float fontSize = Mathf.Max(10f, t.Size * s);
-            float ls = t.LetterSpacing * s;
-            bool isCinzel = IsCinzelFont(t.Font);
+            TextMetrics(t, gs, out float fontSize, out float ls, out bool isCinzel, out float x, out float y);
             float baseRatio = isCinzel ? 0.97f : 0.94f;
-            float x = t.Align == 1 ? gr.x + gr.width * 0.5f + t.X * s
-                    : t.Align == 2 ? gr.xMax + t.X * s
-                    : gr.x + t.X * s;
-            float y = gr.y + t.Y * s;
 
             // Right-aligned suffix (e.g. " / 33,000")
             float suffixW = 0f;
@@ -1594,10 +1655,13 @@ namespace FFXU.Modding
             uint gLow = t.ColorLow != 0 ? t.ColorLow : HudGeom.MixRgb(drawColor, t.ColorBottom, 0.80f);
             if (countAlpha > 0.005f)
             {
+                long firstDraw = t.Watermark ? BeginFirstDrawProbe(ts) : 0; // lane B494: once, after a preparation
                 float mw = PlaceLabel(text, t.Font, drawSize, ls * textScale, drawColor, effAlpha * countAlpha,
                     drawX, y - drawSize * baseRatio + textDy, t.Align, t.Outline, t.Watermark, 1f, 1f, 0f,
-                    useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark);
+                    useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark, word: t.Watermark ? ts : null);
                 if (mw > 1f) ts.MeasuredWidth = mw;
+                if (t.Watermark) ts.WmPlacedTick = _warmTick; // lane B494: a watermark drawn this frame is not prepared
+                EndFirstDrawProbe(ts, text, firstDraw);
             }
 
             // Optional flanking tapered rules with diamonds and quadratic Bezier curls
@@ -1996,17 +2060,39 @@ namespace FFXU.Modding
         private float PlaceLabel(string text, string font, float size, float ls, uint rgb, float alpha,
             float x, float y, int align, bool outline, bool watermark, float sx, float sy, float maxW,
             bool gradient = false, uint colorMid = 0, uint colorLow = 0, uint colorBot = 0,
-            bool underLayer = false, float haloRadius = 0f, uint haloColor = 0)
+            bool underLayer = false, float haloRadius = 0f, uint haloColor = 0, TextState word = null)
         {
             if (string.IsNullOrEmpty(text) || alpha <= 0.002f) return 0f;
             var pool = underLayer ? _underLabels : _labels;
             var layer = underLayer ? _underLabelLayer : _labelLayer;
             PooledLabel pl = null;
-            for (int i = 0; i < pool.Count; i++)
-                if (!pool[i].Used) { pl = pool[i]; break; }
+            if (watermark && word != null)
+            {
+                // Lane B494: the label prepared for this word (PrepareWatermarkLabel) is the one its draws take, so its
+                // first draw makes nothing
+                var own = word.PreparedLabel;
+                if (own != null && !own.Used && own.Watermark
+                    && string.Equals(own.Text, text, StringComparison.Ordinal) && string.Equals(own.Font, font, StringComparison.Ordinal))
+                    pl = own;
+            }
+            if (pl == null)
+            {
+                bool full = pool.Count >= MaxPooledLabels;
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    var candidate = pool[i];
+                    if (candidate.Used) continue;
+                    // Lane B494 (its review): a label kept for another watermark word is taken by one only when nothing
+                    // else is free (a label of any other kind takes any free label, as before)
+                    if (watermark && !full && candidate.ReservedFor != null && candidate.ReservedFor != word) continue;
+                    pl = candidate;
+                    break;
+                }
+            }
             if (pl == null)
             {
                 if (pool.Count >= MaxPooledLabels) return 0f;
+                if (watermark) WatermarkLabelsMade++;
                 var c = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
                 c.style.position = Position.Absolute;
                 c.style.left = 0; c.style.top = 0;
@@ -2018,6 +2104,18 @@ namespace FFXU.Modding
                 layer.Add(c);
                 pl = new PooledLabel { Container = c, Stroke = stroke, Fill = fill };
                 pool.Add(pl);
+            }
+            // Lane B494 (its review): a watermark word keeps the label placed for it (its preparation's, then its draws'),
+            // and lets its last one go; a label taken from another word is no longer that word's: it is prepared again
+            // before it next shows
+            var keeper = pl.ReservedFor;
+            if (keeper != null && keeper != word) keeper.PreparedLabel = null;
+            pl.ReservedFor = word;
+            if (word != null)
+            {
+                var last = word.PreparedLabel;
+                if (last != null && last != pl && last.ReservedFor == word) last.ReservedFor = null;
+                word.PreparedLabel = pl;
             }
             pl.Used = true;
 
@@ -2039,6 +2137,10 @@ namespace FFXU.Modding
                 pl.Font = font;
                 fontDef = watermark ? ModFontRegistry.ResolveWatermark(font) : ModFontRegistry.Resolve(font);
             }
+            // Lane B494: a watermark new to this label draws with every glyph in place: the warm-up (WarmWatermarkFonts)
+            // added them frames ago, and what it had not finished is added here, at once.
+            if (watermark && (needFont || textChanged) && ModFontRegistry.WarmWatermark(font, text, 0, onDraw: true) > 0)
+                NoteWarmFont(font);
             if (textChanged) pl.Text = text;
             if (sizeChanged) pl.Size = size;
             if (lsChanged) pl.Ls = ls;
@@ -2148,6 +2250,7 @@ namespace FFXU.Modding
                         pl.WatermarkCopies[ri] = rl;
                     }
                     wmCreated = true;
+                    WatermarkRingSetsMade++;
                 }
                 bool wmFull = wmCreated || watermarkChanged;
                 // Lane B429: the text shader draws a glyph's face crisp, so the SDF shadows only soften its edges;
@@ -2447,6 +2550,24 @@ namespace FFXU.Modding
             string.Equals(font, "cinzel", StringComparison.OrdinalIgnoreCase)
             || string.Equals(font, "cinzel-bold", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// How large a text draws at its full size and where: DrawText and (lane B494) the warm-up's preparation of a
+        /// watermark both take it from here, so a prepared label has the place and size of its first real draw.
+        /// </summary>
+        private static void TextMetrics(ModHudText t, GroupState gs, out float fontSize, out float ls, out bool isCinzel,
+            out float x, out float y)
+        {
+            float s = gs.Scale;
+            Rect gr = gs.DrawnRect;
+            fontSize = Mathf.Max(10f, t.Size * s);
+            ls = t.LetterSpacing * s;
+            isCinzel = IsCinzelFont(t.Font);
+            x = t.Align == 1 ? gr.x + gr.width * 0.5f + t.X * s
+                : t.Align == 2 ? gr.xMax + t.X * s
+                : gr.x + t.X * s;
+            y = gr.y + t.Y * s;
+        }
+
         private static float ComputeTextScale(ModHudText t, Rect gr, float s, string str, float fontSize, float ls, bool isCinzel, out float estW)
         {
             estW = HudGeom.EstimateTextWidth(str, fontSize, ls, isCinzel);
@@ -2648,7 +2769,15 @@ namespace FFXU.Modding
 
             _goneTexts.Clear();
             foreach (var t in _texts.Keys) if (!ContainsRef(_host.HudTexts, t)) _goneTexts.Add(t);
-            for (int i = 0; i < _goneTexts.Count; i++) _texts.Remove(_goneTexts[i]);
+            for (int i = 0; i < _goneTexts.Count; i++)
+            {
+                // Lane B494 (its review): the label kept for a word that is gone (a reload made a new model) is free
+                // for the next one, so a reload does not leave a label behind each time
+                if (_texts.TryGetValue(_goneTexts[i], out var gone) && gone.PreparedLabel != null
+                    && gone.PreparedLabel.ReservedFor == gone)
+                    gone.PreparedLabel.ReservedFor = null;
+                _texts.Remove(_goneTexts[i]);
+            }
             for (int i = 0; i < _host.HudTexts.Count; i++)
             {
                 var t = _host.HudTexts[i];
@@ -3225,18 +3354,8 @@ namespace FFXU.Modding
         /// <summary>EditMode-safe attachment to a synthetic root VisualElement without needing a UIDocument.</summary>
         public void AttachForTest(VisualElement root, float canvasW, float canvasH)
         {
-            Dispose();
-            _rootLayer = new VisualElement { name = "mod-hud-root-test", pickingMode = PickingMode.Ignore };
-            _canvas = new HudMeshCanvas();
-            _rootLayer.Add(_canvas);
-            _underLabelLayer = new VisualElement { name = "mod-hud-under-labels-test", pickingMode = PickingMode.Ignore };
-            _rootLayer.Add(_underLabelLayer);
-            AttachBadgeLayer();
-            _labelLayer = new VisualElement { name = "mod-hud-labels-test", pickingMode = PickingMode.Ignore };
-            _rootLayer.Add(_labelLayer);
-            _frontCanvas = new HudOverlayCanvas();
-            _rootLayer.Add(_frontCanvas);
-            root?.Add(_rootLayer);
+            BuildLayers(root);
+            _overResults = false;
             _canvasW = canvasW;
             _canvasH = canvasH;
             _hudVersion = -1;
@@ -3253,6 +3372,7 @@ namespace FFXU.Modding
             double animNow = AdvanceClock(now, false, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
+            WarmWatermarkFonts();
             ConsumeFloats(animNow, battle);
             ConsumeFloatWords(animNow, battle);
             if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
@@ -3287,6 +3407,7 @@ namespace FFXU.Modding
                 gs.DrawnRect = target;
                 gs.Shown = true;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+                PrepareWatermarkLabel(gs);
             }
             DrawFloatWords(false, scale, animNow, dt);
             for (int i = 0; i < _labels.Count; i++)
@@ -3330,6 +3451,18 @@ namespace FFXU.Modding
                 }
             }
             return false;
+        }
+
+        /// <summary>Lane B494 (its review): EditMode count of the under layer's labels placed this frame for a word.</summary>
+        public int ActiveWatermarkLabelCountForTest(string text)
+        {
+            int n = 0;
+            for (int i = 0; i < _underLabels.Count; i++)
+            {
+                var pl = _underLabels[i];
+                if (pl.Used && string.Equals(pl.Text, text, StringComparison.Ordinal)) n++;
+            }
+            return n;
         }
 
         /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
@@ -3409,9 +3542,20 @@ namespace FFXU.Modding
             _rootLayer?.RemoveFromHierarchy();
             _rootLayer = _underLabelLayer = _labelLayer = null;
             _overResults = false;
+            // Lane B521 (its review): the warm-up's bookkeeping goes with the view: no font name is kept, and a
+            // re-attached view starts no report of an earlier warm-up
+            _warmFonts.Clear();
+            _warmBusy = _warmQuiet = false;
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();
+            // Lane B494 (its review): the probes' recorders go with the view, and a probe still counting stops here
+            for (int i = 0; i < _probes.Length; i++)
+            {
+                if (_probes[i].Work.Valid) _probes[i].Work.Dispose();
+                if (_probes[i].Wait.Valid) _probes[i].Wait.Dispose();
+                _probes[i] = default;
+            }
             ModFontRegistry.ClearCache();
         }
     }
