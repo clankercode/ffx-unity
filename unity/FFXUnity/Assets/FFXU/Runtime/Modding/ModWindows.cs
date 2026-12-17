@@ -62,6 +62,14 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
+            /// <summary>B464 review: the cascade offset walked to when the stepped window would cover a title bar
+            /// (<see cref="ClearOfTitleBars"/>), and what it was computed from.</summary>
+            internal Vector2 CascadeOff;
+            internal uint CascadeSig;
+            internal bool CascadeCached;
+            /// <summary>B464 review: the frame of a max-height window outside the content that max-height limits (its
+            /// padding and border), as the window's last layout resolved it (<see cref="CapFor"/>).</summary>
+            internal float CapChrome;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -85,6 +93,7 @@ namespace FFXU.Modding
         private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(32);
         private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
         private readonly List<Rect> _placedAnchored = new List<Rect>(8);
+        private readonly Rect[] _cascadeHolders = new Rect[CascadeMaxHolders];
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private readonly float[] _colWidths = new float[ModHost.MaxTableColumns];
         private VisualElement _safe, _full, _overPassword, _overSphere, _overPc;
@@ -256,6 +265,12 @@ namespace FFXU.Modding
                         v.Drag?.Cancel();
                         if (_draggingView == v) _draggingView = null;
                         v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default;
+                        // B464 review: a cascade step is where the window was put beside a neighbour, not where it sits.
+                        // Hidden, it is back on its anchor: shown again as the first of its anchor (the neighbour closed
+                        // meanwhile), it must not keep the old step.
+                        if (!w.HasDragPos)
+                            v.Root.style.translate = AnchoredTranslate(w.Anchor, Vector2.zero, Vector2.zero);
+                        v.CascadeCached = false;
                     }
                     SyncHover();
                 }
@@ -384,25 +399,43 @@ namespace FFXU.Modding
         /// its 4 px gap + 8 px of top padding) plus the [×], so the window behind keeps both on show (B464).</summary>
         private const float CascadeStep = 40f;
 
+        /// <summary>The top of a framed window that holds its title and its [×] (title 16 px + its 4 px gap + 8 px of top
+        /// padding): what a later window on the same anchor must leave on show.</summary>
+        internal const float TitleBand = 28f;
+
+        /// <summary>How many windows behind one cascading window are kept to a tick (more on one anchor is not a case anyone lays out).</summary>
+        private const int CascadeMaxHolders = 16;
+
+        /// <summary>Room the walk (<see cref="ClearOfTitleBars"/>) leaves between the window and a title bar it came past:
+        /// a window this close to one counts as on it, so two windows of a stack end apart, not edge to edge.</summary>
+        private const float CascadeGap = 8f;
+
         /// <summary>
         /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
         /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
         /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
         /// player has dragged is left where they put it, and does not count as holding the anchor. Not the
         /// <c>avoid_hud</c> opt-in: every anchored window does this.
+        /// Review: when that step, clamped, would cover the title bar of a window it steps from, the window walks
+        /// along x instead (<see cref="ClearOfTitleBars"/>).
         /// </summary>
         private bool CascadeAnchored(View v, int index, out Rect placedLocal)
         {
             placedLocal = default;
             var w = v.Window;
             if (w.HasDragPos) return false;
-            int taken = 0;
+            int taken = 0, holders = 0;
             var windows = _host.Windows;
             for (int j = 0; j < index; j++)
             {
                 var o = windows[j];
                 if (o.Follow >= 0 || o.HasDragPos || o.Anchor != w.Anchor) continue;
                 if (!_views.TryGetValue(o, out var ov) || !ov.Shown) continue;
+                if (taken < CascadeMaxHolders)
+                {
+                    var held = HeldRect(o, ov);
+                    if (held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
+                }
                 taken++;
             }
             if (taken == 0)
@@ -439,6 +472,7 @@ namespace FFXU.Modding
                     new Rect(baseRect.x + off.x, baseRect.y + off.y, baseRect.width, baseRect.height), viewport);
                 newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
             }
+            newOff = ClearOfTitleBars(v, baseRect, newOff, viewport, dir, holders);
             if (!v.HasAppliedAvoid || (newOff - v.AppliedAvoidOffset).sqrMagnitude > 0.01f)
             {
                 v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
@@ -457,6 +491,89 @@ namespace FFXU.Modding
             int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
             return new Vector2(col == 2 ? -1f : 1f, row == 2 ? -1f : 1f);
         }
+
+        /// <summary>Where a shown window that holds its anchor sits in its layer: its base rect and the offset the cascade
+        /// or the HUD avoidance gave it (<see cref="View.Root"/>'s layout is the rect before that offset).</summary>
+        private static Rect HeldRect(ModWindow o, View ov)
+        {
+            var r = AnchoredBaseRect(o.Anchor, ov.Root.layout);
+            return ov.HasAppliedAvoid ? new Rect(r.x + ov.AppliedAvoidOffset.x, r.y + ov.AppliedAvoidOffset.y, r.width, r.height) : r;
+        }
+
+        /// <summary>How much of the title bars (<see cref="TitleBand"/>) of the first <paramref name="holders"/> windows of
+        /// <c>_cascadeHolders</c> the window at <paramref name="offset"/> covers, in square pixels, a window within
+        /// <see cref="CascadeGap"/> of a title bar's side counting as on it.</summary>
+        private float TitleAreaCovered(Rect baseRect, Vector2 offset, int holders)
+        {
+            float x0 = baseRect.x + offset.x, y0 = baseRect.y + offset.y;
+            float x1 = x0 + baseRect.width, y1 = y0 + baseRect.height;
+            float area = 0f;
+            for (int i = 0; i < holders; i++)
+            {
+                var h = _cascadeHolders[i];
+                float ox = Mathf.Min(x1, h.xMax + CascadeGap) - Mathf.Max(x0, h.x - CascadeGap);
+                float oy = Mathf.Min(y1, h.y + Mathf.Min(TitleBand, h.height)) - Mathf.Max(y0, h.y);
+                if (ox > 0f && oy > 0f) area += ox * oy;
+            }
+            return area;
+        }
+
+        /// <summary>
+        /// Review of lane B464: the diagonal step, once the layer's edge has clamped it, is no step for windows nearly
+        /// as tall as the layer. The editor's three (320, 460 and 480 px wide, 696 of 720 px tall) each came back onto
+        /// the one before it, its title bar and [×] under it; at 1080 px the chart buried the manager the same way.
+        /// When <paramref name="diagonal"/> covers the title bar of a window behind, the window walks along x instead, a
+        /// <see cref="CascadeStep"/> at a time: toward the free side of the screen first, then the other way, to the first
+        /// place where every title bar behind it is on show, or where none is, to the place with the most of them on show.
+        /// The walk runs again only when the windows behind, the layer or this window's own size change: an idle frame
+        /// costs the cascade one pass over the windows behind it, as before.
+        /// </summary>
+        private Vector2 ClearOfTitleBars(View v, Rect baseRect, Vector2 diagonal, Rect viewport, Vector2 dir, int holders)
+        {
+            if (holders == 0) return diagonal;
+            float total = 0f;
+            uint sig = Mix(Mix(Mix(0x811C9DC5u, baseRect), viewport), holders);
+            for (int i = 0; i < holders; i++)
+            {
+                var h = _cascadeHolders[i];
+                total += h.width * Mathf.Min(TitleBand, h.height);
+                sig = Mix(sig, h);
+            }
+            if (TitleAreaCovered(baseRect, diagonal, holders) <= 0.5f)
+            {
+                v.CascadeCached = false;
+                return diagonal;
+            }
+            if (v.CascadeCached && v.CascadeSig == sig) return v.CascadeOff;
+
+            float bestClear = total - TitleAreaCovered(baseRect, diagonal, holders);
+            Vector2 best = diagonal;
+            float wantClear = total - 0.5f;
+            int steps = (int)(viewport.width / CascadeStep) + 2;
+            for (int side = 0; side < 2 && bestClear < wantClear; side++)
+            {
+                float sx = side == 0 ? dir.x : -dir.x;
+                for (int k = 1; k <= steps && bestClear < wantClear; k++)
+                {
+                    float want = baseRect.x + CascadeStep * k * sx;
+                    var rect = HudAvoidance.ClampToViewport(new Rect(want, baseRect.y + diagonal.y, baseRect.width, baseRect.height), viewport);
+                    var at = new Vector2(rect.x - baseRect.x, rect.y - baseRect.y);
+                    float clear = total - TitleAreaCovered(baseRect, at, holders);
+                    if (clear > bestClear + 0.5f) { bestClear = clear; best = at; }
+                    if (Mathf.Abs(rect.x - want) > 0.01f) break; // at the layer's edge: a further step lands here again
+                }
+            }
+            v.CascadeOff = best;
+            v.CascadeSig = sig;
+            v.CascadeCached = true;
+            return best;
+        }
+
+        // A quarter of a pixel is a change here: a window eased along by the HUD avoidance mixes a new value a frame
+        // until it settles, and anything stiller does not.
+        private static uint Mix(uint h, Rect r) => Mix(Mix(Mix(Mix(h, r.x), r.y), r.width), r.height);
+        private static uint Mix(uint h, float f) => (h ^ (uint)(int)Mathf.Round((f + 8192f) * 4f)) * 16777619u;
+        private static uint Mix(uint h, int i) => (h ^ (uint)i) * 16777619u;
 
         private void AvoidAnchored(View v, bool battle)
         {
@@ -653,6 +770,7 @@ namespace FFXU.Modding
             v.AvoidPlaced = false;
             v.AppliedAvoidOffset = default;
             v.HasAppliedAvoid = false;
+            v.CascadeCached = false;
             var layer = LayerFor(w);
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
@@ -701,8 +819,8 @@ namespace FFXU.Modding
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             if (w.MaxHeight > 0f)
             {
-                float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
-                st.maxHeight = cap;
+                float room = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
+                st.maxHeight = CapFor(v, room);
                 v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
             }
             else st.maxHeight = new StyleLength(StyleKeyword.None);
@@ -936,6 +1054,15 @@ namespace FFXU.Modding
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
+        /// <summary>
+        /// B464 review: what the content of a max-height window may be. UI Toolkit's max-height is the content box: the
+        /// frame's padding and border come on top, so a window capped at "its layer − 24" was taller than that by its
+        /// frame (the rule-flow chart stood 717 px in a 720 px layer, 3 px from its bottom edge). The frame's height, as
+        /// the last layout resolved it (<see cref="ClampDraggedOrHeight"/>), comes off the room first: the window whole
+        /// is at most the room.
+        /// </summary>
+        private static float CapFor(View v, float room) => Math.Max(40f, Math.Max(40f, room) - v.CapChrome);
+
         private void ClampDraggedOrHeight(View v)
         {
             var w = v.Window;
@@ -949,10 +1076,17 @@ namespace FFXU.Modding
             if (!layerChanged && !winChanged) return;
             v.ClampedLayerSize = layerSize;
             if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
+            if (w.MaxHeight > 0f)
+            {
+                // B464 review: the frame this layout resolved, and the cap as the room less it (the frame changes with
+                // the look: 22 px in Remastered, 20 in Classic)
+                var rs = v.Root.resolvedStyle;
+                v.CapChrome = rs.paddingTop + rs.paddingBottom + rs.borderTopWidth + rs.borderBottomWidth;
+                float cap = CapFor(v, Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f)));
+                if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
+            }
             if (layerChanged && w.MaxHeight > 0f)
             {
-                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
-                if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
                 for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
                 {
                     if ((v.Kinds[i] == ModItemKind.Cards || v.Kinds[i] == ModItemKind.Table) && w.Items[i].MaxHeight > 0
