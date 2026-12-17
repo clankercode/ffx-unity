@@ -23,3 +23,20 @@ results". The lane reverted everything (no FXBV version 7, no ABI bump; B461's c
 Follow-up: find a real "a battle stands behind the results" signal: who started the exchange screen (a field
 script's treasure native vs `TkBtlEndCtrl`), or the battle module still allocated while it shows. The chest sweep
 (`chest-sweep.patch`, recipe in the report) reaches a full-bag equipment chest on devsave 32.
+- B437 option B (owner check 439, 2026-12-17): the owner said no; keep the original look. No cut-outs for painted
+  counters; the 20-room option is closed.
+
+## B491 boss-bars-nits: LANDED d260d0539 (lane 9cd1eb44a)
+B429 follow-ups 2, 3, 5, 9. The FINAL FORM watermark box is padded by its outer ring and text shadow, derived from
+the same values the drawing uses (39d063b79); a test pins the bundled Cinzel font's advance table to its `hmtx`
+(f0c74ed10); the boss plate's name path allocates 0 B per update at 720p and 1080p (d11b2bd5a); the self-test logs a
+per-phase hitch line (c6b635b60). Opus-medium review: land with follow-ups, fixes 4ebdd04ce (a reused label whose
+pad changed at the same place kept the old offset) and f981b32f2 (dropped the lane's boot warm-up of the two UI
+filter shaders: it warmed only no-keyword variants, cost 1.1-13.6 ms at boot and bought nothing; first frames
+18-33 ms with or without). Review 90/90; batch 114 post-land compile ok, EditMode 89/90 with one inconclusive (TextCoreTestFonts: the owner's
+live player saved its settings mid-test), which passed alone 7/7. Owner check 448. Follow-ups:
+1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work) is most likely
+   `ModFontRegistry.ResolveWatermark("cinzel")` creating a 1024x1024 SDFAA font asset and rasterising its glyphs on
+   first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
+   re-measure with the hitch line.
+2. The blur's cost while the watermark shows was not measured.
