@@ -142,6 +142,8 @@ check() {
     local host=$1 pid
     if [[ $host == local-box ]]; then export FAKE_XBOSS=$2 FAKE_XLEFT=${3:-pass}; else export FAKE_XLEFT=$2 FAKE_XBOSS=${3:-pass}; fi
     rm -rf -- "$keep" "$log"; mkdir -p "$keep"
+    # what an earlier attempt at this build number left: the check must not read or keep it
+    printf 'stale\n' > "$keep/menu-open.confirm.out"; printf 'stale\n' > "$keep/menu-open.confirm.log"; printf 'stale\n' > "$keep/menu-open.confirm.scan"
     rm -f -- "$FAKE_CALLS"
     status=0
     run_check menu-open "$host" "$pargs" > "$tmp/run.out" 2>&1 &
@@ -177,16 +179,18 @@ for step in timing timing_warm; do
     grep -q -F -- 'GPU during the run:' <<< "$summary" || fail "case 1 ($step): the confirm's GPU line"
     grep -q -F -- 'log-scan: ok:' <<< "$summary" || fail "case 1 ($step): the confirm's log scan"
     [[ $(wc -l <<< "$flakes") == 1 ]] || fail "case 1 ($step): one flakes.txt line expected"
-    grep -q -E '^[0-9T:+-]+ menu-open flake \(the open gate failed twice on local-box, passed alone on test-box --exclusive\): local-box \(pc-menu-bench: open_cold menu_ms=6\.42>6\.0\); test-box cold 3\.21 ms, warm 1\.17 ms$' \
+    grep -q -E '^[0-9T:+-]+ menu-open flake \(the open gate failed twice on local-box, passed alone on test-box --exclusive\): local-box: \(pc-menu-bench: open_(cold|warm) menu_ms=[0-9.]+>6\.0\); test-box cold 3\.21 ms, warm 1\.17 ms$' \
         <<< "$flakes" || fail "case 1 ($step): the flakes.txt line"
     [[ -f $keep/menu-open.confirm.out && -f $keep/menu-open.confirm.log ]] || fail "case 1 ($step): the confirm's output and log are kept"
     [[ -f $keep/menu-open.try1.log && -f $keep/menu-open.try1.out ]] || fail "case 1 ($step): the first try's log and output are kept"
     grep -q -F -- "$summary" <<< "$rel" || fail "case 1 ($step): the summary ends the release log"
 done
 
-# the flake line names the warm gate when that is the one that failed
+# the flake line names the gate that failed
+check local-box timing pass
+[[ $flakes == *'local-box: (pc-menu-bench: open_cold menu_ms=6.42>6.0); test-box cold 3.21 ms, warm 1.17 ms' ]] || fail "case 1 (timing): the flakes line names the cold gate"
 check local-box timing_warm pass
-[[ $flakes == *'local-box (pc-menu-bench: open_warm menu_ms=6.11>6.0); test-box cold 3.21 ms, warm 1.17 ms' ]] || fail "case 1 (timing_warm): the flakes line names the warm gate"
+[[ $flakes == *'local-box: (pc-menu-bench: open_warm menu_ms=6.11>6.0); '* ]] || fail "case 1 (timing_warm): the flakes line names the warm gate"
 
 # 2. only the open gate failed twice, and the confirm does not pass: rc 1, no WARN, no flake, the summary says why
 check local-box timing fail
@@ -219,10 +223,11 @@ check local-box timing missing
 [[ $summary == *'confirm on test-box --exclusive: exit 255 after '*'(no log)'* ]] || fail "case 2 (missing): the exit line says no log"
 grep -q -F -- 'ssh: connect to host test-box port 22: No route to host' <<< "$summary" || fail "case 2 (missing): the stand-in's last lines"
 
-# 3. anything but the open timing gate: never confirmed, rc 1, no WARN, no flake
+# 3. anything but the open timing gate: never confirmed, the check's own rc (1 for a FAIL line; a crash or a timeout
+#    keeps its exit code), no WARN, no flake
 for step in idle mixed stall crash timeout silent; do
     check local-box "$step" pass
-    [[ $status == 1 ]] || fail "case 3 ($step): rc $status, want 1"
+    [[ $status != 0 ]] || fail "case 3 ($step): rc $status, want a failure"
     [[ $(calls_on local-box) == 2 && $(calls_on test-box) == 0 ]] || fail "case 3 ($step): two tries on local-box and no confirm"
     [[ $summary != *'-- menu-open: WARN'* && $summary != *"$warn_fail"* && -z $flakes ]] || fail "case 3 ($step): no verdict line and no flake"
     [[ $summary == *"$hint"* ]] || fail "case 3 ($step): the hint line"
@@ -279,8 +284,9 @@ hosts=(test-box local-box)
 # 6. every check on test-box (FFXU_RELEASE_BOX=test-box): the hidden tries failed the gate there, the exclusive run on the
 #    same box confirms it, and the lines name that box
 export FFXU_RELEASE_BOX=test-box
-check test-box 'timing pass'
+check test-box 'timing timing pass'
 [[ $status == 0 ]] || fail "case 6: rc $status, want 0"
+[[ $(calls_on test-box) == 3 ]] || fail "case 6: two hidden tries and one confirm on test-box"
 [[ $(printf '%s\n' "$calls" | grep -c -x -- "$confirm_line") == 1 ]] || fail "case 6: the confirm must run once"
 grep -q -F -- '-- menu-open: WARN (test-box open gate failed twice; confirmed on test-box --exclusive: PASS, cold 3.21 ms, warm 1.17 ms)' \
     <<< "$summary" || fail "case 6: the WARN line names test-box"
@@ -288,10 +294,12 @@ grep -q -F -- 'menu-open flake (the open gate failed twice on test-box, passed a
     || fail "case 6: the flakes line names test-box"
 unset FFXU_RELEASE_BOX
 
-# 7. what must not change: a pass, and a pass on the retry, need no verdict at all
+# 7. what must not change: a pass, and a pass on the retry, need no verdict at all (and, as in every case, the earlier
+#    attempt's confirm files that check plants are gone afterwards)
 check local-box pass
 [[ $status == 0 && $(calls_on local-box) == 1 && $(calls_on test-box) == 0 ]] || fail "case 7 (pass): rc 0, one try, no confirm"
 [[ $summary != *'-- menu-open: '* && -z $flakes ]] || fail "case 7 (pass): no verdict line"
+confirm_files_absent || fail "case 7 (pass): the earlier attempt's confirm files are removed"
 check local-box 'timing pass'
 [[ $status == 0 && $(calls_on local-box) == 2 && $(calls_on test-box) == 0 ]] || fail "case 7 (retry): rc 0, two tries, no confirm"
 [[ $summary == *'(retried once)'* && $summary != *'-- menu-open: WARN'* && -z $flakes ]] || fail "case 7 (retry): no verdict line"
