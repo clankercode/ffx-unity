@@ -161,17 +161,63 @@ namespace FFXU.Runtime.AirshipMap
 
             string? shots = GameSettings.Arg("airship-map-shots") is { Length: > 0 } d
                 ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+
+            // Step H: the screen opens on the whole map (every place framed with its label); the stage is drawn into a
+            // texture shown as the layer's opaque backdrop, and the layer sits over the game's UI (its list screen and
+            // help line) and under FFXU's front tier.
+            yield return Settle(view, "the opening overview");
+            if (!_stepOk) yield break;
+            if (!StageCheck(view)) yield break;
+            Say(string.Format(CultureInfo.InvariantCulture, "open overview: distance={0:F1} in-overview={1}",
+                view.CameraDistance, view.InOverview));
             yield return Shot(shots, "airship-map-overview.png");
+
+            int foundCount = 0;
+            for (int i = 0; i < world.Places.Length; i++)
+                if (world.Places[i].Found) foundCount++;
+            if (foundCount == 0) { Finish(false, "no found places to exercise"); yield break; }
+
+            // Overlap census, on the overview frame the still above shows: every found label pair must be disjoint or the
+            // lower one flagged crowded, and every found label must be on screen there. Each label's rect is logged from
+            // this one frame, so the still's numbers (rects, overlaps, places on screen) can be rechecked
+            // (census-check.py). The drawn rect of each label (its element's laid-out box, back in screen px) must be the
+            // rect the layout asked for: panel units are not pixels (step H).
+            int unresolved = 0, onScreen = 0;
+            for (int i = 0; i < world.Places.Length; i++)
+            {
+                var l = view.Labels[i];
+                Rect r = l.ScreenRect;
+                bool on = OnScreen(r);
+                if (world.Places[i].Found && on) onScreen++;
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "census label {0} (id={1} found={2}) rect=({3:F0},{4:F0} {5:F0}x{6:F0}) state={7} alpha={8:F2} crowded={9} onscreen={10}",
+                    i, world.Places[i].Id, world.Places[i].Found, r.x, r.y, r.width, r.height, l.State, l.Alpha,
+                    l.Crowded, on));
+            }
+            for (int i = 0; i < world.Places.Length; i++)
+            for (int j = i + 1; j < world.Places.Length; j++)
+            {
+                if (!world.Places[i].Found || !world.Places[j].Found) continue;
+                var a = view.Labels[i]; var b = view.Labels[j];
+                if (a.ScreenRect.Overlaps(b.ScreenRect) && !a.Crowded && !b.Crowded) unresolved++;
+            }
+            Say($"overlap census: unresolved={unresolved} found={foundCount} onscreen={onScreen}/{foundCount} "
+                + $"screen={Screen.width}x{Screen.height}");
+            if (unresolved > 0) { Finish(false, unresolved + " unresolved label overlaps"); yield break; }
+            if (onScreen < foundCount)
+            {
+                Finish(false, $"the overview shows {onScreen} of {foundCount} found labels on screen");
+                yield break;
+            }
+            if (!DrawnMatchesLayout(view, world)) yield break;
 
             // Activate every found place in turn; let the eased camera and labels settle; record rects.
             int confirmed = -1;
             view.PlaceConfirmed += i => confirmed = i;
-            int foundCount = 0;
             for (int i = 0; i < world.Places.Length; i++)
             {
                 var place = world.Places[i];
                 if (!place.Found) continue;
-                foundCount++;
                 view.SetActive(i);
                 var label = view.Labels[i];
                 yield return WaitUntil(() =>
@@ -190,7 +236,6 @@ namespace FFXU.Runtime.AirshipMap
                     yield break;
                 }
             }
-            if (foundCount == 0) { Finish(false, "no found places to exercise"); yield break; }
 
             // Hover path: the hovered label must reach Hover and grow past an Idle found label (both carry
             // the same camera-distance scale, so the ratio is the look's Hover/Idle size ratio).
@@ -215,32 +260,6 @@ namespace FFXU.Runtime.AirshipMap
                 yield return Shot(shots, "airship-map-hover.png");
             }
 
-            // Overlap census: every found label pair must be disjoint or the lower one flagged crowded. Each
-            // label's rect is logged from this one frame (the place lines above come from each place's own
-            // active frame), so the still's numbers (rects, overlaps, places on screen) can be rechecked.
-            int unresolved = 0, onScreen = 0;
-            for (int i = 0; i < world.Places.Length; i++)
-            {
-                var l = view.Labels[i];
-                Rect r = l.ScreenRect;
-                bool on = OnScreen(r);
-                if (world.Places[i].Found && on) onScreen++;
-                Say(string.Format(CultureInfo.InvariantCulture,
-                    "census label {0} (id={1} found={2}) rect=({3:F0},{4:F0} {5:F0}x{6:F0}) state={7} alpha={8:F2} crowded={9} onscreen={10}",
-                    i, world.Places[i].Id, world.Places[i].Found, r.x, r.y, r.width, r.height, l.State, l.Alpha,
-                    l.Crowded, on));
-            }
-            for (int i = 0; i < world.Places.Length; i++)
-            for (int j = i + 1; j < world.Places.Length; j++)
-            {
-                if (!world.Places[i].Found || !world.Places[j].Found) continue;
-                var a = view.Labels[i]; var b = view.Labels[j];
-                if (a.ScreenRect.Overlaps(b.ScreenRect) && !a.Crowded && !b.Crowded) unresolved++;
-            }
-            Say($"overlap census: unresolved={unresolved} found={foundCount} onscreen={onScreen}/{foundCount} "
-                + $"screen={Screen.width}x{Screen.height}");
-            if (unresolved > 0) { Finish(false, unresolved + " unresolved label overlaps"); yield break; }
-
             // --airship-map-clip=S (with --airship-map-shots): S seconds (at most 20) of 60 fps frames in <shots>/clip/
             // while the active place steps to the next found one each second, so the eased camera and labels can be
             // watched (ffmpeg -framerate 60 -i clip/%04d.jpg; frames.csv's first line says whether to flip). Recorder:
@@ -256,7 +275,8 @@ namespace FFXU.Runtime.AirshipMap
                 var gaps = new List<double>(clipSeconds * 60 + 60);
                 var end = new WaitForEndOfFrame();
                 int step = view.ActiveIndex;
-                double start = Now, nextStep = Now + 1.0;
+                view.ShowOverview(snap: false); // the clip opens on the whole map, then flies place to place
+                double start = Now, nextStep = Now + 1.5;
                 while (Now - start < clipSeconds)
                 {
                     if (Now >= nextStep)
@@ -404,6 +424,84 @@ namespace FFXU.Runtime.AirshipMap
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
             && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange;
+
+        /// <summary>The eased camera reaches its targets, then the labels get 0.8 s to ease (rate 10: within 0.04 %).</summary>
+        private IEnumerator Settle(AirshipMapView view, string what)
+        {
+            yield return WaitUntil(() => view.CameraSettled(), "the camera to settle on " + what);
+            if (!_stepOk) yield break;
+            double until = Now + 0.8;
+            while (Now < until) yield return null;
+        }
+
+        /// <summary>
+        /// Step H: the stage is drawn into its own texture, live and shown on the opaque backdrop, and the screen's layer
+        /// sits over the game's UI tier (the safe area, where the game's own list and help line are) and under every
+        /// FFXU front layer (Esc menu, toasts, bug report).
+        /// </summary>
+        private bool StageCheck(AirshipMapView view)
+        {
+            var layer = view.Layer;
+            var root = layer?.parent;
+            var rt = view.StageTarget;
+            int at = root?.IndexOf(layer) ?? -1, safe = -1, frontBelow = 0, frontAbove = 0;
+            if (root != null)
+            {
+                for (int i = 0; i < root.childCount; i++)
+                    if (root[i].name == UI.SafeArea.Name) { safe = i; break; }
+                // a front layer between the game's UI and the map would be hidden by it (one under the game's own UI is
+                // not the map's to move)
+                for (int i = safe + 1; i < root.childCount; i++)
+                    if (root[i] != layer && UI.UiOrder.IsFront(root[i]))
+                    {
+                        if (i < at) frontBelow++;
+                        else frontAbove++;
+                    }
+            }
+            Say(string.Format(CultureInfo.InvariantCulture,
+                "stage: shown={0} texture={1} msaa={2} format={3} layer-index={4} safe-index={5} front-below={6} front-above={7}",
+                view.StageShown, rt != null ? rt.width + "x" + rt.height : "none", rt != null ? rt.antiAliasing : 0,
+                rt != null ? rt.graphicsFormat.ToString() : "-", at, safe, frontBelow, frontAbove));
+            if (!view.StageShown) { Finish(false, "the stage is not shown from its own texture (the game's UI shows through)"); return false; }
+            if (rt == null || rt.width != Screen.width || rt.height != Screen.height)
+            {
+                Finish(false, "the stage texture is not the screen's size");
+                return false;
+            }
+            if (safe < 0 || at <= safe) { Finish(false, "the map's layer is not over the game's UI (safe area)"); return false; }
+            if (frontBelow > 0) { Finish(false, frontBelow + " front-tier layers are under the map's layer"); return false; }
+            return true;
+        }
+
+        /// <summary>Every shown found label is drawn where the layout put it: its element's laid-out box, back in screen
+        /// px, within 3 px of the layout's rect on every edge (one panel unit is up to 1.6 px at large sizes).</summary>
+        private bool DrawnMatchesLayout(AirshipMapView view, AirshipMapWorld world)
+        {
+            float worst = 0f;
+            int checkedCount = 0, worstAt = -1;
+            for (int i = 0; i < world.Places.Length; i++)
+            {
+                if (!world.Places[i].Found) continue;
+                Rect? drawn = view.DrawnScreenRect(i);
+                if (drawn == null) continue;
+                Rect want = view.Labels[i].ScreenRect, got = drawn.Value;
+                float d = Mathf.Max(Mathf.Max(Mathf.Abs(got.xMin - want.xMin), Mathf.Abs(got.yMin - want.yMin)),
+                    Mathf.Max(Mathf.Abs(got.xMax - want.xMax), Mathf.Abs(got.yMax - want.yMax)));
+                checkedCount++;
+                if (d > worst) { worst = d; worstAt = i; }
+            }
+            Say(string.Format(CultureInfo.InvariantCulture,
+                "drawn-vs-layout: labels={0} worst={1:F1}px at={2} screen={3}x{4}",
+                checkedCount, worst, worstAt >= 0 ? world.Places[worstAt].Id : "-", Screen.width, Screen.height));
+            if (checkedCount == 0) { Finish(false, "no found label was drawn"); return false; }
+            if (worst > 3f)
+            {
+                Finish(false, string.Format(CultureInfo.InvariantCulture,
+                    "label {0} is drawn {1:F1} px from where the layout put it", world.Places[worstAt].Id, worst));
+                return false;
+            }
+            return true;
+        }
 
         private static bool OnScreen(Rect r)
         {

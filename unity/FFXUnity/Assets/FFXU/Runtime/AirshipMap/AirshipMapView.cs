@@ -30,8 +30,20 @@ namespace FFXU.Runtime.AirshipMap
         private float[] _yOffsets = new float[0];
 
         private VisualElement? _layer;
+        /// <summary>The stage picture: full size, behind the labels. Its own element so that while its texture is lost
+        /// (<see cref="LivePicture"/> hides it) the labels stay and the layer's opaque sky shows.</summary>
+        private VisualElement? _stage;
         private Label? _title;
         private bool _built;
+        private bool _opaque;
+        private Action<Texture?>? _putStage;
+        private Func<Texture?>? _redrawStage;
+
+        /// <summary>Camera distance limits (zoom keys, pad triggers, scroll); the overview may need the far end.</summary>
+        internal const float MinDistance = 25f, MaxDistance = 400f;
+        /// <summary>The overview's room around every label: its height and lift above its pin are measured, this much
+        /// is kept clear of every edge, and this much below a pin for a label pushed down by a higher one.</summary>
+        internal const float OverviewEdgePx = 24f, OverviewBelowPx = 80f;
         private bool _open;
         private int _active = -1;
         private int _hover = -1;
@@ -70,13 +82,43 @@ namespace FFXU.Runtime.AirshipMap
                 new GameObject("Airship map view").AddComponent<AirshipMapView>();
         }
 
-        private void Awake() => Instance = this;
+        private void Awake()
+        {
+            Instance = this;
+            // made once: the each-frame LivePicture call takes these, never a delegate made per frame
+            _putStage = PutStage;
+            _redrawStage = RedrawStage;
+        }
 
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            if (_stage != null) LivePicture.Unbind(_stage);
             _scene.Dispose();
         }
+
+        private void PutStage(Texture? texture)
+        {
+            if (_stage == null) return;
+            _stage.style.backgroundImage = texture is RenderTexture rt
+                ? new StyleBackground(Background.FromRenderTexture(rt)) : new StyleBackground(StyleKeyword.None);
+        }
+
+        private Texture? RedrawStage() => _open ? _scene.EnsureTarget(Screen.width, Screen.height) : null;
+
+        /// <summary>The stage texture is made, live and on the picture (the self-test's opaque-stage check).</summary>
+        internal bool StageShown => _open && _stage != null && _scene.Target != null && LivePicture.Live(_scene.Target)
+            && _stage.resolvedStyle.visibility == Visibility.Visible && _opaque;
+
+        internal RenderTexture? StageTarget => _scene.Target;
+
+        /// <summary>The screen's UI layer (the self-test reads its place among the root's children).</summary>
+        internal VisualElement? Layer => _layer;
+
+        internal float CameraDistance => _scene.Distance;
+
+        /// <summary>The eased camera has reached its targets (centre and distance within <paramref name="eps"/>).</summary>
+        internal bool CameraSettled(float eps = 0.25f) => _scene.Settled(eps);
 
         /// <summary>Opens with an explicit world and look (tests and previews).</summary>
         internal bool Open(AirshipMapWorld world, AirshipMapLook? look)
@@ -103,14 +145,62 @@ namespace FFXU.Runtime.AirshipMap
             _lastPointer = null;
             _active = FirstFound();
             SyncStates();
-            FocusActive(snap: true);
-            if (_layer != null)
-            {
-                _layer.style.display = DisplayStyle.Flex;
-                UiOrder.Forward(_layer);
-            }
+            ShowOverview(snap: true);
+            if (_layer != null) _layer.style.display = DisplayStyle.Flex;
+            ShowStage();
             Debug.Log("ffx airship-map: open look=" + _look.Id + " fromGame=" + world.FromGame
-                + " places=" + world.Places.Length + " active=" + _active);
+                + " places=" + world.Places.Length + " active=" + _active + " stage="
+                + (_scene.Target != null ? _scene.Target.width + "x" + _scene.Target.height + " msaa=" + _scene.Target.antiAliasing
+                    + " " + _scene.Target.graphicsFormat : "back-buffer (no texture)"));
+            return true;
+        }
+
+        /// <summary>
+        /// The stage into its texture and onto the opaque backdrop, each frame (a size change makes it anew; the same
+        /// live texture costs nothing). Without a texture the camera draws to the back buffer as before and the layer
+        /// stays see-through, so the map is never hidden behind its own backdrop.
+        /// </summary>
+        private void ShowStage()
+        {
+            if (_stage == null || _layer == null) return;
+            PlaceOverGameUi(_layer);
+            RenderTexture? rt = _scene.EnsureTarget(Screen.width, Screen.height);
+            LivePicture.Show(_stage, rt, _putStage, _redrawStage);
+            bool opaque = rt != null;
+            if (opaque == _opaque) return;
+            _opaque = opaque;
+            _layer.style.backgroundColor = new StyleColor(opaque ? _look.Sky : Color.clear);
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="e"/> over the game's UI tier and under FFXU's front tier: right behind the first front
+        /// layer after the game's safe area (where its list screen and help line are), or last when there is none. A
+        /// layer added to the root later lands behind the Esc menu's tier (<see cref="UiOrder.Settle"/>), over this one,
+        /// so this runs every frame the screen is open; it moves nothing (and costs one pass over the root's children)
+        /// when the order is already right. True when it moved.
+        /// </summary>
+        internal static bool PlaceOverGameUi(VisualElement e)
+        {
+            var root = e?.parent;
+            if (root == null) return false;
+            int safe = -1;
+            for (int i = 0; i < root.childCount; i++)
+                if (root[i].name == SafeArea.Name) { safe = i; break; }
+            VisualElement? front = null;
+            for (int i = safe + 1; i < root.childCount; i++)
+            {
+                var c = root[i];
+                if (c != e && UiOrder.IsFront(c)) { front = c; break; }
+            }
+            int at = root.IndexOf(e);
+            if (front == null)
+            {
+                if (at == root.childCount - 1) return false;
+                e!.BringToFront();
+                return true;
+            }
+            if (at == root.IndexOf(front) - 1) return false;
+            e!.PlaceBehind(front);
             return true;
         }
 
@@ -120,8 +210,19 @@ namespace FFXU.Runtime.AirshipMap
         internal void Close()
         {
             _open = false;
+            if (_stage != null)
+            {
+                LivePicture.Unbind(_stage);
+                PutStage(null);
+            }
+            _scene.ReleaseTarget();
             _scene.SetActive(false);
-            if (_layer != null) _layer.style.display = DisplayStyle.None;
+            if (_layer != null)
+            {
+                _layer.style.display = DisplayStyle.None;
+                _layer.style.backgroundColor = new StyleColor(Color.clear);
+            }
+            _opaque = false;
         }
 
         private int FirstFound()
@@ -140,13 +241,23 @@ namespace FFXU.Runtime.AirshipMap
             _layer.style.position = Position.Absolute;
             _layer.style.left = 0; _layer.style.top = 0; _layer.style.right = 0; _layer.style.bottom = 0;
             _layer.pickingMode = PickingMode.Ignore;
+            _layer.style.display = DisplayStyle.None;
+            _stage = new VisualElement { name = "airship-map-stage" };
+            _stage.style.position = Position.Absolute;
+            _stage.style.left = 0; _stage.style.top = 0; _stage.style.right = 0; _stage.style.bottom = 0;
+            // The screen is opaque over the game's own list window, which takes UI Toolkit clicks: the stage takes the
+            // pointer so a click on the map never also picks the hidden row under it (the view reads the mouse itself).
+            _stage.pickingMode = PickingMode.Position;
+            // The texture is screen-size and the panel may be scaled: stretch it over the whole layer, never crop it.
+            _stage.style.backgroundSize = new BackgroundSize(Length.Percent(100), Length.Percent(100));
+            _layer.Add(_stage);
             _title = new Label("Airship destinations");
             _title.style.position = Position.Absolute;
             _title.style.left = 16; _title.style.top = 12;
             _title.style.fontSize = 20;
             _title.style.color = new StyleColor(new Color(0.95f, 0.95f, 0.95f, 1f));
             _layer.Add(_title);
-            doc.rootVisualElement.Add(_layer);
+            UiOrder.AddUnderFront(doc.rootVisualElement, _layer);
             _built = true;
             return true;
         }
@@ -223,8 +334,65 @@ namespace FFXU.Runtime.AirshipMap
             _scene.CameraCentreTarget = AirshipMapMath.UvToWorld(uv,
                 _world.HeightAt(uv.x, uv.y) * GreyboxTerrain.HeightScale, GreyboxTerrain.MapSize);
             _scene.DistanceTarget = 72f;
+            _overview = false;
             if (snap) _scene.SnapCamera();
         }
+
+        private bool _overview;
+        private Vector3[] _fitPoints = new Vector3[0];
+        private float[] _fitHalfWidths = new float[0];
+        internal bool InOverview => _overview;
+
+        /// <summary>
+        /// The whole map: the camera eases to the centre of every place's pin and to the nearest distance at which every
+        /// pin and its label lie on screen (<see cref="AirshipMapMath.FitDistance"/>). The screen opens here; Tab / pad
+        /// North / Home go back to it. Two passes: label widths shrink with distance, so the second fit uses the first's
+        /// label scale.
+        /// </summary>
+        internal void ShowOverview(bool snap)
+        {
+            if (_world == null || _look.Pins == null || _scene.Cam == null) return;
+            int n = _world.Places.Length;
+            if (n == 0) return;
+            if (_fitPoints.Length != n) { _fitPoints = new Vector3[n]; _fitHalfWidths = new float[n]; }
+            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), max = -min;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 a = _look.Pins.Anchor(i);
+                _fitPoints[i] = a;
+                min = Vector3.Min(min, a);
+                max = Vector3.Max(max, a);
+            }
+            Vector3 centre = (min + max) * 0.5f;
+            float w = Screen.width, h = Screen.height, fov = _scene.Cam.fieldOfView;
+            float scale = 1f, d = 0f;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float above = 0f;
+                for (int i = 0; i < n; i++)
+                {
+                    AirshipLabelStyle s = _look.StyleFor(_labels.Length > i ? _labels[i].State : AirshipLabelState.Idle,
+                        _world.Places[i].Found);
+                    float labelScale = s.SizePx / _look.Idle.SizePx * scale;
+                    _fitHalfWidths[i] = 0.5f * LabelWidth(_world.Places[i].Name, s.SizePx, labelScale);
+                    above = Mathf.Max(above, LabelHeight(s.SizePx, labelScale) + LabelLift);
+                }
+                d = AirshipMapMath.FitDistance(_fitPoints, null, _fitHalfWidths, above, OverviewBelowPx, OverviewEdgePx,
+                    centre, _scene.AzimuthTargetDeg, _scene.ElevationTargetDeg, fov, w, h);
+                scale = AirshipMapMath.DistanceScale(d, _look.ReferenceDistance, _look.MinScale, _look.MaxScale);
+            }
+            _scene.CameraCentreTarget = centre;
+            _scene.DistanceTarget = Mathf.Clamp(d, MinDistance, MaxDistance);
+            _overview = true;
+            if (snap) _scene.SnapCamera();
+        }
+
+        /// <summary>A label's size in screen px (the layout and the overview share it): its name at its style's size and
+        /// eased scale, at least 40 px wide; 8 px of padding in its height; drawn 10 px above its pin.</summary>
+        internal static float LabelWidth(string name, float sizePx, float scale)
+            => Mathf.Max(40f, (name?.Length ?? 0) * sizePx * 0.62f * scale);
+        internal static float LabelHeight(float sizePx, float scale) => sizePx * scale + 8f;
+        internal const float LabelLift = 10f;
 
         private void LateUpdate()
         {
@@ -232,6 +400,7 @@ namespace FFXU.Runtime.AirshipMap
             _framesOpen++;
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
             ReadInput();
+            ShowStage();
             _scene.StepCamera(_look.CameraEaseRate, dt);
             LayoutLabels(dt);
         }
@@ -251,8 +420,9 @@ namespace FFXU.Runtime.AirshipMap
                 else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame) dir = Vector2.up;
                 if (kb.enterKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame) Confirm();
                 if (kb.escapeKey.wasPressedThisFrame) Back();
-                if (kb.pageUpKey.wasPressedThisFrame) _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * 0.8f, 25f, 220f);
-                if (kb.pageDownKey.wasPressedThisFrame) _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * 1.25f, 25f, 220f);
+                if (kb.pageUpKey.wasPressedThisFrame) Zoom(0.8f);
+                if (kb.pageDownKey.wasPressedThisFrame) Zoom(1.25f);
+                if (kb.tabKey.wasPressedThisFrame || kb.homeKey.wasPressedThisFrame) ShowOverview(snap: false);
             }
             if (pad != null)
             {
@@ -262,9 +432,9 @@ namespace FFXU.Runtime.AirshipMap
                 else if (pad.dpad.down.wasPressedThisFrame) dir = Vector2.up;
                 if (pad.buttonSouth.wasPressedThisFrame) Confirm();
                 if (pad.buttonEast.wasPressedThisFrame) Back();
+                if (pad.buttonNorth.wasPressedThisFrame) ShowOverview(snap: false);
                 float zoom = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
-                if (Mathf.Abs(zoom) > 0.05f)
-                    _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * (1f - zoom * Time.unscaledDeltaTime), 25f, 220f);
+                if (Mathf.Abs(zoom) > 0.05f) Zoom(1f - zoom * Time.unscaledDeltaTime);
             }
             if (dir != Vector2.zero && (uint)_active < (uint)_screenPts.Length)
             {
@@ -286,10 +456,12 @@ namespace FFXU.Runtime.AirshipMap
                 }
                 if (mouse.backButton.wasPressedThisFrame) Back();
                 Vector2 scroll = mouse.scroll.ReadValue();
-                if (Mathf.Abs(scroll.y) > 0.01f)
-                    _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * (scroll.y > 0f ? 0.9f : 1.1f), 25f, 220f);
+                if (Mathf.Abs(scroll.y) > 0.01f) Zoom(scroll.y > 0f ? 0.9f : 1.1f);
             }
         }
+
+        private void Zoom(float factor)
+            => _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * factor, MinDistance, MaxDistance);
 
         private void LayoutLabels(float dt)
         {
@@ -317,11 +489,17 @@ namespace FFXU.Runtime.AirshipMap
                 _labels[i].Step(_look, _world.Places[i].Found, scale, extra, dt);
 
                 AirshipLabelStyle style = _look.StyleFor(_labels[i].State, _world.Places[i].Found);
-                float w = Mathf.Max(40f, _world.Places[i].Name.Length * style.SizePx * 0.62f * _labels[i].Scale);
-                float hPx = style.SizePx * _labels[i].Scale + 8f;
-                _rects[i] = new Rect(px.x - w * 0.5f, px.y - hPx - 10f, w, hPx);
+                float w = LabelWidth(_world.Places[i].Name, style.SizePx, _labels[i].Scale);
+                float hPx = LabelHeight(style.SizePx, _labels[i].Scale);
+                _rects[i] = new Rect(px.x - w * 0.5f, px.y - hPx - LabelLift, w, hPx);
             }
             AirshipMapMath.ResolveOverlaps(_rects, _priorities, _yOffsets, _crowded, 90f);
+            // Every rect above is in screen px (the anchors, overlaps, picking and the census all are); the styles take the
+            // panel's units, which scale with the screen and the interface scale (Step H: written unchanged, the labels drew
+            // at 0.8 of their places at scale 1.25).
+            Vector2 screen = new Vector2(Screen.width, Screen.height);
+            Vector2 panel = PanelSize(screen);
+            float sy = screen.y > 0f ? panel.y / screen.y : 1f;
             for (int i = 0; i < n; i++)
             {
                 _labels[i].Crowded = _crowded[i];
@@ -333,17 +511,42 @@ namespace FFXU.Runtime.AirshipMap
                 bool show = _labels[i].Alpha > 0.01f;
                 el.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
                 if (!show) continue;
-                el.style.left = r.x;
-                el.style.top = r.y;
-                el.style.width = r.width;
-                el.style.height = r.height;
-                el.style.fontSize = Mathf.Max(8f, r.height - 8f);
+                Rect p = AirshipMapMath.ScreenToPanelRect(r, panel, screen);
+                el.style.left = p.x;
+                el.style.top = p.y;
+                el.style.width = p.width;
+                el.style.height = p.height;
+                el.style.fontSize = Mathf.Max(6f, (r.height - 8f) * sy);
                 el.style.color = new StyleColor(_labels[i].TextColor);
                 Color back = _labels[i].BackColor;
                 back.a *= _labels[i].Alpha;
                 el.style.backgroundColor = new StyleColor(back);
                 el.style.opacity = _labels[i].Alpha;
             }
+        }
+
+        /// <summary>The UI panel's size in its own units (its root's layout); the screen size until it is laid out.</summary>
+        private Vector2 PanelSize(Vector2 screen)
+        {
+            var root = _layer?.panel?.visualTree;
+            if (root == null) return screen;
+            Vector2 size = root.layout.size;
+            return float.IsFinite(size.x) && float.IsFinite(size.y) && size.x > 0f && size.y > 0f ? size : screen;
+        }
+
+        /// <summary>
+        /// Where label <paramref name="i"/> is drawn, read back from its element's laid-out rect and turned into screen px
+        /// (the self-test compares it with the rect the layout asked for). Null while hidden or not laid out yet.
+        /// </summary>
+        internal Rect? DrawnScreenRect(int i)
+        {
+            if ((uint)i >= (uint)_elements.Length || _elements[i] == null) return null;
+            var el = _elements[i];
+            if (el.resolvedStyle.display == DisplayStyle.None) return null;
+            Rect lay = el.worldBound; // the panel's own units, from its top left
+            if (!float.IsFinite(lay.width) || lay.width <= 0f) return null;
+            Vector2 screen = new Vector2(Screen.width, Screen.height);
+            return AirshipMapMath.PanelToScreenRect(lay, PanelSize(screen), screen);
         }
     }
 }

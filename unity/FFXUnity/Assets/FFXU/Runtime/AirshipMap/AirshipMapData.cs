@@ -114,14 +114,18 @@ namespace FFXU.Runtime.AirshipMap
             // Only the NavMap room draws Spira; any other room's meshes would make a "map" of that room.
             int room = GameHost.Instance is { Started: true } h && h.View.Current is { } s ? s.World.Map : -1;
             var parts = room == NavMapRoom ? StateView3D.Instance?.MapParts : null;
-            int used = 0, points = 0;
+            int used = 0, points = 0, triangles = 0;
+            float boardY = float.NaN;
             if (parts != null && parts.Count > 0)
             {
-                var list = new List<Vector3>(8192);
-                used = CollectPartPoints(parts, list);
+                var list = new List<Vector3>(16384);
+                var tris = new List<int>(65536);
+                used = CollectPartMesh(parts, list, tris, out boardY);
                 points = list.Count;
-                // The board square, not the points' own range: the places are laid out on it (FieldToUv).
-                if (AirshipMapWorld.SampleBoard(list, GridN, SeaFrac, out float[] sampled, out float sampledSea))
+                triangles = tris.Count / 3;
+                // The board square, not the points' own range: the places are laid out on it (FieldToUv). Triangles fill
+                // the cells between the vertices; the sea sits at the game's own board plane (step H).
+                if (AirshipMapWorld.SampleBoardMesh(list, tris, GridN, boardY, SeaFrac, out float[] sampled, out float sampledSea))
                 {
                     heights = sampled;
                     sea = sampledSea;
@@ -142,9 +146,22 @@ namespace FFXU.Runtime.AirshipMap
             int onLand = SearchPlacesOnLand(world, out int searched);
             Debug.Log("ffx airship-map: terrain source=" + (world.FromGame ? "game" : "procedural-fallback")
                 + " room=" + room + " parts=" + (parts?.Count ?? 0) + " terrain-parts=" + used + " points=" + points
+                + " triangles=" + triangles
+                + " board-y=" + (float.IsNaN(boardY) ? "none" : boardY.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
+                + " sea=" + world.SeaLevel.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                + " land-cells=" + LandShare(world).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                 + " frame=board x 0..80 z -80..0 search-places-on-land=" + onLand + "/" + searched
                 + " places=" + places.Length + " mask=0x" + mask.ToString("x3"));
             return world;
+        }
+
+        /// <summary>The share of the grid above the sea (for the log: fragmented land reads low).</summary>
+        internal static float LandShare(AirshipMapWorld world)
+        {
+            if (world.Heights == null || world.Heights.Length == 0) return 0f;
+            int land = 0;
+            for (int i = 0; i < world.Heights.Length; i++) if (world.Heights[i] > world.SeaLevel) land++;
+            return land / (float)world.Heights.Length;
         }
 
         /// <summary>
@@ -170,9 +187,12 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage, with relief
         /// (<see cref="AirshipMapWorld.IsTerrainPart"/>: not the flat board or sea planes), neither the sky dome/skirts
         /// nor the small ship/arrow pieces. Returns how many parts gave points.</summary>
-        internal static int CollectPartPoints(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into)
+        internal static int CollectPartMesh(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into, List<int> trisInto,
+            out float boardY)
         {
             var verts = new List<Vector3>(1024);
+            var tris = new List<int>(4096);
+            var bounds = new List<Bounds>(parts.Count);
             int used = 0;
             for (int i = 0; i < parts.Count; i++)
             {
@@ -181,18 +201,26 @@ namespace FFXU.Runtime.AirshipMap
                 if (r == null || part.Mesh == null || !part.Mesh.isReadable || !r.enabled || !r.gameObject.activeInHierarchy)
                     continue;
                 Bounds b = r.bounds;
+                bounds.Add(b);
                 float extent = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (!float.IsFinite(extent) || extent < MinPartExtent || extent > MaxPartExtent) continue;
                 if (!AirshipMapWorld.IsTerrainPart(b)) continue;
                 verts.Clear();
                 part.Mesh.GetVertices(verts);
-                if (verts.Count == 0) continue;
+                if (verts.Count == 0 || verts.Count > 262144) continue;
+                int first = into.Count;
                 var m = r.transform.localToWorldMatrix;
-                int step = Mathf.Max(1, verts.Count / 32768);
-                for (int v = 0; v < verts.Count; v += step)
-                    into.Add(m.MultiplyPoint3x4(verts[v]));
+                for (int v = 0; v < verts.Count; v++) into.Add(m.MultiplyPoint3x4(verts[v]));
+                for (int s = 0; s < part.Mesh.subMeshCount; s++)
+                {
+                    if (part.Mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    tris.Clear();
+                    part.Mesh.GetTriangles(tris, s);
+                    for (int t = 0; t < tris.Count; t++) trisInto.Add(first + tris[t]);
+                }
                 used++;
             }
+            boardY = AirshipMapWorld.BoardPlaneY(bounds);
             return used;
         }
 
