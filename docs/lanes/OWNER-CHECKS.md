@@ -3153,6 +3153,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        going without a blink.
      Result:
 
+448. **Underwater KO bodies cost less: a settled body sleeps and is drawn swaying** (B488 underwater-ragdoll-cost,
+     4fb3c5f20). Underwater battle with a KO (any battle in the sea): the KO'd body still sways and turns in the
+     current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+     about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the
+     hips go on swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each
+     limb settled a little of its own); there should be no jump at that moment and none when it is shoved.
+     `--ragdoll-sway=sim` gives the old simulated sway, to compare. On land nothing changes.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
