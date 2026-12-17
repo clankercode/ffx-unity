@@ -24,12 +24,23 @@ namespace FFXU.Runtime.UI
         internal static int ApplyCallsForTest;
         internal static int AppliedIndexForTest = -1;
 
+        // Lane B517 review: EditMode seam that holds a switch "pending": Apply hands back a ticket and
+        // Poll answers Pending until the test flips PendingForTest off, then Done with the applied value.
+        internal static bool HoldTicketForTest;
+        internal static long HeldTicketForTest = 77;
+        internal static bool PendingForTest = true;
+        internal static int HeldChoiceForTest = -1;
+
         internal static void ClearForTest()
         {
             ProbeSetForTest = false;
             ProbeForTest = default;
             ApplyCallsForTest = 0;
             AppliedIndexForTest = -1;
+            HoldTicketForTest = false;
+            HeldTicketForTest = 77;
+            PendingForTest = true;
+            HeldChoiceForTest = -1;
         }
 
         internal static string Describe(State s)
@@ -53,6 +64,14 @@ namespace FFXU.Runtime.UI
         /// <summary>Queues the switch; 0 when refused at once or no game.</summary>
         internal static long Apply(int index)
         {
+            if (HoldTicketForTest)
+            {
+                ApplyCallsForTest++;
+                AppliedIndexForTest = index == 0 ? 0 : 1;
+                HeldChoiceForTest = AppliedIndexForTest;
+                ProbeForTest = new State { Value = AppliedIndexForTest, Available = true, Reason = "" };
+                return HeldTicketForTest;
+            }
             if (GameHost.Instance == null) return 0;
             FfxGame? game = GameHost.Instance.Game;
             return game == null ? 0 : game.SoundtrackApply(index != 0);
@@ -61,6 +80,12 @@ namespace FFXU.Runtime.UI
         internal static FfxGame.GrantState Poll(long ticket, out bool ok, out int saveByte, out string error)
         {
             ok = false; saveByte = -1; error = "";
+            if (HoldTicketForTest && ticket == HeldTicketForTest)
+            {
+                if (PendingForTest) return FfxGame.GrantState.Pending;
+                ok = true; saveByte = HeldChoiceForTest; error = "";
+                return FfxGame.GrantState.Done;
+            }
             if (GameHost.Instance == null) return FfxGame.GrantState.Unknown;
             FfxGame? game = GameHost.Instance.Game;
             return game == null ? FfxGame.GrantState.Unknown : game.SoundtrackResult(ticket, out ok, out saveByte, out error);
