@@ -584,17 +584,17 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private static string BuildHint(ItemsState state) => state.Focus switch
         {
-            ItemsFocus.Bar => "←/→ Choose tab · Confirm opens · Back closes Items",
-            ItemsFocus.ItemListUse => "Arrows/Wheel browse · Confirm uses · Back moves to Top Bar",
-            ItemsFocus.SortMenu => "←/→ Manual or Auto · Confirm acts · Back returns to Top Bar",
+            ItemsFocus.Bar => "[←]/[→] Choose tab · Confirm opens · Back closes Items",
+            ItemsFocus.ItemListUse => "[Arrows]/Wheel browse · Confirm uses · Back moves to Top Bar",
+            ItemsFocus.SortMenu => "[←]/[→] Manual or Auto · Confirm acts · Back returns to Top Bar",
             ItemsFocus.ItemListSort => state.PickCount == 1
-                ? "Arrows/Click destination · Confirm swaps · Back drops pick"
-                : "Arrows/Click slot · Confirm grabs · Back returns to Sort Menu",
+                ? "[Arrows]/Click destination · Confirm swaps · Back drops pick"
+                : "[Arrows]/Click slot · Confirm grabs · Back returns to Sort Menu",
             ItemsFocus.GearListSort => state.PickCount == 1
-                ? "Arrows/Click destination · Confirm swaps · Back drops pick"
-                : "Arrows/Click gear · Confirm grabs · Back returns to Sort Menu",
-            ItemsFocus.KeyItems => "Arrows/Wheel inspect · Back returns to Top Bar",
-            ItemsFocus.TargetSelect => "↑/↓ Choose target · Confirm uses · Back returns to list",
+                ? "[Arrows]/Click destination · Confirm swaps · Back drops pick"
+                : "[Arrows]/Click gear · Confirm grabs · Back returns to Sort Menu",
+            ItemsFocus.KeyItems => "[Arrows]/Wheel inspect · Back returns to Top Bar",
+            ItemsFocus.TargetSelect => "[↑]/[↓] Choose target · Confirm uses · Back returns to list",
             _ => "",
         };
 

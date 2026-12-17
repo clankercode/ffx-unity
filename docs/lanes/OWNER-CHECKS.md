@@ -3246,7 +3246,14 @@ skirts and belts trail back a little when running and settle when she stops; in 
 through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
 moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
 
-### 464. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+### 464. B509 shop-lists: shop key badges, paging to both ends, faster Sell Marked
+Build: the first build with B509. In a shop's Sell list the hint shows [Enter] confirm, [Z] Sell Marked and [Esc]
+back as key badges. In a long list (shop, Equipment, the Items gear list) Page Up and Page Down go all the way: at
+the top the window shows rows 1-8, at the bottom the last full page. Mark many rows and Sell Marked: it no longer
+slows down when the walk has to scroll (about half a second a row). Press Page Down twice quickly: the second press
+extends the walk and nothing jumps in the game's own window.
+
+### 465. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
 Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
 turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
 about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on

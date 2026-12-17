@@ -604,7 +604,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Text(_scrollLabel, _window.ItemRangeText());
 
             Ui.Text(_helpLabel, string.IsNullOrEmpty(_model.HelpLine) ? " " : _model.HelpLine);
-            Ui.Text(_hintLabel, _model.Hint);
+            Ui.Hint(_hintLabel, _model.Hint);
             _backBtn.text = _model.BackLabel;
         }
 
