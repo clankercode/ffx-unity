@@ -254,9 +254,12 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null || GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null
-                || GameSettings.Arg("map-fog-walls") != null;
+            // lane B501: the install list lives in MapSelfTest.CheckArgs (a flag missing there used to hang the run
+            // silently); an unregistered --map- flag or a modifier with no check fails fast instead
+            bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null;
+            foreach (var flag in MapSelfTest.CheckArgs)
+                if (GameSettings.Arg(flag) != null) mapSelfTest = true;
+            if (MapSelfTest.UnknownArgError(args) is { } bad) { Debug.LogError(bad); Application.Quit(1); }
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";

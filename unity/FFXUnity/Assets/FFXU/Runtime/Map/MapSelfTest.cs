@@ -31,6 +31,40 @@ namespace FFXU.Runtime.RoomMap
         private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _fogClip, _fogWalls, _walkError;
         private bool _started;
 
+        /// <summary>Every <c>--map-</c> flag that installs this self-test. MapView.Awake consults this list, so a flag
+        /// missing here means its check never runs: the player just waits out its deadline with no FAIL line (the
+        /// B501 bug: <c>--map-fog-walls</c> was absent and six runs hung silently). MapSelfTestArgsTests pins the
+        /// known checks against it; <see cref="UnknownArgError"/> refuses any <c>--map-</c> flag outside these two
+        /// lists at startup.</summary>
+        internal static readonly string[] CheckArgs = { "map-shots", "map-bench", "map-chest-check", "map-primer-check", "map-fog-check", "map-fog-clip", "map-fog-walls" };
+
+        /// <summary><c>--map-</c> flags that modify a check without installing it. They still need a
+        /// <see cref="CheckArgs"/> flag (or <c>--selftest-minimap-dev</c>) or nothing consumes them.</summary>
+        internal static readonly string[] ModifierArgs = { "map-bench-seconds", "map-chest-index", "map-chest-worker", "map-fog-instant", "map-fog-settings", "map-fog-tag", "map-jump", "map-layers", "map-name", "map-primer-worker", "map-settle", "map-walk" };
+
+        /// <summary>The startup fail-fast for map flags: an unknown <c>--map-</c> flag, or a modifier with no check
+        /// to attach to, returns the FAIL line to log and quit on instead of waiting out the run's deadline.
+        /// <c>--minimap-*</c> overrides are the map settings', not this self-test's, and are left alone.</summary>
+        internal static string? UnknownArgError(string[] args)
+        {
+            bool installs = Array.IndexOf(args, "--selftest-minimap-dev") >= 0;
+            string firstUnknown = "";
+            foreach (var arg in args)
+            {
+                if (!arg.StartsWith("--map-", StringComparison.Ordinal)) continue;
+                var name = arg.TrimStart('-');
+                int eq = name.IndexOf('=');
+                if (eq >= 0) name = name[..eq];
+                if (Array.IndexOf(CheckArgs, name) >= 0) { installs = true; continue; }
+                if (Array.IndexOf(ModifierArgs, name) >= 0) continue;
+                if (firstUnknown == "") firstUnknown = "--" + name;
+            }
+            if (firstUnknown != "") return $"ffx map: FAIL {firstUnknown} is not a known map self-test flag; add it to MapSelfTest.CheckArgs (it installs the check) or ModifierArgs (it modifies one), or fix the spelling";
+            bool anyMap = Array.FindIndex(args, a => a.StartsWith("--map-", StringComparison.Ordinal)) >= 0;
+            if (anyMap && !installs) return "ffx map: FAIL a --map- modifier without a --map-<check> flag (or --selftest-minimap-dev): MapView.Awake would never install MapSelfTest and the run would wait for its whole timeout with no FAIL line";
+            return null;
+        }
+
         private void Awake()
         {
             _shots = GameSettings.Arg("map-shots");
