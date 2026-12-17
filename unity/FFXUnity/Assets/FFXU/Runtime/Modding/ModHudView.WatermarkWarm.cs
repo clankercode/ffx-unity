@@ -18,9 +18,9 @@ namespace FFXU.Modding
         // Mods declare a watermark before it shows (the bundled boss-bars from the battle's first frame, two forms
         // early), so every frame the view adds a few of the characters a declared watermark can draw to its font
         // asset: the text as declared, then its upper- and lower-case forms (a mod may switch `uppercase`), then the
-        // digits and thousands comma of a count. Each character is tried once: the asset keeps it, or the font's own
-        // file lacks it (a fallback font draws it) and it is not looked at again for that text. So a warm text costs
-        // its characters' table lookups per frame and allocates nothing. A draw that still finds a character missing
+        // digits and thousands comma of a count. Each character is tried once: the asset keeps it, or it is remembered
+        // as one the asset cannot take (a fallback font draws it). So a warm text costs its characters' table lookups
+        // per frame and allocates nothing. A draw that still finds a character missing
         // (the watermark showed before its warm-up ended) adds the text's missing characters at once, as before, and
         // the boss-bars self-test prints how many (ModFontRegistry.WatermarkCharactersAddedOnDraw).
 
@@ -60,11 +60,6 @@ namespace FFXU.Modding
                 if (t == null || !t.Watermark || string.IsNullOrEmpty(t.Text) || !_texts.TryGetValue(t, out var ts)) continue;
                 var asset = ModFontRegistry.ResolveWatermarkAsset(t.Font);
                 if (asset == null || asset.atlasPopulationMode != AtlasPopulationMode.Dynamic) continue;
-                if (!string.Equals(ts.WarmFont, t.Font, StringComparison.Ordinal))
-                {
-                    ts.WarmFont = t.Font; // another font may have what the last one lacked
-                    ts.WarmMissing = string.Empty;
-                }
                 string upper = CachedCase(t.Text, true, ref ts.WarmUpperSrc, ref ts.WarmUpper);
                 string lower = CachedCase(t.Text, false, ref ts.WarmLowerSrc, ref ts.WarmLower);
                 var table = asset.characterLookupTable;
@@ -75,7 +70,7 @@ namespace FFXU.Modding
                     for (int k = 0; k < s.Length; k++)
                     {
                         char c = s[k];
-                        if (table.ContainsKey(c) || char.IsControl(c) || ts.WarmMissing.IndexOf(c) >= 0) continue;
+                        if (table.ContainsKey(c) || char.IsControl(c) || ModFontRegistry.WatermarkCharacterReady(t.Font, c)) continue;
                         if (!timed)
                         {
                             budgetEnd = Stopwatch.GetTimestamp() + (long)(WatermarkWarmBudgetMs * Stopwatch.Frequency / 1000.0);
@@ -87,7 +82,6 @@ namespace FFXU.Modding
                             WatermarkWarmAdded++;
                             _warmReportFont = t.Font;
                         }
-                        else ts.WarmMissing += c; // not the font's own: never tried again for this text
                     }
                 }
             }

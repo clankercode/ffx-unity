@@ -29,7 +29,7 @@ namespace FFXU.Modding
     public static class BossBarsHitchLine
     {
         /// <summary>How long the capture's first frame holds the main thread, in ms.</summary>
-        public const double LagHoldMs = 30.0;
+        public const double LagHoldMs = 60.0;
 
         /// <summary>
         /// How many frames late the frame-time recorders report, given the main work rows of a capture whose first frame
