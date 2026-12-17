@@ -31,12 +31,13 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly MenuBackground[] Modes = { MenuBackground.Glass, MenuBackground.Blur, MenuBackground.Dim };
         private static readonly string[] ModeNames = { "glass", "blur", "dim" };
 
-        private int _phase, _frame, _modeIndex, _shots, _shotFrame;
+        private int _phase, _frame, _modeIndex, _shots, _shotFrame, _clipFrame;
         private double _started, _entered, _readySince = -1, _battleCleanSince = -1, _nextTap, _progressAt;
         private uint _lastUpdate;
         private bool _finish, _cost, _costStarted, _clipActive, _clipDone;
         private string? _shotDir, _clipDir;
         private FrameClip? _clip;
+        private StreamWriter? _alpha;
         private MenuBackground _savedMode;
         private string _costSummary = "";
 
@@ -65,8 +66,16 @@ namespace FFXU.Runtime.UI.Battle
         private void OnDestroy()
         {
             BattleEndView.SuppressBackdrop = false;
+            BattleEndView.LogFrames = false;
             PcMenuBackdrop.Settings.Mode = _savedMode;
             _clip?.Close();
+            CloseAlpha();
+        }
+
+        private void CloseAlpha()
+        {
+            _alpha?.Dispose();
+            _alpha = null;
         }
 
         private void LateUpdate()
@@ -106,6 +115,17 @@ namespace FFXU.Runtime.UI.Battle
                 Application.targetFrameRate = 60;
                 _clip = new FrameClip(_clipDir, 900);
                 _clipActive = true;
+                // Lane B504: the panel's glass, content fade and the backdrop per frame, next to the clip's JPEGs.
+                // The view's frame ring (heights, fades, moving) is filled only while a check reads it.
+                try
+                {
+                    _alpha = new StreamWriter(Path.Combine(_clipDir, "panel-alpha.csv"), false, System.Text.Encoding.UTF8);
+                    _alpha.WriteLine("clip_frame,update,open,end_state,results_done,panel_px,panel_glass,content_fade,"
+                        + "held,phase,height_moving,gradient,backdrop_open,mode,bd_fade,bd_target,bd_dim,bd_has_visual,capture,classic");
+                }
+                catch (Exception e) { Debug.Log($"ffx results-glass: alpha log unavailable: {e.Message}"); }
+                BattleEndView.LogFrames = true;
+                _clipFrame = 0;
                 StartCoroutine(RecordClip());
                 Debug.Log($"ffx results-glass: clip recording started at update {s.Update}");
             }
@@ -272,7 +292,33 @@ namespace FFXU.Runtime.UI.Battle
                 Application.targetFrameRate = 60;
                 uint u = GameHost.Instance?.View.Current?.Update ?? 0;
                 _clip.Frame(u);
+                LogAlphaFrame(u);
+                _clipFrame++;
             }
+        }
+
+        /// <summary>Lane B504: one CSV line of the results panel's alphas (glass, content fade) and the backdrop.</summary>
+        private void LogAlphaFrame(uint update)
+        {
+            if (_alpha == null) return;
+            var view = Ui.Instance?.Battle.End;
+            var s = GameHost.Instance?.View.Current;
+            var end = s?.Menus.BattleEnd;
+            var bd = view?.BackdropController;
+            var cap = view?.CaptureController;
+            var fr = view is { LoggedFrames: > 0 } v ? v.LoggedFrame(v.LoggedFrames - 1) : default;
+            bool moving = view is { LoggedFrames: > 0 } v2 && v2.LoggedHeightMoving(v2.LoggedFrames - 1);
+            bool filled = end is { Open: true } e && e.State == 0x1a && BattleData.Shared.Results.Done;
+            _alpha.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "{0},{1},{2},{3},{4},{5:F1},{6:F3},{7:F3},{8:F2},{9:F0},{10},{11},{12},{13},{14:F2},{15:F2},{16:F2},{17},{18},{19}",
+                _clipFrame, update, view?.Open == true ? 1 : 0, end?.State ?? 0u, filled ? 1 : 0,
+                view?.PanelHeightForTest ?? 0f, view?.PanelGlassFadeForTest ?? 0f, view?.ContentFadeForTest ?? 0f,
+                fr.held, fr.phase, moving ? 1 : 0, view?.GradientShown == true ? 1 : 0,
+                view?.BackdropOpen == true ? 1 : 0,
+                bd != null ? bd.Mode.ToString().ToLowerInvariant() : "",
+                bd?.GlassFade ?? 0f, bd?.GlassTarget ?? 0f, bd?.DimAlpha ?? 0f, bd?.HasVisual == true ? 1 : 0,
+                cap != null ? cap.Kind.ToString() : "", Looks.LiveLook.Classic ? 1 : 0));
+            if (filled) Debug.Log($"ffx results-glass: results filled at clip frame {_clipFrame}");
         }
 
         private IEnumerator DrainClipAndFinish(BattleEndView view, bool classic)
@@ -284,7 +330,9 @@ namespace FFXU.Runtime.UI.Battle
             int skipped = _clip?.Skipped ?? 0;
             _clip?.Close();
             _clip = null;
-            Finish(true, $"{BuildSummary(view, classic)}; clip {frames} frame(s), {skipped} skipped");
+            BattleEndView.LogFrames = false;
+            CloseAlpha();
+            Finish(true, $"{BuildSummary(view, classic)}; clip {frames} frame(s), {skipped} skipped, alpha log {_clipFrame} line(s)");
         }
 
         private IEnumerator RunCost(BattleEndView view, bool classic)

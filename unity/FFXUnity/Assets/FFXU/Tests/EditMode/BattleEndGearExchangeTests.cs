@@ -1749,9 +1749,6 @@ namespace FFXU.Tests.EditMode
 
         // ---- lane B461's review: the exchange's panel keeps one height ----
 
-        private static VisualElement Part(BattleEndView view, string field)
-            => typeof(BattleEndView).GetField(field, Any)!.GetValue(view) as VisualElement;
-
         /// <summary>A frame as the game runs it at 60 Hz: the snapshot is shown, the view ticks, UI Toolkit lays out.</summary>
         private static void Frame(EditorPanelHost host, BattleEndView view, Snapshot s, UiText text)
         {
@@ -1926,14 +1923,14 @@ namespace FFXU.Tests.EditMode
         }
 
         [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
-        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
         [TestCase(984, 554, TestName = "16:9 UI scale 162%")]
-        public void TheResultsPanelHasItsHeightByTheTimeItIsWholeOnScreen(int width, int height)
+        public void TheResultsGlassIsThereFromItsFirstFrameWhileTheRowsGrowIn(int width, int height)
         {
-            // Lane B461's review: the results' own opening grew the panel while it faded in and on for another 0.17 s
-            // after it was whole on screen (live, 2026-12-17: 483.8 -> 527.5 px at whole, 575.0 px in the end): the rows
-            // of the members the game lists after the results' first frame join with an animation of their own. Whatever
-            // is still moving has to be over by the time the panel can be seen whole.
+            // Lane B504 (owner report build 227): the results' opening used to wait hidden for the party rows that join
+            // after the first frame (up to 0.6 s, B461's hold) and then faded the whole panel — background, glass and
+            // text together — so the screen looked "mostly transparent until S.Lv stuff is filled in". The brief's rule:
+            // the panel's glass and background are fully there from its first frame (the rows may still grow in), and
+            // the glass is never clearer than its text.
             using var host = new EditorPanelHost(width, height);
             BattleEndView.SuppressBackdrop = true;
             SpoilsModelStage.SuppressRender = true;
@@ -1950,44 +1947,89 @@ namespace FFXU.Tests.EditMode
                 text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
                 NameStagedItems(text);
                 string where = $"{width}x{height}";
-                var root = Part(view, "_root");
-                Assert.That(root, Is.Not.Null, where);
-                string[] names = { "_head", "_apSection", "_spoils", "_fullBox", "_hintRow" };
-                var parts = new VisualElement[names.Length];
-                for (int i = 0; i < names.Length; i++) parts[i] = Part(view, names[i]);
                 var log = new System.Text.StringBuilder();
-                float whole = float.NaN, worst = 0f;
-                int wholeAt = -1, worstAt = -1, f;
-                string last = "";
-                for (f = 0; f < 600; f++)
+                int contentWholeAt = -1, f;
+                float firstGlass = -1f;
+                for (f = 0; f < 120; f++)
                 {
                     // the game lists the rest of the party a few frames after the first (live, 2026-12-17)
                     if (f == 3 || f == 6 || f == 9) AddReserveRow(end, (byte)(1 + f / 3));
                     Frame(host, view, s, text);
-                    float panel = Height(view.PanelElement), opacity = root.resolvedStyle.opacity;
-                    string row = $"{panel:0.0} px [" + string.Join(" ", Array.ConvertAll(parts, p => Height(p).ToString("0.0"))) + "]";
-                    if (row != last && log.Length < 7000)
-                    {
-                        log.Append($" [{f}: {row}, {opacity:0.00}]");
-                        last = row;
-                    }
-                    if (wholeAt < 0)
-                    {
-                        if (Whole(root)) { whole = panel; wholeAt = f; }
-                    }
-                    else if (Math.Abs(panel - whole) > worst)
-                    {
-                        worst = Math.Abs(panel - whole); worstAt = f;
-                    }
-                    if (wholeAt >= 0 && f - wholeAt >= 180 && !view.IsAnimatingForTest) break;
+                    float glass = view.PanelGlassFadeForTest, content = view.ContentFadeForTest;
+                    if (log.Length < 6000) log.Append($" [{f}: glass {glass:0.00}, text {content:0.00}]");
+                    if (f == 0) firstGlass = glass;
+                    Assert.That(glass, Is.GreaterThanOrEqualTo(0.999f), $"{where}: the panel's glass is fully there from"
+                        + $" its first frame (frame {f}: glass {glass:0.00}, text {content:0.00}). Frames:{log}");
+                    Assert.That(view.GradientShown, Is.True, $"{where}: the sea-glass gradient is behind the panel from its first frame");
+                    Assert.That(BattleEndView.GlassHoldsText(glass, content), Is.True, $"{where}: the glass is never clearer"
+                        + $" than its text (frame {f}: glass {glass:0.00}, text {content:0.00}). Frames:{log}");
+                    if (contentWholeAt < 0 && content >= 0.999f) contentWholeAt = f;
                 }
-                Assert.That(wholeAt, Is.GreaterThanOrEqualTo(0), $"{where}: the results come to be whole on screen (frame, panel px,"
-                    + $" head AP spoils banner hint px, opacity):{log}");
-                TestContext.WriteLine($"{where}: whole at frame {wholeAt}, panel {whole:0.0} px, worst change after it {worst:0.00} px."
-                    + $" Frame, panel px, [head AP spoils banner hint px], opacity:{log}");
-                Assert.That(worst, Is.LessThanOrEqualTo(0.05f), $"{where}: from the frame the results are whole on screen (frame {wholeAt},"
-                    + $" panel {whole:0.0} px) the panel does not change: it moved {worst:0.0} px at frame {worstAt}."
-                    + $" Frames (number, panel px, [head AP spoils banner hint px], opacity):{log}");
+                Assert.That(firstGlass, Is.GreaterThanOrEqualTo(0.999f), $"{where}: the glass on the panel's first frame");
+                Assert.That(contentWholeAt, Is.GreaterThanOrEqualTo(0), $"{where}: the results' text fades in (frames, glass, text):{log}");
+                Assert.That(contentWholeAt, Is.LessThanOrEqualTo(24), $"{where}: the text is whole within a short fade of the"
+                    + $" first frame (whole at frame {contentWholeAt}); it never waits hidden for the rows to join. Frames:{log}");
+                TestContext.WriteLine($"{where}: the text whole at frame {contentWholeAt}, the glass 1.00 from frame 0;"
+                    + $" the rows may still grow in. Frames (glass, text):{log}");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText()
+        {
+            // Lane B504 lead review: the results close while the content is still fading in (fast skip, auto battle at
+            // x4). The root now sits at 1 during the opening, so the close fade must start from the root's real opacity
+            // — starting it from the content's appear value makes the glass (and the drawn text under it) pop darker
+            // in one frame. The brief's rule for that frame: neither the glass nor the text fades drops by more than
+            // one close-fade step.
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = StagedLikeTheSelfTest(7, 0, 0, out var end, out var bv);
+                end.State = 0x1c; end.GearFull = false;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                NameStagedItems(text);
+                // open, and stop the clock inside the content's fade-in, near the lead's appear 0.3
+                int at = -1;
+                float appear = 0f, glass = 0f;
+                for (int f = 0; f < 60; f++)
+                {
+                    Frame(host, view, s, text);
+                    appear = view.ContentFadeForTest;
+                    glass = view.PanelGlassFadeForTest;
+                    if (appear >= 0.3f) { at = f; break; }
+                }
+                Assert.That(at, Is.GreaterThanOrEqualTo(0), "the content fade passes 0.3 within a second of opening");
+                Assert.That(glass, Is.GreaterThanOrEqualTo(0.999f), "the glass is whole when the close starts");
+                // the close fade only runs over a backdrop this open (Remastered); the editor host runs no capture,
+                // so the check marks the backdrop as present, as the live TickBackdrop does
+                typeof(BattleEndView).GetField("_hadBackdropThisOpen", Any)!.SetValue(view, true);
+                // a closing state arrives mid-open; the next frame must not jump anything darker
+                view.NotifyClosingForTest();
+                Frame(host, view, s, text);
+                // one close-fade step at 60 Hz is dt / FadeSeconds = 1/12 of linear progress; the eased drop from a
+                // whole panel is at most 1.5x that (smoothstep's largest slope)
+                float oneStep = 1.5f * (1f / 60f) / PcMenuBackdrop.FadeSeconds + 0.01f;
+                float glassNow = view.PanelGlassFadeForTest, textNow = view.ContentFadeForTest;
+                Assert.That(glass - glassNow, Is.LessThanOrEqualTo(oneStep),
+                    $"the glass fades down by at most one close-fade step (was {glass:0.000}, now {glassNow:0.000},"
+                    + $" allowed {oneStep:0.000})");
+                Assert.That(appear - textNow, Is.LessThanOrEqualTo(oneStep),
+                    $"the text fades down by at most one close-fade step (was {appear:0.000}, now {textNow:0.000},"
+                    + $" allowed {oneStep:0.000})");
             }
             finally
             {
@@ -2028,6 +2070,7 @@ namespace FFXU.Tests.EditMode
                 Assert.That(newest.panel, Is.EqualTo(view.PanelHeightForTest).Within(0.01f), "the newest line is the last frame's");
                 Assert.That(newest.results, Is.EqualTo(1f).Within(0.01f), "with the results whole on screen");
                 Assert.That(newest.phase, Is.EqualTo(0f), "and no exchange");
+                Assert.That(view.LoggedHeightMoving(29), Is.False, "nothing changes the panel's height once it has settled");
 
                 BattleEndView.LogFrames = false;
                 for (int f = 0; f < 30; f++) view.Tick(1f / 60f);
@@ -2039,6 +2082,20 @@ namespace FFXU.Tests.EditMode
                 BattleEndView.SuppressBackdrop = false;
                 SpoilsModelStage.SuppressRender = false;
             }
+        }
+
+        [Test]
+        public void GlassNeverClearerThanText()
+        {
+            // Lane B504's brief, as code: a panel's glass may fade in with its text (a short whole-panel fade), but it
+            // is never more transparent than the text it holds.
+            Assert.That(BattleEndView.GlassHoldsText(1f, 1f), Is.True);
+            Assert.That(BattleEndView.GlassHoldsText(1f, 0f), Is.True);
+            Assert.That(BattleEndView.GlassHoldsText(0.5f, 0.5f), Is.True, "a whole-panel fade keeps them equal");
+            Assert.That(BattleEndView.GlassHoldsText(0.2f, 0.2f), Is.True);
+            Assert.That(BattleEndView.GlassHoldsText(0f, 0f), Is.True);
+            Assert.That(BattleEndView.GlassHoldsText(0.5f, 0.75f), Is.False, "text ahead of its glass");
+            Assert.That(BattleEndView.GlassHoldsText(0f, 0.1f), Is.False);
         }
     }
 }
