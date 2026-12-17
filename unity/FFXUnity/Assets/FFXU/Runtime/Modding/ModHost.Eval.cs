@@ -532,8 +532,9 @@ namespace FFXU.Modding
 
         /// <summary>
         /// An error with its Lua position and the call stack it was raised on, as debug.traceback
-        /// prints it (the interpreter hands the stack over with the exception; a compile error or a
-        /// budget stop has none). Bounded: <see cref="MaxTraceFrames"/> frames, then how many more.
+        /// prints it (the interpreter hands both over with the exception: a script's error and a
+        /// budget stop alike; a chunk that does not compile has neither). Bounded:
+        /// <see cref="MaxTraceFrames"/> frames, then how many more.
         /// </summary>
         internal static string Trace(Script script, InterpreterException e)
         {
