@@ -744,6 +744,103 @@ namespace FFXU.Runtime.UI
             new Vector2(len * Mathf.Cos(angleRad), len * Mathf.Sin(angleRad));
     }
 
+
+    /// <summary>Lane B526: original code-generated cactuar sheet, same size/cycle/painter as the chocobo.
+    /// A green cactus body with side arms, a flower, and scurrying legs; drawn from SDF primitives only.</summary>
+    internal static class AutosaveCactuarSprite
+    {
+        internal const int FrameWidth = AutosaveChocoboSprite.FrameWidth;
+        internal const int FrameHeight = AutosaveChocoboSprite.FrameHeight;
+        internal const int FrameCount = AutosaveChocoboSprite.FrameCount;
+        internal const int SheetWidth = AutosaveChocoboSprite.SheetWidth;
+        internal const int SheetHeight = AutosaveChocoboSprite.SheetHeight;
+        private static readonly Color ColOutline = new Color(0.10f, 0.16f, 0.07f, 1f);
+        private static readonly Color ColGreen = new Color(0.22f, 0.62f, 0.28f, 1f);
+        private static readonly Color ColGreenLight = new Color(0.42f, 0.80f, 0.38f, 1f);
+        private static readonly Color ColFlower = new Color(1f, 0.55f, 0.65f, 1f);
+        private static readonly Color ColShadow = new Color(0.09f, 0.06f, 0.03f, 0.32f);
+        internal static Color32[] BuildPixels()
+        {
+            var pixels = new Color32[SheetWidth * SheetHeight];
+            var buf = new float[FrameWidth * FrameHeight * 4];
+            for (int f = 0; f < FrameCount; f++)
+            {
+                Array.Clear(buf, 0, buf.Length);
+                Render(buf, (float)f / FrameCount);
+                for (int y = 0; y < FrameHeight; y++) for (int x = 0; x < FrameWidth; x++)
+                {
+                    int si = (y * FrameWidth + x) * 4; float a = Mathf.Clamp01(buf[si + 3]);
+                    if (a <= 0.0005f) continue;
+                    float inv = 1f / a;
+                    pixels[y * SheetWidth + f * FrameWidth + x] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(buf[si] * inv * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(buf[si + 1] * inv * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(buf[si + 2] * inv * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255));
+                }
+            }
+            return pixels;
+        }
+        internal static Texture2D CreateTexture(Color32[] pixels)
+        {
+            var tex = new Texture2D(SheetWidth, SheetHeight, TextureFormat.RGBA32, AutosaveChocoboSprite.MipCount, false)
+            { name = "FFXU_AutosaveCactuarSheet", filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+            tex.SetPixels32(pixels); tex.Apply(true, true); return tex;
+        }
+        private static void Blend(float[] buf, int x, int y, Color c, float cov)
+        {
+            float sa = c.a * cov; if (sa <= 0.0001f) return; int i = (y * FrameWidth + x) * 4; float inv = 1f - sa;
+            buf[i] = c.r * sa + buf[i] * inv; buf[i + 1] = c.g * sa + buf[i + 1] * inv; buf[i + 2] = c.b * sa + buf[i + 2] * inv; buf[i + 3] = sa + buf[i + 3] * inv;
+        }
+        private static float Circle(Vector2 p, Vector2 c, float r) => (p - c).magnitude - r;
+        private static float Capsule(Vector2 p, Vector2 a, Vector2 b, float r)
+        {
+            Vector2 ba = b - a; float l2 = Vector2.Dot(ba, ba);
+            float h = l2 < 1e-5f ? 0f : Mathf.Clamp01(Vector2.Dot(p - a, ba) / l2);
+            return (p - (a + ba * h)).magnitude - r;
+        }
+        private static void Shape(float[] buf, RectInt box, Func<Vector2, float> sdf, Func<Vector2, Color> fill)
+        {
+            for (int y = box.yMin; y < box.yMax; y++) for (int x = box.xMin; x < box.xMax; x++)
+            {
+                if (x < 0 || y < 0 || x >= FrameWidth || y >= FrameHeight) continue;
+                Vector2 pt = new Vector2(x + 0.5f, y + 0.5f); float d = sdf(pt);
+                float outer = Mathf.Clamp01(0.5f - (d - 2.6f)); if (outer <= 0.001f) continue;
+                float inner = Mathf.Clamp01(0.5f - d);
+                Color c = Color.Lerp(ColOutline, fill(pt), inner); Blend(buf, x, y, c, outer);
+            }
+        }
+        private static void Render(float[] buf, float p)
+        {
+            float bob = -Mathf.Cos(4f * Mathf.PI * p) * 2f;
+            // shadow
+            for (int y = 4; y < 22; y++) for (int x = 48; x < 112; x++)
+            {
+                float dx = (x - 80f) / 26f, dy = (y - 12f) / 5f; float r2 = dx * dx + dy * dy;
+                if (r2 < 1.2f) Blend(buf, x, y, ColShadow, Mathf.Clamp01(1f - Mathf.Sqrt(r2)) * 0.8f);
+            }
+            float legSwing = Mathf.Sin(4f * Mathf.PI * p) * 12f;
+            // legs
+            Shape(buf, new RectInt(50, 8, 60, 35), pt => Mathf.Min(Capsule(pt, new Vector2(72, 34), new Vector2(66 - legSwing, 13), 4.5f), Capsule(pt, new Vector2(90, 34), new Vector2(96 + legSwing, 13), 4.5f)), _ => ColGreen);
+            // body (rounded vertical capsule) + head nub
+            Shape(buf, new RectInt(52, 25, 56, 82), pt => Mathf.Min(Capsule(pt, new Vector2(80, 36 + bob), new Vector2(80, 82 + bob), 17f), Circle(pt, new Vector2(80, 94 + bob), 14f)),
+                pt => Color.Lerp(ColGreen, ColGreenLight, Mathf.Clamp01((pt.y - 40f) / 55f)));
+            // arms: left up, right bent (classic cactuar pose, original drawing)
+            Shape(buf, new RectInt(38, 45, 34, 45), pt => Capsule(pt, new Vector2(65, 66 + bob), new Vector2(50, 84 + bob), 6f), _ => ColGreen);
+            Shape(buf, new RectInt(90, 45, 34, 45), pt => Capsule(pt, new Vector2(95, 66 + bob), new Vector2(110, 52 + bob), 6f), _ => ColGreen);
+            // face: two eyes + small mouth, directly (no outline pass)
+            Shape(buf, new RectInt(64, 78, 32, 22), pt => Mathf.Min(Circle(pt, new Vector2(73, 90 + bob), 2.2f), Circle(pt, new Vector2(87, 90 + bob), 2.2f)), _ => ColOutline);
+            Shape(buf, new RectInt(72, 68, 16, 12), pt => Capsule(pt, new Vector2(76, 76 + bob), new Vector2(84, 76 + bob), 1.6f), _ => ColOutline);
+            // flower on top
+            Shape(buf, new RectInt(66, 100, 28, 24), pt =>
+            {
+                float d = Circle(pt, new Vector2(80, 112 + bob), 3.5f);
+                for (int i = 0; i < 5; i++) { float a = i * 1.2566f; d = Mathf.Min(d, Circle(pt, new Vector2(80 + 6.5f * Mathf.Cos(a), 112 + bob + 6.5f * Mathf.Sin(a)), 3.6f)); }
+                return d;
+            }, _ => ColFlower);
+        }
+    }
+
     /// <summary>
     /// Bottom-right autosave indicator: chibi running chocobo (default), plain text ("Autosaving…"), or off.
     /// Shows under the exact same window as the old label (<c>now &lt; FlashScreens.AutosaveUntil</c>), fades smoothly
@@ -767,6 +864,12 @@ namespace FFXU.Runtime.UI
         private Task<Color32[]>? _pixels;
         private double _pixelsMs, _constructMs;
         private Texture2D? _sheet;
+        private Texture2D? _desertSheet;
+        private bool _desert;
+        internal bool DesertForTest => _desert;
+        internal void SetRoomForTest(string roomKey) => SetDesert(roomKey != null && roomKey.StartsWith("bika", StringComparison.Ordinal));
+        internal void SetLevelForTest(string level) => SetRoomForTest(FFXU.Runtime.UI.PauseInfo.RoomKey(level));
+        private void SetDesert(bool desert) { if (desert == _desert) return; _desert = desert; _appliedFrame = -1; if (_sheet != null || _desertSheet != null) _quad.SetTexture(desert ? _desertSheet : _sheet); }
         private AutosaveIndicatorClock _clock;
         private AutosaveIndicatorMode _appliedMode = (AutosaveIndicatorMode)(-1);
         private bool _appliedVisible;
@@ -780,7 +883,7 @@ namespace FFXU.Runtime.UI
         internal float Alpha => _clock.Alpha;
         internal int Frame => _clock.Frame;
         internal Rect WorldBound => _quad.worldBound;
-        internal Texture2D? SheetForTest => _sheet;
+        internal Texture2D? SheetForTest => _desert ? _desertSheet : _sheet;
 
         internal static void ResetForTest() => ModeOverrideForTest = null;
 
@@ -884,7 +987,7 @@ namespace FFXU.Runtime.UI
 
             if (mode == AutosaveIndicatorMode.Chocobo)
             {
-                if (_sheet == null) EnsureSheet();
+                if (_desert ? _desertSheet == null : _sheet == null) EnsureSheet();
                 if (frame != _appliedFrame)
                 {
                     _appliedFrame = frame;
@@ -911,9 +1014,10 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void EnsureSheet()
         {
-            if (_sheet != null || _disposed) return;
+            if ((_desert ? _desertSheet : _sheet) != null || _disposed) return;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             bool waited = _pixels is { IsCompleted: false };
+            if (_desert) { _desertSheet = AutosaveCactuarSprite.CreateTexture(AutosaveCactuarSprite.BuildPixels()); _quad.SetTexture(_desertSheet); return; }
             var pixels = _pixels?.Result ?? AutosaveChocoboSprite.BuildPixels();
             _pixels = null;
             _sheet = AutosaveChocoboSprite.CreateTexture(pixels);
@@ -936,6 +1040,12 @@ namespace FFXU.Runtime.UI
                 if (Application.isPlaying) UnityEngine.Object.Destroy(_sheet);
                 else UnityEngine.Object.DestroyImmediate(_sheet);
                 _sheet = null;
+            }
+            if (_desertSheet != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_desertSheet);
+                else UnityEngine.Object.DestroyImmediate(_desertSheet);
+                _desertSheet = null;
             }
         }
 

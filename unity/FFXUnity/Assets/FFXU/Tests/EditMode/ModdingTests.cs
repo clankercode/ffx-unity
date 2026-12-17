@@ -3,8 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime;
+using FFXU.Runtime.RoomMap;
 using NUnit.Framework;
 
 namespace FFXU.Tests
@@ -1021,6 +1023,65 @@ end)", Toml("lt", 9));
             _state.Update = 6;
             host.Fire(ModEvent.RoomEnter, 1, 0, "");
             Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "elsewhere the window is closed");
+        }
+
+        /// <summary>Lane B526: a field event takes control (talks, lightning, cutscenes) without leaving the field:
+        /// the passive minimap picture stays where it was, even though opening the room map still needs control.</summary>
+        [Test]
+        public void TheMinimapPictureStaysDuringAFieldEvent()
+        {
+            Snapshot FieldSnapshot()
+            {
+                var s = new Snapshot();
+                s.World.Level = "/map/azit/azit03/";
+                s.World.Map = 280;
+                s.World.PlayerControl = true;
+                return s;
+            }
+            var s = FieldSnapshot();
+            s.World.PlayerControl = false;
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: true), Is.True,
+                "a field event has no control, but the room and player are still there");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: false, settingsOn: true), Is.False,
+                "with no player found there is no place to draw");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: false), Is.False,
+                "the minimap setting still turns the picture off");
+            var battle = FieldSnapshot(); battle.World.PlayerControl = false; battle.World.Battle = true;
+            Assert.That(MapView.ShowsMinimap(battle, false, hasPlayer: true, settingsOn: true), Is.False,
+                "no field room, no minimap");
+        }
+
+        /// <summary>Lane B526: an <c>under_minimap</c> window keeps the last minimap place when the minimap is briefly
+        /// gone (a lightning strike takes control), instead of jumping to the top-left corner.</summary>
+        [Test]
+        public void AnUnderMinimapWindowRemembersItsPlaceWhenTheMinimapGoes()
+        {
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', width = 190, items = { {'row', 'Dodged', '4'} } })", Toml("um", 9));
+            var host = Load();
+            var w = Window(host, "um", "w");
+            Assert.That(w, Is.Not.Null);
+            var layer = new UnityEngine.UIElements.VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+
+            // no minimap has been seen yet: the corner is the only place it has
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+            var root = views.RootOfForTest(w);
+            Assert.That(root, Is.Not.Null);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "before any minimap, top left");
+            Assert.That(root.style.top.value.value, Is.EqualTo(16f).Within(0.01f));
+
+            // the minimap is found at (100, 40): the window moves under it (6 below), and remembers the place
+            views.PlaceUnderMinimapForTest(w, 100f, 40f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "under the minimap's left edge");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f), "under its bottom edge");
+
+            // the minimap goes (the strike): the window stays where it was, it does not jump to the corner
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the remembered place, not top left");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f));
         }
 
         [Test]

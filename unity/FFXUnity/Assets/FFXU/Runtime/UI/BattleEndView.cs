@@ -1156,6 +1156,9 @@ namespace FFXU.Runtime.UI
 
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
                 !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
+            // Lane B526: stolen + gear drops (not the exchange) → three columns: Gil over Items, Stolen, Equipment won
+            bool stacked = !_exchange && _stolenTotal > 0 && _gearNames.Count > 0;
+            if (stacked != _spoilsStacked) { _spoilsStacked = stacked; _normalCols.EnableInClassList("br-spoils-stacked", stacked); _spoils.EnableInClassList("br-spoils-3col", stacked); }
             _gearRecordCount = _gearNames.Count == 0 ? 0 : Staged != null ? ReadStagedGear()
                 : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
             ShowGearParts();
@@ -1310,6 +1313,7 @@ namespace FFXU.Runtime.UI
         private List<StolenLine> _stolenLines = new(), _stolenOrder = new();
         private long _stolenKey = -1;
         private int _stolenRowsShown, _stolenTotal;
+        private bool _spoilsStacked;
         private string _stolenLanguage;
         private readonly string[] _thiefNames = new string[BattleView.MaxBattlers];
         private int _thiefNamesVersion = -1;

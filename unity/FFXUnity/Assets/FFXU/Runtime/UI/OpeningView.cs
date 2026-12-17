@@ -90,6 +90,7 @@ namespace FFXU.Runtime.UI
 
         internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)
         {
+            _autosave.SetLevelForTest(host.View.Current?.World.Level);
             _autosave.Tick(now, flash.AutosaveUntil);
             if (_revealed) return;
             var s = host.View.Current;

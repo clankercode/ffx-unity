@@ -303,6 +303,12 @@
    are), between the two; each row is the item with its count on the item's own line and, under it, its thief behind a
    small violet mark. It feeds nothing to the 3D spoil tray. */
 .br-root .br-stolen-box { flex-grow: 0; flex-basis: 220px; }
+/* Lane B526: stacked first column frees width for Stolen and Equipment won when both exist */
+.br-root .br-spoils-normal.br-spoils-stacked { flex-direction: column; }
+.br-root .br-spoils-normal.br-spoils-stacked .br-col { flex-grow: 0; flex-basis: auto; }
+.br-root .br-spoils-3col .br-spoils-left { flex-grow: 1; }
+.br-root .br-spoils-3col .br-col-gear { flex-grow: 1.4; }
+.br-root .br-spoils-3col .br-stolen-box { flex-basis: 280px; }
 .br-root .br-stolen-box > * { flex-shrink: 0; }
 .br-stolen { flex-grow: 1; min-height: 0; overflow: hidden; }
 .br-stolen-head-row { flex-direction: row; align-items: center; justify-content: flex-end; height: 18px; margin-bottom: 2px; }
