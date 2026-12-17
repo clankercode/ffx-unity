@@ -18,8 +18,9 @@ namespace FFXU.Tests
             return new MessageView(new VisualElement(), host.AddComponent<Ui>());
         }
 
-        private static void Close(GameObject host)
+        private static void Close(MessageView view, GameObject host)
         {
+            view.Dispose(); // lane B492: the view's teardown, as the Ui's is (each window's baked mark is released)
             if (host != null) Object.DestroyImmediate(host);
         }
 
@@ -45,7 +46,7 @@ namespace FFXU.Tests
                 Assert.IsFalse(view.MoreWantedForTest(15), "the last page has none");
                 Assert.IsFalse(view.MoreDrawnForTest(15), "and the mark is gone");
             }
-            finally { Close(host); }
+            finally { Close(view, host); }
         }
 
         [Test]
@@ -139,7 +140,7 @@ namespace FFXU.Tests
                 Assert.That(view.MoreSizeForTest(15, out w, out h, out pad), Is.True);
                 Assert.That((w - 2 * pad, h - 2 * pad), Is.EqualTo((10, 6)), "and back at 100%");
             }
-            finally { Close(host); }
+            finally { Close(view, host); }
         }
 
         [Test]
@@ -173,7 +174,63 @@ namespace FFXU.Tests
                 Assert.That(low, Is.EqualTo(MessageView.MoreMinOpacity).Within(0.02f), "never fainter than the floor");
                 Assert.That(high, Is.EqualTo(1f).Within(0.001f), "and up to whole");
             }
-            finally { Close(host); }
+            finally { Close(view, host); }
+        }
+
+        [Test]
+        public void AMarkFadesInFromItsOwnPhaseWheneverItShows()
+        {
+            // Lane B492 (B461's follow-up 3): the fade took its phase from the clock, so a mark that appeared
+            // mid-cycle started half faded. It counts from when it shows: its floor, then up and down.
+            GameObject host;
+            var view = View(out host);
+            try
+            {
+                float floor = (float)MessageView.MoreMinOpacity, step = 1f / 64f + 1e-3f;
+                view.ShowForTest("Page one.{01}", 256, 448, bare: true);
+                Assert.That(view.MoreOpacityForTest(15), Is.EqualTo(floor).Within(step),
+                    "a mark that just showed is at phase 0, its floor");
+                view.Tick(0.35f);
+                Assert.That(view.MoreOpacityForTest(15), Is.EqualTo((float)MessageView.MoreOpacity(0.35)).Within(step),
+                    "a quarter of a cycle on, it has faded in that far, whatever the clock says");
+                view.Tick(0.35f);
+                Assert.That(view.MoreOpacityForTest(15), Is.EqualTo(1f).Within(step), "half a cycle on, it is whole");
+
+                // a page turns under the standing mark: its fade runs on (it does not fade out and in again)
+                view.ShowForTest("Page two.{01}", 256, 448, bare: true);
+                view.Tick(0.35f);
+                Assert.That(view.MoreOpacityForTest(15), Is.EqualTo((float)MessageView.MoreOpacity(1.05)).Within(step),
+                    "a page's turn does not restart the mark's fade");
+
+                // the last page hides the mark; the next message's mark starts again from phase 0
+                view.ShowForTest("Page three.", 256, 448, bare: true);
+                Assert.IsFalse(view.MoreDrawnForTest(15), "the last page has no mark");
+                view.ShowForTest("Another message.{01}", 256, 448, bare: true);
+                Assert.That(view.MoreOpacityForTest(15), Is.EqualTo(floor).Within(step),
+                    "shown again, it fades in from its floor again");
+            }
+            finally { Close(view, host); }
+        }
+
+        [Test]
+        public void TheMarksTextureIsReleasedWhenTheViewIsTornDown()
+        {
+            // Lane B492 (B461's follow-up 3): each window bakes its mark into a texture of its own, and nothing
+            // released it when the view went
+            GameObject host;
+            var view = View(out host);
+            Texture baked = null;
+            try
+            {
+                view.ShowForTest("Page one.{01}", 256, 448, bare: true);
+                baked = view.MoreTextureForTest(15);
+                Assert.That(baked, Is.Not.Null, "the mark is baked into a texture");
+                Assert.That(baked.name, Is.EqualTo("ffxu-message-more"));
+                view.Dispose();
+                Assert.That(baked == null, Is.True, "the view's teardown released it");
+                Assert.That(view.MoreTextureForTest(15), Is.Null, "and the window holds none");
+            }
+            finally { Close(view, host); }
         }
 
         [Test]
