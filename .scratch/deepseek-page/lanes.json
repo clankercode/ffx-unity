@@ -160,11 +160,19 @@
    "id": "B501",
    "lane": "map-fog-walls",
    "session": "0859683a-f9e7-430e-ab47-5e3df2ccd753",
-   "status": "running",
+   "status": "finished",
    "group": "mixed",
    "summary": "Map fog of war gets sides, so it hides what is behind it at an angle.",
    "size": "medium",
-   "kind": "C# map"
+   "kind": "C# map",
+   "review": "Opus-high review",
+   "verdict": "land with follow-ups",
+   "fixes": 7,
+   "landed": "67d506155",
+   "tests": "132/133 filtered EditMode (1 skip); census 0/0 omeg00 + sins02 on Vulkan and OpenGL",
+   "right": "Built a real census at two pitches in both looks early, stated its limits honestly, wrote failing tests first, and in round 6 found the true root cause (vertex-shader NDC vs the rasterizer's flipped one), fixed at one formula shared by shader, census and tests.",
+   "mistakes": "Six rounds to the root cause; left census recording on every draw in normal play, an allocation and log per wall rebuild and a raw Application.Quit that broke QuitCodes; committed six game-frame PNGs (purged before landing).",
+   "rating": 3
   },
   {
    "id": "B502",

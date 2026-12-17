@@ -1,0 +1,8 @@
+Scripts-only build unavailable (the generated project files are stale (no project-file stamp (run tools/unity.sh csproj))): full Unity build.
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 0s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 239 free-cam-gear, 384s (PID 3120346)
+Unity Editor log: /data/projects/ffx-unity-wt/map-fog-walls/.scratch/unity-BuildLinux64.log.h1IBf0VK
+<claude-code-hint v="1" type="plugin" value="unity@claude-plugins-official" />
+FFXU build guard: no imported level in the build
+FFXU build linux64: Succeeded (0 errors)

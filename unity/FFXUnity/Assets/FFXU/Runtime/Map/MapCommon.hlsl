@@ -49,16 +49,24 @@ float4 _MapFogRect;
 // x: 1 Remastered (soft blurred mask + slight mist veil), 0 Classic (crisp 40-unit cells)
 float4 _MapFogStyle;
 float4x4 _MapFogClipToPlane;
+// Lane B501 census (--map-fog-walls, set by MapRenderer only while measuring): draw every fragment and mark the
+// unrevealed ones magenta, so the census can count the unrevealed geometry the fog must hide. 0 in normal play.
+float _MapFogCensus;
 TEXTURE2D(_MapFogTex);
+// The lookup clamps to the grid: geometry beyond it (a corridor poking past the grid's edge) follows the
+// nearest edge cell's reveal, and the fog volume grown to the room's bounds hides it while unexplored.
 float MapFogReveal(float2 worldXZ)
 {
     float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
-    float inside = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
     float mask = _MapFogStyle.x >= .5
         ? SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_LinearClamp, saturate(uv), 0).r
         : SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_PointClamp, saturate(uv), 0).r;
-    return mask * inside;
+    return mask;
 }
+// Lane B501: a fog wall fragment is dropped where its ground's visibility passes this (the reveal's half-way
+// point: Classic's hard step sits exactly there, Remastered's soft edge crosses it once), so a wall stands only at
+// the reveal edge and never over revealed ground. C# twin: MapFog.WallClearVisibility (the census's burial test).
+#define MAP_FOG_WALL_CLEAR .5
 float MapFogVisibility(float reveal)
 {
     return _MapFogStyle.x >= .5 ? smoothstep(.02, .90, reveal) : step(.5, reveal);
