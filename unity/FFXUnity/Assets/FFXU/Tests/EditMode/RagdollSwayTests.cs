@@ -504,25 +504,28 @@ namespace FFXU.Tests
         public void TheDrawnRootTurnsAloneAndStopsWhereItsJointsHoldIt()
         {
             // B488. In the game's models only the root turns while the body floats (19-29°) and its joints hold it there; the other
-            // parts keep their pose (within 2.5°). So a body asleep and drawn swaying turns its root alone, by the share of a free
-            // body's turn, and no further than the joints it has with its children allow. A spin is left in the sway to turn the
-            // root: at every quarter second the drawn root is inside those joints, and it ends held at one of their limits.
+            // parts keep their pose (within 2.5°). So a body asleep and drawn swaying turns its root alone, and no further than the
+            // joints it has with its children allow. A spin is left in the sway (the water's own turn is left out of it): more than
+            // those joints can take, 142° of it. At every quarter second the drawn root is inside those joints; within the first it
+            // is held at one of their limits and stays held, it turns by less than half the free spin's way, and once the spin has
+            // died down it does not move.
             using var a = new Afloat(6);
             Assert.That(a.Sleeps(), Is.True);
             var rig = a.Rig;
+            var medium = rig.Medium;
             var start = rig.Parts[0].NowTurn;
             var root = new float[12];
-            rig.Sway.Spin = new Vector3(.2f, .5f, 1.5f);
-            bool atLimit = false;
+            var at = new bool[12];
+            rig.Sway.Spin = new Vector3(1f, 2.5f, 7.5f);
             for (int i = 0; i <= 165; i++)
             {
                 if (i % 15 == 0)
                 {
                     rig.Drawn(0, out _, out var turn);
                     root[i / 15] = Quaternion.Angle(start, turn);
-                    atLimit |= JointsOfTheRootHold(rig, turn, i / 15);
+                    at[i / 15] = JointsOfTheRootHold(rig, turn, i / 15);
                 }
-                a.Step();
+                rig.Swayed(medium, Vector3.zero, Vector3.zero);
             }
             float limbs = 0;
             for (int b = 1; b < rig.Parts.Length; b++)
@@ -531,11 +534,13 @@ namespace FFXU.Tests
                 limbs = Mathf.Max(limbs, Quaternion.Angle(rig.Parts[b].NowTurn, turn));
             }
             string row = string.Join(" ", root.Select(x => x.ToString("F1")));
-            Debug.Log($"B488 the drawn root with a spin left in it, each quarter second: {row}; the other parts turn at most {limbs:F2}°");
-            Assert.That(root[2], Is.GreaterThan(3f), "the root turns");
+            string held = string.Join("", at.Select(x => x ? "+" : "-"));
+            Debug.Log($"B488 the drawn root with a spin left in it, each quarter second: {row}; held at a limit: {held}; the other parts turn at most {limbs:F2}°");
+            Assert.That(root[1], Is.GreaterThan(3f), $"the root turns: {row}");
             Assert.That(limbs, Is.LessThan(.01f), "the rest of the body keeps the pose it sleeps in: the root turns alone");
-            Assert.That(Mathf.Abs(root[^1] - root[^3]), Is.LessThan(.5f), $"the root stops where its joints hold it: {row}");
-            Assert.That(atLimit, Is.True, $"held by a joint of the root at its limit: {row}");
+            Assert.That(at.Skip(1).All(x => x), Is.True, $"held by a joint of the root at its limit from the first quarter second on: {held}");
+            Assert.That(root.Max(), Is.LessThan(60f), $"it turns by less than half the free spin's 142°: {row}");
+            Assert.That(Mathf.Abs(root[^1] - root[^3]), Is.LessThan(.5f), $"and once the spin has died down it stays: {row}");
         }
 
         // The drawn root's turn, in each joint the root has with a child of its own, is within that joint's limits; says whether one

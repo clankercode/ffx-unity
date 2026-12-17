@@ -1000,7 +1000,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var hips = rig.Parts[0].Body;
             float rising = hips.linearVelocity.y;
             var at = hips.position;
-            rig.WatchTurn(hips.angularVelocity);
             // settled at the height the spring and what is left of its weight hold it at: no force at all (no gravity under
             // water either), so the bodies can sleep where they float; never while a current moves the water
             body.Settled = medium.Flow <= 0 && fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
@@ -1012,8 +1011,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rb.AddForce(push, ForceMode.Acceleration);
                 if (b == 0 && tumble != Vector3.zero) rb.AddTorque(tumble, ForceMode.Acceleration);
             }
-            // lane B488: what this step's turn made of the root is seen at the start of the next (its share of a free body's turn)
-            rig.GivenTurn(tumble);
             // lane B488: how long it has floated about its rest height (a second of that, with nothing reaching it: it sleeps, Water)
             rig.Sway.Calm = medium.Flow > 0 && medium.Settled(false, above, rising, rig.Size, body.Seed, Gravity) ? rig.Sway.Calm + RagdollClock.Step : 0;
         }
@@ -1023,7 +1020,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// rig and <paramref name="tumble"/> (rad/s²) on its hips, from the state Float reads (or a sleeping body's sway keeps:
         /// <see cref="Rest"/>). The body's anchor follows <paramref name="at"/>. False when either is not one PhysX can take.
         /// </summary>
-        private static bool Forces(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above, float rising, Vector3 at, double clock, RagdollWaves? waves,
+        internal static bool Forces(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above, float rising, Vector3 at, double clock, RagdollWaves? waves,
             double now, out Vector3 push, out Vector3 tumble)
         {
             float fade = medium.Fade(body.Age);
@@ -1059,7 +1056,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         internal static bool Water(RagdollBody body, RagdollRig rig, in RagdollMedium medium, Vector3 hips, float floor, double clock, RagdollWaves? waves, double now,
             List<RagdollRig>? pushers)
         {
-            if (SimulatedSway) { Float(body, rig, medium, hips.y - floor, clock, waves, now); return true; }
+            if (SimulatedSway) { Float(body, rig, medium, hips.y - floor, clock, waves, now); Shadow(body, rig, medium, hips, floor, clock, waves, now, pushers); return true; }
             if (rig.Sway.Asleep) return !Rest(body, rig, medium, floor, clock, waves, now, pushers);
             Float(body, rig, medium, hips.y - floor, clock, waves, now);
             int held = RagdollSway.HeldStill;
@@ -1070,6 +1067,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             rig.Sway.Held = held;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B488, only under <c>--ragdoll-sway=sim</c> (the self-test's comparison; nothing in the game runs it): beside the
+        /// body as it is simulated, the sway it would be drawn by had it fallen asleep. From the step it would have slept in
+        /// (what <see cref="Water"/> goes by: a calm second about its rest height, and nothing reaching it) the same water acts
+        /// on the hips as they would be drawn (<see cref="RagdollRig.ShadowStep"/>).
+        /// </summary>
+        private static void Shadow(RagdollBody body, RagdollRig rig, in RagdollMedium medium, Vector3 hips, float floor, double clock, RagdollWaves? waves, double now,
+            List<RagdollRig>? pushers)
+        {
+            if (rig.ShadowOn) { rig.ShadowStep(body, in medium, floor, clock, waves, now); return; }
+            if (rig.Sway.Calm < RagdollSway.CalmSeconds || rig.Easing || Stirred(body.Seed, rig, hips, now, waves, pushers) >= 0) return;
+            rig.ShadowStart();
         }
 
         /// <summary>
