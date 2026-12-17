@@ -1,0 +1,231 @@
+-- The Arena window (FFXU's Arena helper, API 45): in the field, a resizable draggable window over the
+-- monster arena, one tab per view.
+--
+--   Regions   the thirteen Area Conquest areas (2..14): each card is the area's name with its
+--             captured/total count (the game's own rule, ffxu.area_progress: fiends caught at least
+--             once over the fiends it has). The region the room lies in sorts first and is marked; an
+--             area with no fiend caught yet carries a "0" flag; an area whose every fiend is caught is
+--             dimmed. Picking a card lists that area's fiends with captures/arena-max (full at the max
+--             dimmed); picking it again folds the list away (the pick stays marked).
+--   Species   the Species Conquest groups (the arena list's species ids 1001+): each card is one
+--             species with caught/total over its fiends, marked and dimmed like Regions; picking
+--             lists the group's fiends.
+--   Creations the arena's own three groups (areas 100..102), counted like Regions.
+--
+-- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 45) in the player's
+-- language; the three areas the keeper screens do not name (11, 13, 14) and the arena's own groups
+-- keep structural FFXU labels, and nothing is copied from the game into this mod. A fiend whose name
+-- has not been read yet falls back to its list row number, the way API 41's region list already did.
+--
+-- The window is event-driven (arena_region_changed, captures_changed) plus one draw as the mod loads
+-- or the setting turns on: no update or frame handler, no per-update work. Its [x] turns the
+-- "Arena window" setting off (close_setting): Settings > Mods turns it on again. Resizable: the lower
+-- right grip drags the size, and the place and size come back where they were left (remember, API 45).
+
+local ID = "arena"
+local TITLE = "Monster Arena"
+
+local shown = ffxu.settings.window == true
+
+-- This load's view: the open tab, the picked card (an area id or a species id; 0 = none picked)
+-- and whether the picked card's fiend list is unfolded.
+local tab = "regions"
+local sel = 0
+local open = false
+-- What the window shows now (the diff key): nil while it is closed.
+local drawn
+
+local AREAS = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 } -- the Area Conquest regions
+local CREATIONS = { 100, 101, 102 }                          -- the arena's own groups
+
+local function hide()
+  if drawn then ffxu.ui.close(ID) drawn = nil end
+end
+
+-- An area's label: the keeper screens' own where they have one, else FFXU's structural name.
+local function area_label(s, area)
+  local names = s.arena.area_names
+  local n = names and names[area]
+  if n ~= nil and n ~= "" then return n end
+  return "Area " .. area
+end
+
+-- The fiends of one area of the arena list (rows whose area matches), with captures/max.
+local function area_fiend_rows(s, area)
+  local arena, rows = s.arena, {}
+  for r = 1, #arena.areas do
+    if arena.areas[r] == area then
+      local n = arena.captures[r] or 0
+      local full = arena.max > 0 and n >= arena.max
+      local name = arena.names[r]
+      if name == nil or name == "" then name = "row " .. r end
+      rows[#rows + 1] = { "row", name, n .. "/" .. arena.max, id = "fiend" .. r, color = full and "muted" or nil }
+    end
+  end
+  return rows
+end
+
+-- The fiends of one species group (rows whose species id matches).
+local function species_fiend_rows(s, species)
+  local arena, rows = s.arena, {}
+  for r = 1, #arena.species do
+    if arena.species[r] == species then
+      local n = arena.captures[r] or 0
+      local full = arena.max > 0 and n >= arena.max
+      local name = arena.names[r]
+      if name == nil or name == "" then name = "row " .. r end
+      rows[#rows + 1] = { "row", name, n .. "/" .. arena.max, id = "fiend" .. r, color = full and "muted" or nil }
+    end
+  end
+  return rows
+end
+
+-- One group card: the count as its badge, dimmed once everything is caught, a "0" flag while nothing is.
+local function group_row(done, total, title)
+  local row = { badge = done .. "/" .. total, title = title }
+  if total > 0 and done == 0 then row.mark, row.mark_color = "0", "gold" end
+  if total > 0 and done >= total then row.muted = true end
+  return row
+end
+
+-- The Regions tab: the thirteen areas, the room's region first and marked. Returns the cards and the
+-- area ids in display order (the picked card indexes into it).
+local function region_cards(s)
+  local rows, order = {}, {}
+  for _, area in ipairs(AREAS) do
+    local done, total = ffxu.area_progress(area)
+    rows[#rows + 1] = group_row(done, total, area_label(s, area))
+    order[#order + 1] = area
+  end
+  local r = s.arena_region
+  if r ~= nil and r.known then
+    for i = 2, #order do
+      if order[i] == r.area then
+        rows[1], rows[i] = rows[i], rows[1]
+        order[1], order[i] = order[i], order[1]
+        break
+      end
+    end
+    if order[1] == r.area then rows[1].highlight = true end
+  end
+  return rows, order
+end
+
+-- The Species tab: one card per species group (ids 1001+) with caught/total over its fiends.
+local function species_cards(s)
+  local arena, rows, order, seen = s.arena, {}, {}, {}
+  for r = 1, #arena.species do
+    local sp = arena.species[r]
+    if sp ~= nil and sp >= 1001 then
+      local g = seen[sp]
+      if g == nil then
+        g = { total = 0, caught = 0 }
+        seen[sp] = g
+        rows[#rows + 1] = group_row(0, 0, "Species " .. sp)
+        order[#order + 1] = sp
+      end
+      g.total = g.total + 1
+      if (arena.captures[r] or 0) >= 1 then g.caught = g.caught + 1 end
+    end
+  end
+  for i = 1, #order do
+    local g = seen[order[i]]
+    rows[i].badge = g.caught .. "/" .. g.total
+    if g.caught == 0 then rows[i].mark, rows[i].mark_color = "0", "gold" end
+    if g.caught >= g.total then rows[i].muted = true end
+  end
+  return rows, order
+end
+
+-- The Creations tab: the arena's own three groups, counted like Regions.
+local function creation_cards(s)
+  local rows, order = {}, {}
+  for _, area in ipairs(CREATIONS) do
+    local done, total = ffxu.area_progress(area)
+    rows[#rows + 1] = group_row(done, total, "Creations " .. (area - 99))
+    order[#order + 1] = area
+  end
+  return rows, order
+end
+
+local function draw()
+  local s = ffxu.state
+  if not shown or not s.arena.known then hide() return end
+
+  local cards, order
+  if tab == "species" then
+    cards, order = species_cards(s)
+  elseif tab == "creations" then
+    cards, order = creation_cards(s)
+  else
+    cards, order = region_cards(s)
+  end
+
+  -- the picked card's index in the shown order (0 = none, or the pick belongs to another tab's list)
+  local picked = 0
+  for i, id in ipairs(order) do if id == sel then picked = i break end end
+
+  local items = {
+    { "tabs", {
+      { id = "regions", label = "Regions", active = tab == "regions" },
+      { id = "species", label = "Species", active = tab == "species" },
+      { id = "creations", label = "Creations", active = tab == "creations" },
+    }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
+    { "cards", cards, id = "list", max_height = 220, selected = picked,
+      on_select = function(idx)
+        local id = order[idx]
+        if id == nil then return end
+        if id == sel then open = not open else sel = id open = true end
+        draw()
+      end },
+  }
+
+  -- the picked group's fiends, under a heading naming the group (unfolded by the pick)
+  if picked > 0 and open then
+    local group = order[picked]
+    local list = (group >= 1001) and species_fiend_rows(s, group) or area_fiend_rows(s, group)
+    local title = (group >= 1001) and ("Species " .. group) or area_label(s, group)
+    items[#items + 1] = { "text", title .. " — " .. #list .. " fiends", size = 13, color = "muted" }
+    for _, row in ipairs(list) do items[#items + 1] = row end
+  end
+
+  -- the diff key: the tab, the pick, the fold, and everything the items show; identical shows nothing new
+  local key = tab .. ";" .. sel .. ";" .. (open and "1" or "0") .. ";" .. #items
+  for i, it in ipairs(items) do
+    if it[1] == "row" then
+      key = key .. ";" .. it[2] .. "=" .. it[3] .. (it.color and "~" or "")
+    elseif it[1] == "cards" then
+      for _, c in ipairs(it[2]) do
+        key = key .. ";" .. c.title .. ":" .. (c.badge or "") .. (c.highlight and "!" or "")
+              .. (c.muted and "~" or "") .. (c.mark or "")
+      end
+    elseif it[1] == "text" then
+      key = key .. ";" .. it[2]
+    end
+  end
+  if key == drawn then return end
+  drawn = key
+
+  ffxu.ui.window(ID, {
+    title = TITLE, anchor = "top_right", y = 56, width = 260, height = 320,
+    show = "field", avoid_hud = true,
+    draggable = true, remember = true, closable = true, collapsible = true,
+    resizable = true, min_width = 200, min_height = 140, max_width = 520,
+    close_setting = "window", -- the [x] turns "Arena window" (main.lua's setting) off
+    on_close = function() drawn = nil end,
+    items = items,
+  })
+end
+
+-- The setting ("Arena window", in main.lua) turning on or off.
+local function set(value)
+  shown = value == true
+  draw()
+end
+
+ffxu.on("arena_region_changed", draw)
+ffxu.on("captures_changed", draw)
+
+draw()
+
+return set
