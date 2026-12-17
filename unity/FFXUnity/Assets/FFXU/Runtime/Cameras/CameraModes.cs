@@ -517,6 +517,12 @@ namespace FFXU.Runtime.Cameras
         internal static string RefusalText() =>
             "Free camera in battle needs Settings \u203a Game \u203a Battle camera controls";
 
+        /// <summary>
+        /// Review of lane B528: refused for the run (<c>--battle-free-camera=off</c>), the controls on. No refusal of F in
+        /// a battle is silent.
+        /// </summary>
+        internal const string ForcedOffText = "Free camera in battle is off for this run: started with --battle-free-camera=off";
+
         private bool _battleFree, _battleControl, _enteredBattleFree;
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
         internal bool BattleFree => _battleFree;
@@ -569,11 +575,10 @@ namespace FFXU.Runtime.Cameras
 
         private void StepBattleFreeCore(Api.Snapshot s, bool fPressed, bool gameOver)
         {
-            // Lane B528 item 2: F pressed in a battle with the battle camera controls off says why, never silent.
-            // (With them on, BattleFreeAvailable is true unless --battle-free-camera=off forced the run; only
-            // the controls-off case names a setting, so the toast is tied to the bar being off.)
-            if (fPressed && s.World.Battle && !_battleFree && !UI.Battle.BattleCameraBar.Enabled)
-                CameraNotice.Show(RefusalText());
+            // Lane B528 item 2: F pressed in a battle and refused says why, never silent: the battle camera controls
+            // are off (the toast names the setting), or the run was started with --battle-free-camera=off.
+            if (fPressed && s.World.Battle && !_battleFree && !BattleFreeAvailable)
+                CameraNotice.Show(UI.Battle.BattleCameraBar.Enabled ? ForcedOffText : RefusalText());
             // the battle's end and a game over are read only while the camera is the player's
             bool over = _battleFree && (s.Menus.BattleEnd.Open || gameOver);
             var (free, control) = BattleFreeStep(_battleFree, _battleControl, BattleFreeAvailable, s.World.Battle, over, fPressed);
