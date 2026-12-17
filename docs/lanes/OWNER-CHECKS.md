@@ -3346,6 +3346,22 @@ Build: the first build with B533. In the Macalania battle (Snow Wolf, Ice Flan, 
 sits just above its fiend from the first frame, with no slide in from elsewhere. Also try a flying fiend (Evil Eye)
 and an ordinary battle.
 
+### 478. B510 voice-line-missing: Cid's line plays once, under his own subtitle, at ×2 and ×4
+Build: the first build with B510. On the airship bridge (hiku08) at ×2, then ×4: Cid's "Hey, how you plan on getting
+inside?" is voiced exactly once, under his own subtitle, and Lulu's "Well? Let's go!" doesn't play under it. Lulu's line
+may be subtitle-only at those speeds (the window still closes early; that cause is a follow-up). At ×1 everything
+sounds as before.
+
+### 479. B519 ko-body-stays: a KO'd member's body stays down until revived, through an aeon's summon and dismissal
+Build: the first build with B519. In a battle, let a member be KO'd, summon an aeon, dismiss it, then revive: the body
+stays where it fell the whole time and gets up only at the revive. Also try Change while the aeon is out. Known gap:
+pressing F7 back to Remastered while the aeon is out brings no body back (follow-up).
+
+### 480. B535 capture-region-rooms: the Arena window shows the region you're in, in every room with encounters
+Build: the first build with B535. Open the Arena window and walk Macalania Woods mcfr01 → mcfr02 → mcfr04: in each room
+the region heading and all 10 fiends show without clicking, and a room with no encounters picks nothing. At the default
+window size only about 3 capture cards show; scroll or make the window taller.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
