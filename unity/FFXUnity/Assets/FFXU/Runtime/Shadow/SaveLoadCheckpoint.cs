@@ -85,7 +85,7 @@ namespace FFXU.Shadow
         }
 
         /// <summary>Every field the snapshot's <c>Save</c> and <c>World</c> carry that the state block holds.</summary>
-        public static void CompareBlock(ShadowReport r, in ShadowSample at, SaveState cs, Snapshot s)
+        public static void CompareBlock(ShadowReport r, in ShadowSample at, SaveState cs, Snapshot s, bool rebuilt = false)
         {
             var save = s.Save;
             if (!save.Valid)
@@ -104,7 +104,7 @@ namespace FFXU.Shadow
             r.Compare(at, "keyItems", cs.KeyItems.ToArray(), save.KeyItems);
             r.Compare(at, "sharedCommands", cs.SharedCommands.ToArray(), save.SharedCommands);
             CompareItems(r, at, cs, save);
-            CompareParty(r, at, cs, save);
+            CompareParty(r, at, cs, save, rebuilt);
             r.NotComparable(Id, "previousMap", "the load's own jump rewrites +2 before any snapshot");
             r.NotComparable(Id, "storage0.other", "the snapshot carries no other Atel storage-0 field");
         }
@@ -133,8 +133,9 @@ namespace FFXU.Shadow
                     r.Compare(at, "items.count", cs.ItemCount(slot), (byte)0, $"items[{slot}].count");
         }
 
-        public static void CompareParty(ShadowReport r, in ShadowSample at, SaveState cs, Save save)
+        public static void CompareParty(ShadowReport r, in ShadowSample at, SaveState cs, Save save, bool rebuilt = false)
         {
+            _ = rebuilt;
             r.Compare(at, "party.members", SaveState.PlyCount, save.Members.Count);
             foreach (var m in save.Members)
             {
