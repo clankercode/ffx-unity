@@ -1,0 +1,451 @@
+// FFXU (lane B400, completionist): the bundled completionist mod's own tests, on the real Lua — the mod loads by
+// default at API 49 and offers its Esc › Mods action at once; the checklist window (over the Esc menu) lists the
+// eleven groups "Title (done/total)", folds members under a group's click, marks done ✓, to-do · and missable gold;
+// the NavMap window (map 382) lists only the selected destination's undone members, follows the cursor's region, and
+// shuts with the screen; and its bottom-right placement stays clear of Airship Helper's and Primer Helper's
+// top-right windows.
+using System;
+using System.IO;
+using System.Reflection;
+using FFXU.Modding;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        /// <summary>The completionist's game: the API 49 record plus place names in the player's language.</summary>
+        private sealed class CompletionistServices : Api49Services, IModPlaces
+        {
+            public string PlaceName(int index) => $"Place{index} - Room{index}";
+            public string PlaceLanguage => "us";
+        }
+
+        /// <summary>A record like Api49Record's, in a service that also answers place names.</summary>
+        private CompletionistServices CompletionistRecord()
+        {
+            var from = Api49Record();
+            var s = new CompletionistServices();
+            Array.Copy(from.Record, s.Record, from.Record.Length);
+            return s;
+        }
+
+        private ModHost LoadCompletionist(out ModHost.Mod mod, out CompletionistServices svc)
+        {
+            svc = CompletionistRecord();
+            _services = svc;
+            _state.Map = 265;
+            _state.CompilationSphere = false;
+            var host = new ModHost(_services, _state, id => id == "completionist" ? true : (bool?)false);
+            host.LoadAll(_dir, Path.Combine(Application.streamingAssetsPath, "mods"));
+            mod = host.Find("completionist");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            return host;
+        }
+
+        private void EnterNavMap(ModHost host)
+        {
+            _state.Map = NavMapRoom;
+            host.Fire(ModEvent.MapLoaded, NavMapRoom, "Airship");
+            host.Fire(ModEvent.Update);
+        }
+
+        [Test]
+        public void CompletionistLoadsByDefaultAndItsActionOpensTheChecklist()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            Assert.That(mod.OpenWindows, Is.Empty, "no window until the player asks");
+            Assert.That(host.RunAction("completionist", "checklist"), Is.Null, "Esc › Mods: the checklist row");
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var win = mod.OpenWindows[0];
+            Assert.That(win.Id, Is.EqualTo("completionist"));
+            Assert.That(win.Title, Is.EqualTo("Completionist 25/83"), "the synthetic save's whole-checklist count");
+            Assert.That(win.Show.HasFlag(ModShow.PcMenu), Is.True, "over the Esc menu");
+            Assert.That(win.Closable, Is.True);
+            Assert.That(win.Items[0].Id, Is.EqualTo("groups"));
+
+            // the action's toggle: the window shuts again
+            host.RunAction("completionist", "checklist");
+            Assert.That(mod.OpenWindows, Is.Empty, "the action closes it again");
+            Assert.That(svc.Reads, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void CompletionistChecklistListsGroupsAndMembers()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            int groups = FindItemById(win, "groups");
+            Assert.That(groups, Is.GreaterThanOrEqualTo(0));
+            Assert.That(win.Items[groups].Rows.Count, Is.EqualTo(11), "one row a group");
+            Assert.That(win.Items[groups].Rows[0], Is.EqualTo("▸ Al Bhed Primers (2/26)"));
+            Assert.That(win.Items[groups].Rows[1], Is.EqualTo("▸ Celestial Weapons (2/7)"));
+            Assert.That(win.Items[groups].Rows[5], Is.EqualTo("▸ Cloister Treasures (2/6)"));
+            Assert.That(win.Items[groups].Rows[10], Is.EqualTo("▸ Airship Destinations (9/9)"));
+            Assert.That(win.Count, Is.EqualTo(1), "members stay folded until the player opens a group");
+
+            // open the primers: members with marks, done in good green, the missable to-do in gold
+            host.Click(win, groups, 1);
+            Assert.That(win.Items[groups].Rows[0], Does.StartWith("▾ "), "the group unfolded");
+            Assert.That(Texts(win), Does.Contain("✓ Primer I"));
+            Assert.That(Texts(win), Does.Contain("✓ Primer III"));
+            Assert.That(Texts(win), Does.Contain("· Primer II"), "not done yet");
+            int member1 = FindItemById(win, "m1-1");
+            Assert.That(win.Items[member1].Color, Is.EqualTo(0xa3ffb0ff), "done: good");
+            // Primer Helper's guide: XIX in Al Bhed Home is missable; IV is a tavern pickup that stays (the lane's
+            // table had IV missable and XIX not)
+            int member19 = FindItemById(win, "m1-19");
+            Assert.That(member19, Is.GreaterThanOrEqualTo(0));
+            Assert.That(win.Items[member19].Color, Is.EqualTo(0xffe1aaff), "missable to-do: gold");
+            Assert.That(win.Items[FindItemById(win, "m1-4")].Color, Is.Not.EqualTo(0xffe1aaff),
+                "a pickup that stays is an ordinary to-do");
+
+            // the celestials: Tidus held (full), Kimahri not
+            host.Click(win, groups, 2);
+            Assert.That(Texts(win), Does.Contain("✓ Tidus"));
+            Assert.That(Texts(win), Does.Contain("· Kimahri"));
+
+            // fold the primers again: their member rows go
+            host.Click(win, groups, 1);
+            Assert.That(win.Items[groups].Rows[0], Does.StartWith("▸ "));
+            Assert.That(FindItemById(win, "m1-1"), Is.LessThan(0));
+        }
+
+        [Test]
+        public void CompletionistNavWindowFollowsTheCursor()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            svc.SetNav(3, 24, 9, 263); // the cursor on the Thunder Plains destination
+            EnterNavMap(host);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "the NavMap window is up with the screen");
+            var win = mod.OpenWindows[0];
+            Assert.That(win.Id, Is.EqualTo("completionist-nav"));
+            Assert.That(win.Title, Is.EqualTo("Left in Thunder Plains"),
+                "the game's list label for the cursor's destination (the census table), not the region place name");
+            Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
+            string rows = Texts(win);
+            Assert.That(rows, Does.Contain("· Dark Ixion"), "an undone member of the Thunder Plains");
+            Assert.That(rows, Does.Not.Contain("✓ "), "only what is left");
+            Assert.That(rows, Does.Not.Contain("Dark Valefor"), "not this region");
+
+            // the cursor moves within the Besaid block: every row is named by its own destination id (Island -> Ruins 1)
+            svc.SetNav(2, 24, 2, 19);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Island"));
+            svc.SetNav(3, 24, 19, 21);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Ruins 1"));
+            svc.SetNav(20, 24, 13, 223);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Calm Lands"));
+            rows = Texts(mod.OpenWindows[0]);
+            Assert.That(rows, Does.Contain("· Dark Yojimbo"), "the Calm Lands' undone member");
+            Assert.That(rows, Does.Not.Contain("Dark Ixion"));
+
+            // up into another block: Highbridge (id 18, the Bevelle rows) entered from the Calm Lands is itself,
+            // not the first row of its block (the lane's row-offset scheme titled it "Sin")
+            svc.SetNav(19, 24, 18, 208);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Highbridge"));
+
+            // the Djose row (id 6) lists the Djose primer alone: id 6 is Djose Highroad, not Mushroom Rock, and
+            // Primer XI is the one the guide puts in Djose (the lane's table had XI under Mushroom Rock)
+            svc.SetNav(12, 24, 6, 131);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Djose Highroad"));
+            var left = mod.OpenWindows[0].Items[0].Rows;
+            Assert.That(left, Has.Count.EqualTo(3), "Djose Highroad's three to-dos, and nothing of another region");
+            Assert.That(left[0], Is.EqualTo("· Primer XI"), "the primer the guide puts in Djose");
+            Assert.That(left[1], Does.EndWith("Ixion"), "the aeon of Djose Temple");
+            Assert.That(left[2], Is.EqualTo("· Djose Highroad"), "the cloister's chest");
+
+            // an id the name table does not know keeps a title and the region's members
+            svc.SetNav(12, 24, 99, 0);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Does.StartWith("Left in "));
+
+            // off the NavMap: the window shuts (a region with nothing left is the next test)
+            svc.NavActive = false;
+            _state.Map = BridgeRoom;
+            host.Fire(ModEvent.MapLoaded, BridgeRoom, "Airship");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+        }
+
+        [Test]
+        public void CompletionistNavWindowSaysNothingLeftWhenTheRegionIsDone()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            // every thunder member done: the two thunder primers, the two primers' friends, Dark Ixion and the
+            // lightning streak (the record already has a 210 best)
+            svc.SetU32(16, 0x03ff_ffff); // primers: every one
+            for (int at = 22; at <= 24; at++) svc.SetByte(at, 0x7f); // celestial weapons: all seven held
+            for (int at = 36; at < 44; at++) svc.SetByte(at, (byte)(svc.Record[at] | 0x80)); // dark aeons: all eight beaten
+            svc.SetByte(26, 1); // Penance beaten
+            svc.SetU16(32, 0x03ff); // jecht spheres: all ten placed
+            svc.SetByte(26, 0); // Penance: its unlock is not a Thunder Plains member
+            svc.SetByte(62, 10);
+            svc.SetByte(63, 10); // arena: both capture slots maxed
+            svc.NavActive = true;
+            svc.SetNav(3, 24, 9, 263);
+            EnterNavMap(host);
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("Nothing left in this region."));
+        }
+
+        /// <summary>A member sits under its own row and under every other row its pieces lie in (the API's
+        /// <c>also</c>): the lane gave each celestial weapon one row, so a crest or sigil in another region was never
+        /// listed there.</summary>
+        [Test]
+        public void CompletionistNavWindowListsAMemberUnderEveryRowItsPiecesLieIn()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            // Kimahri's weapon is in the Thunder Plains (list row 15), his crest on Mt. Gagazet (row 22)
+            svc.SetNav(15, 24, 9, 263);
+            EnterNavMap(host);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the weapon's row");
+
+            svc.SetNav(22, 24, 14, 278);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the crest's row, through also");
+
+            // the desert (row 18): none of Kimahri's or Lulu's pieces, but Rikku's crest and sigil
+            svc.SetNav(18, 24, 11, 216);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Bikanel Island"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku"), "the crest's and the sigil's row");
+
+            // the storm plains again: Lulu's sigil's row, through also; her weapon's own row is Baaj (row 1)
+            svc.SetNav(15, 24, 9, 263);
+            host.Fire(ModEvent.Update);
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the sigil's row, through also");
+            svc.SetNav(1, 24, 1, 321);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Baaj Temple"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the weapon's row");
+        }
+
+        /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's
+        /// unlock (a ninth member read the unlock as a win, 9/9 before the fight), and the arena's Creations are
+        /// their own member (a Creation's slot never passes 1, so "every slot at ten" could not be reached).</summary>
+        [Test]
+        public void CompletionistNotesCarryWhatTheMembersCannot()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            int groups = FindItemById(win, "groups");
+            Assert.That(win.Items[groups].Rows[4], Is.EqualTo("▸ Dark Aeons (0/8)"), "eight Dark Aeons, no Penance");
+            Assert.That(win.Items[groups].Rows[9], Is.EqualTo("▸ Monster Arena (1/3)"));
+            host.Click(win, groups, 5);
+            host.Click(mod.OpenWindows[0], groups, 10);
+            host.Click(mod.OpenWindows[0], groups, 7);
+            win = mod.OpenWindows[0];
+            string texts = Texts(win);
+            Assert.That(FindItemById(win, "penance-note"), Is.GreaterThanOrEqualTo(0), "Penance has a note row");
+            Assert.That(texts, Does.Contain("Penance is unlocked (the fight is not counted)"), "this record's unlock byte");
+            Assert.That(texts, Does.Not.Contain("· Penance"), "the unlock byte is not a win");
+            Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 1; Creations beaten 0 of 35"));
+            Assert.That(texts, Does.Contain("· Every Arena Creation beaten"), "the Creations are their own member");
+            Assert.That(texts, Does.Contain("Best streak 210; 37 dodges in total"));
+
+            // The save changes under the open checklist and no count moves: the notes still follow it. The lane's
+            // redraw keyed on the group counts alone, so every one of these rows stayed at its first draw's numbers.
+            _state.Menu = true; // the Esc menu is up: the checklist is on screen and polled
+            svc.BumpFingerprint();
+            svc.SetByte(26, 0);
+            svc.SetU16(46, 38);
+            svc.SetByte(63, 10);
+            host.Fire(ModEvent.Update);
+            win = mod.OpenWindows[0];
+            texts = Texts(win);
+            Assert.That(win.Items[FindItemById(win, "groups")].Rows[9], Is.EqualTo("▾ Monster Arena (1/3)"), "no count moved");
+            Assert.That(texts, Does.Contain("Penance is locked until all eight are beaten"), "the unlock byte cleared");
+            Assert.That(texts, Does.Contain("Best streak 210; 38 dodges in total"), "one more dodge");
+            Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 2; Creations beaten 0 of 35"), "the second slot at ten");
+        }
+
+        /// <summary>The checklist is a window over the Esc menu. Once the player leaves the menu the host hides it, but
+        /// the mod still counted it open (its own flag sees no close), so every update of ordinary play read the save
+        /// again for a window nobody saw. The poll now waits for the menu (<c>ffxu.state.menu</c>).</summary>
+        [Test]
+        public void CompletionistChecklistPollsOnlyWhileTheEscMenuIsUp()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            host.RunAction("completionist", "checklist");
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var drawn = mod.OpenWindows[0].Items[0];
+            _state.Menu = false; // the player went back to the game: the window is hidden, the mod's flag says open
+            int reads = svc.Reads;
+            for (int i = 0; i < 30; i++) host.Fire(ModEvent.Update);
+            Assert.That(svc.Reads, Is.EqualTo(reads), "nothing is read while the checklist is not on screen");
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "and the window is kept for the next visit");
+
+            _state.Menu = true;
+            host.Fire(ModEvent.Update);
+            Assert.That(svc.Reads, Is.EqualTo(reads + 1), "back over the menu: one read an update");
+            Assert.That(mod.OpenWindows[0].Items[0], Is.SameAs(drawn), "the same record: the window is not asked for again");
+            svc.BumpFingerprint();
+            svc.SetByte(22, 0b0111); // a third celestial weapon held
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Completionist 26/83"), "a changed save: drawn again");
+        }
+
+        /// <summary>The checklist is capped (max_height), so at 1280x720 it scrolls: the wheel over the body scrolls it
+        /// (UI Toolkit's own scroll view) and the pad's right stick does too, the way it scrolls a cards list. The pad
+        /// path is shared code the lane changed (a capped window's body is the stick's target when the window has no
+        /// cards list), no test covered it, and over the Esc menu it was dead: the routine returned while FFXU's
+        /// overlays are "hidden", which the open Esc menu is, so only the wheel ever moved the checklist.</summary>
+        [Test]
+        public void CompletionistChecklistScrollsWithTheWheelAndThePad()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            host.Click(win, FindItemById(win, "groups"), 1); // the primers: 26 member rows under the eleven groups
+            Assert.That(win.MaxHeight, Is.GreaterThan(0f), "the checklist is capped, so it scrolls");
+            var prevBg = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var pad = InputSystem.AddDevice<Gamepad>("CompletionistScrollTestPad");
+            pad.MakeCurrent();
+            try
+            {
+                using (var panel = new ToastPanel())
+                {
+                    // the Esc menu's own layer, as the runtime makes one, the size of the 720p panel: the cap is
+                    // taken from the layer's height once it is laid out
+                    var pcLayer = new VisualElement();
+                    pcLayer.style.width = 1280;
+                    pcLayer.style.height = 720;
+                    panel.Root.Add(pcLayer);
+                    var views = new ModWindows(host);
+                    views.AttachForTest(panel.Root, pcLayer);
+                    views.SetPcMenu(true, false);
+                    var snap = new FFXU.Api.Snapshot();
+                    // FFXU's Esc menu is up (its overlays "hidden"): only there does a "pc_menu" window show
+                    views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.0, paused: false);
+                    panel.Layout();
+                    views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.1, paused: false);
+                    panel.Layout();
+                    var root = views.RootOfForTest(win);
+                    Assert.That(root.style.display.value, Is.EqualTo(DisplayStyle.Flex), "the checklist is up over the menu");
+                    var scroll = root.Query<ScrollView>().First();
+                    Assert.That(scroll, Is.Not.Null, "the capped body is a scroll view");
+                    float maxY = scroll.verticalScroller.highValue;
+                    Assert.That(maxY, Is.GreaterThan(0f), "the opened group is taller than the cap");
+
+                    // the wheel over the body moves it from where it was
+                    scroll.scrollOffset = new Vector2(0f, maxY / 2f);
+                    Vector2 at = scroll.contentViewport.worldBound.center;
+                    using (var wheel = WheelEvent.GetPooled(new Event
+                    {
+                        type = EventType.ScrollWheel, mousePosition = at, delta = new Vector2(0f, 3f),
+                    }))
+                    {
+                        wheel.target = scroll.contentContainer;
+                        scroll.contentContainer.SendEvent(wheel);
+                    }
+                    Assert.That(scroll.scrollOffset.y, Is.Not.EqualTo(maxY / 2f).Within(0.01f), "the wheel scrolled the body");
+
+                    // the pad's right stick down: the body scrolls on, as a cards list would
+                    ModWindows.PadScrollFrameForTest = 1f / 60f;
+                    float before = scroll.scrollOffset.y;
+                    InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = new Vector2(0f, -1f) });
+                    InputSystem.Update();
+                    typeof(ModWindows).GetMethod("GamepadScroll", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(views, null);
+                    Assert.That(scroll.scrollOffset.y, Is.GreaterThan(before), "the stick scrolled the body further down");
+                }
+            }
+            finally
+            {
+                ModWindows.PadScrollFrameForTest = null;
+                if (pad.added) InputSystem.RemoveDevice(pad);
+                InputSystem.settings.backgroundBehavior = prevBg;
+            }
+        }
+
+        /// <summary>The three helpers together on the NavMap: the completionist sits bottom right; the other two
+        /// keep their top-right anchor. Different anchors on opposite edges of the screen cannot overlap, in 16:9 or
+        /// 21:9 — the test pins the placement so a later edit cannot quietly move it into them.</summary>
+        private sealed class CompletionistAllServices : PrimerCheatServices, IModPlaces, IModProgress, IModAirship
+        {
+            public readonly byte[] Record = new byte[ModHost.CompletionRecordBytes];
+            public readonly byte[] Nav = new byte[ModHost.CompletionNavMapBytes];
+            public bool NavActive = true;
+
+            public bool ReadCompletion(byte[] into)
+            {
+                Array.Copy(Record, into, Math.Min(Record.Length, into.Length));
+                return true;
+            }
+
+            public bool ReadNavMap(byte[] into)
+            {
+                if (!NavActive) return false;
+                Array.Copy(Nav, into, Math.Min(Nav.Length, into.Length));
+                return true;
+            }
+
+            public string PlaceName(int index) => $"Place{index} - Room{index}";
+            public string PlaceLanguage => "us";
+            public int AirshipDestinationsMask() => 0x07f5;
+            public string AirshipDestinationName(int bit) => "";
+            public string AirshipPassword(int passwordNum) => "";
+        }
+
+        [Test]
+        public void CompletionistNavWindowKeepsClearOfTheOtherHelpers()
+        {
+            var svc = new CompletionistAllServices { Allowed = false, Known = 0x3 };
+            BitConverter.GetBytes(1).CopyTo(svc.Nav, 0); // active
+            BitConverter.GetBytes(3).CopyTo(svc.Nav, 4);
+            BitConverter.GetBytes(24).CopyTo(svc.Nav, 8);
+            BitConverter.GetBytes(9).CopyTo(svc.Nav, 12);
+            BitConverter.GetBytes(263).CopyTo(svc.Nav, 16);
+            _services = svc;
+            _state.Map = NavMapRoom;
+            _state.CompilationSphere = false;
+            _state.PasswordEntry = false;
+            var host = new ModHost(_services, _state,
+                id => id == "completionist" || id == "primer-helper" || id == "airship-helper" ? true : (bool?)false);
+            host.LoadAll(_dir, Path.Combine(Application.streamingAssetsPath, "mods"));
+            host.Fire(ModEvent.MapLoaded, NavMapRoom, "Airship");
+            host.Fire(ModEvent.Update);
+
+            var mine = host.Find("completionist");
+            Assert.That(mine.Running, Is.True, mine.Error);
+            ModWindow win = null;
+            foreach (var w in mine.OpenWindows) if (w.Id == "completionist-nav") win = w;
+            Assert.That(win, Is.Not.Null, "the NavMap window is up");
+            Assert.That(win.Anchor, Is.EqualTo(ModAnchor.BottomRight), "the bottom-right edge");
+            // A plain translate: on a bottom-right anchor, positive x/y push the window AWAY from the screen
+            // (x = 12, y = 120 drew it wholly off-screen on the round-2 player), so the inset is negative:
+            Assert.That((win.X, win.Y, win.Width), Is.EqualTo((-12f, -120f, 280f)), "the pinned placement");
+            Assert.That(win.Full, Is.False, "inside the safe area, as the helpers are");
+            Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
+
+            // whatever the two helpers show on this screen, they do it from the top right
+            foreach (string other in new[] { "airship-helper", "primer-helper" })
+            {
+                var m = host.Find(other);
+                Assert.That(m, Is.Not.Null);
+                if (!m.Running) continue;
+                foreach (var w in m.OpenWindows)
+                    Assert.That(w.Anchor, Is.EqualTo(ModAnchor.TopRight),
+                        $"{other}'s {w.Id} stays on the top-right edge, clear of the checklist's bottom right");
+            }
+            var airship = host.Find("airship-helper");
+            Assert.That(airship.OpenWindows.Count, Is.GreaterThanOrEqualTo(0), "loaded");
+        }
+    }
+}

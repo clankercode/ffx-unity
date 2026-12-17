@@ -5,6 +5,7 @@ mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and t
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
+mod arena_names; // lane B506 (arena-helper): the keeper screens' area/group names from help/mon_boku
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
@@ -17,6 +18,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completionist; // lane B400 (completionist): read-only completion state for Lua API 44
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
