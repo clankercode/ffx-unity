@@ -363,10 +363,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 }
                 else if (ko && body is { Retained: true })
                 {
-                    // the member's row is back (a swap that returned, or the party after the aeon): the same body lies
-                    // again, rebound to the row wherever the game put it
-                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot))
+                    // the member's row is drawn again (a swap that returned, or the party after the aeon): the same
+                    // body lies again, rebound to the row wherever the game put it. Drawn, not just present: a summon
+                    // keeps the row in the snapshot (hidden 0x12) for the whole aeon, and rebinding on presence alone
+                    // trades Hold/Unhold with the game's party-hide override every such frame (B502 review).
+                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot)
+                        && KoBodySwap.Rebind(battle: true, ko: true, rowBack: true, drawn: GameStateView.Drawn(a)))
                     {
+                        Debug.Log($"ffx ragdolls: body of battler {b.Index} rebound to slot {a.Slot} at update {s.Update}: its row is drawn again");
                         Unhold(world, body);
                         body.Slot = a.Slot; body.ActorId = a.Id;
                         body.WeaponCount = 0;
@@ -403,7 +407,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     // row or its override away while the member still lies KO'd. Logged at a summon (the game hides the
                     // body with the party, drawn False hidden 0x12, and shows it again when the party is back), so the
                     // rig is kept dormant and rebound, never dropped: dropping it is the vanished body the owner saw.
-                    if (s.World.Battle && KoBodySwap.For(battle: true, ko: KoOf(s, body.Battler)) == KoBodySwap.Act.KeepDormant) Retain(world, body);
+                    if (s.World.Battle && KoBodySwap.For(battle: true, ko: KoOf(s, body.Battler)) == KoBodySwap.Act.KeepDormant) Retain(world, s, body);
                     else Release(world, body);
                     continue;
                 }
@@ -1933,10 +1937,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return false;
         }
 
-        /// <summary>B502: keep a KO'd body through a party swap: the rig paused and unheld, the entry kept for the rebinding.</summary>
-        private void Retain(StateView3D world, RagdollBody body)
+        /// <summary>B502: keep a KO'd body through a party swap: the rig paused and unheld, the entry kept for the rebinding.
+        /// Idempotent: while the row stays hidden the second loop keeps seeing the swap's override, but the work happens once.</summary>
+        private void Retain(StateView3D world, Snapshot s, RagdollBody body)
         {
             if (body.Retained) return;
+            Debug.Log($"ffx ragdolls: body of battler {body.Battler} (slot {body.Slot}) kept dormant at update {s.Update}: the swap holds it until its row is drawn again");
             body.Retained = true;
             body.Rig?.Reach(false);
             Unhold(world, body);
