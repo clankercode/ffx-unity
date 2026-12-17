@@ -160,8 +160,11 @@ namespace FFXU.Tests
             svc.SetNav(12, 24, 6, 131);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Djose Highroad"));
-            Assert.That(mod.OpenWindows[0].Items[0].Rows, Has.Count.EqualTo(1), "only Primer XI is left in Djose");
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("Primer XI"));
+            var left = mod.OpenWindows[0].Items[0].Rows;
+            Assert.That(left, Has.Count.EqualTo(3), "Djose Highroad's three to-dos, and nothing of another region");
+            Assert.That(left[0], Is.EqualTo("· Primer XI"), "the primer the guide puts in Djose");
+            Assert.That(left[1], Does.EndWith("Ixion"), "the aeon of Djose Temple");
+            Assert.That(left[2], Is.EqualTo("· Djose Highroad"), "the cloister's chest");
 
             // an id the name table does not know keeps a title and the region's members
             svc.SetNav(12, 24, 99, 0);
@@ -238,7 +241,7 @@ namespace FFXU.Tests
         [Test]
         public void CompletionistNotesCarryWhatTheMembersCannot()
         {
-            var host = LoadCompletionist(out var mod, out _);
+            var host = LoadCompletionist(out var mod, out var svc);
             host.RunAction("completionist", "checklist");
             var win = mod.OpenWindows[0];
             int groups = FindItemById(win, "groups");
@@ -246,13 +249,56 @@ namespace FFXU.Tests
             Assert.That(win.Items[groups].Rows[9], Is.EqualTo("▸ Monster Arena (1/3)"));
             host.Click(win, groups, 5);
             host.Click(mod.OpenWindows[0], groups, 10);
+            host.Click(mod.OpenWindows[0], groups, 7);
             win = mod.OpenWindows[0];
             string texts = Texts(win);
             Assert.That(FindItemById(win, "penance-note"), Is.GreaterThanOrEqualTo(0), "Penance has a note row");
-            Assert.That(texts, Does.Contain("Penance is locked until all eight are beaten"));
+            Assert.That(texts, Does.Contain("Penance is unlocked (the fight is not counted)"), "this record's unlock byte");
             Assert.That(texts, Does.Not.Contain("· Penance"), "the unlock byte is not a win");
             Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 1; Creations beaten 0 of 35"));
             Assert.That(texts, Does.Contain("· Every Arena Creation beaten"), "the Creations are their own member");
+            Assert.That(texts, Does.Contain("Best streak 210; 37 dodges in total"));
+
+            // The save changes under the open checklist and no count moves: the notes still follow it. The lane's
+            // redraw keyed on the group counts alone, so every one of these rows stayed at its first draw's numbers.
+            _state.Menu = true; // the Esc menu is up: the checklist is on screen and polled
+            svc.BumpFingerprint();
+            svc.SetByte(26, 0);
+            svc.SetU16(46, 38);
+            svc.SetByte(63, 10);
+            host.Fire(ModEvent.Update);
+            win = mod.OpenWindows[0];
+            texts = Texts(win);
+            Assert.That(win.Items[FindItemById(win, "groups")].Rows[9], Is.EqualTo("▾ Monster Arena (1/3)"), "no count moved");
+            Assert.That(texts, Does.Contain("Penance is locked until all eight are beaten"), "the unlock byte cleared");
+            Assert.That(texts, Does.Contain("Best streak 210; 38 dodges in total"), "one more dodge");
+            Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 2; Creations beaten 0 of 35"), "the second slot at ten");
+        }
+
+        /// <summary>The checklist is a window over the Esc menu. Once the player leaves the menu the host hides it, but
+        /// the mod still counted it open (its own flag sees no close), so every update of ordinary play read the save
+        /// again for a window nobody saw. The poll now waits for the menu (<c>ffxu.state.menu</c>).</summary>
+        [Test]
+        public void CompletionistChecklistPollsOnlyWhileTheEscMenuIsUp()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            host.RunAction("completionist", "checklist");
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var drawn = mod.OpenWindows[0].Items[0];
+            _state.Menu = false; // the player went back to the game: the window is hidden, the mod's flag says open
+            int reads = svc.Reads;
+            for (int i = 0; i < 30; i++) host.Fire(ModEvent.Update);
+            Assert.That(svc.Reads, Is.EqualTo(reads), "nothing is read while the checklist is not on screen");
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "and the window is kept for the next visit");
+
+            _state.Menu = true;
+            host.Fire(ModEvent.Update);
+            Assert.That(svc.Reads, Is.EqualTo(reads + 1), "back over the menu: one read an update");
+            Assert.That(mod.OpenWindows[0].Items[0], Is.SameAs(drawn), "the same record: the window is not asked for again");
+            svc.BumpFingerprint();
+            svc.SetByte(22, 0b0111); // a third celestial weapon held
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Completionist 26/83"), "a changed save: drawn again");
         }
 
         /// <summary>The checklist is capped (max_height), so at 1280x720 it scrolls: the wheel over the body scrolls it
