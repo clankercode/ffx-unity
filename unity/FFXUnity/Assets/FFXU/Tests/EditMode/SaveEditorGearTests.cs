@@ -410,7 +410,7 @@ namespace FFXU.Tests
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             var manifest = ModManifest.Parse(tomlText, "save-editor", out string err);
             Assert.That(manifest, Is.Not.Null, err);
-            Assert.That(manifest.Api, Is.EqualTo(43), "the bundled Save Editor asks for API 43");
+            Assert.That(manifest.Api, Is.EqualTo(47), "the bundled Save Editor asks for API 47 (B518 came in with the merge; the gear slice stays API 43 semantics)");
             Assert.That(manifest.Cheats, Is.True);
             string tempDir = Path.Combine(_root, "save-editor");
             Directory.CreateDirectory(tempDir);
