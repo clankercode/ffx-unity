@@ -1,7 +1,7 @@
 // FFXU (lane B512, battle-entry-effect): the story battles' entry effect on the world camera's picture (EntryPass.cs).
 // Pass 0 (Trail): one step of the game's zoom blur: to = lerp(live, zoom(from), weight), the zoom about the middle as
 // the game's BlurEffectEx_blur takes it. Pass 1 (Over): the trail over the picture, by its share. Pass 2 (Lines): the
-// game's radial lines, added (their colour times their two vertices' brightness).
+// game's radial lines, as its packet blends them: the line's colour by its alpha over the picture.
 Shader "Hidden/FFXU/BattleEntry"
 {
     SubShader
@@ -23,7 +23,7 @@ Shader "Hidden/FFXU/BattleEntry"
         void Screen(uint id, out float4 position, out float2 uv)
         {
             float2 p = float2((id << 1) & 2, id & 2);
-            position = float4(p - 1.0, 0.0, 1.0);
+            position = float4(p * 2.0 - 1.0, 0.0, 1.0);
             #if UNITY_UV_STARTS_AT_TOP
                 uv = float2(p.x * 0.5, 1.0 - p.y * 0.5);
             #else
@@ -83,7 +83,7 @@ Shader "Hidden/FFXU/BattleEntry"
         Pass
         {
             Name "Lines"
-            Blend One One
+            Blend SrcAlpha OneMinusSrcAlpha
             HLSLPROGRAM
             #pragma vertex LineVert
             #pragma fragment LineFrag
@@ -117,7 +117,7 @@ Shader "Hidden/FFXU/BattleEntry"
                 // across: 1 in the middle of the line, 0 at its edge; Classic is flat to the edge, Remastered falls off
                 float across = 1.0 - i.uv.x * i.uv.x;
                 float shape = lerp(1.0, across * across, _EntrySoft);
-                return float4(i.colour.rgb * i.colour.a * shape, 0.0);
+                return float4(i.colour.rgb, i.colour.a * shape);
             }
             ENDHLSL
         }

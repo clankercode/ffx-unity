@@ -42,7 +42,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public uint Draws;
         /// <summary>The game's hold flag: the lines do not advance while it is set (paused).</summary>
         public bool Hold;
-        /// <summary>The lines' colour: the game's bytes at <c>obj + 0xc8</c> (it writes them unsigned).</summary>
+        /// <summary>The lines' colour: the game's bytes at <c>obj + 0xc8</c> (signed, as the game stores them).</summary>
         public int ColourR, ColourG, ColourB;
         /// <summary>The radial line effect's colour (r, r, g over 255, a over 128).</summary>
         public Color Radial;
@@ -75,9 +75,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public bool Drawn => Draws > 0;
 
         /// <summary>
-        /// The lines' colour as the game writes it: its bytes unsigned over 255 (0x80 is half, not its 1.0).
+        /// The lines' colour as the PS2 draws it: its packet's vertex bytes in the PS2's fixed point, 0x80 its 1.0
+        /// (so the game's 0x80 is white, and anything above it saturates).
         /// </summary>
-        public Color32 Colour => new Color32((byte)ColourR, (byte)ColourG, (byte)ColourB, 255);
+        public Color32 Colour => new Color32(Unit(ColourR), Unit(ColourG), Unit(ColourB), 255);
+
+        private static byte Unit(int word) => (byte)Mathf.Min(255, (word & 0xff) * 2);
 
         /// <summary>
         /// How much of the picture the blur covers, 0..1: the game's composite takes it back from its time 5 to 9
