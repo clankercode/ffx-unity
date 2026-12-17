@@ -2,8 +2,12 @@
 // regions), ffxu.progress.navmap() (the cursor's row and destination, its region key), the cache (the same table
 // until the save or the cursor changes, nothing allocated while a window polls), and none of it for a mod at API 43.
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Modding;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests
 {
@@ -144,11 +148,13 @@ namespace FFXU.Tests
             Write("p49", @"
                 local st = ffxu.progress.read()
                 local function g(n) return st.groups[n] end
-                -- primers: the fourth is missable, the third rides the ship's region
+                -- primers: the fourth is a tavern pickup (not missable), the third rides the Kilika ferry
                 ffxu.log(string.format('%s %s %s', tostring(g(1).members[4].missable), g(1).members[3].region, st.primers_count))
                 -- celestials: Tidus full, Yuna half but not full
                 ffxu.log(string.format('%s %s %s', tostring(g(2).members[1].full), tostring(g(2).members[2].half),
                     tostring(g(2).members[2].full)))
+                -- Godhand's chest is behind the GODHAND password (Mushroom Rock), not in Bikanel
+                ffxu.log('cel3 ' .. g(2).members[3].region)
                 -- jecht: spheres 1 and 3 held, 2 not
                 ffxu.log(string.format('%s %s %s', tostring(g(3).members[1].done), tostring(g(3).members[2].done),
                     g(3).members[10].region))
@@ -175,8 +181,9 @@ namespace FFXU.Tests
             var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(Line(_services, "p49", "true kilika 2"), Is.Not.Empty, "primer IV missable, III rides the Kilika ferry");
+            Assert.That(Line(_services, "p49", "false kilika 2"), Is.Not.Empty, "primer IV is not missable, III rides the Kilika ferry");
             Assert.That(Line(_services, "p49", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
+            Assert.That(Line(_services, "p49", "cel3 mushroom"), Is.Not.Empty, "Godhand: the GODHAND password's ravine");
             Assert.That(Line(_services, "p49", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
             Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "no party flags: Anima and the Sisters by +0xc7b");
             Assert.That(Line(_services, "p49", "true false 8 false"), Is.Not.Empty, "no ninth member, Dark Valefor not beaten, Penance locked");
@@ -185,6 +192,69 @@ namespace FFXU.Tests
             Assert.That(Line(_services, "p49", "9 baaj"), Is.Not.Empty, "all nine destinations");
             Assert.That(Line(_services, "p49", "ro1 false"), Does.StartWith("ro1 false"), "a group's field is read-only");
             Assert.That(Line(_services, "p49", "ro2 false"), Does.StartWith("ro2 false"), "the top table is read-only");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api49PrimerRegionsAndMissablesMatchThePrimerGuide()
+        {
+            // Primer Helper's guide (lane B399) says which room sets which primer, read from the game's event
+            // scripts. API 49's own table has to agree with it primer by primer: its region keys are the NavMap's
+            // rows, so a primer may sit under any row its spots are reached from (the ships' second copies are in
+            // the Bikanel desert).
+            string guide = File.ReadAllText(Path.Combine(Application.streamingAssetsPath, "mods", "primer-helper", "guide.lua"));
+            var rowsOf = new Dictionary<string, string[]>
+            {
+                { "salvage", new string[0] }, { "besaid", new[] { "besaid" } }, { "liki", new[] { "kilika", "luca" } },
+                { "kilika", new[] { "kilika" } }, { "winno", new[] { "miihen" } }, { "luca", new[] { "luca" } },
+                { "highroad", new[] { "miihen" } }, { "mushroom", new[] { "mushroom" } }, { "djose", new[] { "djose" } },
+                { "moonflow", new[] { "moonflow" } }, { "guado", new[] { "guadosalam" } },
+                { "thunder", new[] { "thunder" } }, { "macalania", new[] { "macalania" } },
+                { "sanubia", new[] { "bikanel" } }, { "home", new[] { "bikanel" } }, { "bevelle", new[] { "bevelle" } },
+                { "calm", new[] { "calm" } }, { "fayth", new[] { "calm" } }, { "remiem", new[] { "calm" } },
+                { "omega", new[] { "omega" } },
+            };
+            var rows = new List<string[]>();
+            var missable = new List<bool>();
+            foreach (Match e in Regex.Matches(guide,
+                @"\{\s*n\s*=\s*(\d+),\s*numeral\s*=\s*""\w+"",\s*region\s*=\s*""(\w+)""(?:,\s*place\s*=\s*\d+)?" +
+                @"(?:,\s*also\s*=\s*(\d+))?(?:,\s*missable\s*=\s*(true))?\s*\}"))
+            {
+                Assert.That(int.Parse(e.Groups[1].Value), Is.EqualTo(rows.Count + 1), "the guide lists the primers in order");
+                var found = new List<string>(rowsOf[e.Groups[2].Value]);
+                // the guide: the ships' rooms cannot be revisited, so the game puts the primer in the Bikanel desert too
+                if (e.Groups[3].Success) found.Add("bikanel");
+                rows.Add(found.ToArray());
+                missable.Add(e.Groups[4].Success);
+            }
+            Assert.That(rows.Count, Is.EqualTo(26), "the guide names 26 primers");
+            Assert.That(rows[0], Is.EqualTo(new[] { "bikanel" }), "Primer I: the salvage ship is gone, the desert's copy stays");
+
+            Write("p49", @"
+                for n, m in ipairs(ffxu.progress.read().groups[1].members) do
+                    ffxu.log(string.format('primer %d %s %s', n, m.region, tostring(m.missable)))
+                end
+            ", Toml("p49", 49));
+
+            _services = Api49Record();
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("p49");
+            int seen = 0;
+            for (int i = 0; i < logs.Count; i++)
+            {
+                string[] parts = logs[i].Split(' ');
+                if (parts.Length != 4 || parts[0] != "primer") continue;
+                int n = int.Parse(parts[1]);
+                string[] spots = rows[n - 1];
+                Assert.That(spots, Does.Contain(parts[2]), "primer {0}: the guide's spots are reached from {1}", n,
+                    spots.Length == 0 ? "nowhere (the ship is gone)" : string.Join(", ", spots));
+                Assert.That(bool.Parse(parts[3]), Is.EqualTo(missable[n - 1]), "primer {0}: missable", n);
+                seen++;
+            }
+            Assert.That(seen, Is.EqualTo(26), "every primer member was logged");
             host.UnloadAll();
         }
 

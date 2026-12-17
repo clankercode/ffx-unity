@@ -75,24 +75,38 @@ namespace FFXU.Modding
             "besaid", "besaid", "mushroom", "besaid", "miihen", "mushroom", "bikanel", "besaid",
         };
 
-        /// <summary>Lane B400: each Al Bhed Primer's region (primers.md; III rides the Kilika ferry, XXVI the Cavern).</summary>
+        /// <summary>
+        /// Lane B400: each Al Bhed Primer's region: the NavMap row a player with the airship takes for it. The places
+        /// are Primer Helper's guide's (StreamingAssets/mods/primer-helper/guide.lua, lane B399: which room sets which
+        /// primer was read from the game's event scripts), on this API's region keys: the Highroad and the S.S. Winno
+        /// wreck are Mi'ihen, Sanubia and Home are Bikanel, Remiem and the Cavern of the Stolen Fayth are the Calm
+        /// Lands, the Liki ferry boards at Kilika. Primer I takes the desert's second copy: the salvage ship cannot be
+        /// revisited. The lane's table was written from memory (Primer II under Kilika, XI under Mushroom Rock, the
+        /// Home primers under Thunder Plains), so the NavMap card listed most missing primers under the wrong row.
+        /// </summary>
         private static readonly string[] PrimerRegions =
         {
-            "besaid", "kilika", "kilika", "luca", "luca", "luca", "miihen", "miihen", "miihen",
-            "mushroom", "mushroom", "djose", "moonflow", "moonflow", "guadosalam", "macalania", "macalania",
-            "thunder", "thunder", "bikanel", "bikanel", "bevelle", "calm", "gagazet", "gagazet", "calm",
+            "bikanel", "besaid", "kilika", "kilika", "miihen", "luca", "luca", "miihen", "miihen",
+            "mushroom", "djose", "moonflow", "guadosalam", "thunder", "macalania", "macalania",
+            "bikanel", "bikanel", "bikanel", "bikanel", "bikanel", "bevelle", "calm", "calm", "calm", "omega",
         };
 
+        /// <summary>
+        /// Lane B400: the primers whose spot cannot be reached again (the guide's <c>missable</c>): XIX, XX and XXI in
+        /// Al Bhed Home and XXII in Bevelle Temple. A test holds both tables to the guide's.
+        /// </summary>
         private static readonly bool[] PrimerMissable =
         {
-            false, false, false, true, false, false, false, false, false,
-            false, false, false, false, false, true, false, false, false,
-            false, false, true, true, false, false, false, false,
+            false, false, false, false, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, false,
+            true, true, true, true, false, false, false, false,
         };
 
+        // Each weapon's region is the NavMap row a player without it takes: Godhand's chest stands in the ravine the
+        // GODHAND password opens (destination 21, Mushroom Rock); its crest and sigil are the Bikanel ones.
         private static readonly (string Id, string Region)[] Celestials =
         {
-            ("tidus", "zanarkand"), ("yuna", "kilika"), ("rikku", "bikanel"), ("kimahri", "gagazet"),
+            ("tidus", "zanarkand"), ("yuna", "kilika"), ("rikku", "mushroom"), ("kimahri", "gagazet"),
             ("auron", "miihen"), ("lulu", "guadosalam"), ("wakka", "luca"),
         };
 
