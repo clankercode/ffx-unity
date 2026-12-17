@@ -577,6 +577,9 @@ namespace FFXU.Tests
         {
             ["Grant AP & Spheres: not in battle (results pay AP)"] = "Grant AP &…: not in battle (results pay AP)",
             ["Primer Helper: primer data is not available in this FFXU"] = "Primer…: primer data is not available…",
+            // B524's refusals: the running mod's id is the only variable part, and either cut still names the refusal.
+            ["Auto-run Until: some-mod is running the loop"] = "Auto-run Until: some-mod is running the…",
+            ["Auto-run Until: the loop is not yours to stop (some-mod is running it)"] = "Auto-run Until: the loop is not yours to…",
         };
 
         private static readonly Regex ToastCall = new Regex(@"ffxu\.ui\.toast\s*\(", RegexOptions.CultureInvariant);
