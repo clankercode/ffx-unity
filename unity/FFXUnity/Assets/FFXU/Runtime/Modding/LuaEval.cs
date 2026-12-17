@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using MoonSharp.Interpreter;
 
@@ -118,6 +119,8 @@ namespace FFXU.Modding
     public static class EvalJson
     {
         public const int MaxDepth = 6, MaxEntries = 64, MaxNodes = 512, MaxString = 4096;
+        /// <summary>Values at most in one named session's copy (it is kept for later calls, so it stays small data).</summary>
+        public const int MaxSessionNodes = 2048;
 
         public static string ToJson(DynValue value, Script script = null)
         {
@@ -150,52 +153,70 @@ namespace FFXU.Modding
             return sb.Append(']').ToString();
         }
 
-        /// <summary>A plain-data copy (for a named session table): scalars, lists and string-keyed maps only.</summary>
-        public static object ToObject(DynValue value) =>
-            ToObject(value, 0, new HashSet<Table>(), MaxDepth);
-
-        private static object ToObject(DynValue v, int depth, HashSet<Table> seen, int maxDepth)
+        /// <summary>
+        /// A plain-data copy (for a named session table): scalars, lists and string-keyed maps
+        /// only. It holds at most <see cref="MaxSessionNodes"/> values, tables and entries counted.
+        /// </summary>
+        public static object ToObject(DynValue value)
         {
+            int left = MaxSessionNodes;
+            return ToObject(value, 0, new HashSet<Table>(), MaxDepth, ref left);
+        }
+
+        // The cap is the point: the copy is made after the chunk's last slice, outside its
+        // budget, so a wide tree built inside the budget must not be walked whole. Every value
+        // of the copy spends one unit before it exists (a table, or the slot an entry fills), so
+        // the copy cannot outgrow the cap whatever the table holds.
+        private static object ToObject(DynValue v, int depth, HashSet<Table> seen, int maxDepth, ref int left)
+        {
+            if (left <= 0) return null;
             switch (v.Type)
             {
-                case DataType.Nil: return null;
-                case DataType.Boolean: return v.Boolean;
-                case DataType.Number: return v.Number;
-                case DataType.String: return v.String;
+                case DataType.Boolean: left--; return v.Boolean;
+                case DataType.Number: left--; return v.Number;
+                case DataType.String: left--; return truncate(v.String); // as long as a reply's strings, no longer
                 case DataType.Table:
                     var t = Unwrap(v.Table);
                     if (t == null || depth >= maxDepth || !seen.Add(t)) return null;
-                    bool isArray = true;
-                    int len = t.Length;
-                    var map = new Dictionary<string, object>(StringComparer.Ordinal);
-                    var list = new List<object>();
-                    int count = 0;
-                    foreach (var pair in t.Pairs)
+                    left--;
+                    try
                     {
-                        if (++count > MaxEntries) break;
-                        var sub = ToObject(pair.Value, depth + 1, seen, maxDepth);
-                        if (pair.Key.Type == DataType.Number && pair.Key.Number == Math.Floor(pair.Key.Number)
-                            && pair.Key.Number >= 1 && pair.Key.Number <= len)
-                            list.Add(sub);
-                        else
+                        // A list only when the keys are exactly 1..Length: read then by index, in order.
+                        int len = t.Length;
+                        bool isArray = len > 0;
+                        int keys = 0;
+                        if (isArray)
+                            foreach (var pair in t.Pairs)
+                                if (!IsIndex(pair.Key, len) || ++keys > len) { isArray = false; break; }
+                        if (isArray)
                         {
-                            isArray = false;
-                            map[KeyString(pair.Key)] = sub;
+                            var list = new List<object>();
+                            for (int i = 1; i <= len && i <= MaxEntries && left > 0; i++)
+                            {
+                                left--;
+                                list.Add(ToObject(t.Get(i), depth + 1, seen, maxDepth, ref left));
+                            }
+                            return list;
                         }
+                        var map = new Dictionary<string, object>(StringComparer.Ordinal);
+                        int lookedAt = 0;
+                        foreach (var pair in t.Pairs)
+                        {
+                            if (map.Count >= MaxEntries || left <= 0 || ++lookedAt > 4 * MaxEntries) break;
+                            string key = truncate(KeyString(pair.Key));
+                            if (map.ContainsKey(key)) continue; // two long keys cut to the same text
+                            left--;
+                            map[key] = ToObject(pair.Value, depth + 1, seen, maxDepth, ref left);
+                        }
+                        return map;
                     }
-                    seen.Remove(t);
-                    if (isArray)
-                    {
-                        // keep index order: rebuild from 1..len
-                        var ordered = new List<object>();
-                        for (int i = 1; i <= len && i <= MaxEntries; i++)
-                            ordered.Add(ToObject(t.Get(i), depth + 1, seen, maxDepth));
-                        return ordered;
-                    }
-                    return map;
-                default: return null;
+                    finally { seen.Remove(t); }
+                default: return null; // nil, a function, a thread, userdata: not data
             }
         }
+
+        private static bool IsIndex(DynValue key, int len) =>
+            key.Type == DataType.Number && key.Number == Math.Floor(key.Number) && key.Number >= 1 && key.Number <= len;
 
         // Direct writer (no tree): the caps and the cycle set are the running state.
         private static void Write(DynValue v, StringBuilder sb, int depth, HashSet<Table> seen, int[] nodes)
@@ -203,7 +224,8 @@ namespace FFXU.Modding
             if (++nodes[0] > MaxNodes) { sb.Append("\"<truncated>\""); return; }
             switch (v.Type)
             {
-                case DataType.Nil: sb.Append("null"); return;
+                case DataType.Nil:
+                case DataType.Void: sb.Append("null"); return; // a void (a call that returned nothing) is not the string "nil"
                 case DataType.Boolean: sb.Append(v.Boolean ? "true" : "false"); return;
                 case DataType.Number: sb.Append(NumberJson(v.Number)); return;
                 case DataType.String: sb.Append(StringJson(truncate(v.String))); return;
@@ -326,6 +348,74 @@ namespace FFXU.Modding
                 }
             }
             return sb.Append('"').ToString();
+        }
+    }
+    /// <summary>
+    /// The libc calls the channel needs that .NET's file API has no exact form of: a file that
+    /// is 0600 from the moment it exists (and never follows a planted symlink), and "is this a
+    /// symlink?". Without libc (another desktop OS) the calls are refused and the callers fall back.
+    /// </summary>
+    public static class EvalChannelFiles
+    {
+        private const string Libc = "libc.so.6";
+        private const int O_WRONLY = 0x0001, O_CREAT = 0x0040, O_EXCL = 0x0080; // Linux
+        private static readonly bool _libc = Have();
+
+        private static bool Have()
+        {
+            try { return NativeClose(-1) == -1; } // EBADF: the library is there
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+
+        /// <summary>Whether the libc calls are there (Linux): without them the callers fall back to .NET's file API.</summary>
+        public static bool Available => _libc;
+
+        [DllImport(Libc, EntryPoint = "readlink")]
+        private static extern IntPtr NativeReadLink(string path, byte[] buffer, IntPtr size);
+        [DllImport(Libc, EntryPoint = "chmod")]
+        private static extern int NativeChmod(string path, uint mode);
+        [DllImport(Libc, EntryPoint = "open")]
+        private static extern int NativeOpen(string path, int flags, uint mode);
+        [DllImport(Libc, EntryPoint = "write")]
+        private static extern IntPtr NativeWrite(int fd, byte[] buffer, IntPtr count);
+        [DllImport(Libc, EntryPoint = "close")]
+        private static extern int NativeClose(int fd);
+
+        /// <summary>Whether <paramref name="path"/> is a symbolic link (false when that cannot be told).</summary>
+        public static bool IsSymlink(string path)
+        {
+            if (!_libc) return false;
+            try { return NativeReadLink(path, new byte[1], (IntPtr)1).ToInt64() > 0; }
+            catch (DllNotFoundException) { return false; }
+        }
+
+        public static void Chmod(string path, uint mode)
+        {
+            if (!_libc) return;
+            try { NativeChmod(path, mode); }
+            catch (DllNotFoundException) { }
+        }
+
+        /// <summary>Writes a new file, 0600 from its first byte; false when one is already there or libc is away.</summary>
+        public static bool WriteNew0600(string path, byte[] bytes)
+        {
+            if (!_libc) return false;
+            try
+            {
+                int fd = NativeOpen(path, O_WRONLY | O_CREAT | O_EXCL, 0x180); // 0600 from its first byte
+                if (fd < 0) return false;
+                int at = 0;
+                while (at < bytes.Length)
+                {
+                    long wrote = (long)NativeWrite(fd, bytes, (IntPtr)(bytes.Length - at));
+                    if (wrote <= 0) break;
+                    at += (int)wrote;
+                }
+                NativeClose(fd);
+                return at == bytes.Length;
+            }
+            catch (DllNotFoundException) { return false; }
         }
     }
 }

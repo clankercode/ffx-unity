@@ -1,10 +1,11 @@
 // FFXU (lane B530, lua-eval): the player side of `tools/lua.sh`. A dev-build-only, flag-only
-// file-pair channel in the run folder: the client writes req.json (tmp + rename, mode 0600),
-// this component polls it once a frame in LateUpdate, runs the chunk once on the main thread at
-// a frame boundary in a fresh throwaway mod sandbox (see ModHost.Eval.cs), and writes
-// resp-<id>.json the same way. No component at all unless --lua-eval was passed in a dev build,
+// file-pair channel in the run folder: the client renames req.json into place (mode 0600), this
+// component polls it once a frame in LateUpdate, runs the chunk on the main thread in a fresh
+// throwaway mod sandbox (see ModHost.Eval.cs), and writes resp-<id>.json the same way. A call
+// takes one slice a frame, so a waiting script never holds a frame (the game's input, room loads
+// and drawing go on under it). No component at all unless --lua-eval was passed in a dev build,
 // so the cost when off is exactly zero; a release build compiles the install out (FFXU_RELEASE),
-// as --battle-win (B310) does, and the test pins that. Bounded: --lua-eval-idle=SEC quits the
+// as --battle-win (B310) does, and a test pins that. Bounded: --lua-eval-idle=SEC quits the
 // player (SelfTestExit.Quit, the only allowed quit path) after SEC seconds without a request,
 // and a {"cmd":"quit"} request ends it now.
 #nullable enable
@@ -12,10 +13,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using FFXU.Interop;
 using FFXU.Runtime;
+using MoonSharp.Interpreter;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using ScreenCapture = UnityEngine.ScreenCapture;
@@ -23,11 +24,15 @@ using ScreenCapture = UnityEngine.ScreenCapture;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// The request/response JSON shapes. Parsing is hand-rolled (no JsonUtility dependency on
-    /// nested code strings): the client sends one flat object; the reply is already-JSON parts.
+    /// The request/response JSON shapes, and how the request file is taken. Parsing is
+    /// hand-rolled (no JsonUtility dependency on nested code strings): the client sends one
+    /// flat object; the reply is already-JSON parts.
     /// </summary>
-    internal static class LuaEvalFiles
+    public static class LuaEvalFiles
     {
+        /// <summary>Largest request read (the script is the bulk of one): a bigger file is deleted unread.</summary>
+        public const int MaxRequestBytes = 4 << 20;
+
         internal sealed class Request
         {
             public string Id = "";
@@ -36,6 +41,21 @@ namespace FFXU.Modding
             public double BudgetMs;
             public double TimeoutMs;
             public string Cmd = "";
+        }
+
+        /// <summary>
+        /// A reply file's name is built from the request id, so it is letters, digits, '-' and '_'
+        /// only: nothing that could name a file outside the channel folder.
+        /// </summary>
+        public static bool ValidId(string id)
+        {
+            if (id == null || id.Length == 0 || id.Length > 64) return false;
+            foreach (char c in id)
+            {
+                bool ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_';
+                if (!ok) return false;
+            }
+            return true;
         }
 
         /// <summary>Reads a flat JSON object; unknown fields are skipped. Returns null on garbage.</summary>
@@ -76,6 +96,78 @@ namespace FFXU.Modding
                 if (i < json.Length && json[i] == ',') i++;
             }
             return r;
+        }
+
+        /// <summary>
+        /// Takes the request file <paramref name="path"/>: it is removed the moment it has been
+        /// read, so a request runs once whatever follows (a chunk that does not parse, a game
+        /// that has not started). Unread when it is not a plain file of a sane size: a symlink is
+        /// deleted, never followed; so is a file over 4 MiB (the size is checked on the open file,
+        /// so nothing bigger is ever read in). Null when there is nothing to run. <paramref
+        /// name="broken"/> is set when the file could not be removed after it was read: left
+        /// there it would run again every frame, so the caller takes no request at all from then on.
+        /// </summary>
+        public static string TakeRequest(string path, ref bool broken, Action<string> warn)
+        {
+            try
+            {
+                if (EvalChannelFiles.IsSymlink(path))
+                {
+                    bool gone = true;
+                    try { File.Delete(path); } // the link itself, whatever it points at
+                    catch (IOException) { gone = false; }
+                    catch (UnauthorizedAccessException) { gone = false; }
+                    warn(Path.GetFileName(path) + " was a symlink: " + (gone ? "deleted unread" : "it cannot be removed: the channel stops here"));
+                    if (!gone) broken = true;
+                    return null;
+                }
+                if (!File.Exists(path)) return null;
+                bool tooBig;
+                string json = "";
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    tooBig = stream.Length > MaxRequestBytes;
+                    if (!tooBig)
+                    {
+                        var bytes = new byte[(int)stream.Length];
+                        int at = 0;
+                        while (at < bytes.Length)
+                        {
+                            int n = stream.Read(bytes, at, bytes.Length - at);
+                            if (n <= 0) break;
+                            at += n;
+                        }
+                        json = Encoding.UTF8.GetString(bytes, 0, at);
+                    }
+                }
+                if (tooBig)
+                {
+                    warn("a request over 4 MiB was dropped unread");
+                    TryTake(path, ref broken, warn, "after its size was checked");
+                    return null;
+                }
+                TryTake(path, ref broken, warn, "after it was read"); // after the close: Windows lets a closed file go
+                return json;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private static void TryTake(string path, ref bool broken, Action<string> warn, string when)
+        {
+            try { File.Delete(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                broken = true;
+                warn(Path.GetFileName(path) + " could not be removed " + when + " (" + e.GetType().Name + "): the channel stops here");
+            }
+        }
+
+        /// <summary>Removes <paramref name="path"/> if it is there; a file that cannot be removed is left alone.</summary>
+        internal static void TryDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static void SkipWs(string s, ref int i)
@@ -161,6 +253,11 @@ namespace FFXU.Modding
         private readonly object _pauseOwner = new object();
         private double _lastActivity;
         private double _idleSeconds;
+        private double _sweepAt;
+        /// <summary>The call in flight: one slice a frame until it is done.</summary>
+        private EvalCall? _active;
+        /// <summary>True once the channel proved unusable (a request that could not be taken away): no more are read.</summary>
+        private bool _broken;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -184,12 +281,23 @@ namespace FFXU.Modding
         private void Awake()
         {
             _dir = Path.Combine(Paths.Data, "lua-eval");
+            // The channel folder itself must be a real directory of this run: never a link planted
+            // there to send the chmod, the ready file and the replies somewhere else.
+            if (EvalChannelFiles.IsSymlink(_dir))
+            {
+                Debug.LogWarning("ffx lua-eval: the channel folder is a symlink: the channel stays off");
+                _broken = true;
+                enabled = false;
+                return;
+            }
             Directory.CreateDirectory(_dir);
+            EvalChannelFiles.Chmod(_dir, 0x1C0); // 0700: this user only
             _req = Path.Combine(_dir, "req.json");
             _idleSeconds = GameSettings.Int("lua-eval-idle", 0);
             _lastActivity = Time.realtimeSinceStartupAsDouble;
-            // Remove any stale request from a previous player in this folder.
-            TryDelete(_req);
+            _sweepAt = _lastActivity + 60;
+            // Nothing of a previous player in this folder: its request, its replies, its half-written files.
+            Sweep(TimeSpan.Zero);
             WriteAtomic(Path.Combine(_dir, "ready.json"),
                 "{\"ok\":true,\"serve\":\"lua-eval\",\"pid\":" + System.Diagnostics.Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "}");
         }
@@ -197,47 +305,96 @@ namespace FFXU.Modding
         private void LateUpdate()
         {
             double now = Time.realtimeSinceStartupAsDouble;
+            if (_active != null)
+            {
+                Pump(now);
+                if (_active != null) return;
+            }
             if (_idleSeconds > 0 && now - _lastActivity > _idleSeconds)
             {
                 SelfTestExit.Quit(0);
                 return;
             }
-            string? json = null;
-            try { if (File.Exists(_req)) json = File.ReadAllText(_req); }
-            catch (IOException) { return; }
-            if (string.IsNullOrEmpty(json)) return;
-            var req = LuaEvalFiles.Parse(json!);
-            TryDelete(_req);
-            _lastActivity = now;
-            if (req == null) return;
-            if (req.Cmd == "quit")
+            if (now >= _sweepAt)
             {
-                WriteAtomic(RespPath("quit"), "{\"ok\":true,\"value\":null,\"log\":[],\"frames\":0,\"ms\":0}");
-                SelfTestExit.Quit(0);
+                _sweepAt = now + 60;
+                Sweep(TimeSpan.FromMinutes(10));
+            }
+            if (_broken) return; // the call in flight was let to finish; nothing new is taken
+            string? json = ReadRequest();
+            if (json == null) return;
+            _lastActivity = now;
+            var req = LuaEvalFiles.Parse(json);
+            if (req == null) return;
+            if (req.Cmd.Length != 0)
+            {
+                HandleCommand(req);
                 return;
             }
-            if (string.IsNullOrEmpty(req.Id)) return;
-            RunRequest(req);
+            if (!LuaEvalFiles.ValidId(req.Id))
+            {
+                Debug.LogWarning("ffx lua-eval: a request without a valid id was dropped");
+                return;
+            }
+            RunRequest(req, now);
+        }
+
+        /// <summary>This run's req.json through <see cref="LuaEvalFiles.TakeRequest"/>.</summary>
+        private string? ReadRequest()
+        {
+            bool broken = _broken;
+            string? json = LuaEvalFiles.TakeRequest(_req, ref broken, line => Debug.LogWarning("ffx lua-eval: " + line));
+            _broken = broken;
+            return json;
+        }
+
+        private void HandleCommand(LuaEvalFiles.Request req)
+        {
+            if (req.Cmd != "quit")
+            {
+                if (LuaEvalFiles.ValidId(req.Id))
+                    WriteAtomic(RespPath(req.Id), EvalJson.WrapError("eval: unknown cmd '" + req.Cmd + "'", "eval: unknown cmd", new List<string>(), 0, 0));
+                return;
+            }
+            // A call that is still waiting ends now with the reason; the player then quits.
+            if (_active != null)
+            {
+                _session?.Abort(_active, "eval: the session was stopped while this call was waiting");
+                WriteAtomic(RespPath(_active.Id), Reply(_active.Result));
+                _active = null;
+            }
+            WriteAtomic(RespPath("quit"), "{\"ok\":true,\"value\":null,\"log\":[],\"frames\":0,\"ms\":0}");
+            SelfTestExit.Quit(0);
         }
 
         private string RespPath(string id) => Path.Combine(_dir, "resp-" + id + ".json");
+
+        private static string Reply(EvalResult r) =>
+            r.Ok ? EvalJson.WrapValue(r.ValueJson, r.Log, r.Frames, r.Ms)
+                  : EvalJson.WrapError(r.Error, r.Traceback, r.Log, r.Frames, r.Ms);
 
         private EvalSession Session()
         {
             if (_session != null) return _session;
             var runtime = ModRuntime.Instance;
             if (runtime?.Host == null) throw new InvalidOperationException("lua-eval: the mod runtime is not up yet");
+            // An eval session runs with the mod loader off, so no running mod asks for any API: the
+            // state reads an eval script may need run for it instead (never the tick-time features).
+            runtime.EvalWanted = true;
             var hooks = new EvalDevHooks
             {
                 Warp = (map, entrance) => runtime.RequestWarp(map, entrance),
+                // Through FFXU.Runtime's gate, as a self-test does: FFXU.Modding never calls
+                // FfxGame.RequestBattleWin itself (BattleUiTests.BattleWinGateHasNoDirectImport...).
                 WinBattle = () =>
                 {
-                    var game = GameHost.Instance?.Game;
-                    if (game == null) return "the game is not running";
-                    return game.RequestBattleWin() ? null : "the game's own refusal (battle-win is dev-only): " + game.LastError;
+                    var host = GameHost.Instance;
+                    if (host?.Game == null) return "the game is not running";
+                    return BattleWinShortcut.RequestBattleWinForEval(host)
+                        ? null : "the game's own refusal (battle-win is dev-only): " + Refusal(host.Game, "not now");
                 },
                 Speed = speed => runtime.RequestSpeed(speed),
-                Pause = on => runtime.RequestPause(_pauseOwner, on),
+                Pause = on => runtime.RequestPause(this, on),
                 Step = updates =>
                 {
                     var game = GameHost.Instance?.Game;
@@ -256,87 +413,101 @@ namespace FFXU.Modding
                 {
                     string safe = Path.GetFileName(string.IsNullOrEmpty(name) ? "eval.png" : name);
                     if (!safe.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) safe += ".png";
-                    try { ScreenCapture.CaptureScreenshot(Path.Combine(_dir, safe)); return null; }
+                    string path = Path.Combine(_dir, safe);
+                    if (EvalChannelFiles.IsSymlink(path)) return "that path is a symlink: not written over";
+                    try { ScreenCapture.CaptureScreenshot(path); return null; }
                     catch (Exception e) { return "screenshot failed: " + e.Message; }
                 },
             };
             _memory = new EvalMemory(
                 (addr, len) =>
                 {
+                    if (len == 0) return Array.Empty<byte>();
                     var game = GameHost.Instance?.Game;
-                    if (game == null) return Array.Empty<byte>();
+                    if (game == null) throw new ScriptRuntimeException("ffxu.dev: the game is not running");
                     var buf = new byte[len];
+                    // Native refuses a range whole (not mapped, outside the game image, no dev eval):
+                    // -1 and the reason in LastError. Never zeros for bytes it could not read.
                     int n = game.EvalRead(addr, buf);
-                    if (n <= 0) return Array.Empty<byte>();
-                    if (n < len) Array.Resize(ref buf, n);
+                    if (n != len)
+                        throw new ScriptRuntimeException("ffxu.dev: " + (n < 0
+                            ? Refusal(game, "the memory read was refused")
+                            : "the memory read came back short (" + n + " of " + len + " bytes)"));
                     return buf;
                 },
                 (addr, data) =>
                 {
                     var game = GameHost.Instance?.Game;
-                    if (game == null) throw new InvalidOperationException("lua-eval: no game for a memory write");
-                    // Old value first (for the log line), then the boundary write on the game thread.
-                    var oldBuf = new byte[data.Length];
-                    int on = game.EvalRead(addr, oldBuf);
+                    if (game == null) throw new ScriptRuntimeException("ffxu.dev: the game is not running");
+                    // Queued for the game thread's next frame boundary (never written under a running
+                    // update). The call yields for the outcome: EvalSession takes it next slice.
                     if (!game.EvalWrite(addr, data))
-                        throw new InvalidOperationException("lua-eval: the native write was refused (dev-eval not enabled?): " + game.LastError);
-                    // Poll the boundary result for up to 200 ms (one frame in practice).
-                    double deadline = Time.realtimeSinceStartupAsDouble + 0.2;
-                    string outcome = "queued";
-                    while (Time.realtimeSinceStartupAsDouble < deadline)
-                    {
-                        foreach (string line in game.RequestResults())
-                            if (line.Contains("eval write")) outcome = line;
-                        if (outcome != "queued" || on < 0) break;
-                    }
-                    Debug.Log("ffxu lua-eval: " + outcome + " old=" + Hex(oldBuf, on) + " new=" + Hex(data, data.Length));
+                        throw new ScriptRuntimeException("ffxu.dev: " + Refusal(game, "the memory write was refused"));
                 });
-            _session = new EvalSession(runtime.Host, _memory) { Hooks = hooks };
+            _session = new EvalSession(runtime.Host, _memory)
+            {
+                Hooks = hooks,
+                // The outcome waits in the eval's own slot; ffxu_request_results is not touched (B456's rule).
+                TakeWriteResult = () => GameHost.Instance?.Game?.EvalWriteResult() ?? "",
+            };
             return _session;
         }
 
-        private static string Hex(byte[] b, int n)
-        {
-            var sb = new StringBuilder();
-            for (int i = 0; i < Math.Min(n, b.Length) && i < 16; i++) sb.Append(b[i].ToString("x2", CultureInfo.InvariantCulture));
-            return sb.ToString();
-        }
+        private static string Refusal(FfxGame game, string whenEmpty) =>
+            string.IsNullOrEmpty(game.LastError) ? whenEmpty : game.LastError;
 
-        private void RunRequest(LuaEvalFiles.Request req)
+        /// <summary>Starts a call and runs its first slice in this very frame.</summary>
+        private void RunRequest(LuaEvalFiles.Request req, double now)
         {
-            string reply;
+            string path = RespPath(req.Id);
+            if (GameHost.Instance is not { Started: true })
+            {
+                WriteAtomic(path, EvalJson.WrapError("eval: the game has not started yet (ask again once the title is up)",
+                    "eval: the game has not started yet", new List<string>(), 0, 0));
+                return;
+            }
             try
             {
                 var session = Session();
-                var runtime = ModRuntime.Instance!;
-                runtime.ReadStateForEval();
-                // One frame at a time between resumes (see stepFrame below).
-                var result = session.Run(req.Code,
+                ModRuntime.Instance!.ReadStateForEval();
+                _active = session.Begin(req.Code,
                     req.BudgetMs > 0 ? req.BudgetMs : ModHost.EvalDefaultBudgetMs,
                     req.TimeoutMs > 0 ? req.TimeoutMs : ModHost.EvalDefaultTimeoutMs,
-                    frames: 0,
-                    stepFrame: () =>
-                    {
-                        // Advance one frame: paused -> step the native game one update;
-                        // running -> the native game thread advances while the main thread
-                        // sleeps briefly (the snapshot refresh then sees the new update).
-                        var gh = GameHost.Instance;
-                        var g = gh?.Game;
-                        if (g != null && g.IsPaused) g.Step(1);
-                        else System.Threading.Thread.Sleep(8);
-                        if (gh != null && g != null) gh.View.Refresh(g);
-                        runtime.ReadStateForEval();
-                    },
-                    sessionName: string.IsNullOrEmpty(req.Session) ? null : req.Session);
-                reply = result.Ok
-                    ? EvalJson.WrapValue(result.ValueJson, result.Log, result.Frames, result.Ms)
-                    : EvalJson.WrapError(result.Error, result.Traceback, result.Log, result.Frames, result.Ms);
+                    0, string.IsNullOrEmpty(req.Session) ? null : req.Session, req.Id);
+                Pump(now);
             }
             catch (Exception e)
             {
-                reply = EvalJson.WrapError(e.GetType().Name + ": " + e.Message, e.ToString(), new List<string>(), 0, 0);
+                _active = null;
+                WriteAtomic(path, EvalJson.WrapError(e.GetType().Name + ": " + e.Message, e.ToString(), new List<string>(), 0, 0));
             }
-            WriteAtomic(RespPath(req.Id), reply);
+        }
+
+        /// <summary>
+        /// One slice of the call in flight. Before each later slice the host state is read again,
+        /// so the script sees this frame's game (a press it queued, a room that loaded). Nothing
+        /// here waits: an unfinished call returns until the next frame, and the wall-clock
+        /// timeout (inside the call) is what ends an endless wait.
+        /// </summary>
+        private void Pump(double now)
+        {
+            _lastActivity = now;
+            var call = _active!;
+            try
+            {
+                if (call.Frames > 0) ModRuntime.Instance!.ReadStateForEval();
+                _session!.Step(call);
+                if (!call.Done) return;
+                WriteAtomic(RespPath(call.Id), Reply(call.Result));
+            }
+            catch (Exception e)
+            {
+                // Not expected (Step catches its own): the call is over whatever it was doing.
+                _session?.Abort(call, e.GetType().Name + ": " + e.Message);
+                WriteAtomic(RespPath(call.Id), EvalJson.WrapError(e.GetType().Name + ": " + e.Message, e.ToString(),
+                    call.Result.Log, call.Frames, call.Result.Ms));
+            }
+            finally { if (call.Done) _active = null; }
         }
 
         private static bool TryParseKey(string name, out int scan)
@@ -361,27 +532,48 @@ namespace FFXU.Modding
             return false;
         }
 
-        private static void TryDelete(string path)
+        /// <summary>
+        /// The channel folder holds only what is in use: replies and half-written files older than
+        /// <paramref name="age"/> are removed (the client takes its reply and deletes it; this is
+        /// for the ones nobody came for).
+        /// </summary>
+        private void Sweep(TimeSpan age)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
+            try
+            {
+                DateTime before = DateTime.UtcNow - age;
+                // A snapshot: files go while this runs (never an enumeration over a changing folder).
+                foreach (string path in Directory.GetFiles(_dir))
+                {
+                    string name = Path.GetFileName(path);
+                    if (!(name.StartsWith("resp-", StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal))
+                        && !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.GetLastWriteTimeUtc(path) > before) continue;
+                    LuaEvalFiles.TryDelete(path);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
-        /// <summary>Writes via a sibling tmp file then renames (atomic per filesystem), mode 0600.</summary>
+        /// <summary>
+        /// Writes a sibling tmp file (new, 0600 from its first byte) full, then renames it over the
+        /// final name: a reader sees the whole reply or none.
+        /// </summary>
         private void WriteAtomic(string finalPath, string body)
         {
             string tmp = finalPath + ".tmp";
-            File.WriteAllText(tmp, body, new UTF8Encoding(false));
-            Chmod0600(tmp);
-            if (File.Exists(finalPath)) File.Delete(finalPath);
+            LuaEvalFiles.TryDelete(tmp);
+            byte[] bytes = Encoding.UTF8.GetBytes(body);
+            if (!EvalChannelFiles.WriteNew0600(tmp, bytes))
+            {
+                // No libc (another desktop OS): .NET's create-new, then the mode.
+                using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    stream.Write(bytes, 0, bytes.Length);
+                EvalChannelFiles.Chmod(tmp, 0x180); // 0600
+            }
+            LuaEvalFiles.TryDelete(finalPath);
             File.Move(tmp, finalPath);
-        }
-
-        [DllImport("libc.so.6", EntryPoint = "chmod")]
-        private static extern int NativeChmod(string path, uint mode);
-
-        private static void Chmod0600(string path)
-        {
-            try { NativeChmod(path, 0x180); } catch (DllNotFoundException) { }
         }
     }
 }
