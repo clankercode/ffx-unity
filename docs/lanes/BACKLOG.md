@@ -1,5 +1,24 @@
 
 
+## B529 autofill-sweep-legs: LANDED 5750cf211 (lane 5e23ffb5b)
+Owner reports (build 235): Auto-fill walked past side gains Move & Sweep would take, and with few S.Lv stopped at the
+first stop. Auto-fill now plans each leg with PlanSweep (the Move & Sweep rule) so it lights every reachable node on
+or beside its route; locks split a leg and use a key by B508's held >= locks rule. muse-ember lane; muse-ember review:
+land with follow-ups, fixes: S.Lv was charged twice on 2+ segment legs (4e64865fb, red 0 lights -> green), unsplit
+walk when the sweep costs more than held, keyed-route test (a5737bf59), and the owner's Stop/Esc toast now says
+"Stopped" (2329706cf, owner check 456). Census saves 27 and 109: 0 left on route; plan 1.3-2.5 ms warm, on a worker.
+Land conflict with B515 in SphereGridSelfTest (stats vs census modes) resolved by hand; batch 189 post-land.
+Follow-ups: live run on a save with key spheres; census over more saves; a typed "Needs N S.Lv" refusal.
+
+## B515 sphere-grid-stats: LANDED ffb08681a (lane e54aaac71)
+A stats panel on the Sphere Grid (T or the Stats button): per character, what the grid can still give per stat
+(nodes left, "+N left", lock lines, an "at most" Sphere-made note), expandable rows. muse-wonder lane (2 rounds);
+muse-ember review: land with follow-ups, fixes: stats recompute keyed on a stats key, 0 B (2f1ca4bb2); the body
+scrolls and the wheel no longer zooms the grid under it (efea0cc31); amount-0 kinds skipped; arrows set at
+construction. EditMode 181/181; layout guard mutation-checked. Batch 187 POSTLAND OK. Owner check 465.
+Follow-ups: pad binding for the toggle; stats strings through UiText + longest-language layout test; a scroll hint;
+lock rows as remaining-only; a board-change counter instead of the per-frame stats key.
+
 ## B509 shop-lists: LANDED f1603aaaf (lane e5f8c4763)
 Owner reports (build 229, airship shop): the shop hint wrote "Enter confirm" and "Z Sell Marked" as words; Sell
 Marked slowed down whenever the walk scrolled the page; Page Up/Down stopped one page short of both ends (rows 2-9
