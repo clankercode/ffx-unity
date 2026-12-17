@@ -241,6 +241,13 @@ namespace FFXU.Tests
             host.PollCheats();
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t =>
                 t.Mod == "refused" && t.Error && t.Text.Contains("no such ability slot")));
+
+            // Review (B499): the two rules the review added say themselves short too.
+            Assert.That(host.RunAction("refused", "set"), Is.Null);
+            _services.Answers[4] = "{\"ok\":false,\"op\":\"set_gear_ability\",\"error\":\"ability 0x8001 is already in ability slot 1\"}";
+            host.PollCheats();
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t =>
+                t.Mod == "refused" && t.Error && t.Text.Contains("already on the piece")));
         }
 
         [Test]

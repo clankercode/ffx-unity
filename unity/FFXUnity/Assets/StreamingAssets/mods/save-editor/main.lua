@@ -1087,12 +1087,16 @@ draw_gear = function()
         local cards = {}
         for i, id in ipairs(valid) do
           local in_slot = row.abilities[index] == id
+          local elsewhere = nil -- review B499: the game's list marks an ability the piece already holds as taken
+          for j = 1, 4 do
+            if j ~= index and row.abilities[j] == id then elsewhere = j end
+          end
           cards[#cards + 1] = {
-            badge = in_slot and "In slot" or "-",
+            badge = in_slot and "In slot" or (elsewhere and ("Slot " .. elsewhere)) or "-",
             badge_color = in_slot and "accent" or nil,
             title = gear_ability_name(g, id) or ("0x%04x" .. ""),
-            sub = in_slot and "in this slot" or "click to set",
-            muted = in_slot,
+            sub = in_slot and "in this slot" or (elsewhere and ("already in slot " .. elsewhere)) or "click to set",
+            muted = in_slot or elsewhere ~= nil,
             highlight = in_slot,
           }
           if i % CHUNK == 0 then

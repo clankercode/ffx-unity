@@ -384,6 +384,11 @@ pub(super) fn apply_set_gear_ability(
             if slots == 1 { "" } else { "s" }
         ));
     }
+    // The game's customize menu never offers an ability the piece already holds (`build_kaizou_rows` marks it
+    // taken), so one piece never carries the same auto-ability twice.
+    if let Some(j) = abilities.iter().enumerate().position(|(j, &a)| j != usize::from(index - 1) && a == ability) {
+        return Err(format!("ability 0x{ability:04x} is already in ability slot {}", j + 1));
+    }
     let at = base + RECORD_ABILITIES + 2 * u32::from(index - 1);
     let before = abilities[usize::from(index - 1)];
     if before != ability {
@@ -934,6 +939,24 @@ mod tests {
         let r = set_slots(&mut b, 3, 2).expect("same count");
         assert_eq!(r["changed"], false);
         assert_eq!(r["rebuilt"], json!([]));
+    }
+
+    #[test]
+    fn set_gear_ability_refuses_an_ability_the_piece_already_has_in_another_slot() {
+        // Review (B499): the game's customize list marks an ability the piece already has as taken (row kind 0xc,
+        // `build_kaizou_rows`), so one piece never holds the same auto-ability twice.
+        let mut b = GearBackend::new();
+        set_ability(&mut b, 3, 1, 0x8001).expect("the spare weapon takes 0x8001 in ability slot 1");
+        set_slots(&mut b, 3, 2).expect("two slots");
+        b.calls.clear();
+        let before = b.whole();
+        let e = set_ability(&mut b, 3, 2, 0x8001).expect_err("0x8001 is already in ability slot 1");
+        assert!(e.contains("already in ability slot 1"), "{e}");
+        assert_eq!(diff(&before, &b.whole()), vec![], "a refused edit writes nothing");
+        assert_eq!(b.calls, []);
+        // the same ability in its own slot is a no-op, not a duplicate
+        let r = set_ability(&mut b, 3, 1, 0x8001).expect("same slot, same ability");
+        assert_eq!(r["changed"], false);
     }
 
     #[test]
