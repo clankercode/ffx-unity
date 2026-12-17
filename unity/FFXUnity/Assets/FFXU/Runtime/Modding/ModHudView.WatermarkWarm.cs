@@ -46,7 +46,7 @@ namespace FFXU.Modding
 
         /// <summary>Lane B494 (its review): the warm-up's clock for a test of its budget (<see cref="Stopwatch"/> ticks);
         /// null, and so the real clock, in the player.</summary>
-        internal static Func<long>? WarmClockForTest;
+        public static Func<long>? WarmClockForTest;
 
         private static long WarmNow() => WarmClockForTest != null ? WarmClockForTest() : Stopwatch.GetTimestamp();
 
