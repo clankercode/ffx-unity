@@ -409,6 +409,7 @@ end";
             catch (InterpreterException e) { return Fail(m, Message(e)); }
             Invoke(m, chunk, m.Args0, LoadBudgetMs, "loading");
             m.WarmCalls = WarmUpCalls; // the handlers' first calls, not the load, get the warm-up
+            DrainLoopEventAfterLoad(); // lane B524: a loop start/stop during this load fires its loop_changed now
             if (m.Running) _services.Log(id, $"loaded {m.Name} {m.Version} (mod API {m.Manifest.Api})", false);
             return m;
         }
