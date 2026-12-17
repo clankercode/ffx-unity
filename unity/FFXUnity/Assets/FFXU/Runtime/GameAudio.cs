@@ -125,12 +125,11 @@ namespace FFXU.Runtime
                     : resampler.Fill(pull, data, channels);
                 Interlocked.Add(ref _pulled, pulled);
                 // A muted run (AudioPolicy) pulls as a normal run does and hands Unity silence.
+                // Lane B510: a muted run that pulls the mix (--mute-pull) is metered too, so --voice-log can say whether
+                // a cue reached the mix.
+                if (Meter) MeterBlock(data, channels);
                 if (_muted) Array.Clear(data, 0, data.Length);
-                else
-                {
-                    if (Meter) MeterBlock(data, channels);
-                    _ramp.Apply(data, channels, LoadDucked ? 0 : Gain, _rate);
-                }
+                else _ramp.Apply(data, channels, LoadDucked ? 0 : Gain, _rate);
             }
             catch (Exception)
             {
