@@ -1000,6 +1000,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var hips = rig.Parts[0].Body;
             float rising = hips.linearVelocity.y;
             var at = hips.position;
+            rig.WatchTurn(hips.angularVelocity);
             // settled at the height the spring and what is left of its weight hold it at: no force at all (no gravity under
             // water either), so the bodies can sleep where they float; never while a current moves the water
             body.Settled = medium.Flow <= 0 && fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
@@ -1011,6 +1012,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rb.AddForce(push, ForceMode.Acceleration);
                 if (b == 0 && tumble != Vector3.zero) rb.AddTorque(tumble, ForceMode.Acceleration);
             }
+            // lane B488: what this step's turn made of the root is seen at the start of the next (its share of a free body's turn)
+            rig.GivenTurn(tumble);
             // lane B488: how long it has floated about its rest height (a second of that, with nothing reaching it: it sleeps, Water)
             rig.Sway.Calm = medium.Flow > 0 && medium.Settled(false, above, rising, rig.Size, body.Seed, Gravity) ? rig.Sway.Calm + RagdollClock.Step : 0;
         }
@@ -1126,7 +1129,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             if (Forces(body, rig, medium, hips.y - floor, sway.Speed.y, hips, clock, waves, now, out var push, out var tumble))
             {
-                rig.Sway.Advance(in medium, push, tumble, rig.Size);
+                rig.Swayed(in medium, push, tumble);
+                if (RagdollGuard.On && !RagdollGuard.Turn(rig.Sway.Turn)) rig.Sway.Turn = rig.Sway.WasTurn;
                 if (RagdollGuard.On && !RagdollGuard.Place(rig.Sway.Offset)) rig.Sway.Offset = rig.Sway.WasOffset = Vector3.zero;
             }
             return true;

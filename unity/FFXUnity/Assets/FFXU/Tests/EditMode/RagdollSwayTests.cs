@@ -383,7 +383,7 @@ namespace FFXU.Tests
             Assert.That(a.Rig.Asleep, Is.False, "the sway is given up");
             for (int b = 0; b < a.Rig.Parts.Length; b++)
             {
-                sway.Place(pose[b].Item1, pose[b].Item2, out var at, out var turn);
+                sway.Place(b == 0, pose[b].Item1, pose[b].Item2, out var at, out var turn);
                 Assert.That((a.Rig.Parts[b].Body.position - at).magnitude, Is.LessThan(1e-3f), $"body {b} where it was drawn, after the step's own motion");
                 Assert.That(Quaternion.Angle(a.Rig.Parts[b].Body.rotation, turn), Is.LessThan(.01f), $"body {b} turned as it was drawn");
                 Assert.That((a.Rig.Parts[b].Body.linearVelocity - speed[b]).magnitude, Is.LessThan(1e-3f), $"body {b} keeps the motion the step gave it");
@@ -446,7 +446,7 @@ namespace FFXU.Tests
             for (int b = 0; b < motion.Length; b++)
             {
                 a.Rig.Drawn(b, out var at, out _);
-                motion[b] = sway.Speed + Vector3.Cross(sway.Spin, at - hips);
+                motion[b] = b == 0 ? sway.Speed + Vector3.Cross(sway.Spin, at - hips) : sway.Speed;   // lane B488: the root alone spins
             }
             RagdollDirector.Kick(a.Rig, kick, Vector3.up);
             Assert.That(a.Rig.Asleep, Is.False, "a hit's kick wakes it");
@@ -455,7 +455,8 @@ namespace FFXU.Tests
             for (int b = 0; b < motion.Length; b++)
             {
                 Assert.That((a.Rig.Parts[b].Body.linearVelocity - motion[b]).magnitude, Is.LessThan(1e-3f), $"body {b} moves as the sway moved");
-                Assert.That((a.Rig.Parts[b].Body.angularVelocity - sway.Spin).magnitude, Is.LessThan(1e-3f), $"body {b} spins as the sway span");
+                Assert.That((a.Rig.Parts[b].Body.angularVelocity - (b == 0 ? sway.Spin : Vector3.zero)).magnitude, Is.LessThan(1e-3f),
+                    $"body {b} spins as it was drawn to: the root alone");
             }
             // the kick is a change of speed the next step gives every body, on top of that motion (less a step's drag) ...
             float spin = SpinAboutUp(a.Rig), hipsInertia = InertiaAboutUp(a.Rig.Parts[0].Body);
@@ -502,23 +503,27 @@ namespace FFXU.Tests
         [Test]
         public void TheDrawnRootTurnsAloneAndStopsWhereItsJointsHoldIt()
         {
-            // B488. In the game's models only the root (the hips' body: 7-12 % of the mass, about 1 % of the inertia) turns
-            // while the body floats, 19-29°, and its joints hold it there; the other fourteen parts keep their pose (within
-            // 2.5°): the census of devsave 7, three models. A body asleep and swaying is put to the same: a spin left in the
-            // root, each quarter second for 2.75 s. (A humanoid with the game's root split was tried as a simulated stand-in
-            // and is none: its root turns 2-6° in 2.75 s and its limbs 14-34°.)
+            // B488. In the game's models only the root turns while the body floats (19-29°) and its joints hold it there; the other
+            // parts keep their pose (within 2.5°). So a body asleep and drawn swaying turns its root alone, by the share of a free
+            // body's turn, and no further than the joints it has with its children allow. A spin is left in the sway to turn the
+            // root: at every quarter second the drawn root is inside those joints, and it ends held at one of their limits.
             using var a = new Afloat(6);
             Assert.That(a.Sleeps(), Is.True);
             var rig = a.Rig;
             var start = rig.Parts[0].NowTurn;
             var root = new float[12];
             rig.Sway.Spin = new Vector3(.2f, .5f, 1.5f);
+            bool atLimit = false;
             for (int i = 0; i <= 165; i++)
             {
-                if (i % 15 == 0) { rig.Drawn(0, out _, out var turn); root[i / 15] = Quaternion.Angle(start, turn); }
+                if (i % 15 == 0)
+                {
+                    rig.Drawn(0, out _, out var turn);
+                    root[i / 15] = Quaternion.Angle(start, turn);
+                    atLimit |= JointsOfTheRootHold(rig, turn, i / 15);
+                }
                 a.Step();
             }
-            rig.Drawn(0, out _, out var drawn);
             float limbs = 0;
             for (int b = 1; b < rig.Parts.Length; b++)
             {
@@ -530,19 +535,25 @@ namespace FFXU.Tests
             Assert.That(root[2], Is.GreaterThan(3f), "the root turns");
             Assert.That(limbs, Is.LessThan(.01f), "the rest of the body keeps the pose it sleeps in: the root turns alone");
             Assert.That(Mathf.Abs(root[^1] - root[^3]), Is.LessThan(.5f), $"the root stops where its joints hold it: {row}");
-            // the stop is a joint's: every joint of the root within its limits, one of them at it
+            Assert.That(atLimit, Is.True, $"held by a joint of the root at its limit: {row}");
+        }
+
+        // The drawn root's turn, in each joint the root has with a child of its own, is within that joint's limits; says whether one
+        // of them is at its limit.
+        private static bool JointsOfTheRootHold(RagdollRig rig, Quaternion drawn, int sample)
+        {
             bool atLimit = false;
             for (int c = 1; c < rig.Parts.Length; c++)
             {
                 var joint = rig.Parts[c].Joint;
                 if (rig.Plan.Bodies[c].Parent != 0 || joint == null) continue;
-                var now = Quaternion.Inverse(rig.Parts[c].NowTurn) * drawn * start * Quaternion.Inverse(rig.Parts[c].RestTurn);
+                var now = Quaternion.Inverse(rig.Parts[c].NowTurn) * drawn * rig.Parts[c].RestTurn;
                 RagdollRig.SwingTwist(now, joint.axis, out float swing, out float twist);
-                Assert.That(swing, Is.LessThanOrEqualTo(joint.angularYLimit.limit + .5f), $"part {c}: swing {swing:F1}° over its {joint.angularYLimit.limit}°");
-                Assert.That(twist, Is.LessThanOrEqualTo(joint.highAngularXLimit.limit + .5f), $"part {c}: twist {twist:F1}° over its {joint.highAngularXLimit.limit}°");
-                atLimit |= swing >= joint.angularYLimit.limit - 1.5f || twist >= joint.highAngularXLimit.limit - 1.5f;
+                Assert.That(swing, Is.LessThanOrEqualTo(joint.angularYLimit.limit + .5f), $"sample {sample}, part {c}: the drawn root swings {swing:F1}° where its joint allows {joint.angularYLimit.limit:F0}°");
+                Assert.That(Mathf.Abs(twist), Is.LessThanOrEqualTo(joint.highAngularXLimit.limit + .5f), $"sample {sample}, part {c}: the drawn root twists {twist:F1}° where its joint allows {joint.highAngularXLimit.limit:F0}°");
+                atLimit |= swing >= joint.angularYLimit.limit - 1.5f || Mathf.Abs(twist) >= joint.highAngularXLimit.limit - 1.5f;
             }
-            Assert.That(atLimit, Is.True, "held by a joint of the root at its limit");
+            return atLimit;
         }
 
         [Test]
@@ -562,10 +573,11 @@ namespace FFXU.Tests
             for (int b = 0; b < rig.Parts.Length; b++)
             {
                 rig.Drawn(b, out var at, out var rotation);
-                var want = pivot + offset + turn * (rest[b].Item1 - pivot);
-                var wantTurn = turn * rest[b].Item2;
-                Assert.That((at - want).magnitude, Is.LessThan(1e-3f), $"body {b}: the whole body moves with the hips");
-                Assert.That(Quaternion.Angle(rotation, wantTurn), Is.LessThan(.01f), $"body {b}: turned with them");
+                // lane B488: the root turns about the pivot; the rest keeps the pose it sleeps in and goes with the hips
+                var want = b == 0 ? pivot + offset + turn * (rest[b].Item1 - pivot) : rest[b].Item1 + offset;
+                var wantTurn = b == 0 ? turn * rest[b].Item2 : rest[b].Item2;
+                Assert.That((at - want).magnitude, Is.LessThan(1e-3f), $"body {b}: moves with the hips");
+                Assert.That(Quaternion.Angle(rotation, wantTurn), Is.LessThan(.01f), $"body {b}: turned as the root alone turns");
                 var lead = rig.Parts[b].Lead;
                 Assert.That((lead.position - (at + rotation * rig.Parts[b].LeadAt)).magnitude, Is.LessThan(1e-3f), $"body {b}'s bone is where it is drawn");
                 Assert.That(Quaternion.Angle(lead.rotation, rotation * rig.Parts[b].LeadTurn), Is.LessThan(.01f));
@@ -576,7 +588,7 @@ namespace FFXU.Tests
             Assert.That((rig.Hips(.5f) - (pivot + offset * .5f)).magnitude, Is.LessThan(1e-3f), "half way from where it was drawn to where it is");
             rig.Begin();
             Assert.That((rig.Hips(0) - (pivot + offset)).magnitude, Is.LessThan(1e-3f), "an update that carries steps starts from what was drawn");
-            // it wakes there, moving as the sway moves: every body with the sway's speed, and its spin about the drawn hips
+            // it wakes there, moving as the sway moves: every body with the sway's speed, the root alone with the sway's spin
             var speed = new Vector3(1, 0, 0);
             var spin = new Vector3(0, .5f, 0);
             rig.Sway.Speed = speed;
@@ -584,19 +596,19 @@ namespace FFXU.Tests
             rig.Rouse();
             Assert.That(rig.Asleep, Is.False, "the sway is given up");
             Assert.That(a.Sleeping, Is.False, "every body wakes");
-            var hips = pivot + offset;
             for (int b = 0; b < rig.Parts.Length; b++)
             {
-                var want = pivot + offset + turn * (rest[b].Item1 - pivot);
-                var wantTurn = turn * rest[b].Item2;
+                var want = b == 0 ? pivot + offset + turn * (rest[b].Item1 - pivot) : rest[b].Item1 + offset;
+                var wantTurn = b == 0 ? turn * rest[b].Item2 : rest[b].Item2;
                 var body = rig.Parts[b].Body;
                 Assert.That((body.position - want).magnitude, Is.LessThan(1e-3f), $"body {b} wakes where it was drawn");
                 Assert.That(Quaternion.Angle(body.rotation, wantTurn), Is.LessThan(.01f), $"body {b} turned as it was drawn");
-                Assert.That((body.linearVelocity - (speed + Vector3.Cross(spin, want - hips))).magnitude, Is.LessThan(1e-2f), $"body {b} moves as the sway moved");
-                Assert.That((body.angularVelocity - spin).magnitude, Is.LessThan(1e-3f), $"body {b} spins as the sway span");
+                Assert.That((body.linearVelocity - speed).magnitude, Is.LessThan(1e-2f), $"body {b} moves as the sway moved");
+                Assert.That((body.angularVelocity - (b == 0 ? spin : Vector3.zero)).magnitude, Is.LessThan(1e-3f),
+                    $"body {b} spins as it was drawn to: the root alone");
             }
             rig.Write(1);
-            Assert.That((a.Hips - hips).magnitude, Is.LessThan(1e-3f), "nothing of the sway is left: the drawn body has not moved by waking");
+            Assert.That((a.Hips - (pivot + offset)).magnitude, Is.LessThan(1e-3f), "nothing of the sway is left: the drawn body has not moved by waking");
         }
 
         [Test]

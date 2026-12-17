@@ -712,6 +712,7 @@ namespace FFXU.Runtime
             Shot($"afloat-b{battler}-end", s);
             Debug.Log($"ffx selftest ragdolls: afloat {body.Model.Name} battler {battler}: over {held:F1} s afloat the drawn hips sway {rms:F2} units rms about their mean, "
                 + $"level ({rms / rig.Size * 100:F1}% of the body's {rig.Size:F1}), at most {away:F2} units from where the hold began; they turn {rate:F2} deg/s on average "
+                + $"(the root shows {rig.TurnShare:F2} of a free body's turn, {(rig.TurnMeasured ? "measured on this body" : "the test humanoid's")}) "
                 + $"({_afloatTurn[_afloatTurn.Count - 1]:F1}° from the start at the end); the body is asleep and swaying for "
                 + $"{(double)_afloatAsleep / Mathf.Max(1, _afloatHips.Count):P0} of it "
                 + $"({(RagdollDirector.SimulatedSway ? "--ragdoll-sway=sim: simulated throughout, as before B488" : "it sleeps as it settles, B488")}{HeldShare()}; "

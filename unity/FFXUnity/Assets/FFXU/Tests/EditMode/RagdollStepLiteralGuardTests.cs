@@ -28,6 +28,7 @@ namespace FFXU.Tests.EditMode
             ("Battle/Ragdolls/RagdollSway.cs", "Advance"), ("Battle/Ragdolls/RagdollSway.cs", "Place"),
             ("Battle/Ragdolls/RagdollDirector.cs", "Rest"), ("Battle/Ragdolls/RagdollDirector.cs", "Stirred"),
             ("Battle/Ragdolls/RagdollDirector.cs", "SteppedBody"),
+            ("Battle/Ragdolls/RagdollRig.cs", "Swayed"), ("Battle/Ragdolls/RagdollRig.cs", "Within"), ("Battle/Ragdolls/RagdollRig.cs", "RootHeld"),
         };
 
         /// <summary>
