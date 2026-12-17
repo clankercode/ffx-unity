@@ -583,6 +583,30 @@ the camera and each drawn actor's renderers (on, visible, viewport box, material
 `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
 with the game's own cards.
 
+**Decal flicker probe (lane B503).** `--selftest-decal-flicker=DIR` (dev builds) measures flicker at the Omega Ruins
+glyph (report 2026-12-17): a pixel flickers when it moves more than 8/255 in a channel between consecutive frames.
+`--flicker-warp=MAP[:ENT]` jumps first (a map number or a room code, e.g. `omeg00`), then one mode runs:
+- `--flicker-mode=third` (default): FFXU's own Third camera with its boom pinned on the report's eye
+  (`--flicker-eye=x,y,z`, `--flicker-rot=x,y,z` degrees; the defaults are the report's; fov is Third's own, 50°),
+  zoom `--flicker-zoom=F` (1). It holds still for 240 frames, pans ±25° twice, and dollies 0.8× to 1.2× twice
+  (`--flicker-seconds=S`, 3, per half-sweep). The glyph is a world-space disc at a fixed measured point. Files:
+  `DIR/third.tsv` (per frame: near, far, flickering px in the crop, in the disc, and `pose_err`, the drawn camera's
+  distance to the orbit the probe posed), `DIR/crops/`, `DIR/stills/third-verify.jpg`.
+- `--flicker-mode=owner`: the game camera at the report's eye and rotation with `--flicker-fovy=F` (31) and the
+  game's near plane. It must find the cyan glyph and FAILs if it does not. Files: `DIR/identify.tsv`,
+  `DIR/glyph.txt`, `DIR/stills/`, `DIR/pulse.tsv` (the glow's fade, Remastered and Classic at ×1 and ×2) and
+  `DIR/owner.tsv` (glyph- and overhang-masked counts; `--flicker-pan=F` degrees half-span (3),
+  `--flicker-dolly=F` units (2)).
+- `--flicker-mode=closeup`: `StateView3D.CloseUp` at exact distances around `--flicker-at=x,y,z`
+  (`--flicker-dists=7,15,27`); `DIR/counts.tsv`, `DIR/summary.tsv`.
+- `--flicker-mode=boom`: Third at its tightest zoom and First person, each frame's distance to the nearest scenery
+  against the near plane; `DIR/booms.tsv`, `DIR/shots/`.
+`--flicker-speed=F` (0.25–8, default 1) is the game speed for the clips; what the player ran at goes back after.
+Every mode logs one `contrast` line (the same pose with every effect draw held back for one frame; 0 changed pixels
+in the whole frame is logged as inconclusive; always-at-×1 parts are not held back). PASS means every clip counted
+the frames it asked for and, in third mode, that every frame was drawn from the posed orbit. A FAIL is final, and a
+run that counted no clip cannot PASS (`DecalFlickerVerdictTests`). The numbers are the finding.
+
 **Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
 the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
 faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
@@ -2058,7 +2082,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2078,6 +2102,38 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   control comes the leader must turn into Auron within 15 s (`cutscene-control.png`). Saves 6 and 15 give control at
   once (save 6 after the arrival movie), so they judge nothing. Save 72 plays the wedding scene with no actor flagged
   as the player (nothing to swap) and outlasts the 240 s wait.
+- `wall` (lane B514; developer save 67 with `--walk-jump=375,1`, the airship cabin): Yuna in her wedding dress
+  (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each frame logs how far the leader really
+  moved and how far the dress's draped chains swing from hanging (the largest link, and the mean over all draped links,
+  with its p95: the largest is often one link the legs or the floor push past its cone for a frame, the mean is how far
+  the dress as a whole streams), and how many frames a link rests on the walk floor; a frame is "blocked" while the stick
+  is held and the leader moves under 15% of its free speed. `--walk-wall-max=DEG` fails the run when a blocked frame swings further than
+  DEG; `--walk-clip=DIR` records a 60 fps clip. `--walk-choice=NAME` walks another choice (`yuna`, `auron`, ...),
+  `--walk-stick=F` holds the stick at F (0.55 walks at about half speed, 1 runs; under about 0.38 the game's own
+  stick dead zone keeps the leader standing) and `--walk-rest=S` stands S seconds after each direction,
+  so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
+  the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
+  8 s later (the airship cabin's script sometimes drops it).
+
+Lane B514 also changed what the walker does, with switches for before pictures:
+- **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
+  `WalkModel.MoveSets`, read from each model's move table), mapped from the leader's move with the leader's timing:
+  Yuna takes her Via Purifico set. A character without a set keeps the leader's retargeted motion.
+  `--no-walk-own-moves` keeps the leader's motion for every walker.
+- **Cloth braked against the body.** A draped cloth link's damper brakes it against the motion of the point it hangs
+  from, with a small air drag (`ClothChains.AirDrag`), not against its whole world speed; a running or wall-blocked body
+  no longer flings the train out flat. `--no-body-damping` brakes against the air as before (the wall before picture).
+- **Floor in 2D rooms.** A rebuilt 2D room publishes its walk mesh (`Rooms3D.WalkFloor`). Hanging cloth chains rest on
+  it (a tip never goes under the floor plane below the actor), and `RoomUnderFloor` draws the floor's eye depth into a
+  private texture before the opaques, so character and cloth fragments more than 0.4 units under it are not drawn
+  (feet on it are kept; shadows and target picking are not affected; the scene's depth is untouched).
+  `--no-under-floor` turns both off.
+- **Cloth against walls.** Hanging cloth chains damp against the body's real motion, not the world (a run into a wall
+  stops the body, so the dress stops swinging forward), with a little air drag.
+- **Hair that hangs on any model.** A model whose hair sheets give no hanging strand takes its strands from its own
+  hair mesh, pinned where B185 holds the hair still (`HairStrands.SolveOwnHair`): the FFX-2 wedding Yuna (c121) has
+  her nape and side locks in the hair mesh with no cloth sheet. The `ffx hair strands:` log line now appears for c121;
+  models whose sheets hang (c002, c043, c102, ...) keep their sheets' strands.
 
 ### Followers on the drawn model (lane B146)
 
@@ -2133,6 +2189,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
 - `--selftest-shop=cursor-sound --devsave=55 --shop-warp=221 --shop-actor=8410 --shop-choice=0 --assume-focus` (lane B476; O'aka XXIII on the Mushroom Rock road, his weapon shop; any other weapon shop with `--shop-warp`/`--shop-actor`/`--shop-choice` works the same): marks every third sellable piece of the weapon Sell list a Favourite (so one D-pad step is several of the game's rows), presses Down and Up on a virtual gamepad, and logs per press the rows, the taps FFXU fed and the game's cursor sounds queued and dropped (`ffx selftest shop cursor-sound: press ...`). PASS when every press that moved the list queued exactly one cursor sound, and the player's own presses still sound once with the marks cleared. Add `--cursor-sound-trace` (or `FFXU_CURSOR_SOUND_TRACE=1`) to log every cursor sound the game queues, with the game's update and whether it was kept or dropped, and every quiet window.
+- `--selftest-shop=lists --devsave=55 --shop-warp=221 --shop-actor=8410 --shop-choice=0 --assume-focus` (lane B509; any weapon shop, as above): in the Sell list, taps the game's page keys (R2, L2) to both ends and checks each end is the full last or first page with the cursor on it; then marks up to 37 rows for sale (every third sellable row from the twelfth; every second or each row in a smaller inventory), sells the batch and logs `ffx selftest shop lists: PASS page down: ...`, `... PASS page up: ...` and `... PASS batch fewest taps: 37 of 37 rows in T s (x s a row), first sale after F s from cursor C; rows whose walk scrolled the window n1 x m1 s, the others n2 x m2 s; page keys on k rows`. `--selftest-shop=lists-steps` walks the same batch the old way (one Up / Down tap a row): its batch line is the before number. One line a sold row gives its time, the taps of its walk and the window and cursor before and after it (`ffx selftest shop lists: row N: T s, S steps, P page keys, first a->b, cursor c->d`). The tap counts come from the input layer's press counter and can lag a row; cursor, window and time are the game's state. Developer saves only: the batch is sold. PASS when both ends are reached, every marked row sold for gil and at least one walk scrolled the window.
 - `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
 - `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots[=DIR]]` (lane B386; `DIR` is absolute or a name under the run's data folder): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`. Lane B461 adds: the held list is scrolled to its bottom and the run fails if the panel or the list changed height on the way (log `held height top= middle= bottom=`, shot `04-exchange-bottom-*`); staged like the game's own screens, a chest's gear exchange while the native side still holds a steal (it must be titled "Gear exchange" and list no stolen row; `04-exchange-chest-*`) and the results of a battle with one thief (`05-results-one-thief-*`) and of one with three thieves (`06-results-three-thieves-*`). The live rules are read once the view's own animations have ended, and a row is judged by what is shown of it (the list box clips the rest). The panel's motion (lane B461) is read from the view's frame log, which is written only while a check has `BattleEndView.LogFrames` on: this self-test turns it on while it runs, and a game's own results never write it (lane B492; EditMode: `TheFrameRingIsWrittenOnlyWhileACheckReadsIt`).
 
