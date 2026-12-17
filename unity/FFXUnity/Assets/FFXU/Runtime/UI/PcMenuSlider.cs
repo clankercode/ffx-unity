@@ -30,6 +30,9 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _knobDot;
         private TextField _entry;
         private Label _valueLabel;
+        // Review of lane B505: the one slider whose value field is open (Enter and Esc apply to it alone); a second
+        // field, or a press on another slider, cancels it first.
+        private static PcMenuSlider _openEntry;
 
         private float _position;
         private int _pointer = -1;
@@ -113,7 +116,9 @@ namespace FFXU.Runtime.UI
                 OpenEntry();
                 return;
             }
-            if (_pointer >= 0 || _pressed || _editing || !TakeTrack()) return;
+            if (_pointer >= 0 || _pressed || _editing) return;
+            CancelOtherEntry();
+            if (!TakeTrack()) return;
             _pointer = e.pointerId;
             _pressed = true;
             AddToClassList("pc-slider-dragging");
@@ -185,6 +190,7 @@ namespace FFXU.Runtime.UI
         {
             if (ctrl) { OpenEntry(); return true; }
             if (_pointer >= 0 || _pressed || _editing) return false;
+            CancelOtherEntry();
             if (!TakeTrack()) return false;
             _pressed = true;
             AddToClassList("pc-slider-dragging");
@@ -265,7 +271,9 @@ namespace FFXU.Runtime.UI
         {
             if (_editing || _entry == null || !enabledInHierarchy) return;
             if (_pressed) Release();
+            CancelOtherEntry();
             _editing = true;
+            _openEntry = this;
             string text = ReadEntryText?.Invoke() ?? "";
             _entry.SetValueWithoutNotify(text);
             _entry.style.display = DisplayStyle.Flex;
@@ -276,6 +284,13 @@ namespace FFXU.Runtime.UI
             // A focus set while the opening pointer-down is still dispatching does not stick in a player
             // (x-boss live, focusedElement null right after): take the keys again once the dispatch is over.
             schedule.Execute(FocusEntryAgain);
+        }
+
+        /// <summary>Another slider's open value field closes without applying (its row shows its value again).</summary>
+        private void CancelOtherEntry()
+        {
+            var other = _openEntry;
+            if (other != null && other != this) other.CancelEntry();
         }
 
         private void FocusEntryAgain()
@@ -306,6 +321,7 @@ namespace FFXU.Runtime.UI
         {
             if (!_editing) return;
             _editing = false;
+            if (_openEntry == this) _openEntry = null;
             if (_entry != null)
             {
                 FfxuKeys.SetInputFocusable(_entry, false);
