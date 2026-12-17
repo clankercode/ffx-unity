@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 use crate::battle::Source;
 
 mod items;
+mod gear;
 mod stats;
 
 /// `g_SaveData` base (`MsGetSaveEventAddress`, `0x00785240`).
@@ -626,6 +627,7 @@ pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, S
         "items" => Ok(items::read_items_json(src)),
         "key_items" => Ok(items::read_key_items_json(src)),
         "primers" => Ok(items::read_primers_json(src)),
+        "gear" => Ok(gear::read_gear_json(src)),
         s if s.starts_with("stats:") || s.starts_with("abilities:") => stats::read_section(src, s),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
@@ -672,6 +674,13 @@ pub enum SaveEdit {
     SetOverdriveCurrent { chr: u8, mode: u8 },
     /// Slice 2 (B484): make character `chr` learn or forget the ability `cmd` of one of its tabs.
     SetLearned { chr: u8, cmd: u16, learned: bool },
+    /// Slice 3 (B499): set ability `index` (`1..=4`) of equipment `slot` (`0..=199`) to `ability` (`0x8000..=0x8fff`),
+    /// which must be a valid auto-ability for the piece's type.
+    SetGearAbility { slot: u8, index: u8, ability: u16 },
+    /// Slice 3 (B499): clear ability `index` (`1..=4`) of equipment `slot` (`0x00ff`).
+    ClearGearAbility { slot: u8, index: u8 },
+    /// Slice 3 (B499): set the slot count (`1..=4`) of equipment `slot`, never fewer than the abilities present.
+    SetGearSlots { slot: u8, slots: u8 },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -762,6 +771,9 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
         "set_overdrive_mode" => stats::parse_set_overdrive_mode(&v),
         "set_overdrive_current" => stats::parse_set_overdrive_current(&v),
         "set_learned" => stats::parse_set_learned(&v),
+        "set_gear_ability" => gear::parse_set_gear_ability(&v),
+        "clear_gear_ability" => gear::parse_clear_gear_ability(&v),
+        "set_gear_slots" => gear::parse_set_gear_slots(&v),
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -1010,6 +1022,9 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetOverdriveMode { chr, mode, learned } => stats::apply_set_overdrive_mode(save, *chr, *mode, *learned),
         SaveEdit::SetOverdriveCurrent { chr, mode } => stats::apply_set_overdrive_current(save, *chr, *mode),
         SaveEdit::SetLearned { chr, cmd, learned } => stats::apply_set_learned(save, *chr, *cmd, *learned),
+        SaveEdit::SetGearAbility { slot, index, ability } => gear::apply_set_gear_ability(save, *slot, *index, *ability),
+        SaveEdit::ClearGearAbility { slot, index } => gear::apply_clear_gear_ability(save, *slot, *index),
+        SaveEdit::SetGearSlots { slot, slots } => gear::apply_set_gear_slots(save, *slot, *slots),
     }
 }
 
