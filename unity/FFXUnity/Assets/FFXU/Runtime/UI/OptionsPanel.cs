@@ -1305,6 +1305,13 @@ namespace FFXU.Runtime.UI
             index = index == 0 ? 0 : 1;
             if (SoundtrackToggle.ProbeSetForTest)
             {
+                if (SoundtrackToggle.HoldTicketForTest) // lane B517 review: hold the ticket pending (see SoundtrackToggle)
+                {
+                    long held = SoundtrackToggle.Apply(index); // marks the probe value, counts the call
+                    _soundtrackState.Value = index;
+                    if (held > 0) _soundtrackTicket = held;
+                    return;
+                }
                 SoundtrackToggle.ApplyCallsForTest++;
                 SoundtrackToggle.AppliedIndexForTest = index;
                 SoundtrackToggle.ProbeForTest = new SoundtrackToggle.State { Value = index, Available = true, Reason = "" };

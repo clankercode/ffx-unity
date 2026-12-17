@@ -83,6 +83,41 @@ namespace FFXU.Tests
             Assert.That(text, Is.EqualTo("Arranged"));
         }
 
+        // Lane B517 review: steps made while a switch is running must settle on the LAST choice, not the
+        // first queued one. A third step used to be dropped, so 0 -> 1 -> 0 -> 1 settled on 0.
+        [Test]
+        public void StepsWhileASwitchRunsSettleOnTheLastChoice()
+        {
+            SoundtrackToggle.ProbeForTest = State(0, true);
+            SoundtrackToggle.HoldTicketForTest = true;
+            SoundtrackToggle.PendingForTest = true;
+            _options.Show(null, null);
+            _options.SetCategory(OptionsPanel.AudioPage);
+
+            PcMenuChoiceRow choice = ChoiceRow("Soundtrack");
+            Assert.That(choice, Is.Not.Null);
+            choice.ClickForTest(1); // Arranged -> Original: ticket held pending
+            Assert.That(SoundtrackToggle.ApplyCallsForTest, Is.EqualTo(1));
+            choice.ClickForTest(0); // while it runs: queued
+            choice.ClickForTest(1); // while it runs: the last choice, must replace the queued one
+            Assert.That(SoundtrackToggle.ApplyCallsForTest, Is.EqualTo(1), "no second switch while the first runs");
+
+            SoundtrackToggle.PendingForTest = false; // the game thread answers with 1
+            _options.Tick(true, 1.0);
+            Assert.That(SoundtrackToggle.ApplyCallsForTest, Is.EqualTo(1),
+                "the queued choice equals the answered one, so TickSoundtrack skips the second switch");
+            Assert.That(SoundtrackToggle.ProbeForTest.Value, Is.EqualTo(1));
+            Assert.That(_options.TryRowTextForTest(OptionsPanel.AudioPage, "Soundtrack", out string text), Is.True);
+            Assert.That(text, Is.EqualTo("Original"), "settles on the last choice stepped to");
+        }
+
+        private PcMenuChoiceRow ChoiceRow(string name)
+        {
+            foreach (var c in _options.ChoiceRowsOnPageForTest(OptionsPanel.AudioPage))
+                if (c.Name == name) return c;
+            return null;
+        }
+
         [Test]
         public void RefusedRowIsGreyedWithTheReasonInItsDescription()
         {
