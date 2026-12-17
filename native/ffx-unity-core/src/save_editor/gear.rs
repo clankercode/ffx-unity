@@ -162,7 +162,19 @@ fn name_record(name: u16, character: u8, kana: u8) -> u32 {
     u32::from(name) | (u32::from(character) << 16) | (u32::from(kana & 1) << 24)
 }
 
-fn read_record(src: &impl Source, slot: u8) -> Option<(u16, u8, u8, u8, u8, u8, u8, [u16; 4])> {
+/// One `g_SaveEquipment` record as stored (22 bytes): the fields the gear JSON reports.
+struct GearRecord {
+    name: u16,
+    in_use: u8,
+    flags: u8,
+    character: u8,
+    armor: u8,
+    equipped_by: u8,
+    slots: u8,
+    abilities: [u16; 4],
+}
+
+fn read_record(src: &impl Source, slot: u8) -> Option<GearRecord> {
     let base = gear_base(slot);
     let name = read_u16(src, base)?;
     let in_use = read_u8(src, base + 2)?;
@@ -175,7 +187,7 @@ fn read_record(src: &impl Source, slot: u8) -> Option<(u16, u8, u8, u8, u8, u8, 
     for (k, slot_ability) in abilities.iter_mut().enumerate() {
         *slot_ability = read_u16(src, base + RECORD_ABILITIES + 2 * k as u32)?;
     }
-    Some((name, in_use, flags, character, armor, equipped_by, slots, abilities))
+    Some(GearRecord { name, in_use, flags, character, armor, equipped_by, slots, abilities })
 }
 
 /// The gear section JSON, or `None` when no game is loaded: every equipment slot in use, in slot order, with its
@@ -192,9 +204,7 @@ pub fn read_gear_json(src: &impl Source) -> Option<Value> {
         let Ok(slot) = u8::try_from(slot) else {
             break;
         };
-        let Some((name, in_use, flags, character, armor, equipped_by, slots, abilities)) = read_record(src, slot) else {
-            return None;
-        };
+        let GearRecord { name, in_use, flags, character, armor, equipped_by, slots, abilities } = read_record(src, slot)?;
         if in_use == 0 {
             continue;
         }
@@ -618,6 +628,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one argument per record field keeps the fixtures readable
     fn put_gear(
         mem: &mut VecMem,
         slot: u8,
