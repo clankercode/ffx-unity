@@ -1604,5 +1604,119 @@ namespace FFXU.Tests
                 $"control: eight labels must run past the inspector's edge (label={longRect}, inspector={controlBox})");
             toggle.text = realLabel;
         }
+
+        // Lane B515 (sent back 2026-12-18): the statistics panel is one fixed-column grid. Every row
+        // (parent types and expanded amount sub-rows) is at least one text line tall, bars share one
+        // left/right x, counts share one right edge, "+N left" shares one right edge, nothing overlaps,
+        // and the card is opaque enough to read over the grid -- at every resolution, scale and look.
+        [Test]
+        public void StatsPanelRowsUseOneGridAtAllResolutions()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = (SphereGridBoard)type.GetField("_board", Any)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, 0x0100, 4, 0, 0x0a); // HP +200
+            board.SetKind(2, 0x0100, 6, 0, 0x0a); // HP +300
+            board.SetKind(3, 0x0200, 2, 0, 0x0b); // MP +10
+            board.SetKind(4, 0x0200, 4, 0, 0x0b); // MP +20
+            board.SetKind(5, 0x0200, 8, 0, 0x0b); // MP +40
+            board.SetKind(6, 0x0001, 1, 0, 0x02); // Strength +1
+            board.SetKind(7, 0x0001, 4, 0, 0x02); // Strength +4
+            board.SetKind(8, 0x0400, 0, 0x3001, 0x0c); // White Magic
+            board.SetKind(9, 0x8000, 0, 0, 0x12); // Lv.1 lock
+            for (int i = 0; i < 3; i++) board.AddNode((short)(i * 10), 0, 1, actMask: 0x01);
+            board.AddNode(30, 0, 2);
+            board.AddNode(40, 0, 3, actMask: 0x01);
+            board.AddNode(50, 0, 4);
+            board.AddNode(60, 0, 5);
+            board.AddNode(70, 0, 6, actMask: 0x01);
+            board.AddNode(80, 0, 7);
+            board.AddNode(90, 0, 8, actMask: 0x01);
+            board.AddNode(100, 0, 9);
+            board.SetCharacter(0, 0, 5);
+
+            var model = SphereGridStats.Compute(board, 0);
+            type.GetField("_statsModel", Any)!.SetValue(view, model);
+            type.GetMethod("RefreshStatsPanelText", Any)!.Invoke(view, new object[] { 0 });
+            view.StatsPanelOpen = true;
+            view.ToggleStatsTypeForTest("HP");
+            view.ToggleStatsTypeForTest("MP");
+            view.ToggleStatsTypeForTest("Strength");
+
+            var panel = host.Root.Q<VisualElement>("sphere-stats-panel")!;
+            var body = host.Root.Q<VisualElement>("sphere-stats-body")!;
+
+            foreach (bool classic in new[] { false, true })
+            {
+                sgRoot.EnableInClassList("sg-classic", classic);
+                foreach (var (name, w, h) in new[] { ("1280x720", 1280, 720), ("1920x1080", 1920, 1080), ("2974x1338", 2974, 1338) })
+                foreach (float scale in new[] { 1.0f, InterfaceScale.Max })
+                {
+                    string ctx = $"stats {(classic ? "Classic" : "Remastered")} {name}@{Mathf.RoundToInt(scale * 100)}%";
+                    host.LayoutAt(w, h, scale, view);
+
+                    Assert.That(panel.resolvedStyle.backgroundColor.a, Is.GreaterThanOrEqualTo(0.97f),
+                        $"{ctx}: panel card is see-through over the grid (alpha={panel.resolvedStyle.backgroundColor.a:0.00})");
+
+                    var rows = new List<VisualElement>();
+                    // B515 review: body is a ScrollView, rows are descendants of its content container.
+                    foreach (var child in body.Query<VisualElement>().ToList())
+                        if (child.resolvedStyle.display != DisplayStyle.None &&
+                            (child.ClassListContains("sg-stats-row") || child.ClassListContains("sg-stats-subrow")))
+                            rows.Add(child);
+                    Assert.That(rows.Count, Is.GreaterThanOrEqualTo(24),
+                        $"{ctx}: expected all type rows plus expanded sub-rows, got {rows.Count}");
+
+                    float barXMin = 0f, barXMax = 0f, countRight = 0f, extraRight = 0f;
+                    bool first = true;
+                    Rect prev = default;
+                    foreach (var row in rows)
+                    {
+                        Rect rr = row.worldBound;
+                        var label = row.Q<Label>(className: "sg-stats-name") ?? row.Q<Label>(className: "sg-stats-subname");
+                        Assert.That(label, Is.Not.Null, $"{ctx}: row has no name label in the fixed label column");
+                        Rect lr = label!.worldBound;
+                        Assert.That(rr.height, Is.GreaterThanOrEqualTo(lr.height - 0.5f),
+                            $"{ctx}: row '{label.text}' is shorter than its text and cuts descenders (row={rr}, label={lr})");
+                        Assert.That(lr.yMin, Is.GreaterThanOrEqualTo(rr.yMin - 0.5f), $"{ctx}: '{label.text}' spills above its row ({rr}, {lr})");
+                        Assert.That(lr.yMax, Is.LessThanOrEqualTo(rr.yMax + 0.5f), $"{ctx}: '{label.text}' spills below its row ({rr}, {lr})");
+                        if (prev.width > 0f)
+                            Assert.That(rr.yMin, Is.GreaterThanOrEqualTo(prev.yMax - 0.5f),
+                                $"{ctx}: rows overlap ('{label.text}' {rr} starts before previous row ends {prev})");
+                        prev = rr;
+
+                        var track = row.Q<VisualElement>(className: "sg-stats-track");
+                        var count = row.Q<Label>(className: "sg-stats-count");
+                        var extra = row.Q<Label>(className: "sg-stats-extra");
+                        Assert.That(track, Is.Not.Null, $"{ctx}: row '{label.text}' has no bar in the shared bar column");
+                        Assert.That(count, Is.Not.Null, $"{ctx}: row '{label.text}' (incl. sub-rows) has no count in the shared count column");
+                        Assert.That(extra, Is.Not.Null, $"{ctx}: row '{label.text}' has no fixed '+N left' column cell");
+                        Rect tr = track!.worldBound;
+                        if (first)
+                        {
+                            barXMin = tr.xMin; barXMax = tr.xMax; countRight = count!.worldBound.xMax; extraRight = extra!.worldBound.xMax;
+                            first = false;
+                        }
+                        else
+                        {
+                            Assert.That(tr.xMin, Is.EqualTo(barXMin).Within(1.5f),
+                                $"{ctx}: bar of '{label.text}' starts at {tr.xMin:0.#}, grid bar column starts at {barXMin:0.#}");
+                            Assert.That(tr.xMax, Is.EqualTo(barXMax).Within(1.5f),
+                                $"{ctx}: bar of '{label.text}' ends at {tr.xMax:0.#}, grid bar column ends at {barXMax:0.#}");
+                            Assert.That(count!.worldBound.xMax, Is.EqualTo(countRight).Within(1.5f),
+                                $"{ctx}: count of '{label.text}' right edge {count.worldBound.xMax:0.#} != count column {countRight:0.#}");
+                            Assert.That(extra!.worldBound.xMax, Is.EqualTo(extraRight).Within(1.5f),
+                                $"{ctx}: '+N left' of '{label.text}' right edge {extra.worldBound.xMax:0.#} != extra column {extraRight:0.#}");
+                        }
+                    }
+                }
+            }
+        }
+
     }
 }
