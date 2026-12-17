@@ -191,6 +191,10 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             var host = new ModHost(_services, _state, id => id == "smart-autobattle" ? true : (bool?)false, () => 0);
             host.DataFolder = _sabData;
             host.LoadAll(_dir, Path.Combine(Application.streamingAssetsPath, "mods"));
+            // the battle panel only opens in battle with F4 auto-battle on (its own guard)
+            _state.Battle = true;
+            _state.AutoBattle = true;
+            host.FireAutoBattleChanged(true);
             _sabHost = host;
             var mod = host.Find("smart-autobattle");
             Assert.That(mod, Is.Not.Null);

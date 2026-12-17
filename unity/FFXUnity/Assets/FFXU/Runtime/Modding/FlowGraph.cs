@@ -132,6 +132,17 @@ namespace FFXU.Modding
                 if (n.Row < 0) n.Row = rows;
                 if (n.Row + 1 > rows) rows = n.Row + 1;
             }
+            // a terminal "end" that shares its row with a sibling action drops to its own row below:
+            // the fallback is where the walk finishes, under everything it was reached past
+            foreach (var n in nodes)
+            {
+                if (n.Shape != FlowShape.End || n.Children.Count > 0) continue;
+                bool shared = false;
+                foreach (var o in nodes) if (o != n && o.Row == n.Row) { shared = true; break; }
+                if (shared) n.Row = rows;
+            }
+            rows = 0;
+            foreach (var n in nodes) if (n.Row + 1 > rows) rows = n.Row + 1;
 
             // each row's height, and the y of each row's centre
             var rowH = new float[rows];
@@ -174,15 +185,21 @@ namespace FFXU.Modding
                 }
             }
 
-            // centre the whole drawing in the canvas
-            float min = float.MaxValue, max = float.MinValue;
-            foreach (var n in nodes)
+            // centre each row in the canvas, so a lone node (a root, a fallback) sits in the middle
+            for (int r = 0; r < rows; r++)
             {
-                if (n.Cx - n.W * 0.5f < min) min = n.Cx - n.W * 0.5f;
-                if (n.Cx + n.W * 0.5f > max) max = n.Cx + n.W * 0.5f;
+                float min = float.MaxValue, max = float.MinValue;
+                foreach (var n in nodes)
+                {
+                    if (n.Row != r) continue;
+                    if (n.Cx - n.W * 0.5f < min) min = n.Cx - n.W * 0.5f;
+                    if (n.Cx + n.W * 0.5f > max) max = n.Cx + n.W * 0.5f;
+                }
+                if (min > max) continue;
+                float shift = width * 0.5f - (min + max) * 0.5f;
+                foreach (var n in nodes) if (n.Row == r) n.Cx += shift;
             }
-            float shift = width * 0.5f - (min + max) * 0.5f;
-            foreach (var n in nodes) { n.Cx += shift; n.Cy = rowY[n.Row]; }
+            foreach (var n in nodes) n.Cy = rowY[n.Row];
             g.Width = width;
             g.Height = height;
             return true;
