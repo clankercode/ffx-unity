@@ -3200,7 +3200,10 @@ will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master,
 empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
 locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
-(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+(c) Pause and Resume. Owner 12-18: the Stop notice says "Stopped" (fixed in B529 autofill-sweep-legs, land
+5750cf211: Stop and Esc both toast "Stopped", the driver notice reads "Stopped by player input"). B529 also makes the
+route take every side gain Move & Sweep would: after a run, press Auto-fill again and nothing reachable beside the
+walked route should still be dark; with only a few S.Lv it walks to its cluster and lights it.
 
 ### 457. B516 magic-urn-helper: which Magic Urn is right
 Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
@@ -3245,6 +3248,49 @@ rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the
 skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
 through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
 moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
+### 464. B509 shop-lists: shop key badges, paging to both ends, faster Sell Marked
+Build: the first build with B509. In a shop's Sell list the hint shows [Enter] confirm, [Z] Sell Marked and [Esc]
+back as key badges. In a long list (shop, Equipment, the Items gear list) Page Up and Page Down go all the way: at
+the top the window shows rows 1-8, at the bottom the last full page. Mark many rows and Sell Marked: it no longer
+slows down when the walk has to scroll (about half a second a row). Press Page Down twice quickly: the second press
+extends the walk and nothing jumps in the game's own window.
+
+### 465. B515 sphere-grid-stats: what the Sphere Grid can still give
+Build: the first build with B515. Open the Sphere Grid and press T (or the Stats button). Expand HP and Strength;
+switch character with S/D and the summary follows; activate a node and the counts and "+N left" move. Wheel over the
+panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
+lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
+
+### 466. B520 free-cam-nits: nothing reaches the game in Free, P included
+Build: the first build with B520. Field: press F (game holds, camera yours: WASD, mouse, Q/E). Press P: the game runs
+on with the camera still yours and the toast says so; P again holds it; F gives the game's camera back. Nothing
+pressed in Free should reach the game. Battle (Battle camera controls on, Battle free camera on): F gives you the
+camera while the battle waits for a command; F again gives the menus back; P holds/runs the battle; after the battle
+nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
+and the Battle free camera row say G; binding a Gameplay action to P is refused.
+
+### 467. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
+turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on
+swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each limb settled a little
+of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
+simulated sway, to compare. On land nothing changes.
+
+### 468. B499 save-editor-3: the Save Editor's gear page (weapons, armour, auto-abilities)
+Build: the first build with B499. Esc › Mods › Save Editor › Equipment & Auto-Abilities: pick an equipped weapon with
+free ability slots and open an empty slot. An ability the piece already has shows as "Slot N", greyed, and pressing it
+says "already on the piece". Pick another ability, save in game and reload that save: the ability is still there and
+the wearer's stats look right. Clear slot 1 on a piece with two abilities: the list still names the second; the
+slot-count tabs refuse a count below that slot. Close each Save Editor window once: it closes on the first press.
+
+### 469. B522 urn-helper-2: the Magic Urn helper keeps the right urn after the first pick
+Build: the first build with B522. Settings › Mods: turn on "Allow cheat mods", then Magic Urn helper (1.1.0). In the
+Cavern of the Stolen Fayth urn fight a gold RIGHT badge sits over the urn to hit next and a light-blue TARGET badge
+over the urn under your cursor. Hit the badged urn: RIGHT moves to the next un-hit urn (the real urn first, then the
+lowest copy) and goes once only the trap is left. Leave the fight: nothing stays. In any other fight (Evrae's too) and
+on the field there is no badge from this mod. Switching the mod on mid-fight shows both badges at once.
 
 ## Done
 

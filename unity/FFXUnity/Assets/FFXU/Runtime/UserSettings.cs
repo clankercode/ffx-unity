@@ -357,6 +357,10 @@ namespace FFXU.Runtime
         // UnderwaterVersion; an Off picked after the change stays (the file then says version 1).
         public int SphereGridStopBeforeSkipVersion = 1;
 
+        // lane B515 (sphere-grid-stats): Sphere Grid statistics panel open. False (the default):
+        // collapsed; the view remembers the player's last open/closed choice.
+        public bool SphereGridStatsOpen;
+
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
         // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
         // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
