@@ -51,5 +51,33 @@ namespace FFXU.Tests
                 view.DisposeForTest();
             }
         }
+
+        [Test]
+        public void AnimatedWaterFramesShareOneSequenceFamily()
+        {
+            Assert.That(EffectDrawView.TextureSequenceKey("fp/tex/D3D11/trxtex_3_128_128.dds.phyre"),
+                Is.EqualTo(EffectDrawView.TextureSequenceKey("fp/tex/D3D11/trxtex_31_128_128.dds.phyre")));
+            Assert.That(EffectDrawView.TextureSequenceKey("fp/tex/D3D11/trxtex_3_128_128.dds.phyre"),
+                Is.EqualTo("fp/tex/D3D11/trxtex_#_128_128.dds.phyre"));
+            Assert.That(EffectDrawView.TextureSequenceKey("fp/tex/plain.dds.phyre"), Is.EqualTo(""));
+            Assert.That(EffectDrawView.TextureSequenceKey(""), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void NotingFramesKeepsEachFrameOnce()
+        {
+            var view = new EffectDrawView();
+            try
+            {
+                Assert.That(view.NoteTextureFrameForTest("fp/tex/trxtex_3_128_128.dds.phyre"), Is.True);
+                Assert.That(view.NoteTextureFrameForTest("fp/tex/trxtex_3_128_128.dds.phyre"), Is.True);
+                Assert.That(view.NoteTextureFrameForTest("fp/tex/trxtex_4_128_128.dds.phyre"), Is.True);
+                Assert.That(view.NoteTextureFrameForTest("fp/tex/plain.dds.phyre"), Is.False);
+            }
+            finally
+            {
+                view.DisposeForTest();
+            }
+        }
     }
 }
