@@ -72,3 +72,8 @@ Owner request 12-17: the project's name stylized, `FFX|Unity` alone on the Esc/S
 crumbs follow (decided inside ShellHeader.Crumbs, so every shell page gets it); setup wordmark long form. MiniMax-flash
 lane; lead review: land with follow-ups, no fixes (119/119, live esc-shell PASS, lead looked at the pictures, including
 the first-run setup screen's FFX|Unity wordmark). Owner check 449. No open follow-ups.
+
+## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
+Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
+fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
+5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.

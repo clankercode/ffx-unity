@@ -1785,8 +1785,10 @@ namespace FFXU.Runtime.UI
         private static readonly bool OldBattlePlate = GameSettings.Flag("old-battle-subtitle");
         private static bool BareHere(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
             !(OldBattlePlate && battle) && IsBare(battle, frame, options);
+        /// <summary>Lane B498: the default style, Badge, for new settings and out-of-range values.</summary>
+        internal const int SubtitleNameStyleDefault = 1;
         internal static readonly string[] SubtitleNameStyles = { "Tinted", "Badge", "Gold", "Legacy" };
-        internal static int SubtitleNameStyle(int value) => value is >= 0 and < 4 ? value : 0;
+        internal static int SubtitleNameStyle(int value) => value is >= 0 and < 4 ? value : SubtitleNameStyleDefault;
         /// <summary>A run-only <c>--subtitle-name-style=Tinted|Badge|Gold|Legacy</c> (or 0-3), never saved: lets a
         /// hidden run (fresh settings) show each style; -1 when absent or unknown.</summary>
         internal static int ParseSubtitleNameStyle(string? value)
