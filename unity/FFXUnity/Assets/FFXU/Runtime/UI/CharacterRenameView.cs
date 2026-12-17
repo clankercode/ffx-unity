@@ -17,7 +17,7 @@ namespace FFXU.Runtime.UI
         private readonly ScrollView _scroll;
         private readonly Label _subtitle, _notice;
         private readonly Button _filterBtn, _renameBtn;
-        /// <summary>Lane B453: the window shell's breadcrumb ("FFX Unity › Rename characters"), Back and Close at the top
+        /// <summary>Lane B453: the window shell's breadcrumb ("FFX|U › Rename characters"), Back and Close at the top
         /// right, and the key help as key badges (keyboard, Xbox-style pad, PlayStation pad), built once.</summary>
         private readonly ShellHeader _shell;
         private readonly KeyBadgeRow _keys;
@@ -74,7 +74,7 @@ namespace FFXU.Runtime.UI
             _shell = new ShellHeader(titleCol, _panel);
             _shell.CrumbRow.AddToClassList("char-rename-title");
             _shell.Buttons.AddToClassList("char-rename-shell-buttons");
-            _shell.Crumbs(1, ShellHeader.Home, "Rename characters");
+            _shell.Crumbs(1, "Rename characters");
             _shell.CrumbClicked = _ => GoBack();
             _shell.Back = GoBack;
             _shell.Close = CloseClicked;

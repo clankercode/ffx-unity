@@ -137,7 +137,7 @@ namespace FFXU.Runtime.Setup
             SafeArea.SetLayout((UiLayout)UserSettings.Effective().UiLayout);
             var safe = _safe = SafeArea.Create(_root, SafeAreaRole.Menu); safe.AddToClassList("setup-safe");
             _card = new VisualElement(); _card.AddToClassList("setup-frame"); safe.Add(_card);
-            var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
+            var brand = new Label("FFX|Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
             _title = Label(_card, "setup-title");
             _copy = Label(_card, "setup-copy");

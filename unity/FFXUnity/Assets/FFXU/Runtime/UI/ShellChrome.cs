@@ -128,21 +128,25 @@ namespace FFXU.Runtime.UI
     }
 
     /// <summary>
-    /// Lane B453: the shell's top row: a breadcrumb at the top left ("FFX Unity › Settings", the levels the page is in,
+    /// Lane B453: the shell's top row: a breadcrumb at the top left ("FFX|U › Settings", the levels the page is in,
     /// each a link to that level) and Back (←, hidden where there is nothing to go back to) and Close (×, the game goes on)
     /// at the top right, in the same place on every page (the owner, 2026-12-16: Close "should be somewhere the user
     /// expects it to mean 'this applies globally'"). The crumbs and the buttons go where each window wants them (the Esc
     /// menu: the crumbs in its rail where the wordmark was, the buttons in the box's corner). Written only on a change.
+    /// Lane B495: the home crumb wears the project's name, stylized: the long form ("FFX|Unity") alone on the root
+    /// page, the short form ("FFX|U") wherever another crumb follows it.
     /// </summary>
     internal sealed class ShellHeader
     {
         internal const int MaxCrumbs = 4;
-        internal const string Home = "FFX Unity", BackGlyph = "←", CloseGlyph = "×";
+        /// <summary>Lane B495: the project's name, stylized: the long form and the short one.</summary>
+        internal const string HomeLong = "FFX|Unity", HomeShort = "FFX|U";
+        internal const string BackGlyph = "←", CloseGlyph = "×";
         internal readonly VisualElement CrumbRow, Buttons;
         internal readonly Button BackButton, CloseButton;
         private readonly Label[] _crumbs = new Label[MaxCrumbs], _seps = new Label[MaxCrumbs - 1];
         private int _count = -1, _links = -1;
-        /// <summary>A crumb was clicked: its index (0 = "FFX Unity").</summary>
+        /// <summary>A crumb was clicked: its index (0 = the home crumb).</summary>
         internal Action<int> CrumbClicked = _ => { };
         internal Action Back = () => { }, Close = () => { };
 
@@ -161,7 +165,7 @@ namespace FFXU.Runtime.UI
                     _seps[i - 1] = sep;
                 }
                 int index = i;
-                var crumb = new Label(i == 0 ? Home : "") { enableRichText = false, pickingMode = PickingMode.Position };
+                var crumb = new Label(i == 0 ? HomeLong : "") { enableRichText = false, pickingMode = PickingMode.Position };
                 crumb.usageHints = UsageHints.DynamicColor;
                 crumb.AddToClassList("shell-crumb");
                 crumb.RegisterCallback<ClickEvent>(e =>
@@ -178,7 +182,7 @@ namespace FFXU.Runtime.UI
             buttonParent.Add(Buttons);
             BackButton = Button(Buttons, "shell-back", BackGlyph, "Back (Esc, the pad's B, the mouse's back button)", () => Back());
             CloseButton = Button(Buttons, closeName, CloseGlyph, "Close and play on", () => Close());
-            Crumbs(0, Home);
+            Crumbs(0);
         }
 
         private static Button Button(VisualElement parent, string name, string text, string tip, Action click)
@@ -189,15 +193,18 @@ namespace FFXU.Runtime.UI
             return b;
         }
 
-        /// <summary>The crumbs, from "FFX Unity" (always first); null ends the list. The first <paramref name="links"/>
-        /// take a click (the rest name the level the page itself is).</summary>
-        internal void Crumbs(int links, string a, string? b = null, string? c = null, string? d = null)
+        /// <summary>The crumbs: the home crumb first, then the levels of the page; null ends the list. The first
+        /// <paramref name="links"/> crumbs take a click (the rest name the level the page itself is). The home crumb
+        /// wears the project's name, stylized: the long form ("FFX|Unity") alone on the root page, the short form
+        /// ("FFX|U") wherever another crumb follows it.</summary>
+        internal void Crumbs(int links, string? level1 = null, string? level2 = null, string? level3 = null)
         {
-            int n = b == null ? 1 : c == null ? 2 : d == null ? 3 : 4;
-            Ui.Text(_crumbs[0], a);
-            if (n > 1) Ui.Text(_crumbs[1], b!);
-            if (n > 2) Ui.Text(_crumbs[2], c!);
-            if (n > 3) Ui.Text(_crumbs[3], d!);
+            int levels = level1 == null ? 0 : level2 == null ? 1 : level3 == null ? 2 : 3;
+            int n = levels + 1; // the home crumb plus the levels
+            Ui.Text(_crumbs[0], levels > 0 ? HomeShort : HomeLong);
+            if (levels > 0) Ui.Text(_crumbs[1], level1!);
+            if (levels > 1) Ui.Text(_crumbs[2], level2!);
+            if (levels > 2) Ui.Text(_crumbs[3], level3!);
             if (n == _count && links == _links) return;
             _count = n; _links = links;
             for (int i = 0; i < MaxCrumbs; i++)
@@ -216,7 +223,7 @@ namespace FFXU.Runtime.UI
         internal int CrumbCount => _count;
         internal int LinkCount => _links;
         internal Label Crumb(int i) => _crumbs[i];
-        /// <summary>The crumbs as text ("FFX Unity › Settings"), for the checks (allocates).</summary>
+        /// <summary>The crumbs as text ("FFX|U › Settings"), for the checks (allocates).</summary>
         internal string Text
         {
             get
