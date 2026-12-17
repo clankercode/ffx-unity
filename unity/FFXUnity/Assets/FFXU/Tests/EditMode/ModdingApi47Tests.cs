@@ -129,6 +129,37 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
         }
 
         [Test]
+        public void FlowLayoutStaysInsideACanvasNarrowerThanTheRows()
+        {
+            // the chart the mod builds at width 400: two nodes a row, the diamonds 190 px wide
+            var g = new FlowGraph();
+            g.AddNode(new FlowNode { Id = "start", Label = "Turn starts", Shape = FlowShape.Start, W = 104, H = 26 });
+            string[] ids = { "r1", "r2", "r3" };
+            for (int i = 0; i < ids.Length; i++)
+            {
+                g.AddNode(new FlowNode { Id = ids[i] + "?", Label = "When: something (" + ids[i] + ")", Shape = FlowShape.Diamond, W = 190, H = 44 });
+                g.AddNode(new FlowNode { Id = ids[i] + "a", Label = "cmd:X -> target", Shape = FlowShape.Box, W = 150, H = 30 });
+            }
+            g.AddNode(new FlowNode { Id = "end", Label = "Fallback (vanilla)", Shape = FlowShape.End, W = 130, H = 26 });
+            g.AddEdge(new FlowEdge { FromId = "start", ToId = "r1?" });
+            for (int i = 0; i < ids.Length; i++)
+            {
+                g.AddEdge(new FlowEdge { FromId = ids[i] + "?", ToId = ids[i] + "a", Label = "yes", Tone = FlowTone.Good });
+                if (i + 1 < ids.Length) g.AddEdge(new FlowEdge { FromId = ids[i] + "?", ToId = ids[i + 1] + "?", Label = "no" });
+            }
+            g.AddEdge(new FlowEdge { FromId = "r3?", ToId = "end", Label = "no" });
+            Assert.That(FlowLayout.Compute(g, 400, out _), Is.True);
+            foreach (var n in g.Nodes)
+                Assert.That(n.Cx - n.W * 0.5f, Is.GreaterThanOrEqualTo(0f),
+                    $"{n.Id} hangs off the left edge (Cx={n.Cx}, W={n.W})");
+            foreach (var n in g.Nodes)
+                Assert.That(n.Cx + n.W * 0.5f, Is.LessThanOrEqualTo(400f),
+                    $"{n.Id} hangs off the right edge (Cx={n.Cx}, W={n.W})");
+            Assert.That(g.Node("start").Cx, Is.EqualTo(200f).Within(1f), "the root stays centred");
+            Assert.That(g.Node("end").Cx, Is.EqualTo(200f).Within(1f), "the fallback stays centred");
+        }
+
+        [Test]
         public void Api47FlowViewBuildsBoxesAndClicksNodes()
         {
             Write("flow47", FlowLua, Toml("flow47", 47));

@@ -56,7 +56,7 @@ end
 
 local function rule_row(i, r)
   local state = r.enabled and "[on]" or "[off]"
-  return string.format("%d %s %s: %s -> %s [%s]", i, state, r.character or "any",
+  return string.format("%d %s %s: %s\n-> %s [%s]", i, state, r.character or "any",
     r.when or "always", r.action or "fallback", r.target or "default")
 end
 
@@ -72,7 +72,7 @@ local function build_graph(app)
       or (r.character:sub(1, 1):upper() .. r.character:sub(2))
     nodes[#nodes + 1] = {
       id = "r" .. i .. "?", shape = "diamond", w = 190, h = 44, muted = r.enabled == false,
-      label = "When: " .. (r.when or "always") .. " (" .. who .. ")",
+      label = "When: " .. (r.when or "always"):gsub(" %+", " +\n") .. " (" .. who .. ")",
     }
     nodes[#nodes + 1] = {
       id = "r" .. i .. "a", shape = "box", w = 150, h = 30, muted = r.enabled == false,
@@ -95,7 +95,7 @@ local function build_graph(app)
   elseif d and d.chest_guard then
     path = { "start", "end" }
   end
-  return { width = 400, nodes = nodes, edges = edges, path = path }
+  return { width = 430, nodes = nodes, edges = edges, path = path }
 end
 
 function M.new(app)
@@ -346,7 +346,7 @@ function M:refresh_editor()
   items[#items + 1] = { "button", "Add Rule", id = "add", color = "accent", on_click = function() self:editor_add() end }
   ffxu.ui.window("editor", {
     title = "Edit Profile: " .. tostring(app.profile_name),
-    anchor = "center", area = "safe", x = 0, y = 0, width = 380,
+    anchor = "center", area = "safe", x = 0, y = 0, width = 460,
     show = "always", max_height = 640, closable = true,
     on_close = function() self.editor_open = false end,
     items = items,
@@ -413,7 +413,7 @@ function M:refresh_flow()
   end
   ffxu.ui.window("flow", {
     title = "Rule Flow: " .. tostring(app.profile_name),
-    anchor = "center", area = "safe", x = 0, y = 0, width = 460,
+    anchor = "center", area = "safe", x = 0, y = 0, width = 480,
     show = "always", max_height = 640, closable = true,
     on_close = function() self.flow_open = false end,
     items = {
