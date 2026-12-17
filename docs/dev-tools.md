@@ -1540,6 +1540,27 @@ for r in bsil/bsil00 bsil/bsil03 bsvr/bsvr00; do .build/cargo-target/release/ffx
 tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
 ```
 
+## Scene census (lane B404)
+
+`tools/scene-census.py --out .scratch/scene-census [room ...]` sorts every material of every 3D room (or the rooms
+named) into kinds of surface: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal,
+ice, wood, paving); wall, trunk, mound, canopy, crystal tree, crystal foliage, undergrowth, prop. It is the offline twin
+of `Runtime/Look/Flora/SceneClassifier.cs`: the same facts and thresholds in the same order (keep them in step). Per
+material it reads what the material draws as (water, additive, blended, scrolling, the game's ice shader, the runtime's
+sky test), its texture (`tools/foliage-census.py`'s measures), and where its geometry sits: height range, upright
+share, level area, welded islands, and its distance and height from the walk mesh (`ffx-import gamedata`). It writes
+`rooms/<key>.json`, `summary.json` and, with `--sheets`, a contact sheet per room with the textures grouped by kind.
+Battle maps (`/btlmap/`) are skipped: they have no walk mesh. After a rule change, `--reclassify` applies the rules to
+the saved facts in seconds and prints every material whose kind changed; `--table docs/scene-census.md` rewrites the
+census tables (numbers and names only). Everything else it writes comes from the game: keep it under `.scratch/`.
+
+```sh
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+tools/scene-census.py --out .scratch/scene-census --sheets          # every 3D room, about 15 minutes at 6 jobs
+tools/scene-census.py --out .scratch/scene-census --reclassify      # after a rule change
+tools/scene-census.py --out .scratch/scene-census --table docs/scene-census.md
+```
+
 ## Foliage check (lane R6)
 
 `--selftest-foliage=DIR --devsave=N` (dev builds, on the test box): in each room it reaches, the same held frame in
@@ -1558,6 +1579,10 @@ water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 Lane B141: every room line also gives `pop-in Nf uncovered before the reveal (hold M ms)`: the frames the room was
 drawn, not covered, before its foliage appeared, and how long the reveal hold kept the game under the cover.
 `--foliage-popin-check` fails a planted room with N above 0; `--no-foliage-hold` turns the hold off (the before run).
+Lane B404: in a room with a region set (Macalania's crystal pieces), `--foliage-cost` adds a last `+crystal` phase:
+the set is off in every phase before it, so `+crystal` minus `+detail` is the set's own cost. `--flora-crystal=off`
+(the set off), `--flora-set=default` (the general flora in a region that has its own set) and `--flora-set-log` (one
+`ffx flora set:` line per material: kind, facts, pieces) are in `Runtime/Look/Foliage/README.md`.
 The cover is the game's room fade (screen filter slot 4); a room the game entered under it keeps the black until FFXU
 shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
 `dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,

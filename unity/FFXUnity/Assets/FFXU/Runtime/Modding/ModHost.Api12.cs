@@ -53,7 +53,7 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         /// <summary>The most actions one mod may add, and the most grants it may have waiting.</summary>
-        public const int MaxActions = 32, MaxPendingGrants = 8;
+        public const int MaxActions = 40, MaxPendingGrants = 8; // 40 since lane B518 (save-editor-5: blitzball section); was 32
         public const int ActionIdLength = 64, ActionLabelLength = 64, ActionDescriptionLength = 160;
         /// <summary>The most AP one grant may give a member (FfxGame.GrantApMax; the native side checks it again).</summary>
         public const uint GrantApMax = 99_999_999;
@@ -288,6 +288,7 @@ namespace FFXU.Modding
             ["no game is loaded"] = "no game loaded",
             // the game's gates
             ["the game is not running"] = "game not running",
+            ["not during a blitzball game"] = "blitzball running",
             ["not while a game menu is open"] = "a menu is open",
             ["not while the sphere grid is open"] = "sphere grid open",
             ["not while the save screen is open or a save is written or loaded"] = "save in progress",
@@ -519,6 +520,13 @@ namespace FFXU.Modding
             if (refused.Contains(" already pays for S.Lv")) return "lower the AP first";
             if (refused.EndsWith(": the sphere grid gives it", StringComparison.Ordinal)) return "the grid gives more";
             if (refused.EndsWith(": Yuna's stats give it", StringComparison.Ordinal)) return "Yuna's stats give more";
+            // lane B518 (save-editor-5): the blitzball rules say which tech or slot
+            cut = refused.IndexOf(" is not learned", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " not learned";
+            cut = refused.IndexOf(" is past the slot count in use", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " past the slot count";
+            cut = refused.IndexOf(" is already equipped in slot ", StringComparison.Ordinal);
+            if (cut > 0) return refused.Substring(0, cut) + " already equipped";
             cut = refused.IndexOf(" cannot go above 255", StringComparison.Ordinal);
             if (cut > 0) return refused.Substring(0, cut) + " at 255";
             cut = refused.IndexOf(" cannot forget 0x", StringComparison.Ordinal);
