@@ -3186,6 +3186,44 @@ end)";
                 "no warm-up report and no probe line without the flag (got: " + string.Join(" | ", lines) + ")");
         }
 
+        // The report's follow-up (a): with the probes off the warm-up's report never ran, so a warm-up that had gone
+        // quiet kept its font's name and its busy mark for the view's life (bounded by the fonts a mod names: not a
+        // leak that grows, but kept). It is let go when the warm-up goes quiet, and by Dispose while one is under way.
+        [Test]
+        public void AWarmUpThatHasGoneQuietKeepsNoFontBehind()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-hold", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-hold").Running, Is.True, host.Find("wm-hold").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Visible = false; // declared, not drawn
+
+            double t = 1.0;
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL FORM"), Is.True, "the word is warm");
+            Assert.That(view.WarmFontsHeldForTest, Is.Zero, "nothing is kept once the warm-up has gone quiet");
+
+            // Another font's warm-up, cut short by the view's end: the frame it starts holds the font, the next lets it go.
+            wm.Font = "barlow";
+            wm.Text = "Later Words";
+            view.WarmWatermarkFonts();
+            Assert.That(view.WarmFontsHeldForTest, Is.EqualTo(1), "held while the warm-up is under way");
+            view.WarmWatermarkFonts();
+            view.WarmWatermarkFonts();
+            Assert.That(view.WarmFontsHeldForTest, Is.Zero, "let go once it has gone quiet");
+
+            wm.Font = "lato";
+            wm.Text = "Cut Short";
+            view.WarmWatermarkFonts();
+            Assert.That(view.WarmFontsHeldForTest, Is.EqualTo(1), "under way again");
+            view.Dispose();
+            Assert.That(view.WarmFontsHeldForTest, Is.Zero, "Dispose lets go of a warm-up that never went quiet");
+        }
+
         // Item 5: the gate's patience is bounded by frames since a word first asked, even if it asks on and off in a
         // game that never has three quiet frames.
         [Test]

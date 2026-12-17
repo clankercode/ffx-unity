@@ -96,10 +96,13 @@ namespace FFXU.Modding
         /// </summary>
         public static bool WatermarkPrepareEnabled { get; } = !GameSettings.Flag(NoWatermarkPrepareFlag);
 
-        // A warm-up is under way from its first character or preparation until a frame finds nothing left to do; what it
-        // took is logged then, once per font.
+        // A warm-up is under way from its first character or preparation until a frame finds nothing left to do. What
+        // it took is logged then, once per font, with the probes only; the bookkeeping ends either way (lane B521).
         private bool _warmBusy, _warmQuiet;
         private readonly List<string> _warmFonts = new List<string>(2);
+
+        /// <summary>Lane B521 (its review): fonts whose warm-up has not yet gone quiet (0 once it has).</summary>
+        public int WarmFontsHeldForTest => _warmFonts.Count;
 
         /// <summary>
         /// Lane B494: adds to each declared watermark's font asset the characters it can draw that the asset lacks,
@@ -111,7 +114,7 @@ namespace FFXU.Modding
             StepProbes();
             if (Application.isPlaying) _prepareGate.Note(Time.unscaledDeltaTime * 1000.0, _gateAsked); // the frame that just ended
             _gateAsked = false;
-            if (WatermarkProbeEnabled && _warmBusy && _warmQuiet) LogWarmReport();
+            if (_warmBusy && _warmQuiet) EndWarmUp();
             _preparedThisTick = false;
 
             bool complete = true, added = false;
@@ -179,6 +182,15 @@ namespace FFXU.Modding
             for (int i = 0; i < _warmFonts.Count; i++)
                 if (string.Equals(_warmFonts[i], font, StringComparison.Ordinal)) return;
             _warmFonts.Add(font);
+        }
+
+        // A warm-up has gone quiet. The report is a diagnostic and comes with the probes only (--watermark-probe); the
+        // fonts' names are let go either way, so a view keeps none for its life when they are off.
+        private void EndWarmUp()
+        {
+            if (WatermarkProbeEnabled) { LogWarmReport(); return; }
+            _warmFonts.Clear();
+            _warmBusy = false;
         }
 
         private void LogWarmReport()

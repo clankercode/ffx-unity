@@ -3542,6 +3542,10 @@ namespace FFXU.Modding
             _rootLayer?.RemoveFromHierarchy();
             _rootLayer = _underLabelLayer = _labelLayer = null;
             _overResults = false;
+            // Lane B521 (its review): the warm-up's bookkeeping goes with the view: no font name is kept, and a
+            // re-attached view starts no report of an earlier warm-up
+            _warmFonts.Clear();
+            _warmBusy = _warmQuiet = false;
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();
