@@ -506,11 +506,16 @@ namespace FFXU.Runtime.Cameras
         private static bool _forcedBattleFreeRead;
 
         /// <summary>
-        /// Settings › Game › "Battle free camera": counts only with "Battle camera controls" on (its bar is the way back
-        /// to the game's cameras, and shows "free" while the camera is the player's).
+        /// Lane B528: F in a battle works whenever the battle camera controls are on (their bar is the way back
+        /// to the game's cameras, and shows "free" while the camera is the player's); the separate "Battle free
+        /// camera" setting (lane B497) is gone. <c>--battle-free-camera=on|off</c> still forces it for a run.
         /// </summary>
         internal static bool BattleFreeAvailable =>
-            UI.Battle.BattleCameraBar.Enabled && (ForcedBattleFree ?? UserSettings.Current.BattleFreeCamera);
+            UI.Battle.BattleCameraBar.Enabled && (ForcedBattleFree ?? true);
+
+        /// <summary>Lane B528 item 2: the toast when F (or the bar's Free button) is refused in a battle.</summary>
+        internal static string RefusalText() =>
+            "Free camera in battle needs Settings \u203a Game \u203a Battle camera controls";
 
         private bool _battleFree, _battleControl, _enteredBattleFree;
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
@@ -538,6 +543,18 @@ namespace FFXU.Runtime.Cameras
         private void StepBattleFree(GameHost host, Api.Snapshot s, bool fPressed) =>
             StepBattleFreeCore(s, fPressed, host.Game?.LoadAvailability == GameOverAvailability);
 
+        /// <summary>Lane B528 item 3: the battle bar's Free button in the game: exactly F's step, this frame's
+        /// snapshot and game-over read off the host as Update reads them.</summary>
+        internal void ToggleBattleFree()
+        {
+            if (GameHost.Instance is not { View: { Current: { } s } } host) return;
+            StepBattleFree(host, s, fPressed: true);
+        }
+
+        /// <summary>Lane B528 item 3: what the bar's Free button does, without a click: exactly F's step through the seam.</summary>
+        internal void ToggleBattleFreeForTest(IFreeCamPauseHost host, Api.Snapshot s) =>
+            StepBattleFreeForTest(host, s, fPressed: true);
+
         /// <summary>Lane B520 item 5: one step of the battle's free camera through the seam (a test): the game over
         /// is named instead of read off the host. Update's transition follows in the same call, as it does in a frame:
         /// the camera drawn is Free from F on, so its input follows the controls.</summary>
@@ -552,6 +569,11 @@ namespace FFXU.Runtime.Cameras
 
         private void StepBattleFreeCore(Api.Snapshot s, bool fPressed, bool gameOver)
         {
+            // Lane B528 item 2: F pressed in a battle with the battle camera controls off says why, never silent.
+            // (With them on, BattleFreeAvailable is true unless --battle-free-camera=off forced the run; only
+            // the controls-off case names a setting, so the toast is tied to the bar being off.)
+            if (fPressed && s.World.Battle && !_battleFree && !UI.Battle.BattleCameraBar.Enabled)
+                CameraNotice.Show(RefusalText());
             // the battle's end and a game over are read only while the camera is the player's
             bool over = _battleFree && (s.Menus.BattleEnd.Open || gameOver);
             var (free, control) = BattleFreeStep(_battleFree, _battleControl, BattleFreeAvailable, s.World.Battle, over, fPressed);

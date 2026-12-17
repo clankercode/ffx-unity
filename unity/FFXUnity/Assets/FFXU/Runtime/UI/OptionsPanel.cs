@@ -505,16 +505,11 @@ namespace FFXU.Runtime.UI
                 statusText: () => Looks.LiveLook.Classic ? RagdollLabel(_prefs, true, ragdollArg) : null,
                 description: "How a knocked-out fighter falls: as a physics ragdoll, or as the game animates it. Remastered only.");
             // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
+            // Lane B528: no separate "Battle free camera" row any more: with these controls on, F (and the bar's
+            // Free button) give the battle's camera to the player. --battle-free-camera=off still forces a run off.
             ChoiceRow(3, "Battle camera controls", OffOnLabels,
                 () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
                 i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras",
-                description: "In battle, a small bar and a key step through the battle's cameras and back to Auto.");
-            // lane B497 (free-cam-keys): F gives the battle's camera to the player (needs the battle camera controls: their
-            // bar shows "free" and is the way back to the battle's cameras)
-            ChoiceRow(GamePage, "Battle free camera", OffOnLabels,
-                () => (FFXU.Runtime.Cameras.CameraModes.ForcedBattleFree ?? _prefs.BattleFreeCamera) ? 1 : 0,
-                i => _prefs.BattleFreeCamera = i != 0, overrideArg: "battle-free-camera",
-                enabledWhen: () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras,
                 description: BattleFreeCameraDescription(),
                 descriptionWhen: () => BattleFreeCameraDescription());
             // lane B425 (ko-body): read every frame by the battle view, so it takes effect at once
@@ -1558,7 +1553,7 @@ namespace FFXU.Runtime.UI
             description = null; label = null; return false;
         }
 
-        /// <summary>Lane B520 item 3: the Battle free camera row's description, naming the Free camera key as bound.</summary>
+        /// <summary>Lanes B520/B528: the Battle camera controls row's description, naming the Free camera key as bound.</summary>
         private string BattleFreeCameraDescription()
         {
             string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(_prefs, FfxuAction.FreeCamera));
