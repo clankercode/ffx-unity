@@ -555,6 +555,9 @@ function app:release_turn(turn_seq, actor, sliced)
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
   -- The chart and the pick are their own resume when the walk was cut, or ran long. (A 119-rule profile's last
   -- slice with the chart and the pick on top of it was 18,000 steps: most of an event's free step count.)
+  -- A cut walk (or a slow last slice) ends this resume here: the submit, the log line and the panel
+  -- refresh are the next resume's own work, so no resume carries the walk and the tail together (lane
+  -- B523: on a loaded machine the tail alone took a task over its 4 ms budget and stopped the mod).
   if sliced and (cut or os.clock() - t0 >= DECIDE_SECONDS) and not pause() then return done() end
   -- Held: paused, and no Step pressed for this turn. Asked again after the walk, so a Pause pressed while a long
   -- profile was being walked holds the turn too.

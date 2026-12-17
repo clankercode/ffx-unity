@@ -210,7 +210,9 @@ namespace FFXU.Tests
             Assert.That(panel.Items[box].Text, Does.Contain("on"), "on by default: " + panel.Items[box].Text);
             host.Click(panel, box); // off
             SabSettle(host);
-            Assert.That(SabWindow("panel").Items[ItemIndex(SabWindow("panel"), "auto_revive")].Text,
+            var again = SabWindow("panel");
+            Assert.That(again, Is.Not.Null, "panel after click; windows: " + string.Join(",", host.Find(Sab).OpenWindows.Select(w => w.Id)) + SabErrors());
+            Assert.That(again.Items[ItemIndex(again, "auto_revive")].Text,
                 Does.Contain("off"), "clicked off");
 
             services.FullTurn(1, 1, new[]
@@ -242,13 +244,16 @@ namespace FFXU.Tests
                 C(0x3050, 0x300f, "Provoke"),
             }, swapAllowed: true, reserve: new[] { Res(0) });
             Sab2Turn(host, services, 2, 2);
+            Assert.That(services.Subs.Count, Is.EqualTo(1),
+                "Auron's teaching turn decided: " + string.Join(";", services.Subs.Select(x => x.Mode + "/" + x.CmdId + "@" + x.Target)) + SabErrors());
             // Now Tidus's turn against the Malboro: swap Auron in.
             services.FullTurn(3, 0, new[]
             {
                 C(0x3000, 0, "Attack", damaging: true),
             }, swapAllowed: true, reserve: new[] { Res(2) });
             Sab2Turn(host, services, 3, 0);
-            Assert.That(services.Subs[1].Mode, Is.EqualTo(AutoBattleState.ModeSwap), "swap in who has Provoke");
+            Assert.That(services.Subs[1].Mode, Is.EqualTo(AutoBattleState.ModeSwap),
+                "swap in who has Provoke; subs: " + string.Join(";", services.Subs.Select(x => x.Mode + "/" + x.CmdId + "@" + x.Target + "#" + x.Seq)) + SabErrors());
             Assert.That(services.Subs[1].Target, Is.EqualTo(2));
             // Auron's own earlier turn already provoked (Subs[0]): it taught the mod he has Provoke.
 
