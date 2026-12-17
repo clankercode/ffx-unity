@@ -448,7 +448,7 @@ namespace FFXU.Tests
 
             var row = options.SubtitleScaleRowForTest;
             Assert.That(row, Is.Not.Null);
-            Assert.That(row.Root.Q<Slider>(), Is.Not.Null);
+            Assert.That(row.Root.Q<PcMenuSlider>(), Is.Not.Null);
             Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Subtitle size", out string text), Is.True);
             Assert.That(text, Is.EqualTo("100%"));
             Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Subtitle size", out bool enabled, out bool greyed), Is.True);
