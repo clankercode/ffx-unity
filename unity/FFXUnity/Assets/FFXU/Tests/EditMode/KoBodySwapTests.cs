@@ -31,5 +31,21 @@ namespace FFXU.Tests
                 "no battle, no body (the director's Clear)");
             Assert.That(KoBodySwap.For(battle: false, ko: false), Is.EqualTo(KoBodySwap.Act.Release));
         }
+
+        [Test]
+        public void AKeptBodyIsNotReboundWhileItsRowIsStillHidden()
+        {
+            // a summon keeps the KO'd member's row in the snapshot (hidden 0x12, drawn False) for the whole aeon;
+            // rebinding on rowBack alone re-Holds every such frame and trades Hold/Unhold with the game's party-hide
+            // override until the party is drawn again
+            Assert.That(KoBodySwap.Rebind(battle: true, ko: true, rowBack: true, drawn: false), Is.False,
+                "a hidden row (the aeon's whole phase) must not take the rebind yet");
+            Assert.That(KoBodySwap.Rebind(battle: true, ko: true, rowBack: true, drawn: true), Is.True,
+                "the row drawn again is the rebind moment");
+            Assert.That(KoBodySwap.Rebind(battle: true, ko: true, rowBack: false, drawn: true), Is.False,
+                "no row, nothing to rebind to");
+            Assert.That(KoBodySwap.Rebind(battle: true, ko: false, rowBack: true, drawn: true), Is.False,
+                "the member is up again: the rise owns the body, not the rebind");
+        }
     }
 }
