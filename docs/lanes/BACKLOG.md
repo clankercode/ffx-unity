@@ -1,5 +1,71 @@
 
 
+
+## B536 exchange-stolen-autosale: LANDED 186499f80 (lane 873fc0843)
+Owner reports 2026-12-18 02:59/03:02 (bika03): the Stolen card stayed in the gear exchange, and auto battle results
+stopped at the exchange even with every won piece for sale. One rule (ExchangeCards.Shows) fades Stolen with gil/items;
+the skip uses the screen's own mark lookup (WonGearMark), taps the list state's Done once, and logs the pieces left
+behind. muse-ember lane, muse-ember review: land with follow-ups, 6 fix commits (bounds guard on partial won records,
+TapsExchange accepts list state 0x20, stage 08 stages a real exchange); 332/333 (1 skip); live x-boss runs 6/7 PASS both
+looks; batch 199. Follow-ups: the 16:9 openWhole panel-frame self-test check is flaky (0.0 px movement, no whole frame
+found before the exchange) — rerun on ffxu-dev, then fix the settle window; a legend-weapon spoil marked for sale stops
+at the game's notice (no wrong swap); an empty-name close log prints an empty suffix. Owner check 481.
+
+## B535 capture-region-rooms: LANDED 96ac0add6 (lane 0014e303a)
+URGENT owner report: the Arena helper's region window was empty in rooms whose event-map key differs from the
+encounter region. Census of all 96 region fields, lookup moved onto B506's tracker; an unknown region picks nothing;
+the unfolded heading and 10 fiends are drawn on screen at the default size (card cap 220→140, final 90/420), with a
+drawn-bounds test in EditMode and the live self-test. muse-ember lane, muse-ember review: land with follow-ups, 4 fix
+commits; 416/418 (known GC flake passes alone, 1 skip); batch 198. Follow-ups: EnemyEditorView LiveMapId uses the same
+key; at the 260 px minimum height the list still scrolls; ~3 cards at default size (a taller default window is the
+lever). Owner check 480.
+
+## B519 ko-body-stays: LANDED deedd6d93 (lane da203aa47)
+A KO'd member's body is held from the KO to the revive, through an aeon's summon and dismissal (KoBodyDraw +
+RagdollDirector hold; StateView3D gate). Opus-high lane, muse-ember review: land with follow-ups, fix 4894a14d2 (a fall
+outside the arena no longer lowers the shared floor); 163/163, one-KO run 7/7, two-KO run 8/9 (the kick check missed by
+geometry); body proven present at the dismissal (clip2 upd 3519/3531/3565); batch 198. Follow-ups: F7 back to
+Remastered while the aeon is out brings no body back; aeon KO, Escape and Change have no live legs; the HoldInView log
+never fires; per-body floors; `--assume-focus`. Owner check 479.
+
+## B510 voice-line-missing: LANDED 8354d9899 (lane 8ac720f06)
+At ×2 and above a voice line bound to a window that closed before it started is released instead of playing late
+under the next subtitle (native voice_cue guard on six host seams; --voice-log census). glm54 lane, muse-ember review:
+land with follow-ups, no fixes; native voice_cue 18/18, EditMode 37/37; hiku08 ×2 24 reads / 23 starts, Cid voiced
+once; ×1 read/start order identical line by line; batch 198. Follow-ups: root cause open (the window closes one tick
+after it opens at ×2+), so a released line is subtitle-only; devsave 52's late cues 0x1ffba504/0x2002e5cb are never
+bound by the guard; Brother's "Sin!" is never read at ×2/×4; AtelExecSoftWareReset asks every tick; only
+Native_VoiceStandby_End standbys are watched. Owner check 478.
+## B400 completionist: LANDED e4f17d38f (lane a3937489b)
+A bundled Completionist mod (API 49): an Esc › Mods checklist of seven groups (aeons, airship destinations, primers,
+celestial weapons, Dark Aeons, Jecht Spheres, arena captures) and a "what's left here" card on the airship
+destination screen, from a native reader per group. Began on DeepSeek-Flash, moved to glm-5.3-flash; glm54-high
+review: land with follow-ups, 20 fixes (aeons from the party save flags, airship ids from API 17, primers from B399's
+guide, a half-powered celestial counts as held, Jecht Spheres from B485, arena slots from B506, no save reads in
+plain play, stale notes, pad scroll); 418/418, live PASS; batch 197. Follow-ups: census the celestial and Dark Aeon
+rows from the event scripts (they come from ff33 notes now). Owner check 474.
+
+## B527 sin-water-load-flash: LANDED 751aeab50 (lane 18023776f)
+Sin's water (sins00) no longer flashes flat or missing on a load: its animated FXDR sequence landed an update late;
+it is now prefetched and decoded in step, with a reveal gate. muse-wonder lane; muse-ember-high review: land with
+follow-ups, 1 fix acbc06209 (shared 12 ms budget, the Update/LateUpdate gate lag, bounded families); 223/223;
+pendingTextures 31 → 0; batch 197. Follow-ups: F7 has no reveal hold; no live battle-return or plain room-change run;
+the gate hold logged 0 times on the sins00 warp, so its 8 s cap is code-checked only. Owner check 475.
+
+## B528 battle-free-cam: LANDED c388b3d1c (lane 7bff7d83d)
+F toggles the free camera in battle and the camera bar gets a Free button; a command confirm never toggles it;
+Controls off names the setting; the bar's label follows a rebind and clears the turn-order tags. muse-ember lane;
+glm54-medium review: land with follow-ups, 5 fixes (focus-less button, behaviour tests); 126/126, live PASS;
+batch 197. Follow-ups: no pad or keyboard-only path to Free; the setting dropped on some path (REVIEW.md); B497's
+indicator disagrees with the bar; no live shot of the refused toast. Owner check 476.
+
+## B533 fiend-plate-entry: LANDED 34bbe3d3a (lane cedefb481)
+Fiend plates (Boss Bars and badges) start above their fiend from the first frame: the spawn pose had poisoned the
+follow envelope in StepWorld, and plates off screen at entry are now held until placed. Fixed in the host, so every
+follow group gains. muse-ember lane; muse-ember-high review: land with follow-ups, no code fixes; 96/96, red 4/5,
+live 3 battles PASS; batch 197. Follow-up: the Flan shatter still swings the plate for about 4 frames.
+Owner check 477.
+
 ## B506 arena-helper: LANDED ee13e1130 (lane 74dbacec9)
 A bundled Arena Helper mod: a draggable, resizable window that does the arena keeper's job (regions, species,
 creations, fiends with capture counts) and a field counter naming the room's region and its captures (API 45-50).

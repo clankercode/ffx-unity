@@ -253,6 +253,8 @@ pub(crate) struct Game {
     pub(crate) dream: Vec<u8>,
     /// Lane B23: `ffxu_battle_shatter`'s result.
     pub(crate) shatter: Vec<u8>,
+    /// Lane B512: `ffxu_battle_entry`'s result.
+    pub(crate) entry: Vec<u8>,
     /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
     pub(crate) parts: Vec<u8>,
     /// Lane B181: `ffxu_vfx_actor_draws`' result (VFX-drawn / mesh-alpha characters).
@@ -446,6 +448,7 @@ impl Game {
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
+            entry: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
             mesh_matrices: Vec::new(),
@@ -1215,6 +1218,7 @@ fn run_game(
     census.track("fxglow", &mut table, crate::fxglow::register);
     census.track("dream", &mut table, crate::dream::register); // lane B23: the flashback filter's quads
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
+    census.track("entry", &mut table, crate::entry::register); // lane B512: the story battles' entry effect (the swirl)
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
     crate::devboot::reset(); // lane B490: no developer save's rebuild waits at a new run
@@ -1223,6 +1227,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("voice_cue", &mut table, crate::voice_cue::register); // lane B510: a voice line whose window closes before its start
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
     census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation
@@ -1320,6 +1325,7 @@ fn run_game(
     crate::char_texanim::observe(s); // lane B324: active character texture animation layers
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
+    crate::entry::observe(s); // lane B512: files each update's story-battle entry effect
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
     crate::atel_breaks::install_hooks(); // lane B73: story-progress watch and 0x40 breakpoint hooks
     crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
@@ -1402,6 +1408,7 @@ mod tests {
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
+            entry: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
             mesh_matrices: Vec::new(),
@@ -1475,6 +1482,7 @@ mod tests {
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
+            entry: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
             mesh_matrices: Vec::new(),
@@ -1547,6 +1555,7 @@ mod tests {
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
+            entry: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
             mesh_matrices: Vec::new(),

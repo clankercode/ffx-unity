@@ -130,3 +130,41 @@ flashback filter in each look (a stand-in of the game's state: its three full-sc
 strength in room 165), and eight copies a frame of a 3840×2160 picture in the camera's colour format, to 1280×720 and
 at full size. The last two give one copy's own cost at 4K, which x-left's 1920×1080 screen cannot open as a window. It
 fails when no GPU time is read, the game's dream textures do not read, or the field is never copied.
+
+## The story battles' entry swirl (lane B512)
+
+A battle whose party already stands where the fight starts (the encounter kind the field script hands
+`MsBattleLabelExe`, 1-3: Sin's fins, the story bosses) does not break the screen: it swirls. `MsBtlEncountEffect`
+(`0x007829b0`) starts part 1 of the encounter effect (3 under water), unit 9 of `et_ffx` (id `0xa00`), whose
+`opu_encount` ops 12 and 13 do it: `opus_encount5_make` (`0x007f9280`) holds the battle's read for 90 updates
+(`g_BtlReadHold` `0x0112ca64`), asks for the radial blur (`graphicActivateRadialBlur` `0x00639140`: in the HD game
+the `BlurEffect`) and makes 0x740 two-vertex lines from the screen's middle to its border, 1/512 apart round the ring;
+`opus_encount5_draw` (`0x007f8e80`) draws them every update: two vertices each, the screen's middle and the line's end on
+the ring, where the make put them; its fade byte is its brightness, times the depths `near` and `far` at the two. The head
+and the fade move texture coordinates only (`ffx-glue-other`'s `l8_vfx.rs`: the end's towards the middle's). The packet
+blends as the PS2's `ALPHA` has it (`0x64a21a00`: the line's colour by its
+alpha over the picture, never added: 0x740 lines over one pixel would white it out), and its vertex bytes are the PS2's
+fixed point (`0x80` its 1.0: white). The HD `BlurEffect` (`BlurEffect_update` `0x006c3d40`, time +0.098 an update) blends
+two accumulators with weights capped at 0.99 and resamples them zoomed about the middle; from its time 5 to 9 its
+composite (`OutputScale` w = 1 - (t - 5) x 0.25) gives the picture back. Its shaders are not in the dump: FFXU's
+`FFXUBattleEntry.shader` is the model its state implies (a zoom blur with a memory), not a translation.
+
+**The white stage.** The lines meet at the middle, so there they stack to white; at the rim each pixel has one line, as
+bright as `far` has it. One entry's updates (x-left, 2026-12-18): `far` rises 0 to 1 over updates 71-104, holds 1 to 132
+and falls to 0 by 168: 41 updates at 0.94 or more (0.68 s at 60 a second), 65 at 0.5 or more, 96 with any line. Until
+2026-12-18 FFXU moved each line's end back by its fade, as the game moves a texture coordinate: up to a third of every
+line was missing, each by its own fade (steps 0.0021-0.0028), so the white came out a panel inset 128-176 px of the
+half-window's 930 with a jagged edge and the battle showing round it. FFXU's lines are flat coloured: whatever the game's
+line shader samples by those coordinates is not reproduced.
+
+| Part | File | What it does |
+| --- | --- | --- |
+| Capture | `native/ffx-unity-core/src/entry.rs` | Chained hooks on `opu_encount` (the ops), `op_et_encount_effect_on` (the part), `opus_encount5_draw` (each line's start, end, head, fade and fade byte, read in one block) and `BlurEffect_update` (its time, weights, zooms). Nothing is written to the game, bar the checks' `--battle-entry=KIND`. |
+| ABI | `native/include/ffx_unity_screen.h` | `ffxu_battle_entry(g, update, out)`: the "BENL" encoding (26 words, then 9 a line). |
+| Decode | `BattleEntry.cs` | The lines, the read hold and the blur as of an update; the line quads on a window. |
+| Pass | `EntryPass.cs`, `Resources/FFXUBattleEntry.shader` | While the game draws the entry: this frame's picture at half (Remastered) or a quarter (Classic) size, the blur stepped once for each of the game's updates in the frame (their pace an average that rides out a load's hitch), the trail over the picture by the game's share, and the lines over it, blended as the game's packet blends them. The trail starts on the shatter's glass (the field the player saw). Each draw sets its textures and numbers on the command buffer, as the Blitter does: set on the shared material they did not reach each draw (the probe read the trail drawing garbage into itself). |
+| Check | `EntrySelfTest.cs` | `--selftest-entry --battle=8,0,4 --battle-entry=1 --devsave=7`: fails when no swirl is drawn, FFXU draws none, the lines never light, the game's blur is never on, or the start is not the field's last copy. `--entry-trace=FILE` (the decoded state an update), `--entry-shots=DIR` (a picture a frame; the battle is asked for once the field shows a picture, as a room just entered stands under its cover for a second), `--entry-probe` (the pass's buffers read back a frame: fails when the trail, while it covers the picture, is not a picture; it costs frame rate, so never in a cost run). |
+
+Classic draws the game's line primitive (one of its 512 pixels across its 16:9 picture, hard edged) and a quarter-size
+trail; Remastered thin soft lines stretched over the window and a half-size trail. `--no-battle-entry` draws none.
+Nothing runs in C# but rendering: the effect has no mod-facing state, so nothing was added to the Lua API.

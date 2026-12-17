@@ -18,6 +18,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completionist; // lane B400 (completionist): read-only completion state for Lua API 44
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
@@ -31,6 +32,7 @@ mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file ov
 #[cfg(test)]
 mod test_support; // lane B138: game-gated tests print a SKIP line tools/native.sh counts
 mod shatter; // lane B23 (screen-passes)
+mod entry; // lane B512 (battle-entry-effect): the story battles' entry effect
 mod encounters;
 mod esc;
 mod flash;
@@ -78,6 +80,7 @@ mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet lea
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
+mod voice_cue; // lane B510 (voice-line-missing): a line whose window closes before its start is released
 mod orbit_camera; // lane B380 (airship-navmap): ambient polar camera orbits at x1 speed independent of game speed
 mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)

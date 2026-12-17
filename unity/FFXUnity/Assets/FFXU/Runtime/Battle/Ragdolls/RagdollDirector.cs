@@ -80,6 +80,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Mesh? _terrainMesh;
         private PhysicsMaterial? _material;
         private bool _floorSet, _pushersAwake, _justFell;
+        /// <summary>Lane B519: which human party members (battlers 0..7, one bit each) were on the field last update.</summary>
+        private int _onFieldMask;
+        /// <summary>Lane B519: the update a human party member last came onto the field (0 none yet).</summary>
+        private uint _cameInUpdate;
         private float _baseFloorY;
         private string _floorLevel = "";
         private readonly List<Vector3> _partyFeet = new(8), _fighterPos = new(16), _floorVerts = new(512);
@@ -102,6 +106,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>Lane B462: fronts travelling now (for the checks).</summary>
         internal int Waves => _waves.Count;
         private uint _numbersUpdate;
+        /// <summary>A runner moving faster than this (game units a second) was put somewhere, not run there: no kick.</summary>
+        internal const float WarpSpeed = 400f;
+        /// <summary>Lane B519: <c>--ragdoll-aeon=before</c>, the bodies at a summon as before B519 (a dev switch, not a setting).</summary>
+        internal static bool BeforeKoBodyStays;
         // a hand-back just made: the bones as drawn on the frame before, measured against the next frame
         private Transform[]? _handedBones;
         private Vector3[] _handedDrawn = Array.Empty<Vector3>();
@@ -138,7 +146,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         internal static bool SimulatedSway;
 
         // ---- for the checks ----
-        public int Falls, Returns, Impulses, Rescues, Shoves, Stepped, Wakes;
+        public int Falls, Returns, Impulses, Rescues, Shoves, Stepped, Wakes, Kicks;
         public string LastImpulse = "";
         /// <summary>The hand-back's jump: the most any bone moved between the last frame of the way back and the first of the game's pose.</summary>
         public float LastHandBack = -1;
@@ -288,6 +296,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // lane B345 dev switches: the medium (air, water; else the battle's own flag) and the joints' rest (fall: before B345)
             _forcedMedium = GameSettings.Arg("ragdoll-medium") is "air" or "water" ? GameSettings.Arg("ragdoll-medium") : null;
             RagdollRig.LegacyFallRest = GameSettings.Arg("ragdoll-rest") == "fall";
+            // lane B519 dev switch: the bodies at a summon as before B519 (faded with the party, no run kicks, no splash
+            // from small hits on the aeon), for the before/after cost and the self-test's red run
+            BeforeKoBodyStays = GameSettings.Arg("ragdoll-aeon") == "before";
             SimulatedSway = GameSettings.Arg("ragdoll-sway") == "sim";
             ConfigurePhysics();
         }
@@ -406,6 +417,53 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (world.OverrideOf(body.Slot) != body.Over || FindActor(s, body.Slot, body.ActorId) is not { } a) { Release(world, body); continue; }
                 if (body.Returning) { Return(world, view, s, a, body, now); if (body.Returning) Unfreeze(s, body); }
             }
+            HoldInView(s);
+        }
+
+        /// <summary>
+        /// Lane B519: whether each lying body is kept in view and opaque this frame, each by its own hold
+        /// (<see cref="KoBodyDraw.Hold"/>): while its member is on the field (the battler's own flag), and through an aeon
+        /// that showed while it lay there (any aeon battler on the field, or an aeon's actor listed) until its member is
+        /// back, however long that takes. The game hides the whole party for an aeon (its flags off, hidden 0x12, on some
+        /// stages alpha to 0) and fades it back in after: a body lying on the field ignores both. A member the game takes
+        /// off with no aeon (Change, Escape) follows the game's hiding; its weapons follow the body.
+        /// </summary>
+        private void HoldInView(Snapshot s)
+        {
+            if (BeforeKoBodyStays) return;
+            bool aeonNow = false;
+            int onFieldMask = 0;
+            foreach (var b in s.Battlers)
+            {
+                if (b.Index >= UI.Battle.AeonPreviewPane.FirstAeon && b.Index < BattlerInfo.FirstMonster && b.Exists) aeonNow = true;
+                if (b.Index < UI.Battle.AeonPreviewPane.FirstAeon && b.Exists) onFieldMask |= 1 << b.Index;
+            }
+            if (!aeonNow) foreach (var a in s.Actors) if (a.Kind == 3) { aeonNow = true; break; }
+            // a human member came onto the field (a Change brings one on for the member going off, on the same update
+            // or a few before it)
+            if ((onFieldMask & ~_onFieldMask) != 0) _cameInUpdate = s.Update;
+            _onFieldMask = onFieldMask;
+            bool cameIn = _cameInUpdate != 0 && s.Update - _cameInUpdate <= KoBodyDraw.ChangeSlack;
+            foreach (var body in _bodies)
+            {
+                if (body.Returning) continue;
+                bool onField = false;
+                foreach (var b in s.Battlers) if (b.Index == body.Battler) { onField = b.Exists; break; }
+                bool was = body.InView.Held;
+                bool held = KoBodyDraw.Hold(onField, aeonNow, cameIn, ref body.InView);
+                if (held != was)
+                    Debug.Log($"ffx ragdolls: {body.Model.Name}#{body.Slot} (battler {body.Battler}) {(held ? "kept in view again" : "left to the game's hiding")} "
+                        + $"at update {s.Update} (on the field {onField}, aeon out {aeonNow}, kept for an aeon {body.InView.Kept}, changed out {body.InView.Replaced}, off the field {body.InView.Off} update(s))");
+                body.Over.KeepShown = held;
+                body.Over.HoldOpaque = held;
+                for (int i = 0; i < body.WeaponCount; i++)
+                {
+                    var w = body.Weapons[i];
+                    if (w.Slot < 0 || w.Pending || w.Following) continue;
+                    w.Over.KeepShown = held;
+                    w.Over.HoldOpaque = held;
+                }
+            }
         }
 
         private void After(StateView3D world, GameStateView view)
@@ -436,6 +494,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 built = Pushers(world, s, view);
                 Forces(world, view, s);
+                RunKicks(view, s);
                 WatchRuns(world, view, s);
             }
             // the steps for the game time this update carried; the pushers move from where they were to the game's pose over them
@@ -757,7 +816,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 bool outside = Mathf.Abs(fallenPos.x - cur.x) > halfSpan || Mathf.Abs(fallenPos.z - cur.z) > halfSpan;
                 bool below = fallenPos.y < _baseFloorY - .5f;
                 if (!outside && !below) return;
-                if (below)
+                // lane B519 review (follow-up 2): only a fall below the floor inside the arena lowers the shared
+                // floor; a faller outside the arena (no formation slot, at (0,0,0)) keeps its own FloorAt floor and
+                // only recentres the box, so it cannot drag every lying body down with it
+                if (below && ShouldLowerFloor(_arenaCentre, _arenaRadius, fallenPos, _baseFloorY))
                 {
                     _baseFloorY = fallenPos.y;
                     LowerFloor(_bodies, _baseFloorY);
@@ -949,6 +1011,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             body.Wakes++;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B519 review (follow-up 2): whether a newly fallen fighter lowers the shared floor for every body.
+        /// Only a fall below the floor inside the arena does; a fighter with no formation slot stands at (0,0,0)
+        /// (the 9,1,0 test party member) and must not drag the floor down for bodies lying in the arena. Its own
+        /// body still gets its own floor from <see cref="FloorAt"/>; only the shared lowering is refused.
+        /// </summary>
+        internal static bool ShouldLowerFloor(Vector3 arenaCentre, float arenaRadius, Vector3 fallenPos, float baseFloorY)
+        {
+            if (!(fallenPos.y < baseFloorY - .5f)) return false;
+            var flat = new Vector2(fallenPos.x - arenaCentre.x, fallenPos.z - arenaCentre.z);
+            return flat.sqrMagnitude <= arenaRadius * arenaRadius;
         }
 
         /// <summary>
@@ -1171,7 +1246,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// An aeon's arrival (when it first comes to rest, on the ground or hovering) and big hits (new damage numbers of
-        /// 1000 and more, or any of an aeon's) push the bodies near them outward.
+        /// 1000 and more, any of an aeon's, and lane B519: any on an aeon, which stands where the party stood) push the
+        /// bodies near them outward (<see cref="KoBodyDraw.Splashes"/>).
         /// </summary>
         private void Forces(StateView3D world, GameStateView view, Snapshot s)
         {
@@ -1238,9 +1314,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                         if (away.sqrMagnitude > 1e-6f) from = targetPos - away;
                     }
                     Blast(targetPos, 90f, directSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}",
-                        directBattler: n.Battler, attackerPos: from, splashSpeed: (aeonActs || n.Value >= 1000) && !catchupLethal ? HitPushSpeed(n.Value, maxHp, physical, directHit: false) : 0f);
+                        directBattler: n.Battler, attackerPos: from, splashSpeed: KoBodyDraw.Splashes(aeonActs, n.Value, target.Kind == 3 && !BeforeKoBodyStays) && !catchupLethal ? HitPushSpeed(n.Value, maxHp, physical, directHit: false) : 0f);
                 }
-                else if (!catchupLethal && (aeonActs || n.Value >= 1000))
+                else if (!catchupLethal && KoBodyDraw.Splashes(aeonActs, n.Value, onAeon: target.Kind == 3 && !BeforeKoBodyStays))
                 {
                     float splashSpeed = HitPushSpeed(n.Value, maxHp, physical, directHit: false);
                     Blast(targetPos, 90f, splashSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}");
@@ -1897,6 +1973,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Over.Weight = 1;
             // from here the game's hiding of the body shows at once (it shows the fighter: the rise waits for that)
             body.Over.KeepShown = false;
+            body.Over.HoldOpaque = false;
+            body.InView = new KoBodyHold { Held = true };
             // the weapons' parts are the game's to pose again, with the body's: their pose as they lay is kept first, so
             // the grip can take the difference (Weapons) and the switch moves nothing. One the game hides now (with its
             // fighter, while it lay) stays as it lay, drawn, until the game first shows it (Unfreeze): no blink. A weapon
@@ -1945,6 +2023,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 held.HoldUntilShown = false;
                 held.Over.Direct = false;
                 held.Over.KeepShown = false;
+                held.Over.HoldOpaque = false;
                 held.Switching = held.TipKnown;
             }
         }
@@ -2141,6 +2220,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _floorLevel = "";
             _justFell = false;
             _pushersAwake = false;
+            _onFieldMask = 0;
+            _cameInUpdate = 0;
             if (_floor != null) _floor.gameObject.SetActive(false);
             if (_terrainFloor != null) { _terrainFloor.enabled = false; _terrainFloor.sharedMesh = null; }
             if (_terrainMesh != null)
@@ -2154,6 +2235,56 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (RagdollGuard.Verify)
                 Debug.Log($"ffx ragdolls: verify: {_verified} steps checked, {RagdollGuard.Reports} bad values, {Refusals} rigs refused");
             _verified = 0;
+        }
+
+        // ---- a runner's kick (lane B519) ----------------------------------------------------------------------------------
+
+        /// <summary>
+        /// A party member the game runs across the field (the summoner's run to call an aeon, a run in to attack) kicks a
+        /// lying body its path passes over this update: along its run with a little lift (<see cref="KoBodyDraw.Kick"/>),
+        /// once a pass. Its pusher's capsules alone do not: PhysX does not wake a body asleep on the floor for a
+        /// kinematic one. The path is the game's own (its place this update and the last), on the ground.
+        /// </summary>
+        private void RunKicks(GameStateView view, Snapshot s)
+        {
+            if (BeforeKoBodyStays || view.Previous is not { } prev || s.GameTime <= prev.GameTime) return;
+            float seconds = UpdateSeconds(s, prev);
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 0 || !GameStateView.Drawn(a)) continue;
+                bool lying = false;
+                foreach (var body in _bodies) if (body.Slot == a.Slot) { lying = true; break; }
+                if (lying) continue;
+                if (FindActor(prev, a.Slot, a.Id) is not { } before || !GameStateView.Drawn(before) || !view.Interpolates(before, a)) continue;
+                var from = GameStateView.FieldPoint(before.Position);
+                var to = GameStateView.FieldPoint(a.Position);
+                var velocity = (to - from) / seconds;
+                velocity.y = 0;
+                float speed = velocity.magnitude;
+                if (speed < RunningSpeed || speed > WarpSpeed) continue;
+                foreach (var body in _bodies)
+                {
+                    if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
+                    // where it is drawn: asleep under water it sways away from its physics bodies (lane B488)
+                    var hips = rig.Hips(1);
+                    if (!KoBodyDraw.PassesNear(from, to, hips, rig.Size * .6f)) continue;
+                    var kick = KoBodyDraw.Kick(velocity, (float)(s.GameTime - body.KickedAt));
+                    if (kick == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(kick, RagdollGuard.MostSpeed)) continue;
+                    // lane B488: asleep and swaying, it wakes where it is drawn before the kick
+                    rig.Rouse();
+                    if (rig.Broken != null) continue;
+                    foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
+                    body.KickedAt = s.GameTime;
+                    body.Kicks++;
+                    body.Pushes++;
+                    body.PushedSpeed = Mathf.Max(body.PushedSpeed, kick.magnitude);
+                    Kicks++;
+                    Impulses++;
+                    LastImpulse = $"a run by {a.Model}";
+                    Debug.Log($"ffx ragdolls: push from {hips:F1} (a run by {a.Model}#{a.Slot} at {speed:F0} units/s, update {s.Update}): "
+                        + $"{body.Model.Name}#{body.Slot} kicked {kick.magnitude:F1} units/s ({kick.y:F1} up)");
+                }
+            }
         }
 
         // ---- the run cycle, from the game ------------------------------------------------------------------------------
