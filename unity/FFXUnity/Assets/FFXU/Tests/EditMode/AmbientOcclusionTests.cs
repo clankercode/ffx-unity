@@ -327,6 +327,20 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ShippedSsaoDoesNotProjectAnInterleavedGridOntoFaces()
+        {
+            // B513: the interleaved gradient's 9.69 px diagonal survives even the bilateral filter.
+            // Check the loaded feature: URP can migrate old SampleCount assets back to that method.
+            var settings = SsaoSelfTest.TuneSettings(_feature, out string why);
+            Assert.That(settings, Is.Not.Null, why);
+            var method = settings!.GetType().GetField("AOMethod",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.Instance);
+            Assert.That(method, Is.Not.Null);
+            Assert.That(method!.GetValue(settings).ToString(), Is.EqualTo("BlueNoise"));
+        }
+
+        [Test]
         public void ShippedSsaoReadsTheMeshNormalsNotDepth()
         {
             // lane B143: with Source: Depth SSAO rebuilt each pixel's normal from the depth buffer, one flat normal per
