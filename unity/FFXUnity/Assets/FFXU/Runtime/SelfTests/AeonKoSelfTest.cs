@@ -73,6 +73,9 @@ namespace FFXU.Runtime
         // lane B519: the summon gap, per victim: the update its battler left the field and whether the gap was logged
         private uint _offAt1, _offAt2, _aeonAt;
         private bool _gapLogged;
+        // lane B519: Yuna healed in the middle of the KOs (two KO's take long; the fiends wore her down in run 10)
+        private bool _healThenKo;
+        private int _midHeals;
         private double _bSince, _bNextLog, _bNextTap, _bAimedAt, _bHealDiag;
         private string _bSig = "", _bMenuSeen = "", _bDismissSeen = "";
         private uint _bShots;
@@ -637,6 +640,15 @@ namespace FFXU.Runtime
                     if (!ui.Battle.PanelOpen || m.BattleWindow == 0 || m.BattleDepth != 0
                         || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
                     if (now < _bNextTap) break;
+                    if (m.BattleCharacter == 1 && BattlerOf(s, 1) is { Dead: false } low && low.Hp * 5 < low.MaxHp * 3 && _midHeals < 6)
+                    {
+                        // Yuna's own turn with her under 60%: she cures herself first, then the KOs go on
+                        _midHeals++;
+                        Debug.Log($"ffx selftest aeon-ko: body: Yuna at {low.Hp}/{low.MaxHp} on her turn during the KOs: Cure first (heal {_midHeals})");
+                        _healThenKo = true;
+                        _bStep = BodyStep.Heal; _bSince = now; _bMenuSeen = "";
+                        break;
+                    }
                     string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{ui.Battle.Commands.Cursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
                     if (seen != _bMenuSeen) Debug.Log($"ffx selftest aeon-ko: body: KO menu after {_hits} hit(s): {seen} (actor {BattleData.Shared.View.List.Actor})");
                     _bMenuSeen = seen;
@@ -687,7 +699,14 @@ namespace FFXU.Runtime
                     if (!s.World.Battle || m.BattleEnd.Open) { _bSince = now; break; }
                     if (BattlerOf(s, 1) is not { Dead: false } yuna || yuna.Hp <= 0)
                     { Finish(false, $"Yuna is down before the summon ({PartyLine(s)})"); return; }
-                    if (yuna.Hp * 2 >= yuna.MaxHp)
+                    if (_healThenKo && yuna.Hp * 5 >= yuna.MaxHp * 3)
+                    {
+                        Debug.Log($"ffx selftest aeon-ko: body: Yuna healed ({yuna.Hp}/{yuna.MaxHp}) at update {s.Update}, back to the KOs");
+                        _healThenKo = false;
+                        _bStep = BodyStep.KnockOut; _bSince = now; _bMenuSeen = "";
+                        break;
+                    }
+                    if (!_healThenKo && yuna.Hp * 2 >= yuna.MaxHp)
                     {
                         Debug.Log($"ffx selftest aeon-ko: body: Yuna healed enough ({yuna.Hp}/{yuna.MaxHp}) at update {s.Update}, summoning");
                         _bStep = BodyStep.Summon; _bSince = now; _menuSeen = "";
@@ -722,6 +741,13 @@ namespace FFXU.Runtime
                     if (Ui.Instance is not { } ui || !ui.Battle.PanelOpen || m.BattleWindow == 0
                         || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
                     if (now < _bNextTap) break;
+                    if (_healThenKo && m.BattleDepth == 0 && m.BattleCharacter != 1)
+                    {
+                        // another member's turn came first (Yuna's Cure is cast; the KO step acts for it and cures again on her next low turn)
+                        _healThenKo = false;
+                        _bStep = BodyStep.KnockOut; _bSince = now; _bMenuSeen = "";
+                        break;
+                    }
                     // Verified labels (B502 round 7): the battle's own menu dump reads
                     // "Attack Summon Skill Wht Magic Item" — the magic row is exactly "Wht Magic".
                     string[] magicLabels = { "Wht Magic", "White Magic", "Magic" };
