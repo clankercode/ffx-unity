@@ -22,7 +22,7 @@ namespace FFXU.Tests
             Assert.That(Env("--mute", "--mute-pull", "--devsave=22"), Is.Empty);
             Assert.That(Env("--voice-log"), Is.EqualTo(new[]
             {
-                "FFX_AUDIO_LOG=1", "FFXU_FMOD_TRACE=1", "FFX_HOST_NOTES=1",
+                "FFX_AUDIO_LOG=1", "FFXU_FMOD_TRACE=1", "FFX_HOST_NOTES=1", "FFXU_VOICE_LOG=1",
             }));
         }
 

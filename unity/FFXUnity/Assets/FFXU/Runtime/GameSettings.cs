@@ -101,12 +101,16 @@ namespace FFXU.Runtime
         /// Lane B510 (<c>--voice-log</c>, <c>VoiceLog.cs</c>): the native sound notes that say what the sound side did
         /// with each voice cue: <c>FFX_AUDIO_LOG</c> every command the game queued (<c>media.rs</c>),
         /// <c>FFXU_FMOD_TRACE</c> the FMOD thread's read and start of a line, with the event's state
-        /// (<c>fmod_trace.rs</c>), and <c>FFX_HOST_NOTES</c> to print them. Each is read by the native library, and a
-        /// player can't be given environment variables through <c>tools/test-box.sh (not published)</c>, so the flag sets them before the
-        /// game starts. Empty without the flag.
+        /// (<c>fmod_trace.rs</c>), <c>FFX_HOST_NOTES</c> to print them, and <c>FFXU_VOICE_LOG</c> what the voice cue
+        /// guard saw and did (<c>voice_cue.rs</c>). Each is read by the native library, and a player can't be given
+        /// environment variables through <c>tools/test-box.sh (not published)</c>, so the flag sets them before the game starts. Empty
+        /// without the flag.
         /// </summary>
         internal static (string Name, string Value)[] VoiceLogEnv(string[] args) => HasFlag(args, "voice-log")
-            ? new[] { ("FFX_AUDIO_LOG", "1"), ("FFXU_FMOD_TRACE", "1"), ("FFX_HOST_NOTES", "1") }
+            ? new[]
+            {
+                ("FFX_AUDIO_LOG", "1"), ("FFXU_FMOD_TRACE", "1"), ("FFX_HOST_NOTES", "1"), ("FFXU_VOICE_LOG", "1"),
+            }
             : Array.Empty<(string, string)>();
 
         /// <summary><see cref="VoiceLogEnv(string[])"/> for this process's command line.</summary>

@@ -1088,7 +1088,9 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
   the game's speed as in an audible run. `--mute` alone leaves it at x1, and a voice line's start and end hang on it.
 - A line that was read and never started was dropped; a start whose read lies long before it played under another
   subtitle. The voice cue guard (native `voice_cue.rs`, lane B510) releases a line whose window closes before its
-  start, so the next line is read instead of being ignored; its notes start with `ffxu voice-cue:`.
+  start: the next line is read instead of being ignored, and the released line's late start is refused (it played
+  under another's subtitle, and the line on standby started twice). With `--voice-log` the guard notes what it saw,
+  one `ffxu voice-cue:` line per standby, window, start, release and refused late start.
 
 ### Room holds keep the sound playing (lanes B190, B279)
 
