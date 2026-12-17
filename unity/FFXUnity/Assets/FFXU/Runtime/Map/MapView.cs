@@ -1186,8 +1186,7 @@ namespace FFXU.Runtime.RoomMap
                     if (host != null)
                     {
                         host.HoldPause(PauseOwner, true, out refused);
-                        // a hold the game did not take is let go, so the map asks again next time it opens
-                        if (refused) host.HoldPause(PauseOwner, false);
+                        // lane B520 item 1: GameHost took a refused hold back itself, so the map asks again next time
                     }
                     if (refused && !_pauseRefused)
                     {
