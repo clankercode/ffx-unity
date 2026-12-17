@@ -2247,14 +2247,21 @@ the bundled ones included, are off unless `start` gets
 `ffxu.request.pause(true)` lasts its call (a call ends as a stopped mod ends: what its script asked
 the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`
 raise, and so does a `wait_until` that times out with an erroring condition (the message names the
-error). A chunk that returns nothing answers `value: null`. A named session table is small data: its
+error). A chunk that returns nothing answers `value: null`. A chunk that raises answers `error` with
+its Lua position (`eval:(line,col): message`) and `traceback` with the call stack under it, one line
+a frame, innermost first, the chunk last. The innermost frame sits at the error; the interpreter
+keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
+so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
+function's frame is `in function (host)`. Both strings are cut (4096 and 16384 characters, 64
+frames). A named session table is small data: its
 copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
 cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
 name past that is refused; a name in use still works).
 
 `ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
 native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
-mapped, or lies outside the game image, raises an error and nothing is read as zeros or written.
+mapped, or lies outside the game image, raises an error and nothing is read as zeros or written
+(a read that comes back short is an error the same way).
 `u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
 (`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
 and the call waits for its outcome (usually one frame); the reply's `log` then holds

@@ -41,7 +41,11 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class EvalMemory
     {
-        /// <summary>Reads up to <paramref name="length"/> bytes at <paramref name="address"/> (fewer at a bad address).</summary>
+        /// <summary>
+        /// Reads exactly <paramref name="length"/> bytes at <paramref name="address"/>; a bad address is
+        /// refused (an exception) or comes back short (fewer bytes), never zeros: the caller turns a short
+        /// answer into an error too.
+        /// </summary>
         public delegate byte[] ReadFn(uint address, int length);
         /// <summary>Writes <paramref name="data"/> at <paramref name="address"/> on the game thread.</summary>
         public delegate void WriteFn(uint address, byte[] data);
@@ -58,10 +62,11 @@ namespace FFXU.Modding
             if (length < 0 || length > 4096) throw new ScriptRuntimeException("ffxu.dev: length must be 0..4096");
             if (_read == null) throw new ScriptRuntimeException("ffxu.dev: game memory is not available");
             var got = _read(address, length) ?? Array.Empty<byte>();
-            if (got.Length == length) return got;
-            var padded = new byte[length];
-            Array.Copy(got, padded, Math.Min(got.Length, length));
-            return padded;
+            // Whole or refused, whatever the read came back with: bytes that were not read are never zeros.
+            if (got.Length < length)
+                throw new ScriptRuntimeException("ffxu.dev: the memory read came back short (" + got.Length + " of " + length + " bytes)");
+            if (got.Length > length) { var exact = new byte[length]; Array.Copy(got, exact, length); return exact; }
+            return got;
         }
 
         public void WriteBytes(uint address, byte[] data)
