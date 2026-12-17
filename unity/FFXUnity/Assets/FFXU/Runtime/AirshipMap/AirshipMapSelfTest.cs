@@ -215,8 +215,21 @@ namespace FFXU.Runtime.AirshipMap
                 yield return Shot(shots, "airship-map-hover.png");
             }
 
-            // Overlap census: every found label pair must be disjoint or the lower one flagged crowded.
-            int unresolved = 0;
+            // Overlap census: every found label pair must be disjoint or the lower one flagged crowded. Each
+            // label's rect is logged from this one frame (the place lines above come from each place's own
+            // active frame), so the still's numbers (rects, overlaps, places on screen) can be rechecked.
+            int unresolved = 0, onScreen = 0;
+            for (int i = 0; i < world.Places.Length; i++)
+            {
+                var l = view.Labels[i];
+                Rect r = l.ScreenRect;
+                bool on = OnScreen(r);
+                if (world.Places[i].Found && on) onScreen++;
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "census label {0} (id={1} found={2}) rect=({3:F0},{4:F0} {5:F0}x{6:F0}) state={7} alpha={8:F2} crowded={9} onscreen={10}",
+                    i, world.Places[i].Id, world.Places[i].Found, r.x, r.y, r.width, r.height, l.State, l.Alpha,
+                    l.Crowded, on));
+            }
             for (int i = 0; i < world.Places.Length; i++)
             for (int j = i + 1; j < world.Places.Length; j++)
             {
@@ -224,7 +237,8 @@ namespace FFXU.Runtime.AirshipMap
                 var a = view.Labels[i]; var b = view.Labels[j];
                 if (a.ScreenRect.Overlaps(b.ScreenRect) && !a.Crowded && !b.Crowded) unresolved++;
             }
-            Say($"overlap census: unresolved={unresolved} found={foundCount}");
+            Say($"overlap census: unresolved={unresolved} found={foundCount} onscreen={onScreen}/{foundCount} "
+                + $"screen={Screen.width}x{Screen.height}");
             if (unresolved > 0) { Finish(false, unresolved + " unresolved label overlaps"); yield break; }
 
             // --airship-map-clip=S (with --airship-map-shots): S seconds (at most 20) of 60 fps frames in <shots>/clip/
