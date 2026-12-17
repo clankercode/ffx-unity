@@ -12,7 +12,21 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
 - `AirshipMapSelfTest.cs` — `--selftest-airship-map` (stills in `--airship-map-shots=DIR`;
   `--airship-map-offline` opens the synthetic world; `--airship-map-preview` opens the view alone;
   `--airship-map-warp=MAP[,ENT]` jumps first, e.g. 382 so the live terrain read sees Spira;
-  `--airship-map-probe` logs every stage part: readable, enabled, vertex count, world bounds).
+  `--airship-map-probe` logs every stage part: readable, enabled, vertex count, world bounds;
+  `--airship-map-cost=S` times the screen closed against open, S seconds each: main-thread work less
+  its waits, render thread, GPU, mean/p95/p99; `--airship-map-unlock-all` finds all 9 discoverable
+  places in this run's memory first, with the airship helper's cheat call, nothing saved).
+- `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
+  discoverable bit of each (the two password rows share map 21 and have a bit each).
+- `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
+  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks).
+- `AirshipMapBoardHost.cs` — `--airship-map-board`: on map 382 it shows the board while the game's
+  list (layers 10-12) is up, holds the game's input (`GameHost.Capture`), claims Esc, and taps the
+  game's list to the picked row; the game's own Yes/No (layer 29) stays the game's. The NavMap read
+  (`NavMapReader`) is null until B400's `CompletionNavMap` lands: with no reader the board never
+  shows and the game's list is untouched.
+- `AirshipMapArrowProbe.cs` — with `--airship-map-probe` on map 382 it logs the room's actors once
+  and the game's red route arrow (`f176`) each time it settles, to measure where each list row points.
 
 Spira's terrain is read only while the shown room is the NavMap (382); anywhere else the procedural
 fallback is used, so another room's meshes can never be taken for the world map.

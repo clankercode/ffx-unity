@@ -22,6 +22,9 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>Discoverable bit in <c>SaveData+0xc81</c>, or -1 for story places.</summary>
         public int Bit = -1;
         public int Map;
+        /// <summary>The game's destination id for this place (1..26, <c>NavMapDestinations</c>), 0 when it has none:
+        /// the id the board hands the lock-step when the player picks the place.</summary>
+        public int DestId;
     }
 
     /// <summary>The world handed to a look at open: Spira's heights read from the game at run time

@@ -3,13 +3,17 @@
 // turn, confirms one (Selected state + PlaceConfirmed), and checks with numbers: every found label's
 // screen rect lies on screen with alpha settled, no two found labels overlap unresolved (crowded
 // only after the shift budget), the terrain source is logged, and each step fails fast (~5 s stall).
-// Stills land in --airship-map-shots=DIR. The game lock-step (driving the game's own list on map 382)
-// is step 3 of METHOD.md and gets its own checks there; this test proves the greybox mechanics.
+// Stills land in --airship-map-shots=DIR; --airship-map-cost=S then times the screen closed against open, S seconds
+// each (main-thread work less waits, render thread, GPU: mean/p95/p99). The game lock-step (driving the game's own
+// list on map 382) is step 3 of METHOD.md and gets its own checks there; this test proves the greybox mechanics.
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using FFXU.Interop;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace FFXU.Runtime.AirshipMap
@@ -110,6 +114,19 @@ namespace FFXU.Runtime.AirshipMap
             if (StateView3D.Instance?.MapParts is { Count: > 0 } stageParts && GameSettings.Flag("airship-map-probe"))
                 AirshipMapData.LogParts(stageParts);
 
+            // --airship-map-unlock-all: every discoverable destination found, in this run's memory only (the cheat call
+            // the airship helper uses; nothing is saved), so one developer save gives the some-found and all-found stills.
+            if (GameSettings.Flag("airship-map-unlock-all"))
+            {
+                var game = GameHost.Instance!.Game!;
+                int before = game.AirshipDestinations();
+                long ticket = game.UnlockAirshipDestinations(FfxGame.AirshipDiscoverableMask);
+                if (ticket <= 0) { Finish(false, "unlock-all refused: " + game.LastError); yield break; }
+                yield return WaitUntil(() => game.AirshipDestinations() == (int)FfxGame.AirshipDiscoverableMask, "the unlock-all ticket");
+                if (!_stepOk) yield break;
+                Say($"unlock-all: mask 0x{before:x3} -> 0x{game.AirshipDestinations():x3}");
+            }
+
             // Open with the offline test world when asked (--airship-map-offline), else the live read.
             bool offline = GameSettings.Flag("airship-map-offline");
             bool opened = offline
@@ -203,8 +220,95 @@ namespace FFXU.Runtime.AirshipMap
             view.Close();
             yield return WaitUntil(() => !view.IsOpen, "the view to close");
             if (!_stepOk) yield break;
+
+            // --airship-map-cost=S: the screen's cost, closed against open (the active place moving every second so the
+            // camera and labels ease), S seconds each: main-thread work less its waits, render thread, GPU.
+            int costSeconds = Math.Min(GameSettings.Int("airship-map-cost", 0), 60);
+            if (costSeconds > 0)
+            {
+                yield return RunCost(view, offline, costSeconds);
+                if (_finished) yield break;
+            }
             Finish(true, $"greybox mechanics OK: {foundCount} found places, 0 unresolved overlaps, "
                 + "terrain source=" + (world.FromGame ? "game" : "procedural-fallback"));
+        }
+
+        private IEnumerator RunCost(AirshipMapView view, bool offline, int seconds)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            var main = new List<double>(4096);
+            var render = new List<double>(4096);
+            var gpu = new List<double>(4096);
+            var gap = new List<double>(4096);
+
+            IEnumerator Phase(string name, bool open)
+            {
+                main.Clear(); render.Clear(); gpu.Clear(); gap.Clear();
+                int step = 0;
+                double nextStep = Now + 1.0;
+                for (double t0 = Now; Now - t0 < 1.0;) yield return null; // settle
+                double start = Now;
+                while (Now - start < seconds)
+                {
+                    if (open && Now >= nextStep && view.World is { } w && w.Places.Length > 0)
+                    {
+                        nextStep = Now + 1.0;
+                        for (int k = 0; k < w.Places.Length; k++)
+                        {
+                            int i = (++step) % w.Places.Length;
+                            if (w.Places[i].Found) { view.SetActive(i); break; }
+                        }
+                    }
+                    yield return null;
+                    gap.Add(Time.unscaledDeltaTime * 1000.0);
+                    if (recMain.Valid && recMain.LastValue > 0)
+                    {
+                        double waits = (recWaitPresent.Valid ? Math.Max(0L, recWaitPresent.LastValue) : 0L) * 1e-6
+                            + (recWaitFps.Valid ? Math.Max(0L, recWaitFps.LastValue) : 0L) * 1e-6;
+                        main.Add(Math.Max(0.0, recMain.LastValue * 1e-6 - waits));
+                    }
+                    if (recRender.Valid && recRender.LastValue > 0) render.Add(recRender.LastValue * 1e-6);
+                    if (recGpu.Valid && recGpu.LastValue > 0) gpu.Add(recGpu.LastValue * 1e-6);
+                }
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms p99={6:F3}ms | "
+                    + "render mean={7:F3}ms p99={8:F3}ms | gpu mean={9:F3}ms p95={10:F3}ms p99={11:F3}ms | "
+                    + "frame_gap mean={12:F3}ms p99={13:F3}ms",
+                    name, gap.Count, Screen.width, Screen.height,
+                    Mean(main), Pct(main, 0.95), Pct(main, 0.99), Mean(render), Pct(render, 0.99),
+                    Mean(gpu), Pct(gpu, 0.95), Pct(gpu, 0.99), Mean(gap), Pct(gap, 0.99)));
+            }
+
+            yield return Phase("closed", false);
+            bool opened = offline ? view.Open(AirshipMapData.TestWorld(), AirshipMapLook.Greybox()) : view.OpenLive();
+            if (!opened) { Finish(false, "cost: view.Open returned false"); yield break; }
+            yield return WaitUntil(() => view.IsOpen && view.FramesOpen > 2, "the map view to draw (cost)");
+            if (!_stepOk) yield break;
+            yield return Phase("open", true);
+            view.Close();
+            yield return WaitUntil(() => !view.IsOpen, "the view to close (cost)");
+        }
+
+        private static double Mean(List<double> v)
+        {
+            if (v.Count == 0) return 0;
+            double sum = 0;
+            for (int i = 0; i < v.Count; i++) sum += v[i];
+            return sum / v.Count;
+        }
+
+        private static double Pct(List<double> v, double p)
+        {
+            if (v.Count == 0) return 0;
+            var copy = new List<double>(v);
+            copy.Sort();
+            return copy[Mathf.Clamp((int)Math.Ceiling(copy.Count * p) - 1, 0, copy.Count - 1)];
         }
 
         private static bool Ready() =>
