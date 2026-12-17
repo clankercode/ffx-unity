@@ -11,6 +11,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -21,7 +22,7 @@ namespace FFXU.Modding
     /// <summary>
     /// Lane B499 live check:
     /// <c>--selftest-save-editor-gear --devsave=108 --mods --language=en --assume-focus --mute
-    /// [--save-editor-gear-shots=DIR]</c>.
+    /// [--save-editor-gear-shots=DIR] [--save-editor-gear-look=classic]</c>.
     /// </summary>
     internal sealed class SaveEditorGearSelfTest : MonoBehaviour
     {
@@ -30,6 +31,8 @@ namespace FFXU.Modding
         private const int Chr = 0; // Tidus
 
         private string _folder = "", _bundled = "", _shotsDir = "";
+        private bool _classic; // --save-editor-gear-look=classic: the whole run in the Classic look
+        private string _prefix = ""; // shot filename prefix: "cla-" in the Classic look
         private bool _done;
         private SelfTestInput _input;
 
@@ -44,6 +47,8 @@ namespace FFXU.Modding
             string shots = GameSettings.Arg("save-editor-gear-shots");
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "save-editor-gear-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
+            test._classic = GameSettings.Arg("save-editor-gear-look") == "classic";
+            test._prefix = test._classic ? "cla-" : "";
             try { test.Prepare(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -105,6 +110,12 @@ namespace FFXU.Modding
             { Finish(false, $"mods not running: save-editor='{mods?.Host.Find(ModId)?.Error}'"); yield break; }
             var lua = mods.Host;
             Log($"field ready: map={host.View.Current.World.Map} level={host.View.Current.World.Level}");
+            if (_classic)
+            {
+                LiveLook.Set(true, "save-editor-gear");
+                yield return WaitFrames(12);
+                Log($"look switched to {LiveLook.Label} for this run (--save-editor-gear-look=classic)");
+            }
 
             var gear0 = Gear(host);
             JObject weapon = EquippedWeapon(gear0);
@@ -221,6 +232,35 @@ namespace FFXU.Modding
             lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
             yield return WaitFrames(2);
             Log($"the free ability slot is {index} of {RowOf(Gear(host), slot)?["slots"]}");
+
+            // 5b. Report pictures between the edit view and the set: the valid-ability cards, the slot-count
+            // tab, and the Clear refusal toast (Clear on the already-empty slot answers "ability slot N empty"
+            // and changes nothing). The count probe goes up and, when it moved for the shot, back down again.
+            yield return WaitFrames(6);
+            if (AbilitiesCards(win) < 0 || win.Items[AbilitiesCards(win)].Cards.Count < 1)
+            { Finish(false, "the valid-ability card list is empty for the shot"); yield break; }
+            yield return Shot("04b-ability-cards");
+            int countTarget = slots0 < 4 ? slots0 + 1 : slots0;
+            lua.ClickTab(win, CountTabs(win), countTarget.ToString(CultureInfo.InvariantCulture));
+            yield return Wait(() => (int?)RowOf(Gear(host), slot)?["slots"] == countTarget, 6.0);
+            if ((int?)RowOf(Gear(host), slot)?["slots"] != countTarget)
+            { Finish(false, $"the slot count did not reach {countTarget} for the shot"); yield break; }
+            yield return WaitFrames(8);
+            yield return Shot("04c-slot-count");
+            if (!raised && countTarget != slots0)
+            {
+                lua.ClickTab(win, CountTabs(win), slots0.ToString(CultureInfo.InvariantCulture));
+                yield return Wait(() => (int?)RowOf(Gear(host), slot)?["slots"] == slots0, 6.0);
+                if ((int?)RowOf(Gear(host), slot)?["slots"] != slots0)
+                { Finish(false, $"the slot count did not go back to {slots0} after the shot"); yield break; }
+            }
+            lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
+            yield return WaitFrames(2);
+            int clearToast = ClearButton(win);
+            if (clearToast < 0) { Finish(false, "the edit view has no Clear button for the refusal toast"); yield break; }
+            lua.Click(win, clearToast);
+            yield return WaitFrames(8);
+            yield return Shot("04d-refusal-toast");
 
             // 6. Candidates: the game's valid weapon abilities that are not already worn, the stat ones (+, %) first;
             // set the first that the native rules let into the free slot. No weapon ability moves field stats, so the
@@ -531,7 +571,7 @@ namespace FFXU.Modding
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
             if (tex != null)
             {
-                File.WriteAllBytes(Path.Combine(_shotsDir, name + ".png"), tex.EncodeToPNG());
+                File.WriteAllBytes(Path.Combine(_shotsDir, _prefix + name + ".png"), tex.EncodeToPNG());
                 Destroy(tex);
             }
         }
