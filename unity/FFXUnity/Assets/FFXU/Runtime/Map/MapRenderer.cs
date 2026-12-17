@@ -174,7 +174,8 @@ namespace FFXU.Runtime.RoomMap
             BaseUv = Shader.PropertyToID("_MapBaseUv"), Shape = Shader.PropertyToID("_MapShape"), Ink = Shader.PropertyToID("_MapInk"),
             InkColour = Shader.PropertyToID("_MapInkColour"), RingColour = Shader.PropertyToID("_MapRingColour"),
             FogTex = Shader.PropertyToID("_MapFogTex"), FogRect = Shader.PropertyToID("_MapFogRect"),
-            FogStyle = Shader.PropertyToID("_MapFogStyle"), FogClipToPlane = Shader.PropertyToID("_MapFogClipToPlane");
+            FogStyle = Shader.PropertyToID("_MapFogStyle"), FogClipToPlane = Shader.PropertyToID("_MapFogClipToPlane"),
+            FogCensusId = Shader.PropertyToID("_MapFogCensus");
         private static readonly GlobalKeyword FogKeyword = GlobalKeyword.Create("FFXU_MAP_FOG");
 
         // the look (sRGB values; the shaders convert): the game UI's sea-glass palette
@@ -248,6 +249,19 @@ namespace FFXU.Runtime.RoomMap
         private int _fogVersion;
         /// <summary>For the checks' before-and-after clips: skip the Remastered fog reveal fade (instant pop, pre-B397).</summary>
         internal static bool InstantFogForChecks { get; set; }
+        /// <summary>Lane B501 census (--map-fog-walls): while on, the room draws every fragment and marks the
+        /// unrevealed ones magenta (the shaders' <c>_MapFogCensus</c>), so the fog census can count what the fog
+        /// must hide. The base is invalidated so the next draw takes the new mode. Off in normal play.</summary>
+        internal bool FogCensus
+        {
+            get => _fogCensus;
+            set { if (_fogCensus == value) return; _fogCensus = value; _live.HasBase = _still.HasBase = false; }
+        }
+        private bool _fogCensus;
+        /// <summary>Lane B501 census: the live targets' last drawn room picture, for <c>--map-fog-walls</c> read-backs.</summary>
+        internal RenderTexture? LiveSceneForChecks => _live.Scene;
+        internal RenderTexture? LiveAuxForChecks => _live.Aux;
+        internal Rect LiveBaseViewport => _live.BaseViewport;
         internal bool FogPassActive => _fogActive;
         internal bool FogAnimating => _fogActive && !_fogClassicLook && _fogReveal != null && _fogReveal.IsAnimating;
         internal int FogPassDraws { get; private set; }
@@ -269,6 +283,7 @@ namespace FFXU.Runtime.RoomMap
             public MapPose BasePose;
             public float BasePlane, BaseExtent;
             public int BaseWidth, BaseHeight;
+            public Rect BaseViewport;
             /// <summary>Lane B129 (the still's cache): <see cref="TextureChanges"/> and <see cref="SceneSignature"/> when the
             /// base was drawn (the minimap may have taken a texture change first; a room part may have moved or been hidden).</summary>
             public int BaseTextures = -1, BaseScene, BaseFogVersion = -1;
@@ -971,6 +986,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 cmd.DisableKeyword(FogKeyword);
             }
+            cmd.SetGlobalFloat(FogCensusId, _fogCensus ? 1f : 0f);
             _slab = RoomParts == 0;
             if (_slab)
             {
@@ -1014,6 +1030,7 @@ namespace FFXU.Runtime.RoomMap
             t.BasePlane = f.Pose.Target.y;
             t.BaseExtent = f.Extent;
             t.BaseWidth = w; t.BaseHeight = h;
+            t.BaseViewport = viewport;
             t.HasBase = true;
         }
 

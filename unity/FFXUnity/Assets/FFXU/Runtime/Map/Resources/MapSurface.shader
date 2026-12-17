@@ -69,7 +69,7 @@ Shader "Hidden/FFXU/Map/Surface"
             if (gone) discard;
             #ifdef FFXU_MAP_FOG
             float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
-            if (fogVis < .01) discard;
+            if (fogVis < .01 && _MapFogCensus < .5) discard;
             #endif
             float3 g = saturate(Curve(c.rgb * _ffx_colour_scale));
             float lum = dot(g, float3(.299, .587, .114));
@@ -84,6 +84,18 @@ Shader "Hidden/FFXU/Map/Surface"
             fade = max(fade, .9 * smoothstep(40, 220, -height));
             col = lerp(col, _MapBack.rgb, fade);
             #ifdef FFXU_MAP_FOG
+            if (_MapFogCensus > .5)
+            {
+                if (fogVis < .5)
+                {
+                    // the census's baseline pass: every fragment drawn, unrevealed ones magenta (a colour no map
+                    // surface reaches), so the picture holds exactly the unrevealed geometry that is visible
+                    Targets o;
+                    o.colour = float4(1, 0, 1, 1);
+                    o.aux = float4(MapOctEncode(n), i.depth, 0);
+                    return o;
+                }
+            }
             col = lerp(_MapBack.rgb, col, fogVis);
             #endif
             Targets o;
