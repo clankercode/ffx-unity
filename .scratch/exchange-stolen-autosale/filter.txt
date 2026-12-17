@@ -1,0 +1,1 @@
+BattleEnd|BattleResults|Results|AutoBattleResults|GearExchange|AutoSale|EquipmentMark|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests
