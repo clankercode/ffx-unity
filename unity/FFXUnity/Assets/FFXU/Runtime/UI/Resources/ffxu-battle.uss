@@ -505,7 +505,7 @@ Button.cam-button:active { background-color: #2f6b58; }
     margin: 0 0 0 7px; padding: 0 5px; font-size: 11px; color: #cfe6e0; white-space: nowrap;
     background-color: rgba(13, 36, 45, 0.9); border-width: 1px; border-color: #5a8a86; border-radius: 3px;
 }
-.cam-name { margin: 0 10px; padding: 0; min-width: 132px; font-size: 15px; color: #ffe1aa; white-space: nowrap; -unity-text-align: middle-center; }
+.cam-name { margin: 0 6px; padding: 0; min-width: 104px; font-size: 15px; color: #ffe1aa; white-space: nowrap; -unity-text-align: middle-center; }
 .cam-auto { font-size: 14px; }
 .cam-free { flex-shrink: 0; }
 Button.cam-free:focus { border-color: #ffe1aa; }
