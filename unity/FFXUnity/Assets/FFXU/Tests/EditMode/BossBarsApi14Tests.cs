@@ -2561,7 +2561,7 @@ ffxu.draw.text('wm2', { group = 'g2', text = 'Final Form', font = 'cinzel', size
         // that text: a frame of the blur's first draw and a label nothing draws. The digits a count draws are warmed
         // all the same; lane B521 (item 2) prepares the count's own label for its number.
         [Test]
-        public void ACountWatermarkIsNotPreparedAsItsTextButItsDigitsAreWarmed()
+        public void ACountWatermarkIsPreparedAsItsCountNeverItsTextAndItsDigitsAreWarmed()
         {
             ModFontRegistry.ClearCache();
             WriteMod("wm-count", 14, @"
@@ -3012,10 +3012,7 @@ end)";
         public void ACountWatermarkGetsItsCountLabelPrepared()
         {
             ModFontRegistry.ClearCache();
-            WriteMod("wm-count", 14, @"
-ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
-ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
-");
+            WriteMod("wm-count", 14, CountWatermarkMod);
             SetBattleState(0u);
             var host = CreateHost();
             Assert.That(host.Find("wm-count").Running, Is.True, host.Find("wm-count").Error);
@@ -3047,6 +3044,58 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
             TickFrames(view, ref t, 1, 1280f, 720f);
             Assert.That(view.TryGetActiveWatermarkCopiesForTest("24,000", out _), Is.True, "the count is drawn");
             Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "no first draw made a label");
+            view.Dispose();
+        }
+
+        // Item 2, its review: the label is prepared for the count the mod declares. While the word stays hidden and its
+        // count changes (a boss loses HP before its number is shown), each new number is prepared on that same label;
+        // and when the word first shows a number that was not prepared, its first draw still takes the label: the
+        // number changes on it, and nothing is made on the visible frame.
+        [Test]
+        public void ACountWatermarkWhoseCountChangedIsStillFirstDrawnOnItsPreparedLabel()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-count", 14, CountWatermarkMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-count").Running, Is.True, host.Find("wm-count").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+
+            double t = 1.0;
+            VisualElement box = null;
+            for (int f = 0; f < 120 && box == null; f++)
+            {
+                t += 1.0 / 60.0;
+                view.TickDrawForTest(t, 1280f, 720f);
+                if (view.WatermarkLabelsPrepared == 1)
+                    Assert.That(view.TryGetActiveLabelForTest("24,000", true, out _, out _, out box), Is.True, "prepared for 24,000");
+            }
+            Assert.That(box, Is.Not.Null, "prepared once");
+
+            // Hidden still, the count changes: prepared again for the new number, on the same label.
+            wm.CountTarget = 23980;
+            VisualElement again = null;
+            for (int f = 0; f < 120 && again == null; f++)
+            {
+                t += 1.0 / 60.0;
+                view.TickDrawForTest(t, 1280f, 720f);
+                if (view.WatermarkLabelsPrepared == 2)
+                    Assert.That(view.TryGetActiveLabelForTest("23,980", true, out _, out _, out again), Is.True, "prepared for 23,980");
+            }
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(2), "once more for the new number");
+            Assert.That(again, Is.SameAs(box), "on the label the word already has");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "no second label");
+
+            // Shown with a number nobody prepared: its first draw takes that label and makes nothing.
+            wm.CountTarget = 23005;
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveLabelForTest("23,005", true, out _, out _, out var drawn), Is.True, "the count is drawn");
+            Assert.That(drawn, Is.SameAs(box), "on the prepared label");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "no first draw made a label");
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(2), "a word that is drawn is never prepared");
             view.Dispose();
         }
 
@@ -3156,6 +3205,11 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
             Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "and then not again");
             view.Dispose();
         }
+
+        private const string CountWatermarkMod = @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
+ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
+";
 
         private static VisualElement Top(VisualElement e)
         {
