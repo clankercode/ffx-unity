@@ -2725,7 +2725,15 @@ namespace FFXU.Modding
 
             _goneTexts.Clear();
             foreach (var t in _texts.Keys) if (!ContainsRef(_host.HudTexts, t)) _goneTexts.Add(t);
-            for (int i = 0; i < _goneTexts.Count; i++) _texts.Remove(_goneTexts[i]);
+            for (int i = 0; i < _goneTexts.Count; i++)
+            {
+                // Lane B494 (its review): the label kept for a word that is gone (a reload made a new model) is free
+                // for the next one, so a reload does not leave a label behind each time
+                if (_texts.TryGetValue(_goneTexts[i], out var gone) && gone.PreparedLabel != null
+                    && gone.PreparedLabel.ReservedFor == gone)
+                    gone.PreparedLabel.ReservedFor = null;
+                _texts.Remove(_goneTexts[i]);
+            }
             for (int i = 0; i < _host.HudTexts.Count; i++)
             {
                 var t = _host.HudTexts[i];
