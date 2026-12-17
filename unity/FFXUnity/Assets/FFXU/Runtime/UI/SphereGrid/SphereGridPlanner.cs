@@ -109,7 +109,7 @@ namespace FFXU.Runtime.UI.SphereGrid
     }
 
     /// <summary>Full plan for sweeping along a route and activating basic gains without ever crossing or opening locks.</summary>
-    internal sealed class SweepPlan
+    internal class SweepPlan
     {
         internal bool Reachable;
         internal bool CanAfford;
@@ -224,7 +224,7 @@ namespace FFXU.Runtime.UI.SphereGrid
     /// (<c>AbmapFindNextConnectingNode</c>), joint stop DP (<c>PlanStopsPriced</c>), lock-skipping basic-gain sweep
     /// planner (<c>PlanSweep</c>), local one-click activation check, and exact f32 cursor predictor + 4/8-dir tap router.
     /// </summary>
-    internal static class SphereGridPlanner
+    internal static partial class SphereGridPlanner
     {
         /// <summary>Maximum multi-run combinations tried by <see cref="PlanStopsPriced"/>.</summary>
         internal const int RunCombosMax = 64;
