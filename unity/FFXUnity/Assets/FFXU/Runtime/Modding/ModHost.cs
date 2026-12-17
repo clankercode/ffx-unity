@@ -298,6 +298,7 @@ end";
                 }
             }
             ids.Sort(StringComparer.Ordinal);
+            MigrateRegionWindow(ids);
             foreach (var id in ids) Load(id);
             Version++;
         }
@@ -629,6 +630,8 @@ end";
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
             // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
             if (m.Manifest.Api >= 41) Api41Tables(m);
+            // API 50 (lane B506): every list row's fiend name, set into ffxu.state.arena before it is wrapped
+            if (m.Manifest.Api >= 50) Api50Tables(m);
             // API 46 (lane B516): the Magic Urn battles' live pick and outcome (absent from older APIs)
             if (m.Manifest.Api >= 46)
             {
@@ -673,6 +676,7 @@ end";
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
             if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
+            if (m.Manifest.Api >= 49) Api49(m, ffxu); // lane B400 (completionist: 47 B518, 48 B464; 39-46 are other lanes')
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1136,7 +1140,9 @@ end";
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
+            StopApi49(m); // lane B400 (completionist)
             StopApi41(m); // lane B473
+            StopApi50(m); // lane B506
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1232,6 +1238,7 @@ end";
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
+            if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }

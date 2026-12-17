@@ -117,6 +117,37 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new(128);
         private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _parts = new(256);
         private readonly HashSet<string> _shownIds = new(128), _shownTextures = new(64);
+        // Lane B527: effect textures of the capture being shown (or incoming) that have not landed yet, so a room's
+        // first frames are not drawn without them (the water flash). Populated by Build for every textured draw whose
+        // material could not be made, and by PrefetchIncoming for the incoming room before it is revealed.
+        private readonly HashSet<string> _missingTextures = new(32);
+        private readonly List<string> _landedScratch = new(32);
+        private string _prefetchLevel = "";
+        private uint _prefetchUpdate = uint.MaxValue;
+        private bool _prefetchSaw;
+        // an animated effect texture and its requested sibling frames, so the first frames can decode them all
+        private readonly Dictionary<string, List<string>> _textureFamilies = new(8);
+        private readonly Dictionary<string, HashSet<string>> _textureFamilyMembers = new(8);
+        private readonly HashSet<string> _syncDecodeFailed = new(32);
+        private readonly Dictionary<string, int> _immediateAttempts = new(32);
+        // the game handed to Build (Ticks set it, test builds leave it null): a missing effect texture may be
+        // decoded on this thread while a capture is built, instead of popping in one update later
+        private FfxGame _buildGame;
+        // Lane B527 review: the synchronous decode budget is per drawn frame, not per call site, so warming the
+        // sequence families and building the capture in one frame share one deadline (12 ms, not 24 ms).
+        internal const double SyncDecodeBudgetSeconds = 0.012;
+        private const double SynchronousTextureDecodeBudgetSeconds = SyncDecodeBudgetSeconds;
+        private bool _frameDecodeActive;
+        private double _frameDecodeDeadline;
+        internal double FrameDecodeDeadline(double now)
+        {
+            if (!_frameDecodeActive) { _frameDecodeActive = true; _frameDecodeDeadline = now + SyncDecodeBudgetSeconds; }
+            return _frameDecodeDeadline;
+        }
+        // bounds on the remembered sequence families and sync-decode failures, so a long session cannot grow them without limit
+        internal const int MaxFamilyFrames = 64;
+        private const int MaxFamilies = 32;
+        private const int MaxSyncDecodeFailures = 256;
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
         private readonly Mesh _mesh = new Mesh { name = "FFX FXDR" };
         private int[] _indices = new int[InitialIndices];
@@ -256,6 +287,7 @@ namespace FFXU.Runtime.Effects
 
         private void TickCapture(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha, double speed, float span)
         {
+            _frameDecodeActive = false;
             bool levelChanged = _level != state.World.Level;
             var restore = PlanRestore(!game.HiddenRestoreReady, _waitingRestore, levelChanged);
             if (restore == RestoreAction.ClearForNewRoom)
@@ -264,7 +296,7 @@ namespace FFXU.Runtime.Effects
                 // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
                 _waitingRestore = true;
                 _seen = -1;
-                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); _missingTextures.Clear();
                 Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
                 ReleaseRwtt(clearState: true);
@@ -405,7 +437,12 @@ namespace FFXU.Runtime.Effects
             {
                 Remaster.EffectReplacements.BeginCapture();
             }
+            // A capture that was already decoded can still be missing a texture. Ask synchronously for a small
+            // bounded batch before building so animated water frames do not pop in one update later; the game is
+            // held/frozen through this path by StateView3D's effect-texture gate while the room is incoming.
+            WarmMissingTextureSequences(game, fetch, Time.realtimeSinceStartupAsDouble, SynchronousTextureDecodeBudgetSeconds);
             long built = BenchProbe.Begin();
+            _buildGame = game;
             Build((uint)wanted, fetch, alpha);
             BenchProbe.End("fx.build-all", built);
         }
@@ -466,7 +503,10 @@ namespace FFXU.Runtime.Effects
 
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
-            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+            // Lane B527: while building a capture for presentation, a missing effect texture may be decoded on
+            // this thread within the frame's shared budget instead of popping in one update later (the animated water).
+            _syncDecodeDeadline = _frameDecodeActive ? _frameDecodeDeadline : FrameDecodeDeadline(Time.realtimeSinceStartupAsDouble);
+            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); _missingTextures.Clear();
             Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length); _pending = false;
             UnderwaterDraws = 0; ListedUnderwaterDraws = 0; // lane R8/B93
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
@@ -539,9 +579,22 @@ namespace FFXU.Runtime.Effects
                 // vertex colour, the white boxes of the sun's glare, is never right).
                 if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) { used = first; continue; }
                 probe = BenchProbe.Begin();
-                var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
+                var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch, _buildGame != null, _buildGame);
                 BenchProbe.End("fx.build-material", probe);
-                if (!material) { used = first; continue; }
+                if (!material)
+                {
+                    // Lane B527: name the texture this draw is waiting on, so the first-frames check (and the reveal
+                    // gate before it) can see the draw is missing rather than the capture simply having no water.
+                    if (textureKey.Length != 0 && textureKey != "NoTexture" && textureKey != VideoTextureName
+                        && textureKey != RwttTextureName && !fb)
+                    {
+                        _missingTextures.Add(textureKey);
+                        // Lane B527: remember animated sequence frames (trxtex_0..31) so later captures can
+                        // warm the family instead of missing one new frame per update for about a second.
+                        NoteTextureFrame(textureKey);
+                    }
+                    used = first; continue;
+                }
                 if (rwttDraw) hasRwttDraw = true;
                 if (state.IsDepthClear) HasDepthClear[d.Pass] = true;
                 if (fb || state.NeedsScreenCopy) { NeedsCopy[d.Pass] = true; if (fb) NoteFrameBuffer(Capture, d); }
@@ -895,7 +948,60 @@ namespace FFXU.Runtime.Effects
 
         internal static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
 
-        private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch)
+        private double _syncDecodeDeadline;
+        internal bool TryImmediateTextureForTest(string name) => TryImmediateTexture(null, name, true, double.MaxValue, out _);
+        internal int ImmediateAttemptsForTest(string name) => _immediateAttempts.TryGetValue(name, out var n) ? n : 0;
+        private bool TryImmediateTexture(FfxGame game, string name, bool allowSynchronous, double deadline, out Texture2D texture)
+        {
+            texture = null;
+            if (string.IsNullOrEmpty(name) || IsFrameBuffer(name)) return false;
+            if (_textures.TryGetValue(name, out texture)) return true;
+            if (!allowSynchronous || _syncDecodeFailed.Contains(name)
+                || Time.realtimeSinceStartupAsDouble >= deadline) return false;
+            // Lane B527 review: count the attempt and remember a failure even when it is only "no game here" or a
+            // malformed result, so a texture that can never decode is not re-asked every capture. The async pool
+            // path in MaterialFor stays available to it (attempts < 3 there), so a transient failure still lands.
+            _immediateAttempts[name] = ImmediateAttemptsForTest(name) + 1;
+            if (game == null) { RememberSyncDecodeFailure(name); return false; }
+            var r = game.TextureNow("runtime", name, 0);
+            if (!ValidTexture(r)) { RememberSyncDecodeFailure(name); return false; }
+            // The import gives upright rows (top first); the game samples its stored rows
+            // (bottom first) at v, so ClassicEffect samples these at (u, 1 - v).
+            texture = new Texture2D(r.width, r.height, TextureFormat.RGBA32, true, true)
+            { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat };
+            texture.SetPixelData(r.Pixels, 0);
+            texture.Apply(true, true);
+            _textures.Add(name, texture);
+            _loads.Remove(name);
+            return true;
+        }
+
+        private void RememberSyncDecodeFailure(string name)
+        {
+            if (_syncDecodeFailed.Contains(name) || _syncDecodeFailed.Count >= MaxSyncDecodeFailures) return;
+            _syncDecodeFailed.Add(name);
+        }
+
+        private static bool ValidTexture(TextureResult r) => r != null && r.found && r.width > 0 && r.height > 0
+            && r.Pixels != null && r.Pixels.LongLength == 4L * r.width * r.height;
+
+        private bool TryUseCompletedTexture(string name, out Texture2D texture)
+        {
+            texture = null;
+            if (!_loads.TryGetValue(name, out var load) || load.Work == null || !load.Work.IsCompleted) return _textures.TryGetValue(name, out texture);
+            if (_textures.TryGetValue(name, out texture)) return true;
+            var r = load.Work.IsCompletedSuccessfully ? load.Work.Result : null;
+            if (!ValidTexture(r)) return false;
+            texture = new Texture2D(r.width, r.height, TextureFormat.RGBA32, true, true)
+            { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat };
+            texture.SetPixelData(r.Pixels, 0);
+            texture.Apply(true, true);
+            _textures.Add(name, texture);
+            _loads.Remove(name);
+            return true;
+        }
+
+        private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch, bool allowSynchronous = false, FfxGame game = null)
         {
             var key = (name, l, linear);
             if (name == VideoTextureName) return VideoMaterial(key, l, linear);
@@ -905,22 +1011,13 @@ namespace FFXU.Runtime.Effects
             bool fb = IsFrameBuffer(name);
             if (name.Length != 0 && !fb && !_textures.TryGetValue(name, out texture))
             {
-                _loads.TryGetValue(name, out var load);
-                if (load.Work != null && load.Work.IsCompleted)
+                if (TryImmediateTexture(game, name, allowSynchronous, _syncDecodeDeadline, out texture)) { }
+                else if (TryUseCompletedTexture(name, out texture)) { }
+                else
                 {
-                    var r = load.Work.IsCompletedSuccessfully ? load.Work.Result : null;
-                    if (r != null && r.width > 0 && r.height > 0 && r.Pixels.LongLength == 4L * r.width * r.height)
-                    {
-                        // The import gives upright rows (top first); the game samples its stored rows
-                        // (bottom first) at v, so ClassicEffect samples these at (u, 1 - v).
-                        texture = new Texture2D(r.width, r.height, TextureFormat.RGBA32, true, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat };
-                        texture.SetPixelData(r.Pixels, 0); texture.Apply(true, true);
-                        _textures.Add(name, texture); _loads.Remove(name);
-                    }
-                    else _loads[name] = load = (null, load.Attempts, update + 15);
-                }
-                if (!texture)
-                {
+                    _loads.TryGetValue(name, out var load);
+                    if (load.Work != null && load.Work.IsCompleted)
+                        _loads[name] = load = (null, load.Attempts, update + 15);
                     if (load.Work == null && load.Attempts < 3 && update >= load.Retry && fetch != null)
                     {
                         _loads[name] = (fetch.Request("runtime", name, 0), load.Attempts + 1, 0);
@@ -1068,6 +1165,180 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal void RequestRebuild() => _pending = true;
         internal bool PendingRebuildForTest => _pending;
+
+        /// <summary>
+        /// Lane B527, for the checks and the reveal gate: the effect textures the shown (or incoming) capture still
+        /// needs. That is every texture a textured draw of this capture was left out for — asked for but not landed,
+        /// still in its retry gap, or never asked for at all because the ticks that would ask run only once the room
+        /// is shown (the first-frames flash: the water draws pop in about a second after the room appears). A capture
+        /// drawn while any of its textures is listed here shows those draws late.
+        /// </summary>
+        internal System.Collections.Generic.List<string> PendingTextureLoads()
+        {
+            var names = new System.Collections.Generic.List<string>(_missingTextures.Count + _loads.Count);
+            foreach (var t in _missingTextures) names.Add(t);
+            foreach (var kv in _loads)
+            {
+                if (kv.Value.Work != null && !kv.Value.Work.IsCompleted && !names.Contains(kv.Key)) names.Add(kv.Key);
+            }
+            names.Sort(StringComparer.Ordinal);
+            return names;
+        }
+
+        /// <summary>Lane B527: whether this effect texture has landed (built and drawn with already counts).</summary>
+        internal bool HasTexture(string name) => _textures.ContainsKey(name);
+
+        /// <summary>Lane B527: an unresolved texture of the shown capture, for prefetch/retry (null when none).</summary>
+        internal string NextMissingTexture()
+        {
+            foreach (var t in _missingTextures) return t;
+            return null;
+        }
+
+        /// <summary>
+        /// Lane B527: start (or keep probing) the load of one effect texture through <see cref="MaterialFor"/>, so a
+        /// load is in flight even when no capture of the room is being built yet. Returns true once it has landed.
+        /// </summary>
+        internal bool EnsureTexture(string name, uint update, TextureFetcher fetch, FfxGame game = null, double synchronousBudgetSeconds = 0)
+        {
+            if (string.IsNullOrEmpty(name) || _textures.ContainsKey(name)) return true;
+            // A bare lookup with the default look: MaterialFor builds the fetched pixels into _textures, so asking
+            // here lands the texture itself rather than only once the capture is built after the reveal.
+            _syncDecodeDeadline = synchronousBudgetSeconds > 0 && _frameDecodeActive ? _frameDecodeDeadline
+                : Time.realtimeSinceStartupAsDouble + Math.Max(0, synchronousBudgetSeconds);
+            MaterialFor(name, default(Look), false, update, fetch, game != null, game);
+            return _textures.ContainsKey(name);
+        }
+
+        internal static string TextureSequenceKey(string texture)
+        {
+            if (string.IsNullOrEmpty(texture)) return "";
+            int start = texture.LastIndexOf('/') + 1;
+            int digitStart = -1, digitEnd = -1;
+            for (int i = start; i < texture.Length; i++)
+            {
+                if (texture[i] < '0' || texture[i] > '9') continue;
+                digitStart = i;
+                digitEnd = i;
+                while (digitEnd + 1 < texture.Length && texture[digitEnd + 1] >= '0' && texture[digitEnd + 1] <= '9') digitEnd++;
+                break;
+            }
+            if (digitStart < 0) return "";
+            // A sequence frame is the first decimal run in the filename, with the same tail in every frame:
+            // trxtex_3_128_128 -> trxtex_#_128_128. Later numbers (dimensions) stay in the family key.
+            return texture.Substring(0, digitStart) + "#" + texture.Substring(digitEnd + 1);
+        }
+
+        internal bool NoteTextureFrameForTest(string texture)
+        {
+            if (string.IsNullOrEmpty(texture)) return false;
+            string key = TextureSequenceKey(texture);
+            if (key.Length == 0) return false;
+            if (!_textureFamilies.TryGetValue(key, out var frames))
+            {
+                if (_textureFamilies.Count >= MaxFamilies) return false;
+                frames = new List<string>(8);
+                _textureFamilies[key] = frames;
+                _textureFamilyMembers[key] = new HashSet<string>();
+            }
+            if (_textureFamilyMembers[key].Contains(texture)) return true;
+            // Lane B527 review: cap each family so warming cannot grow without bound over a long session; a
+            // texture past the cap is still asked for by its own capture's build, just not warmed ahead.
+            if (frames.Count >= MaxFamilyFrames) return false;
+            _textureFamilyMembers[key].Add(texture);
+            frames.Add(texture);
+            return true;
+        }
+
+        private bool NoteTextureFrame(string texture) => NoteTextureFrameForTest(texture);
+        internal int FamilyMemberCountForTest(string key) =>
+            _textureFamilies.TryGetValue(key, out var frames) ? frames.Count : 0;
+
+        internal int WarmMissingTextureSequencesForTest(double budgetSeconds) =>
+            WarmMissingTextureSequences(null, null, Time.realtimeSinceStartupAsDouble, budgetSeconds, useFrameDeadline: false);
+
+        internal int WarmMissingTextureSequences(FfxGame game, TextureFetcher fetch, double now, double budgetSeconds, bool useFrameDeadline = true)
+        {
+            double deadline = useFrameDeadline ? FrameDecodeDeadline(now) : now + Math.Max(0, budgetSeconds);
+            int warmed = 0;
+            foreach (var family in _textureFamilies)
+            {
+                foreach (var texture in family.Value)
+                {
+                    if (_textures.ContainsKey(texture)) continue;
+                    if (Time.realtimeSinceStartupAsDouble >= deadline) return warmed;
+                    _syncDecodeDeadline = deadline;
+                    MaterialFor(texture, default(Look), false, 0, fetch, game != null, game);
+                    warmed++;
+                    if (Time.realtimeSinceStartupAsDouble >= deadline) return warmed;
+                }
+            }
+            return warmed;
+        }
+
+        /// <summary>
+        /// Lane B527: while a new room is being held before its reveal, read its first effect capture once and ask
+        /// for its textures, so they load behind the hold instead of after it (the water flash a second after the
+        /// room appears). Only the texture names of that first capture are taken; nothing is drawn or built from it,
+        /// and once the room is shown the normal tick takes over (its first build then finds the textures landed, or
+        /// names whatever is still missing). Repeated calls for the same capture only probe the missing ones.
+        /// </summary>
+        internal void PrefetchIncoming(FfxGame game, Snapshot state, TextureFetcher fetch)
+        {
+            if (game == null || state == null) return;
+            var level = state.World.Level;
+            uint update = (uint)state.Update;
+            if (_prefetchLevel == level && _prefetchUpdate == update && _prefetchSaw)
+            {
+                // keep the loads of this capture going without re-reading it
+                _landedScratch.Clear();
+                foreach (var t in _missingTextures)
+                    if (EnsureTexture(t, update, fetch)) _landedScratch.Add(t);
+                foreach (var t in _landedScratch) _missingTextures.Remove(t);
+                return;
+            }
+            if (!ReadCapture(game, update) || Capture.Update != update && Capture.Draws.Count == 0)
+            {
+                // nothing decoded yet for this room: try again next frame
+                _prefetchLevel = level; _prefetchUpdate = update; _prefetchSaw = false;
+                return;
+            }
+            _prefetchLevel = level; _prefetchUpdate = update; _prefetchSaw = true;
+            foreach (var d in Capture.Draws)
+            {
+                if (d.Pass > PassAfterPost || d.Texture == null) continue;
+                var st = LookOf(d, Capture.Blends);
+                if (!st.Textured || st.Mask == 0 && !st.Write) continue;
+                string t = d.Texture;
+                if (t.Length == 0 || t == "NoTexture" || t == VideoTextureName || t == RwttTextureName || IsFrameBuffer(t)) continue;
+                if (_textures.ContainsKey(t)) continue;
+                NoteTextureFrame(t);
+                EnsureTexture(t, update, fetch);
+                if (!_textures.ContainsKey(t)) _missingTextures.Add(t);
+            }
+        }
+
+        /// <summary>
+        /// Lane B527: the incoming room's first capture has been read and its textures asked for (see
+        /// <see cref="PrefetchIncoming"/>); the reveal still waits while any of them is missing.
+        /// </summary>
+        internal bool IncomingNeedsTextures(string level)
+        {
+            if (_prefetchLevel != level) return false;
+            // landed since: consume completed loads into _textures so the gate opens on the same frame they land
+            _landedScratch.Clear();
+            foreach (var t in _missingTextures)
+                if (_loads.TryGetValue(t, out var load) && load.Work != null && load.Work.IsCompleted)
+                {
+                    // MaterialFor builds the texture (and drops the missing name on the next Build); probing the
+                    // completed load here keeps this count honest without building a whole capture.
+                    var r = load.Work.IsCompletedSuccessfully ? load.Work.Result : null;
+                    if (r != null && r.width > 0 && r.height > 0 && r.Pixels.LongLength == 4L * r.width * r.height)
+                        _landedScratch.Add(t);
+                }
+            foreach (var t in _landedScratch) _missingTextures.Remove(t);
+            return _missingTextures.Count > 0;
+        }
         internal int BuiltIndicesForTest => _usedIndices;
 
         /// <summary>Review (B197), for EditMode tests: runs Build on Capture with synthetic owners and a dummy texture.</summary>
