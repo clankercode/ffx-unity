@@ -524,7 +524,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             }
             if (playerActed)
             {
-                Abort("Cancelled by player input", isError: false, now);
+                Abort("Stopped by player input", isError: false, now);
                 return;
             }
 
