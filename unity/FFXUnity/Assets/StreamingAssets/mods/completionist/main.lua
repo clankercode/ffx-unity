@@ -233,6 +233,15 @@ function show(st)
     title = string.format("Completionist %d/%d", total_done, total_all),
     show = "pc_menu",
     closable = true,
+    -- Docked inside the Esc menu shell's top right, clear of its × close button (drawn bounds in UI panel
+    -- units, measured at 1280x720 where the panel is ~1.3125x the screen: the × spans x 1311..1346, y 195..230
+    -- and the default position put the window at x 1283..1583, y 16..347 — across the ×). x = -320 keeps the
+    -- window's right edge 47 px left of the ×; y = 240 keeps its top 26 px below the × band; either alone
+    -- prevents an overlap, so both sizes stay clear.
+    anchor = "top_right",
+    area = "safe",
+    x = -320,
+    y = 240,
     width = 300,
     on_close = function() shown = false last_counts = nil sync_action() end,
     items = window_items(st),
@@ -268,7 +277,9 @@ function sync_action()
 end
 
 -- The NavMap window: the selected destination's undone members, following the cursor. The window sits bottom
--- right, clear of Airship Helper (top right, y 76) and Primer Helper (top right, y 120) in both looks.
+-- right, clear of Airship Helper (top right, y 76) and Primer Helper (top right, y 120) in both looks. Bottom/right
+-- anchors inset with NEGATIVE offsets: positive x/y translate away from the screen (the window once drew fully
+-- off-screen with x = 12, y = 120).
 function show_nav(st, nav)
   fresh_labels()
   local rows = {}
@@ -287,8 +298,8 @@ function show_nav(st, nav)
     show = "field",
     anchor = "bottom_right",
     area = "safe",
-    x = 12,
-    y = 120, -- above the game's own footer hints
+    x = -12,
+    y = -120, -- inset left/up; above the game's own footer hints
     width = NAV_WIDTH,
     items = { { "list", rows, id = "left", size = 13 } },
   })

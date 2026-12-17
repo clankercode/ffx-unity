@@ -206,7 +206,11 @@ ffxu.ui.window("counter", {
   anchor = "top_right",      -- top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right,
                              -- under_minimap (API 9: under FFXU's minimap)
   area = "safe",             -- "safe": FFXU's safe area (the box the HUD and menus use); "full": the whole window
-  x = 0, y = 60,             -- an offset from the anchor, in UI pixels (1280×720 reference)
+  x = 0, y = 60,             -- a plain translate from the anchor, in UI pixels (1280×720 reference):
+                             -- positive x always moves RIGHT, positive y always moves DOWN, whatever the anchor.
+                             -- A right/bottom anchor therefore needs a NEGATIVE x/y to move inward:
+                             --   x = -12, y = -120  (bottom_right) puts the window 12 px from the right edge,
+                             --   120 px above the bottom; x = 12, y = 120 would push it fully off-screen.
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
