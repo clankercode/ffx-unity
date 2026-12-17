@@ -156,7 +156,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
 
-/* Lane B453 (esc-menu-shell): FFXU's window shell, shared. The breadcrumb ("FFX Unity › Settings", ShellHeader): earlier
+/* Lane B453 (esc-menu-shell): FFXU's window shell, shared. The breadcrumb ("FFX|U › Settings", ShellHeader): earlier
    levels are links. Back (←) and Close (×) as real buttons at the window's top right. */
 .shell-crumbs { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .shell-crumb { margin: 0; padding: 0; }
