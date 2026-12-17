@@ -14,26 +14,96 @@ namespace FFXU.Tests
         // ---- held: whose hiding is ignored --------------------------------------------------------------------------
 
         [Test]
-        public void ABodyOnTheFieldIsHeld() =>
-            Assert.That(KoBodyDraw.Held(onField: true, aeonNow: false, updatesSinceAeon: uint.MaxValue), Is.True);
+        public void ABodyOnTheFieldIsHeld()
+        {
+            var hold = new KoBodyHold { Held = true };
+            Assert.That(KoBodyDraw.Hold(onField: true, aeonNow: false, ref hold), Is.True);
+        }
 
         [Test]
-        public void ABodyIsHeldWhileTheAeonIsOutThoughThePartyIsOffTheField() =>
-            Assert.That(KoBodyDraw.Held(onField: false, aeonNow: true, updatesSinceAeon: 0), Is.True);
+        public void ABodyIsHeldWhileTheAeonIsOutThoughThePartyIsOffTheField()
+        {
+            var hold = new KoBodyHold { Held = true };
+            KoBodyDraw.Hold(onField: true, aeonNow: false, ref hold);
+            Assert.That(KoBodyDraw.Hold(onField: false, aeonNow: true, ref hold), Is.True);
+        }
 
         [Test]
         public void ABodyIsHeldOverTheGapBetweenTheAeonLeavingAndThePartyBack()
         {
-            Assert.That(KoBodyDraw.Held(false, false, 1), Is.True);
-            Assert.That(KoBodyDraw.Held(false, false, KoBodyDraw.HandOffGrace), Is.True);
+            var hold = LyingThroughAnAeon();
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 15), Is.EqualTo(15));
         }
 
         [Test]
         public void AMemberTakenOffTheFieldWithNoAeonIsNotHeld()
         {
             // Change or Escape: the member leaves the field and no aeon came; the game's hiding of it is its own
-            Assert.That(KoBodyDraw.Held(onField: false, aeonNow: false, updatesSinceAeon: uint.MaxValue), Is.False);
-            Assert.That(KoBodyDraw.Held(false, false, KoBodyDraw.HandOffGrace + 1), Is.False);
+            var hold = new KoBodyHold { Held = true };
+            KoBodyDraw.Hold(onField: true, aeonNow: false, ref hold);
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 30), Is.EqualTo(0));
+        }
+
+        // ---- the hold from update to update, per body (aeon KO'd, two KO'd, Change/Escape) --------------------------
+
+        /// <summary>Runs <paramref name="updates"/> updates of one body's hold; how many of them it was held.</summary>
+        private static int Run(ref KoBodyHold hold, bool onField, bool aeonNow, int updates)
+        {
+            int held = 0;
+            for (int i = 0; i < updates; i++) if (KoBodyDraw.Hold(onField, aeonNow, ref hold)) held++;
+            return held;
+        }
+
+        /// <summary>A body lying on the field, then an aeon out for a while (the party off the field).</summary>
+        private static KoBodyHold LyingThroughAnAeon()
+        {
+            var hold = new KoBodyHold { Held = true };
+            Run(ref hold, onField: true, aeonNow: false, 5);
+            Assert.That(Run(ref hold, onField: false, aeonNow: true, 300), Is.EqualTo(300), "held while the aeon is out");
+            return hold;
+        }
+
+        [Test]
+        public void ABodyStaysHeldHoweverLongThePartyTakesToComeBackAfterTheAeonIsKod()
+        {
+            // the aeon KO'd: its row goes at once, and the party comes back after the game's own wait (seconds, not
+            // a few updates); the body lies on the field all that time
+            var hold = LyingThroughAnAeon();
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 120), Is.EqualTo(120), "held until the party is back");
+            Assert.That(Run(ref hold, onField: true, aeonNow: false, 10), Is.EqualTo(10), "held with the party back");
+        }
+
+        [Test]
+        public void TwoBodiesAreHeldEachByItsOwnState()
+        {
+            // two KO'd members: each body keeps its own hold, so the second's state does not move the first's
+            var first = LyingThroughAnAeon();
+            var second = LyingThroughAnAeon();
+            Assert.That(Run(ref first, onField: false, aeonNow: false, 60), Is.EqualTo(60));
+            Assert.That(Run(ref first, onField: true, aeonNow: false, 1), Is.EqualTo(1), "first member back");
+            Assert.That(Run(ref second, onField: false, aeonNow: false, 60), Is.EqualTo(60), "second still waiting, still held");
+        }
+
+        [Test]
+        public void ABodyChangedOffTheFieldBeforeTheSummonIsNotBroughtBackByTheAeon()
+        {
+            // Change takes a KO'd member off the field with no aeon: the game hides it. A summon after that must not
+            // show it lying again
+            var hold = new KoBodyHold { Held = true };
+            Run(ref hold, onField: true, aeonNow: false, 5);
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 20), Is.EqualTo(0), "Change: the game's hiding");
+            Assert.That(Run(ref hold, onField: false, aeonNow: true, 100), Is.EqualTo(0), "the aeon does not bring it back");
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 30), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ABodyChangedOffTheFieldSoonAfterThePartyIsBackGoesTheGamesWay()
+        {
+            // the aeon gone and the party back: a Change or an Escape a moment later is the game's hiding again
+            var hold = LyingThroughAnAeon();
+            Run(ref hold, onField: false, aeonNow: false, 5);
+            Run(ref hold, onField: true, aeonNow: false, 2);
+            Assert.That(Run(ref hold, onField: false, aeonNow: false, 10), Is.EqualTo(0), "Change/Escape right after the return");
         }
 
         // ---- opacity: what the held body ignores and what it does not -----------------------------------------------
