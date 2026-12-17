@@ -10,10 +10,11 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// The story battles' entry effect (the "swirl": lane B512) as the game drew it in one update, read from
     /// native <c>entry.rs</c>'s "BENL" encoding (<c>ffxu_battle_entry</c>). <c>opu_encount</c>'s op 12 makes the
     /// lines once (a ring of <see cref="Lines"/> round the screen, each from the screen's middle to a point on its
-    /// border) and op 13 draws them every update: each line's two vertices are its start moved towards its end by
-    /// <see cref="Head"/> (the head; its step is 0 in the game, so it stays at the start), and its end moved back
-    /// towards its start by <see cref="Fade"/> (the fade, growing by its step each update until the fade byte
-    /// has run out, then from 0 again). The fade byte is each line's brightness (0..128), in sixteen steps up from
+    /// border) and op 13 draws them every update: each line's two vertices are where the make put them, the screen's
+    /// middle and its end; its <see cref="Head"/> (the head; its step is 0 in the game) and <see cref="Fade"/> (the
+    /// fade, growing by its step each update until the fade byte has run out, then from 0 again) move only their
+    /// texture coordinates (<see cref="TexInner"/>, <see cref="TexOuter"/>: the end's towards the middle's). The fade
+    /// byte is each line's brightness (0..128), in sixteen steps up from
     /// the fade's start and sixteen down from 0.3; <see cref="Near"/> and <see cref="Far"/> (the depths the game
     /// hands its radial line effect) scale it at the inner and the outer vertex. The same make starts the HD game's
     /// blur (<see cref="BlurActive"/>: a zoom blur whose two accumulators blend with <see cref="WeightA"/> and
@@ -206,13 +207,31 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             _lines = false;
         }
 
-        /// <summary>Line <paramref name="k"/>'s inner vertex: its start moved towards its end by the head.</summary>
-        public Vector2 Inner(int k) => new Vector2(Sx[k] + (Ex[k] - Sx[k]) * Head[k], Sy[k] + (Ey[k] - Sy[k]) * Head[k]);
-
-        /// <summary>Line <paramref name="k"/>'s outer vertex: its end moved back towards its start by the fade.</summary>
-        public Vector2 Outer(int k) => new Vector2(Ex[k] - (Ex[k] - Sx[k]) * Fade[k], Ey[k] - (Ey[k] - Sy[k]) * Fade[k]);
+        /// <summary>
+        /// Line <paramref name="k"/>'s inner vertex: its start, the screen's middle. The game's draw writes the record's
+        /// first position there whatever the line's head and fade are: neither moves a vertex.
+        /// </summary>
+        public Vector2 Inner(int k) => new Vector2(Sx[k], Sy[k]);
 
         /// <summary>
+        /// Line <paramref name="k"/>'s outer vertex: its end on the ring (the screen's border), as long into its fade as
+        /// at its start. An earlier reading moved it back by the fade (to 66% of its length at most), which drew the
+        /// lines' white as a panel inset from the window with a border of the picture round it.
+        /// </summary>
+        public Vector2 Outer(int k) => new Vector2(Ex[k], Ey[k]);
+
+        /// <summary>
+        /// Line <paramref name="k"/>'s inner texture coordinate: its end's moved back towards its start's by the head (the
+        /// game's draw writes it to the first vertex; the head's step is 0, so it stays at the start's).
+        /// </summary>
+        public Vector2 TexInner(int k) => new Vector2(Sx[k] + (Ex[k] - Sx[k]) * Head[k], Sy[k] + (Ey[k] - Sy[k]) * Head[k]);
+
+        /// <summary>
+        /// Line <paramref name="k"/>'s outer texture coordinate: its end's moved back towards its start's by the fade (the
+        /// game's draw writes it to the second vertex). FFXU's lines are flat coloured, so the fade acts by the fade byte.
+        /// </summary>
+        public Vector2 TexOuter(int k) => new Vector2(Sx[k] + (Ex[k] - Sx[k]) * Fade[k], Sy[k] + (Ey[k] - Sy[k]) * Fade[k]);
+
         /// <summary>
         /// Line <paramref name="k"/>'s brightness at its inner and its outer vertex (0..1): its fade byte over 128,
         /// times the game's depths, as the game writes its two vertices' alphas.
@@ -247,10 +266,11 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         /// <summary>
         /// The lines' quads on a window (pixels, y down) for <see cref="EntryPass"/>: each line with a brightness
-        /// is a quad from its inner end to its outer end, square to the line, half <see cref="Thickness"/> wide
-        /// (Classic: a hard edge) or the whole of it (Remastered: the glow falls off from the middle), with u -1..1
-        /// across, v 0 at the inner end and 1 at the outer, and the colour at each end. Lines that are dark, have
-        /// no length or none left take no quad. Returns the quads written.
+        /// is a quad from the screen's middle to its end on the ring, square to the line, half <see cref="Thickness"/>
+        /// wide (Classic: a hard edge) or the whole of it (Remastered: the glow falls off from the middle), with u
+        /// -1..1 across, v 0 at the inner end and 1 at the outer, and the colour at each end. The lines meet at the
+        /// middle, where they stack to white; at the rim each pixel has one, as bright as the game's far depth has it.
+        /// Lines that are dark or have no length take no quad. Returns the quads written.
         /// </summary>
         public static int LineQuads(BattleEntry e, float width, float height, bool stretch, List<Vector3> pos, List<Vector2> uv, List<Color32> col)
         {
