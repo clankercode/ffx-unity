@@ -10,7 +10,13 @@ namespace FFXU.Modding
 {
     public sealed partial class ModHost
     {
-        public const int MaxFlowNodes = 48, MaxFlowEdges = 64;
+        /// <summary>
+        /// What one flow keeps of a mod's graph. A graph past either is cut to its first nodes and edges, the chart
+        /// says so (<see cref="FlowGraph.CutNodes"/> / <see cref="FlowGraph.CutEdges"/>), and the mod runs on. The
+        /// first caps here were 48 and 64, with an edge to a cut node stopping the mod: the bundled rule chart is two
+        /// nodes a rule, so Smarter Autobattle stopped at 24 (B464 review).
+        /// </summary>
+        public const int MaxFlowNodes = 240, MaxFlowEdges = 240;
 
         private static readonly string[] FlowShapeNames = { "start", "box", "diamond", "end" };
         private static readonly string[] FlowToneNames = { "plain", "good", "bad", "gold" };
@@ -36,8 +42,11 @@ namespace FFXU.Modding
             if (!edgesValue.IsNil() && edgesValue.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: a flow's edges must be a table");
 
-            int nodeCount = Math.Min(nodesValue.Table.Length, MaxFlowNodes);
-            int edgeCount = edgesValue.IsNil() ? 0 : Math.Min(edgesValue.Table.Length, MaxFlowEdges);
+            int nodeTotal = nodesValue.Table.Length;
+            int edgeTotal = edgesValue.IsNil() ? 0 : edgesValue.Table.Length;
+            int nodeCount = Math.Min(nodeTotal, MaxFlowNodes);
+            int edgeCount = Math.Min(edgeTotal, MaxFlowEdges);
+            bool cut = nodeTotal > nodeCount || edgeTotal > edgeCount;
             m.Budget.Charge((nodeCount + edgeCount) * 12L);
 
             var graph = new FlowGraph();
@@ -63,22 +72,29 @@ namespace FFXU.Modding
                     H = (int)Clamp(Number(nt, "h", 26), 18, 80),
                 });
             }
+            // Both ends of an edge must name a node. In a cut graph an edge to a node that was cut goes with it, and is
+            // counted; a whole graph with an edge to nowhere is still a mod's typo, and an error.
+            int dropped = 0;
             for (int i = 0; i < edgeCount; i++)
             {
                 var ev = edgesValue.Table.Get(i + 1);
                 if (ev.Type != DataType.Table)
                     throw new ScriptRuntimeException($"{where.Format()}: flow edge {i + 1} must be a table");
                 var et = ev.Table;
-                graph.AddEdge(new FlowEdge
+                var edge = new FlowEdge
                 {
                     FromId = Text(et, "from", ""),
                     ToId = Text(et, "to", ""),
                     Label = Clip(OneLine(Text(et, "label", "")), 24),
                     Tone = (FlowTone)Choice(et, "tone", FlowToneNames, (int)FlowTone.Plain, where),
-                });
+                };
+                if (cut && (graph.Node(edge.FromId) == null || graph.Node(edge.ToId) == null)) { dropped++; continue; }
+                graph.AddEdge(edge);
             }
             if (!graph.Resolve(out string unknown))
                 throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
+            graph.CutNodes = nodeTotal - nodeCount;
+            graph.CutEdges = (edgeTotal - edgeCount) + dropped;
             FlowLayout.Compute(graph, width, out int laidHeight);
             if (height <= 0) height = laidHeight;
             else graph.Height = height; // an explicit canvas height wins over the height the layout needs

@@ -49,6 +49,12 @@ namespace FFXU.Modding
     {
         /// <summary>The canvas size the graph was laid out for, in px (set by <see cref="FlowLayout.Compute"/>).</summary>
         public int Width, Height;
+        /// <summary>
+        /// How many nodes / edges of the mod's graph the host did not keep, past
+        /// <see cref="ModHost.MaxFlowNodes"/> and <see cref="ModHost.MaxFlowEdges"/> (edges to a node that was cut
+        /// count as cut too). 0 for a whole graph; the view says so under the last row.
+        /// </summary>
+        public int CutNodes, CutEdges;
         public readonly List<FlowNode> Nodes = new List<FlowNode>(8);
         public readonly List<FlowEdge> Edges = new List<FlowEdge>(8);
         private readonly Dictionary<string, int> _byId = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -82,7 +88,8 @@ namespace FFXU.Modding
 
         public bool SameAs(FlowGraph o)
         {
-            if (o == null || Nodes.Count != o.Nodes.Count || Edges.Count != o.Edges.Count) return false;
+            if (o == null || Nodes.Count != o.Nodes.Count || Edges.Count != o.Edges.Count
+                || CutNodes != o.CutNodes || CutEdges != o.CutEdges) return false;
             for (int i = 0; i < Nodes.Count; i++) if (!Nodes[i].SameAs(o.Nodes[i])) return false;
             for (int i = 0; i < Edges.Count; i++) if (!Edges[i].SameAs(o.Edges[i])) return false;
             return true;
