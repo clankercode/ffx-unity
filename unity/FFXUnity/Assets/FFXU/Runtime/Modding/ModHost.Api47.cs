@@ -81,6 +81,7 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
             FlowLayout.Compute(graph, width, out int laidHeight);
             if (height <= 0) height = laidHeight;
+            else graph.Height = height; // an explicit canvas height wins over the height the layout needs
 
             var path = ReadFlowPath(spec.Get("path"), where);
 

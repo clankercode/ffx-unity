@@ -189,9 +189,9 @@ function M.refresh_menu(self)
   ffxu.menu.row("sab-prof-pick", "Active Profile", prof_btns, { section = "sab-profiles" })
   track("sab-prof-pick")
   ffxu.menu.row("sab-prof-editor", "Editor", {
-    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end, description = "Create, copy, rename, delete, export and import profiles." },
-    { id = "rules", label = "Rule Editor", fn = function() if app.editor then app.editor:open_editor(app.profile_name) end, description = "Change a rule's character, condition, action, target and order." },
-    { id = "chart", label = "Rule Flow Chart", fn = function() if app.editor then app.editor:open_flow(app.profile_name) end, description = "The rules as a flowchart; a turn's route lights up." },
+    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end end, description = "Create, copy, rename, delete, export and import profiles." },
+    { id = "rules", label = "Rule Editor", fn = function() if app.editor then app.editor:open_editor(app.profile_name) end end, description = "Change a rule's character, condition, action, target and order." },
+    { id = "chart", label = "Rule Flow Chart", fn = function() if app.editor then app.editor:open_flow(app.profile_name) end end, description = "The rules as a flowchart; a turn's route lights up." },
   }, { section = "sab-profiles" })
   track("sab-prof-editor")
 
