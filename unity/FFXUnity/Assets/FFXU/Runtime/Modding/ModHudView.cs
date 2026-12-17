@@ -3503,6 +3503,13 @@ namespace FFXU.Modding
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();
+            // Lane B494 (its review): the probes' recorders go with the view, and a probe still counting stops here
+            for (int i = 0; i < _probes.Length; i++)
+            {
+                if (_probes[i].Work.Valid) _probes[i].Work.Dispose();
+                if (_probes[i].Wait.Valid) _probes[i].Wait.Dispose();
+                _probes[i] = default;
+            }
             ModFontRegistry.ClearCache();
         }
     }
