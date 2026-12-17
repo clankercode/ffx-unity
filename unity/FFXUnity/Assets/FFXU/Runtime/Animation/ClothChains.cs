@@ -202,6 +202,12 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B514, for diagnostics: largest deflection from hanging (degrees) of a gravity-draped chain in
         /// the last tick (ornaments and hair left out: they spring to an authored shape).</summary>
         public float LastMaxDrapeAngleDeg { get; private set; }
+        /// <summary>Lane B514, for diagnostics: mean deflection from hanging (degrees) over every gravity-draped link in the
+        /// last tick. The largest one alone is often a single link the legs or the floor push past its cone for a frame;
+        /// the mean is how far the cloth as a whole streams.</summary>
+        public float LastMeanDrapeAngleDeg { get; private set; }
+        private float _drapeSum;
+        private int _drapeLinks;
         /// <summary>Number of chains managed by this driver.</summary>
         public int ChainCount => _chains.Length;
         // Lane B514: the walk floor under the character this frame (a painted 2D room's invisible floor), read once a tick.
@@ -751,6 +757,9 @@ namespace FFXU.Runtime.Animation
         {
             LastMaxAngleDeg = 0f;
             LastMaxDrapeAngleDeg = 0f;
+            LastMeanDrapeAngleDeg = 0f;
+            _drapeSum = 0f;
+            _drapeLinks = 0;
             LastFloorContacts = 0;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
@@ -1013,7 +1022,13 @@ namespace FFXU.Runtime.Animation
 
                     float deflected = Vector3.Angle(targetDir, dir);
                     if (deflected > LastMaxAngleDeg) LastMaxAngleDeg = deflected;
-                    if (spec.DrapeWithGravity && deflected > LastMaxDrapeAngleDeg) LastMaxDrapeAngleDeg = deflected;
+                    if (spec.DrapeWithGravity)
+                    {
+                        if (deflected > LastMaxDrapeAngleDeg) LastMaxDrapeAngleDeg = deflected;
+                        _drapeSum += deflected;
+                        _drapeLinks++;
+                        LastMeanDrapeAngleDeg = _drapeSum / _drapeLinks;
+                    }
                     bone.rotation = Quaternion.FromToRotation(restWorldDir, dir) * restWorldRot;
                 }
                 else
@@ -1093,8 +1108,9 @@ namespace FFXU.Runtime.Animation
         /// body: a link trailing a running body leans back by about atan(AirDrag × speed / gravity).</summary>
         internal static float AirDrag = 1.2f;
 
-        /// <summary>Lane B514, for tests: false brakes links against the air at their whole speed, as before.</summary>
-        internal static bool BodyRelativeDamping = true;
+        /// <summary>Lane B514, for tests and the before picture (<c>--no-body-damping</c>): false brakes links against the
+        /// air at their whole speed, as before.</summary>
+        internal static bool BodyRelativeDamping = !GameSettings.Flag("no-body-damping");
 
         /// <summary>Lane B514: fastest a link's origin is taken to move (units/s at scale 1) for the damper; a jump
         /// above it (a snap the cut test missed) is not a speed the cloth should chase.</summary>
