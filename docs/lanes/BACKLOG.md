@@ -93,6 +93,18 @@ land with follow-ups, 1 fix (third rapid step was dropped; fail-first test 3a315
 EditMode 72/72 (lane), post-land 169/169; live x-boss field + Garuda both ways. Owner check 455. Follow-ups:
 1. No Lua API for the soundtrack (the setting belongs to the save); add one only when a mod needs it.
 
+## B516 magic-urn-helper: LANDED 050febb66 (lane 3086757c8)
+Owner idea: mark the right Magic Urn in the Cavern of the Stolen Fayth urn fights (`nagi05_06`, `nagi05_50`). Bundled
+cheat mod `magic-urn-helper` (off by default) on mod API 46 (`ffxu.state.magic_urn`: scene, pick, outcome, hit_mask;
+`magic_urn` event on change). Rule from the game's scripts: pick 1..4 -> the real urn (slot 20) while alive and un-hit;
+pick 0 -> the lowest living un-hit copy (21..24); the trap (20 + pick) is never marked; a hit urn is spent. Hit latches
+read live (m202 worker1 v4 = storage 3 +0x10, m255 worker0 v8 = +0xc; battle workers by actor byte w+0xc0, storage 3
+via u32[w+0xb8]). DeepSeek-Flash lane, finished by muse-ember-1.1; lead review: land with follow-ups, fix round
+(pick-0 lowest copy, spent urns). Native magic_urn 5/5, EditMode 385/385, post-land 392/392; live x-boss nagi05_06 pick 4 badge on
+Magic Urn A, gone after the hit (pictures checked). Owner check 457. Follow-ups:
+1. pick 0 with the badge moving to a second copy has no live run (EditMode covers it).
+2. `is_hit` in main.lua reads badly (`mask ~= math.floor(mask) == false`); correct, tidy when next touched.
+
 ## B508 sphere-autofill: LANDED 44c504858 (lane 4c28667cf)
 Auto-fill on the Sphere Grid: planner off the UI thread over a board snapshot, allow-list of spheres (ordinary
 activators + keys), keys spent only when held >= locks of that level and only for more gains; driver stamps the board
@@ -124,7 +136,7 @@ reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs lo
 `AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
 review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
 1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
-2. Owner's call: keep the body visible through the aeon fight (not what the game does)?
+2. Owner's call (2026-12-17): yes, keep the body on the field and let aeons/Yuna's run push it -> B519 ko-body-stays.
 3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
 
 ## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
