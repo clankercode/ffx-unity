@@ -3152,6 +3152,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      top, bottom or ends.
      Result:
 
+### 449. B495 brand-crumb: the menus' name is FFX|Unity / FFX|U
+Build: the first build with B495. Press Esc: the menu's top left reads **FFX|Unity**. Open Settings (or Saves, Special
+features): the path reads **FFX|U › Settings › …**. Clicking FFX|U goes back to the first page. Also look at the
+first-run setup screen's title (FFX|Unity). Say if you want a different style (spacing, a thin bar, colours).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

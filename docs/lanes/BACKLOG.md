@@ -66,3 +66,9 @@ e0ce0db6c (confirm only when BOTH tries failed only the open gate; stale try-1 l
 1. No confirm has run live yet: read the first such release's `menu-open.summary`.
 2. After a menu-open WARN the end-of-release table still prints x-boss's FAIL line.
 3. A confirm can wait on x-left's GPU lock (slower release, not a failure).
+
+## B495 brand-crumb: LANDED fc7f59276 (lane acf977818)
+Owner request 12-17: the project's name stylized, `FFX|Unity` alone on the Esc/Settings root page, `FFX|U` when more
+crumbs follow (decided inside ShellHeader.Crumbs, so every shell page gets it); setup wordmark long form. MiniMax-flash
+lane; lead review: land with follow-ups, no fixes (119/119, live esc-shell PASS, lead looked at the pictures, including
+the first-run setup screen's FFX|Unity wordmark). Owner check 449. No open follow-ups.
