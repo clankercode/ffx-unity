@@ -152,9 +152,13 @@ namespace FFXU.Tests
                 Assert.That(views.ResizeWindowForTest(win, 300, 250), Is.True);
                 Assert.That(win.HasSize, Is.True);
                 Assert.That((win.SizeW, win.SizeH), Is.EqualTo((300f, 250f)).Within(0.01f));
+                Assert.That((win.CurrentWidth, win.CurrentHeight), Is.EqualTo((300f, 250f)).Within(0.01f),
+                    "B506 fix: the drawn size reads the player's size, not the spec's (the live run failed here)");
                 views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
                 panel.Layout();
                 Assert.That((root.layout.width, root.layout.height), Is.EqualTo((300f, 250f)).Within(0.5f), "laid out to it");
+                Assert.That((win.CurrentWidth, win.CurrentHeight), Is.EqualTo((300f, 250f)).Within(0.01f),
+                    "still the player's size after a layout tick");
 
                 // past the maximum and under the minimum: both stop at their bound
                 Assert.That(views.ResizeWindowForTest(win, 900, 700), Is.True);
@@ -172,6 +176,8 @@ namespace FFXU.Tests
                 Assert.That(again, Is.Not.SameAs(win));
                 Assert.That(again.HasSize, Is.True, "reopens the size the player left");
                 Assert.That((again.SizeW, again.SizeH), Is.EqualTo((400f, 300f)).Within(0.01f));
+                Assert.That((again.CurrentWidth, again.CurrentHeight), Is.EqualTo((400f, 300f)).Within(0.01f),
+                    "the reopened window's drawn size is the remembered one");
                 views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
                 panel.Layout();
                 var root2 = views.RootOfForTest(again);
