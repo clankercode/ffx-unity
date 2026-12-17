@@ -918,6 +918,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FogCensusRevealedFragmentsMustShowAtHalfStrength()
+        {
+            // Lane B501 round 2 (omeg00/omeg01, all tall-shell rooms): the leak-only census could not see that
+            // the fog volume's wall faces had painted OVER the revealed corridor — leaks stayed 0 while the
+            // corridor vanished. The opposite direction: a baseline fragment that is revealed (non-magenta,
+            // finite aux depth) must still show at least half strength in the normal render. The aux w is the
+            // winning fragment's own visibility; the fog volume writes -1 there, so anything that covered
+            // revealed ground reads below .5.
+            Assert.That(MapSelfTest.CensusShows(1f), Is.True, "the revealed fragment itself won: shown");
+            Assert.That(MapSelfTest.CensusShows(.5f), Is.True, "half strength is the floor: shown");
+            Assert.That(MapSelfTest.CensusShows(.49f), Is.False, "below half strength: something covered the revealed ground");
+            Assert.That(MapSelfTest.CensusShows(-1f), Is.False, "the fog volume is nearest: the corridor is buried");
+            Assert.That(MapSelfTest.CensusShows(0f), Is.False, "nothing drew: the corridor is gone");
+        }
+
+        [Test]
         public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
         {
             var bmp = new byte[MapFog.BitmapBytes];
