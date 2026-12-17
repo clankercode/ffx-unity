@@ -13,7 +13,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Release,
         }
 
-        /// <summary>Currently the director releases on a missing actor row whatever the state: the vanished body.</summary>
-        internal static Act For(bool battle, bool ko) => Act.Release;
+        internal static Act For(bool battle, bool ko) => battle && ko ? Act.KeepDormant : Act.Release;
     }
 }

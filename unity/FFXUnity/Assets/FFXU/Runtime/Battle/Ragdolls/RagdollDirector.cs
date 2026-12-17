@@ -361,6 +361,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 {
                     if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && !world.StoneLook.WasPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
                 }
+                else if (ko && body is { Retained: true })
+                {
+                    // the member's row is back (a swap that returned, or the party after the aeon): the same body lies
+                    // again, rebound to the row wherever the game put it
+                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot))
+                    {
+                        Unhold(world, body);
+                        body.Slot = a.Slot; body.ActorId = a.Id;
+                        body.WeaponCount = 0;
+                        Hold(view, s, a, body, world);
+                        body.Retained = false;
+                        body.Rig?.Reach(true);
+                        _frameBuilt = true;
+                    }
+                }
                 else if (ko && body is { Returning: true })
                 {
                     // KO'd again on the way back: limp from where it is drawn. Its overrides stay on until the fall's own
@@ -381,7 +396,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int i = _bodies.Count - 1; i >= 0; i--)
             {
                 var body = _bodies[i];
-                if (world.OverrideOf(body.Slot) != body.Over || FindActor(s, body.Slot, body.ActorId) is not { } a) { Release(world, body); continue; }
+                if (FindActor(s, body.Slot, body.ActorId) is not { } a
+                    || world.OverrideOf(body.Slot) != body.Over)
+                {
+                    // B502: a party swap (a summon, an aeon dismissed or KO'd, Change, a reserve swap) takes the actor's
+                    // row or its override away while the member still lies KO'd. Logged at a summon (the game hides the
+                    // body with the party, drawn False hidden 0x12, and shows it again when the party is back), so the
+                    // rig is kept dormant and rebound, never dropped: dropping it is the vanished body the owner saw.
+                    if (s.World.Battle && KoBodySwap.For(battle: true, ko: KoOf(s, body.Battler)) == KoBodySwap.Act.KeepDormant) Retain(world, body);
+                    else Release(world, body);
+                    continue;
+                }
+                if (body.Retained) { body.Retained = false; body.Rig?.Reach(true); }
                 if (body.Returning) { Return(world, view, s, a, body, now); if (body.Returning) Unfreeze(s, body); }
             }
         }
@@ -1900,6 +1926,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>Hands a body's character and weapon back to the game, if they are still this body's.</summary>
+        /// <summary>Whether this battler still lies KO'd in the snapshot (never a monster: only party bodies exist).</summary>
+        private static bool KoOf(Snapshot s, int battler)
+        {
+            foreach (var b in s.Battlers) if (b.Index == battler) return b.Index < BattlerInfo.FirstMonster && IsKo(b);
+            return false;
+        }
+
+        /// <summary>B502: keep a KO'd body through a party swap: the rig paused and unheld, the entry kept for the rebinding.</summary>
+        private void Retain(StateView3D world, RagdollBody body)
+        {
+            if (body.Retained) return;
+            body.Retained = true;
+            body.Rig?.Reach(false);
+            Unhold(world, body);
+        }
+
         private static void Unhold(StateView3D world, RagdollBody body)
         {
             if (world.OverrideOf(body.Slot) == body.Over) world.SetOverride(body.Slot, null);
