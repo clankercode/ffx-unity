@@ -330,14 +330,44 @@ namespace FFXU.Tests.EditMode
         public void ShippedSsaoDoesNotProjectAnInterleavedGridOntoFaces()
         {
             // B513: the interleaved gradient's 9.69 px diagonal survives even the bilateral filter.
-            // Check the loaded feature: URP can migrate old SampleCount assets back to that method.
+            // Keep this kernel's radius/distribution, not URP's frame-randomised BlueNoise path.
             var settings = SsaoSelfTest.TuneSettings(_feature, out string why);
             Assert.That(settings, Is.Not.Null, why);
             var method = settings!.GetType().GetField("AOMethod",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
                 System.Reflection.BindingFlags.Instance);
             Assert.That(method, Is.Not.Null);
-            Assert.That(method!.GetValue(settings).ToString(), Is.EqualTo("BlueNoise"));
+            Assert.That(method!.GetValue(settings).ToString(), Is.EqualTo("InterleavedGradient"));
+
+            // Use a fresh instance: the feature caches its material on first draw. The old m_Shader
+            // field still in PC_Renderer.asset is ignored; the shader comes from GraphicsSettings.
+            var feature = UnityEngine.Object.Instantiate(_feature);
+            try
+            {
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic;
+                var type = typeof(ScreenSpaceAmbientOcclusion);
+                Assert.That(type.GetMethod("TryPrepareResources", flags)!.Invoke(feature, null), Is.True);
+                var material = (Material)type.GetField("m_Material", flags)!.GetValue(feature);
+                Assert.That(material.shader.name, Is.EqualTo("Hidden/FFXU/Look/StableSSAO"));
+                Assert.That(ShaderUtil.ShaderHasError(material.shader), Is.False);
+                // URP selects passes by index, not name. Upgrade both sides together.
+                var stock = Shader.Find("Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion");
+                Assert.That(stock, Is.Not.Null);
+                var reference = new Material(stock);
+                try
+                {
+                    Assert.That(material.passCount, Is.EqualTo(reference.passCount));
+                    for (int i = 0; i < reference.passCount; i++)
+                        Assert.That(material.GetPassName(i), Is.EqualTo(reference.GetPassName(i)), $"pass {i}");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(reference); }
+            }
+            finally
+            {
+                feature.Dispose();
+                UnityEngine.Object.DestroyImmediate(feature);
+            }
         }
 
         [Test]
