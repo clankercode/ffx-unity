@@ -223,6 +223,10 @@ namespace FFXU.Tests.EditMode
             }
             Assert.That(BattleEndView.CloseFadeStart(0.9f, 0.2f), Is.EqualTo(0.2f),
                 "already-lower fadeOut must never jump upward");
+            // Lane B504's review: while the opening runs the root is drawn at 1 (only the content fades in), so a
+            // close that starts inside the fade-in keeps the whole fade (starts from Ease(1) = 1, no downward jump)
+            Assert.That(BattleEndView.CloseFadeStart(1f, 1f), Is.EqualTo(1f),
+                "a close over a whole root starts the fade from whole, never from the content's appear value");
         }
 
         [Test]

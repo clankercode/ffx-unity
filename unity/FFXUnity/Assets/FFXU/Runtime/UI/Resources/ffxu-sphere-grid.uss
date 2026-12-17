@@ -677,6 +677,12 @@
     overflow: hidden;
 }
 
+.sg-auto-preview {
+    width: 380px;
+    max-width: 95%;
+    border-top-color: #4ce0a0;
+}
+
 .sg-insp-head {
     flex-direction: row;
     align-items: center;

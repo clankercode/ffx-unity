@@ -271,7 +271,7 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
-            // lane B453: the breadcrumb is the rail's head (where the wordmark was: "FFX Unity" is its first crumb); Back and
+            // lane B453: the breadcrumb is the rail's head (where the wordmark was: "FFX|Unity" is its first crumb); Back and
             // Close sit in the box's top right corner, the same place on every page
             _shell = new ShellHeader(_rail, _box);
             _shell.CrumbRow.AddToClassList("pc-wordmark");
@@ -1085,6 +1085,15 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (close || i.Settings && _page == Page.Options) { Resume(); return; }
             if (_page == Page.Mods) { ModsInput(i); return; } // lane B290
+            // lane B505: a slider value field owns the keys while it is open (Enter or pad South applies, Esc or pad B
+            // cancels; Backspace, Space and C are typed and must not go back or apply); the close and Settings keys
+            // above still work.
+            if (_page == Page.Options && _options.EntryEditing)
+            {
+                if (i.Enter || i.Pad == 4096) _options.CommitEntry();
+                else if (i.Escape || i.Pad == 8192) _options.CancelEntry();
+                return;
+            }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
             if (_page == Page.Options)
@@ -1121,6 +1130,9 @@ namespace FFXU.Runtime.UI
             _warm = true; _open = true; _page = Page.Home; _cursor = 0; _dirty = true;
             Shown(_dim, true); Shown(_box, true);
         }
+
+        /// <summary>Lane B505: the open menu on its Options page (no game needed), for the slider-entry key tests.</summary>
+        internal void OptionsPageForTest() => _page = Page.Options;
 
         /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
         internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null) =>
@@ -1491,20 +1503,19 @@ namespace FFXU.Runtime.UI
         /// <summary>The breadcrumb and Back for the page: the levels it is in, the last one where it is.</summary>
         private void PresentShell()
         {
-            const string H = ShellHeader.Home;
             switch (_page)
             {
-                case Page.Home: _shell.Crumbs(0, H); break;
-                case Page.Options: _shell.Crumbs(2, H, "Settings", OptionsPanel.Categories[_options.Category]); break;
-                case Page.Features: _shell.Crumbs(1, H, "Special features"); break;
-                case Page.Parameters: _shell.Crumbs(1, H, "Change parameters"); break;
-                case Page.Confirm: _shell.Crumbs(2, H, "Change parameters"); break;
-                case Page.Quit: _shell.Crumbs(1, H, "Quit"); break;
+                case Page.Home: _shell.Crumbs(0); break;
+                case Page.Options: _shell.Crumbs(2, "Settings", OptionsPanel.Categories[_options.Category]); break;
+                case Page.Features: _shell.Crumbs(1, "Special features"); break;
+                case Page.Parameters: _shell.Crumbs(1, "Change parameters"); break;
+                case Page.Confirm: _shell.Crumbs(2, "Change parameters"); break;
+                case Page.Quit: _shell.Crumbs(1, "Quit"); break;
                 case Page.Mods:
                     // the level further in names itself: the mod's name, "Filter" or "Logs"
                     string? deeper = _mods.Current == ModActionsView.Level.Mods ? null : _mods.Crumb;
-                    if (_modsFromOptions) _shell.Crumbs(deeper != null ? 3 : 2, H, "Settings", "Mods", deeper);
-                    else _shell.Crumbs(deeper != null ? 2 : 1, H, "Mods", deeper);
+                    if (_modsFromOptions) _shell.Crumbs(deeper != null ? 3 : 2, "Settings", "Mods", deeper);
+                    else _shell.Crumbs(deeper != null ? 2 : 1, "Mods", deeper);
                     break;
             }
             _shell.ShowBack(_page != Page.Home);

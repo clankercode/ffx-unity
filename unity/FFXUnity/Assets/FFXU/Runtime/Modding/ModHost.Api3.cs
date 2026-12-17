@@ -29,6 +29,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 4) Api4(m, data); // lane B138
             if (m.Manifest.Api >= 29) Api29Data(m, data); // lane B415
             if (m.Manifest.Api >= 36) Api36Data(m, data); // lane B457
+            if (m.Manifest.Api >= 47) Api47Data(m, data); // lane B518 (save-editor-5: blitzball)
             ffxu.Set("data", ReadOnly(m, data, "ffxu.data"));
         }
 

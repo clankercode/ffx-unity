@@ -282,17 +282,17 @@ namespace FFXU.Tests
                 _view.OpenModsForTest(true);
                 _view.TickOpen(null, false);
                 var shell = _view.HeaderForTest;
-                Assert.That(shell.Text, Is.EqualTo("FFX Unity › Settings › Mods"), "Mods under Settings says so");
-                Assert.That(shell.LinkCount, Is.EqualTo(2), "FFX Unity and Settings take clicks");
+                Assert.That(shell.Text, Is.EqualTo("FFX|U › Settings › Mods"), "Mods under Settings says so");
+                Assert.That(shell.LinkCount, Is.EqualTo(2), "FFX|U and Settings take clicks");
                 Assert.That(shell.ClickCrumbForTest(2), Is.False, "the page's own crumb is not a link");
                 Assert.That(shell.ClickCrumbForTest(1), Is.True);
                 _view.TickOpen(null, false);
                 Assert.That(_view.Screen, Is.EqualTo("Options"), "Settings goes back to Settings");
-                Assert.That(shell.Text, Does.StartWith("FFX Unity › Settings › "), shell.Text);
+                Assert.That(shell.Text, Does.StartWith("FFX|U › Settings › "), shell.Text);
                 Assert.That(shell.ClickCrumbForTest(0), Is.True);
                 _view.TickOpen(null, false);
-                Assert.That(_view.Screen, Is.EqualTo("Home"), "FFX Unity goes home");
-                Assert.That(shell.Text, Is.EqualTo("FFX Unity"));
+                Assert.That(_view.Screen, Is.EqualTo("Home"), "FFX|U goes home");
+                Assert.That(shell.Text, Is.EqualTo("FFX|Unity"));
                 Assert.That(shell.BackButton.style.display.value, Is.EqualTo(DisplayStyle.None), "no Back at Home");
             }
             finally { UserSettings.Current.AllowCheatMods = saved; }
@@ -1032,7 +1032,7 @@ namespace FFXU.Tests
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
             _view.TickOpen(null, false);
-            Assert.That(shell.Text, Is.EqualTo("FFX Unity › Mods › Mod 00"), "the crumbs name the mod");
+            Assert.That(shell.Text, Is.EqualTo("FFX|U › Mods › Mod 00"), "the crumbs name the mod");
             shell.Back();
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Back on a mod's actions returns to the mods list");
             Assert.That(_view.Screen, Is.EqualTo("Mods"), "the menu stays open");
