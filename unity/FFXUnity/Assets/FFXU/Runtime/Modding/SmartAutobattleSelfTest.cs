@@ -460,15 +460,34 @@ namespace FFXU.Modding
             // all three are open here: the stack still, after the cascade has stepped them apart
             yield return CapturePng("editor_stack_rem.png");
 
-            // Classic stills, each of its own window: close the flow and the editor, then step
-            // manager, then rules, then flow, so a later window is not covering the one named.
+            // Close every editor window so the battle still shows the fight, then reopen the
+            // manager and step manager, rules, then flow for the Classic stills.
             rt.Host.CloseByPlayer(flow);
             rt.Host.CloseByPlayer(editorWin);
+            rt.Host.CloseByPlayer(manager!);
             yield return WaitFrames(6);
             if (rt.DrawnTitle("smart-autobattle", "flow") != null)
             { Finish(false, "flow window did not close before the Classic stills"); yield break; }
             if (rt.DrawnTitle("smart-autobattle", "editor") != null)
             { Finish(false, "editor window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "manager") != null)
+            { Finish(false, "manager window did not close before the battle still"); yield break; }
+
+            // The battle, with the panel's Last line showing the rule that just fired. The three editor
+            // windows are shut so they do not cover the fight.
+            string last = "";
+            foreach (var w in mod.OpenWindows)
+                if (w.Id == "panel")
+                    for (int i = 0; i < w.Count; i++)
+                        if (w.Items[i].Id == "last") last = w.Items[i].Value ?? "";
+            if (last.Length == 0 || last == "—" || last == "-")
+            { Finish(false, "panel Last did not show the fired rule (" + last + ")"); yield break; }
+            yield return CapturePng("battle_rule_rem.png");
+
+            rt.Host.Click(panel, editorBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "manager") == null)
+            { Finish(false, "manager did not reopen after the battle still"); yield break; }
 
             LiveLook.Set(true, "smart-autobattle");
             yield return WaitFrames(8);
