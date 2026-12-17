@@ -1,5 +1,18 @@
 
 
+## B520 free-cam-nits: LANDED eacfc97e8 (lane 071960ccb)
+Follow-ups to B497 free-cam-keys: in Free, nothing pressed reaches the game, P included (P pauses/runs the game with the
+camera still yours, toast says so); the pause take-back lives in GameHost.HoldPause, and a source-scan guard found and
+removed two hand-rolled copies (FoliageRuntime, ModRuntime); P can't hold a Gameplay action (Controls refuses it,
+Reset moves game actions off P); summaries say what Free does with input in battle; Controls note built once per
+Refresh. muse-ember lane; glm54-medium review: land with follow-ups, 4 fixes (wiring tests through Update + real
+GameInput.Poll tests, battle summaries, Controls note, take-back behaviour test). 97 filtered (96 + 1 inconclusive:
+owner's player), full EditMode 6026/6071 0 fail, live battle-free-camera devsave 7 PASS; batch 191 post-land 99/99.
+Follow-ups: (1) P in the very frame Free is first drawn can still reach the game (decide the camera mode before
+GameHost polls); (2) once, on load, move a pre-B520 Gameplay binding off P; (3) CameraSummaryGuard bans phrases, a
+rule-reading test would guard more; (4) tools/unity.sh: the reviewer's filtered run `UiOrderTests|RealDataIsolation`
+ran the full suite, cause not found.
+
 ## B529 autofill-sweep-legs: LANDED 5750cf211 (lane 5e23ffb5b)
 Owner reports (build 235): Auto-fill walked past side gains Move & Sweep would take, and with few S.Lv stopped at the
 first stop. Auto-fill now plans each leg with PlanSweep (the Move & Sweep rule) so it lights every reachable node on
