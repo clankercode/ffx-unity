@@ -180,8 +180,8 @@ end
 -- stays as it was, whole and of one profile. Before (B464 review) one click on a 50-rule profile redrew the
 -- Esc menu, the battle panel, the editor and the chart on the spot: 15 ms in the click, over an event's budget,
 -- and the mod was stopped.
-local ROWS_A_SLICE = 24       -- rules whose rows are built before a resume must end
-local FLOW_A_SLICE = 16       -- rules whose chart nodes are built before a resume must end
+local ROWS_A_SLICE = 12       -- rules whose rows are built before a resume must end
+local FLOW_A_SLICE = 8       -- rules whose chart nodes are built before a resume must end
 local SLICE_SECONDS = 0.0015  -- a resume yields once it has run this long (os.clock; where the clock is coarse
                               -- the counts above are the limit)
 local REDRAW_ORDER = { "rows", "flow", "menu" }

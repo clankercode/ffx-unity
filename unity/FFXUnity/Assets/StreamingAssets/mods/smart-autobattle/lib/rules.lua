@@ -565,7 +565,7 @@ M.MAX_SKIPPED = 2
 -- terms of three checks apiece, each reading host tables under load, could pass twenty thousand steps in one
 -- resume, the host's free-work floor, and trip its budget on a busy machine. The walk is only ever cheaper
 -- for it, and a decided turn is still decided in a handful of resumes.
-M.DECIDE_A_SLICE = 6
+M.DECIDE_A_SLICE = 3
 
 function M.chest_wait_exhausted(memo, stealable_chest)
   if not memo or not stealable_chest then return false end
@@ -795,14 +795,19 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           return { mode = "defend", rule_id = r.id, label = "Defend" }
         elseif act_l == "auto_revive" then
           -- The standard revive routine (lib/std.lua): Phoenix Down first, then Life at 1 MP. The battle
-          -- panel's Auto-revive checkbox runs the same routine before the rules (opts.auto_revive); a
-          -- profile that writes this verb runs it as written, checkbox off or not.
-          local d = Std.auto_revive(ctx)
-          if d then
-            d.rule_id = r.id
-            return d
+          -- panel's Auto-revive checkbox (opts.auto_revive) is the one switch for it (lane B523, owner:
+          -- the battle panel carries a plain yes/no, default yes): off means no revive, from the implicit
+          -- pre-rules run or from this verb in a profile. Without opts (a scripted decide) the verb runs.
+          if opts and opts.auto_revive == false then
+            note_skip(ctx, r.id, "auto-revive is off (battle panel checkbox)")
+          else
+            local d = Std.auto_revive(ctx)
+            if d then
+              d.rule_id = r.id
+              return d
+            end
+            note_skip(ctx, r.id, "no Phoenix Down or 1-MP Life for a KO'd ally")
           end
-          note_skip(ctx, r.id, "no Phoenix Down or 1-MP Life for a KO'd ally")
         elseif act_l:sub(1, 9) == "swap_has:" then
           local want = trim(act:sub(10))
           -- The actor himself has it: swapping would waste the turn. Pass, and the profile's next rule
