@@ -330,7 +330,9 @@ namespace FFXU.Runtime
         internal static float CameraFarClip(float gameFar) =>
             float.IsFinite(gameFar) ? Mathf.Clamp(gameFar, 100f, 200000f) : 65536f;
 
-        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free).</summary>
+        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free), and the
+        /// floor under the game camera's own value in <see cref="NearFor"/> (lane B163). Debug cameras that are not
+        /// the room camera (the room graph's) set their own.</summary>
         internal const float OwnModeNear = .5f;
 
         /// <summary>
@@ -2310,6 +2312,8 @@ namespace FFXU.Runtime
                 }
             }
             posed += _poseBatch.Execute();
+            // lane B514: the walking model moves as its own character (after the batch, before sockets and cloth)
+            if (_walkSlot >= 0) posed += PoseWalkerOwnMove(view);
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
             if (_collapseHolders.Count > 0) CollapseHiddenParts(_collapseHolders);
@@ -2654,6 +2658,21 @@ namespace FFXU.Runtime
                 if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
+        }
+
+        /// <summary>Lane B514 (for self-tests): largest deflection from hanging of a draped cloth chain on the walker.</summary>
+        internal float WalkerDrapeAngleDeg() =>
+            _walkSlot >= 0 && _actors.TryGetValue((ushort)_walkSlot, out var n) && n.ClothChains != null
+                ? n.ClothChains.LastMaxDrapeAngleDeg : -1f;
+
+        /// <summary>Lane B514 (for self-tests): mean deflection from hanging over the walker's draped links, and the links
+        /// the walk floor held up, in the last cloth tick.</summary>
+        internal float WalkerDrapeMeanDeg(out int floorContacts)
+        {
+            floorContacts = 0;
+            if (_walkSlot < 0 || !_actors.TryGetValue((ushort)_walkSlot, out var n) || n.ClothChains == null) return -1f;
+            floorContacts = n.ClothChains.LastFloorContacts;
+            return n.ClothChains.LastMeanDrapeAngleDeg;
         }
 
         /// <summary>Lane B173 (for self-tests): largest cloth/hair chain deflection angle across active replacements.</summary>

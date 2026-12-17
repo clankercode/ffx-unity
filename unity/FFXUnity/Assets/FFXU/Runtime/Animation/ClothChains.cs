@@ -209,8 +209,22 @@ namespace FFXU.Runtime.Animation
         private Vector3 _pLArm, _pLFore, _pLHand, _pRArm, _pRFore, _pRHand, _pLToes, _pRToes;
         /// <summary>For diagnostics and tests: largest angular deflection from rest (degrees) in the last tick.</summary>
         public float LastMaxAngleDeg { get; private set; }
+        /// <summary>Lane B514, for diagnostics: largest deflection from hanging (degrees) of a gravity-draped chain in
+        /// the last tick (ornaments and hair left out: they spring to an authored shape).</summary>
+        public float LastMaxDrapeAngleDeg { get; private set; }
+        /// <summary>Lane B514, for diagnostics: mean deflection from hanging (degrees) over every gravity-draped link in the
+        /// last tick. The largest one alone is often a single link the legs or the floor push past its cone for a frame;
+        /// the mean is how far the cloth as a whole streams.</summary>
+        public float LastMeanDrapeAngleDeg { get; private set; }
+        private float _drapeSum;
+        private int _drapeLinks;
         /// <summary>Number of chains managed by this driver.</summary>
         public int ChainCount => _chains.Length;
+        // Lane B514: the walk floor under the character this frame (a painted 2D room's invisible floor), read once a tick.
+        private bool _hasFloor;
+        private Plane _floor;
+        /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
+        public int LastFloorContacts { get; private set; }
 
         private ClothChainDriver(
             ChainState[] chains,
@@ -928,6 +942,13 @@ namespace FFXU.Runtime.Animation
             Effects.ClothView? clothView, Transform? actorRoot)
         {
             LastMaxAngleDeg = 0f;
+            LastMaxDrapeAngleDeg = 0f;
+            LastMeanDrapeAngleDeg = 0f;
+            _drapeSum = 0f;
+            _drapeLinks = 0;
+            LastFloorContacts = 0;
+            // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
+            _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
@@ -1102,12 +1123,19 @@ namespace FFXU.Runtime.Animation
                         float c = (alpha60 - Mathf.Log(Mathf.Clamp(1f - spec.Drag, 1e-3f, 1f))) * 60f;
                         Vector3 accel = Vector3.down * (spec.Gravity * worldScale) + externalAccel * worldScale;
                         Vector3 x = st.CurTip[i], v = st.Vel[i], o0 = st.PrevOrigin[i];
+                        // Lane B514 (owner report 1625_hiku20): the damper brakes the link against the point it hangs
+                        // from, not against the air. Braked at its whole world speed, a running body's train met a drag
+                        // of about seven times gravity at a field run and flew flat behind her at its cone limit; a body
+                        // shoved on the spot (running into a wall) kept flinging it. The air's own drag is a small part.
+                        Vector3 vo = BodyRelativeDamping
+                            ? Vector3.ClampMagnitude((origin - o0) / dt, MaxOriginSpeed * worldScale) : Vector3.zero;
+                        float air = BodyRelativeDamping ? AirDrag : 0f;
                         dir = targetDir;
                         for (int s = 1; s <= steps; s++)
                         {
                             Vector3 o = s == steps ? origin : Vector3.Lerp(o0, origin, s / (float)steps);
                             Vector3 before = x;
-                            v += (accel + (o + restDir * len - x) * k - v * c) * h;
+                            v += (accel + (o + restDir * len - x) * k - (v - vo) * c - v * air) * h;
                             x += v * h;
                             dir = x - o;
                             dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
@@ -1119,6 +1147,7 @@ namespace FFXU.Runtime.Animation
                                 Vector3 shift = o - origin, xs = x - shift;
                                 CollideBody(st, i + 1, ref dir, ref xs, origin, authoredTip, targetDir, len, worldScale);
                                 x = xs + shift;
+                                if (_hasFloor && OnFloor(ref x, o, len, worldScale)) dir = (x - o) / len;
                             }
                             v = (x - before) / h;
                         }
@@ -1183,6 +1212,13 @@ namespace FFXU.Runtime.Animation
 
                     float deflected = Vector3.Angle(targetDir, dir);
                     if (deflected > LastMaxAngleDeg) LastMaxAngleDeg = deflected;
+                    if (spec.DrapeWithGravity)
+                    {
+                        if (deflected > LastMaxDrapeAngleDeg) LastMaxDrapeAngleDeg = deflected;
+                        _drapeSum += deflected;
+                        _drapeLinks++;
+                        LastMeanDrapeAngleDeg = _drapeSum / _drapeLinks;
+                    }
                     bone.rotation = Quaternion.FromToRotation(restWorldDir, dir) * restWorldRot;
                 }
                 else
@@ -1258,11 +1294,50 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B438: cloth substep rate (Hz). A 60 fps frame is 2 substeps, 144 fps is 1.</summary>
         internal const float ClothStepHz = 120f;
 
+        /// <summary>Lane B514: the air's drag on a cloth link (1/s), apart from the damper that brakes it against the
+        /// body: a link trailing a running body leans back by about atan(AirDrag × speed / gravity).</summary>
+        internal static float AirDrag = 1.2f;
+
+        /// <summary>Lane B514, for tests and the before picture (<c>--no-body-damping</c>): false brakes links against the
+        /// air at their whole speed, as before.</summary>
+        internal static bool BodyRelativeDamping = !GameSettings.Flag("no-body-damping");
+
+        /// <summary>Lane B514: fastest a link's origin is taken to move (units/s at scale 1) for the damper; a jump
+        /// above it (a snap the cut test missed) is not a speed the cloth should chase.</summary>
+        internal const float MaxOriginSpeed = 200f;
+
         /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
         internal const float MaxStepSeconds = 0.25f;
 
         /// <summary>Review B438: substeps a frame at most; ×4 at 30 fps (8/60 s) is still 1/120 s a substep.</summary>
         internal const int MaxClothSubsteps = 16;
+
+        /// <summary>Lane B514: how far above the walk floor a cloth joint rests (units at scale 1, about 7 mm on Yuna).</summary>
+        internal const float FloorClearance = 0.1f;
+
+        /// <summary>
+        /// Lane B514 (owner report 1617_hiku02): a draped link's tip on or under the walk floor is lifted onto it,
+        /// keeping its length from <paramref name="o"/>: the hem lies on the floor and trails, as on a real floor. The
+        /// floor in a painted 2D room is the walk mesh (no other collider). True when the tip was moved.
+        /// </summary>
+        private bool OnFloor(ref Vector3 x, Vector3 o, float len, float worldScale)
+        {
+            float clear = FloorClearance * worldScale;
+            float d = _floor.GetDistanceToPoint(x);
+            if (d >= clear) return false;
+            float od = _floor.GetDistanceToPoint(o);
+            // the joint it hangs from is on or under the floor (a step down, a kneel): nothing to rest on
+            if (od <= clear) return false;
+            Vector3 n = _floor.normal;
+            // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
+            float h = od - clear;
+            Vector3 along = (x - o) - n * Vector3.Dot(x - o, n);
+            float r2 = len * len - h * h;
+            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * Mathf.Min(h, len);
+            else x = o - n * h + along.normalized * Mathf.Sqrt(r2);
+            LastFloorContacts++;
+            return true;
+        }
 
         private static Vector3 ClampCone(Vector3 axis, Vector3 dir, float maxDeg)
         {
@@ -1468,7 +1543,10 @@ namespace FFXU.Runtime.Animation
             float ab2 = ab.sqrMagnitude;
             Vector3 off = origin - ClosestOnSegment(origin, a, b);
             if (ab2 > 1e-8f) off -= ab * (Vector3.Dot(off, ab) / ab2);
-            return off.sqrMagnitude > radius * radius ? origin : authoredTip;
+            // Lane B514: clear of the bone's core (half its radius) is enough: a parent joint pressed a little into the
+            // shin is still plainly on its side, and the hips-frame authored side points into the knee once the shin
+            // kicks up (a panel trailing close behind a running leg crossed it).
+            return off.sqrMagnitude > radius * radius * 0.25f ? origin : authoredTip;
         }
 
         /// <summary>Lane B469: the foot capsule's radius as a share of the shin's.</summary>
