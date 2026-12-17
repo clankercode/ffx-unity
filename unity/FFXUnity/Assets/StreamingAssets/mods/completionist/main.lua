@@ -8,7 +8,7 @@
 -- The polls themselves are host work and allocate nothing while nothing changes (API 49's cache).
 -- Names are the game's own where FFXU can read them: the primers' key-item names (ffxu.data.key_item_name), the
 -- party's and the aeons' names (ffxu.save.party), the nine discoverable airship destinations (API 17's
--- ffxu.airship.destinations), region labels from place names (ffxu.places.name). FFXU's own words: the group
+-- ffxu.airship.destinations), region labels in the NavMap list's own words (DEST_NAME). FFXU's own words: the group
 -- titles, the dark aeons' "Dark ..." titles, the chocobo courses, and the NavMap list's row names (that list is
 -- drawn art, so the card keeps a table of them, keyed by the API's destination id).
 -- Penance is not counted anywhere: the save holds its unlock (the group's `penance_unlocked`), never a win.
@@ -41,15 +41,6 @@ local ROMAN = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI
 local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
 local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
 
--- Region keys the API gives members, with the game's place index that names them (Primer Helper's guide's table;
--- zanarkand has no verified place index, so its members fall back to the key).
-local PLACE_OF = {
-  baaj = 19, besaid = 37, kilika = 63, luca = 112, miihen = 120, djose = 132, mushroom = 133,
-  moonflow = 159, guadosalam = 168, thunder = 180, macalania = 208, bikanel = 216, bevelle = 252,
-  calm = 265, gagazet = 274, omega = 317,
-}
-local SEPARATORS = { " - ", " – ", "・", ": ", "：" }
-
 -- Which party row names which member (ffxu.save.party): the seven members Tidus..Rikku, the aeons Valefor..Mindy.
 local PARTY_OF_CELESTIAL = { 1, 2, 6, 5, 4, 7, 3 } -- tidus, yuna, rikku, kimahri, auron, lulu, wakka
 local PARTY_OF_AEON = { 1, 2, 3, 4, 5, 6, 7, 10 } -- valefor..yojimbo, the Sisters' Mindy
@@ -72,30 +63,6 @@ local function stamp_name()
   return name or ""
 end
 
--- The region part of a place name ("Area - Room" -> "Area"); Primer Helper cuts the same way.
-local function area_of(name)
-  if type(name) ~= "string" or name == "" then return nil end
-  local cut = nil
-  for _, sep in ipairs(SEPARATORS) do
-    local at = string.find(name, sep, 1, true)
-    if at and at > 1 and (not cut or at < cut) then cut = at end
-  end
-  return cut and string.sub(name, 1, cut - 1) or name
-end
-
--- A region's name: the game's place name where it has one, else the key with its first letters upper-cased.
-local function region_name(key)
-  local place = PLACE_OF[key]
-  if place then
-    local ok, name = pcall(function() return ffxu.places.name(place) end)
-    if ok and type(name) == "string" and name ~= "" then
-      local a = area_of(name)
-      if a and a ~= "" then return a end
-    end
-  end
-  return (string.gsub(key, "_", " "):gsub("^%l", string.upper))
-end
-
 -- The NavMap list's row names by the API's destination id, in the game's order. The list text is drawn art (no
 -- message table holds it), so the names are transcribed from the cursor census pictures (round 3,
 -- .scratch/xleft/navdump/census-row0..23, devsave 108, all 24 rows shot and read), and the ids are the order the
@@ -112,6 +79,25 @@ local DEST_NAME = {
   [21] = "Mushroom Rock", [22] = "Besaid Falls", [23] = "Mi'ihen Ruins", [24] = "Battle Site",
   [25] = "Sanubia Sands", [26] = "Penance",
 }
+
+-- A region's name: the NavMap list's own label for the row its members are reached from (DEST_NAME, by
+-- destination id), so the checklist and the card say what the player reads on that screen. The lane's table of
+-- place indices named a region from the game's place table instead: its Baaj index was the salvage ship and its
+-- Gagazet index the Cavern of the Stolen Fayth, and where the index was right the words were still the place's,
+-- not the list's ("Gagazet - Mountain Gate", "Kilika - Tavern"). Bevelle has no plain row there (its row is the
+-- Highbridge). Anything else: the key, capitalised.
+local REGION_ROW = {
+  baaj = 1, besaid = 2, kilika = 3, luca = 4, miihen = 5, djose = 6, moonflow = 7, guadosalam = 8,
+  thunder = 9, macalania = 10, bikanel = 11, calm = 13, gagazet = 14, zanarkand = 15, sin = 16,
+  omega = 17, mushroom = 21,
+}
+local REGION_WORD = { bevelle = "Bevelle" }
+
+local function region_name(key)
+  local name = REGION_ROW[key] and DEST_NAME[REGION_ROW[key]] or REGION_WORD[key]
+  if name then return name end
+  return (string.gsub(key, "_", " "):gsub("^%l", string.upper))
+end
 
 -- The nine discoverable destinations' names, from the game's own text (API 17; the host caches the list until the
 -- save's mask or the language changes, so the join is rebuilt only when the list itself changes).
