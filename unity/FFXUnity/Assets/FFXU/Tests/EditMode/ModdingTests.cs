@@ -1046,6 +1046,9 @@ end)", Toml("lt", 9));
                 "with no player found there is no place to draw");
             Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: false), Is.False,
                 "the minimap setting still turns the picture off");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: true, sceneHeld: true), Is.False,
+                "a scene the game holds through a hidden walker hides the minimap on purpose");
+            Assert.That(MapView.ShowsMinimap(s, true, hasPlayer: true, settingsOn: true), Is.False, "a menu hides it");
             var battle = FieldSnapshot(); battle.World.PlayerControl = false; battle.World.Battle = true;
             Assert.That(MapView.ShowsMinimap(battle, false, hasPlayer: true, settingsOn: true), Is.False,
                 "no field room, no minimap");

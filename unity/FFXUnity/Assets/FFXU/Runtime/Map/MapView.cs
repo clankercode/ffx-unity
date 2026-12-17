@@ -45,6 +45,10 @@ namespace FFXU.Runtime.RoomMap
             && (Instance._picture == null || (Instance._picture.style.display != DisplayStyle.None
                 && Instance._picture.resolvedStyle.display != DisplayStyle.None));
 
+        /// <summary>The player turned the minimap off in the settings (lane B526 review: a mod window under it must not keep
+        /// the place of a minimap that is not coming back). False while no map view exists.</summary>
+        internal static bool MinimapSettingOff => Instance != null && !Instance.Settings.Enabled;
+
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
         private const float NearLift = 9, FarLift = 34;
@@ -353,7 +357,7 @@ namespace FFXU.Runtime.RoomMap
             // Lane B526: the passive picture follows ShowsMinimap (field + player + setting), not control:
             // a field event that takes control (talks, lightning strikes) keeps the minimap where it was.
             // Opening/clicking the room map still goes through `available` above.
-            bool wanted = ShowsMinimap(s, menu, hasPlayer, settings.Enabled) || _state.Active && available;
+            bool wanted = ShowsMinimap(s, menu, hasPlayer, settings.Enabled, SceneHold.Holds) || _state.Active && available;
             _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
             if (!available && !_state.Active) _snap = true;
             if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings, menu); return; }
@@ -455,8 +459,8 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         /// <summary>Lane B526: whether the passive minimap picture shows this frame. Unlike opening the room
         /// map, it needs no player control — only a field room, a player to centre on, and the setting.</summary>
-        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn)
-            => FieldAllows(s, menu) && hasPlayer && settingsOn;
+        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn, bool sceneHeld = false)
+            => FieldAllows(s, menu) && hasPlayer && settingsOn && !sceneHeld; // (review: a held scene hides the game's minimap on purpose)
 
         internal static bool FieldAllows(Snapshot s, bool menu)
         {
