@@ -2234,12 +2234,15 @@ or over ssh on x-left; it carries no secrets and no paths outside the run folder
 reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
 A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
 removed after that stops the channel (a warning line in the player's log, nothing more is read),
-and a channel folder that is itself a symlink keeps the channel off. The client never writes over
-a request the player has not taken: an eval waits 30 s for it, then refuses and leaves it there;
-only `stop`'s quit request replaces one (after 5 s). On x-left the same rules run in one `sh -c`
-script (`umask 077`, noclobber, a rename).
+one that does not parse is dropped with a line in the same log, and a channel folder that is
+itself a symlink keeps the channel off. The client never writes over a request the player has not
+taken: an eval waits 30 s for it, then refuses and leaves it there; only `stop`'s quit request
+replaces one (after 5 s). It takes its reply and removes it on both hosts (on x-left a poll is one
+ssh call every 250 ms). On x-left the same write rules run in one `sh -c` script (`umask 077`,
+noclobber, a rename).
 
-A session is an automated run: mods, the bundled ones included, are off unless `start` gets
+A session is an automated run on a developer save (`--devsave N`, default 7; `0` is refused): mods,
+the bundled ones included, are off unless `start` gets
 `-- --mods`. `ffxu.dev.pause(true)` holds the pause across calls until `pause(false)` or exit; a
 `ffxu.request.pause(true)` lasts its call (a call ends as a stopped mod ends: what its script asked
 the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`

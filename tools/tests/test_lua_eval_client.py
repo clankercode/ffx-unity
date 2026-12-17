@@ -30,7 +30,7 @@ class ClientCase(unittest.TestCase):
         self.run = base / "run" / "data"
         self.run.mkdir(parents=True)
         self.procs = []
-        self.names = ("SESSION_FILE", "_launcher", "UNTAKEN_WAIT_S", "QUIT_WAIT_S", "LAUNCHER_WAIT_S")
+        self.names = ("SESSION_FILE", "_launcher", "UNTAKEN_WAIT_S", "QUIT_WAIT_S", "LAUNCHER_WAIT_S", "xleft")
         self._saved = {name: getattr(client, name, None) for name in self.names}
         self._saved["subprocess.run"] = subprocess.run
         client.SESSION_FILE = str(base / "client-session.json")
@@ -139,6 +139,11 @@ class RequestFileTests(ClientCase):
         self.assertIsNone(channel.read_resp("abc123"))
         self.assertFalse(os.path.lexists(self.file("resp-abc123.json")))
 
+    def test_a_channel_folder_the_client_makes_is_this_users_alone(self):
+        self.assertFalse(os.path.lexists(self.run / "lua-eval"))
+        self.channel().write_req({"id": "abc"})
+        self.assertEqual(stat.S_IMODE((self.run / "lua-eval").stat().st_mode), 0o700, "0700 like the player makes it")
+
     def test_an_eval_over_an_untaken_request_is_refused_and_fails_at_once(self):
         self.plant("req.json")
         started = time.time()
@@ -193,10 +198,29 @@ class RemoteScriptTests(ClientCase):
         self.assertFalse(os.path.islink(self.file("req.json")))
         self.assertEqual(json.loads(self.file("req.json").read_text(encoding="utf-8")), {"id": "abc"})
 
+    def test_the_reply_is_taken_once_and_nothing_is_left_behind(self):
+        self.plant("resp-abc123.json", '{"ok":true}')
+        channel = self.channel("x-left")
+        self.assertEqual(channel.read_resp("abc123"), '{"ok":true}')
+        self.assertIsNone(channel.read_resp("abc123"), "taken: it cannot be read a second time")
+        self.assertFalse(os.path.lexists(self.file("resp-abc123.json")))
+
+    def test_no_reply_yet_is_no_answer_and_no_error(self):
+        self.file("resp-abc123.json").parent.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(self.channel("x-left").read_resp("abc123"))
+        self.file("resp-abc123.json").write_text("", encoding="utf-8")
+        self.assertIsNone(self.channel("x-left").read_resp("abc123"))
+        self.assertTrue(os.path.lexists(self.file("resp-abc123.json")), "an empty file is not taken for a reply")
+
 
 class SessionTests(ClientCase):
     def session(self, pid):
         return {"host": "x-boss", "run_dir": str(self.run), "stamp": "test", "launcher_pid": pid, "idle": 0}
+
+    def test_start_is_refused_without_a_developer_save(self):
+        client.xleft = lambda *args, **kw: self.fail("no player is launched")
+        with self.assertRaisesRegex(RuntimeError, "developer save"):
+            client.do_start("x-boss", 600, 0, [])
 
     def test_a_launcher_that_exited_and_waits_to_be_reaped_counts_as_gone(self):
         p = subprocess.Popen(["true"])
