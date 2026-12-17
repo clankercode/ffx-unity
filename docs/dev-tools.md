@@ -2207,7 +2207,7 @@ tools/lua.sh start [--host x-boss|x-left] [--idle SEC] [--devsave N] [-- player-
 tools/lua.sh [--host H] [--run DIR] [--budget MS] [--timeout MS] [--session NAME] 'code'
 tools/lua.sh -f probe.lua        # or: cat probe.lua | tools/lua.sh
 tools/lua.sh once [--host H] 'code'   # boot, eval, quit (one-off probes)
-tools/lua.sh stop                # quit request, then the recorded PID
+tools/lua.sh stop                # quit request, then a wait on the recorded launcher PID
 ```
 
 `start` syncs the player and launches it hidden through `tools/xleft.sh run --headless` with
@@ -2224,7 +2224,10 @@ or over ssh on x-left; it carries no secrets and no paths outside the run folder
 reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
 A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
 removed after that stops the channel (a warning line in the player's log, nothing more is read),
-and a channel folder that is itself a symlink keeps the channel off.
+and a channel folder that is itself a symlink keeps the channel off. The client never writes over
+a request the player has not taken: an eval waits 30 s for it, then refuses and leaves it there;
+only `stop`'s quit request replaces one (after 5 s). On x-left the same rules run in one `sh -c`
+script (`umask 077`, noclobber, a rename).
 
 A session is an automated run: mods, the bundled ones included, are off unless `start` gets
 `-- --mods`. `ffxu.dev.pause(true)` holds the pause across calls until `pause(false)` or exit; a
@@ -2232,7 +2235,9 @@ A session is an automated run: mods, the bundled ones included, are off unless `
 the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`
 raise, and so does a `wait_until` that times out with an erroring condition (the message names the
 error). A chunk that returns nothing answers `value: null`. A named session table is small data: its
-copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table).
+copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
+cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
+name past that is refused; a name in use still works).
 
 `ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
 native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
@@ -2255,6 +2260,11 @@ Worked examples (no game-derived output shown):
 
 Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
 in `docs/lanes/RULES.md` ("Probe with lua.sh").
+
+**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget, the wait shapes, the
+channel files, the caps), and the client's own `python3 -I tools/tests/test_lua_eval_client.py`
+(22 tests: the request and reply files, the x-left script under the local `sh`, start/stop/once
+with stand-in launchers; no player and no ssh).
 
 ## Atel scripts viewer & live debugger
 
