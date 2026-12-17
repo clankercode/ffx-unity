@@ -454,14 +454,26 @@ tools/test-box.sh (not published) fetch <stamp>/data/r5
   line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
 - Lane B488, `--ragdoll-afloat`'s hold in numbers: every 0.25 s it logs where the body's hips are drawn and how far
   they are turned from the start (`afloat trace <model> battler N: <s> s hips (x, y, z) turned <deg>° ..., asleep and
-  swaying` or `simulated`), a still every 2 s from 1 s (`afloat-bN-01s` to `afloat-bN-09s`, then `afloat-bN-end`), and at
-  the end one `afloat` line: the sway's size (the hips' way about their mean, level, rms, in units and in body sizes),
-  the farthest they are from where the hold began, their mean turn rate and for how much of the hold the body was asleep
-  and swaying. `--ragdoll-sway=sim` keeps a settled underwater body awake and simulated, as before B488, only to compare:
+  swaying` or `simulated`, then what kept a simulated body so: still settling, its joints' limits easing, a wave coming
+  for it, or a pusher's capsules within reach of its), a still every 2 s from 1 s (`afloat-bN-01s` to `afloat-bN-09s`,
+  then `afloat-bN-end`), and at the end one `afloat` line: the sway's size (the hips' way about their mean, level, rms,
+  in units and in body sizes), the farthest they are from where the hold began, their mean turn rate, for how much of
+  the hold the body was asleep and swaying, and of the rest what kept it simulated. `--ragdoll-sway=sim` keeps a settled
+  underwater body awake and simulated, as before B488, only to compare:
   run the census with and without it and set the two `afloat` lines side by side (the sway's size is the same within 20%).
+  Every 2 s an `afloat joints <model> battler N` line gives the root's turn in each joint it has with a child of its
+  own (swing and twist from the rest pose against the joint's limits), as drawn and as the bodies are. Under
+  `--ragdoll-sway=sim` the census also keeps, beside each simulated body, three sways it would be drawn by had it fallen
+  asleep (by the share its own inertia gives, at 0.28 and at 0.6): every 0.25 s an `afloat shadow <model> battler N:
+  <s> s` line gives the root's turn from the step the body would have slept, simulated and drawn at each share, and at
+  the end one `afloat shadow <model> battler N: over N samples` line gives, for each share, the mean and most degrees
+  between the drawn root and the simulated one, where each ends, and the hips' sway and greatest distance beside the
+  simulated body's. Judge a drawn sway by these, in one run: two runs settle into different poses, so their `afloat`
+  lines differ by a few degrees before any change.
   Under water a body now sleeps where it floats once it has been about its rest height for a second and nothing reaches
   it, and is drawn swaying in the current (`Runtime/Battle/Ragdolls/README.md`); with every body asleep no physics step
-  is made. The `--ragdoll-cost` lines say for how many of the floating bodies' steps each was asleep and swaying.
+  is made. The `--ragdoll-cost` lines say for how many of the floating bodies' steps each was asleep and swaying, and of
+  the rest what kept each simulated.
 - `--ragdoll-verify` (lane B278) checks every ragdoll body, capsule, joint and the floor before each physics step and logs the first bad value with its owner (`ffx ragdolls: verify: <model>#<slot> body <n> (bone <name>): at (NaN, ...)`, at most 24 a session). Off, it costs nothing. The guard itself (`RagdollGuard`) is always on: a rig PhysX can't take is dropped and the fighter keeps the game's own pose (`ffx ragdolls: ... left to the game's own pose`). `--ragdoll-guard=off` turns it off, only to reproduce a crash with `--ragdoll-verify`.
 
 ## Shadows check
