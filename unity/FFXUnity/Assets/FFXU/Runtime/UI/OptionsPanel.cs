@@ -34,6 +34,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] AaNoMsaaLabels = { "Off", "FXAA", "SMAA" };
         private static readonly string[] BusSpeedLabels = { "Normal", "Game speed" };
         private static readonly string[] EscMusicLabels = { "Keeps playing", "Pauses" };
+        private static readonly string[] SoundtrackLabels = { "Arranged", "Original" };
         private static readonly string[] RagdollLabels = { "Classic", "Ragdoll" };
         private static readonly string[] SensorLabels = { "Off", "Always on" };
         private static readonly string[] PickupsLabels = { "Classic message", "Toast" };
@@ -70,6 +71,9 @@ namespace FFXU.Runtime.UI
         private bool _choicesAnimating;
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
+        // lane B517 (soundtrack-toggle): the save's soundtrack and its pending frame-boundary switch
+        private SoundtrackToggle.State _soundtrackState = SoundtrackToggle.State.Unavailable("the game is not running");
+        private long _soundtrackTicket;
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
         private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
@@ -113,6 +117,7 @@ namespace FFXU.Runtime.UI
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal PcMenuChoiceRow Choice; // lane B318 / B357: the button row (a button per choice)
             internal Func<string> StatusText; // lane B357: disabled/override reason shown as note & returned by TryRowTextForTest
+            internal Func<string> DescriptionWhen; // lane B517: live description text (updated in Refresh)
             internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
             internal PcMenuModCard.SettingEntry ModSetting; // lane B357: non-null for an inner setting row
             internal string Name, Value, Text, Override, Description;
@@ -464,6 +469,12 @@ namespace FFXU.Runtime.UI
                     EscMusicChanged?.Invoke();
                 }, commandLine: EscMusicOverridden,
                 statusText: () => EscMusicOverridden ? EscMusicText(EscMusicPausedEffective(), true) : null);
+            // lane B517 (soundtrack-toggle): the save's soundtrack (0 Arranged, 1 Original), read on open; switches the music now
+            ChoiceRow(AudioPage, "Soundtrack", SoundtrackLabels, () => _soundtrackState.Value,
+                i => ChangeSoundtrack(i),
+                enabledWhen: () => _soundtrackState.Available,
+                descriptionWhen: () => SoundtrackToggle.Describe(_soundtrackState),
+                description: SoundtrackToggle.AvailableText);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
                 + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
@@ -807,10 +818,10 @@ namespace FFXU.Runtime.UI
             _pages[page].Add(label);
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null, string description = null)
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null, string description = null, Func<string> descriptionWhen = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
-            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine };
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine, DescriptionWhen = descriptionWhen };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
@@ -877,7 +888,7 @@ namespace FFXU.Runtime.UI
         private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write,
             int split = -1, string overrideArg = null, bool commandLine = false, Func<bool> visible = null,
             bool enabled = true, Func<bool> enabledWhen = null, Func<string> statusText = null, bool wheelSteps = false,
-            string description = null)
+            string description = null, Func<string> descriptionWhen = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
             var row = new Row
@@ -889,6 +900,7 @@ namespace FFXU.Runtime.UI
                 Enabled = initialEnabled,
                 CommandLine = commandLine,
                 StatusText = statusText,
+                DescriptionWhen = descriptionWhen,
             };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             row.Choice = new PcMenuChoiceRow(_pages[page], name, labels, read, write, split, row.Override, index => PickChoice(page, row, index), wrap: true, wheelSteps: wheelSteps);
@@ -1208,6 +1220,7 @@ namespace FFXU.Runtime.UI
             _open = true;
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
+            RefreshSoundtrackState(); // lane B517: each open reads the save's soundtrack again
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
             if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
             else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
@@ -1227,9 +1240,59 @@ namespace FFXU.Runtime.UI
         {
             Move(_stack, true);
             ShowPage(_page, false); _page = page; _row = FirstEnabled(page); _inRows = false; ShowPage(_page, true);
+            if (page == AudioPage)
+            {
+                RefreshSoundtrackState(); // lane B517: the page's save value may have changed while closed (config menu, load)
+                Refresh(AudioPage, false, animate: false);
+            }
             Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
             if (_prefs.SettingsPage != page) { _prefs.SettingsPage = page; Persist(false); } // lane B182: remembered
         }
+        /// <summary>Lane B517: re-reads the save's soundtrack value and whether the switch can run (unless a switch is pending).</summary>
+        private void RefreshSoundtrackState()
+        {
+            if (_soundtrackTicket > 0) return;
+            _soundtrackState = SoundtrackToggle.Read();
+        }
+        /// <summary>Lane B517: the Soundtrack row's write: 0 Arranged, 1 Original. Queues the game-thread switch now.</summary>
+        private void ChangeSoundtrack(int index)
+        {
+            if (_soundtrackTicket > 0) return;
+            index = index == 0 ? 0 : 1;
+            if (SoundtrackToggle.ProbeSetForTest)
+            {
+                SoundtrackToggle.ApplyCallsForTest++;
+                SoundtrackToggle.AppliedIndexForTest = index;
+                SoundtrackToggle.ProbeForTest = new SoundtrackToggle.State { Value = index, Available = true, Reason = "" };
+                _soundtrackState = SoundtrackToggle.ProbeForTest;
+                return;
+            }
+            SoundtrackToggle.State before = _soundtrackState;
+            _soundtrackState.Value = index;
+            long ticket = SoundtrackToggle.Apply(index);
+            if (ticket <= 0)
+            {
+                _soundtrackState = before;
+                return;
+            }
+            _soundtrackTicket = ticket;
+        }
+        /// <summary>Lane B517: polls a pending soundtrack switch; when the game thread answers, re-reads the state.</summary>
+        private void TickSoundtrack()
+        {
+            if (_soundtrackTicket <= 0) return;
+            FfxGame.GrantState st = SoundtrackToggle.Poll(_soundtrackTicket, out bool ok, out int saveByte, out string error);
+            if (st == FfxGame.GrantState.Pending) return;
+            _soundtrackTicket = 0;
+            if (st == FfxGame.GrantState.Unknown) _soundtrackState = SoundtrackToggle.State.Unavailable("the game did not answer");
+            else
+            {
+                _soundtrackState = SoundtrackToggle.Read();
+                if (ok) _soundtrackState.Value = saveByte == 1 ? 1 : 0;
+            }
+            Refresh(AudioPage, false, animate: false);
+        }
+
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
         internal void ShowPageForWarmUp(int page)
         {
@@ -1489,6 +1552,15 @@ namespace FFXU.Runtime.UI
                         var disp = vis ? DisplayStyle.Flex : DisplayStyle.None;
                         row.Element.style.display = disp;
                         if (row.DescriptionLabel != null) row.DescriptionLabel.style.display = disp;
+                    }
+                }
+                if (row.DescriptionWhen != null)
+                {
+                    string desc = row.DescriptionWhen();
+                    if (desc != row.Description)
+                    {
+                        row.Description = desc;
+                        if (row.DescriptionLabel != null) row.DescriptionLabel.text = desc;
                     }
                 }
                 if (row.Choice != null)
@@ -2630,6 +2702,7 @@ namespace FFXU.Runtime.UI
                 if (_modsAnimating) TickModCards(now);
                 if (_choicesAnimating) TickChoiceRows(now);
             }
+            if (open) TickSoundtrack(); // lane B517: a pending soundtrack switch's answer
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280, B395: held drag applies on release only
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
