@@ -2878,7 +2878,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
-     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     menu. Top left shows where you are ("FFX|Unity" alone at the root page, "FFX|U › Settings › Display" further in); click a higher level to go back up. Top
      right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
      something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
      page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
@@ -3151,6 +3151,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the red glow around the word fades out evenly on all four sides, with no straight edge cutting it off at the
      top, bottom or ends.
      Result:
+
+### 449. B495 brand-crumb: the menus' name is FFX|Unity / FFX|U
+Build: the first build with B495. Press Esc: the menu's top left reads **FFX|Unity**. Open Settings (or Saves, Special
+features): the path reads **FFX|U › Settings › …**. Clicking FFX|U goes back to the first page. Also look at the
+first-run setup screen's title (FFX|Unity). Say if you want a different style (spacing, a thin bar, colours).
 
 ## Done
 
