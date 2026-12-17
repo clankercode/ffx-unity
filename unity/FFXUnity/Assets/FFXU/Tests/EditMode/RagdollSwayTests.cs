@@ -242,6 +242,38 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheWayBetweenTwoRigsIsMeasuredBetweenTheirCapsulesAsTheyStand()
+        {
+            using var a = new Afloat(6);
+            Assert.That(a.Sleeps(), Is.True, "asleep to begin with");
+            var (pusher, bones, _) = GuardRig(a.Scene, true);
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            float reach = RagdollDirector.Reach * pusher.Size;
+            // a standing model off toward the floating body's feet: the way between them is what is left of the 40 units
+            // between their hips once the feet and the model's legs are taken off, and it grows as the model steps back
+            bones[0].parent.position = new Vector3(40f, 0, 0);
+            pusher.Follow(true, 1);
+            float far = a.Rig.Gap(pusher);
+            Assert.That(far, Is.InRange(40f - .6f * a.Rig.Size - .3f * pusher.Size, 40f - .3f * a.Rig.Size - .1f * pusher.Size), "most of the way between their hips");
+            Assert.That(a.Rig.Gap(pusher, reach), Is.EqualTo(reach).Within(1e-3f), "asked whether anything is within reach: nothing is");
+            Assert.That(RagdollDirector.Reaches(pusher, a.Rig, a.Hips), Is.False, "so the body is not kept awake");
+            bones[0].parent.position = new Vector3(24f, 0, 0);
+            pusher.Follow(true, 1);
+            Assert.That(far - a.Rig.Gap(pusher), Is.EqualTo(16f).Within(.5f), "16 units nearer: 16 units less way between them");
+            // stepped nearer until its capsules are half the reach from the body's: the way itself, the same from either side
+            float x = 24f;
+            while (x > 0 && a.Rig.Gap(pusher) > .5f * reach) { x -= .25f; bones[0].parent.position = new Vector3(x, 0, 0); pusher.Follow(true, 1); }
+            float space = a.Rig.Gap(pusher, reach);
+            Assert.That(space, Is.GreaterThan(0f).And.LessThanOrEqualTo(.5f * reach), "within reach, touching nothing");
+            Assert.That(pusher.Gap(a.Rig, reach), Is.EqualTo(space).Within(1e-3f), "the same from the pusher's side");
+            Assert.That(RagdollDirector.Reaches(pusher, a.Rig, a.Hips), Is.True, "so the body would be kept awake");
+            // a body asleep and swaying is taken where it is drawn: drawn 2 units toward the pusher, nearer by no more than that
+            a.Rig.Sway.Offset = a.Rig.Sway.WasOffset = new Vector3(2f, 0, 0);
+            Assert.That(a.Rig.Gap(pusher), Is.GreaterThan(space - reach).And.LessThan(space), "where it is drawn");
+        }
+
+        [Test]
         public void APusherThatComesToABodyWakesItBeforeItTouchesIt()
         {
             using var a = new Afloat(6);
@@ -272,9 +304,11 @@ namespace FFXU.Tests
                 if (!a.Rig.Asleep) { woke = i; gap = Flat(pusher.Parts[0].Target - a.Hips); }
             }
             Assert.That(woke, Is.GreaterThanOrEqualTo(0), "the pusher wakes the body");
-            float reach = RagdollDirector.Reach * (pusher.Size + a.Rig.Size);
-            Assert.That(gap, Is.GreaterThan(18f), "while its capsules are still more than a body from the body's");
-            Assert.That(gap, Is.LessThanOrEqualTo(reach + 2f), $"as soon as they reach it ({reach:F0} units)");
+            // it wakes with the pusher's capsules within reach of the body's and touching none of them: the step they came within it
+            float reach = RagdollDirector.Reach * pusher.Size, space = a.Rig.Gap(pusher);
+            Assert.That(space, Is.GreaterThan(0f), "before anything touches it");
+            Assert.That(space, Is.LessThanOrEqualTo(reach + .2f), "as soon as the pusher's capsules are within reach");
+            Assert.That(space, Is.GreaterThan(reach - 1f), "no later than the step they came within it");
             Assert.That(a.Sleeping, Is.False, "and it is simulated again before anything touches it");
             // it walks on into the body: the body is shoved aside, as a floating body always was
             var before = a.Hips;
@@ -289,17 +323,33 @@ namespace FFXU.Tests
         public void ABodyDoesNotSleepWhileAPusherIsNearOrAWaveIsComing()
         {
             using var a = new Afloat(6);
+            Assert.That(a.Sleeps(), Is.True, "asleep to begin with");
             var (pusher, bones, _) = GuardRig(a.Scene, true);
             pusher.Reach(true);
             Physics.SyncTransforms();
             a.Pushers.Add(pusher);
-            // a pusher standing most of the way to its reach off: within reach, touching nothing
-            float reach = RagdollDirector.Reach * (pusher.Size + a.Rig.Size);
-            bones[0].parent.position = new Vector3(.8f * reach, 0, 0);
+            // woken by hand, with a pusher standing beside its hips: its capsules within reach of the body's (half the reach
+            // between them), touching nothing, keeping its place beside them while the body sways in the current
+            a.Rig.Rouse();
+            float reach = RagdollDirector.Reach * pusher.Size;
+            var hips0 = a.Rig.Parts[0].Body.position;
+            float z = 12f;
+            bones[0].parent.position = new Vector3(hips0.x, 0, hips0.z + z);
             pusher.Follow(true, 1);
-            for (int i = 0; i < 60 * 8; i++) { pusher.Follow(true, 1); a.Step(); }
+            while (z > 0 && a.Rig.Gap(pusher) > .5f * reach) { z -= .25f; bones[0].parent.position = new Vector3(hips0.x, 0, hips0.z + z); pusher.Follow(true, 1); }
+            var beside = bones[0].parent.position;
+            void Beside()
+            {
+                var hips = a.Rig.Parts[0].Body.position;
+                bones[0].parent.position = beside + new Vector3(hips.x - hips0.x, 0, hips.z - hips0.z);
+                pusher.Follow(true, 1);
+            }
+            Debug.Log($"B488 a pusher standing beside the body's hips: its capsules {a.Rig.Gap(pusher):F2} units from the body's (the reach {reach:F2})");
+            Assert.That(a.Rig.Gap(pusher), Is.GreaterThan(0f).And.LessThanOrEqualTo(.5f * reach), "within reach, touching nothing");
+            for (int step = 0; step < 60 * 4 && a.Rig.Sway.Calm < RagdollSway.CalmSeconds; step++) { Beside(); a.Step(); }
+            for (int again = 0; again < 30; again++) { Beside(); a.Step(); }
             Assert.That(a.Rig.Sway.Calm, Is.GreaterThanOrEqualTo(RagdollSway.CalmSeconds), "it has floated calmly long enough to sleep");
-            Assert.That(a.Rig.Asleep, Is.False, "but it does not while a pusher is near enough to touch it");
+            Assert.That(a.Rig.Asleep, Is.False, "but it does not while a pusher's capsules are within reach of its");
             // the pusher goes out of reach: it sleeps
             pusher.Reach(false);
             Assert.That(a.Sleeps(4), Is.True, "and does once nothing is near");
