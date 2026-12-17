@@ -160,6 +160,8 @@ namespace FFXU.Runtime.UI
         /// <summary>0 (no glass) to 1 (the glass in full), before easing.</summary>
         internal float GlassFade => _fade;
         internal float GlassTarget => _fadeTarget;
+        /// <summary>Lane B504, for the results clip log: the dim layer's current alpha (-1 until it is first set).</summary>
+        internal float DimAlpha => _dimAlpha;
         /// <summary>True when using a pre-captured source frame (lane B50: battle results).</summary>
         internal bool HasSource => _source != null && _source.rt != null;
         /// <summary>For cost measurements (lane B50): the caustic glass's blur pass (null until created).</summary>
