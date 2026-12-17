@@ -702,11 +702,35 @@ namespace FFXU.Tests
             return b;
         }
 
-        private static SweepPlan Auto(SphereGridBoard b)
+        private static AutoFillPlan Auto(SphereGridBoard b) => SphereGridPlanner.PlanAutoFill(b, 0);
+
+        [Test]
+        public void AutoFillExplainsWhatPreventsTheNextActivation()
         {
-            var method = typeof(SphereGridPlanner).GetMethod("PlanAutoFill", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.That(method, Is.Not.Null, "Missing multi-leg planner");
-            return (SweepPlan)method!.Invoke(null, new object[] { b, 0 });
+            var b = AutoBoard(0, 1, 0, KindEmpty, KindEmpty, KindStr4);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            Assert.That(Auto(b).Stop, Is.EqualTo(AutoFillStop.Levels));
+            b.Characters[0].SlvAvail = 1;
+            b.Spheres[0].Count = 0;
+            var shortPlan = Auto(b);
+            Assert.That(shortPlan.Stop, Is.EqualTo(AutoFillStop.Stock));
+            Assert.That(shortPlan.MissingItem, Is.EqualTo(ItemPower));
+            b.Nodes[2].ActMask = 1;
+            Assert.That(Auto(b).Stop, Is.EqualTo(AutoFillStop.NothingReachable));
+        }
+
+        [Test]
+        public void AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks()
+        {
+            var b = AutoBoard(3, 1, 1, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindLock2, KindLock3, KindStr4);
+            for (ushort i = 0; i < 7; i++) b.AddLink(i, (ushort)(i + 1), travelled: (byte)(i < 4 ? 1 : 0));
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.EqualTo(3));
+            Assert.That(plan.AllLights.Count, Is.EqualTo(1));
+            Assert.That(plan.KeysUsed, Is.EqualTo(new[] { 0, 0, 1, 1, 0 }));
+            b.Characters[0].SlvAvail = 2;
+            Assert.That(Auto(b).Stops, Is.Empty, "no speculative movement or keys");
         }
 
         [TestCase(1, 0)]
