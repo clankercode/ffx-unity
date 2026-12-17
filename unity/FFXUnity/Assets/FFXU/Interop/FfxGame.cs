@@ -456,7 +456,32 @@ namespace FFXU.Interop
             }
             catch (EntryPointNotFoundException) { return null; }
         }
-        public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
+        /// <summary>Lane B496: the prefix of a note in the native request results that is not an answer to a request
+        /// (a developer-save boot's sphere-grid rebuild line, native <c>devboot.rs</c>).</summary>
+        public const string DevBootNotePrefix = "devboot: ";
+        /// <summary>Whether a native request-result line is a note rather than a request's answer.</summary>
+        public static bool IsDevBootNote(string line) =>
+            line != null && line.StartsWith(DevBootNotePrefix, StringComparison.Ordinal);
+        /// <summary>The request answers in <paramref name="lines"/>, in order, leaving out the notes
+        /// (<see cref="IsDevBootNote"/>).</summary>
+        public static string[] RequestAnswers(string[] lines)
+        {
+            if (lines == null || lines.Length == 0) return lines ?? Array.Empty<string>();
+            int keep = 0;
+            for (int i = 0; i < lines.Length; i++)
+                if (!IsDevBootNote(lines[i])) keep++;
+            if (keep == lines.Length) return lines;
+            var answers = new string[keep];
+            int at = 0;
+            for (int i = 0; i < lines.Length; i++)
+                if (!IsDevBootNote(lines[i])) answers[at++] = lines[i];
+            return answers;
+        }
+        /// <summary>Answers to the requests made so far (in order), draining the native queue. Notes such as a
+        /// developer-save boot's rebuild line (<see cref="DevBootNotePrefix"/>) are left out: they stay in the
+        /// native log only (lane B496).</summary>
+        public string[] RequestResults() =>
+            RequestAnswers(ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n))));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
         /// not Unity's DSP buffer), and the rate the mix is stretched at now (1: as it is): a stock movie's picture is

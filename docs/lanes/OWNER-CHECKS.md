@@ -3157,6 +3157,11 @@ Build: the first build with B495. Press Esc: the menu's top left reads **FFX|Uni
 features): the path reads **FFX|U › Settings › …**. Clicking FFX|U goes back to the first page. Also look at the
 first-run setup screen's title (FFX|Unity). Say if you want a different style (spacing, a thin bar, colours).
 
+### 450. B498 subtitle-speaker-badge: "Subtitle speaker" defaults to Badge
+Build: the first build with B498. Talk to someone: the speaker's name on subtitles is a **Badge**. Settings ›
+Interface › Subtitle speaker reads Badge (your old saved Tinted, the old default, moved to Badge once; a style you
+pick from now on stays).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -72,3 +72,19 @@ Owner request 12-17: the project's name stylized, `FFX|Unity` alone on the Esc/S
 crumbs follow (decided inside ShellHeader.Crumbs, so every shell page gets it); setup wordmark long form. MiniMax-flash
 lane; lead review: land with follow-ups, no fixes (119/119, live esc-shell PASS, lead looked at the pictures, including
 the first-run setup screen's FFX|Unity wordmark). Owner check 449. No open follow-ups.
+
+## B496 devboot-followups: LANDED 44e626106 (lane c918a95ed)
+B490 follow-ups 1 and 2 (closes them; 3 is B500 release-checks-2). (A) `--shadow` saveLoad on a developer-save boot
+no longer compares the six party fields the rebuild writes (max HP/MP, stats, merged commands, current HP/MP clamped):
+they are unsupported with a MsSetSaveParam reason; every other party field is still compared. (B) The rebuild's three
+native lines start `devboot: ` and `FfxGame.RequestResults()` drops them centrally, so every reader gets request
+answers only (RoomWarpSelfTest, ShadowHarness, ...). Red tests first (native + EditMode). glm-5.3-flash lane (moved
+from DeepSeek-Flash); lead review: land with follow-ups, no fixes. Native 1058/0/4, EditMode 143/143; live devsave 108
+shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. Follow-ups:
+1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
+2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
+
+## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
+Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
+fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
+5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.

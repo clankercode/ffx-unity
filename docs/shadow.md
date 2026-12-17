@@ -62,7 +62,13 @@ does not pause the game: the developer save and battle requests are served at th
 
 Not compared (no native counterpart at that phase, or not in the snapshot): the save's previous map (the load's jump
 rewrites it), Atel storage-0 fields other than story progress, the message table and index (a window holds the
-expanded bytes, not where they came from), battle scripts (B68 reads them from memory only).
+expanded bytes, not where they came from), battle scripts (B68 reads them from memory only). On a developer-save boot
+the native core runs the game's load-path rebuild of the sphere grid totals on the frame the save block is copied in
+(`devboot.rs`: `eiAbmParaGet` ending in `MsSetSaveParamAll`, lane B490), so `saveLoad` does not compare the six party
+fields that writes in `ply_save` -- max HP, max MP, stats, the merged commands, and the current HP and MP it clamps to
+the rebuilt maximums -- with the save file; they are counted as unsupported with that reason. Every other party field
+(AP, total AP, sphere levels, limit gauge, weapon, armour, overdrive modes, name, joined) is still compared. The
+rebuild's own line is a `devboot:` note in the native request results, not a request answer (lane B496).
 
 ## What it has found
 
