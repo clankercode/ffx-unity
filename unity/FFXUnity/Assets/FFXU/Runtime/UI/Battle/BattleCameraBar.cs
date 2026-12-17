@@ -128,7 +128,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly VisualElement _tool, _bar;
         private readonly Label _indicator, _name, _keyCap, _padCap;
         private readonly Button _prev, _next, _auto, _free;
-        private readonly Label _freeKeyCap;
+        private readonly Label _freeKeyCap, _freeLabel;
         /// <summary>Lane B528: how many times the Free button was clicked (for the checks).</summary>
         internal int FreeClicks { get; private set; }
         private Key _shownFreeKey = (Key)(-1);
@@ -180,7 +180,10 @@ namespace FFXU.Runtime.UI.Battle
             _free = new Button { focusable = true, usageHints = UsageHints.DynamicColor, name = "battle-cameras-free" };
             _free.AddToClassList("cam-button");
             _free.AddToClassList("cam-free");
-            _free.text = "Free";
+            // Fix (lead 2): a label child beside the cap, like ArrowButton's glyph beside the next button's
+            // caps. Button.text would lay the cap over the built-in text ("F[F]e" at 1280x720).
+            _freeLabel = new Label { pickingMode = PickingMode.Ignore, name = "battle-cameras-free-label", text = "Free" };
+            _free.Add(_freeLabel);
             _free.tabIndex = 0;
             _freeKeyCap = Cap(_free, "battle-cameras-free-key");
             _shownFreeKey = FfxuKeys.KeyOf(FfxuAction.FreeCamera);
@@ -207,7 +210,7 @@ namespace FFXU.Runtime.UI.Battle
         internal string Indicator => _indicator.text;
         internal string Name => _name.text;
         /// <summary>Lane B528: the Free button's text ("Free" plus the bound key, as drawn).</summary>
-        internal string FreeText => _free.text + " " + _freeKeyCap.text;
+        internal string FreeText => _freeLabel.text + " " + _freeKeyCap.text;
         /// <summary>The Free button, for the checks.</summary>
         internal Button FreeButton => _free;
 

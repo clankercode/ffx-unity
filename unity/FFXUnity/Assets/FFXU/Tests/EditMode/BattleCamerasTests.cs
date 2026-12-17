@@ -71,7 +71,7 @@ namespace FFXU.Tests
             var bar = new BattleCameraBar(host.Root, new BattleCameras());
             var free = bar.Tool.Q<Button>("battle-cameras-free");
             Assert.That(free, Is.Not.Null, "the Free button is on the bar");
-            Assert.That(free.text, Does.Contain("Free"));
+            Assert.That(free.Q<Label>("battle-cameras-free-label")?.text ?? "", Does.Contain("Free"), "the Free label child");
             Assert.That(free.Query<Label>().ToList().Any(l => l.name == "battle-cameras-free-key" && l.text == "F"),
                 Is.True, "the button shows the bound key");
             Assert.That(free.focusable, Is.True, "the bar's keyboard/pad cursor reaches it");
