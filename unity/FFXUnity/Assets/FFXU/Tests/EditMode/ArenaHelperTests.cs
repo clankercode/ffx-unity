@@ -272,8 +272,9 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        // The counter chip: the region's name and count under the minimap while a region is known; it
-        // hides outside regions.
+        // The counter chip: the region's name and count under the minimap while the room lies in a
+        // region (area 2+); it hides outside them, including a town whose room read still resolved
+        // (known with area 0).
         [Test]
         public void ArenaHelperTheCounterChipShowsTheRegionAndHidesOutside()
         {
@@ -291,7 +292,13 @@ namespace FFXU.Tests
             Assert.That(chip.Items[0].Kind, Is.EqualTo(ModItemKind.Text));
             Assert.That(chip.Items[0].Text, Is.EqualTo("2/2"));
 
-            // a town: no region, the chip goes away
+            // a town whose room read still resolved: known with area 0, the chip hides
+            _state.ArenaRegionArea = 0;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(mod, "arena-counter"), Is.Null, "area 0 is outside the regions: the chip is gone");
+
+            // no region at all: the chip stays gone
             _state.ArenaRegionKnown = false;
             _state.ArenaRegionVersion++;
             host.Fire(ModEvent.ArenaRegionChanged);
