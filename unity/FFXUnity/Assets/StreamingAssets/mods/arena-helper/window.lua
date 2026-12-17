@@ -26,7 +26,8 @@
 -- or the setting turns on: no update or frame handler, no per-update work. Its [x] turns the
 -- "Arena window" setting off (close_setting): Settings > Mods turns it on again. Resizable: the lower
 -- right grip drags the size, and the place and size come back where they were left (remember, API 50);
--- the minimum (200x200) keeps every tab at three full card rows.
+-- the minimum (200x260) keeps every tab at three full card rows (200 tall fit only
+-- two of the runtime-rendered rows; the editor measured finer — the live runs set the rule).
 
 local ID = "arena"
 local TITLE = "Monster Arena"
@@ -222,7 +223,7 @@ local function draw()
     title = TITLE, anchor = "top_right", y = 56, width = 260, height = 320,
     show = "field", avoid_hud = true,
     draggable = true, remember = true, closable = true, collapsible = true,
-    resizable = true, min_width = 200, min_height = 200, max_width = 520,
+    resizable = true, min_width = 200, min_height = 260, max_width = 520,
     close_setting = "window", -- the [x] turns "Arena window" (main.lua's setting) off
     on_close = function() drawn = nil end,
     items = items,
