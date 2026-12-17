@@ -971,7 +971,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool NavigationBlocked(bool focused, bool startupPackPending, int captors, bool pauseBlocking,
             bool mapActive, bool overlayFullOpen, bool holdAll) =>
-            !focused || startupPackPending || captors != 0 || pauseBlocking || mapActive || overlayFullOpen;
+            !focused || startupPackPending || captors != 0 || pauseBlocking || mapActive || overlayFullOpen || holdAll;
 
         /// <summary>
         /// The frame's input turn. <paramref name="focused"/>: the player's window has the focus. <paramref name="captured"/>:
