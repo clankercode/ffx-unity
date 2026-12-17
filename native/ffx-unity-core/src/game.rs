@@ -1766,10 +1766,11 @@ mod tests {
         assert!(pending.is_empty(), "taken once");
         assert_eq!(take_if_fits(&mut pending, 4096), "");
         // A long write shows its first bytes, then how many more there are.
-        assert_eq!(eval_hex(&vec![0xabu8; EVAL_HEX_SHOWN + 5]), format!("{}..(5 more)", "ab".repeat(EVAL_HEX_SHOWN)));
+        assert_eq!(eval_hex(&[0xabu8; EVAL_HEX_SHOWN + 5]), format!("{}..(5 more)", "ab".repeat(EVAL_HEX_SHOWN)));
         assert_eq!(eval_hex(&[1, 2, 3, 4]), "01020304");
     }
 
+    #[test]
     fn eval_rebase_only_allows_the_game_image() {
         assert_eq!(eval_rebase(ffx_bridge::IMAGE_BASE), Some(ffx_bridge::IMAGE_BASE));
         assert_eq!(eval_rebase(0x4400_0000), Some(0x4400_0000));
@@ -1807,7 +1808,7 @@ mod tests {
         assert!(eval_read_arena(&arena, false, 0x0040_1000, &mut out).unwrap_err().contains("development builds"));
         assert!(eval_write_arena(&arena, false, 0x0040_1000, &[1]).is_err());
         assert!(eval_read_arena(&arena, true, 0x0040_1000, &mut [0u8; EVAL_MAX_BYTES + 1]).is_err());
-        assert!(eval_write_arena(&arena, true, 0x0040_1000, &vec![0u8; EVAL_MAX_BYTES + 1]).is_err());
+        assert!(eval_write_arena(&arena, true, 0x0040_1000, &[0u8; EVAL_MAX_BYTES + 1]).is_err());
         assert!(eval_write_arena(&arena, true, 0x0040_1000, &[]).is_err());
         assert!(eval_read_arena(&arena, true, 0x003f_ffff, &mut out).unwrap_err().contains("outside the game image"));
         assert!(eval_write_arena(&arena, true, 0, &[1]).unwrap_err().contains("outside the game image"));
