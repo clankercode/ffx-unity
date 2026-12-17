@@ -275,6 +275,33 @@ namespace FFXU.Runtime.UI.SphereGrid
             return false;
         }
 
+        /// <summary>
+        /// Shared lock/key census (lane B508, extracted for lane B515): remaining locks per level
+        /// (1..4) in <paramref name="locks"/> and Key Spheres held per level in <paramref name="held"/>.
+        /// Arrays are indexed 1..4 (slot 0 unused); both are fully overwritten.
+        /// </summary>
+        internal static void CountLocksAndKeys(SphereGridBoard board, out int[] locks, out int[] held)
+        {
+            locks = new int[5];
+            held = new int[5];
+            if (board == null) return;
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                var sp = board.Spheres[i];
+                if (sp.IsKeySphere) held[sp.Special] += sp.Count;
+            }
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                if (!board.Nodes[i].Valid) continue;
+                if (!board.TryGetExactKind(board.Nodes[i].Kind, out var info)) continue;
+                if (info.IsLock)
+                {
+                    int level = info.LockLevel;
+                    if (level > 0) locks[level]++;
+                }
+            }
+        }
+
         /// <summary>True for ordinary basic activators (Power, Mana, Speed, Ability, Fortune — never Keys/Warp/Clear/Master/Creation).</summary>
         internal static bool IsOrdinaryActivator(BoardSphere sp) =>
             sp.Special == 0 && sp.Behaviour == 1 && sp.Range != 0x20;

@@ -83,7 +83,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>The tutorial's line under the help, when the game's tutorial controller runs this section.</summary>
         protected static string WithTutorial(string help, bool tutorial) =>
-            !tutorial ? help : help.Length == 0 ? TutorialPage.Hint : help + "\n" + TutorialPage.Hint;
+            !tutorial ? help : Text.HintLine.Joined(help, TutorialPage.Hint);
     }
 
     /// <summary>
@@ -93,7 +93,8 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// </summary>
     internal sealed class TutorialPage : ExtraMenuPage
     {
-        internal const string Hint = "Tutorial · Skip tutorial: End, L3 or the button";
+        /// <summary>A hint template (lane B509): its keys are tokens, named for the player's device and drawn as badges.</summary>
+        internal const string Hint = "Tutorial · Skip tutorial: [End], [L3] or the button";
 
         public override int Bit => ExtraMenusState.SlotTutorial;
         public override string Title => "Tutorial";
@@ -103,7 +104,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal override void Build(Snapshot s, IFieldMenuText text, FieldMenuRows rows)
         {
             string help = Help(text);
-            rows.Text = help.Length == 0 ? Hint : help + "\n" + Hint;
+            rows.Text = Text.HintLine.Joined(help, Hint);
         }
     }
 }
