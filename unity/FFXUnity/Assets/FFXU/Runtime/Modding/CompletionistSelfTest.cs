@@ -46,13 +46,17 @@ namespace FFXU.Modding
 
         // Lane B400 (--airship-completionist): the nav check lives here, in the Modding assembly, because it reads
         // ModRuntime (the Runtime asmdef must not reference FFXU.Modding); the airship self-test hands each cursor
-        // row over through its CompletionistNavCheck hook. devsave 108's checklist state at the two cursor rows of
-        // --airship-rows=1,6:
+        // row over through its CompletionistNavCheck hook. The titles are the game's own list row text, transcribed
+        // from the round-3 cursor census pictures (devsave 108, all 24 rows: .scratch/xleft/navdump/census-row*.png
+        // — the list text is baked into the game's 2D art, so the pictures are the only source) — never the mod's
+        // own model of a region name, which got five destinations wrong (Salvage Ship vs Baaj Temple, Bevelle vs
+        // Sin, Sanubia Desert vs Bikanel Island/Sanubia Sands, Macalania vs Lake Macalania,
+        // Cavern of the Stolen Fayth vs Mt. Gagazet). FirstRow is devsave 108's checklist state per region.
         private static string? _lastNavTitle;
-        private static readonly Dictionary<int, (string Region, string FirstRow)> NavExpectations = new()
+        private static readonly Dictionary<int, (string Title, string FirstRow)> NavExpectations = new()
         {
-            { 1, ("baaj", "Nothing left in this region.") },
-            { 6, ("kilika", "· Sphere 6") },
+            { 1, ("Left in Baaj Temple", "Nothing left in this region.") },
+            { 6, ("Left in Kilika Port", "· Sphere 6") },
         };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -63,9 +67,10 @@ namespace FFXU.Modding
             AirshipLanguageSelfTest.CompletionistNavCheck = CheckNav;
         }
 
-        /// <summary>The completionist nav window's drawn title and rows must match the mod's model line for the
-        /// selected destination, the title must follow the cursor, and the window must be on the screen (it drew
-        /// off-screen once: bottom-right insets read the wrong way). Returns the failure, or null when it matches.</summary>
+        /// <summary>The completionist nav window's drawn title must be the game's own list label for the selected
+        /// destination (census-transcribed, above), the rows must match the mod's model line, the title must
+        /// follow the cursor, and the window must be on the screen (it drew off-screen once: bottom-right insets
+        /// read the wrong way). Returns the failure, or null when it matches.</summary>
         private static string CheckNav(int row)
         {
             var rt = ModRuntime.Instance;
@@ -88,7 +93,7 @@ namespace FFXU.Modding
                 || wb.xMax <= vb.xMin || wb.xMin >= vb.xMax || wb.yMax <= vb.yMin || wb.yMin >= vb.yMax)
                 return $"completionist nav window drawn wholly outside the visible UI area: bound {b} visible {vis} at {Screen.width}x{Screen.height}";
             if (!NavExpectations.TryGetValue(row, out var want))
-                return $"no model row for cursor row {row}";
+                return $"no census expectation for cursor row {row}";
             string model = null;
             foreach (var line in rt.Logs) if (line.StartsWith("completionist: nav ", StringComparison.Ordinal)) model = line;
             var m = model != null
@@ -98,10 +103,12 @@ namespace FFXU.Modding
                 return $"no completionist nav model line in the mod's logs (drawn '{title}' [{string.Join(" | ", drawn)}])";
             string first = drawn.Count > 0 ? drawn[0] : "(no rows)";
             bool countOk = int.TryParse(m.Groups[2].Value, out int n) && drawn.Count == n;
-            if (m.Groups[1].Value != want.Region || !countOk || first != m.Groups[3].Value)
+            if (title != want.Title)
+                return $"completionist nav title at row {row} must be the game's list label '{want.Title}'; drawn '{title}'";
+            if (!countOk || first != m.Groups[3].Value)
                 return $"drawn window disagrees with the model at row {row}: drawn '{title}' [{string.Join(" | ", drawn)}] vs model '{model}'";
             if (first != want.FirstRow)
-                return $"row {row} should list '{want.FirstRow}' ({want.Region}); drawn '{first}' (model '{model}')";
+                return $"row {row} should list '{want.FirstRow}'; drawn '{first}' (model '{model}')";
             Debug.Log($"ffx selftest airship-lang: completionist nav row {row}: '{title}' rows=[{string.Join(" | ", drawn)}] = model '{model}'");
             return null;
         }
@@ -187,6 +194,21 @@ namespace FFXU.Modding
             if (!unfolded)
             { Finish(false, $"the click did not unfold the first group (picked: {mods.PickedAt(at)})"); yield break; }
             yield return WaitSeconds(0.4);
+
+            // 3b. Round 3 (lead): with the longest group (Al Bhed Primers, 26 rows) unfolded, the open window's
+            //     bottom must stay inside the visible UI panel — at 1280x720 it once ran past the screen bottom
+            //     with the last primers unreadable and no way to reach them (no height cap, no scroll). Bounds
+            //     are panel-space, never screen pixels (the panel maps onto the screen with a scale factor).
+            var openBound = mods.DrawnWorldBound(ModId, ModId);
+            var openVis = mods.DrawnVisibleBound(ModId, ModId);
+            Log($"rects open: checklist {openBound} visible {openVis} at {Screen.width}x{Screen.height}");
+            if (openBound is not { } ob || ob.height < 1 || openVis is not { } ov
+                || ob.yMax > ov.yMax - 2f)
+            {
+                Finish(false, $"the open checklist runs past the visible panel: bound {openBound} visible {openVis} at {Screen.width}x{Screen.height}");
+                yield break;
+            }
+
             Log("checklist open: first row unfolded");
             yield return Shot("02-checklist-open");
 

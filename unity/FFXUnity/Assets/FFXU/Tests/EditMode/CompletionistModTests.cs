@@ -118,17 +118,24 @@ namespace FFXU.Tests
             Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "the NavMap window is up with the screen");
             var win = mod.OpenWindows[0];
             Assert.That(win.Id, Is.EqualTo("completionist-nav"));
-            Assert.That(win.Title, Is.EqualTo("Left in Place180"), "the region from the game's place name");
+            Assert.That(win.Title, Is.EqualTo("Left in Thunder Plains"),
+                "the game's list label for the cursor's destination (the census table), not the region place name");
             Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
             string rows = Texts(win);
             Assert.That(rows, Does.Contain("· Dark Ixion"), "an undone member of the Thunder Plains");
             Assert.That(rows, Does.Not.Contain("✓ "), "only what is left");
             Assert.That(rows, Does.Not.Contain("Dark Valefor"), "not this region");
 
-            // the cursor moves to the Calm Lands: the window follows, member by member
+            // the cursor moves within the Besaid block: the title follows the block offset (Island -> Ruins 1)
+            svc.SetNav(2, 24, 2, 19);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Island"));
+            svc.SetNav(3, 24, 2, 19);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Ruins 1"));
             svc.SetNav(20, 24, 13, 223);
             host.Fire(ModEvent.Update);
-            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Place265"));
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Calm Lands"));
             rows = Texts(mod.OpenWindows[0]);
             Assert.That(rows, Does.Contain("· Dark Yojimbo"), "the Calm Lands' undone member");
             Assert.That(rows, Does.Not.Contain("Dark Ixion"));
