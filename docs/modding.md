@@ -188,7 +188,7 @@ windows, its keys and its pause.
 | `ffxu.ui.window(id, spec)` | opens or updates the mod's window `id` (below); the same spec again changes nothing |
 | `ffxu.ui.set(window, item, value)` | changes one element (by its `id`) without the rest of the spec; false if there's none |
 | `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
-| `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name` |
+| `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name`; answers `true` and the key bound, or `false` and who holds it |
 | `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
 | `ffxu.state.enemies`, `.turn` | the battle's enemies alone (`enemies[i]`), and whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
 | `ffxu.state.story`, `.gil`, `.play_time` | the story progress, the party's gil, the play time in seconds |
@@ -263,9 +263,12 @@ stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn
 ### Keys
 
 `ffxu.keys.bind("toggle", "H", "Show the counter")` takes H for the mod while nobody else uses it: not one of FFXU's keys
-(any mode, fixed or rebound), not one the game reads, not a modifier, not another mod's. It answers `true`, or `false`
-and who holds the key. A press (outside menus and text fields) raises the mod's `key` event with the name. The player
-picks another key in the mod's `settings.toml`:
+(any mode, fixed or rebound), not one the game reads, not a modifier, not another mod's. It answers `true` and the key
+it bound, by its Input System name (the player's own from `settings.toml` when there is one), or `false` and who holds
+the key. A refused bind is also a line in the log: `ffx mods: <mod>: key H for 'toggle' not bound: ...`. So a mod
+with a preferred key tries its next choice when the first is refused, and names the key it has, not the one it asked
+for (the bundled Smarter Autobattle mod does: P is the free camera's, so its pause key is T). A press (outside menus
+and text fields) raises the mod's `key` event with the name. The player picks another key in the mod's `settings.toml`:
 
 ```toml
 [keys]
@@ -2335,7 +2338,10 @@ edges are drawn in attitude only). A node at most 400×80 px, a label one line o
 id and a fresh graph table updates it in place. An identical graph and path change nothing: the canvas is built
 once per graph, a path change restyles the kept boxes (no layout, no new elements), and a frame where nothing
 changed does nothing at all — zero allocation while idle, measured by the view's redraw counter in EditMode. A
-graph past 240 nodes or 240 edges is cut to its first of each (an edge to a node that was cut goes with it) and the
+graph sent again with the same nodes and edges in the same width is that graph: it is neither laid out nor built
+again, so a mod that sends its whole chart with every turn's route keeps its boxes (only a changed graph is laid
+out, and a changed graph or path marks the item changed). A graph past 240 nodes or 240 edges is cut to its first
+of each (an edge to a node that was cut goes with it) and the
 chart ends with a note saying how many more are not shown; the mod runs on. A flow item makes its window
 interactive; below API 48 it stops the mod (`'flow' is mod API 48`).
 
@@ -2355,7 +2361,11 @@ log), and is not edited: the editor says so, and nothing is saved over the file 
 picked again. Deleting the profile in use makes its neighbour the battle profile and says so. Nothing that grows
 with a profile is done in a click: a picked profile is read, and the rule lists, the chart and the Esc menu's rows
 are built, a slice a frame by a `ffxu.task`, and each window is shown as soon as its own part is built (the profile
-in use stays, whole, until the new one is read), so a long profile never stops the mod for an event's budget.
+in use stays, whole, until the new one is read), so a long profile never stops the mod for an event's budget. A turn
+is decided the same way: the turn's event, Resume, Step and the pause key only hand the open turn to a task, which
+walks the rules 12 at a time (a slice a resume) and then lights the chart and takes the pick in its own resume; the
+turn is held until then, and a Pause pressed meanwhile holds it. Nothing a click, a key or an event runs grows with
+a profile, and a long one costs a few frames a turn where it stopped the mod before.
 
 ## Live reload
 
@@ -2455,7 +2465,11 @@ end)
   inside 1280×720, 1920×1080 and 2738×1338 with every title bar on show and does not drift over twelve
   close-and-open rounds; FFXU's own panels and the blitz cards keep their glass; an idle frame with the editor
   open allocates nothing; a 50-rule profile is picked and edited (cycle, toggle, move, delete) without stopping the
-  mod, and every window shows the same rules; a turn lights a 119-rule profile's chart in the turn itself; a pick
+  mod, and every window shows the same rules; a 119-rule profile's turn is decided by a task, a slice a resume, and
+  its chart keeps its boxes when only the route changes; Resume, Step and the pause key decide nothing in the click
+  or the press (the owner's report of 2026-12-18), and the mod is not stopped under the smallest event budget; the
+  mod's pause and step keys take their next free choice and the panel names them; `ffxu.keys.bind` answers with the
+  key it bound; a pick
   leaves the profile in use whole until the new one is read (a second pick supersedes, an edit keeps it, nothing is
   saved under a deleted name); a save writes the profile text it always did; and a `max_height` window fits its
   layer with its frame in both looks.
