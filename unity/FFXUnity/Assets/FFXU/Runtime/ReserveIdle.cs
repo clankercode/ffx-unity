@@ -317,6 +317,35 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B514: one named motion of <paramref name="model"/> without blocking the main thread (the walking model's
+        /// own field moves): true with the clip (null when the archive has none) once read, false while it is read on a
+        /// worker. Kept in the same session cache as the idles.
+        /// </summary>
+        internal static bool TryClip(string model, int motion, out Clip? clip)
+        {
+            var key = (model, motion);
+            lock (Sync)
+            {
+                if (Cache.TryGetValue(key, out clip)) return true;
+                if (ReadOverride != null)
+                {
+                    clip = Clip.Parse(ReadOverride(model, motion));
+                    if (clip != null) { clip.Motion = motion; clip.Kind = 1; }
+                    PutLocked(key, clip);
+                    return true;
+                }
+                if (InFlight.Add(key))
+                {
+                    int gen = _generation;
+                    var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
+                    FrameWorkers.Run(() => LoadAsync(model, motion, 1, gen, reader));
+                }
+            }
+            clip = null;
+            return false;
+        }
+
+        /// <summary>
         /// The clip a reserve member plays, or null for the rest pose: the first of <see cref="Candidates"/> the
         /// archive has. Each (model, motion) is read once and kept for the session (a clip is 30-120 KB).
         /// </summary>

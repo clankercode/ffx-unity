@@ -204,5 +204,85 @@ namespace FFXU.Tests.EditMode
             WalkModel.Report("c001", "c002", WalkModel.StatusShown);
             Assert.That(WalkModel.ShownRevision, Is.EqualTo(r1));
         }
+
+        // Lane B514: the walking model plays its own character's field moves (owner: Yuna stood like Tidus).
+        private static uint Tidus(int number) => 0x00010000u | (uint)number;
+
+        [Test]
+        public void YunaAndHerOutfitsPlayYunasOwnStandWalkAndRun()
+        {
+            foreach (var visual in new[] { "c002", "c102", "c043", "c121", "x2_c001", "x2_c201" })
+            {
+                Assert.That(WalkModel.TryOwnMotion(visual, Tidus(0x1040), out var model, out int stand), Is.True, visual);
+                Assert.That(model, Is.EqualTo("c002"), visual);
+                Assert.That(stand, Is.EqualTo(0x100a), visual);
+                Assert.That(WalkModel.TryOwnMotion(visual, Tidus(0x1094), out _, out int walk) && walk == 0x1045, Is.True, visual);
+                Assert.That(WalkModel.TryOwnMotion(visual, Tidus(0x1093), out _, out int run) && run == 0x1044, Is.True, visual);
+            }
+        }
+
+        [Test]
+        public void EveryMemberHasItsOwnMoveForEachOfTidussMoves()
+        {
+            var expected = new (string Visual, int Stand, int Walk, int Run)[]
+            {
+                ("c003", 0x1064, 0x1065, 0x1066), ("c004", 0x1028, 0x1024, 0x1023), ("c005", 0x102e, 0x1033, 0x1035),
+                ("c006", 0x1029, 0x1022, 0x1023), ("c007", 0x1047, 0x1044, 0x1045), ("x2_c026", 0x1047, 0x1044, 0x1045),
+            };
+            foreach (var e in expected)
+            {
+                Assert.That(WalkModel.TryOwnMotion(e.Visual, Tidus(0x1040), out _, out int s) && s == e.Stand, Is.True, e.Visual);
+                Assert.That(WalkModel.TryOwnMotion(e.Visual, Tidus(0x1094), out _, out int w) && w == e.Walk, Is.True, e.Visual);
+                Assert.That(WalkModel.TryOwnMotion(e.Visual, Tidus(0x1093), out _, out int r) && r == e.Run, Is.True, e.Visual);
+            }
+            // the HD Tidus's own set maps the same way
+            Assert.That(WalkModel.TryOwnMotion("c102", 0x00650000u | 0x104f, out _, out int hdRun) && hdRun == 0x1044, Is.True);
+        }
+
+        [Test]
+        public void TurnsMapByTheirPlaceInTheSet()
+        {
+            Assert.That(WalkModel.TryOwnMotion("c002", Tidus(0x1067), out _, out int t0) && t0 == 0x1021, Is.True);
+            Assert.That(WalkModel.TryOwnMotion("c002", Tidus(0x1066), out _, out int t3) && t3 == 0x1020, Is.True);
+            // a member without its own turns keeps the leader's retargeted turn
+            Assert.That(WalkModel.TryOwnMotion("c007", Tidus(0x1067), out _, out _), Is.False);
+        }
+
+        [Test]
+        public void ScriptedMotionsAndTheLeadersOwnCharacterKeepTheRetarget()
+        {
+            Assert.That(WalkModel.TryOwnMotion("c002", Tidus(0x10aa), out _, out _), Is.False, "a scripted motion");
+            Assert.That(WalkModel.TryOwnMotion("c101", Tidus(0x1040), out _, out _), Is.False, "Tidus on Tidus");
+            Assert.That(WalkModel.TryOwnMotion("c002", 0x00020000u | 0x100a, out _, out _), Is.False, "Yuna's own motion");
+            Assert.That(WalkModel.TryOwnMotion("n001", Tidus(0x1040), out _, out _), Is.False, "not a party model");
+            Assert.That(WalkModel.MoveOf(Tidus(0x1093)), Is.EqualTo(WalkModel.Move.Run));
+        }
+        [Test]
+        public void TheOwnClipIsStretchedOverTheLeadersCycle()
+        {
+            // half-way through the leader's 32-frame walk is half-way through Yuna's 40-frame walk
+            Assert.That(WalkModel.OwnClipSeconds(0f, 16f, false, 1f, 0f, 32f, 40, 30f, true), Is.EqualTo(20f / 30f).Within(1e-4f));
+            // blended between two updates of the same motion
+            Assert.That(WalkModel.OwnClipSeconds(8f, 16f, true, 0.5f, 0f, 32f, 40, 30f, true), Is.EqualTo(15f / 30f).Within(1e-4f));
+            // across the loop's wrap the blend keeps going forward (31 -> 1 is two frames on, not thirty back)
+            Assert.That(WalkModel.OwnClipSeconds(31f, 1f, true, 0.5f, 0f, 32f, 40, 30f, true), Is.EqualTo(0f).Within(1e-4f));
+            // a new motion is not blended from the old one's frame
+            Assert.That(WalkModel.OwnClipSeconds(31f, 4f, false, 0.5f, 0f, 32f, 40, 30f, true), Is.EqualTo(5f / 30f).Within(1e-4f));
+            // a turn plays once: it holds its last frame past the span's end
+            Assert.That(WalkModel.OwnClipSeconds(0f, 40f, false, 1f, 0f, 32f, 10, 30f, false), Is.EqualTo(9f / 30f).Within(1e-4f));
+            Assert.That(WalkModel.Loops(WalkModel.Move.Run), Is.True);
+            Assert.That(WalkModel.Loops(WalkModel.Move.Turn0), Is.False);
+        }
+
+        [Test]
+        public void ASourceChangeFadesOverTheGamesBlend()
+        {
+            Assert.That(WalkModel.FadeSeconds(8), Is.EqualTo(8f / 30f).Within(1e-6f));
+            Assert.That(WalkModel.FadeSeconds(0), Is.EqualTo(4f / 30f).Within(1e-6f), "a snap in the game still fades a little");
+            Assert.That(WalkModel.FadeWeight(0, 0.2f), Is.EqualTo(0f));
+            Assert.That(WalkModel.FadeWeight(0.1, 0.2f), Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(WalkModel.FadeWeight(0.3, 0.2f), Is.EqualTo(1f));
+            Assert.That(WalkModel.FadeWeight(0.1, 0f), Is.EqualTo(1f));
+        }
     }
 }
