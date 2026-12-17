@@ -75,11 +75,14 @@ namespace FFXU.Tests
 
         /// <summary>The native side of an auto-battle turn, as the game gives it to the mod (the B432 tests have
         /// their own): the turn that is ready, and what the mod submits for it.</summary>
-        private sealed class SabTurnServices : Services, IModAutoBattle
+        private class SabTurnServices : Services, IModAutoBattle
         {
             public readonly FFXU.Runtime.UI.Battle.AutoBattleState AbState =
                 new FFXU.Runtime.UI.Battle.AutoBattleState { InBattle = true, AutoBattle = true };
             public int Submits;
+            /// <summary>Whether the mod is holding the game's turn (<c>ffxu.autobattle.hold</c>), and how often it asked.</summary>
+            public bool Held;
+            public int HoldCalls;
 
             public void Turn(uint seq, int actor)
             {
@@ -104,7 +107,43 @@ namespace FFXU.Tests
                 return true;
             }
             public void AutoBattleOwnerChanged() { }
-            public bool SetAutoBattleHold(bool on) => true;
+            public bool SetAutoBattleHold(bool on)
+            {
+                Held = on;
+                HoldCalls++;
+                return true;
+            }
+        }
+
+        /// <summary>The same services with the mod's keys through FFXU's own table (<see cref="FFXU.Runtime.ModKeys"/>),
+        /// as the player's game binds them: a key that FFXU, the game or another mod holds is refused.</summary>
+        private sealed class SabKeyServices : SabTurnServices, IModServices
+        {
+            public readonly FFXU.Runtime.UserSettings Prefs = new FFXU.Runtime.UserSettings();
+
+            string IModServices.BindKey(string modId, string modName, string name, string key, string label) =>
+                FFXU.Runtime.ModKeys.Bind(Prefs, modId, modName, name, key, label);
+
+            void IModServices.ReleaseKeys(string modId) => FFXU.Runtime.ModKeys.Release(modId);
+        }
+
+        /// <summary>A host of the mod on <paramref name="services"/> (its own auto-battle side: a turn can be given, and
+        /// what the mod submits for it seen), on the given data folder, with the load budget's first calls spent.</summary>
+        private ModHost SabHostOn(Services services, string data)
+        {
+            _sabData = data;
+            Directory.CreateDirectory(data);
+            var host = new ModHost(services, _state, id => id == Sab ? true : (bool?)false, () => 0) { DataFolder = data };
+            host.LoadAll(_dir, Path.Combine(Application.streamingAssetsPath, "mods"));
+            _state.Battle = true;
+            _state.AutoBattle = true;
+            host.FireAutoBattleChanged(true);
+            _sabHost = host;
+            var mod = host.Find(Sab);
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.LookChanged);
+            return host;
         }
 
         /// <summary>Smart Autobattle on the given data and store folders (a new host each time, as a game restart is).</summary>
@@ -1054,6 +1093,381 @@ ffxu.ui.window('many', { title = 'Many', show = 'always', items = { { 'flow', { 
                 }
             }
             finally { FFXU.Runtime.Looks.LiveLook.ForgetForTest(); }
+        }
+
+        // ---- a turn's decision ----------------------------------------------------------------------------------
+
+        /// <summary>A profile of <paramref name="count"/> rules that no turn matches: each one's <c>when</c> is walked to
+        /// its end, the most a decision can be asked to do.</summary>
+        private static string NeverText(int count)
+        {
+            var text = new StringBuilder();
+            for (int i = 1; i <= count; i++) text.Append("on never").Append(i).Append(" | any | turn == 999 | fallback | default\n");
+            return text.ToString();
+        }
+
+        /// <summary>Lets the mod's tasks run as the game's frames would, one resume a call, and tells how many calls it
+        /// took and the most of its step budget any one call used.</summary>
+        private static (int calls, long mostSteps) SabRunTasks(ModHost host)
+        {
+            var mod = host.Find(Sab);
+            long most = 0;
+            int calls;
+            for (calls = 0; calls < 400 && host.TasksRunning > 0; calls++)
+            {
+                host.ResumeTasks();
+                most = Math.Max(most, mod.BudgetSteps);
+            }
+            Assert.That(host.TasksRunning, Is.EqualTo(0), "the mod's tasks end: a few frames of slices, never a loop");
+            return (calls, most);
+        }
+
+        // The owner's report (build 235): a turn was held (paused), Resume was pressed, and "the UI disappeared".
+        // Resume's click decided the held turn itself: the walk through the rules, the chart and the pick, all in the
+        // click. On a profile with enough rules that is over an event's budget, and the host stops the mod, which
+        // takes its UI with it (ReviewB464ALongProfilesResumeDoesNotStopTheMod). No handler decides a turn now: the
+        // click flips the pause and leaves the turn to a task (app:release_turn), which decides it a slice a resume.
+        // Measured on this machine before the fix, on the default profile: Resume 7,170 steps, 4.10 ms with the
+        // chart open; Step 7,104.
+        [Test]
+        public void ReviewB464ResumeAndStepDecideTheTurnOutsideTheClick()
+        {
+            var services = new SabTurnServices();
+            var host = SabHostOn(services, Path.Combine(_dir, "turn-outside-data"));
+            var mod = host.Find(Sab);
+            SabOpenStack(host); // the manager, the editor and the chart, as the owner had them
+            int PauseButton() => PanelButton("pause", "Pause", "Resume");
+            int StepButton() => PanelButton("step", "Step");
+            Assert.That(PauseButton(), Is.GreaterThanOrEqualTo(0), "the panel has its Pause button");
+            Assert.That(StepButton(), Is.GreaterThanOrEqualTo(0), "and its Step button");
+            var clock = new System.Diagnostics.Stopwatch();
+            var log = new StringBuilder();
+
+            // paused, a turn held, Resume: the default profile
+            host.Click(SabWindow("panel"), PauseButton());
+            Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Resume"), "paused: the button reads Resume");
+            Assert.That(services.Held, Is.True, "the game's turn is held while paused");
+            services.Turn(1, 2);
+            clock.Restart(); host.FireAutoBattleTurn(1, 2); clock.Stop();
+            Assert.That(mod.Running, Is.True, "a turn while paused is only held: " + mod.Error);
+            log.Append("held turn's event ").Append(mod.BudgetSteps).Append(" steps ").Append(clock.Elapsed.TotalMilliseconds.ToString("0.00")).Append(" ms; ");
+            SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(0), "the held turn is not taken while paused");
+
+            clock.Restart(); host.Click(SabWindow("panel"), PauseButton()); clock.Stop();
+            long resumeSteps = mod.BudgetSteps;
+            double resumeMs = clock.Elapsed.TotalMilliseconds;
+            Assert.That(mod.Running, Is.True, "Resume must not stop the mod: " + mod.Error);
+            Assert.That(mod.StoppedForBudget, Is.False, "Resume's click is within an event's budget");
+            Assert.That(services.Submits, Is.EqualTo(0), "the click itself decides nothing: it walked the rules, lit the chart and took the turn");
+            Assert.That(host.TasksRunning, Is.GreaterThanOrEqualTo(1), "the held turn is left to a task");
+            log.Append("Resume click ").Append(resumeSteps).Append(" steps ").Append(resumeMs.ToString("0.00")).Append(" ms; ");
+            var resumed = SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(1), "the task decides the held turn");
+            Assert.That(services.Held, Is.False, "and the turn is not held any more");
+            Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Pause"), "running again");
+            log.Append("its task ").Append(resumed.calls).Append(" resumes, the longest ").Append(resumed.mostSteps).Append(" steps; ");
+
+            // paused again, the next turn held: Step takes that one turn and stays paused
+            host.Click(SabWindow("panel"), PauseButton());
+            services.Turn(2, 2);
+            host.FireAutoBattleTurn(2, 2);
+            SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(1), "the second turn is held");
+            clock.Restart(); host.Click(SabWindow("panel"), StepButton()); clock.Stop();
+            Assert.That(mod.Running, Is.True, "Step must not stop the mod: " + mod.Error);
+            Assert.That(mod.StoppedForBudget, Is.False, "Step's click is within an event's budget");
+            Assert.That(services.Submits, Is.EqualTo(1), "Step's click decides nothing either");
+            log.Append("Step click ").Append(mod.BudgetSteps).Append(" steps ").Append(clock.Elapsed.TotalMilliseconds.ToString("0.00")).Append(" ms; ");
+            SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(2), "the task takes the one turn");
+            Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Resume"), "and the mod stays paused");
+
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(mod.StoppedForBudget, Is.False);
+            Assert.That(SabErrors(), Is.Empty);
+            TestContext.Out.WriteLine("Resume and Step, the default profile (EditMode, this machine): " + log);
+        }
+
+        // A turn's decision is the one thing in the mod that grows with a profile and ran in an event: 119 rules that
+        // matched nothing were 79,000 steps in the autobattle_turn handler, 24 ms here, and the host stopped the mod.
+        // The handler now only notes the turn; a task walks the rules a slice a resume, the game's turn held meanwhile.
+        [Test]
+        public void ReviewB464ALongProfilesTurnIsDecidedASliceAResume()
+        {
+            var services = new SabTurnServices();
+            var host = SabHostOn(services, Path.Combine(_dir, "turn-slice-data"));
+            var mod = host.Find(Sab);
+            SabOpenStack(host);
+            SabWriteProfile("never", NeverText(119));
+            SabOpenManager(host);
+            SabSelect(host, "profiles", "never");
+            var flow = SabWindow("flow");
+            var nodes = flow.Items[ItemIndex(flow, "chart")].Flow.Nodes;
+            Assert.That(nodes.Count, Is.EqualTo(240), "the chart holds the whole profile: start, two nodes a rule, the fallback (the host's cap, exactly)");
+            Assert.That(nodes[239].Id, Is.EqualTo("end"), "the fallback is the last of it: nothing was cut");
+
+            var clock = new System.Diagnostics.Stopwatch();
+            clock.Restart();
+            services.Turn(1, 2);
+            host.FireAutoBattleTurn(1, 2);
+            clock.Stop();
+            long steps = mod.BudgetSteps;
+            double ms = clock.Elapsed.TotalMilliseconds;
+            Assert.That(mod.Running, Is.True, "a long profile's turn must not stop the mod: " + mod.Error);
+            Assert.That(mod.StoppedForBudget, Is.False, "nor be stopped for its budget: the event walked every rule");
+            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps / 4), $"the event's own work must not grow with the profile ({steps} steps)");
+            Assert.That(services.Submits, Is.EqualTo(0), "nothing is decided in the event");
+            Assert.That(services.Held, Is.True, "the turn is held while its decision is in flight");
+            clock.Restart();
+            var run = SabRunTasks(host);
+            clock.Stop();
+            double taskMs = clock.Elapsed.TotalMilliseconds;
+            Assert.That(services.Submits, Is.EqualTo(1), "the task decides it");
+            Assert.That(services.Held, Is.False, "and lets the turn go");
+            Assert.That(run.mostSteps, Is.LessThan(ModBudget.FreeSteps), "no one resume runs near the free step count");
+            var chart = flow.Items[ItemIndex(flow, "chart")];
+            Assert.That(chart.FlowPath.Length, Is.EqualTo(121), "the whole chart is the route of a turn nothing decides: "
+                + string.Join(",", chart.FlowPath));
+            Assert.That(chart.FlowPath[0], Is.EqualTo("start"));
+            Assert.That(chart.FlowPath[120], Is.EqualTo("end"));
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(SabErrors(), Is.Empty);
+            TestContext.Out.WriteLine($"a 119-rule turn that matches nothing (EditMode, this machine): the event {steps} steps {ms:0.00} ms;"
+                + $" the task {run.calls} resumes, {taskMs:0.00} ms in all, the longest {run.mostSteps} steps");
+        }
+
+        // The owner's click (build 235): "i pressed resume but the UI disappeared", and the log "[mod smart-autobattle]
+        // took too long and was stopped (on_click: over its 4 ms budget)". Resume's click decided the held turn itself,
+        // and a decision grows with the profile: about 600 steps a rule that matches nothing here (the profile the
+        // owner had is not in the report). This is that click with 119 rules, the chart's most: a turn is held on the
+        // default profile, the profile is picked while the turn is held, and Resume is pressed. Before the fix the
+        // click walked every rule (79,000 steps, 20 ms here) and the host stopped the mod in it. Now the click flips the
+        // pause and a task decides the turn, a slice a resume; then the same under the smallest event budget there is.
+        [Test]
+        public void ReviewB464ALongProfilesResumeDoesNotStopTheMod()
+        {
+            var services = new SabTurnServices();
+            var host = SabHostOn(services, Path.Combine(_dir, "turn-resume-data"));
+            var mod = host.Find(Sab);
+            SabOpenStack(host);
+            var clock = new System.Diagnostics.Stopwatch();
+            var log = new StringBuilder();
+
+            // the owner's: paused, a turn held, a long profile picked, Resume
+            host.Click(SabWindow("panel"), PanelButton("pause", "Pause", "Resume"));
+            Assert.That(services.Held, Is.True, "paused");
+            services.Turn(1, 2);
+            host.FireAutoBattleTurn(1, 2);
+            SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(0), "the turn is held");
+            SabWriteProfile("never", NeverText(119));
+            SabOpenManager(host);
+            SabSelect(host, "profiles", "never");
+            Assert.That(services.Submits, Is.EqualTo(0), "a profile picked while a turn is held leaves it held");
+            clock.Restart(); host.Click(SabWindow("panel"), PanelButton("pause", "Pause", "Resume")); clock.Stop();
+            long clickSteps = mod.BudgetSteps;
+            double clickMs = clock.Elapsed.TotalMilliseconds;
+            Assert.That(mod.Running, Is.True, "Resume must not stop the mod (the owner's report): " + mod.Error
+                + " [" + clickSteps + " steps]");
+            Assert.That(mod.StoppedForBudget, Is.False, "nor be stopped for its budget: the click walked every rule");
+            Assert.That(services.Submits, Is.EqualTo(0), "the click itself decides nothing");
+            log.Append("Resume on a held turn with 119 rules: the click ").Append(clickSteps).Append(" steps ")
+                .Append(clickMs.ToString("0.00")).Append(" ms; ");
+            var owner = SabRunTasks(host);
+            Assert.That(services.Submits, Is.EqualTo(1), "the task takes the held turn");
+            Assert.That(services.Held, Is.False, "and the game's turn goes");
+            log.Append("its task ").Append(owner.calls).Append(" resumes, the longest ").Append(owner.mostSteps).Append(" steps; ");
+
+            // the same profile, paused again, under the smallest event budget: a call is stopped as soon as it has run
+            // the free step count of its own work, whatever the machine's speed
+            WithTinyEventBudget(() =>
+            {
+                host.Click(SabWindow("panel"), PanelButton("pause", "Pause", "Resume"));
+                services.Turn(2, 2);
+                host.FireAutoBattleTurn(2, 2);
+                SabRunTasks(host);
+                Assert.That(mod.Running, Is.True, "the held turn's preview must not stop the mod: " + mod.Error);
+                Assert.That(services.Submits, Is.EqualTo(1), "held");
+                host.Click(SabWindow("panel"), PanelButton("pause", "Pause", "Resume"));
+                Assert.That(mod.Running, Is.True, "Resume must not stop the mod: " + mod.Error);
+                Assert.That(services.Submits, Is.EqualTo(1), "under the tiny budget too, the click decides nothing");
+                var tiny = SabRunTasks(host);
+                Assert.That(mod.Running, Is.True, "nor its task: " + mod.Error);
+                Assert.That(tiny.mostSteps, Is.LessThan(ModBudget.FreeSteps), "no resume of it runs near the free step count");
+                log.Append("paused again under the tiny budget: the longest call ").Append(tiny.mostSteps).Append(" steps of ")
+                    .Append(ModBudget.FreeSteps).Append('.');
+            });
+            Assert.That(mod.StoppedForBudget, Is.False);
+            Assert.That(services.Submits, Is.EqualTo(2), "every turn was taken once");
+            Assert.That(services.Held, Is.False);
+            Assert.That(SabErrors(), Is.Empty);
+            TestContext.Out.WriteLine("Resume on a long profile (EditMode, this machine): " + log);
+        }
+
+        /// <summary>The battle panel's button with the id <paramref name="id"/>; where it has none, the button whose
+        /// text is, or starts with, one of <paramref name="reads"/> followed by a space (the Pause button reads "Pause"
+        /// or "Resume", then the key). By what the player reads, so that a test can also click the buttons as they were
+        /// before the review gave them ids. -1 when the panel has no such button.</summary>
+        private int PanelButton(string id, params string[] reads)
+        {
+            var panel = SabWindow("panel");
+            int byId = ItemIndex(panel, id);
+            if (byId >= 0) return byId;
+            for (int i = 0; i < panel.Count; i++)
+            {
+                var text = panel.Items[i].Text;
+                if (text == null) continue;
+                for (int r = 0; r < reads.Length; r++)
+                    if (text == reads[r] || text.StartsWith(reads[r] + " ", StringComparison.Ordinal)) return i;
+            }
+            return -1;
+        }
+
+        // The chart was rebuilt on every turn: the host read a new graph from the mod's table each time the window was
+        // shown again, so "an identical graph keeps its boxes" was true of the view and never of a turn. A turn that
+        // lights another route now keeps the boxes (13.6 ms a turn for 119 rules); other rules are another chart.
+        [Test]
+        public void ReviewB464TheChartKeepsItsBoxesWhenOnlyTheRouteChanges()
+        {
+            var services = new SabTurnServices();
+            var host = SabHostOn(services, Path.Combine(_dir, "turn-boxes-data"));
+            SabOpenStack(host);
+            SabWriteProfile("routes", "on turn1 | any | turn == 1 | fallback | default\non turn2 | any | turn == 2 | fallback | default\n");
+            SabOpenManager(host);
+            SabSelect(host, "profiles", "routes");
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Tick(int times)
+                {
+                    for (int i = 0; i < times; i++)
+                    {
+                        now += 0.05;
+                        views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now, paused: false);
+                    }
+                    panel.Layout();
+                }
+                Tick(4);
+                var flow = SabWindow("flow");
+                var root = views.RootOfForTest(flow);
+                Button Box(string id) => root.Q<Button>("flow-node-" + id);
+                ModItem Chart() => SabWindow("flow").Items[ItemIndex(SabWindow("flow"), "chart")];
+                var start = Box("start");
+                Assert.That(start, Is.Not.Null, "the chart is built");
+                int redraws = views.FlowRedrawsForTest(flow);
+
+                // turn 1 lights rule 1's route, turn 2 rule 2's: the same boxes, another route
+                services.Turn(1, 2);
+                host.FireAutoBattleTurn(1, 2);
+                SabRunTasks(host);
+                Tick(4);
+                Assert.That(Chart().FlowPath, Is.EqualTo(new[] { "start", "r1?", "r1a" }), "rule 1's route: " + string.Join(",", Chart().FlowPath));
+                Assert.That(Box("start"), Is.SameAs(start), "a turn that lights another route keeps the chart's boxes");
+                var graph = Chart().Flow;
+                services.Turn(2, 2);
+                host.FireAutoBattleTurn(2, 2);
+                SabRunTasks(host);
+                Tick(4);
+                Assert.That(Chart().FlowPath, Is.EqualTo(new[] { "start", "r2?", "r2a" }), "rule 2's route: " + string.Join(",", Chart().FlowPath));
+                Assert.That(Chart().Flow, Is.SameAs(graph), "and the graph it holds");
+                Assert.That(Box("start"), Is.SameAs(start), "still the same boxes");
+                Assert.That(Box("r2a"), Is.Not.Null, "rule 2's action box is there to be lit");
+                TestContext.Out.WriteLine("chart restyles for two routes (a rebuild sets this back to 0): " + (views.FlowRedrawsForTest(flow) - redraws));
+
+                // the rules change: the chart is laid on another graph, with other boxes
+                Assert.That(host.RunActionButton(Sab, "sab-rule-1", "tog"), Is.Null, "rule 1 off, from the Esc menu");
+                SabRunTasks(host);
+                Tick(4);
+                Assert.That(Box("start"), Is.Not.SameAs(start), "other rules are another chart");
+                Assert.That(Box("r1?"), Is.Not.Null, "built whole");
+                Assert.That(host.Find(Sab).Running, Is.True, SabErrors());
+            }
+        }
+
+        // The owner: "[P] didn't work to unpause it". The mod asked for P and showed "Pause [P]", but P had been FFXU's
+        // since lane B497 (the free camera's "Pause game", refused to mods in any mode), and a refused bind is silent.
+        // The panel named a key the mod did not have. Each bind takes its first choice that is free now, and what is
+        // bound is what the panel says and what pauses, resumes and steps.
+        [Test]
+        public void ReviewB464ThePauseAndStepKeysAreBoundAndNamedOnThePanel()
+        {
+            FFXU.Runtime.ModKeys.ClearForTest();
+            try
+            {
+                var services = new SabKeyServices();
+                var host = SabHostOn(services, Path.Combine(_dir, "turn-keys-data"));
+                var mod = host.Find(Sab);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                var pause = FFXU.Runtime.ModKeys.Entries.FirstOrDefault(e => e.ModId == Sab && e.Name == "pause");
+                var step = FFXU.Runtime.ModKeys.Entries.FirstOrDefault(e => e.ModId == Sab && e.Name == "step");
+                Assert.That(pause, Is.Not.Null, "the mod's pause key is bound (P is FFXU's: it takes its next choice)");
+                Assert.That(step, Is.Not.Null, "the mod's step key is bound");
+                Assert.That(pause.Key, Is.Not.EqualTo(UnityEngine.InputSystem.Key.P), "P is held by FFXU (Pause game, free camera, lane B497)");
+                string pauseKey = FFXU.Runtime.FfxuKeys.KeyName(pause.Key);
+                string stepKey = FFXU.Runtime.FfxuKeys.KeyName(step.Key);
+                int PauseButton() => ItemIndex(SabWindow("panel"), "pause");
+                Assert.That(PauseButton(), Is.GreaterThanOrEqualTo(0), "the panel's pause button has an id");
+                Assert.That(SabWindow("panel").Items[PauseButton()].Text, Is.EqualTo("Pause [" + pauseKey + "]"),
+                    "the panel names the key that is bound, not the one the mod asked for");
+                Assert.That(SabWindow("panel").Items[PauseButton() + 1].Text, Is.EqualTo("Step 1 Turn [" + stepKey + "]"), "and Step's");
+
+                // the keys pause, resume and step, with the window open (the pointer is over the game)
+                host.BoundKey(Sab, "pause");
+                Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Resume"), "the pause key pauses");
+                Assert.That(services.Held, Is.True, "and holds the game's turn");
+                services.Turn(1, 2);
+                host.FireAutoBattleTurn(1, 2);
+                SabRunTasks(host);
+                Assert.That(services.Submits, Is.EqualTo(0), "the turn is held");
+                host.BoundKey(Sab, "pause");
+                Assert.That(mod.Running, Is.True, "the resume key must not stop the mod: " + mod.Error);
+                Assert.That(services.Submits, Is.EqualTo(0), "the key decides nothing in its own call");
+                Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Pause"), "resumed");
+                SabRunTasks(host);
+                Assert.That(services.Submits, Is.EqualTo(1), "the held turn is taken for the key, by the task");
+
+                host.BoundKey(Sab, "pause");
+                services.Turn(2, 2);
+                host.FireAutoBattleTurn(2, 2);
+                SabRunTasks(host);
+                Assert.That(services.Submits, Is.EqualTo(1), "paused again: the next turn is held");
+                host.BoundKey(Sab, "step");
+                SabRunTasks(host);
+                Assert.That(services.Submits, Is.EqualTo(2), "the step key takes the one turn");
+                Assert.That(SabWindow("panel").Items[PauseButton()].Text, Does.StartWith("Resume"), "and the mod stays paused");
+                Assert.That(mod.Running, Is.True, mod.Error);
+                Assert.That(mod.StoppedForBudget, Is.False, "a key is not an event to stop the mod for");
+                TestContext.Out.WriteLine($"bound: pause [{pauseKey}], step [{stepKey}] (P and O asked for)");
+                Assert.That(SabErrors(), Is.Empty);
+            }
+            finally { FFXU.Runtime.ModKeys.Release(Sab); }
+        }
+
+        // ffxu.keys.bind answers true and the key it bound: the player's own key (settings.toml, or the mod's own
+        // default in mod.toml) replaces the one asked for, so a mod with more than one choice cannot know what it
+        // has without being told. A refused bind still answers false and who holds the key.
+        [Test]
+        public void ReviewB464FfxuKeysBindAnswersTheKeyBound()
+        {
+            Write("keyed", @"
+local ok, key = ffxu.keys.bind('toggle', 'H', 'Show the counter')
+ffxu.log(tostring(ok) .. ' ' .. tostring(key))
+local took, why = ffxu.keys.bind('moved', 'F7')
+ffxu.log(tostring(took) .. ' ' .. tostring(why))
+local own, mine = ffxu.keys.bind('third', 'B')
+ffxu.log(tostring(own) .. ' ' .. tostring(mine))
+", Toml2("keyed", "[settings.keys]\nthird = \"K\"\n"));
+            File.WriteAllText(Path.Combine(_dir, "keyed", ModHost.SettingsFile), "[keys]\ntoggle = \"J\"\n");
+            var host = Load();
+            Assert.That(host.Find("keyed").Running, Is.True, host.Find("keyed").Error);
+            var logs = _services.Logs("keyed");
+            Assert.That(logs[0], Is.EqualTo("true J"), "the bind answers with the key it bound: the player's own, when settings.toml names one");
+            Assert.That(logs[1], Is.EqualTo("false FFXU (reserved)"), "a refused bind answers false and who holds the key, as before");
+            Assert.That(logs[2], Is.EqualTo("true K"), "and with the mod's own default (mod.toml) when that replaces the key asked for");
         }
     }
 }
