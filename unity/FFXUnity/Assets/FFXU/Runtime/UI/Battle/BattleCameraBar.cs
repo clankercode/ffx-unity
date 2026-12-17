@@ -364,9 +364,9 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Lane B528 item 3: the Free button (mouse or the bar's cursor): exactly what F does in a battle --
-        /// the same step, the same refusal toast, and the battle's hold (or not) comes from it. With nothing
-        /// drawn there is nothing to do; the refusal names the setting.
+        /// Lane B528 item 3: the Free button: exactly what F does where it is pressed (CameraModes' one rule for
+        /// the key) -- the same step, the same refusal toast, and the battle's hold (or not) comes from it. With
+        /// nothing drawn there is nothing to do.
         /// </summary>
         internal void ToggleFree()
         {
