@@ -438,7 +438,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _hoveredFlatIndex = -1;
                 _lastListCursor = _state.ListCursor;
                 _lastListView = _state.ListView;
-                _listScrollOverride = -1;
+                if (!_driver.Paging) _listScrollOverride = -1; // lane B509: a page walk keeps the page it shows
             }
             if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
             {
@@ -536,11 +536,38 @@ namespace FFXU.Runtime.UI.FieldMenu
             else if (playerActed)
                 ClearOwnedTaps(host, TapNav);
 
+            if (menuOpen && !effectiveBlocked && !playerActed && !_driver.Busy) PageKey(now);
             int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed, now, out bool quiet);
             if (scan != 0)
             {
                 RecordOwnedTap(host, scan);
                 host.TapUpdates(scan, 2, quiet);
+            }
+        }
+
+        /// <summary>
+        /// Lane B509: the player's page key pages FFXU's gear list (<see cref="ListPager"/>): the window shows the
+        /// next full page at once and the driver walks the game's cursor to the row it keeps in it. The key is kept
+        /// from the game, whose own page moves by the game's window (nine rows where FFXU draws eight: rows 2-9
+        /// stayed, and Page Up did nothing).
+        /// </summary>
+        private void PageKey(double now)
+        {
+            if (_state.SubMenuOpen || _state.TargetOpen || _state.ListCursor < 0 || _state.ListScrolling) return;
+            var win = _model.ListWindow;
+            if (win.Columns != 1 || !win.CanScroll || _state.ListTop < 0 || _state.ListVisibleRows <= 0) return;
+            int page = GameInput.ReadPagePress(withhold: true);
+            if (page == 0) return;
+            bool up = page < 0;
+            int first = _listScrollOverride >= 0 ? _listScrollOverride : win.FirstLine;
+            int target = ListPager.PageCursor(_state.ListCursor, first, win.TotalLines, win.VisibleLines, up);
+            if (target == _state.ListCursor || !_driver.Page(target, _state, now)) return;
+            // shown from now; the next move of the cursor by other input gives the window back (as a wheel scroll's)
+            int next = ListPager.PageFirst(first, win.TotalLines, win.VisibleLines, up);
+            if (next != win.FirstLine)
+            {
+                _listScrollOverride = next;
+                _hasChangeKey = false;
             }
         }
 
