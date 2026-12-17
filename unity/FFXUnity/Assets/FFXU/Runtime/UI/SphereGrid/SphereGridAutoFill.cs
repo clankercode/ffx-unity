@@ -82,6 +82,65 @@ namespace FFXU.Runtime.UI.SphereGrid
             return best;
         }
 
+
+        /// <summary>
+        /// B529 census: how many basic gains that Move &amp; Sweep (a forward <see cref="PlanSweep"/> pass)
+        /// would take are left dark by <paramref name="plan"/> although they lie on or next to its route.
+        /// A gain counts as left when it is still dark at the end of the plan, it lies on or next to a
+        /// route node, and at the first route node where the walk could reach it an ordinary activator
+        /// that fits it still had stock left (counting only the plan's own activations up to that node).
+        /// Gains dark only because every fitting sphere ran out are not counted.
+        /// </summary>
+        internal static int AutoFillLeftOnRoute(SphereGridBoard board, int chr, AutoFillPlan plan)
+        {
+            if (plan == null || plan.Route == null || plan.Route.Length == 0) return 0;
+            var lit = new HashSet<int>();
+            foreach (var l in plan.AllLights) lit.Add(l.Node);
+            var stock = new Dictionary<int, int>();
+            for (int i = 0; i < board.SphereCount; i++)
+                if (board.Spheres[i].IsOrdinaryActivator) stock[board.Spheres[i].ItemId] = board.Spheres[i].Count;
+            // Plan activations grouped by the route index of the stand they were used from.
+            var byRouteIdx = new Dictionary<int, List<SweepLight>>();
+            var routeIdx = new Dictionary<int, int>();
+            for (int i = 0; i < plan.Route.Length; i++)
+                if (!routeIdx.ContainsKey(plan.Route[i])) routeIdx[plan.Route[i]] = i;
+            foreach (var stop in plan.Stops)
+            {
+                int at = routeIdx.TryGetValue(stop.Node, out int ri) ? ri : plan.Route.Length - 1;
+                if (!byRouteIdx.TryGetValue(at, out var list)) { list = new List<SweepLight>(); byRouteIdx[at] = list; }
+                list.AddRange(stop.Lights);
+            }
+            var left = new HashSet<int>();
+            var seen = new HashSet<int>();
+            for (int i = 0; i < plan.Route.Length; i++)
+            {
+                int u = plan.Route[i];
+                // Gains reachable from u with the stock state BEFORE this node's own activations.
+                Consider(board, chr, u, lit, stock, seen, left);
+                for (int k = 0; k < board.NeighborLinkCount(u); k++)
+                    Consider(board, chr, board.OtherEnd(board.NeighborLinkAt(u, k), u), lit, stock, seen, left);
+                if (byRouteIdx.TryGetValue(i, out var lights))
+                    foreach (var l in lights)
+                        if (stock.TryGetValue(l.SphereItemId, out int rem) && rem > 0) stock[l.SphereItemId] = rem - 1;
+            }
+            return left.Count;
+        }
+
+        private static void Consider(SphereGridBoard board, int chr, int node, HashSet<int> lit,
+            Dictionary<int, int> stock, HashSet<int> seen, HashSet<int> left)
+        {
+            if (node < 0 || node >= board.NodeCount || !seen.Add(node)) return;
+            if (lit.Contains(node)) return;
+            if (!HasBasicGain(board, chr, node, out var info)) return;
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                var sp = board.Spheres[i];
+                if (!sp.IsOrdinaryActivator) continue;
+                if ((sp.Activates & info.Bits) == 0) continue;
+                if (stock.TryGetValue(sp.ItemId, out int rem) && rem > 0) { left.Add(node); return; }
+            }
+        }
+
         private sealed class FillSearch
         {
             private readonly SphereGridBoard _source, _sim;
@@ -150,21 +209,12 @@ namespace FFXU.Runtime.UI.SphereGrid
                     {
                         if (_keyLevel[v] > 0) { next = _parent[v]; unlock = v; }
                     }
+                    // B529: play the leg with Move & Sweep's forward activation pass to the same
+                    // target, so every gain on or beside the leg is taken, not only those next
+                    // to the final stand. The greedy choice above still picks the leg target.
                     if (next != Home)
                     {
-                        var move = PlanMove(_sim, _chr, next);
-                        if (!move.Reachable) break;
-                        _plan.Stops.Add(new SweepStop(next, move.Path, move.SlvCost));
-                        _plan.TotalSlv += move.SlvCost;
-                        _sim.Characters[_chr].Node = (ushort)next;
-                        _sim.Characters[_chr].SlvAvail -= (byte)move.SlvCost;
-                        foreach (int link in move.PathLinks)
-                        {
-                            _links.Add(link);
-                            _sim.Links[link].Travelled |= (byte)(1 << _chr);
-                        }
-                        for (int i = 1; i < move.Path.Length; i++) _route.Add(move.Path[i]);
-                        _plan.Checkpoints.Add(AutoFillPlan.Stamp(_sim, _chr));
+                        if (!ApplySweep(next)) break;
                     }
                     if (unlock >= 0)
                     {
@@ -189,6 +239,106 @@ namespace FFXU.Runtime.UI.SphereGrid
                 _plan.CanAfford = _plan.Reachable = _plan.AllLights.Count != 0;
                 ExplainStop();
                 return _plan;
+            }
+
+            // Applies one PlanSweep leg to the simulation in driver op order (each move segment,
+            // then that stop's lights), stamping a checkpoint after every game operation.
+            // PlanSweep prices a leg in segments (it stops mid-route to activate), so a leg whose
+            // total segment price exceeds the levels left is played only as far as its affordable
+            // prefix of segments; when not even the first segment fits, the unsplit walk is played
+            // as one move (the old B508 leg) if that fits. Every played move is re-checked by the
+            // driver against its checkpoint before the game's Yes/No, so a price the game charges
+            // differently stops the fill cleanly instead of playing on.
+            private bool ApplySweep(int target)
+            {
+                var leg = PlanSweep(_sim, _chr, target, standOnTarget: true, leaveDark: true);
+                if (!leg.Reachable) return false;
+                // PlanSweep reports "Needs N S.Lv" when the whole leg costs more than is held. That
+                // is the case the affordable prefix below exists for, so its stops are kept. Any
+                // other refusal (e.g. "Game would not walk route") makes its stops untrustworthy:
+                // drop them and play the unsplit walk, the pre-B529 leg.
+                if (!string.IsNullOrEmpty(leg.Refusal) && !leg.Refusal.StartsWith("Needs ", StringComparison.Ordinal))
+                    leg = new SweepPlan { Reachable = true };
+                byte chrBit = (byte)(1 << _chr);
+                int spent = 0;
+                // Left is the sim's live SlvAvail and drops with every played segment, so price
+                // the leg against the levels held when it started, not against Left.
+                int start = Left;
+                int legCost = 0;
+                foreach (var stop in leg.Stops)
+                    if (stop.MovePath != null && stop.MovePath.Length > 1) legCost += stop.SlvCost;
+                // The greedy search chose this target for its value. When the sweep's segment
+                // price is more than is held but the game's unsplit walk fits, play the walk: a
+                // prefix would spend levels on a stop and strand the target it was chosen for.
+                if (legCost > start && PlayUnsplit(target)) return true;
+                bool played = false;
+                foreach (var stop in leg.Stops)
+                {
+                    bool moved = stop.MovePath != null && stop.MovePath.Length > 1;
+                    if (moved && spent + stop.SlvCost > start) break;
+                    if (moved)
+                    {
+                        _plan.Stops.Add(new SweepStop(stop.Node, stop.MovePath, stop.SlvCost));
+                        _plan.TotalSlv += stop.SlvCost;
+                        spent += stop.SlvCost;
+                        _sim.Characters[_chr].Node = (ushort)stop.Node;
+                        _sim.Characters[_chr].SlvAvail = (byte)Math.Max(0, start - spent);
+                        foreach (int link in LegLinks(stop.MovePath))
+                        {
+                            _links.Add(link);
+                            _sim.Links[link].Travelled |= chrBit;
+                        }
+                        for (int i = 1; i < stop.MovePath.Length; i++) _route.Add(stop.MovePath[i]);
+                        _plan.Checkpoints.Add(AutoFillPlan.Stamp(_sim, _chr));
+                        played = true;
+                    }
+                    foreach (var light in stop.Lights)
+                    {
+                        if (!_sim.TryFindSphere(light.SphereItemId, out int s) || _sim.Spheres[s].Count == 0)
+                            continue;
+                        _gain[light.Node] = -1;
+                        _sim.Nodes[light.Node].ActMask |= chrBit;
+                        _plan.AllLights.Add(Use(light.Node, s, light.EffectLabel));
+                        played = true;
+                    }
+                }
+                return played || PlayUnsplit(target);
+            }
+
+            // The pre-B529 leg: one move to the target at the game's own price, when it fits.
+            private bool PlayUnsplit(int target)
+            {
+                byte chrBit = (byte)(1 << _chr);
+                var move = PlanMove(_sim, _chr, target);
+                if (!move.Reachable || move.SlvCost > Left) return false;
+                _plan.Stops.Add(new SweepStop(target, move.Path, move.SlvCost));
+                _plan.TotalSlv += move.SlvCost;
+                _sim.Characters[_chr].Node = (ushort)target;
+                _sim.Characters[_chr].SlvAvail = (byte)(Left - move.SlvCost);
+                foreach (int link in move.PathLinks)
+                {
+                    _links.Add(link);
+                    _sim.Links[link].Travelled |= chrBit;
+                }
+                for (int i = 1; i < move.Path.Length; i++) _route.Add(move.Path[i]);
+                _plan.Checkpoints.Add(AutoFillPlan.Stamp(_sim, _chr));
+                return true;
+            }
+
+            private int[] LegLinks(int[] path)
+            {
+                var links = new List<int>();
+                for (int i = 1; i < path.Length; i++)
+                {
+                    int a = path[i - 1], b = path[i], found = -1;
+                    for (int k = 0; k < _sim.NeighborLinkCount(a); k++)
+                    {
+                        int li = _sim.NeighborLinkAt(a, k);
+                        if (_sim.OtherEnd(li, a) == b) { found = li; break; }
+                    }
+                    if (found >= 0) links.Add(found);
+                }
+                return links.ToArray();
             }
 
             private int Neighbor(int node, int k) => k < 0 ? node : _sim.OtherEnd(_sim.NeighborLinkAt(node, k), node);
