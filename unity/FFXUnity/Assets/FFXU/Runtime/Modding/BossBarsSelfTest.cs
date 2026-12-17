@@ -486,7 +486,8 @@ namespace FFXU.Modding
         /// GPU and the gap between frames), each by its offset in frames from the change, next to the frame on which the
         /// FINAL FORM watermark was first drawn; then the main work of that frame and the seven after it, where a shader
         /// compiled the first time the watermark's blur filter draws shows as slow frames; then mean, p95, p99 and median
-        /// of the settled hold. It measures a first-use hitch before and after a boot warm-up.
+        /// of the settled hold. It measures the watermark's first-use hitch (review B491: a boot warm-up of the filter
+        /// shaders' no-keyword variants did not change it, so it was removed; the cause is open in BACKLOG).
         /// <paramref name="stageAt"/> is the first frame after the change, <paramref name="watermarkAt"/> the watermark's
         /// first frame (-1: never) and <paramref name="holdFrom"/> the first frame of the settled 1x hold.
         /// </summary>
@@ -530,7 +531,7 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B491: the main work of the first eight frames after the FINAL FORM watermark appears (where its blur
-        /// filter's shaders were compiled at first use before they were warmed), the worst of the other recorders in those
+        /// filter first draws), the worst of the other recorders in those
         /// frames, and the worst main work of the next 52 frames for contrast.
         /// </summary>
         private static void AppendWatermarkFrames(System.Text.StringBuilder sb, HitchFrames frames, int watermarkAt)
