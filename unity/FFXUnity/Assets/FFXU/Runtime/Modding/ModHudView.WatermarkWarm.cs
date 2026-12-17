@@ -192,8 +192,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B494: draws the first watermark of a group just drawn that is declared, warm and not drawn this frame,
-        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame; never
-        /// one that counts (use_count), which draws a number, not its text.
+        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame. One that
+        /// counts (use_count) draws a number, never its text: its label is prepared for the number (lane B521, item 2).
         /// </summary>
         private void PrepareWatermarkLabel(GroupState gs)
         {
