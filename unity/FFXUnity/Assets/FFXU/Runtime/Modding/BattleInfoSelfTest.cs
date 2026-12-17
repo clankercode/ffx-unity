@@ -868,21 +868,41 @@ namespace FFXU.Modding
                     }
                     break;
                 case 11:
-                    if (v.ActingActor != BattleView.NoActor) return;
+                    // Drive one Attack on the badged urn: depth 0 Confirm (cursor 0 = Attack) opens the target
+                    // pick, then PickTarget moves the cursor onto our urn and Confirm fires, exactly as
+                    // RonsoHintSelfTest.DriveLancet does. Messages (Bingo!/Wrong!) are confirmed through.
                     if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); return; }
+                    if (v.ActingActor != BattleView.NoActor) return;
                     if (m.BattleTarget.Open)
                     {
                         if (m.BattleTarget.Character == _urnTarget) Tap(host, s, Confirm, now, 0.4);
                         else if (data.PickTarget != null) { data.PickTarget(_urnTarget, true); Tap(host, s, Confirm, now, 0.4); }
                         else Tap(host, s, Down, now, 0.3);
-                        _urnAttacked = true;
-                        Go(12, now);
+                        if (m.BattleTarget.Character == _urnTarget) { _urnAttacked = true; Go(12, now); }
                         return;
                     }
-                    if (m.BattleWindow != 0 && m.BattleDepth == 0) Tap(host, s, Confirm, now, 0.35);
+                    if (m.BattleDepth >= 1)
+                    {
+                        // A submenu (e.g. caught here before) got opened: back out to the command list.
+                        Tap(host, s, Cancel, now, 0.35);
+                        return;
+                    }
+                    if (m.BattleWindow != 0) Tap(host, s, Confirm, now, 0.35);
                     break;
                 case 12:
-                    // Attack in flight / resolving; wait for the hit mask to gain our target's bit.
+                    // Attack in flight / resolving, or (if the confirm raced the cursor) still in the menu:
+                    // keep driving until the hit mask gains our target's bit. Messages confirm through.
+                    if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); break; }
+                    if (v.ActingActor == BattleView.NoActor && m.BattleTarget.Open)
+                    {
+                        if (m.BattleTarget.Character == _urnTarget) Tap(host, s, Confirm, now, 0.4);
+                        else if (data.PickTarget != null) { data.PickTarget(_urnTarget, true); Tap(host, s, Confirm, now, 0.4); }
+                        else Tap(host, s, Down, now, 0.3);
+                    }
+                    else if (v.ActingActor == BattleView.NoActor && m.BattleWindow != 0 && m.BattleDepth == 0)
+                    {
+                        Tap(host, s, Confirm, now, 0.35);
+                    }
                     if ((st.MagicUrnHitMask & (1u << (_urnTarget - 20))) != 0)
                     {
                         _urnSeenMask = st.MagicUrnHitMask;
