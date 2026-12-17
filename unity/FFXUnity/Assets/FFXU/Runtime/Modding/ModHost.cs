@@ -1009,6 +1009,13 @@ end";
             return false;
         }
 
+        /// <summary>Whether one mod handles <paramref name="e"/> (the per-mod form of <see cref="Handles"/>).</summary>
+        public bool Handles(string modId, ModEvent e)
+        {
+            var m = Find(modId);
+            return m != null && m.Running && m.Handlers[(int)e] is { Count: > 0 };
+        }
+
         public void Fire(ModEvent e) => Fire(e, DynValue.Nil, DynValue.Nil, DynValue.Nil, 0);
         public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, DynValue.Nil, 1);
         public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), DynValue.Nil, 2);

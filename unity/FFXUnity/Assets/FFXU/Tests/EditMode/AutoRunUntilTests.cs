@@ -414,9 +414,9 @@ ffxu.loop.stop()
             var host = CreateHost();
             var m = host.Find("smart-autobattle");
             Assert.That(m.Running, Is.True, m.Error);
-            // Per-mod slots, not host.Handles: other bundled mods register `update`, and that is fine.
-            Assert.That(m.Handlers[(int)ModEvent.Frame], Is.Null.Or.Empty, "no frame handler (the 0 B/frame rule)");
-            Assert.That(m.Handlers[(int)ModEvent.Update], Is.Null.Or.Empty, "no update handler (the 0 B/frame rule)");
+            // Per-mod, not host-wide: other bundled mods register `update`, and that is fine.
+            Assert.That(host.Handles("smart-autobattle", ModEvent.Frame), Is.False, "no frame handler (the 0 B/frame rule)");
+            Assert.That(host.Handles("smart-autobattle", ModEvent.Update), Is.False, "no update handler (the 0 B/frame rule)");
 
             for (int i = 0; i < 5; i++) host.BeginFrame();
 
