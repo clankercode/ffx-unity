@@ -247,15 +247,49 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException("ffxu.ui.window: close_setting needs a [×]: a title and closable = true, on a window that is not bare");
                 closeSetting = closeSettingValue.String;
             }
+            // Lane B506 (API 50): a grip at the lower right corner resizes the window by drag; the size is remembered
+            // with the place. min_width/min_height/max_width gate the grip, max_height (API 28) stays the height's cap.
+            float minWidth = 0f, minHeight = 0f, maxWidth = 0f;
+            bool resizable = false;
+            if (m.Manifest.Api >= 50 && spec.Get("resizable").CastToBool())
+            {
+                if (bare || follow >= 0 || title.Length == 0)
+                    throw new ScriptRuntimeException("ffxu.ui.window: resizable needs a title, a window that is not bare and one that does not follow a battler");
+                minWidth = (float)Clamp(Number(spec, "min_width", 96), 16, 1600);
+                minHeight = (float)Clamp(Number(spec, "min_height", 64), 16, 1200);
+                maxWidth = (float)Clamp(Number(spec, "max_width", 1600), 0, 1600);
+                if (minWidth > maxWidth)
+                    throw new ScriptRuntimeException("ffxu.ui.window: min_width must not be over max_width");
+                if (maxHeight > 0f && minHeight > maxHeight) // max_height 0 (API 28) is "no cap", not a height of 0
+                    throw new ScriptRuntimeException("ffxu.ui.window: min_height must not be over max_height");
+                resizable = true;
+            }
+            // The mod's ask of the current size (like drag_x/drag_y): passed only when the mod wants one.
+            bool hasSizeAsked = false;
+            float sizeAskedW = 0f, sizeAskedH = 0f;
+            if (resizable)
+            {
+                var sw = spec.Get("size_w");
+                var sh = spec.Get("size_h");
+                if (sw.Type == DataType.Number && sh.Type == DataType.Number)
+                {
+                    hasSizeAsked = true;
+                    sizeAskedW = (float)Clamp(sw.Number, 0, 1600);
+                    sizeAskedH = (float)Clamp(sh.Number, 0, 1200);
+                }
+            }
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
                 || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight
-                || w.Closable != closable)
+                || w.Closable != closable || w.Resizable != resizable
+                || (resizable && (w.MinWidth != minWidth || w.MinHeight != minHeight || w.MaxWidth != maxWidth)))
             {
                 bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
                 w.Collapsible = collapsible; w.Draggable = draggable; w.MaxHeight = maxHeight; w.Closable = closable;
+                w.Resizable = resizable;
+                if (resizable) { w.MinWidth = minWidth; w.MinHeight = minHeight; w.MaxWidth = maxWidth; }
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -292,6 +326,30 @@ namespace FFXU.Modding
                 w.HasDragPos = hasDragAsked;
                 w.DragX = dragAskedX;
                 w.DragY = dragAskedY;
+                w.LayoutDirty = true;
+            }
+            // Lane B506 (API 50): the size, the same rules as the place: reopened where the player left it; a changed
+            // ask of the mod's wins over it.
+            if (!resizable)
+            {
+                if (w.HasSize) { w.HasSize = false; w.LayoutDirty = true; }
+                w.HasSizeAsked = false;
+            }
+            else if (added && remember && !hasSizeAsked && RememberedSize(m.Id, w.Id, out float rw, out float rh))
+            {
+                w.HasSize = true;
+                w.SizeW = rw;
+                w.SizeH = rh;
+                w.LayoutDirty = true;
+            }
+            else if (hasSizeAsked != w.HasSizeAsked || (hasSizeAsked && (Math.Abs(sizeAskedW - w.SizeAskedW) > 0.5f || Math.Abs(sizeAskedH - w.SizeAskedH) > 0.5f)))
+            {
+                w.HasSizeAsked = hasSizeAsked;
+                w.SizeAskedW = sizeAskedW;
+                w.SizeAskedH = sizeAskedH;
+                w.HasSize = hasSizeAsked;
+                w.SizeW = sizeAskedW;
+                w.SizeH = sizeAskedH;
                 w.LayoutDirty = true;
             }
             if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }

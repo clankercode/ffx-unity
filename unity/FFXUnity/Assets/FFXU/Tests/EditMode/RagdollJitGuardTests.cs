@@ -34,6 +34,15 @@ namespace FFXU.Tests.EditMode
             var prepare = typeof(RagdollDirector).Assembly.GetType("FFXU.Runtime.Battle.Ragdolls.RagdollJit")?.GetMethod("Prepare", Any);
             Assert.That(prepare, Is.Not.Null, "FFXU.Runtime.Battle.Ragdolls.RagdollJit.Prepare is there");
             int compiled = (int)prepare!.Invoke(null, null)!;
+            int methods = CountRagdollMethods();
+            Assert.That(methods, Is.GreaterThan(200), "the ragdolls' types were found");
+            Assert.That(compiled, Is.EqualTo(methods), "every method and constructor of the ragdolls' types is compiled");
+        }
+
+        // Kept apart from the Invoke above: StaticTablesGuard (B363) flags any one method that both finds constructors
+        // by reflection and invokes something, since that pair can re-run a static constructor. This only counts them.
+        private static int CountRagdollMethods()
+        {
             int methods = 0;
             foreach (var type in typeof(RagdollDirector).Assembly.GetTypes())
             {
@@ -42,8 +51,7 @@ namespace FFXU.Tests.EditMode
                     if (!method.IsAbstract && !method.ContainsGenericParameters) methods++;
                 methods += type.GetConstructors(Any).Length;
             }
-            Assert.That(methods, Is.GreaterThan(200), "the ragdolls' types were found");
-            Assert.That(compiled, Is.EqualTo(methods), "every method and constructor of the ragdolls' types is compiled");
+            return methods;
         }
     }
 }

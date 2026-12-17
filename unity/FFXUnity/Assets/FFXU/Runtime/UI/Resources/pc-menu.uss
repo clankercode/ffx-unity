@@ -67,8 +67,8 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-slider-track { position: absolute; left: 0; right: 0; height: 9px; background-color: #143944; border-width: 1px; border-color: #4c777a; border-radius: 5px; }
 .pc-slider-fill { position: absolute; left: 0; top: 0; bottom: 0; background-color: #87cec0; border-radius: 5px; }
 .pc-slider-knob { position: absolute; top: 0; bottom: 0; width: 18px; align-items: center; }
-.pc-slider-knob-dot { width: 18px; height: 18px; border-radius: 9px; background-color: #ace0d4; border-width: 1px; border-color: #4c777a; }
-.pc-slider:hover .pc-slider-knob-dot { background-color: #d9efe7; border-color: #f3c787; }
+.pc-slider-knob-dot { width: 18px; height: 18px; border-radius: 9px; background-color: #143944; border-width: 2px; border-color: #87cec0; }
+.pc-slider:hover .pc-slider-knob-dot, .pc-setting.ui-row-selected .pc-slider-knob-dot { border-color: #f3c787; }
 .pc-slider.pc-slider-dragging .pc-slider-knob-dot { background-color: #f3c787; border-color: #f3c787; }
 .pc-setting.ui-row-selected .pc-slider-track { border-color: #f3c787; }
 .pc-slider-entry { width: 110px; height: 28px; margin: 0; font-size: 14px; color: #f1e9cd; background-color: #143944; border-width: 1px; border-color: #f3c787; border-radius: 3px; }
