@@ -1141,6 +1141,26 @@ namespace FFXU.Runtime.RoomMap
                     }
                     byte[]? revealMask = classicLook ? classicMask : smoothMask;
                     int revealN = classicLook ? MapFog.GridSize : MapFog.SmoothSize;
+                    // is there any reveal in the mask at all, and how close does it come to each candidate's
+                    // sample point (±4 texels): separates "the lookup clamped to a revealed edge" from
+                    // "the nonzero reveal cannot have come from this mask"
+                    static float CensusMaskNearMax(byte[]? mask, int n, float u, float v)
+                    {
+                        if (mask == null) return -1f;
+                        int cx = Mathf.Clamp((int)(u * n), 0, n - 1), cy = Mathf.Clamp((int)(v * n), 0, n - 1);
+                        int r = 4;
+                        float max = 0;
+                        for (int y = Mathf.Max(0, cy - r); y <= Mathf.Min(n - 1, cy + r); y++)
+                            for (int x = Mathf.Max(0, cx - r); x <= Mathf.Min(n - 1, cx + r); x++)
+                                max = Mathf.Max(max, mask[y * n + x] / 255f);
+                        return max;
+                    }
+                    float maskMaxAll = -1f;
+                    if (revealMask != null)
+                    {
+                        maskMaxAll = 0;
+                        foreach (var b in revealMask) maskMaxAll = Mathf.Max(maskMaxAll, b / 255f);
+                    }
                     // which unprojection candidate is in front of the census camera: the mirror ambiguity makes
                     // both land on the pixel, but only one can have been rasterised
                     var camEye = new Vector3(invView.m03, invView.m13, invView.m23);
@@ -1164,10 +1184,13 @@ namespace FFXU.Runtime.RoomMap
                             + $" part={renderer.CensusPartAt(wp) ?? renderer.CensusPartAt(wpAlt) ?? "none"}"
                             + $" near={renderer.CensusNearestPart(wp) ?? renderer.CensusNearestPart(wpAlt) ?? "none"}"
                             + $" fogRect=({cRect.x:F1},{cRect.y:F1})"
-                            + $" fogA={a1[i].a:F3} curd={a1[i].b:F1}"
+                            + $" fogA={a1[i].a:F3} curd={a1[i].b:F1} cA={a0[i].a:F3}"
                             + $" front={(Vector3.Dot((Vector3)wp - camEye, camFwd) > 0f ? "W" : "-")}{(Vector3.Dot((Vector3)wpAlt - camEye, camFwd) > 0f ? "A" : "-")}"
                             + $" rev=({CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wp.x, wp.z):F3}"
-                            + $"/{CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wpAlt.x, wpAlt.z):F3})");
+                            + $"/{CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wpAlt.x, wpAlt.z):F3})"
+                            + $" near=({CensusMaskNearMax(revealMask, revealN, (wp.x - maskRect.x) * maskRect.z, (maskRect.y - wp.z) * maskRect.z):F3}"
+                            + $"/{CensusMaskNearMax(revealMask, revealN, (wpAlt.x - maskRect.x) * maskRect.z, (maskRect.y - wpAlt.z) * maskRect.z):F3})"
+                            + $" maskmax={maskMaxAll:F3}");
                     }
                     Debug.Log($"ffx map fog census: {leaks} leak(s) at:{names}\n  bounds: {renderer.CensusBoundsReport()}");
                 }
