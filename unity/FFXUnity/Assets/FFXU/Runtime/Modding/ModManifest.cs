@@ -17,7 +17,7 @@ namespace FFXU.Modding
         // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432 (smart-autobattle), 32 B412 (capture-float),
         // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map),
         // 38 B483 (walk-model-mod), 39 B484 (save-editor-2), 40 B487 (mod-authors), 41 B473 (mods-requests-2: the region's arena fiends),
-        // 42 B485 (jecht-sphere-ten: the story's sphere, the list row), 43-45 other lanes (B400 completionist, B517
+        // 42 B485 (jecht-sphere-ten: the story's sphere, the list row), 43-45 other lanes (43 B499 save-editor-3: the save's gear; B400 completionist, B517
         // soundtrack-toggle ...), 46 B516 (magic-urn-helper: the Magic Urn battles' live pick and outcome),
         // 47 B518 (save-editor-5: the save editor's blitzball players: ffxu.save.blitzball, blitz names in ffxu.data and three save_set_blitz_* cheats),
         // 48 B464 (autobattle-editor, in flight), 49 B400 (completionist, in flight),

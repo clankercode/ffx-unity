@@ -256,7 +256,7 @@ namespace FFXU.Runtime
                 else
                 {
                     host.HoldPause(PauseOwner, true, out bool refused);
-                    if (refused) { host.HoldPause(PauseOwner, false); SetStatus(game.LastError); return; }
+                    if (refused) { SetStatus(game.LastError); return; }
                     _held = true;
                 }
                 hold.text = _held ? "Resume updates" : "Pause updates";
