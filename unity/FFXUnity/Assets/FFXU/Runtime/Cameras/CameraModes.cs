@@ -486,7 +486,8 @@ namespace FFXU.Runtime.Cameras
             return control ? (true, false) : (true, true);
         }
 
-        /// <summary>The battle's free camera: <c>--battle-free-camera=on|off</c> or the self-test's, over the saved setting.</summary>
+        /// <summary>The battle's free camera: <c>--battle-free-camera=on|off</c> or the self-test's, for the run (there is no saved
+        /// setting since lane B528; the battle camera controls still gate it).</summary>
         internal static bool? ForcedBattleFree
         {
             get
