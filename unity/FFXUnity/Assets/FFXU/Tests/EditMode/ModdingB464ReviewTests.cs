@@ -5,8 +5,8 @@
 // a profile it could not read whole instead of dropping lines; the frame's work is told when a file is refused; the
 // shared cascade state goes when a window is hidden; FFXU's own panels and blitz cards keep their glass; an idle
 // frame with the editor open allocates nothing; a long profile is picked, edited and shown a slice a frame (one click
-// used to redraw everything in the click and stop the mod for its budget); and a max-height window fits its layer
-// with its frame.
+// used to redraw everything in the click and stop the mod for its budget); a max-height window fits its layer
+// with its frame; and a window that changes size is put again on its anchor.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -1082,8 +1082,17 @@ ffxu.ui.window('many', { title = 'Many', show = 'always', items = { { 'flow', { 
                         float whole = root.layout.height;
                         Assert.That(whole, Is.GreaterThan(600f), look + ": a long list, capped");
                         Assert.That(whole, Is.InRange(695.5f, 696.5f), look + ": the window is its layer less the 24 px margin, frame included, " + whole.ToString("0") + " px (" + box + ")");
-                        Assert.That(root.worldBound.yMax, Is.LessThanOrEqualTo(708.5f), look + ": its bottom edge is inside the margin");
-                        Assert.That(root.worldBound.yMin, Is.GreaterThanOrEqualTo(11.5f), look + ": its top edge is inside the margin");
+                        // Read as layout plus translate, as the lead asked, after a live still settled it: a centred window cut by
+                        // its room stands whole, its title bar 12 px from the top (.scratch/autobattle-editor/still/grow/
+                        // grow-at-12.png, "Cut by the room": rows 12..713 of 720 at 1280x720, the layer 1600x900 at the 0.8 UI
+                        // scale). The translate is in pixels once the size is known: a percent one kept the half of the size the
+                        // window had at its first layout (ReviewB464IAWindowThatChangesSizeStaysOnItsAnchor).
+                        float top = root.layout.y + root.resolvedStyle.translate.y;
+                        Assert.That(root.style.translate.keyword != StyleKeyword.Undefined || root.style.translate.value.y.unit != LengthUnit.Percent, look + ": the translate is in pixels");
+                        Assert.That(top, Is.InRange(11.5f, 12.5f), look + ": its top edge is inside the margin, 12 px down: " + top.ToString("0.0"));
+                        Assert.That(top + whole, Is.InRange(707.5f, 708.5f), look + ": its bottom edge is inside the margin: " + (top + whole).ToString("0.0"));
+                        Assert.That(root.worldBound.yMin, Is.EqualTo(top).Within(0.6f), look + ": and that is where it is drawn (top " + root.worldBound.yMin.ToString("0.0") + ")");
+                        Assert.That(root.worldBound.yMax, Is.EqualTo(top + whole).Within(0.6f), look + ": drawn whole to its bottom edge (bottom " + root.worldBound.yMax.ToString("0.0") + ")");
 
                         // a taller layer lets it grow, to max_height itself: the whole window, not that less its frame
                         panel.Root.style.width = 1920;
@@ -1091,6 +1100,7 @@ ffxu.ui.window('many', { title = 'Many', show = 'always', items = { { 'flow', { 
                         Tick(6);
                         whole = root.layout.height;
                         Assert.That(whole, Is.InRange(759.5f, 760.5f), look + ": max_height is the window's most, frame included, " + whole.ToString("0") + " px (" + box + ")");
+                        Assert.That(root.layout.y + root.resolvedStyle.translate.y, Is.InRange(159.5f, 160.5f), look + ": still centred: its top edge 160 px down an 1080 px layer");
                     }
                 }
             }
@@ -1471,5 +1481,72 @@ ffxu.log(tostring(own) .. ' ' .. tostring(mine))
             Assert.That(logs[1], Is.EqualTo("false FFXU (reserved)"), "a refused bind answers false and who holds the key, as before");
             Assert.That(logs[2], Is.EqualTo("true K"), "and with the mod's own default (mod.toml) when that replaces the key asked for");
         }
+        // [[T3
+        // The live still that settled the cap question showed a second fault (.scratch/autobattle-editor/still/grow-before/
+        // grow-at-12.png and grow-at-22.png): a centred window given more rows eight seconds after it opened kept the top edge
+        // the small window had and grew 165 px off the bottom of the screen. UI Toolkit works a percent translate out against
+        // the size the window had when it last placed it, and a change of size alone (rows added, a rule deleted, the height cap
+        // put on a layout late) does not make it do that again. A window on a centre anchor is put again, in pixels, whenever
+        // its laid-out size changes.
+        [Test]
+        public void ReviewB464IAWindowThatChangesSizeStaysOnItsAnchor()
+        {
+            Write("growwin",
+                "local n = 6\nlocal function show() local rows = {}\nfor i = 1, n do rows[i] = 'row ' .. i .. ' of the list' end\n" +
+                "  ffxu.ui.window('grow', { title = 'Grows', anchor = 'center', width = 260, show = 'always', max_height = 760, items = {\n" +
+                "    { 'button', 'More', on_click = function() n = 40 show() end },\n" +
+                "    { 'button', 'Fewer', on_click = function() n = 6 show() end },\n" +
+                "    { 'list', rows } } }) end\nshow()\n",
+                Toml("growwin", 48));
+            var host = Load();
+            var mod = host.Find("growwin");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var w = mod.OpenWindows[0];
+            using (var panel = new ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Tick(int times)
+                {
+                    for (int i = 0; i < times; i++)
+                    {
+                        now += 0.05;
+                        views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now, paused: false);
+                        panel.Layout();
+                    }
+                }
+                void Centred(string when)
+                {
+                    var r = views.RootOfForTest(w);
+                    float h = r.layout.height;
+                    float top = r.layout.y + r.resolvedStyle.translate.y;
+                    Assert.That(top, Is.EqualTo((720f - h) * 0.5f).Within(0.6f), when + ": centred: top " + top.ToString("0.0") + " of " + h.ToString("0") + " px");
+                    Assert.That(top + h, Is.LessThanOrEqualTo(708.5f), when + ": and its bottom edge is on screen");
+                    Assert.That(r.worldBound.yMin, Is.EqualTo(top).Within(0.6f), when + ": which is where it is drawn");
+                    Assert.That(r.worldBound.yMax, Is.LessThanOrEqualTo(708.5f), when + ": drawn whole");
+                    var tr = r.style.translate;
+                    Assert.That(tr.keyword != StyleKeyword.Undefined || tr.value.y.unit != LengthUnit.Percent, when + ": the translate is in pixels (a percent one keeps the size the window had)");
+                }
+                Tick(6);
+                Centred("six rows");
+                Assert.That(views.RootOfForTest(w).layout.height, Is.LessThan(400f), "a small window at first");
+
+                host.Click(w, 0);
+                Tick(4);
+                Assert.That(views.RootOfForTest(w).layout.height, Is.GreaterThan(600f), "it grew to the layer's room");
+                Centred("after it grew");
+
+                host.Click(w, 1);
+                Tick(4);
+                Assert.That(views.RootOfForTest(w).layout.height, Is.LessThan(400f), "and back");
+                Centred("after it shrank");
+            }
+        }
+        // T3]]
+
     }
 }
