@@ -3357,10 +3357,35 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// Lane B515 review: the stats key covers ONLY what the model reads (chr, node kind+actmask,
+        /// sphere item/count/special) — not cursor position, link travelled flags or activation bits,
+        /// which changed the old AutoFillPlan stamp every step of a sweep and recomputed the model.
+        /// </summary>
+        internal ulong ComputeStatsKey(int chr)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, (ulong)chr);
+            h = Mix(h, (ulong)_board.NodeCount);
+            h = Mix(h, (ulong)_board.SphereCount);
+            for (int i = 0; i < _board.NodeCount; i++)
+            {
+                var n = _board.Nodes[i];
+                h = Mix(h, (ulong)n.Kind | ((ulong)n.ActMask << 16));
+            }
+            int sc = Math.Min(_board.SphereCount, SphereGridBoard.MaxSpheres);
+            for (int i = 0; i < sc; i++)
+            {
+                var sp = _board.Spheres[i];
+                h = Mix(h, (ulong)sp.ItemId | ((ulong)sp.Count << 16) | ((ulong)sp.Special << 24));
+            }
+            return h;
+        }
+
         private void RenderStatsPanel(int chr)
         {
             if (!_statsOpen) return;
-            ulong stamp = AutoFillPlan.Stamp(_board, chr);
+            ulong stamp = ComputeStatsKey(chr);
             if (!_statsHasStamp || stamp != _statsStamp)
             {
                 _statsHasStamp = true;
@@ -4253,6 +4278,7 @@ namespace FFXU.Runtime.UI
                     parent.Add(sub);
                 }
                 Ui.Show(Root, false);
+                RefreshArrow(); // B515 review: pooled rows showed blank arrows until first toggle
                 // Bind late: TypeName changes as rows are reused.
                 Toggle.RegisterCallback<ClickEvent>(_ => onToggle(TypeName));
             }

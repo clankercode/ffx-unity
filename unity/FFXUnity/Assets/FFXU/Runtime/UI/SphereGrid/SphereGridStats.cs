@@ -145,6 +145,8 @@ namespace FFXU.Runtime.UI.SphereGrid
                 string stat = kind.StatName();
                 var st = s.FindType(stat);
                 if (st == null) continue;
+                // Amount-0 stat kinds grant nothing (BoardKind.HasBasicGain excludes them); never bucket a "+0".
+                if (kind.DisplayAmount <= 0) continue;
                 st.Total++;
                 if (mine) st.Activated++;
                 else st.StatLeft += kind.DisplayAmount;
