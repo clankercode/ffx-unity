@@ -1439,6 +1439,18 @@ namespace FFXU.Modding
             float motion, Output[] outputs)
         {
             if (count <= 0 || layerW <= 0f || layerH <= 0f) return 0;
+            // Lane B533: a followed group with no valid screen point (non-finite head, or behind the
+            // camera) is not drawn at all; the first valid point then places it with no travel from a
+            // fallback. Filter before the sort so a bad depth cannot poison the ordering either.
+            int valid = 0;
+            for (int k = 0; k < count; k++)
+            {
+                var inp = inputs[k];
+                if (float.IsFinite(inp.HeadX) && float.IsFinite(inp.HeadY) && float.IsFinite(inp.Depth) && inp.Depth > 0f)
+                    inputs[valid++] = inp;
+            }
+            count = valid;
+            if (count <= 0) return 0;
             // Sort front-to-back (smaller camera depth first; small 0.5-unit depth band ties by slot ascending
             // to prevent idle Z-bobbing from flipping adjacent plates' stacking order).
             for (int k = 1; k < count; k++)

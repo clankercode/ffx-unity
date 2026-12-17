@@ -70,6 +70,24 @@ namespace FFXU.Tests.EditMode
         }
 
         // A valid head near the top still places inside the layer (not skipped, not off-screen).
+        // Lane B533: after battle entry (the spawn pose's first samples), the held envelope offset must
+        // snap to the settled raw head at once, not drift back over seconds at the drift cap (the Ice
+        // Flan plate sat at the top inset for ~3 s while its true head was mid-screen).
+        [Test]
+        public void ASettledHeadFarFromTheHeldOffsetSnapsInsteadOfDrifting()
+        {
+            var sm = new OverheadAnchorSmoother();
+            var body = new Vector3(0f, 0f, 0f);
+            const float h = 40f;
+            // Spawn-pose sample: the head far above the body (the entry artefact).
+            sm.StepWorld(3, 99, body + new Vector3(0f, 150f, 0f), body, h, 0.0, snap: false);
+            sm.StepWorld(3, 99, body + new Vector3(0f, 150f, 0f), body, h, 0.05, snap: false);
+            // The model settles: raw head at its steady offset, ~4 heights from the held one.
+            var settled = body + new Vector3(0f, 30f, 0f);
+            var got = sm.StepWorld(3, 99, settled, body, h, 0.10, snap: false);
+            Assert.That(got, Is.EqualTo(settled), "a far-diverged held offset must snap to the raw head, not drift");
+        }
+
         [Test]
         public void AValidHeadNearTheTopStillPlacesInsideTheLayer()
         {
