@@ -1651,6 +1651,34 @@ lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it 
   stream ...` for the battle font pages the PC data lacks, twice per battle map; `[Fmod Error] ...` for a missing
   language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
   headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
+
+## Test filter check (lane B492)
+
+`tools/check-test-filter.py "FILTER"` lists every C# test class that gained lines on this branch since `--base`
+(default `ffxu-dev`): a new file (staged or not yet added), or an existing test file that grew. Given a filter, it
+says of each whether `tools/unity.sh test EditMode "FILTER"` runs it, and **fails when the filter leaves any of them
+out**. Lane B461's filter named its other new classes and left out one of its own test files, so four of its five new
+tests never ran while the run was green.
+
+- **Run it before the lane's EditMode check**, with the same filter:
+  `python3 -I tools/check-test-filter.py "A|B|C" || { echo STEP FAIL; exit 1; }`. Exit 0: every changed test class
+  is selected. Exit 1: some are left out, each on a `MISSED` line with the tests it leaves out. Exit 2: a filter Unity
+  could not read (a broken regular expression), an unknown `--base`, or git failing. Without a filter it only lists.
+- **How it reads a filter**, as Unity's Test Framework does (checked in the editor): the whole string is one value
+  (Unity splits values on `;`, never on `|`). A value `^name$` of plain characters is one exact full name; anything
+  else (a dot counts) is a regular expression that has to be contained in a name, so `MessagePages` runs
+  `FFXU.Tests.MessagePagesTests`. Every test is asked on its own: an inclusion reaches it by its own full name or by
+  the full name of a class it is nested in, and `!` in front drops it by its own full name only
+  (`^Ns.Class$;!OneTest` runs the class without that test; `Class|!^Ns.Class$` still runs every test of it).
+- **What counts as a test class**: a `class` with `[Test]`, `[UnityTest]`, `[TestCase]` or `[TestCaseSource]` methods
+  of its own whose lines (its attributes included) gained one. Strings and comments that look like test code do not
+  count. Only files under an Editor-only assembly definition count (`Tests/EditMode`): `unity.sh test EditMode` never
+  runs `Tests/PlayMode`. The user's git diff settings (prefixes, colour, quoted paths, renames) are overridden for its
+  own git calls, and a renamed or moved test file counts as new. Known limits: a class that only takes its tests
+  from a base class is listed only when the base changed, and a `partial` class (`ModdingTests` has 24 parts) only by
+  the parts that hold its test attributes.
+- **Its own test**: `python3 -I tools/tests/test_check_test_filter.py` (18 tests on a scratch git repo with
+  synthetic C#, about a second; it never reads the game's own files).
 - **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
   where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
   destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
@@ -2011,7 +2039,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
 - `--selftest-shop=cursor-sound --devsave=55 --shop-warp=221 --shop-actor=8410 --shop-choice=0 --assume-focus` (lane B476; O'aka XXIII on the Mushroom Rock road, his weapon shop; any other weapon shop with `--shop-warp`/`--shop-actor`/`--shop-choice` works the same): marks every third sellable piece of the weapon Sell list a Favourite (so one D-pad step is several of the game's rows), presses Down and Up on a virtual gamepad, and logs per press the rows, the taps FFXU fed and the game's cursor sounds queued and dropped (`ffx selftest shop cursor-sound: press ...`). PASS when every press that moved the list queued exactly one cursor sound, and the player's own presses still sound once with the marks cleared. Add `--cursor-sound-trace` (or `FFXU_CURSOR_SOUND_TRACE=1`) to log every cursor sound the game queues, with the game's update and whether it was kept or dropped, and every quiet window.
 - `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
-- `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots[=DIR]]` (lane B386; `DIR` is absolute or a name under the run's data folder): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`. Lane B461 adds: the held list is scrolled to its bottom and the run fails if the panel or the list changed height on the way (log `held height top= middle= bottom=`, shot `04-exchange-bottom-*`); staged like the game's own screens, a chest's gear exchange while the native side still holds a steal (it must be titled "Gear exchange" and list no stolen row; `04-exchange-chest-*`) and the results of a battle with one thief (`05-results-one-thief-*`) and of one with three thieves (`06-results-three-thieves-*`). The live rules are read once the view's own animations have ended, and a row is judged by what is shown of it (the list box clips the rest).
+- `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots[=DIR]]` (lane B386; `DIR` is absolute or a name under the run's data folder): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`. Lane B461 adds: the held list is scrolled to its bottom and the run fails if the panel or the list changed height on the way (log `held height top= middle= bottom=`, shot `04-exchange-bottom-*`); staged like the game's own screens, a chest's gear exchange while the native side still holds a steal (it must be titled "Gear exchange" and list no stolen row; `04-exchange-chest-*`) and the results of a battle with one thief (`05-results-one-thief-*`) and of one with three thieves (`06-results-three-thieves-*`). The live rules are read once the view's own animations have ended, and a row is judged by what is shown of it (the list box clips the rest). The panel's motion (lane B461) is read from the view's frame log, which is written only while a check has `BattleEndView.LogFrames` on: this self-test turns it on while it runs, and a game's own results never write it (lane B492; EditMode: `TheFrameRingIsWrittenOnlyWhileACheckReadsIt`).
 
 ## Monster Arena (lane B289)
 
@@ -2685,7 +2713,10 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
   `ffmpeg -framerate 60 -i DIR/%04d.jpg` encodes it. `--pages-ui-scale` (a percent or a factor) is the run's Interface
   scale, as `--ui-scale` is for other checks. The mark itself: `MessageView` bakes it from the message text's own style
   (its colour and half its outline; a shadow only where the text has one, and no sheet gives the message text one) at
-  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`).
+  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`). The fade's phase is each
+  window's own count from the frame its mark showed: it comes in from the 20% floor, and a mark that appears
+  mid-cycle never starts half faded (lane B492; `AMarkFadesInFromItsOwnPhaseWheneverItShows`). The baked texture is
+  released when the view is torn down (`MessageView.Dispose`, lane B492; `TheMarksTextureIsReleasedWhenTheViewIsTornDown`).
 - Working clip run (2026-12-17): `--selftest-msg-pages --devsave=82 --language=en --assume-focus --pages-talk=11,13,14
   --pages-seconds=200 --pages-read-ms=2600 --pages-mark-dir=mark100 [--pages-ui-scale=150] [--look=classic]` (workers 11
   and 13 open `{01}` lines, "I have a message from Cid. He says: …"; that day devsave 7's workers opened single-page
