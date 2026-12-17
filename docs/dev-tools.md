@@ -583,6 +583,30 @@ the camera and each drawn actor's renderers (on, visible, viewport box, material
 `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
 with the game's own cards.
 
+**Decal flicker probe (lane B503).** `--selftest-decal-flicker=DIR` (dev builds) measures flicker at the Omega Ruins
+glyph (report 2026-12-17): a pixel flickers when it moves more than 8/255 in a channel between consecutive frames.
+`--flicker-warp=MAP[:ENT]` jumps first (a map number or a room code, e.g. `omeg00`), then one mode runs:
+- `--flicker-mode=third` (default): FFXU's own Third camera with its boom pinned on the report's eye
+  (`--flicker-eye=x,y,z`, `--flicker-rot=x,y,z` degrees; the defaults are the report's; fov is Third's own, 50°),
+  zoom `--flicker-zoom=F` (1). It holds still for 240 frames, pans ±25° twice, and dollies 0.8× to 1.2× twice
+  (`--flicker-seconds=S`, 3, per half-sweep). The glyph is a world-space disc at a fixed measured point. Files:
+  `DIR/third.tsv` (per frame: near, far, flickering px in the crop, in the disc, and `pose_err`, the drawn camera's
+  distance to the orbit the probe posed), `DIR/crops/`, `DIR/stills/third-verify.jpg`.
+- `--flicker-mode=owner`: the game camera at the report's eye and rotation with `--flicker-fovy=F` (31) and the
+  game's near plane. It must find the cyan glyph and FAILs if it does not. Files: `DIR/identify.tsv`,
+  `DIR/glyph.txt`, `DIR/stills/`, `DIR/pulse.tsv` (the glow's fade, Remastered and Classic at ×1 and ×2) and
+  `DIR/owner.tsv` (glyph- and overhang-masked counts; `--flicker-pan=F` degrees half-span (3),
+  `--flicker-dolly=F` units (2)).
+- `--flicker-mode=closeup`: `StateView3D.CloseUp` at exact distances around `--flicker-at=x,y,z`
+  (`--flicker-dists=7,15,27`); `DIR/counts.tsv`, `DIR/summary.tsv`.
+- `--flicker-mode=boom`: Third at its tightest zoom and First person, each frame's distance to the nearest scenery
+  against the near plane; `DIR/booms.tsv`, `DIR/shots/`.
+`--flicker-speed=F` (0.25–8, default 1) is the game speed for the clips; what the player ran at goes back after.
+Every mode logs one `contrast` line (the same pose with every effect draw held back for one frame; 0 changed pixels
+in the whole frame is logged as inconclusive; always-at-×1 parts are not held back). PASS means every clip counted
+the frames it asked for and, in third mode, that every frame was drawn from the posed orbit. A FAIL is final, and a
+run that counted no clip cannot PASS (`DecalFlickerVerdictTests`). The numbers are the finding.
+
 **Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
 the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
 faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
