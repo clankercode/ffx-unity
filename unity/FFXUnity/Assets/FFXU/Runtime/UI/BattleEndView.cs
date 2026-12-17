@@ -193,7 +193,7 @@ namespace FFXU.Runtime.UI
         // cross-fade's phase, for the live self-test's reading of the panel's motion: a fixed ring, nothing allocated,
         // and written only while <see cref="LogFrames"/> is on (a check turns it on; a game's results never do)
         private const int FrameLog = 2048;
-        private readonly float[] _frameLog = new float[FrameLog * 4];
+        private readonly float[] _frameLog = new float[FrameLog * 5];
         private int _frameIndex;
         // Lane B461 review: the exchange's first frame waits for its layout before the cross-fade starts (the held column is
         // staged out of the row, unseen, meanwhile); 0 no cross-fade, 1 the old columns go, 2 the panel settles, 3 the held column comes
@@ -229,7 +229,8 @@ namespace FFXU.Runtime.UI
         private readonly float[] _lastItemHStep = new float[MaxItems];
         private int _lastTrayKey = int.MinValue, _lastGearCount, _lastHeldCount, _lastItemCount;
         private string _fullTextKey = "";
-        private float _appliedAppear = -1f, _appliedHeadMargin = -1f, _appliedApHeight = -1f, _appliedApOpacity = -1f;
+        private float _appliedAppear = -1f, _appliedContentO = -1f;
+        private float _appliedHeadMargin = -1f, _appliedApHeight = -1f, _appliedApOpacity = -1f;
         private float _appliedCountedH = -1f, _appliedCountedM = -1f, _appliedCountedO = -1f;
         private float _appliedNoItemsH = -1f, _appliedNoItemsO = -1f;
         private float _appliedGearRowH = -1f, _appliedGearBoxH = -1f, _appliedGearTop = -1f;
@@ -302,6 +303,24 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B461 review: the held column's opacity (0 while it is staged or before the cross-fade's half).</summary>
         internal float HeldColumnOpacityForTest => _heldColumn.resolvedStyle.opacity;
         /// <summary>
+        /// Lane B504 (owner report build 227): the fade drawn on the panel's glass — the panel's own opacity times
+        /// its ancestors'. The panel's background keeps its steady stylesheet alpha (the dark sea-glass 0.96); this
+        /// is what an opening animation applies over it. The brief's rule: the glass is fully there from the panel's
+        /// first frame, and is never clearer (more faded) than its text while anything animates.
+        /// </summary>
+        internal float PanelGlassFadeForTest => DrawnOpacity(_panel);
+        /// <summary>Lane B504: the fade drawn on the panel's content (its text and rows): what the opening animates.</summary>
+        internal float ContentFadeForTest => DrawnOpacity(_head);
+        /// <summary>Lane B504, the brief's rule as code: a panel's glass is never clearer than its text.</summary>
+        internal static bool GlassHoldsText(float glassFade, float textFade) => glassFade + 0.002f >= textFade;
+        /// <summary>Lane B504: an element's own opacity multiplied by every ancestor's, as it is drawn.</summary>
+        private static float DrawnOpacity(VisualElement el)
+        {
+            float o = 1f;
+            for (var e = el; e != null; e = e.parent) o *= e.resolvedStyle.opacity;
+            return o;
+        }
+        /// <summary>
         /// Lane B461 review: the cross-fade's phase: 0 none, 1 the old columns go, 2 the panel stands still, 3 the held column comes.
         /// </summary>
         internal int ExchangePhaseForTest => _exchangePhase;
@@ -313,14 +332,22 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal int LoggedFrames => Math.Min(_frameIndex, FrameLog);
         /// <summary>
-        /// Lane B461 review: a logged frame, oldest first: the panel's height in panel points, the results' opacity,
-        /// the held column's opacity (0 while hidden) and the cross-fade's phase (0 none, 1 starting, 2 settling,
-        /// 3 the held column coming in, 4 the exchange standing).
+        /// Lane B461 review, B504: a logged frame, oldest first: the panel's height in panel points, the content's
+        /// fade (the text and rows; the panel's glass itself is not faded any more), the held column's opacity (0
+        /// while hidden) and the cross-fade's phase (0 none, 1 starting, 2 settling, 3 the held column coming in,
+        /// 4 the exchange standing). <see cref="LoggedHeightMoving"/> says whether that frame still had something
+        /// changing the panel's height.
         /// </summary>
         internal (float panel, float results, float held, float phase) LoggedFrame(int fromOldest)
         {
-            int at = ((Math.Max(0, _frameIndex - FrameLog) + fromOldest) & (FrameLog - 1)) * 4;
+            int at = ((Math.Max(0, _frameIndex - FrameLog) + fromOldest) & (FrameLog - 1)) * 5;
             return (_frameLog[at], _frameLog[at + 1], _frameLog[at + 2], _frameLog[at + 3]);
+        }
+        /// <summary>Lane B504: whether the logged frame still had a row joining or a size animator moving the panel.</summary>
+        internal bool LoggedHeightMoving(int fromOldest)
+        {
+            int at = ((Math.Max(0, _frameIndex - FrameLog) + fromOldest) & (FrameLog - 1)) * 5;
+            return _frameLog[at + 4] > 0.5f;
         }
         /// <summary>
         /// Lane B492 (B461's follow-up 7): the checks' switch for the frame ring (<see cref="LoggedFrames"/>). Off, a
@@ -1470,6 +1497,23 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B504 (owner report build 227): the opening fades the panel's content — its text and rows — while the
+        /// panel's glass, background and the backdrop behind it are fully there from the panel's first frame. The
+        /// brief: a short fade of the whole panel together would also be fine, but the glass must never be clearer
+        /// than its text, so only the content fades; the rows may still grow in under it.
+        /// </summary>
+        private void ApplyContentOpacity(float o)
+        {
+            if (Math.Abs(o - _appliedContentO) <= 0.002f) return;
+            _appliedContentO = o;
+            _head.style.opacity = o;
+            _apSection.style.opacity = o;
+            _spoils.style.opacity = o;
+            _fullBox.style.opacity = o;
+            _hintRow.style.opacity = o;
+        }
+
+        /// <summary>
         /// Lane B461 review: staged, the held column lies unseen over the left pane at the size it has in the row, so the
         /// Tick can read its list before the cross-fade; the pane keeps at least its height for it. Un-staged, the pane's
         /// own children set its height again.
@@ -2589,19 +2633,21 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B461 review, B492: this frame's line in the ring (<see cref="LoggedFrame"/>): the panel's height, the
-        /// results' opacity, the held column's opacity and the cross-fade's phase (0 no exchange; 1 it starts, the old
-        /// columns go; 2 the panel settles; 3 the held column comes; 4 it stands). Called only while
-        /// <see cref="LogFrames"/> is on: until lane B492 its four stores were every battle's, for one live check.
+        /// Lane B461 review, B492, B504: this frame's line in the ring (<see cref="LoggedFrame"/>): the panel's
+        /// height, the content's fade (the text and rows; the glass itself is not faded), the held column's opacity,
+        /// the cross-fade's phase (0 no exchange; 1 it starts, the old columns go; 2 the panel settles; 3 the held
+        /// column comes; 4 it stands) and whether something still changes the panel's height. Called only while
+        /// <see cref="LogFrames"/> is on: until lane B492 its stores were every battle's, for one live check.
         /// </summary>
         private void LogFrame()
         {
-            int logAt = (_frameIndex & (FrameLog - 1)) * 4;
+            int logAt = (_frameIndex & (FrameLog - 1)) * 5;
             _frameLog[logAt] = _panel.layout.height;
-            _frameLog[logAt + 1] = _root.resolvedStyle.opacity;
+            _frameLog[logAt + 1] = DrawnOpacity(_head);
             _frameLog[logAt + 2] = _heldColumn.resolvedStyle.display == DisplayStyle.None ? 0f : _heldColumn.resolvedStyle.opacity;
             _frameLog[logAt + 3] = !_exchange ? 0f : _exchangePhase == 2 ? 2f : _exchangePhase == 3 ? 3f
                 : _exchangePhase == 0 && !_exchangeStartPending ? 4f : 1f;
+            _frameLog[logAt + 4] = PanelHeightMoving ? 1f : 0f;
             _frameIndex++;
         }
 
