@@ -66,6 +66,13 @@ namespace FFXU.Runtime.SelfTests
         private int[]? _rowTargets;
         private int _rowIndex, _rowTaps;
         private double _rowSettleAt = -1;
+        // Lane B400: --airship-completionist also checks the completionist mod's drawn "Left in <region>" window at
+        // each cursor row (the lead's rule: the mod's own log line is not evidence of what is drawn). The Runtime
+        // asmdef must not reference FFXU.Modding, so the check itself lives in the Modding assembly and registers
+        // this hook (CompletionistSelfTest.InstallNavCheck): null = the drawn window matches, a string = the
+        // failure to Finish on. devsave 108's checklist state at the two cursor rows of --airship-rows=1,6:
+        private bool _withCompletionist;
+        internal static Func<int, string?>? CompletionistNavCheck;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -93,6 +100,7 @@ namespace FFXU.Runtime.SelfTests
             }
             if (GameSettings.Flag("airship-skip-orbit")) _orbitDone = true;
             _rowTargets = ParseRows(GameSettings.Arg("airship-rows"));
+            _withCompletionist = GameSettings.Flag("airship-completionist");
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -658,7 +666,12 @@ namespace FFXU.Runtime.SelfTests
             if (now - _rowSettleAt < 1.6) return;
             int row = rows[_rowIndex++];
             Debug.Log($"ffx selftest airship-lang: row {row} shown=[{ShownLayerList(s)}]");
-            if (string.IsNullOrEmpty(_shotsDir)) return;
+            if (_withCompletionist && CompletionistNavCheck is { } check)
+            {
+                string? bad = check(row);
+                if (bad != null) { Finish(false, bad); return; }
+            }
+            if (_done || string.IsNullOrEmpty(_shotsDir)) return;
             _capturing = true;
             StartCoroutine(CaptureShot(Path.Combine(_shotsDir!, $"{_shotPrefix}-row{row}.png"), () =>
             {

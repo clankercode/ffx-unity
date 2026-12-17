@@ -206,7 +206,11 @@ ffxu.ui.window("counter", {
   anchor = "top_right",      -- top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right,
                              -- under_minimap (API 9: under FFXU's minimap)
   area = "safe",             -- "safe": FFXU's safe area (the box the HUD and menus use); "full": the whole window
-  x = 0, y = 60,             -- an offset from the anchor, in UI pixels (1280×720 reference)
+  x = 0, y = 60,             -- a plain translate from the anchor, in UI pixels (1280×720 reference):
+                             -- positive x always moves RIGHT, positive y always moves DOWN, whatever the anchor.
+                             -- A right/bottom anchor therefore needs a NEGATIVE x/y to move inward:
+                             --   x = -12, y = -120  (bottom_right) puts the window 12 px from the right edge,
+                             --   120 px above the bottom; x = 12, y = 120 would push it fully off-screen.
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
@@ -1428,7 +1432,9 @@ the API 28 additions.
 
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
-  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (the window never grows
+  past the visible panel — capped against it by the drawn top edge — and the body scrolls inside the cap with the
+  mouse wheel or the pad's right stick; windows without `max_height` are unchanged).
 - Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
   (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
   up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
@@ -2623,11 +2629,58 @@ its answers, refusal toasts, the bundled mod's blitzball window and clicks) and 
 the developers' saves). Live: `--selftest-save-editor-blitz --devsave=108 --mods` raises Tidus's level, learns and
 equips a tech, saves in game, reloads and checks that every edit stayed.
 
+## API version 49
+
+Mod API 49 (lane B400, the completionist mod) adds one read-only table, `ffxu.progress`. Nothing writes to the game;
+the reads are host work, charged only for the ask itself, and a save (or NavMap cursor) that has not changed gives
+back the very same Lua table — a window that polls every frame allocates nothing. (47 and 48 are other lanes': save-editor-5 and autobattle-editor; the gaps 43-45 are too.)
+
+### `ffxu.progress.read()`: the save's completion state
+
+```lua
+local state, why = ffxu.progress.read()
+if not state then ffxu.log(why) end
+```
+
+`state` is read-only: `valid`, `mirror` (the Celestial Mirror is upgraded), `primers_count`, `story`, `league_wins`,
+and `groups` — one group per checklist set, each `{ id, done, total, members }` (plus extras noted below), each member
+`{ id, done, missable, region }` with a region key from the NavMap destination list: a member sits under the row a
+player takes for it (the primers' regions and missable marks are Primer Helper's guide's, and an EditMode test holds
+the table to the guide). Some members carry `also`, the other region keys whose rows list them too: a primer the game
+also puts in the desert while it is missing, a celestial weapon's crest or sigil in another region. The groups:
+`primers` (26, four missable), `celestials` (7: done is held, read as held |
+half | full because the game's held bit can stay clear after
+the half step; `half`/`full` are on the member), `jecht` (10; the tenth is done from story 1450 on, the Spring scene
+that hands it over), `aeons` (8: done is obtained, from the party save's own flags, bit 0 can be summoned and bit 4
+ever was, the two bits `MsDebugFullSummon` sets, or the save's `+0xc7b` bit for Anima, Yojimbo and the Magus Sisters,
+who count once for their three slots), `dark_aeons` (8, with `penance_unlocked` on the group: the save
+holds Penance's unlock only, set by the last Dark Aeon's exit scene — the fight leaves no flag, so Penance is never a
+member), `cloister` (6, Bevelle missable), `lightning` (1, `dodged`/`best` on the group), `chocobo` (4,
+`min`/`sec`/`tenths`), `cactuar` (1), `arena` (3: a first capture, every capturable fiend at ten, every Arena
+Creation beaten; `seen`/`maxed`/`creations` on the group), `airship` (9, API 17's catalog: the same `id` and `bit`
+as `ffxu.airship.destinations()`, so a mod joins them for the game's own names). `nil, why` without a game or a save.
+Native: `ffxu_completion_read` (`native/include/ffx_unity_completion.h`); the record's layout is asserted by both
+sides, and one native test reads the game's own 110 developer saves and checks each group's structural rules on
+every one of them (where the saves break a rule, the rule was wrong: the test documents those five cases).
+
+### `ffxu.progress.navmap()`: the NavMap's selected destination
+
+```lua
+local nav, why = ffxu.progress.navmap()
+if nav then ffxu.log(nav.destination .. " " .. nav.region) end
+```
+
+While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
+`map` (the room the script changes to), and `region` (a region key; "" for an id the list never shows — the script
+lists 25 ids, 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, and never
+12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Cached the same way;
+`nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
+
 ## API version 50
 
 `api = 50` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 49 stays; a mod at `api = 49` or lower sees
-none of the API 50 additions. (46 is lane B516's, magic-urn-helper; 47 is lane B518's, save-editor-5; 48 B464 and
-49 B400 are in flight.)
+none of the API 50 additions. (46 is lane B516's, magic-urn-helper; 47 is lane B518's, save-editor-5; 48 B464 is in
+flight; 49 is lane B400's, the completionist mod: the section above.)
 
 ### Resizable mod windows (`ffxu.ui.window`)
 

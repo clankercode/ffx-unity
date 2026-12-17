@@ -29,7 +29,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres
+        IModPartyProgress, IModJechtSpheres, IModProgress
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -143,6 +143,15 @@ namespace FFXU.Modding
         /// <summary>Live panel worldBound of a shown mod window, or null when hidden (for self-tests).</summary>
         internal Rect? DrawnWorldBound(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.WorldBoundOf(w) : null;
+        /// <summary>The visible area the window's UI panel draws into, in the same panel coordinates as
+        /// DrawnWorldBound (the panel maps onto the screen with a scale factor — an off-screen check compares
+        /// the drawn bound against this, never against Screen.width/height).</summary>
+        internal Rect? DrawnVisibleBound(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.VisibleBoundOf(w) : null;
+        /// <summary>The row texts a mod's shown window draws now, or null when it isn't drawn (the self-test's
+        /// drawn-window check: what the screen shows, not what the mod's log line claims).</summary>
+        public List<string> DrawnRows(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.DrawnRows(w) : null;
         /// <summary>Where an element of a window is drawn, in Input System screen pixels (for the self-test's clicks).</summary>
         public bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
         {
@@ -2831,6 +2840,20 @@ namespace FFXU.Modding
                 return 0;
             }
             return game.ReadJechtSphereProgress(out taken, out total, out mask, out tenth);
+        }
+
+        // ---- API 49 (lane B400, completionist): the save's completion bytes and the NavMap's selection --------------
+
+        public bool ReadCompletion(byte[] record)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionRead(record);
+        }
+
+        public bool ReadNavMap(byte[] nav)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionNavMap(nav);
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

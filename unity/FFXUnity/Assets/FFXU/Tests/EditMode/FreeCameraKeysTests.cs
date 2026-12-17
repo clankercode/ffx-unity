@@ -319,17 +319,137 @@ namespace FFXU.Tests
         [Test]
         public void TheBattleFreeCameraNeedsTheBattleCameraControls()
         {
+            // Lane B528: the separate "Battle free camera" setting is gone; F in battle needs only the battle
+            // camera controls. The --battle-free-camera command line still forces it off/on for a run, and a
+            // saved file's old BattleFreeCamera field is simply unread.
             var prefs = UserSettings.Current;
             CameraModes.ForcedBattleFree = null;
-            prefs.BattleCameras = false; prefs.BattleFreeCamera = true;
+            prefs.BattleCameras = false;
             Assert.That(CameraModes.BattleFreeAvailable, Is.EqualTo(BattleCameraBar.Forced == true), "the bar is the way back");
-            prefs.BattleCameras = true; prefs.BattleFreeCamera = false;
-            Assert.That(CameraModes.BattleFreeAvailable, Is.False);
-            prefs.BattleFreeCamera = true;
-            Assert.That(CameraModes.BattleFreeAvailable, Is.EqualTo(BattleCameraBar.Forced != false));
+            prefs.BattleCameras = true;
+            Assert.That(CameraModes.BattleFreeAvailable, Is.EqualTo(BattleCameraBar.Forced != false),
+                "with the controls on, F works without any separate setting");
             CameraModes.ForcedBattleFree = false;
-            Assert.That(CameraModes.BattleFreeAvailable, Is.False, "--battle-free-camera=off wins over the saved setting");
-            Assert.That(prefs.WithOverrides(a => a == "battle-free-camera" ? "off" : null!, _ => false).BattleFreeCamera, Is.False);
+            Assert.That(CameraModes.BattleFreeAvailable, Is.False, "--battle-free-camera=off wins for the run");
+        }
+
+        /// <summary>Lane B528 item 2: the refusal toast's text, and that the wiring shows it only on a refused F.</summary>
+        [Test]
+        public void ARefusedFInBattleNamesTheSettingToTurnOn()
+        {
+            Assert.That(CameraModes.RefusalText(),
+                Is.EqualTo("Free camera in battle needs Settings \u203a Game \u203a Battle camera controls"));
+        }
+
+        /// <summary>Lane B528 item 2: F pressed with the battle camera controls off: refused, told once, nothing held.</summary>
+        [Test]
+        public void FWithTheControlsOffIsRefusedAndTold()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = false;
+            CameraModes.ForcedBattleFree = null;
+            try
+            {
+                CameraNotice.ResetForTest();
+                modes.StepBattleFreeForTest(host, BattleSnapshot(), fPressed: true);
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "nothing was taken");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "the game's camera stays");
+                Assert.That(host.HoldAll, Is.False, "the input was not taken");
+                Assert.That(CameraNotice.Shown, Does.Contain("Battle camera controls"), "the refusal names the setting: " + CameraNotice.Shown);
+                CameraNotice.ResetForTest();
+                modes.StepBattleFreeForTest(host, BattleSnapshot(), fPressed: false);
+                Assert.That(CameraNotice.Shown, Is.Empty, "no F, no toast");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
+        }
+
+        /// <summary>
+        /// Review of lane B528: no refusal of F in a battle is silent. The controls on but the run started with
+        /// <c>--battle-free-camera=off</c>: refused, and the toast says that, not the setting (which is on).
+        /// </summary>
+        [Test]
+        public void FForcedOffForTheRunIsRefusedAndTold()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true;
+            CameraModes.ForcedBattleFree = false;
+            try
+            {
+                Assert.That(CameraModes.BattleFreeAvailable, Is.False, "the command line wins for the run");
+                CameraNotice.ResetForTest();
+                modes.StepBattleFreeForTest(host, BattleSnapshot(), fPressed: true);
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "nothing was taken");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "the game's camera stays");
+                Assert.That(host.HoldAll, Is.False, "the input was not taken");
+                Assert.That(CameraNotice.Shown, Does.Contain("--battle-free-camera=off"),
+                    "the refusal says the run was started with it off: '" + CameraNotice.Shown + "'");
+                Assert.That(CameraNotice.Shown, Does.Not.Contain("Battle camera controls"),
+                    "the controls are on: their setting is not what refuses");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
+        }
+
+        /// <summary>Lane B528 item 3: the bar's Free button toggles exactly as F does, through the same seam.</summary>
+        [Test]
+        public void TheBarsFreeButtonTogglesAsFDoes()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true;
+            CameraModes.ForcedBattleFree = null;
+            try
+            {
+                var s = BattleSnapshot();
+                modes.ToggleBattleFreeForTest(host, s);
+                Assert.That(modes.BattleFree && modes.BattleControl && modes.Drawn == CameraMode.Free && host.HoldAll, Is.True,
+                    "the button: controls on, Free drawn, input the camera's");
+                Assert.That(host.Paused || modes.HoldsPause, Is.False, "the button never pauses the battle, as F does not");
+                modes.ToggleBattleFreeForTest(host, s);
+                Assert.That(modes.BattleFree && !modes.BattleControl && modes.Drawn == CameraMode.Free && !host.HoldAll, Is.True,
+                    "again: the controls off, the camera stays, the menus back");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; Unwire(); }
+        }
+
+        /// <summary>
+        /// Review of lane B528: the bar's Free button is F, not a copy of F's battle step. Where F is the field's
+        /// toggle (a Free asked in the field and still drawn when the game runs into a battle), the button is too:
+        /// it leaves Free, as F does, and never turns the battle's free camera on under it.
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonIsFWhereAFieldFreeIsDrawnInABattle()
+        {
+            // the one rule both use: outside a battle, and in a battle while Free is asked, the key is the field's
+            Assert.That(CameraModes.FreeKeyIsTheFields(battle: false, CameraMode.Game), Is.True, "the field: always");
+            Assert.That(CameraModes.FreeKeyIsTheFields(battle: false, CameraMode.Free), Is.True);
+            Assert.That(CameraModes.FreeKeyIsTheFields(battle: true, CameraMode.Free), Is.True, "a field's Free drawn in a battle: F leaves it");
+            foreach (var asked in new[] { CameraMode.Game, CameraMode.Third, CameraMode.First })
+                Assert.That(CameraModes.FreeKeyIsTheFields(battle: true, asked), Is.False, asked.ToString() + ": the battle's step");
+
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true;
+            CameraModes.ForcedBattleFree = null;
+            try
+            {
+                // the field's Free, holding the game, as a random encounter finds it
+                modes.Ask(CameraMode.Free);
+                modes.LeaveForTest(host, CameraMode.Free);
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Free));
+                Assert.That(modes.HoldsPause && host.Paused && host.HoldAll, Is.True, "field Free: held, input held");
+
+                modes.ToggleBattleFreeForTest(host, BattleSnapshot());
+                Assert.That(CameraModes.Asked, Is.EqualTo(CameraMode.Game), "the button leaves Free, as F does");
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "and turns nothing of the battle's free camera on");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "the battle's camera is drawn again");
+                Assert.That(host.HoldAll, Is.False, "the input is the battle's again");
+                Assert.That(modes.HoldsPause || host.Paused, Is.False, "Free's own hold is let go: the battle runs on");
+                Assert.That(CameraNotice.Shown, Is.Empty, "nothing was refused");
+
+                // and where F is the battle's step (no Free asked), the button is too: controls on, no hold
+                modes.ToggleBattleFreeForTest(host, BattleSnapshot());
+                Assert.That(modes.BattleFree && modes.BattleControl && modes.Drawn == CameraMode.Free, Is.True, "the battle's free camera, controls on");
+                Assert.That(host.Paused || modes.HoldsPause, Is.False, "never a hold");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
         }
 
         // ---- the toast's text and cost ----
