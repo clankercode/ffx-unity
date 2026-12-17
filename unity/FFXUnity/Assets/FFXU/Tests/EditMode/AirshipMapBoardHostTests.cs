@@ -129,6 +129,50 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WhileTheGameAsksTheReadIsNotTheList()
+        {
+            // Live (live-chain-6): with the question (layer 29) up, B400's record reads row 0 of last row 1, the script's
+            // two answers, so v18[row] names the list's first row, not the destination asked about.
+            NavMapRead question() => new NavMapRead(true, 0, 1, 16);
+            var f = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11, 29), question);
+            Assert.That(f.AskShown, Is.True);
+            Assert.That(f.Read.Active, Is.False, "the question's cursor is no read of the list");
+            Assert.That(AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11), Live).Read.Active, Is.True);
+        }
+
+        [Test]
+        public void TheQuestionDoesNotUnlearnTheList()
+        {
+            // The lock-step learns which destination each row holds; the game's question must not wipe that (a read of
+            // another length is another list), or every pick after a No explores the list again from scratch.
+            var flow = new NavMapBoardFlow();
+            int row = 0;
+            int[] list = { 16, 1, 2, 19 };
+            bool asking = false;
+            NavMapRead Reader() => asking ? new NavMapRead(true, 0, 1, 16) : new NavMapRead(true, row, list.Length - 1, list[row]);
+            BoardFacts Facts() => AirshipMapBoardHost.FactsOf(asking ? Room(AirshipMapData.NavMapRoom, 11, 29)
+                : Room(AirshipMapData.NavMapRoom, 11), Reader);
+            double t = 0;
+            BoardAction Tick() { var a = flow.Tick(Facts(), t); t += 0.05; return a; }
+
+            Tick();
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            Assert.That(flow.Choose(1), Is.True);
+            for (int i = 0; i < 40 && flow.Phase == BoardPhase.Driving; i++)
+            {
+                var a = Tick();
+                if (a.TapScan == NavMapLockStep.DownScan) row++;
+                else if (a.TapScan == NavMapLockStep.UpScan) row--;
+            }
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            Assert.That(flow.LockStep.RowOf(1), Is.EqualTo(1));
+            asking = true;
+            for (int i = 0; i < 10; i++) Tick();
+            Assert.That(flow.LockStep.RowOf(1), Is.EqualTo(1), "the question's two-answer read unlearned the list");
+            Assert.That(flow.LockStep.RowOf(16), Is.EqualTo(0));
+        }
+
+        [Test]
         public void TheProbeReadsTheArrowCardNotTheFirstActor()
         {
             var s = Room(AirshipMapData.NavMapRoom, 11);
