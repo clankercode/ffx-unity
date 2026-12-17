@@ -98,6 +98,13 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int VineAtlasId = Shader.PropertyToID("_FloraVineAtlas");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int AlphaToMaskId = Shader.PropertyToID("_AlphaToMask");
+        private static readonly int VineTintId = Shader.PropertyToID("_VineTint");
+        private static readonly int VineWindowId = Shader.PropertyToID("_VineWindow");
+        private static readonly int VineGlowId = Shader.PropertyToID("_VineGlow");
+        private static readonly int VineTexturedId = Shader.PropertyToID("_VineTextured");
+        private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
+        private static readonly int EmissivenessId = Shader.PropertyToID("_Emissiveness");
 
         private readonly Material? _material;
         private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
@@ -113,6 +120,13 @@ namespace FFXU.Runtime.Looks.Flora
         public int Triangles { get; private set; }
         public float MaxDistance { get; set; } = 380f;
         public double BuildMs { get; private set; }
+        /// <summary>Lane B404: the region's restyle (rgb the room's crystal colour, w 1), or zero for the general green vines.</summary>
+        public Vector4 Tint { get; set; }
+        /// <summary>Lane B404 round 4: the room crystal texture the restyled strands wear (its material; null: the tint
+        /// alone), the window of it they take and its brightest colour (the light through the crystal).</summary>
+        public Material? SkinSource { get; set; }
+        public Vector4 SkinWindow { get; set; } = new Vector4(0, 0, 1, 1);
+        public Vector4 SkinGlow { get; set; }
 
         public FloraVines()
         {
@@ -765,6 +779,15 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (_mesh == null || _material == null || Total == 0) return;
             _block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+            _block.SetVector(VineTintId, Tint);
+            var src = Tint.w > .5f ? SkinSource : null;
+            var tex = src != null && src.HasProperty(TexId) ? src.GetTexture(TexId) : null;
+            _block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
+            _block.SetFloat(VineTexturedId, tex != null ? 1f : 0f);
+            _block.SetVector(VineWindowId, SkinWindow);
+            _block.SetVector(VineGlowId, SkinGlow.w > 0f ? SkinGlow : new Vector4(Tint.x, Tint.y, Tint.z, 1f));
+            _block.SetVector(MaterialColourId, src != null && src.HasProperty(MaterialColourId) ? src.GetVector(MaterialColourId) : Vector4.one);
+            _block.SetVector(EmissivenessId, src != null && src.HasProperty(EmissivenessId) ? src.GetVector(EmissivenessId) : Vector4.zero);
             pass.AddMesh(_mesh, _material, _block);
         }
 
