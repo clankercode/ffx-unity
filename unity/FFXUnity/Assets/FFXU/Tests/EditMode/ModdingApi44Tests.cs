@@ -10,7 +10,7 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>The game behind API 44: one completion record and one NavMap selection the test fills itself.</summary>
-        private sealed class Api44Services : Services, IModProgress
+        private class Api44Services : Services, IModProgress
         {
             public readonly byte[] Record = new byte[ModHost.CompletionRecordBytes];
             public readonly byte[] Nav = new byte[ModHost.CompletionNavMapBytes];
@@ -65,7 +65,7 @@ namespace FFXU.Tests
             s.SetByte(26, 1); // Penance beaten
             s.SetByte(27, 0b0000_0011); // cloister treasures: Besaid, Kilika
             s.SetByte(28, 18); // cactuar village opened
-            s.SetByte(29, 0b0010_1010); // chocobo courses: Dodger (0x08), Catcher (0x20)
+            s.SetByte(29, 0b0010_1000); // chocobo courses: Dodger (0x08), Catcher (0x20)
             s.SetU16(30, 0x07f5); // airship: all nine found
             s.SetU16(32, 0x0105); // jecht placed: spheres 1, 3, 9
             s.SetU16(44, 40); // lightning bolts
@@ -161,9 +161,11 @@ namespace FFXU.Tests
                 -- arena and airship summaries
                 ffxu.log(string.format('%s %s %s', g(10).seen, g(10).maxed, tostring(g(10).members[1].done)))
                 ffxu.log(string.format('%s %s', g(11).done, g(11).members[1].region))
-                -- read-only
-                ffxu.log(tostring(pcall(function() st.groups[1].done = 1 end)) ..
-                    tostring(pcall(function() st.mirror = 1 end)))
+                -- read-only: each write refused (pcall catches the view's error)
+                local ok1, why1 = pcall(function() st.groups[1].done = 1 end)
+                local ok2, why2 = pcall(function() st.mirror = 1 end)
+                ffxu.log('ro1 ' .. tostring(ok1) .. ' ' .. tostring(why1))
+                ffxu.log('ro2 ' .. tostring(ok2) .. ' ' .. tostring(why2))
             ", Toml("p44", 44));
 
             _services = Api44Record();
@@ -171,15 +173,16 @@ namespace FFXU.Tests
             var mod = host.Find("p44");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(Line(_services, "p44", "true besaid 2"), Is.Not.Empty, "primer IV missable, III on the ship");
+            Assert.That(Line(_services, "p44", "true kilika 2"), Is.Not.Empty, "primer IV missable, III rides the Kilika ferry");
             Assert.That(Line(_services, "p44", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
             Assert.That(Line(_services, "p44", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
             Assert.That(Line(_services, "p44", "false false true true"), Is.Not.Empty, "story summons unknown, optional real");
             Assert.That(Line(_services, "p44", "true false 9"), Is.Not.Empty, "Penance beaten, Dark Valefor not");
             Assert.That(Line(_services, "p44", "true true 210"), Is.Not.Empty, "Bevelle missable, lightning done");
-            Assert.That(Line(_services, "p44", "1 1 true"), Is.Not.Empty, "arena seen/maxed");
+            Assert.That(Line(_services, "p44", "2 1 true"), Is.Not.Empty, "arena: two slots seen, slot 0 maxed, first capture done");
             Assert.That(Line(_services, "p44", "9 baaj"), Is.Not.Empty, "all nine destinations");
-            Assert.That(Line(_services, "p44", "falsefalse"), Is.EqualTo("falsefalse"), "read-only");
+            Assert.That(Line(_services, "p44", "ro1 false"), Does.StartWith("ro1 false"), "a group's field is read-only");
+            Assert.That(Line(_services, "p44", "ro2 false"), Does.StartWith("ro2 false"), "the top table is read-only");
             host.UnloadAll();
         }
 

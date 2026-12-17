@@ -1,0 +1,12 @@
+# FFXU's own Lua mod (API 44): the save's completion checklist — Al Bhed Primers, Celestial Weapons, Jecht Spheres,
+# Aeons, Dark Aeons and the other reliable groups ffxu.progress.read() gives — as collapsible rows with each member's
+# done mark, and on the airship's destination screen (the NavMap) a small "Left in <region>" window that follows the
+# selected destination. Names come from the game's own text where FFXU can read it (key items, the party's and the
+# aeons' names, place names); the group titles are FFXU's own words. On by default; the checklist opens from
+# Esc › Mods. Reads only: ffxu.progress polls are host work and allocate nothing while nothing changes.
+id = "completionist"
+name = "Completionist"
+version = "1.0.0"
+author = "FFXU"
+api = 44
+enabled = true
