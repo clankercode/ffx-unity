@@ -460,9 +460,20 @@ namespace FFXU.Runtime.UI.Battle
                 view.StagedView = null;
                 view.StagedGearRecords = null;
                 view.StagedHeldGearRecords = null;
-                // the game is still in the first exchange, unstaged: leave it as a player would
-                host.TapUpdates(SelectKey);
-                yield return new WaitForSecondsRealtime(1.0f);
+                // the game is still in the first exchange, unstaged: leave it as a player would. The Done
+                // button's own route (SendTap, idle-gated) — a bare TapUpdates can be dropped while the view
+                // is still unstaging, leaving the first results open forever.
+                {
+                    double leaveAt = Now();
+                    while (Now() - leaveAt < 10.0)
+                    {
+                        var s0 = host.View.Current;
+                        if (s0 == null || !s0.Menus.BattleEnd.Open) break;
+                        host.TapUpdates(SelectKey);
+                        yield return new WaitForSecondsRealtime(0.5f);
+                    }
+                    Debug.Log($"ffx gear-exchange: left the first exchange (open={host.View.Current?.Menus.BattleEnd.Open})");
+                }
                 yield return AutoSaleLeg(game, host, view, problems, remember: false);
                 yield return AutoSaleLeg(game, host, view, problems, remember: true);
 
@@ -586,6 +597,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             var heldBefore = new byte[WonGearCard.RecordBytes * 200];
             int heldBeforeCount = game.BattleEndHeldGear(heldBefore);
+            Debug.Log($"ffx gear-exchange: auto-sale {tag}: heldBefore={heldBeforeCount}, fieldReady={IsFieldReady(host.View.Current)}, requesting battle");
             if (!game.RequestBattle(_battle.field, _battle.group, _battle.formation))
             {
                 problems.Add($"auto-sale {tag}: RequestBattle failed");
@@ -596,13 +608,18 @@ namespace FFXU.Runtime.UI.Battle
             uint lastUpdate = 0;
             double lastProgress = Now(), nextTap = 0;
             bool boosters = false, sawResults = false;
-            double resultsAt = -1, legStart = Now();
+            double resultsAt = -1, legStart = Now(), nextProgressLog = Now() + 20.0;
             while (true)
             {
                 if (TimedOut($"auto-sale {tag} battle")) yield break;
                 if (host.Error.Length != 0) { problems.Add(host.Error); yield break; }
                 var s = host.View.Current;
                 if (s == null) { yield return null; continue; }
+                if (Now() >= nextProgressLog)
+                {
+                    nextProgressLog = Now() + 20.0;
+                    Debug.Log($"ffx gear-exchange: auto-sale {tag} progress: battle={s.World.Battle} resultsOpen={s.Menus.BattleEnd.Open} state=0x{s.Menus.BattleEnd.State:x} gearFull={s.Menus.BattleEnd.GearFull} update={s.Update}");
+                }
                 if (s.Update != lastUpdate) { lastUpdate = s.Update; lastProgress = Now(); }
                 else if (Now() - lastProgress > 15.0) { problems.Add($"auto-sale {tag}: game stalled at update {s.Update}"); yield break; }
                 var end = s.Menus.BattleEnd;
