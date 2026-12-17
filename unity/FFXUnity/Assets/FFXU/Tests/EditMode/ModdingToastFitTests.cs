@@ -555,8 +555,8 @@ namespace FFXU.Tests
                 [("smart-autobattle", "Smarter Autobattle: profile has ")] = new[] { "1 bad line", "12 bad lines" },
                 [("smart-autobattle", "Smarter Autobattle: new profile ")] = new[] { "profile-1", "profile-1-2" },
                 [("smart-autobattle", "Smarter Autobattle: exported ")] = new[] { "default", "profile-1" },
-                [("smart-autobattle", "Smarter Autobattle: nothing exported for ")] = new[] { "default", "profile-1" },
-                [("smart-autobattle", "Smarter Autobattle: imported as ")] = new[] { "profile-1-imported", "default-imported" },
+                [("smart-autobattle", "Smarter Autobattle: no export for ")] = new[] { "default", "profile-1" },
+                [("smart-autobattle", "Autobattle: imported ")] = new[] { "profile-1-imported", "default-imported" },
                 [("walk-model", "Walking as: ")] = new[]
                 {
                     "Story (Tidus)", "Yuna", "Yuna: wedding dress", "Yuna: FFX-2 Gunner", "Auron", "Wakka", "Lulu", "Kimahri",

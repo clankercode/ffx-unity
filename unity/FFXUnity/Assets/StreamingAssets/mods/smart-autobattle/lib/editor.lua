@@ -151,7 +151,7 @@ function M:refresh_manager()
   local armed = self.delete_armed == cur
   ffxu.ui.window("manager", {
     title = "Autobattle Profiles",
-    anchor = "centre", area = "safe", x = 0, y = 0, width = 320,
+    anchor = "center", area = "safe", x = 0, y = 0, width = 320,
     show = "always", max_height = 540, closable = true,
     on_close = function() self.manager_open = false; self.delete_armed = nil end,
     items = {
@@ -264,14 +264,14 @@ function M:manager_import()
   if not cur then return end
   local text = ffxu.files.read(export_path(cur))
   if not text then
-    ffxu.ui.toast("Smarter Autobattle: nothing exported for " .. cur)
+    ffxu.ui.toast("Smarter Autobattle: no export for " .. cur)
     return
   end
   -- import under a fresh name, never silently over an existing profile
   local dst = free_name(app, cur .. "-imported")
   ffxu.files.write(profile_path(dst), text)
   self.manager_profile = dst
-  ffxu.ui.toast("Smarter Autobattle: imported as " .. dst)
+  ffxu.ui.toast("Autobattle: imported " .. dst)
   self:refresh_manager()
 end
 
@@ -346,7 +346,7 @@ function M:refresh_editor()
   items[#items + 1] = { "button", "Add Rule", id = "add", color = "accent", on_click = function() self:editor_add() end }
   ffxu.ui.window("editor", {
     title = "Edit Profile: " .. tostring(app.profile_name),
-    anchor = "centre", area = "safe", x = 0, y = 0, width = 380,
+    anchor = "center", area = "safe", x = 0, y = 0, width = 380,
     show = "always", max_height = 640, closable = true,
     on_close = function() self.editor_open = false end,
     items = items,
@@ -413,7 +413,7 @@ function M:refresh_flow()
   end
   ffxu.ui.window("flow", {
     title = "Rule Flow: " .. tostring(app.profile_name),
-    anchor = "centre", area = "safe", x = 0, y = 0, width = 460,
+    anchor = "center", area = "safe", x = 0, y = 0, width = 460,
     show = "always", max_height = 640, closable = true,
     on_close = function() self.flow_open = false end,
     items = {

@@ -232,7 +232,8 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             Assert.That(panel, Is.Not.Null, "the battle window is open");
             host.Click(panel, ItemIndex(panel, "editor"));
             var manager = SabWindow("manager");
-            Assert.That(manager, Is.Not.Null, "the manager opened");
+            Assert.That(manager, Is.Not.Null,
+                "the manager opened; errors: " + string.Join("; ", _services.Errors));
             var listIdx = ItemIndex(manager, "profiles");
             Assert.That(listIdx, Is.GreaterThanOrEqualTo(0));
             Assert.That(manager.Items[listIdx].Rows, Does.Contain("default"));
