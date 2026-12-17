@@ -154,8 +154,11 @@ namespace FFXU.Tests
         private static PcMenuSlider MakeBoundSlider(Func<string> read)
         {
             var slider = new PcMenuSlider();
+            var row = new VisualElement();
+            var label = new Label();
+            row.Add(label);
             slider.ReadEntryText = read;
-            slider.BindValueLabel(new Label());
+            slider.BindValueLabel(label);
             return slider;
         }
 
@@ -217,7 +220,8 @@ namespace FFXU.Tests
             {
                 UserSettings.Current.Music = 0.4f;
                 var options = OpenOptions();
-                _view.SetCategoryForTest(OptionsPanel.AudioPage); // the keys route through the menu's own page
+                _view.OptionsPageForTest(); // the entry keys route through the menu's Options page
+                _view.SetCategoryForTest(OptionsPanel.AudioPage);
                 var row = options.AudioRowForTest("Music"); // after the page switch, so the row is the live one
                 row.Slider.OpenEntry();
                 row.Slider.SetEntryTextForTest("80");
