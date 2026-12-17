@@ -2028,7 +2028,10 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each frame logs how far the leader really
   moved and how far the dress's draped chains swing from hanging; a frame is "blocked" while the stick is held and the
   leader moves under 15% of its free speed. `--walk-wall-max=DEG` fails the run when a blocked frame swings further than
-  DEG; `--walk-clip=DIR` records a 60 fps clip.
+  DEG; `--walk-clip=DIR` records a 60 fps clip. `--walk-choice=NAME` walks another choice (`yuna`, `auron`, ...),
+  `--walk-stick=F` holds the stick at F (0.3 walks, 1 runs) and `--walk-rest=S` stands S seconds after each direction,
+  so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
+  the game turns it down (a room still settling).
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
