@@ -1,4 +1,4 @@
--- The Arena window (FFXU's Arena helper, API 45): in the field, a resizable draggable window over the
+-- The Arena window (FFXU's Arena helper, API 50): in the field, a resizable draggable window over the
 -- monster arena, one tab per view.
 --
 --   Regions   the thirteen Area Conquest areas (2..14): each card is the area's name with its
@@ -12,7 +12,7 @@
 --             lists the group's fiends.
 --   Creations the arena's own three groups (areas 100..102), counted like Regions.
 --
--- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 45) in the player's
+-- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 50) in the player's
 -- language; the three areas the keeper screens do not name (11, 13, 14) and the arena's own groups
 -- keep structural FFXU labels, and nothing is copied from the game into this mod. A fiend whose name
 -- has not been read yet falls back to its list row number, the way API 41's region list already did.
@@ -20,7 +20,7 @@
 -- The window is event-driven (arena_region_changed, captures_changed) plus one draw as the mod loads
 -- or the setting turns on: no update or frame handler, no per-update work. Its [x] turns the
 -- "Arena window" setting off (close_setting): Settings > Mods turns it on again. Resizable: the lower
--- right grip drags the size, and the place and size come back where they were left (remember, API 45).
+-- right grip drags the size, and the place and size come back where they were left (remember, API 50).
 
 local ID = "arena"
 local TITLE = "Monster Arena"

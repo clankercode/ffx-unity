@@ -31,7 +31,7 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal VisualElement Root, Body;
-            /// <summary>Lane B506 (API 45): whether the body was swapped to a scroll view (a resizable window's
+            /// <summary>Lane B506 (API 50): whether the body was swapped to a scroll view (a resizable window's
             /// one). The body element itself is then the scroll's content container — a plain VisualElement — so
             /// the type cannot be tested again; the swap state lives here.</summary>
             internal bool BodyIsScroll;
@@ -39,7 +39,7 @@ namespace FFXU.Modding
             /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
             internal FoldMark.Mark FoldMark;
             internal WindowDrag.Controller Drag;
-            /// <summary>Lane B506 (API 45): the resize grip of a resizable window and its controller.</summary>
+            /// <summary>Lane B506 (API 50): the resize grip of a resizable window and its controller.</summary>
             internal VisualElement Grip;
             internal WindowResize.Controller Resize;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
@@ -609,7 +609,7 @@ namespace FFXU.Modding
             v.FrameClassic = _classic;
             if (w.HasSize)
             {
-                // Lane B506 (API 45): the player's size, with the window's minimum and maximum and the layer's room
+                // Lane B506 (API 50): the player's size, with the window's minimum and maximum and the layer's room
                 // re-checked here (the remembered size itself stays: a bigger screen brings it back whole)
                 float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, layer != null && layer.layout.width > 40f ? layer.layout.width - 24f : 1600f);
                 float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, layer != null && layer.layout.height > 40f ? layer.layout.height - 24f : 1200f);
@@ -658,7 +658,7 @@ namespace FFXU.Modding
             else if (v.Close != null) v.Close.RemoveFromHierarchy();
             v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable || w.Resizable ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
-            // Lane B506 (API 45): a resizable window's body is a scroll view, so its content lays out to the size a
+            // Lane B506 (API 50): a resizable window's body is a scroll view, so its content lays out to the size a
             // player drags it to (a list scrolls when it does not fit); the plain flow for the windows that were.
             if (v.BodyIsScroll != w.Resizable) SwapBody(v, w.Resizable);
             if (w.Resizable)
@@ -852,7 +852,7 @@ namespace FFXU.Modding
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
-        // ---- resize (lane B506, API 45) --------------------------------------------------------------------------------
+        // ---- resize (lane B506, API 50) --------------------------------------------------------------------------------
 
         /// <summary>The grip's faint corner mark, so a mouse player sees where to grab.</summary>
         private static readonly Color GripEdge = new Color32(177, 220, 204, 90);

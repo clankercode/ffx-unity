@@ -1,4 +1,4 @@
-# FFXU's own Lua mod (docs/modding.md, API 45): off by default; Settings > Mods turns each part on.
+# FFXU's own Lua mod (docs/modding.md, API 50): off by default; Settings > Mods turns each part on.
 #
 # With "Arena window" on, a resizable draggable window in the field (drag its lower right corner to size
 # it; place and size come back where they were left) lists the monster arena by tab: Regions, the
@@ -8,7 +8,7 @@
 # small chip under the minimap names the region the room lies in with its captured/total count.
 #
 # The area names are the game's own keeper-screen strings, read at run time by FFXU's arena reader
-# (ffxu.state.arena.area_names, API 45) in the player's language — none are copied into this mod. Areas
+# (ffxu.state.arena.area_names, API 50) in the player's language — none are copied into this mod. Areas
 # the keeper screens do not name (11, 13, 14) and the arena's own groups keep structural FFXU labels
 # ("Area 11", "Creations 1"); a fiend whose name has not been read yet falls back to its list row
 # number, the way API 41's region list already did.
@@ -21,5 +21,5 @@ id = "arena-helper"
 name = "Arena helper"
 version = "1.0.0"
 author = "FFXU"
-api = 45
+api = 50
 enabled = false

@@ -247,11 +247,11 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException("ffxu.ui.window: close_setting needs a [×]: a title and closable = true, on a window that is not bare");
                 closeSetting = closeSettingValue.String;
             }
-            // Lane B506 (API 45): a grip at the lower right corner resizes the window by drag; the size is remembered
+            // Lane B506 (API 50): a grip at the lower right corner resizes the window by drag; the size is remembered
             // with the place. min_width/min_height/max_width gate the grip, max_height (API 28) stays the height's cap.
             float minWidth = 0f, minHeight = 0f, maxWidth = 0f;
             bool resizable = false;
-            if (m.Manifest.Api >= 45 && spec.Get("resizable").CastToBool())
+            if (m.Manifest.Api >= 50 && spec.Get("resizable").CastToBool())
             {
                 if (bare || follow >= 0 || title.Length == 0)
                     throw new ScriptRuntimeException("ffxu.ui.window: resizable needs a title, a window that is not bare and one that does not follow a battler");
@@ -328,7 +328,7 @@ namespace FFXU.Modding
                 w.DragY = dragAskedY;
                 w.LayoutDirty = true;
             }
-            // Lane B506 (API 45): the size, the same rules as the place: reopened where the player left it; a changed
+            // Lane B506 (API 50): the size, the same rules as the place: reopened where the player left it; a changed
             // ask of the mod's wins over it.
             if (!resizable)
             {

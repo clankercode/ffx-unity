@@ -1,7 +1,7 @@
-// FFXU (lane B506, arena-helper): mod API 45 tests: resizable mod windows (the grip's math, the spec's refusals, a
+// FFXU (lane B506, arena-helper): mod API 50 tests: resizable mod windows (the grip's math, the spec's refusals, a
 // resize saved with the place and restored, a grip drag through the pointer, a shrunk screen re-clamping the styles,
 // a non-resizable window staying its spec's size) and the arena list's fiend names per row (the tracker's fill, the
-// region's name refresh, ffxu.state.arena.names from Lua at API 45 only), with the keeper screens' area labels
+// region's name refresh, ffxu.state.arena.names from Lua at API 50 only), with the keeper screens' area labels
 // joined into ffxu.state.arena.area_names through the arena list's own areas.
 using System;
 using System.Collections.Generic;
@@ -19,7 +19,7 @@ namespace FFXU.Tests
         // ---- 1. The resize math -----------------------------------------------------------------------------------------
 
         [Test]
-        public void Api45ResizeMathClampsTheSizeIntoMinMaxAndTheScreen()
+        public void Api50ResizeMathClampsTheSizeIntoMinMaxAndTheScreen()
         {
             var min = new Vector2(100, 80);
             var max = new Vector2(500, 400);
@@ -60,9 +60,9 @@ namespace FFXU.Tests
         // resizable needs a title, a window that is not bare and one that does not follow a battler; its bounds need
         // numbers and min ≤ max; a mod at API 44 gets the window it always had.
         [Test]
-        public void Api45AResizableWindowNeedsATitleNeitherBareNorAFollowerAndFitsItsBounds()
+        public void Api50AResizableWindowNeedsATitleNeitherBareNorAFollowerAndFitsItsBounds()
         {
-            Write("res45", @"
+            Write("res50", @"
                 local function refused(id, spec)
                   local ok, err = pcall(ffxu.ui.window, id, spec)
                   ffxu.log(id .. ' ' .. tostring(ok) .. ' ' .. tostring(err))
@@ -75,16 +75,16 @@ namespace FFXU.Tests
                 refused('w1', { title = 'W', resizable = true, min_width = 200, max_width = 100, items = { {'text', 'row'} } })
                 refused('w2', { title = 'W', resizable = true, min_height = 300, max_height = 200, items = { {'text', 'row'} } })
                 refused('w3', { title = 'W', resizable = true, min_width = 'x', items = { {'text', 'row'} } })
-            ", Toml("res45", 45));
+            ", Toml("res50", 50));
             var host = Load();
-            var m = host.Find("res45");
+            var m = host.Find("res50");
             Assert.That(m.Running, Is.True, m.Error);
             var good = Window41(m, "good");
             Assert.That(good.Resizable, Is.True);
             Assert.That((good.MinWidth, good.MinHeight, good.MaxWidth), Is.EqualTo((96f, 64f, 1600f)),
                 "the defaults: 96×64 at least, 1600 wide at most");
 
-            var own = OwnLogs(_services, "res45");
+            var own = OwnLogs(_services, "res50");
             Assert.That(own.Count, Is.GreaterThanOrEqualTo(7), string.Join(" | ", own));
             Assert.That(own[0], Does.StartWith("good true"), "the good window is made");
             Assert.That(own[1], Does.Contain("resizable needs a title"), "a bare window is refused");
@@ -103,16 +103,16 @@ namespace FFXU.Tests
             var w = Window41(old, "w");
             Assert.That(w, Is.Not.Null);
             Assert.That(w.Resizable, Is.False, "API 44's window is made without the field");
-            Assert.That(OwnLogs(_services, "old44"), Is.Empty, "no refusal below API 45");
+            Assert.That(OwnLogs(_services, "old44"), Is.Empty, "no refusal below API 50");
             again.UnloadAll();
         }
 
         // ---- 3. A resize is saved with the place and restored -------------------------------------------------------------
 
         [Test]
-        public void Api45AResizableWindowResizesClampsSavesAndRestoresItsSize()
+        public void Api50AResizableWindowResizesClampsSavesAndRestoresItsSize()
         {
-            Write("size45", @"
+            Write("size50", @"
                 local function open(size)
                   local spec = { title = 'W', anchor = 'top_left', width = 200, height = 100, draggable = true, remember = true,
                     resizable = true, min_width = 100, min_height = 80, max_width = 500, max_height = 400,
@@ -124,9 +124,9 @@ namespace FFXU.Tests
                 ffxu.menu.action('open', 'Open', function() open() end)
                 ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)
                 ffxu.menu.action('ask', 'Ask', function() open({ 220, 140 }) end)
-            ", Toml("size45", 45));
+            ", Toml("size50", 50));
             var host = Load();
-            var m = host.Find("size45");
+            var m = host.Find("size50");
             Assert.That(m.Running, Is.True, m.Error);
             var win = m.OpenWindows[0];
             Assert.That(win.Resizable, Is.True);
@@ -169,9 +169,9 @@ namespace FFXU.Tests
                 Assert.That((win.SizeW, win.SizeH), Is.EqualTo((400f, 300f)).Within(0.01f));
 
                 // closed and opened again: the size the player left, without the mod asking
-                Assert.That(host.RunAction("size45", "shut"), Is.Null);
+                Assert.That(host.RunAction("size50", "shut"), Is.Null);
                 Assert.That(m.OpenWindows.Count, Is.EqualTo(0));
-                Assert.That(host.RunAction("size45", "open"), Is.Null);
+                Assert.That(host.RunAction("size50", "open"), Is.Null);
                 var again = m.OpenWindows[0];
                 Assert.That(again, Is.Not.SameAs(win));
                 Assert.That(again.HasSize, Is.True, "reopens the size the player left");
@@ -184,7 +184,7 @@ namespace FFXU.Tests
                 Assert.That((root2.layout.width, root2.layout.height), Is.EqualTo((400f, 300f)).Within(0.5f));
 
                 // the mod asks for a size (its own saved one, say): that ask wins
-                Assert.That(host.RunAction("size45", "ask"), Is.Null);
+                Assert.That(host.RunAction("size50", "ask"), Is.Null);
                 Assert.That(m.OpenWindows[0], Is.SameAs(again), "the same id is the same window");
                 Assert.That((again.SizeW, again.SizeH), Is.EqualTo((220f, 140f)).Within(0.01f), "the mod's changed ask wins");
             }
@@ -192,15 +192,15 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api45ARightAnchoredWindowGrowsLeftwardAndClampsByItsLayer()
+        public void Api50ARightAnchoredWindowGrowsLeftwardAndClampsByItsLayer()
         {
-            Write("anchor45", @"
+            Write("anchor50", @"
                 ffxu.ui.window('w', { title = 'W', anchor = 'top_right', width = 200, height = 100,
                   resizable = true, min_width = 100, min_height = 80,
                   items = { {'text', 'row'} } })
-            ", Toml("anchor45", 45));
+            ", Toml("anchor50", 50));
             var host = Load();
-            var m = host.Find("anchor45");
+            var m = host.Find("anchor50");
             Assert.That(m.Running, Is.True, m.Error);
             var win = m.OpenWindows[0];
             using (var panel = new ToastPanel())
@@ -238,9 +238,9 @@ namespace FFXU.Tests
         // ---- 4. A grip drag through the pointer ---------------------------------------------------------------------------
 
         [Test]
-        public void Api45AGripDragResizesTheWindowAndSavesIt()
+        public void Api50AGripDragResizesTheWindowAndSavesIt()
         {
-            Write("grip45", @"
+            Write("grip50", @"
                 local function open()
                   ffxu.ui.window('w', { title = 'W', anchor = 'top_left', width = 200, height = 100, draggable = true,
                     remember = true, resizable = true, min_width = 100, min_height = 80, max_width = 500, max_height = 400,
@@ -249,9 +249,9 @@ namespace FFXU.Tests
                 open()
                 ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)
                 ffxu.menu.action('open', 'Open', open)
-            ", Toml("grip45", 45));
+            ", Toml("grip50", 50));
             var host = Load();
-            var m = host.Find("grip45");
+            var m = host.Find("grip50");
             Assert.That(m.Running, Is.True, m.Error);
             var win = m.OpenWindows[0];
             using (var panel = new ToastPanel())
@@ -291,8 +291,8 @@ namespace FFXU.Tests
                 Assert.That(win.HasDragPos, Is.False, "the grip is not the title bar");
 
                 // remembered: closed and opened again, the size the grip left, without the mod asking
-                Assert.That(host.RunAction("grip45", "shut"), Is.Null);
-                Assert.That(host.RunAction("grip45", "open"), Is.Null);
+                Assert.That(host.RunAction("grip50", "shut"), Is.Null);
+                Assert.That(host.RunAction("grip50", "open"), Is.Null);
                 var again = m.OpenWindows[0];
                 Assert.That(again.HasSize, Is.True, "the size was saved with the place");
                 Assert.That((again.SizeW, again.SizeH), Is.EqualTo((500f, 400f)).Within(0.5f));
@@ -303,14 +303,14 @@ namespace FFXU.Tests
         // ---- 5. A shrunk screen keeps the window whole, its remembered size keeping ---------------------------------------
 
         [Test]
-        public void Api45AShrunkScreenKeepsTheWindowWholeWithItsRememberedSizeKeeping()
+        public void Api50AShrunkScreenKeepsTheWindowWholeWithItsRememberedSizeKeeping()
         {
-            Write("shrink45",
+            Write("shrink50",
                 "ffxu.ui.window('w', { title = 'W', anchor = 'top_left', width = 200, height = 100, draggable = true, remember = true,\n" +
                 "  resizable = true, min_width = 100, min_height = 80, items = { {'text', 'row'} } })\n",
-                Toml("shrink45", 45));
+                Toml("shrink50", 50));
             var host = Load();
-            var win = host.Find("shrink45").OpenWindows[0];
+            var win = host.Find("shrink50").OpenWindows[0];
             using (var panel = new ToastPanel())
             {
                 panel.Root.style.width = 1280;
@@ -350,9 +350,9 @@ namespace FFXU.Tests
         // ---- 6. A non-resizable window stays its spec's size ---------------------------------------------------------------
 
         [Test]
-        public void Api45ANonResizableWindowStaysItsSpecsSizeAndLosesItWhenTheGripGoes()
+        public void Api50ANonResizableWindowStaysItsSpecsSizeAndLosesItWhenTheGripGoes()
         {
-            Write("plain45", @"
+            Write("plain50", @"
                 ffxu.ui.window('p', { title = 'P', width = 180, height = 90, draggable = true, items = { {'text', 'row'} } })
                 local function open()
                   ffxu.ui.window('r', { title = 'R', width = 180, height = 90, draggable = true, remember = true, resizable = true,
@@ -363,9 +363,9 @@ namespace FFXU.Tests
                   ffxu.ui.window('r', { title = 'R', width = 180, height = 90, draggable = true, remember = true,
                     items = { {'text', 'row'} } })
                 end)
-            ", Toml("plain45", 45));
+            ", Toml("plain50", 50));
             var host = Load();
-            var m = host.Find("plain45");
+            var m = host.Find("plain50");
             Assert.That(m.Running, Is.True, m.Error);
             var plain = Window41(m, "p");
             var res = Window41(m, "r");
@@ -390,7 +390,7 @@ namespace FFXU.Tests
                 // the resizable one resized, then its spec drops the grip: the size goes with it
                 Assert.That(views.ResizeWindowForTest(res, 300, 200), Is.True);
                 Assert.That(res.HasSize, Is.True);
-                Assert.That(host.RunAction("plain45", "plain"), Is.Null);
+                Assert.That(host.RunAction("plain50", "plain"), Is.Null);
                 Assert.That(res.Resizable, Is.False);
                 Assert.That(res.HasSize, Is.False, "the player's size is not kept without the grip");
                 views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
@@ -405,7 +405,7 @@ namespace FFXU.Tests
         // ---- 7. The tracker fills every row's name ------------------------------------------------------------------------
 
         [Test]
-        public void Api45TheTrackerFillsEveryRowsNameAndRefreshesTheRegion()
+        public void Api50TheTrackerFillsEveryRowsNameAndRefreshesTheRegion()
         {
             var state = Api41ArenaState(); // the list's monsters known, no names yet
             var reader = new Api41Reader(); // the whole-language table: 123 Ragora, 124 Killer Bee
@@ -492,29 +492,29 @@ namespace FFXU.Tests
             Assert.That(tracker.TakePending(), Is.True, "the region's return is the event");
         }
 
-        // ---- 8. ffxu.state.arena.names from Lua, API 45 only --------------------------------------------------------------
+        // ---- 8. ffxu.state.arena.names from Lua, API 50 only --------------------------------------------------------------
 
         [Test]
-        public void Api45LuaSeesTheArenaNamesFromApi45Only()
+        public void Api50LuaSeesTheArenaNamesFromApi50Only()
         {
             _state = Api41ArenaState();
             _state.ArenaNames[31] = "Ragora";
             _state.ArenaNames[40] = "Killer Bee";
             _state.ArenaNamesVersion = 1;
             Write("old44", "ffxu.on('update', function() ffxu.log(tostring(ffxu.state.arena.names)) end)", Toml("old44", 44));
-            Write("new45", @"
+            Write("new50", @"
                 ffxu.on('update', function()
                     local a = ffxu.state.arena
                     local ok = pcall(function() a.names[1] = 'x' end)
                     ffxu.log(tostring(a.names ~= nil) .. ' | ' .. tostring(#a.names) .. ' | ' .. a.names[32] .. ' | '
                         .. tostring(a.names[1] == '') .. ' | ' .. tostring(ok))
                 end)
-            ", Toml("new45", 45));
+            ", Toml("new50", 50));
             var host = Load();
-            Assert.That(host.Find("new45").Running, Is.True, host.Find("new45").Error);
+            Assert.That(host.Find("new50").Running, Is.True, host.Find("new50").Error);
             host.Fire(ModEvent.Update);
             Assert.That(_services.Logs("old44"), Does.Contain("nil"), "a mod at API 44 has no names table");
-            Assert.That(OwnLogs(_services, "new45"),
+            Assert.That(OwnLogs(_services, "new50"),
                 Does.Contain("true | 139 | Ragora | true | false"), "139 rows, read-only, '' where the list has none");
             host.UnloadAll();
         }
@@ -523,7 +523,7 @@ namespace FFXU.Tests
 
         /// <summary>The keeper screens' labels as the native read gives them: two areas with rows, one of each kind of
         /// screenless area (no rows, no name) and a row the list has not read (area 0).</summary>
-        private static ArenaRegion.ArenaAreaHelp Api45Help() => new ArenaRegion.ArenaAreaHelp
+        private static ArenaRegion.ArenaAreaHelp Api50Help() => new ArenaRegion.ArenaAreaHelp
         {
             Title = "Monster Arena",
             Labels =
@@ -537,15 +537,15 @@ namespace FFXU.Tests
         };
 
         [Test]
-        public void Api45TheKeeperLabelsJoinIntoAreaNamesOnlyWhereTheyChange()
+        public void Api50TheKeeperLabelsJoinIntoAreaNamesOnlyWhereTheyChange()
         {
             var state = Api41ArenaState(); // row 31 and 40 area 3, every other row 4 + row % 10
             var names = state.ArenaAreaNames;
 
-            Assert.That(ArenaRegion.JoinAreaNames(null, Api45Help(), names), Is.False, "no areas, no join");
+            Assert.That(ArenaRegion.JoinAreaNames(null, Api50Help(), names), Is.False, "no areas, no join");
             Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, null, names), Is.False, "no help, no join");
 
-            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api45Help(), names), Is.True);
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api50Help(), names), Is.True);
             Assert.That(names[3], Is.EqualTo("Kilika"), "both roster rows agree on area 3");
             Assert.That(names[4], Is.EqualTo("Besaid"));
             Assert.That(names[9], Is.EqualTo("Mid"), "row 9 is the first row of the label with a read area");
@@ -554,7 +554,7 @@ namespace FFXU.Tests
                 if (area != 3 && area != 4 && area != 9) Assert.That(names[area], Is.Null, "area " + area + " untouched");
 
             // again: nothing changed, nothing moved
-            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api45Help(), names), Is.False);
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api50Help(), names), Is.False);
 
             // rows the list has not read (area 0) are skipped: a label whose every row is unread names nothing
             var unread = new int[139]; // all 0
@@ -567,7 +567,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api45TheTrackerJoinsTheKeeperAreaNamesOnceAndKeepsThem()
+        public void Api50TheTrackerJoinsTheKeeperAreaNamesOnceAndKeepsThem()
         {
             var state = Api41ArenaState();
             var reader = new Api41Reader();
@@ -575,7 +575,7 @@ namespace FFXU.Tests
             var tracker = new ArenaRegionTracker(thread.Run);
             const string Game = "game", Mods = "mods", En = "en";
             state.Map = 62;
-            var help = Api45Help();
+            var help = Api50Help();
 
             // one read with the keeper labels: the areas are named, one event for the fill
             reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 },
@@ -605,7 +605,7 @@ namespace FFXU.Tests
 
             // the help comes back (a fresh table, same names): the join runs, no name moved, no version
             state.Map = 64;
-            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 }, Help = Api45Help() };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 }, Help = Api50Help() };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
             tracker.Read(state, reader, Game, Mods, En);
@@ -635,29 +635,29 @@ namespace FFXU.Tests
             Assert.That(tracker.TakePending(), Is.False, "a settled room is quiet");
         }
 
-        // ---- 10. ffxu.state.arena.area_names from Lua, API 45 only ---------------------------------------------------------
+        // ---- 10. ffxu.state.arena.area_names from Lua, API 50 only ---------------------------------------------------------
 
         [Test]
-        public void Api45LuaSeesTheKeeperAreaNamesFromApi45Only()
+        public void Api50LuaSeesTheKeeperAreaNamesFromApi50Only()
         {
             _state = Api41ArenaState();
             _state.ArenaAreaNames[3] = "Kilika";
             _state.ArenaAreaNames[6] = "Calm Lands";
             _state.ArenaAreaNamesVersion = 1;
             Write("old44", "ffxu.on('update', function() ffxu.log(tostring(ffxu.state.arena.area_names)) end)", Toml("old44", 44));
-            Write("new45", @"
+            Write("new50", @"
                 ffxu.on('update', function()
                     local a = ffxu.state.arena
                     local ok = pcall(function() a.area_names[3] = 'x' end)
                     ffxu.log(tostring(a.area_names ~= nil) .. ' | ' .. tostring(a.area_names[12]) .. ' | '
                         .. tostring(a.area_names[13]) .. ' | ' .. a.area_names[3] .. ' | ' .. tostring(ok))
                 end)
-            ", Toml("new45", 45));
+            ", Toml("new50", 50));
             var host = Load();
-            Assert.That(host.Find("new45").Running, Is.True, host.Find("new45").Error);
+            Assert.That(host.Find("new50").Running, Is.True, host.Find("new50").Error);
             host.Fire(ModEvent.Update);
             Assert.That(_services.Logs("old44"), Does.Contain("nil"), "a mod at API 44 has no area names");
-            Assert.That(OwnLogs(_services, "new45"),
+            Assert.That(OwnLogs(_services, "new50"),
                 Does.Contain("true | nil | nil | Kilika | false"), "keyed by area id, nil where the keeper has no screen, read-only");
             host.UnloadAll();
         }

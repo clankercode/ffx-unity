@@ -1,4 +1,4 @@
--- Arena helper (FFXU's own Lua mod, API 45): main.lua declares the mod's two settings and loads the
+-- Arena helper (FFXU's own Lua mod, API 50): main.lua declares the mod's two settings and loads the
 -- parts. window.lua is the resizable Arena window (Regions / Species / Creations tabs); counter.lua is
 -- the small Region counter chip under the minimap. Both hide in battle, cutscenes and full-screen
 -- menus (show = "field"), come back where they were left (remember), and are purely event-driven:

@@ -177,7 +177,7 @@ namespace FFXU.Modding
         private static bool Bad(Exception e) => e is JsonException || e is OverflowException || e is FormatException || e is InvalidCastException;
 
         /// <summary>
-        /// API 45 (lane B506): the Monster Arena keeper screens' area labels bound to capture rows — the name the
+        /// API 50 (lane B506): the Monster Arena keeper screens' area labels bound to capture rows — the name the
         /// keeper's own screen shows for each Area Conquest area it lists, with the arena list rows its screen
         /// carries. The species and creation groups have no names in the help project (they are prerendered
         /// pictures), so a label is always one of the game's ten areas; areas 11, 13 and 14 have no keeper screen.
@@ -199,7 +199,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// API 45 (lane B506): joins the keeper screens' labels into <paramref name="areaNames"/> (by Area Conquest
+        /// API 50 (lane B506): joins the keeper screens' labels into <paramref name="areaNames"/> (by Area Conquest
         /// area id) through the arena list's own areas: a label names the area its roster rows live in, and the
         /// native tests prove every label's rows agree on one. Pure and allocation-free; true when a name changed.
         /// Rows the list has not read have area 0 and are skipped, as are labels the help gives without rows.
@@ -235,7 +235,7 @@ namespace FFXU.Modding
         public int[] Monsters = new int[0];
         /// <summary>The monsters' names as the kernel lists them (by number); null when they were not read.</summary>
         public IDictionary<int, string>? Names;
-        /// <summary>API 45 (lane B506): the keeper screens' area labels; null when they were not read.</summary>
+        /// <summary>API 50 (lane B506): the keeper screens' area labels; null when they were not read.</summary>
         public ArenaRegion.ArenaAreaHelp? Help;
     }
 
@@ -327,7 +327,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// API 45 (lane B506): every arena list row's fiend name into <see cref="ModState.ArenaNames"/>, from the
+        /// API 50 (lane B506): every arena list row's fiend name into <see cref="ModState.ArenaNames"/>, from the
         /// reader's whole-language name table and the list's own monsters — once per table and per list read, not per
         /// frame. A table the list's version moved for (or a read bringing a new table — the reader keeps the old one
         /// when a room's read fails, so the reference alone does not say) refreshes the region's names too, even when
@@ -380,7 +380,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// API 45 (lane B506): the keeper screens' labels joined into <see cref="ModState.ArenaAreaNames"/> — once
+        /// API 50 (lane B506): the keeper screens' labels joined into <see cref="ModState.ArenaAreaNames"/> — once
         /// per labels table (the reference changes when a read brings another language's) and once when the arena
         /// list becomes read (its areas are what the join needs; they are all 0 before that). A change makes one
         /// <c>arena_region_changed</c> due, so the region window's area lists follow.

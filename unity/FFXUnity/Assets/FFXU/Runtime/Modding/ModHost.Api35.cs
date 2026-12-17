@@ -391,7 +391,7 @@ namespace FFXU.Modding
             return false;
         }
 
-        /// <summary>Lane B506 (API 45): a resizable window's remembered size, beside its remembered place.</summary>
+        /// <summary>Lane B506 (API 50): a resizable window's remembered size, beside its remembered place.</summary>
         private void RememberSize(string modId, string id, float w, float h)
         {
             var key = (modId, id);
