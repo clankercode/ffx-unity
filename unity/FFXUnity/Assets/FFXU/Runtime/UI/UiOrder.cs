@@ -43,6 +43,12 @@ namespace FFXU.Runtime.UI
         /// <summary>Safe-area layer for API 35 <c>show = "pc_menu"</c> mod windows (lane B422) over FFXU's Esc menu: a front layer,
         /// right above the Esc menu's own and under the saves page, toasts and the rest of the front tier.</summary>
         internal const string PcOverlayLayerName = "mod-windows-pc";
+        /// <summary>Safe-area layer for the mod windows the player is working in while in battle (B464 review): right over the
+        /// game's UI tier, so the battle HUD (the party panel, the command menu) does not paint over them; under battle
+        /// feedback, Scan, name entry, the Esc menu, toasts and the bug report.</summary>
+        internal const string OverHudLayerName = "mod-windows-over-hud";
+        /// <summary>The same for <c>area = "full"</c> mod windows (the whole screen, not the safe area), under the safe-area one.</summary>
+        internal const string OverHudFullLayerName = "mod-windows-over-hud-full";
 
         /// <summary>
         /// Every front-tier layer on the game UI root, in one place. Elements with these names (or marked with
@@ -127,6 +133,35 @@ namespace FFXU.Runtime.UI
             if (root.IndexOf(e) < at) return false;
             e.PlaceBehind(root[at]);
             return true;
+        }
+
+        /// <summary>
+        /// B464 review: puts the two layers of the mod windows the player is working in (the full-screen one, then the
+        /// safe-area one, so the latter paints over the former, as the mod layers under the game's UI are ordered) just over
+        /// the game's UI tier: after the last of its anchors (the battle results backdrop and the safe area, where the battle
+        /// HUD and menus are), so such a window draws over the battle HUD, and before everything that must stay over it
+        /// (battle feedback, Scan, name entry, the Esc menu, toasts, the bug report). Both must be in the same root. Moves
+        /// nothing when both are in place (the call is made each frame of a battle); false when the root has none of the
+        /// game's UI in it, or the layers are not attached to the same root.
+        /// </summary>
+        internal static bool PlaceOverGameUi(VisualElement full, VisualElement safe)
+        {
+            var root = safe?.parent;
+            if (root == null || full == null || full.parent != root) return false;
+            int at = LastGameUiIndex(root);
+            if (at < 0) return false;
+            bool moved = false;
+            if (root.IndexOf(full) != at + 1) { full.PlaceInFront(root[at]); moved = true; }
+            if (root.IndexOf(safe) != root.IndexOf(full) + 1) { safe.PlaceInFront(full); moved = true; }
+            return moved;
+        }
+
+        private static int LastGameUiIndex(VisualElement root)
+        {
+            int last = -1;
+            for (int i = 0; i < root.childCount; i++)
+                if (IsGameUiAnchor(root[i])) last = i;
+            return last;
         }
 
         private static int FirstGameUiIndex(VisualElement root)
