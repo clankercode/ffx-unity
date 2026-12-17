@@ -53,21 +53,15 @@ float4x4 _MapFogClipToPlane;
 // unrevealed ones magenta, so the census can count the unrevealed geometry the fog must hide. 0 in normal play.
 float _MapFogCensus;
 TEXTURE2D(_MapFogTex);
-// 1 when the point's xz lies inside the fog grid (the fog texture's reach), 0 outside it: the fog volume
-// spans the grid only, so geometry outside it is not the fog's to hide (the census leaves it out; it draws
-// back-colour dark in normal play just as it did before the volume).
-float MapFogInside(float2 worldXZ)
-{
-    float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
-    return step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
-}
+// The lookup clamps to the grid: geometry beyond it (a corridor poking past the grid's edge) follows the
+// nearest edge cell's reveal, and the fog volume grown to the room's bounds hides it while unexplored.
 float MapFogReveal(float2 worldXZ)
 {
     float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
     float mask = _MapFogStyle.x >= .5
         ? SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_LinearClamp, saturate(uv), 0).r
         : SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_PointClamp, saturate(uv), 0).r;
-    return mask * MapFogInside(worldXZ);
+    return mask;
 }
 float MapFogVisibility(float reveal)
 {
