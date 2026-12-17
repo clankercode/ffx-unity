@@ -51,8 +51,9 @@ namespace FFXU.Tests
         }
 
         /// <summary>A record with one known answer per group: primers I+III, Tidus+Yuna held (Tidus full, Yuna half),
-        /// Anima+Magus Sisters, Penance beaten, Besaid+Kilika cloisters, the cactuar village, Dodger+Catcher chocobo
-        /// courses, all nine airship destinations, Jecht spheres 1/3/9, a 210 lightning streak, one maxed capture.</summary>
+        /// Anima+Magus Sisters, Penance's unlock byte set (not a win: no Dark Aeon beaten), Besaid+Kilika cloisters,
+        /// the cactuar village, Dodger+Catcher chocobo courses, all nine airship destinations, Jecht spheres 1/3/9
+        /// (the story tenth not yet: story 0), a 210 lightning streak, one maxed capture.</summary>
         private static Api49Services Api49Record()
         {
             var s = new Api49Services();
@@ -62,7 +63,7 @@ namespace FFXU.Tests
             s.SetByte(23, 0b0000_0010); // half-powered: Yuna
             s.SetByte(24, 0b0000_0001); // fully-powered: Tidus
             s.SetByte(25, 0b0000_0101); // optional aeons: Anima, Magus Sisters
-            s.SetByte(26, 1); // Penance beaten
+            s.SetByte(26, 1); // Penance's unlock byte (the last Dark Aeon's exit scene sets it)
             s.SetByte(27, 0b0000_0011); // cloister treasures: Besaid, Kilika
             s.SetByte(28, 18); // cactuar village opened
             s.SetByte(29, 0b0010_1000); // chocobo courses: Dodger (0x08), Catcher (0x20)
@@ -127,12 +128,12 @@ namespace FFXU.Tests
             Assert.That(Line(_services, "p49", "celestials"), Does.StartWith("celestials 2 7"));
             Assert.That(Line(_services, "p49", "jecht "), Does.StartWith("jecht 3 10"));
             Assert.That(Line(_services, "p49", "aeons"), Does.StartWith("aeons 2 8"));
-            Assert.That(Line(_services, "p49", "dark_aeons"), Does.StartWith("dark_aeons 1 9"));
+            Assert.That(Line(_services, "p49", "dark_aeons"), Does.StartWith("dark_aeons 0 8"), "eight Dark Aeons; Penance is the group's unlock field");
             Assert.That(Line(_services, "p49", "cloister"), Does.StartWith("cloister 2 6"));
             Assert.That(Line(_services, "p49", "lightning"), Does.StartWith("lightning 1 1"));
             Assert.That(Line(_services, "p49", "chocobo"), Does.StartWith("chocobo 2 4"));
             Assert.That(Line(_services, "p49", "cactuar"), Does.StartWith("cactuar 1 1"));
-            Assert.That(Line(_services, "p49", "arena"), Does.StartWith("arena 1 2"));
+            Assert.That(Line(_services, "p49", "arena"), Does.StartWith("arena 1 3"), "first capture; not all at ten, no Creation beaten");
             Assert.That(Line(_services, "p49", "airship"), Does.StartWith("airship 9 9"));
             host.UnloadAll();
         }
@@ -151,11 +152,12 @@ namespace FFXU.Tests
                 -- jecht: spheres 1 and 3 held, 2 not
                 ffxu.log(string.format('%s %s %s', tostring(g(3).members[1].done), tostring(g(3).members[2].done),
                     g(3).members[10].region))
-                -- aeons: story summons carry known=false and done=false; Anima (bit 0) and the Sisters are real
-                ffxu.log(string.format('%s %s %s %s', tostring(g(4).members[1].known), tostring(g(4).members[1].done),
+                -- aeons: no party flags in this record, so only +0xc7b's Anima and the Sisters are obtained
+                ffxu.log(string.format('%s %s %s %s', tostring(g(4).members[1].done), tostring(g(4).members[2].done),
                     tostring(g(4).members[6].done), tostring(g(4).members[8].done)))
-                -- dark aeons: Penance beaten, Dark Valefor not; the group has nine
-                ffxu.log(string.format('%s %s %s', tostring(g(5).members[9].done), tostring(g(5).members[1].done), g(5).total))
+                -- dark aeons: eight members (no ninth), Dark Valefor not beaten, Penance locked; the unlock is a field
+                ffxu.log(string.format('%s %s %s %s', tostring(g(5).members[9] == nil), tostring(g(5).members[1].done),
+                    g(5).total, tostring(g(5).penance_unlocked)))
                 -- cloister: Bevelle is the missable one; lightning done at a 200 streak
                 ffxu.log(string.format('%s %s %s', tostring(g(6).members[5].missable), tostring(g(7).members[1].done), g(7).best))
                 -- arena and airship summaries
@@ -176,8 +178,8 @@ namespace FFXU.Tests
             Assert.That(Line(_services, "p49", "true kilika 2"), Is.Not.Empty, "primer IV missable, III rides the Kilika ferry");
             Assert.That(Line(_services, "p49", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
             Assert.That(Line(_services, "p49", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
-            Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "story summons unknown, optional real");
-            Assert.That(Line(_services, "p49", "true false 9"), Is.Not.Empty, "Penance beaten, Dark Valefor not");
+            Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "no party flags: Anima and the Sisters by +0xc7b");
+            Assert.That(Line(_services, "p49", "true false 8 false"), Is.Not.Empty, "no ninth member, Dark Valefor not beaten, Penance locked");
             Assert.That(Line(_services, "p49", "true true 210"), Is.Not.Empty, "Bevelle missable, lightning done");
             Assert.That(Line(_services, "p49", "2 1 true"), Is.Not.Empty, "arena: two slots seen, slot 0 maxed, first capture done");
             Assert.That(Line(_services, "p49", "9 baaj"), Is.Not.Empty, "all nine destinations");
@@ -296,6 +298,222 @@ namespace FFXU.Tests
                 return 0L;
             });
             Assert.That(bytes, Is.EqualTo(0), "an unchanged save and cursor rebuild nothing");
+            host.UnloadAll();
+        }
+
+        /// <summary>The tenth Jecht Sphere is the story's (the Spring scene on Baaj), never the taken count: the lane
+        /// read the count, which sums the placed spheres, so any held sphere marked the tenth done.</summary>
+        [Test]
+        public void Api49JechtTenthSphereWaitsForTheSpringScene()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[3]
+                ffxu.log(string.format('%d %d %s', g.done, g.total, tostring(g.members[10].done)))
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            s.SetByte(34, 3); // the record's taken count: three placed spheres held
+            s.SetU16(218, 1449);
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("3 10 false"), "held spheres do not make the tenth");
+            s.BumpFingerprint();
+            s.SetU16(218, 1450);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("4 10 true"), "the Spring scene hands it over at story 1450");
+            host.UnloadAll();
+        }
+
+        /// <summary>The airship group is API 17's catalog: the same ids, found bits and regions, so a mod joins the
+        /// two on `bit` or `id` for the game's own destination names. The lane had bits 2/7 and 4/5 crossed.</summary>
+        [Test]
+        public void Api49AirshipMembersAreTheApi17Catalog()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[11]
+                for n = 1, g.total do
+                    local m = g.members[n]
+                    ffxu.log(string.format('air %s %d %s %s', m.id, m.bit, m.region, tostring(m.done)))
+                end
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            s.SetU16(30, 0x0004); // only the second search destination found (bit 2)
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("p49");
+            var want = new[]
+            {
+                "air search_1 0 baaj false", "air search_2 2 omega true", "air search_3 7 besaid false",
+                "air search_4 8 miihen false", "air search_5 9 mushroom false", "air search_6 10 bikanel false",
+                "air password_1 5 mushroom false", "air password_2 4 besaid false", "air password_3 6 besaid false",
+            };
+            int at = 0;
+            for (int i = 0; i < logs.Count; i++) if (at < want.Length && logs[i] == want[at]) at++;
+            Assert.That(at, Is.EqualTo(want.Length), "the nine members in API 17's order, ids, bits and regions:\n" + string.Join("\n", logs));
+            host.UnloadAll();
+        }
+
+        /// <summary>Penance is an unlock, never a win: the save's byte turns 1 when the last Dark Aeon's exit scene
+        /// runs, so counting it as a ninth member read 9/9 before the fight. The group has eight and a field.</summary>
+        [Test]
+        public void Api49PenanceIsAnUnlockNotAWin()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[5]
+                ffxu.log(string.format('dark %d %d %s %s', g.done, g.total, tostring(g.members[9] == nil),
+                    tostring(g.penance_unlocked)))
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            s.SetByte(26, 1); // the unlock byte
+            s.SetByte(36, 0x80); // Dark Valefor beaten
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("dark 1 8 true true"), "eight members; the unlock is a field");
+            s.BumpFingerprint();
+            s.SetByte(26, 0);
+            s.SetU16(30, 0x0800); // ... or the NavMap's own Penance bit
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("dark 1 8 true true"));
+            s.BumpFingerprint();
+            s.SetU16(30, 0);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("dark 1 8 true false"));
+            host.UnloadAll();
+        }
+
+        /// <summary>The arena's 139 slots are 104 capturable fiends (counts 0..10) and 35 Arena Creations (1 once
+        /// beaten). The lane asked for ten in all 139, which no save can reach.</summary>
+        [Test]
+        public void Api49ArenaCountsTheFiendsAndTheCreationsApart()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[10]
+                ffxu.log(string.format('arena %d %d %d %d %s %s %s', g.done, g.total, g.seen, g.maxed,
+                    tostring(g.members[1].done), tostring(g.members[2].done), tostring(g.members[3].done)))
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            for (int n = 0; n < 104; n++) s.SetByte(62 + n, 10); // every capturable fiend at ten
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("arena 2 3 104 104 true true false"),
+                "ten of every capturable fiend is 'all maxed'; the Creations are their own member");
+            s.BumpFingerprint();
+            for (int n = 104; n < 139; n++) s.SetByte(62 + n, 1); // every Arena Creation beaten once
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("arena 3 3 104 104 true true true"));
+            host.UnloadAll();
+        }
+
+        /// <summary>The NavMap card groups members by the destination's region key. The ids are the order the NavMap
+        /// event's script fills its list with; id 6 is Djose Highroad (the lane filed it under Mushroom Rock, so the
+        /// Djose row listed the wrong members) and 12 is never listed.</summary>
+        /// <summary>The aeons are the party save's own flags (g_PlySave slots 8..=17, +0x2c: bit 0 can be summoned, bit 4
+        /// ever was). The lane read only the three optional aeons and sent the five story summons as never done, so the
+        /// group could not pass 3/8 and no checklist reached its total. The Sisters count once for their three slots.</summary>
+        [Test]
+        public void Api49AeonsComeFromThePartySaveFlags()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[4]
+                ffxu.log(string.format('aeons %d %d %s %s %s %s', g.done, g.total, tostring(g.members[1].done),
+                    tostring(g.members[2].done), tostring(g.members[6].done), tostring(g.members[8].done)))
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 2 8 false false false true"),
+                "without the party flags only +0xc7b's Anima and the Sisters are obtained");
+
+            // Valefor summoned once, Bahamut summonable, Yojimbo by the party save alone
+            s.BumpFingerprint();
+            s.SetByte(222 + 0, 0x10);
+            s.SetByte(222 + 4, 0x01);
+            s.SetByte(222 + 6, 0x10);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 5 8 true false true true"),
+                "Valefor, Bahamut and Yojimbo by their party-save flags");
+
+            // +0xc7b off: Anima is not obtained (no flag either), Yojimbo stays by his flag, the Sisters by one slot
+            s.BumpFingerprint();
+            s.SetByte(25, 0);
+            s.SetByte(222 + 8, 0x11);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 4 8 true false true true"),
+                "the party save alone: one of the Sisters' three slots is enough");
+            host.UnloadAll();
+        }
+
+        /// <summary>The game's held bit can stay clear after a weapon's half step: five developer saves keep a
+        /// half-powered Spirit Lance whose held bit is 0. Held is read as held | half | full, the rule ff33's
+        /// sidequest-state research uses, or Kimahri's row never turns done.</summary>
+        [Test]
+        public void Api49AHalfPoweredWeaponCountsAsHeld()
+        {
+            Write("p49", @"
+                local g = ffxu.progress.read().groups[2]
+                ffxu.log(string.format('cel %d %d %s %s', g.done, g.total, tostring(g.members[4].done),
+                    tostring(g.members[4].half)))
+            ", Toml("p49", 49));
+
+            var s = Api49Record();
+            s.SetByte(23, 0b0000_1010); // Yuna half; Kimahri half without his held bit (0b0000_0011 stays)
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("cel 3 7 true true"), "a half-powered weapon is held");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api49NavMapRegionsFollowTheListsOrder()
+        {
+            Write("p49", @"
+                ffxu.on('update', function()
+                    local nav = ffxu.progress.navmap()
+                    ffxu.log(string.format('region %d %s', nav.destination, nav.region))
+                end)
+            ", Toml("p49", 49));
+
+            int[] ids = { 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, 12, 0, 27 };
+            string[] regions =
+            {
+                "besaid", "bevelle", "baaj", "besaid", "besaid", "besaid", "besaid", "kilika", "luca", "miihen",
+                "miihen", "mushroom", "mushroom", "djose", "moonflow", "guadosalam", "thunder", "macalania", "bikanel",
+                "bikanel", "bevelle", "calm", "omega", "gagazet", "zanarkand", "", "", "",
+            };
+            var s = new Api49Services { NavActive = true };
+            _services = s;
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update); // builds the cache once
+            for (int n = 0; n < ids.Length; n++)
+            {
+                s.SetNav(n, 30, ids[n], 0);
+                host.Fire(ModEvent.Update);
+                Assert.That(LastLine(_services, "p49"), Is.EqualTo($"region {ids[n]} {regions[n]}"), $"destination {ids[n]}");
+            }
             host.UnloadAll();
         }
     }
