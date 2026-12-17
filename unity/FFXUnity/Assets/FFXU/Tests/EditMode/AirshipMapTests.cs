@@ -230,14 +230,127 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void SearchToUvUsesThe80SquareAndClamps()
+        public void SearchToUvUsesTheBoardFrameAndClamps()
         {
-            Assert.That(AirshipMapMath.SearchToUv(0, 0), Is.EqualTo(Vector2.zero));
-            Assert.That(AirshipMapMath.SearchToUv(80, 80), Is.EqualTo(Vector2.one));
-            Assert.That(AirshipMapMath.SearchToUv(40, 20), Is.EqualTo(new Vector2(0.5f, 0.25f)));
+            // The Search display shows X = |x|, Y = |z| of a point on the board (x 0..80, z -80..0); the terrain's v runs
+            // north with z. Y = 0 is the board's north edge (z = 0, v = 1), Y = 80 its south edge (v = 0).
+            // Red: the old v = Y / 80 put Y = 0 at the south edge, mirroring every place against the land.
+            Assert.That(AirshipMapMath.SearchToUv(0, 0), Is.EqualTo(new Vector2(0f, 1f)));
+            Assert.That(AirshipMapMath.SearchToUv(80, 80), Is.EqualTo(new Vector2(1f, 0f)));
+            Assert.That(AirshipMapMath.SearchToUv(40, 20), Is.EqualTo(new Vector2(0.5f, 0.75f)));
             Vector2 over = AirshipMapMath.SearchToUv(200, -5);
             Assert.That(over.x, Is.EqualTo(1f), "beyond the display square clamps in");
-            Assert.That(over.y, Is.EqualTo(0f));
+            Assert.That(over.y, Is.EqualTo(1f));
+            Assert.That(AirshipMapMath.SearchToUv(14, 60), Is.EqualTo(AirshipMapMath.FieldToUv(14f, -60f)),
+                "a Search place and the board point it names share one uv");
+        }
+
+        /// <summary>A board-shaped scene like map 382's (B463a probe): the land inside x 4..76, z -77..-7 with relief,
+        /// a hill in the north-west quarter; a flat board plane at y 0 over the square; a wider flat sea at y -2.</summary>
+        private static List<Vector3> BoardScene(bool withPlanes)
+        {
+            var pts = new List<Vector3>();
+            for (int i = 0; i <= 36; i++)
+            for (int j = 0; j <= 35; j++)
+            {
+                float x = 4f + i * 2f, z = -77f + j * 2f;
+                float dx = x - 20f, dz = z + 20f;
+                pts.Add(new Vector3(x, Mathf.Max(0f, 2f - 0.01f * (dx * dx + dz * dz)), z));
+            }
+            if (withPlanes)
+            {
+                for (int i = 0; i <= 8; i++)
+                for (int j = 0; j <= 8; j++)
+                {
+                    pts.Add(new Vector3(i * 10f, 0f, -j * 10f));
+                    pts.Add(new Vector3(-80f + i * 30f, -2f, -160f + j * 30f));
+                }
+            }
+            return pts;
+        }
+
+        [Test]
+        public void TheLiveReadSamplesOnTheBoardFrameThePlacesUse()
+        {
+            // Red: framing on the points' own range (old SampleHeightfield; the 240-wide sea plane is among them) puts
+            // the land in the middle ninth, so the place at the hill (Search 20, 20 = field 20, -20) reads open sea;
+            // and the old v = Y / 80 puts that place at field (20, -60), far from the hill.
+            Assert.True(AirshipMapWorld.SampleBoard(BoardScene(true), 32, 0.12f, out var h, out var sea));
+            var world = new AirshipMapWorld { GridN = 32, Heights = h, SeaLevel = sea };
+            Vector2 hill = AirshipMapMath.SearchToUv(20, 20);
+            Assert.That(world.HeightAt(hill.x, hill.y), Is.GreaterThan(0.8f), "the hill is under the place that names it");
+            Assert.True(AirshipMapWorld.SampleBoard(BoardScene(false), 32, 0.12f, out var land, out _));
+            var landOnly = new AirshipMapWorld { GridN = 32, Heights = land, SeaLevel = sea };
+            Vector2 far = AirshipMapMath.SearchToUv(70, 70);
+            Assert.That(landOnly.HeightAt(far.x, far.y), Is.LessThan(sea), "the opposite corner is low ground");
+            Assert.That(landOnly.HeightAt(hill.x, hill.y), Is.GreaterThan(0.8f));
+        }
+
+        [Test]
+        public void PointsOutsideTheBoardDoNotMoveTheLand()
+        {
+            // The wider sea plane under map 382 spans x -80..160, z -160..80. Framed on all points (the live bug) the
+            // land shrank into one corner; framed on the board it stays put and the outside points are dropped.
+            var inside = BoardScene(false);
+            var all = BoardScene(true);
+            Assert.True(AirshipMapWorld.SampleBoard(inside, 32, 0.12f, out var a, out _));
+            Assert.True(AirshipMapWorld.SampleBoard(all, 32, 0.12f, out var b, out _));
+            var wa = new AirshipMapWorld { GridN = 32, Heights = a, SeaLevel = 0.12f };
+            var wb = new AirshipMapWorld { GridN = 32, Heights = b, SeaLevel = 0.12f };
+            Vector2 hill = AirshipMapMath.FieldToUv(20f, -20f);
+            Assert.That(wb.HeightAt(hill.x, hill.y), Is.EqualTo(wa.HeightAt(hill.x, hill.y)).Within(0.25f),
+                "the hill keeps its place and most of its height");
+            Assert.That(wb.HeightAt(hill.x, hill.y), Is.GreaterThan(0.5f));
+        }
+
+        [Test]
+        public void FlatPlanesAreNotTerrain()
+        {
+            // B463a probe, map 382: part 0 board 80 x 0 x 80, part 1 land 72 x 2 x 70, part 2 sea 240 x 0 x 240.
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, 0f, -40f), new Vector3(80f, 0f, 80f))), "board");
+            Assert.True(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, 1f, -42f), new Vector3(72f, 2f, 70f))), "land");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, -2f, -40f), new Vector3(240f, 0f, 240f))), "sea");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(Vector3.zero, new Vector3(float.NaN, 1f, 1f))), "non-finite");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(Vector3.zero, Vector3.zero)), "empty");
+        }
+
+        [Test]
+        public void SearchPlacesOnLandCountsOnlyMeasuredPlaces()
+        {
+            var places = AirshipMapData.BuildPlaces(0x07f5, null);
+            var land = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new[] { 1f, 1f, 1f, 1f }, Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(land, out int n), Is.EqualTo(6));
+            Assert.That(n, Is.EqualTo(6), "the 3 password rows have no measured place");
+            var sea = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new float[4], Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(sea, out _), Is.Zero);
+        }
+
+        // ---------- mouse hover ----------
+
+        [Test]
+        public void AStillPointerKeepsTheHoverTheKeysGave()
+        {
+            // Live run (B463a, local-box): the self-test set the hover on search_1, then the resting pointer took it back
+            // to "nothing under me" every frame, and the label never settled. Only a moving pointer hovers.
+            var p = new Vector2(400f, 300f);
+            Assert.That(AirshipMapMath.PointerHover(p, p, current: 3, underPointer: -1), Is.EqualTo(3), "still pointer");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(0.2f, 0.2f), p, 3, -1), Is.EqualTo(3), "sub-pixel jitter");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(5f, 0f), p, 3, -1), Is.EqualTo(-1), "moved off");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(5f, 0f), p, 3, 5), Is.EqualTo(5), "moved onto another");
+            Assert.That(AirshipMapMath.PointerHover(p, null, 3, 5), Is.EqualTo(5), "first frame open: the pointer's place counts");
+        }
+
+        [Test]
+        public void TheSelfTestMaskKeepsOnlyDiscoverableBits()
+        {
+            // --airship-map-mask gives the some-found still from developer save 108 (all found); a bit outside the
+            // nine discoverable ones would ask the cheat seam for a place the game never lets the player find.
+            Assert.That(AirshipMapSelfTest.ParseMask("0x385"), Is.EqualTo(0x385u & 0x7f5u));
+            Assert.That(AirshipMapSelfTest.ParseMask("7F5"), Is.EqualTo(0x7f5u));
+            Assert.That(AirshipMapSelfTest.ParseMask("0xffff"), Is.EqualTo(0x7f5u), "only the 9 discoverable bits");
+            Assert.That(AirshipMapSelfTest.ParseMask("0x0"), Is.EqualTo(0u), "none found is a real request");
+            Assert.That(AirshipMapSelfTest.ParseMask(null), Is.Null);
+            Assert.That(AirshipMapSelfTest.ParseMask("zz"), Is.Null, "unreadable keeps the save's own mask");
         }
 
         [Test]

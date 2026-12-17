@@ -15,7 +15,11 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   `--airship-map-probe` logs every stage part: readable, enabled, vertex count, world bounds;
   `--airship-map-cost=S` times the screen closed against open, S seconds each: main-thread work less
   its waits, render thread, GPU, mean/p95/p99; `--airship-map-unlock-all` finds all 9 discoverable
-  places in this run's memory first, with the airship helper's cheat call, nothing saved).
+  places in this run's memory first, with the airship helper's cheat call, nothing saved;
+  `--airship-map-mask=0xNNN` instead leaves exactly those discoverable places found (the developer-only
+  clear, then the unlock), so developer save 108 also gives the some-found still;
+  `--airship-map-clip=S` keeps S seconds of 60 fps frames in `<shots>/clip/` (the runtime's shared
+  `FrameClip`; its `frames.csv` says whether to flip) while the active place steps each second).
 - `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
   discoverable bit of each (the two password rows share map 21 and have a bit each).
 - `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
