@@ -18,6 +18,8 @@ local app = {
   next_preview = nil,
   held_turn_seq = nil,
   held_actor = nil,
+  deciding_seq = nil, -- the open turn a task is deciding (app:release_turn); the game's turn is held meanwhile
+  step_seq = nil,     -- the held turn a Step was pressed for: that one is taken, and the mod stays paused
   keys = {},          -- the keys that were bound (bind_key below): what the panel and its hints name
   editor = nil,        -- lane B464: profile manager / rule editor / live flow (lib.editor)
   flow_live = nil,     -- lane B464: the last decision's chart route { rule_index | fallback }
@@ -445,8 +447,10 @@ end
 
 -- Pause holds the open turn natively: without the hold the game's own auto-battle takes a turn that
 -- nobody decides (see native MAX_WAIT_UPDATES).
+-- The hold is on too while a task decides a turn that is not paused: until the decision is submitted the turn
+-- is the mod's to take (B464 review: a turn is no longer decided in the event itself).
 local function sync_hold()
-  if app.paused and app.override_enabled then
+  if (app.paused or app.deciding_seq ~= nil) and app.override_enabled then
     local ok, why = ffxu.autobattle.hold(true)
     if not ok and app.hold_refused ~= why then
       app.hold_refused = why
@@ -504,17 +508,63 @@ function sab_test_decide(key)
   if app.editor then app.editor:refresh_flow() end
 end
 
-function app:execute_turn(turn_seq, actor)
+-- A resume of a decision ends once it has run this long (os.clock), before the chart and the panel are shown:
+-- they are the next resume's. A profile whose rules are decided before that is still decided in the first.
+local DECIDE_SECONDS = 0.0012
+
+-- Decides the open turn and submits it, or only shows what it would do (paused, and no Step pressed for this
+-- turn: the turn stays held). app:release_later starts it in a task: the walk through the rules yields every
+-- Rules.DECIDE_A_SLICE rules, so no one call of it grows with a profile, and none is near an event's budget.
+--
+-- Before (B464 review; the owner's report of 2026-12-18) this was the autobattle_turn handler itself, and what
+-- Resume and Step ran in their click: the whole walk, the chart and the pick in one call. On the default profile
+-- that was 7,200 steps, 4 ms with the chart open; on one of 119 rules 79,000 steps and 24 ms, and the host
+-- stopped the mod for going over its budget ("on_click: over its 4 ms budget"), which took its windows with
+-- it.
+--
+-- The walk always counts the chest wait on a copy of the memo (preview_memo): a decision is a turn only once it
+-- is submitted, and until then a Pause holds it. The copy is counted on the real memo at the submit.
+function app:release_turn(turn_seq, actor, sliced)
+  local function done() self:end_deciding(turn_seq) end
+  if self.held_turn_seq ~= turn_seq then return done() end -- the turn went before this resume
   local ab = ffxu.autobattle.state()
   if not ab or not ab.in_battle or not ab.auto_battle or not ab.turn_ready or ab.turn_seq ~= turn_seq then
-    return
+    return done()
   end
   self.logger:observe_enemies(ab, ffxu.state.enemies)
-
-  self.battle_turn = self.battle_turn + 1
+  local t0 = os.clock()
+  local cut = false -- the walk was cut: its last slice ran in this resume, and the chart is the next resume's
+  local function pause()
+    ffxu.yield()
+    t0 = os.clock()
+    cut = true
+    return self.held_turn_seq == turn_seq -- false: the turn went meanwhile (the battle ended, F4 went off)
+  end
+  local function held_back()
+    return self.paused and self.step_seq ~= turn_seq
+  end
+  local bturn = self.battle_turn + 1
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
-  local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, self.battle_turn, self.chest_memo)
+  local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
+    preview_memo(), sliced and pause or nil)
+  if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
+  -- The chart and the pick are their own resume when the walk was cut, or ran long. (A 119-rule profile's last
+  -- slice with the chart and the pick on top of it was 18,000 steps: most of an event's free step count.)
+  if sliced and (cut or os.clock() - t0 >= DECIDE_SECONDS) and not pause() then return done() end
+  -- Held: paused, and no Step pressed for this turn. Asked again after the walk, so a Pause pressed while a long
+  -- profile was being walked holds the turn too.
+  if held_back() then
+    note_flow(decision)
+    self.last_skipped = skipped_text(decision)
+    self.next_preview = format_pick(actor, decision)
+    done()
+    self.ui:refresh_window(true)
+    return
+  end
+  Rules.count_turn(self.chest_memo, Rules.collect_enemies(ab, ffxu.state.enemies), decision)
+
+  self.battle_turn = bturn
   note_flow(decision)
   self.last_skipped = skipped_text(decision)
   self.last_skipped_short = skipped_short(decision)
@@ -547,8 +597,9 @@ function app:execute_turn(turn_seq, actor)
     end
     self.held_turn_seq = nil
     self.held_actor = nil
+    self.step_seq = nil
     self.last_action = format_pick(actor, decision)
-    self.next_preview = self.paused and "Paused — press Step [O]" or "Waiting for next turn"
+    self.next_preview = self.paused and ("Paused — press Step" .. Ui.key_hint(self, "step")) or "Waiting for next turn"
     local is_steal = decision.command ~= nil and (decision.label == "Steal" or decision.label == "Mug")
     if ab.commands and decision.command then
       for i = 1, #ab.commands do
@@ -572,29 +623,47 @@ function app:execute_turn(turn_seq, actor)
     end
     self.ui:refresh_window(false)
   end
+  -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
+  done()
+end
+
+-- Hands the open turn to a task that decides it (app:release_turn). What a turn's own event, Resume and Step
+-- run: this, never the decision itself. The turn is held from here until it is submitted, so the game's own
+-- auto-battle does not take it meanwhile. A second call for a turn already being decided is nothing.
+function app:release_later()
+  local seq = self.held_turn_seq
+  if seq == nil or self.deciding_seq == seq then return end
+  self.deciding_seq = seq
+  sync_hold()
+  local actor = self.held_actor
+  if ffxu.task(function() self:release_turn(seq, actor, true) end) == true then return end
+  self:release_turn(seq, actor, false) -- no task free (a mod has 8): decided here in one go, as before there were slices
+end
+
+function app:end_deciding(turn_seq)
+  if self.deciding_seq == turn_seq then
+    self.deciding_seq = nil
+    sync_hold()
+  end
 end
 
 function app:toggle_pause()
   self.paused = not self.paused
   sync_hold()
   self:redraw("menu")
-  if not self.paused and self.held_turn_seq then
-    self:execute_turn(self.held_turn_seq, self.held_actor)
-  else
-    self.ui:refresh_window(true)
-  end
+  if not self.paused then self:release_later() end
+  self.ui:refresh_window(true)
 end
 
+-- One turn while paused: the turn that is open now is decided and taken (by a task, app:release_later); the
+-- mod stays paused, and the next turn is held again.
 function app:step_once()
-  if not self.paused then
-    self.paused = true
-  end
+  self.paused = true
+  self.step_seq = self.held_turn_seq
   sync_hold()
-  if self.held_turn_seq then
-    self:execute_turn(self.held_turn_seq, self.held_actor)
-  else
-    self.ui:refresh_window(true)
-  end
+  self:redraw("menu")
+  self:release_later()
+  self.ui:refresh_window(true)
 end
 
 local function sync_takeover()
@@ -637,6 +706,8 @@ ffxu.ui.settings({
     on_change = function(_, v)
       app.paused = v == true
       sync_hold()
+      app:redraw("menu") -- the Esc menu's row reads Pause or Resume
+      if not app.paused then app:release_later() end -- a turn held until now is the mod's to take
     end,
   },
 })
@@ -674,6 +745,7 @@ ffxu.on("autobattle_changed", function(on)
   if not on then
     app.held_turn_seq = nil
     app.held_actor = nil
+    app.deciding_seq = nil -- a decision in flight is not this mod's turn any more
     app.ui:close_window()
   else
     if ffxu.state.battle and not app.battle_logging and (app.override_enabled or app.log_vanilla) then
@@ -690,21 +762,13 @@ ffxu.on("autobattle_turn", function(turn_seq, actor)
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, false)
   end
-  local ab = ffxu.autobattle.state()
-  if not ab then return end
-  app.logger:observe_enemies(ab, ffxu.state.enemies)
-  if app.paused then
-    app.held_turn_seq = turn_seq
-    app.held_actor = actor
-    local aturn = (app.actor_turns[actor] or 0) + 1
-    local preview = Rules.decide(app.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, app.battle_turn + 1, preview_memo())
-    note_flow(preview)
-    app.last_skipped = skipped_text(preview)
-    app.next_preview = format_pick(actor, preview)
-    app.ui:refresh_window(true)
-    return
-  end
-  app:execute_turn(turn_seq, actor)
+  -- The turn is decided by a task (app:release_turn), never in this event: a long profile's walk through the
+  -- rules was over an event's budget, and the host stopped the mod (B464 review). Paused, the task only shows
+  -- what it would do. A Step is for the turn that is open when it is pressed.
+  if not ffxu.autobattle.state() then return end
+  app.step_seq = nil
+  app.held_turn_seq, app.held_actor = turn_seq, actor
+  app:release_later()
 end)
 
 ffxu.on("battle_start", function()
@@ -713,6 +777,8 @@ ffxu.on("battle_start", function()
   app.actor_turns = {}
   app.held_turn_seq = nil
   app.held_actor = nil
+  app.step_seq = nil
+  app.deciding_seq = nil
   app.last_action = nil
   app.next_preview = nil
   app.last_skipped = nil
@@ -763,6 +829,7 @@ ffxu.on("battle_end", function(seconds, result)
   end
   app.held_turn_seq = nil
   app.held_actor = nil
+  app.deciding_seq = nil
   app.ui:close_window()
 end)
 

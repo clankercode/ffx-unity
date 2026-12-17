@@ -72,6 +72,14 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "main.lua"), lua);
         }
 
+        /// <summary>Gives the mod a ready turn, as the game does, and lets it decide: the decision runs in a task, a
+        /// slice a resume (the B464 review), so what the mod submits for the turn is there once its tasks have run.</summary>
+        private static void DecideTurn(ModHost host, uint turnSeq, int actor)
+        {
+            host.FireAutoBattleTurn(turnSeq, actor);
+            for (int i = 0; i < 200 && host.TasksRunning > 0; i++) host.ResumeTasks();
+        }
+
         // ---- 1. API 31 isolation & takeover exclusivity -------------------------------------------------------------
 
         [Test]
@@ -202,7 +210,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
                 Cmd(0x3017, 0x300d, "Mug", usable: true, steal: true, damaging: true, mp: 10),
             });
-            host.FireAutoBattleTurn(1, 6);
+            DecideTurn(host, 1, 6);
             Assert.That(_services.Submissions.Count, Is.EqualTo(1));
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeCommand));
             Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3017), "Rikku prefers Mug");
@@ -212,7 +220,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             {
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
             });
-            host.FireAutoBattleTurn(2, 6);
+            DecideTurn(host, 2, 6);
             Assert.That(_services.Submissions.Count, Is.EqualTo(2));
             Assert.That(_services.Submissions[1].Mode, Is.EqualTo(AutoBattleState.ModeFallback), "Rikku without Mug uses fallback");
 
@@ -221,7 +229,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             {
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
             });
-            host.FireAutoBattleTurn(3, 4);
+            DecideTurn(host, 3, 4);
             Assert.That(_services.Submissions[2].CmdId, Is.EqualTo(0x3000));
             Assert.That(_services.Submissions[2].Target, Is.EqualTo(21), "Wakka targets flying fiend first");
 
@@ -230,7 +238,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             {
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
             });
-            host.FireAutoBattleTurn(4, 2);
+            DecideTurn(host, 4, 2);
             Assert.That(_services.Submissions[3].CmdId, Is.EqualTo(0x3000));
             Assert.That(_services.Submissions[3].Target, Is.EqualTo(22), "Auron targets armored fiend first");
         }
@@ -253,7 +261,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             SeedPartyAndEnemies((20, "Condor", true, false, true, false, 120, 120, true));
 
             _services.SetTurn(1, actor: 4, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
-            host.FireAutoBattleTurn(1, 4);
+            DecideTurn(host, 1, 4);
             Assert.That(_services.Submissions.Count, Is.EqualTo(1));
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback),
                 "With all rules off, every turn submits exact vanilla fallback");
@@ -278,7 +286,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
                 Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true, damaging: false),
                 Cmd(0x3045, 0x3010, "Firaga", usable: true, multi: true, damaging: true),
             });
-            host.FireAutoBattleTurn(1, 6);
+            DecideTurn(host, 1, 6);
             Assert.That(_services.Submissions.Count, Is.EqualTo(1));
             Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3016), "Must Steal from Treasure Chest");
             Assert.That(_services.Submissions[0].Target, Is.EqualTo(21), "Must target Treasure Chest (21)");
@@ -301,7 +309,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
                     new AutoBattleReserve { Index = 3, Flags = 1 | 8, HpPct = 0 },       // dead + can_steal -> MUST SKIP
                     new AutoBattleReserve { Index = 6, Flags = 4 | 8 | 16, HpPct = 100 }, // healthy Rikku -> MUST PICK
                 });
-            host.FireAutoBattleTurn(1, 0);
+            DecideTurn(host, 1, 0);
             Assert.That(_services.Submissions.Count, Is.EqualTo(1));
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeSwap), "Must swap in a thief");
             Assert.That(_services.Submissions[0].Target, Is.EqualTo(6), "Must pick healthy Rikku (6), never KO'd Kimahri (3)");
@@ -319,7 +327,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
 
             _services.SetTurn(1, actor: 2, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) },
                 swapAllowed: false, actorStr: 50);
-            host.FireAutoBattleTurn(1, 2);
+            DecideTurn(host, 1, 2);
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeDefend),
                 "Must Defend instead of killing the last non-chest fiend while chest can still be stolen from");
 
@@ -329,7 +337,7 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
                 (22, "Mimic", false, true, false, false, 40000, 40000, true));
             _services.SetTurn(2, actor: 2, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) },
                 swapAllowed: false, actorStr: 50);
-            host.FireAutoBattleTurn(2, 2);
+            DecideTurn(host, 2, 2);
             Assert.That(_services.Submissions[1].Mode, Is.EqualTo(AutoBattleState.ModeCommand));
             Assert.That(_services.Submissions[1].CmdId, Is.EqualTo(0x3000));
             Assert.That(_services.Submissions[1].Target, Is.EqualTo(22), "Auron resumes normal armored targeting once chest is done");
@@ -385,7 +393,7 @@ ffxu.log(tostring(rules.estimate_max_damage(20, 20, atk)) .. '|' .. tostring(rul
             Assert.That(string.Join("\n", _services.Logs("smart-autobattle")), Does.Contain("line 2 unknown character \"zidane\""));
             SeedPartyAndEnemies((20, "Dingo", false, false, false, false, 150, 150, true));
             _services.SetTurn(1, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) });
-            host.FireAutoBattleTurn(1, 0);
+            DecideTurn(host, 1, 0);
             Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeDefend));
         }
 
@@ -402,7 +410,7 @@ ffxu.log(tostring(rules.estimate_max_damage(20, 20, atk)) .. '|' .. tostring(rul
             for (uint turn = 1; turn <= 12; turn++)
             {
                 _services.SetTurn(turn, actor: 2, atk, swapAllowed: false, actorStr: 50);
-                host.FireAutoBattleTurn(turn, 2);
+                DecideTurn(host, turn, 2);
             }
             Assert.That(_services.Submissions.Count, Is.EqualTo(12));
             for (int i = 0; i < 9; i++)
@@ -426,7 +434,7 @@ ffxu.log(tostring(rules.estimate_max_damage(20, 20, atk)) .. '|' .. tostring(rul
             {
                 bool rikku = turn % 2 == 1;
                 _services.SetTurn(turn, actor: rikku ? 6 : 2, rikku ? steal : atk, swapAllowed: false, actorStr: 50);
-                host.FireAutoBattleTurn(turn, rikku ? 6 : 2);
+                DecideTurn(host, turn, rikku ? 6 : 2);
             }
             Assert.That(_services.Submissions.Count, Is.EqualTo(12));
             for (int i = 0; i < 12; i += 2)
@@ -445,7 +453,7 @@ ffxu.log(tostring(rules.estimate_max_damage(20, 20, atk)) .. '|' .. tostring(rul
             SeedPartyAndEnemies((20, "Dingo", false, false, false, false, 150, 150, true));
             // Rikku without Mug (devsave 110): her Mug rules cannot fire and say so.
             _services.SetTurn(1, actor: 6, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) });
-            host.FireAutoBattleTurn(1, 6);
+            DecideTurn(host, 1, 6);
             Assert.That(_services.Submissions.Count, Is.EqualTo(1));
             string logs = string.Join("\n", _services.Logs("smart-autobattle"));
             Assert.That(logs, Does.Contain("skipped: "));
@@ -513,7 +521,7 @@ end)
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
                 Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true),
             });
-            host.FireAutoBattleTurn(1, 6);
+            DecideTurn(host, 1, 6);
             Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3016));
 
             // Rikku turn 2 -> Attack
@@ -522,12 +530,12 @@ end)
                 Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
                 Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true),
             });
-            host.FireAutoBattleTurn(2, 6);
+            DecideTurn(host, 2, 6);
             Assert.That(_services.Submissions[1].CmdId, Is.EqualTo(0x3000));
 
             // Tidus -> custom cross-mod hook selects target 21
             _services.SetTurn(3, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
-            host.FireAutoBattleTurn(3, 0);
+            DecideTurn(host, 3, 0);
             Assert.That(_services.Submissions[2].CmdId, Is.EqualTo(0x3000));
             Assert.That(_services.Submissions[2].Target, Is.EqualTo(21));
         }
@@ -573,7 +581,7 @@ end)
             // Fight one turn, deal damage, end battle -> JSONL log written!
             SeedPartyAndEnemies((20, "Condor", true, false, true, false, 120, 120, true));
             _services.SetTurn(1, actor: 4, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
-            host.FireAutoBattleTurn(1, 4);
+            DecideTurn(host, 1, 4);
             host.Fire(ModEvent.Damage, 20, 150, "hp");
             host.Fire(ModEvent.BattleEnd, 4.2, "won");
 
