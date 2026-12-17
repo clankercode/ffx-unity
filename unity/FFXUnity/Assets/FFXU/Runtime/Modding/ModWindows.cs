@@ -266,6 +266,11 @@ namespace FFXU.Modding
                     {
                         AvoidAnchored(v, battle);
                     }
+                    else if (!w.HasDragPos && CascadeAnchored(v, i, out var placedLocal))
+                    {
+                        var layer = LayerFor(w);
+                        if (layer != null) _placedAnchored.Add(layer.LocalToWorld(placedLocal));
+                    }
                     else
                     {
                         var wb = v.Root.worldBound;
@@ -373,6 +378,83 @@ namespace FFXU.Modding
                 ? (Mathf.Abs(offset.y) < 0.01f ? Length.Percent(-50) : new Length(-size.y * 0.5f + offset.y))
                 : new Length(offset.y);
             return new Translate(tx, ty);
+        }
+
+        /// <summary>How far a later window on a taken anchor steps, in UI pixels. Enough to show the earlier title.</summary>
+        private const float CascadeStep = 28f;
+
+        /// <summary>
+        /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
+        /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
+        /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
+        /// player has dragged is left where they put it, and does not count as holding the anchor. Not the
+        /// <c>avoid_hud</c> opt-in: every anchored window does this.
+        /// </summary>
+        private bool CascadeAnchored(View v, int index, out Rect placedLocal)
+        {
+            placedLocal = default;
+            var w = v.Window;
+            if (w.HasDragPos) return false;
+            int taken = 0;
+            var windows = _host.Windows;
+            for (int j = 0; j < index; j++)
+            {
+                var o = windows[j];
+                if (o.Follow >= 0 || o.HasDragPos || o.Anchor != w.Anchor) continue;
+                if (!_views.TryGetValue(o, out var ov) || !ov.Shown) continue;
+                taken++;
+            }
+            if (taken == 0)
+            {
+                if (v.HasAppliedAvoid)
+                {
+                    var ly0 = v.Root.layout;
+                    if (ly0.width > 1f && ly0.height > 1f)
+                        v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly0.width, ly0.height), Vector2.zero);
+                    v.HasAppliedAvoid = false;
+                    v.AppliedAvoidOffset = default;
+                    v.AvoidOffset = default;
+                }
+                return false;
+            }
+            var layer = LayerFor(w);
+            if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return false;
+            var ly = v.Root.layout;
+            if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return false;
+
+            var dir = CascadeDir(w.Anchor);
+            var off = dir * (CascadeStep * taken);
+            var baseRect = AnchoredBaseRect(w.Anchor, ly);
+            const float inset = 8f;
+            var viewport = new Rect(inset, inset,
+                Math.Max(0f, layer.layout.width - 2f * inset), Math.Max(0f, layer.layout.height - 2f * inset));
+            var clamped = HudAvoidance.ClampToViewport(
+                new Rect(baseRect.x + off.x, baseRect.y + off.y, baseRect.width, baseRect.height), viewport);
+            var newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
+            if (newOff.sqrMagnitude < 1f)
+            {
+                off = -dir * (CascadeStep * taken);
+                clamped = HudAvoidance.ClampToViewport(
+                    new Rect(baseRect.x + off.x, baseRect.y + off.y, baseRect.width, baseRect.height), viewport);
+                newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
+            }
+            if (!v.HasAppliedAvoid || (newOff - v.AppliedAvoidOffset).sqrMagnitude > 0.01f)
+            {
+                v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
+                v.AppliedAvoidOffset = newOff;
+                v.HasAppliedAvoid = true;
+            }
+            v.AvoidOffset = newOff;
+            placedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
+            return true;
+        }
+
+        /// <summary>Toward the free side of the screen: right and down, except a right edge steps left and a bottom edge steps up.</summary>
+        private static Vector2 CascadeDir(ModAnchor anchor)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            return new Vector2(col == 2 ? -1f : 1f, row == 2 ? -1f : 1f);
         }
 
         private void AvoidAnchored(View v, bool battle)

@@ -211,6 +211,9 @@ ffxu.ui.window("counter", {
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
+                             -- a second window on an anchor that already has one open steps aside (28 px toward
+                             -- the free side of the screen, again for each further window) instead of covering
+                             -- the first; the step is clamped so the window stays on screen. A dragged window stays.
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value

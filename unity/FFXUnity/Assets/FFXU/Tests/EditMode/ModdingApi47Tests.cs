@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Api;
 using FFXU.Modding;
 using NUnit.Framework;
 using UnityEngine;
@@ -377,6 +378,80 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             // clicking a rule's box in the chart selects it in the editor
             host.ClickNode(flow, ItemIndex(flow, "chart"), rules[0]);
             Assert.That(SabWindow("editor"), Is.Not.Null, "the click opened the editor on that rule");
+        }
+
+        // A second window on an anchor that is already taken must not land on the first one. This is every mod
+        // window, not a special case for the autobattle editor: none of these set avoid_hud. The first window
+        // keeps the anchor; later ones step aside, and a step that would leave the layer is clamped back in.
+        [Test]
+        public void ModWindowsSameAnchorCascadesInsteadOfStacking()
+        {
+            Write("cascade",
+                "ffxu.ui.window('a', { title = 'A', anchor = 'center', width = 220, show = 'always', items = { {'text', 'one'} } })\n" +
+                "ffxu.ui.window('b', { title = 'B', anchor = 'center', width = 220, show = 'always', items = { {'text', 'two'} } })\n" +
+                "ffxu.ui.window('c', { title = 'C', anchor = 'center', width = 220, show = 'always', items = { {'text', 'three'} } })\n" +
+                "ffxu.ui.window('side', { title = 'Side', anchor = 'top_left', width = 160, show = 'always', items = { {'text', 'side'} } })\n" +
+                "ffxu.ui.window('br1', { title = 'BR', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge'} } })\n" +
+                "ffxu.ui.window('br2', { title = 'BR2', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge 2'} } })\n",
+                Toml("cascade", 2));
+            var host = Load();
+            var mod = host.Find("cascade");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            ModWindow a = null, b = null, c = null, side = null, br1 = null, br2 = null;
+            foreach (var w in mod.OpenWindows)
+            {
+                if (w.Id == "a") a = w;
+                if (w.Id == "b") b = w;
+                if (w.Id == "c") c = w;
+                if (w.Id == "side") side = w;
+                if (w.Id == "br1") br1 = w;
+                if (w.Id == "br2") br2 = w;
+            }
+            Assert.That(a, Is.Not.Null);
+            Assert.That(b, Is.Not.Null);
+            Assert.That(c, Is.Not.Null);
+            Assert.That(a.AvoidHud, Is.False, "the cascade is not the avoid_hud opt-in");
+            Assert.That(b.AvoidHud, Is.False);
+            Assert.That(br2.AvoidHud, Is.False);
+
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                for (int i = 0; i < 4; i++)
+                {
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0 + i * 0.05, paused: false);
+                    panel.Layout();
+                }
+
+                var ra = views.RootOfForTest(a).worldBound;
+                var rb = views.RootOfForTest(b).worldBound;
+                var rc = views.RootOfForTest(c).worldBound;
+                var rs = views.RootOfForTest(side).worldBound;
+                var r1 = views.RootOfForTest(br1).worldBound;
+                var r2 = views.RootOfForTest(br2).worldBound;
+                Assert.That(ra.width, Is.GreaterThan(1f), "laid out");
+                float apart(Rect p, Rect q) =>
+                    Mathf.Abs((p.x + p.width * 0.5f) - (q.x + q.width * 0.5f))
+                    + Mathf.Abs((p.y + p.height * 0.5f) - (q.y + q.height * 0.5f));
+                Assert.That(apart(ra, rb), Is.GreaterThan(16f),
+                    $"a second center window must not land on the first (a={ra} b={rb})");
+                Assert.That(apart(rb, rc), Is.GreaterThan(16f),
+                    $"a third center window steps past the second (b={rb} c={rc})");
+                Assert.That(apart(ra, rc), Is.GreaterThan(16f), $"the third is not back on the first (a={ra} c={rc})");
+                Assert.That(rs.x, Is.EqualTo(16f).Within(1f), "a different anchor stays where it was asked");
+                Assert.That(rs.y, Is.EqualTo(16f).Within(1f));
+                foreach (var r in new[] { ra, rb, rc, rs, r1, r2 })
+                {
+                    Assert.That(r.x, Is.GreaterThanOrEqualTo(-0.5f), $"inside the layer, left ({r})");
+                    Assert.That(r.y, Is.GreaterThanOrEqualTo(-0.5f), $"inside the layer, top ({r})");
+                    Assert.That(r.xMax, Is.LessThanOrEqualTo(1280.5f), $"inside the layer, right ({r})");
+                    Assert.That(r.yMax, Is.LessThanOrEqualTo(720.5f), $"inside the layer, bottom ({r})");
+                }
+                Assert.That(apart(r1, r2), Is.GreaterThan(16f),
+                    $"a taken bottom_right anchor cascades too, still on screen (br1={r1} br2={r2})");
+            }
         }
     }
 }
