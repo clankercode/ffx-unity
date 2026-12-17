@@ -87,6 +87,7 @@ namespace FFXU.Runtime
             if (float.TryParse(GameSettings.Arg("flicker-zoom"), NumberStyles.Float, CultureInfo.InvariantCulture, out float z) && z >= .45f) t._zoom = z;
             t._tex = new Texture2D(CropSize, CropSize, TextureFormat.RGBA32, false);
             t._current = new Color32[CropSize * CropSize];
+            t._previous = new Color32[CropSize * CropSize];
         }
 
         private static bool ReadPoint(string arg, out Vector3 v)
@@ -204,10 +205,9 @@ namespace FFXU.Runtime
             if (dir0.sqrMagnitude < 1e-4f) dir0 = new Vector3(.4f, .1f, .9f);
             dir0.Normalize();
             world.CloseUpFov = 30f;
-            // hoist the game camera like the boom sweep does: omeg00's entry event disables the tagged camera
-            // right after the clip starts, and re-asking Camera.main every frame silently dropped 359 of 360
-            // captures (the before runs' 1-frame clips). A disabled camera still reports and the screen still
-            // shows the mode's view, so the sweep keeps measuring with the camera it started with.
+            // hoist the game camera once, like the boom sweep does: the clip must measure with the camera it
+            // started with even if the room's entry event changes Camera.main mid-clip (a disabled camera
+            // still reports, and the screen still shows the mode's view)
             var cam = Camera.main;
             if (cam == null) { Fail("no game camera for the closeups"); yield break; }
             foreach (float d in _dists)
@@ -332,8 +332,9 @@ namespace FFXU.Runtime
             RenderTexture.active = before;
             RenderTexture.ReleaseTemporary(rt);
             _tex.GetPixelData<Color32>(0).CopyTo(_current);
-            int diff = _previous == null ? 0 : CountFlicker(_previous, _current);
+            int diff = _hasPrev ? CountFlicker(_previous, _current) : 0;
             (_previous, _current) = (_current, _previous);
+            _hasPrev = true;
             long update = _host?.View.Current?.Update is { } u ? u : -1;
             _rows.AppendLine(FormattableString.Invariant(
                 $"{tag},{frame},{update},{mode},{cam.nearClipPlane:F3},{cam.farClipPlane:F1},{CameraModes.Instance?.Drawn},{v.x:F4},{v.y:F4},{v.z:F2},{diff}"));
@@ -353,6 +354,7 @@ namespace FFXU.Runtime
             return n;
         }
 
+        private bool _hasPrev; // the clip's first capture has no previous frame: its diff is 0, never a diff against the zero buffer
         private readonly Dictionary<string, (int Frames, double Sum, int Peak, float NearMin, float NearMax)> _acc = new();
         private readonly Dictionary<string, int> _expected = new(); // flicker clip -> the frame count it asked for
         private int _expectedBoom; // minimum rows across both boom sweeps
