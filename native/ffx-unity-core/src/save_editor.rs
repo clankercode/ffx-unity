@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 use crate::battle::Source;
 
+mod blitz;
 mod items;
 mod gear;
 mod stats;
@@ -407,9 +408,10 @@ pub const OMEGA_FLAGS: &[ProgressFlagEntry] = &[
 
 /// Why a save edit cannot run right now, or `None` when it is safe at a frame boundary.
 ///
-/// Refuses: not running, no game loaded (map 0, title, opening, attract), in battle or battle pending, any Triangle /
-/// game menu open or reserved, sphere grid open, save/load/Al Bhed merge in progress or save screen open, room change
-/// queued, or a cutscene / scripted lock where the field menu is disabled or player control is held by an event.
+/// Refuses: not running, no game loaded (map 0, title, opening, attract), in battle or battle pending, a blitzball
+/// event loaded (`bltz*`: match, tutorial or team menu), any Triangle / game menu open or reserved, sphere grid open,
+/// save/load/Al Bhed merge in progress or save screen open, room change queued, or a cutscene / scripted lock where
+/// the field menu is disabled or player control is held by an event.
 #[must_use]
 pub fn gate(src: &impl Source) -> Option<&'static str> {
     use crate::map_jump::{BATTLE, BATTLE_PENDING, CURRENT_MAP, JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE};
@@ -421,6 +423,9 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
     }
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
         return Some("not in battle");
+    }
+    if read_u8(src, crate::blitz::BLTZ_FLAG).is_some_and(|v| v != 0) {
+        return Some("not during a blitzball game");
     }
     let menu_mask = read_u32(src, MENU_ACTIVE_MASK).unwrap_or(0);
     let menu_reserve = read_u32(src, MENU_RESERVE).unwrap_or(u32::MAX);
@@ -616,7 +621,7 @@ pub fn read_ronso_json(src: &impl Source) -> Option<Value> {
 }
 
 /// Reads a named section (`"party"`, `"omega"`, `"ronso"`, `"room_flags"`, slice 2's `"stats:N"` and
-/// `"abilities:N"`, or slice 4's `"items"`, `"key_items"`, `"primers"`).
+/// `"abilities:N"`, slice 4's `"items"`, `"key_items"`, `"primers"`, or slice 5's `"blitzball"`).
 /// Returns `Ok(Some(json))` when loaded, `Ok(None)` when no game is loaded, or `Err` for an unknown section.
 pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, String> {
     match section {
@@ -628,6 +633,7 @@ pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, S
         "key_items" => Ok(items::read_key_items_json(src)),
         "primers" => Ok(items::read_primers_json(src)),
         "gear" => Ok(gear::read_gear_json(src)),
+        "blitzball" => Ok(blitz::read_blitzball_json(src)),
         s if s.starts_with("stats:") || s.starts_with("abilities:") => stats::read_section(src, s),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
@@ -681,6 +687,13 @@ pub enum SaveEdit {
     ClearGearAbility { slot: u8, index: u8 },
     /// Slice 3 (B499): set the slot count (`1..=4`) of equipment `slot`, never fewer than the abilities present.
     SetGearSlots { slot: u8, slots: u8 },
+    /// Slice 5 (B518): set blitzball player `player` (`0..=59`) to `level` (`1..=99`); the tech slot count is set
+    /// from the level the game's way (3, 7, 12, 20, 30).
+    SetBlitzLevel { player: u8, level: u8 },
+    /// Slice 5 (B518): make blitzball player `player` learn or forget tech `tech` (`1..=60`).
+    SetBlitzTechLearned { player: u8, tech: u8, learned: bool },
+    /// Slice 5 (B518): put tech `tech` (`0` clears, `1..=60`) into equipped slot `slot` (`0..=4`) of `player`.
+    SetBlitzEquipped { player: u8, slot: u8, tech: u8 },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -774,6 +787,9 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
         "set_gear_ability" => gear::parse_set_gear_ability(&v),
         "clear_gear_ability" => gear::parse_clear_gear_ability(&v),
         "set_gear_slots" => gear::parse_set_gear_slots(&v),
+        "set_blitz_level" => blitz::parse_set_blitz_level(&v),
+        "set_blitz_tech_learned" => blitz::parse_set_blitz_tech_learned(&v),
+        "set_blitz_equipped" => blitz::parse_set_blitz_equipped(&v),
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -1025,6 +1041,11 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetGearAbility { slot, index, ability } => gear::apply_set_gear_ability(save, *slot, *index, *ability),
         SaveEdit::ClearGearAbility { slot, index } => gear::apply_clear_gear_ability(save, *slot, *index),
         SaveEdit::SetGearSlots { slot, slots } => gear::apply_set_gear_slots(save, *slot, *slots),
+        SaveEdit::SetBlitzLevel { player, level } => blitz::apply_set_blitz_level(save, *player, *level),
+        SaveEdit::SetBlitzTechLearned { player, tech, learned } => {
+            blitz::apply_set_blitz_tech_learned(save, *player, *tech, *learned)
+        }
+        SaveEdit::SetBlitzEquipped { player, slot, tech } => blitz::apply_set_blitz_equipped(save, *player, *slot, *tech),
     }
 }
 

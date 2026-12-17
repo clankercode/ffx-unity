@@ -136,6 +136,19 @@ none, so the row sits on the Game page with the other battle rules.
   the game. The toolbar sends the game nothing: a step only asks the native side for a camera.
 - **Off is as without FFXU.** With the setting off nothing is read (the native module sleeps without a reader), nothing
   is written and no toolbar is drawn; the step key does nothing.
+- **The free camera** (lane B497). Settings › Game › "Battle free camera" (Off by default; `--battle-free-camera=on|off`)
+  counts only with the toolbar on: its bar is the way back. F ("Free camera on / off" on Settings › Controls) gives the
+  battle's camera to the player, starting where the battle's camera stands: the mouse looks, WASD move, Q/E go down/up,
+  Shift is faster (the field's Free camera's code). While these controls are on, the keys, the mouse and the pad reach
+  neither the game nor the battle's menus, the battle runs on (F never pauses a battle; P pauses and resumes it while
+  the camera is free, as in the field), and a toast under the top bar says "[F] Battle free
+  camera controls on: F to turn off". F again gives the controls back: the camera stays where it was left and the menus
+  work as before. The indicator says "Camera · free" and the bar's name "Free camera · pick a camera or Auto to go
+  back": a step, a pick or Auto (or the step key) returns to the battle's cameras. The results, a game over or leaving
+  the battle drop it; the next battle starts on the battle's cameras. It is drawn as the Free mode is: the effects'
+  cull bypass and the drawn camera's matrix for camera-attached effects, and the KO framing (which moves only the
+  battle's own camera) stays out of it. Live check: `--selftest-battle-free-camera` (`BattleFreeCameraSelfTest`,
+  docs/dev-tools.md).
 
 ## The check
 
