@@ -31,6 +31,9 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal VisualElement Root, Body;
+            /// <summary>Round 3 (lead): a max_height window's body scrolls inside the cap — this wraps
+            /// <see cref="Body"/> when the window has one; null for plain windows (no behaviour change).</summary>
+            internal ScrollView BodyScroll;
             internal Label Title;
             /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
             internal FoldMark.Mark FoldMark;
@@ -635,6 +638,33 @@ namespace FFXU.Modding
             }
             else st.maxHeight = new StyleLength(StyleKeyword.None);
             st.overflow = Overflow.Hidden;
+            // Round 3 (lead): a max_height window's body must scroll inside the cap (the checklist's
+            // unfolded primers group once ran past the screen bottom with no way to reach the rest), so
+            // wrap the body in a vertical ScrollView — the mouse wheel scrolls it natively and
+            // GamepadScroll also targets it. Windows without max_height keep the plain body.
+            if (w.MaxHeight > 0f && v.BodyScroll == null)
+            {
+                v.BodyScroll = new ScrollView(ScrollViewMode.Vertical)
+                {
+                    name = "mod-body-scroll",
+                    focusable = false,
+                    horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                    verticalScrollerVisibility = ScrollerVisibility.Auto,
+                    mouseWheelScrollSize = 28f,
+                    style = { flexGrow = 1f, flexShrink = 1f },
+                };
+                v.Body.RemoveFromHierarchy();
+                v.BodyScroll.contentContainer.Add(v.Body);
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.BodyScroll);
+            }
+            else if (w.MaxHeight <= 0f && v.BodyScroll != null)
+            {
+                v.Body.RemoveFromHierarchy();
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.Body);
+                v.BodyScroll.RemoveFromHierarchy();
+                v.BodyScroll = null;
+            }
+            if (v.BodyScroll != null) v.BodyScroll.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
             if (w.Style == ModWindowStyle.Blitz)
             {
                 v.Title.RemoveFromClassList("ui-title");
@@ -858,9 +888,18 @@ namespace FFXU.Modding
             if (!layerChanged && !winChanged) return;
             v.ClampedLayerSize = layerSize;
             if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
-            if (layerChanged && w.MaxHeight > 0f)
+            if ((layerChanged || winChanged) && w.MaxHeight > 0f)
             {
-                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
+                // Round 3 (lead): cap against the visible panel, not just the layer — a window whose top
+                // sits low (the checklist docks at panel y≈256) must stop at the panel's own bottom edge,
+                // so the allowed height is the visible rect's bottom minus the window's drawn top. Both
+                // sides are worldBound panel coordinates (VisibleBoundOf and the drawn root), never screen
+                // pixels — the panel maps onto the screen with a scale factor.
+                float cap;
+                if (v.Root.panel?.visualTree.worldBound is { } vis && vis.width > 1f && vis.height > 1f && curH > 1f)
+                    cap = Math.Min(w.MaxHeight, Math.Max(80f, vis.yMax - v.Root.worldBound.yMin - 4f));
+                else
+                    cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
                 for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
                 {
@@ -1508,6 +1547,9 @@ namespace FFXU.Modding
                         break;
                     }
                 }
+                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded
+                // rows), so the pad's right stick scrolls it too when the window has no Cards list.
+                if (target == null && v.BodyScroll != null) { target = v; targetScroll = v.BodyScroll; }
                 if (target != null) break;
             }
             if (target == null) return;

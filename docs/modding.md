@@ -1419,7 +1419,9 @@ the API 28 additions.
 
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
-  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (the window never grows
+  past the visible panel — capped against it by the drawn top edge — and the body scrolls inside the cap with the
+  mouse wheel or the pad's right stick; windows without `max_height` are unchanged).
 - Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
   (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
   up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,

@@ -62,6 +62,7 @@ local last_stamp = nil -- the language stamp the labels were built from
 local labels = nil -- labels[g][n] -> the member's line
 local nav_shown = false -- the NavMap window is up
 local nav_region = nil -- the region the NavMap window lists now
+local nav_row = nil -- the cursor row it was drawn for (the title names the row's destination, not just the region)
 local done_total = 0 -- the last seen whole-checklist count (the Esc › Mods row says it)
 local show, sync_action -- forward: the list's on_select and the window's on_close call them
 
@@ -94,6 +95,34 @@ local function region_name(key)
   end
   return (string.gsub(key, "_", " "):gsub("^%l", string.upper))
 end
+
+-- The NavMap list's own row labels, per region in the game's order. The list text is baked into the game's 2D
+-- art (no message table holds it), so these are transcribed from the cursor census pictures (round 3,
+-- .scratch/testbox/navdump/census-row0..23, devsave 108, all 24 rows shot and read). Keyed (region, offset from
+-- the block's first row) so a list that is shorter before unlocks still names its first row right; the title
+-- must be the highlighted destination's own name as the game's list shows it, never the region place name
+-- (which names five wrong places here: Bevelle/Sin, Salvage Ship/Baaj Temple, Sanubia Desert/Bikanel Island,
+-- Cavern of the Stolen Fayth/Mt. Gagazet, Macalania/Lake Macalania).
+local DEST_LABELS = {
+  baaj = { "Baaj Temple" },
+  besaid = { "Besaid Island", "Besaid Ruins 1", "Besaid Ruins 2", "Besaid Falls" },
+  kilika = { "Kilika Port" },
+  luca = { "Luca" },
+  miihen = { "Mi'ihen Highroad", "Mi'ihen Ruins" },
+  mushroom = { "Mushroom Rock", "Battle Site" },
+  djose = { "Djose Highroad" },
+  moonflow = { "Moonflow" },
+  guadosalam = { "Guadosalam" },
+  thunder = { "Thunder Plains" },
+  macalania = { "Lake Macalania" },
+  bikanel = { "Bikanel Island", "Sanubia Sands" },
+  bevelle = { "Sin", "Highbridge" },
+  calm = { "Calm Lands" },
+  omega = { "Omega Ruins" },
+  gagazet = { "Mt. Gagazet" },
+  zanarkand = { "Zanarkand Ruins" },
+}
+local nav_label_base = nil -- the cursor row where the current region's block starts (for DEST_LABELS offsets)
 
 -- The party's names, once a language: nil when the save has none (or the mod runs without them).
 local party_for, party = nil, nil
@@ -243,6 +272,10 @@ function show(st)
     x = -320,
     y = 240,
     width = 300,
+    -- Round 3 (lead): with the primers group unfolded the window once ran past the 720p screen bottom with the
+    -- last rows unreachable. max_height tells the host to cap the window at the visible panel's bottom edge and
+    -- scroll the body inside the cap (wheel + pad right stick); the host re-caps whenever a fold changes the size.
+    max_height = 900,
     on_close = function() shown = false last_counts = nil sync_action() end,
     items = window_items(st),
   })
@@ -282,6 +315,16 @@ end
 -- off-screen with x = 12, y = 120).
 function show_nav(st, nav)
   fresh_labels()
+  -- The window title names the highlighted destination the way the game's list does (DEST_LABELS), not the
+  -- region place name: the player reads the list row, and for five destinations those differ.
+  local block_labels = DEST_LABELS[nav.region]
+  local label = nil
+  local region_changed = nav.region ~= nav_region
+  if block_labels then
+    if region_changed then nav_label_base = nav.row end -- a new block: its first row is offset 0
+    label = block_labels[nav.row - (nav_label_base or nav.row) + 1]
+  end
+  if not label then label = region_name(nav.region) end -- unseen state: fall back to the region place name
   local rows = {}
   for gi, g in ipairs(st.groups) do
     for n = 1, g.total do
@@ -292,9 +335,11 @@ function show_nav(st, nav)
     end
   end
   if #rows == 0 then rows[1] = "Nothing left in this region." end
-  ffxu.log("nav " .. nav.region .. " rows " .. #rows .. ": " .. rows[1]) -- self-test/review evidence, once per region
+  if region_changed then
+    ffxu.log("nav " .. nav.region .. " rows " .. #rows .. ": " .. rows[1]) -- self-test/review evidence, once per region
+  end
   ffxu.ui.window(NAV, {
-    title = "Left in " .. region_name(nav.region),
+    title = "Left in " .. label,
     show = "field",
     anchor = "bottom_right",
     area = "safe",
@@ -305,6 +350,7 @@ function show_nav(st, nav)
   })
   nav_shown = true
   nav_region = nav.region
+  nav_row = nav.row
 end
 
 local function close_nav()
@@ -312,6 +358,7 @@ local function close_nav()
     ffxu.ui.close(NAV)
     nav_shown = false
     nav_region = nil
+    nav_row = nil
   end
 end
 
@@ -333,7 +380,7 @@ ffxu.on("update", function()
   if on_nav and not ffxu.state.compilation_sphere then
     local nav = ffxu.progress.navmap()
     if nav == nil then close_nav() return end
-    if not nav_shown or nav.region ~= nav_region then show_nav(st, nav) end
+    if not nav_shown or nav.region ~= nav_region or nav.row ~= nav_row then show_nav(st, nav) end
   elseif nav_shown then
     close_nav()
   end
