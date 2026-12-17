@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using FFXU.Modding;
 using FFXU.Runtime;
 using MoonSharp.Interpreter;
@@ -137,6 +139,284 @@ namespace FFXU.Tests
             Assert.That(r.ValueJson, Is.EqualTo("1"));
         }
 
+        // ---- review (B530): what a call leaves behind, and what it answers ---------------------------------------
+
+        [Test]
+        public void CallReleasesWhatItsScriptAskedTheHostFor()
+        {
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
+            var r = session.Run("ffxu.request.pause(true)\nreturn ffxu.request.pause(true)", 200, 1000);
+            Assert.That(r.Ok, Is.True, r.Error);
+            StringAssert.Contains("true", r.ValueJson, "the pause was accepted inside the call");
+            Assert.That(_services.Pauses, Is.EqualTo(new[] { "on", "on", "off" }),
+                "a call ends like a stopped mod: what its script asked for is released again");
+        }
+
+        [Test]
+        public void ScriptWithoutReturnValueAnswersNull()
+        {
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
+            var r = session.Run("local x = 1", 200, 1000);
+            Assert.That(r.Ok, Is.True, r.Error);
+            Assert.That(r.ValueJson, Is.EqualTo("null"), "no return value is null, not an empty list");
+        }
+
+        [Test]
+        public void WaitUntilTimeoutNamesTheConditionsError()
+        {
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
+            var r = session.Run("ffxu.dev.wait_until(function() error('probe-cond-boom') end)", 200, 40);
+            Assert.That(r.Ok, Is.False);
+            StringAssert.Contains("timed out", r.Error);
+            StringAssert.Contains("probe-cond-boom", r.Error, "a condition that errors says so instead of 'never true'");
+        }
+
+        [Test]
+        public void EvalScriptsHaveNoEventsAndSaySo()
+        {
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
+            var on = session.Run("ffxu.on('update', function() end)\nreturn 1", 200, 1000);
+            Assert.That(on.Ok, Is.False, "ffxu.on silently registered a handler nothing would ever fire");
+            StringAssert.Contains("no events", on.Error);
+            var task = session.Run("ffxu.task(function() end)\nreturn 1", 200, 1000);
+            Assert.That(task.Ok, Is.False, "ffxu.task queued work nothing would ever run");
+            StringAssert.Contains("no events", task.Error);
+        }
+
+        // ---- review (B530): one slice a frame -------------------------------------------------------------------
+
+        private static EvalSession NoMemory(ModHost host) =>
+            new EvalSession(host, new EvalMemory((_, __) => { throw new Exception("no memory here"); }));
+
+        [Test]
+        public void CallTakesOneSliceAFrameAndNeverBlocks()
+        {
+            var session = NoMemory(Host());
+            var call = session.Begin("ffxu.dev.wait(3)\nreturn 7", 200, 10000);
+            Assert.That(call.Done, Is.False, "beginning only compiles");
+            Assert.That(call.Frames, Is.EqualTo(0));
+            for (int i = 1; i <= 3; i++)
+            {
+                session.Step(call);
+                Assert.That(call.Done, Is.False, "slice " + i + " let a frame pass and returned");
+                Assert.That(call.Frames, Is.EqualTo(i));
+            }
+            session.Step(call);
+            Assert.That(call.Done, Is.True, "the fourth slice resumed the chunk: the wait was three frames");
+            Assert.That(call.Result.Ok, Is.True, call.Result.Error);
+            Assert.That(call.Result.ValueJson, Is.EqualTo("7"));
+            Assert.That(call.Result.Frames, Is.EqualTo(4));
+            session.Step(call);
+            Assert.That(call.Frames, Is.EqualTo(4), "a finished call takes no more slices");
+        }
+
+        [Test]
+        public void LaterSlicesSeeTheCurrentHostState()
+        {
+            var state = new ModState { Map = 7, MapName = "Besaid", Update = 1 };
+            var host = new ModHost(_services, state, _ => null, () => 0);
+            var session = NoMemory(host);
+            var call = session.Begin("local a = ffxu.state.update\nffxu.dev.wait(1)\nreturn a .. ':' .. ffxu.state.update", 200, 10000);
+            session.Step(call);
+            state.Update = 5; // a frame passed in the game
+            session.Step(call);
+            Assert.That(call.Result.Ok, Is.True, call.Result.Error);
+            Assert.That(call.Result.ValueJson, Is.EqualTo("\"1:5\""), "the state is read again before each later slice");
+        }
+
+        [Test]
+        public void MemoryWriteWaitsForTheGamesFrameBoundary()
+        {
+            int writes = 0;
+            var mem = new EvalMemory((_, __) => new byte[4], (_, __) => writes++);
+            var session = new EvalSession(Host(), mem);
+            int outcomes = 0;
+            session.TakeWriteResult = () => ++outcomes < 3 ? "" : "eval write: 4 bytes @0x00401000 old=00000000 new=07000000";
+            var call = session.Begin("ffxu.dev.write_u32(0x401000, 7)\nreturn 'after'", 200, 10000);
+            session.Step(call);
+            Assert.That(writes, Is.EqualTo(1), "the write was handed over in the first slice");
+            Assert.That(call.Done, Is.False, "the chunk waits for the game thread's boundary");
+            session.Step(call);
+            session.Step(call);
+            Assert.That(call.Done, Is.False, "two slices without an outcome: still waiting, never blocking");
+            session.Step(call);
+            Assert.That(call.Result.Ok, Is.True, call.Result.Error);
+            Assert.That(call.Result.ValueJson, Is.EqualTo("\"after\""));
+            Assert.That(call.Result.Frames, Is.EqualTo(4));
+            Assert.That(call.Result.Log, Has.Some.Contains("old=00000000 new=07000000"));
+
+            var refused = new EvalSession(Host(), mem)
+            {
+                TakeWriteResult = () => "eval write refused: 4 bytes at 0x00401000 are not mapped (nothing written)",
+            };
+            var r = refused.Begin("ffxu.dev.write_u32(0x401000, 7)\nreturn 'unreached'", 200, 10000);
+            refused.Step(r);
+            Assert.That(r.Done, Is.False);
+            refused.Step(r);
+            Assert.That(r.Done, Is.True);
+            Assert.That(r.Result.Ok, Is.False, "a refused write ends the call instead of letting the script go on");
+            StringAssert.Contains("not mapped", r.Result.Error);
+            Assert.That(r.Result.ValueJson, Is.EqualTo("null"));
+        }
+
+        [Test]
+        public void GameWithoutTheAskRefusesEvalMemory()
+        {
+            var quiet = new FFXU.Interop.FfxGame(allowDevBattleWin: false, allowDevEval: false);
+            Assert.That(quiet.AllowDevEval, Is.False);
+            Assert.That(quiet.EvalRead(0x400000, new byte[4]), Is.EqualTo(0));
+            Assert.That(quiet.EvalWrite(0x400000, new byte[] { 1 }), Is.False);
+            Assert.That(quiet.EvalBase, Is.EqualTo(0u));
+            Assert.That(quiet.EvalWriteResult(), Is.EqualTo(""));
+            Assert.That(new FFXU.Interop.FfxGame(allowDevBattleWin: false, allowDevEval: true).AllowDevEval,
+                Is.EqualTo(FFXU.Runtime.BuildFlavor.IsDev), "only a development build takes the ask");
+            // win_battle is asked through FFXU.Runtime's gate (never from FFXU.Modding, which the
+            // BattleUiTests guard checks in the IL): without --lua-eval it stops before the game.
+            Assert.That(FFXU.Runtime.BattleWinShortcut.RequestBattleWinForEval(null), Is.False);
+        }
+
+        private static string Source(string path) =>
+            File.ReadAllText(Path.Combine(UnityEngine.Application.dataPath, path));
+
+        [DllImport("libc.so.6", EntryPoint = "symlink")]
+        private static extern int MakeSymlink(string target, string linkpath);
+        [DllImport("libc.so.6", EntryPoint = "readlink")]
+        private static extern IntPtr ReadLink(string path, byte[] buffer, IntPtr size);
+        private static bool SymlinkThere(string path) => ReadLink(path, new byte[1], (IntPtr)1).ToInt64() > 0;
+
+        [Test]
+        public void ARequestRunsOnceAndAPlantedLinkIsNeverRead()
+        {
+            if (!EvalChannelFiles.Available) Assert.Ignore("the hardened channel calls need libc (Linux)");
+            string req = Path.Combine(_dir, "req.json");
+            bool broken = false;
+            var warnings = new List<string>();
+            string Take(string path) => LuaEvalFiles.TakeRequest(path, ref broken, warnings.Add);
+
+            Assert.That(Take(req), Is.Null, "no request there: nothing");
+            File.WriteAllText(req, "{\"id\":\"a1\"}");
+            Assert.That(Take(req), Is.EqualTo("{\"id\":\"a1\"}"));
+            Assert.That(File.Exists(req), Is.False, "taken: it cannot run a second time");
+            Assert.That(Take(req), Is.Null);
+            Assert.That(broken, Is.False, "a taken request breaks nothing");
+            Assert.That(warnings, Is.Empty);
+
+            // A symlink is deleted unread, whatever it points at.
+            string elsewhere = Path.Combine(_dir, "elsewhere.json");
+            File.WriteAllText(elsewhere, "{\"id\":\"planted\"}");
+            string link = Path.Combine(_dir, "link.json");
+            Assert.That(MakeSymlink(elsewhere, link), Is.EqualTo(0), "symlink(2) failed");
+            Assert.That(Take(link), Is.Null, "a symlink is never read");
+            Assert.That(File.ReadAllText(elsewhere), Is.EqualTo("{\"id\":\"planted\"}"), "what it points at is untouched");
+            Assert.That(SymlinkThere(link), Is.False, "the link itself is deleted");
+            StringAssert.Contains("symlink", warnings[0]);
+
+            // Over the cap: dropped unread (the cap is checked on the open file, never by reading it all in).
+            warnings.Clear();
+            File.WriteAllBytes(req, new byte[LuaEvalFiles.MaxRequestBytes + 1]);
+            Assert.That(Take(req), Is.Null);
+            Assert.That(File.Exists(req), Is.False, "dropped");
+            StringAssert.Contains("4 MiB", warnings[0]);
+
+            // A request that cannot be taken away stops the channel rather than running every frame.
+            warnings.Clear();
+            string locked = Path.Combine(_dir, "locked");
+            Directory.CreateDirectory(locked);
+            string stuck = Path.Combine(locked, "req.json");
+            File.WriteAllText(stuck, "{}");
+            EvalChannelFiles.Chmod(locked, 0x140); // 0500: nothing in it can be removed
+            try
+            {
+                bool brokenHere = false;
+                Assert.That(LuaEvalFiles.TakeRequest(stuck, ref brokenHere, warnings.Add), Is.EqualTo("{}"));
+                Assert.That(File.Exists(stuck), Is.True, "still there: this is the fault being handled");
+                Assert.That(brokenHere, Is.True, "so the caller takes no request at all after it");
+                StringAssert.Contains("could not be removed", warnings[0]);
+            }
+            finally { EvalChannelFiles.Chmod(locked, 0x1C0); }
+        }
+
+        [Test]
+        public void ReleaseBuildCompilesTheChannelOutAndTheServerNeverWaits()
+        {
+            string server = Source("FFXU/Runtime/Modding/LuaEvalServer.cs");
+            int gate = server.IndexOf("#if FFXU_RELEASE && !UNITY_EDITOR", StringComparison.Ordinal);
+            int otherwise = server.IndexOf("#else", gate, StringComparison.Ordinal);
+            int end = server.IndexOf("#endif", otherwise, StringComparison.Ordinal);
+            int add = server.IndexOf("AddComponent<LuaEvalServer>(", StringComparison.Ordinal);
+            Assert.That(gate, Is.GreaterThanOrEqualTo(0));
+            Assert.That(otherwise, Is.GreaterThan(gate));
+            Assert.That(add, Is.InRange(otherwise, end), "the component is added only in the non-release branch");
+            Assert.That(server.IndexOf("AddComponent<LuaEvalServer>(", add + 1, StringComparison.Ordinal), Is.EqualTo(-1), "and nowhere else");
+            // Without --lua-eval nothing is installed at all: no component, so nothing runs or allocates per frame.
+            Assert.That(server.IndexOf("if (!flag) return;", StringComparison.Ordinal), Is.InRange(otherwise, add), "the flag gate comes first");
+            Assert.That(Regex.Matches(server, Regex.Escape("GameSettings.Flag(\"lua-eval\")")).Count, Is.EqualTo(2),
+                "the flag is read where the component is installed (once a build branch), never per frame");
+            string eval = Source("FFXU/Runtime/Modding/ModHost.Eval.cs");
+            Assert.That(server + eval, Does.Not.Contain("RequestResults("), "the eval takes no answer from the request queue (lane B456's rule)");
+            Assert.That(server, Does.Not.Contain("Thread.Sleep"), "a waiting script never holds a frame");
+            Assert.That(server, Does.Not.Contain(".Step(1)"), "a wait never advances a paused game: ffxu.dev.step(n) does, on request");
+        }
+
+        [Test]
+        public void ErrorsCarryTheLuaPositionAndATraceback()
+        {
+            var session = NoMemory(Host());
+            var boom = session.Run("error('probe-boom')", 200, 1000);
+            Assert.That(boom.Ok, Is.False);
+            StringAssert.Contains("eval:(1,", boom.Error);
+            StringAssert.Contains("probe-boom", boom.Error);
+            Assert.That(boom.Traceback, Is.Not.Empty);
+            Assert.That(boom.ValueJson, Is.EqualTo("null"));
+            var syntax = session.Run("return 1 +", 200, 1000);
+            Assert.That(syntax.Ok, Is.False);
+            StringAssert.Contains("eval", syntax.Error);
+            string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms);
+            StringAssert.StartsWith("{\"ok\":false,\"error\":", json);
+            StringAssert.Contains("\"traceback\":", json);
+        }
+
+        [Test]
+        public void BudgetAppliesToEverySlice()
+        {
+            var r = NoMemory(Host()).Run("ffxu.dev.wait(1)\nwhile true do end", 50, 5000);
+            Assert.That(r.Ok, Is.False);
+            StringAssert.Contains("budget", r.Error);
+            Assert.That(r.Frames, Is.EqualTo(2), "the second slice ran the loop and was stopped");
+        }
+
+        [Test]
+        public void LuaYieldsOfAnyShapeAreWaited()
+        {
+            var session = NoMemory(Host());
+            var counted = session.Run("coroutine.yield({frames = 2})\nreturn 'lua-yield'", 200, 5000);
+            Assert.That(counted.Ok, Is.True, counted.Error);
+            Assert.That(counted.ValueJson, Is.EqualTo("\"lua-yield\""));
+            Assert.That(counted.Frames, Is.EqualTo(3), "a Lua yield names its wait too");
+            var bare = session.Run("coroutine.yield('odd')\nreturn 'bare'", 200, 5000);
+            Assert.That(bare.Ok, Is.True, bare.Error);
+            Assert.That(bare.Frames, Is.EqualTo(2), "a yield that names no wait costs one frame");
+        }
+
+        [Test]
+        public void AWaitingCallIsEndedByTheHostOrTheFrameCap()
+        {
+            var session = NoMemory(Host());
+            var call = session.Begin("ffxu.dev.wait(1000)", 200, 10000);
+            session.Step(call);
+            Assert.That(call.Done, Is.False);
+            session.Abort(call, "eval: the session was stopped while this call was waiting");
+            Assert.That(call.Done, Is.True);
+            Assert.That(call.Result.Ok, Is.False);
+            StringAssert.Contains("session was stopped", call.Result.Error);
+
+            var capped = session.Begin("ffxu.dev.wait(1000)", 200, 10000, frames: 4);
+            while (!capped.Done) session.Step(capped);
+            Assert.That(capped.Result.Ok, Is.False);
+            StringAssert.Contains("too many frames", capped.Result.Error);
+            Assert.That(capped.Frames, Is.EqualTo(5), "four slices ran, the fifth was refused");
+        }
+
         [Test]
         public void SessionKeepsOnePlainTableAcrossCalls()
         {
@@ -147,17 +427,88 @@ namespace FFXU.Tests
             StringAssert.Contains("1", a.ValueJson);
             StringAssert.Contains("2", b.ValueJson);
         }
+
+        [Test]
+        public void TheLogAndASessionCopyAreBoundedLikeTheReply()
+        {
+            // Both are made after the chunk's last slice, outside its budget: neither may be endless.
+            var session = NoMemory(Host());
+            var many = session.Run("for i = 1, 5000 do print(i) end\nreturn 'done'", 2000, 5000);
+            Assert.That(many.Ok, Is.True, many.Error);
+            Assert.That(many.Log.Count, Is.EqualTo(EvalSession.MaxLogLines + 1), "the lines kept, then the count of the rest");
+            StringAssert.Contains("were dropped", many.Log[EvalSession.MaxLogLines]);
+            var huge = session.Run("local s = ''\nfor i = 1, 2000 do s = s .. '0123456789' end\nprint(s)\nreturn 'done'", 2000, 5000);
+            Assert.That(huge.Ok, Is.True, huge.Error);
+            StringAssert.EndsWith("...(truncated)", huge.Log[0]);
+            Assert.That(huge.Log[0].Length, Is.LessThan(EvalJson.MaxString + 32));
+
+            var script = new Script();
+            Table Tree(int depth)
+            {
+                var t = new Table(script);
+                for (int i = 1; i <= 10; i++)
+                    t.Set("k" + i, depth <= 1 ? DynValue.NewNumber(i) : DynValue.NewTable(Tree(depth - 1)));
+                return t;
+            }
+            int Count(object o)
+            {
+                if (o is Dictionary<string, object> map) { int n = 1; foreach (object v in map.Values) n += Count(v); return n; }
+                if (o is List<object> list) { int n = 1; foreach (object v in list) n += Count(v); return n; }
+                return 1;
+            }
+            Assert.That(Count(EvalJson.ToObject(DynValue.NewTable(Tree(5)))), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes + 1));
+            Assert.That(EvalJson.ToJson(DynValue.NewTable(Tree(5)), script), Does.Contain("<truncated>"));
+        }
+
+        [Test]
+        public void ANamedSessionStaysSmallDataInStringsValuesAndCount()
+        {
+            // A named session is kept for later calls for as long as the player runs: bounded in every part.
+            var session = NoMemory(Host());
+            var stored = session.Run("session.s = string.rep('x', 20000)\nreturn 'stored'", 2000, 5000, sessionName: "wide");
+            Assert.That(stored.Ok, Is.True, stored.Error);
+            var back = session.Run("return #session.s", 2000, 5000, sessionName: "wide");
+            Assert.That(back.Ok, Is.True, back.Error);
+            Assert.That(back.ValueJson, Is.EqualTo((EvalJson.MaxString + "...(truncated)".Length).ToString()),
+                "a long string comes back cut like a reply's string");
+
+            // A wide tree (200 tables of 200 entries) built inside the budget: its copy is not walked whole.
+            var built = session.Run(
+                "local t = {}\nfor i = 1, 200 do\nlocal c = {}\nfor j = 1, 200 do c['k' .. j] = j end\nt['k' .. i] = c\nend\n" +
+                "session.t = t\nreturn 'built'", 2000, 5000, sessionName: "tree");
+            Assert.That(built.Ok, Is.True, built.Error);
+            var counted = session.Run(
+                "local n = 0\nlocal function walk(v)\nn = n + 1\nif type(v) == 'table' then\nfor _, x in pairs(v) do n = n + 1\nwalk(x)\nend\nend\nend\n" +
+                "walk(session)\nreturn n", 2000, 5000, sessionName: "tree");
+            Assert.That(counted.Ok, Is.True, counted.Error);
+            Assert.That(int.Parse(counted.ValueJson), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes), "tables and values of the copy, all told");
+
+            // Few by name: one more than the cap is refused, a name already in use still works.
+            var many = NoMemory(Host());
+            for (int i = 0; i < EvalSession.MaxSessions; i++)
+            {
+                var made = many.Run("return 'made'", 2000, 5000, sessionName: "s" + i);
+                Assert.That(made.Ok, Is.True, made.Error);
+            }
+            var extra = many.Run("return 'extra'", 2000, 5000, sessionName: "one-too-many");
+            Assert.That(extra.Ok, Is.False, "a named session past the cap");
+            StringAssert.Contains("too many named sessions", extra.Error);
+            var again = many.Run("return 'again'", 2000, 5000, sessionName: "s0");
+            Assert.That(again.Ok, Is.True, again.Error);
+        }
     }
 
     /// <summary>Minimal IModServices stub: records log lines, refuses nothing.</summary>
     internal sealed class EvalServices : IModServices
     {
         public readonly List<string> Errors = new List<string>();
+        /// <summary>Every pause request in order ("on" / "off").</summary>
+        public readonly List<string> Pauses = new List<string>();
         public void Log(string modId, string text, bool error) { if (error) Errors.Add(modId + ": " + text); }
         public void Toast(string modId, string text, bool error) { }
         public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
         public string RequestSpeed(double speed) => null;
-        public string RequestPause(object owner, bool on) => null;
+        public string RequestPause(object owner, bool on) { Pauses.Add(on ? "on" : "off"); return null; }
         public string RequestQuickSave() => "no saving here";
         public string BindKey(string modId, string modName, string name, string key, string label) => "eval: no key binds";
         public void ReleaseKeys(string modId) { }
