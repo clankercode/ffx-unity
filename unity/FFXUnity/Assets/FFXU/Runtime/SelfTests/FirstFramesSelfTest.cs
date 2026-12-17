@@ -115,11 +115,14 @@ namespace FFXU.Runtime
                     last = c.Update;
                     // count only the target room's own captures (the room booted into, or the warped-to one), and
                     // only while the room is actually on screen: a texture still loading behind the room-load
-                    // cover is not a flash — the player never sees that frame
+                    // cover is not a flash — the player never sees that frame. The capture must also be the one
+                    // actually built for the screen (shown.Update == its own update): during the room change the
+                    // prefetch reads the incoming capture while the previous room's build is still the picture,
+                    // and that frame is not one of the new room's drawn frames.
                     int curMap = host.View.Current?.World.Map ?? -1;
-                    bool inTarget = (warpMap < 0 || curMap == warpMap) && !WarpWait.CoverUp;
-                    var pending = draw.PendingTextureLoads();
                     var shown = draw.Shown;
+                    bool inTarget = (warpMap < 0 || curMap == warpMap) && !WarpWait.CoverUp && shown.Update == c.Update;
+                    var pending = draw.PendingTextureLoads();
                     if (inTarget)
                     {
                         foreach (var p in pending) seenTextures.Add(p);
