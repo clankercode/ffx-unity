@@ -40,6 +40,9 @@ screenshots, `map.png` and `snapshot.txt`; never load or copy a report's saves.
    0046 camera. Is anything of the lake missing or different in Remastered (a hole in the ice, water where the game
    has ice)? Does any FFXU layer change collision, walk mesh or the map? If something is missing, name the layer
    and fix it if small; otherwise write a follow-up.
+4. Owner rule (12-18): the Macalania additions are visual only. No added piece may collide, block a walk, change
+   the walk mesh, the camera's collision, the game's map or NavMap, or any game state. Add a test that pins this
+   (flora and crystal objects carry no colliders and are on no physics layer the cameras or click-to-move use).
 
 ## Checks
 
