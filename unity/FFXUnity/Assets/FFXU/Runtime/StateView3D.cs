@@ -331,7 +331,9 @@ namespace FFXU.Runtime
         internal static float CameraFarClip(float gameFar) =>
             float.IsFinite(gameFar) ? Mathf.Clamp(gameFar, 100f, 200000f) : 65536f;
 
-        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free).</summary>
+        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free), and the
+        /// floor under the game camera's own value in <see cref="NearFor"/> (lane B163). Debug cameras that are not
+        /// the room camera (the room graph's) set their own.</summary>
         internal const float OwnModeNear = .5f;
 
         /// <summary>
