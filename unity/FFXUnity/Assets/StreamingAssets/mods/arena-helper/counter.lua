@@ -28,7 +28,9 @@ end
 local function draw()
   local s = ffxu.state
   local r = s.arena_region
-  if not shown or r == nil or not r.known or not s.arena.known then hide() return end
+  -- known is true wherever the room's read resolved, with area 0 outside the Area Conquest
+  -- areas (2..14): a town or the arena, where the chip hides.
+  if not shown or r == nil or not r.known or (r.area or 0) < 2 or not s.arena.known then hide() return end
   local done, total = ffxu.area_progress(r.area)
   local key = r.area .. "/" .. done .. "/" .. total
   if key == drawn then return end
