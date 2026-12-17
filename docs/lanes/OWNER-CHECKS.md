@@ -3362,6 +3362,13 @@ Build: the first build with B535. Open the Arena window and walk Macalania Woods
 the region heading and all 10 fiends show without clicking, and a room with no encounters picks nothing. At the default
 window size only about 3 capture cards show; scroll or make the window taller.
 
+### 481. B536 exchange-stolen-autosale: no Stolen card in the gear exchange; auto battle skips it when every won piece is for sale
+Build: the first build with B536. (1) Win a battle with steals while your equipment is full (Sanubia Desert, bika03): in
+the gear exchange only "Equipment held" and "Equipment won" stand; the Stolen card fades out like gil and items. (2) With
+auto battle results on and every won piece marked for sale (or auto-mark on and remembered), the exchange is skipped,
+nothing is swapped, held gear is unchanged, and one log line names the pieces left behind. A piece not marked keeps the
+exchange open as before.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

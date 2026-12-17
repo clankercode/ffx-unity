@@ -1,6 +1,16 @@
 
 
 
+## B536 exchange-stolen-autosale: LANDED 186499f80 (lane 873fc0843)
+Owner reports 2026-12-18 02:59/03:02 (bika03): the Stolen card stayed in the gear exchange, and auto battle results
+stopped at the exchange even with every won piece for sale. One rule (ExchangeCards.Shows) fades Stolen with gil/items;
+the skip uses the screen's own mark lookup (WonGearMark), taps the list state's Done once, and logs the pieces left
+behind. muse-ember lane, muse-ember review: land with follow-ups, 6 fix commits (bounds guard on partial won records,
+TapsExchange accepts list state 0x20, stage 08 stages a real exchange); 332/333 (1 skip); live x-boss runs 6/7 PASS both
+looks; batch 199. Follow-ups: the 16:9 openWhole panel-frame self-test check is flaky (0.0 px movement, no whole frame
+found before the exchange) — rerun on ffxu-dev, then fix the settle window; a legend-weapon spoil marked for sale stops
+at the game's notice (no wrong swap); an empty-name close log prints an empty suffix. Owner check 481.
+
 ## B535 capture-region-rooms: LANDED 96ac0add6 (lane 0014e303a)
 URGENT owner report: the Arena helper's region window was empty in rooms whose event-map key differs from the
 encounter region. Census of all 96 region fields, lookup moved onto B506's tracker; an unknown region picks nothing;
