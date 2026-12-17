@@ -53,7 +53,7 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         /// <summary>The most actions one mod may add, and the most grants it may have waiting.</summary>
-        public const int MaxActions = 40, MaxPendingGrants = 8; // 40 since lane B518 (save-editor-5: blitzball section); was 32
+        public const int MaxActions = 40, MaxPendingGrants = 8; // 40 since lanes B499 (save-editor-3) and B518 (save-editor-5, blitzball section); was 32
         public const int ActionIdLength = 64, ActionLabelLength = 64, ActionDescriptionLength = 160;
         /// <summary>The most AP one grant may give a member (FfxGame.GrantApMax; the native side checks it again).</summary>
         public const uint GrantApMax = 99_999_999;
@@ -532,6 +532,12 @@ namespace FFXU.Modding
             cut = refused.IndexOf(" cannot forget 0x", StringComparison.Ordinal);
             int why = cut > 0 ? refused.IndexOf(": ", cut, StringComparison.Ordinal) : -1;
             if (why > 0) return ToastReason(refused.Substring(why + 2));
+            if (refused.Contains(" is not a weapon auto-ability")) return "not a weapon ability"; // lane B499
+            if (refused.Contains(" is not an armor auto-ability")) return "not an armor ability";
+            if (refused.Contains(" is beyond the gear's ")) return "no such ability slot";
+            if (refused.Contains(" is already in ability slot ")) return "already on the piece"; // review B499
+            if (refused.Contains(" holds an auto-ability; its slot count")) return "ability past that count";
+            if (refused.Contains(" its slot count cannot be fewer")) return "too many abilities";
             foreach (var (words, ruleToast) in SaveRuleToasts)
                 if (refused.StartsWith(words, StringComparison.Ordinal)) return ruleToast;
             return refused;

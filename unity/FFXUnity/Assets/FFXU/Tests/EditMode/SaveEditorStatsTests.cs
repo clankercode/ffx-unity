@@ -336,7 +336,7 @@ namespace FFXU.Tests
         public void BundledAttributesSectionStaysLockedWhileCheatModsAreOff()
         {
             var mod = LoadBundled();
-            Assert.That(mod.Sections, Has.Count.EqualTo(9));
+            Assert.That(mod.Sections, Has.Count.EqualTo(10)); // review B499: slice 3's "gear" joins slice 5's "blitzball" (SaveEditorTests agrees)
             _uiHost = new GameObject("SaveEditorStatsViewTest");
             var ui = _uiHost.AddComponent<Ui>();
             _pauseView = new PauseView(new VisualElement(), ui);
@@ -365,7 +365,7 @@ namespace FFXU.Tests
             _services.StatsJson = SampleStatsJson;
             _services.AbilitiesJson = Abilities(secondLearned: true);
             var mod = LoadBundled();
-            Assert.That(mod.Actions.Count, Is.EqualTo(33), "31 entries before slice 2, its one row and slice 5's blitzball row; the cap is " + ModHost.MaxActions);
+            Assert.That(mod.Actions.Count, Is.EqualTo(34), "31 entries before slice 2, its one row, slice 3's gear row and slice 5's blitzball row; the cap is " + ModHost.MaxActions);
             ModMenuAction row = null;
             foreach (var a in mod.Actions) if (a.Id == "attributes") row = a;
             Assert.That(row, Is.Not.Null, "the attributes row");
