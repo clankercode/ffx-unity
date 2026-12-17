@@ -316,7 +316,7 @@ namespace FFXU.Modding
             // so that bit alone under-counted. half/full say how far it is powered.
             members = Members(m, n =>
             {
-                bool ok = (acquired | half | full) & (1u << n) != 0;
+                bool ok = ((acquired | half | full) & (1u << n)) != 0;
                 var (id, spots) = Celestials[n];
                 var row = NewMember(script, id, ok, spots[0]);
                 if (spots.Length > 1) row.Set("also", Regions(m, spots, 1));
