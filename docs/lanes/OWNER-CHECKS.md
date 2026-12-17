@@ -3162,6 +3162,30 @@ Build: the first build with B498. Talk to someone: the speaker's name on subtitl
 Interface › Subtitle speaker reads Badge (your old saved Tinted, the old default, moved to Badge once; a style you
 pick from now on stays).
 
+### 451. B504 results-open-glass: the results panel's glass is there from its first frame
+Build: the first build with B504. Win a battle (Remastered, then Classic): the results panel's glass and background
+are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
+auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
+
+### 452. B513 face-shadow-stripes: no diagonal stripes on faces in Remastered
+Build: the first build with B513. Remastered, ambient occlusion on (the default). Replay the cutscene you reported
+(close-ups of faces) and look at cheeks and foreheads: the fine diagonal stripes that moved with the camera are gone.
+Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
+exact shot.
+
+### 453. B502 aeon-ko-body: a KO'd member's body during a summon
+Build: the first build with B502. In a battle, let a party member be KO'd (body on the floor), then summon an aeon:
+the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
+leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
+through the whole aeon fight (a design choice, not what the game does).
+
+### 454. B505 slider-control: every Settings slider is easier to use
+Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
+and the value jumps there, then drag; the knob is bigger and easier to grab, the bar is half its height with the
+filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
+(clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
+type into the field, not apply it.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
