@@ -690,6 +690,116 @@ namespace FFXU.Tests
         // 3. Sweep planner (skips locks & redeems basic nodes)
         // =========================================================================
 
+        private static SphereGridBoard AutoBoard(byte slv, byte power, byte keys, params ushort[] kinds)
+        {
+            var b = new SphereGridBoard();
+            b.ResetSynthetic(joinedMask: 1);
+            PopulateStandardKinds(b);
+            PopulateOrdinarySpheres(b, power, 2, 2, 2, 2);
+            PopulateKeyAndMasterSpheres(b, keys);
+            for (int i = 0; i < kinds.Length; i++) b.AddNode((short)(40 * i), 0, kinds[i]);
+            b.SetCharacter(0, 0, slv);
+            return b;
+        }
+
+        private static SweepPlan Auto(SphereGridBoard b)
+        {
+            var method = typeof(SphereGridPlanner).GetMethod("PlanAutoFill", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null, "Missing multi-leg planner");
+            return (SweepPlan)method!.Invoke(null, new object[] { b, 0 });
+        }
+
+        [TestCase(1, 0)]
+        [TestCase(2, 1)]
+        [TestCase(3, 1)]
+        public void AutoFillCountsEvenDisconnectedLocksBeforeSpending(int keys, int gains)
+        {
+            var b = AutoBoard(1, 1, (byte)keys, KindEmpty, KindLock1, KindStr4, KindLock1, KindLock2);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(gains));
+            Assert.That(plan.TotalSlv, Is.EqualTo(gains));
+            Assert.That(plan.SphereNeeds.Exists(n => n.ItemId == ItemLv1Key && n.Need == 1), Is.EqualTo(gains > 0));
+            Assert.That(b.Nodes[1].Kind, Is.EqualTo(KindLock1));
+            Assert.That(b.SphereHeldCount(ItemLv1Key), Is.EqualTo(keys));
+            Assert.That(b.Characters[0].Node, Is.Zero);
+        }
+
+        [Test]
+        public void AutoFillKeepsAnOptionalKeyUnlessItBuysAnotherGain()
+        {
+            var b = AutoBoard(2, 1, 1, KindEmpty, KindLock3, KindStr4, KindEmpty, KindEmpty);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(0, 3); b.AddLink(3, 4); b.AddLink(4, 2);
+            var plan = Auto(b);
+            Assert.That(plan.Route, Is.EqualTo(new[] { 0, 3, 4 }));
+            Assert.That(plan.SphereNeeds.Count, Is.EqualTo(1));
+            b.Characters[0].SlvAvail = 1;
+            plan = Auto(b);
+            Assert.That(plan.Route, Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(plan.SphereNeeds.Exists(n => n.ItemId == ItemLv3Key), Is.True);
+        }
+
+        [Test]
+        public void AutoFillCannotSubstituteSpecialSpheresOrSpendPastStockAtZeroSlv()
+        {
+            var b = AutoBoard(0, 1, 9, KindEmpty, KindStr4, KindDef2, KindAbility, KindHp200);
+            for (ushort i = 1; i < 5; i++) b.AddLink(0, i);
+            foreach (byte special in new byte[] { 5, 12, 13, 14, 15, 16, 23 })
+                b.AddSphere((ushort)(0x2100 + special), special, 99, 2, 0x7ff, special: special);
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.Zero);
+            Assert.That(plan.AllLights.ConvertAll(l => l.SphereItemId), Is.EquivalentTo(new int[] { ItemPower, ItemAbility }));
+            Assert.That(plan.SphereNeeds.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AutoFillLooksPastTheNearestSingleGainToTheRichFork()
+        {
+            // 0-1-(2) offers one gain now, but no way back. 0-3-4 reaches three at once.
+            var b = AutoBoard(2, 5, 0, KindEmpty, KindEmpty, KindStr4, KindEmpty, KindEmpty,
+                KindStr4, KindAbility, KindAgi2);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(0, 3); b.AddLink(3, 4);
+            b.AddLink(4, 5); b.AddLink(4, 6); b.AddLink(4, 7);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Is.EquivalentTo(new[] { 5, 6, 7 }));
+            Assert.That(plan.TotalSlv, Is.EqualTo(2));
+            Assert.That(plan.RouteLinks, Is.EqualTo(new[] { 2, 3 }));
+        }
+
+        [Test]
+        public void AutoFillDriverRefusesDivergenceBeforeItsFirstTap()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var plan = Auto(m.Board);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(plan), Is.True);
+            m.Board.Spheres[0].Count--;
+            m.Run(driver);
+            Assert.That(driver.LastNoticeIsError, Is.True);
+            Assert.That(m.TapLog, Is.Empty);
+        }
+
+        [Test]
+        public void AutoFillDriverOpensTheRightLockBeforeMovingAndLighting()
+        {
+            var m = new FakeSphereGridMachine();
+            var b = AutoBoard(1, 1, 1, KindEmpty, KindLock4, KindStr4);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            var bytes = new byte[SphereGridBoard.Bytes];
+            Assert.That(m.Board.Parse(bytes, b.Encode(bytes)), Is.True);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNoticeIsError, Is.False, driver.LastNotice);
+            Assert.That(m.Board.Nodes[1].Kind, Is.EqualTo(KindEmpty));
+            Assert.That(m.Board.Nodes[2].ActMask, Is.EqualTo(1));
+            Assert.That(m.Board.Characters[0].SlvAvail, Is.Zero);
+            Assert.That(m.Board.SphereHeldCount(ItemLv4Key), Is.Zero);
+            Assert.That(driver.LastNotice, Does.Contain("1 activated"));
+        }
+
         [Test]
         public void PlanSweepRedeemsBasicNodesOnAndAdjacentInForwardOrderAndStrictlySkipsLocks()
         {
@@ -1638,6 +1748,9 @@ namespace FFXU.Tests
                     bool canLit = inRange
                         && SphereGridPlanner.HasBasicGain(Board, chr, i, out BoardKind info)
                         && (activates & info.Bits) != 0;
+                    if (inRange && Board.TryGetExactKind(Board.Nodes[i].Kind, out var kind) && kind.IsLock
+                        && spIdx >= 0 && Board.Spheres[spIdx].IsKeySphere && Board.Spheres[spIdx].Special == kind.LockLevel)
+                        canLit = true;
                     Board.Nodes[i].Flags = (byte)(canLit ? 0x01 : 0x00);
                     if (canLit && firstSelectable < 0) firstSelectable = i;
                 }
@@ -1651,7 +1764,9 @@ namespace FFXU.Tests
             {
                 int chr = Board.CurrentChr;
                 int target = Board.CursorNode;
-                Board.Nodes[target].ActMask |= (byte)(1 << chr);
+                if (Board.TryGetExactKind(Board.Nodes[target].Kind, out var kind) && kind.IsLock)
+                    Board.Nodes[target].Kind = KindEmpty;
+                else Board.Nodes[target].ActMask |= (byte)(1 << chr);
                 if (Board.TryFindSphere(Board.SelectedSphereItem, out int spIdx) && Board.Spheres[spIdx].Count > 0)
                     Board.Spheres[spIdx].Count--;
                 Board.SelectedSphereItem = 0;
