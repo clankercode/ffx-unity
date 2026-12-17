@@ -106,6 +106,14 @@ namespace FFXU.Runtime.Animation
         /// and stay outside the arms and body. <see cref="DrapeWithGravity"/> chains always collide.
         /// </summary>
         public bool BodyCollision;
+        /// <summary>
+        /// Lane B507: the rest offset, in the last bone's local frame, of the chain's end joint when the model lacks it
+        /// (the rig map names an end element the drawn model does not carry: FFX-2 Yuna's skirt panels end at 102, 108,
+        /// 115 and 121, her rope at 90). The driver hangs a node there, so the last bone is a link that swings and
+        /// collides; without it the hem (2.3 units of skirt, 2.6 of tassel) hung rigid and went through the shin.
+        /// Zero: the chain ends at its last bone.
+        /// </summary>
+        public Vector3 EndOffset;
     }
 
     /// <summary>
@@ -114,7 +122,7 @@ namespace FFXU.Runtime.Animation
     /// pack-authored <c>Hair.*</c>/<c>Cloth.*</c> chains) in <see cref="ClothMode.Game"/>, <see cref="ClothMode.Physics"/>
     /// or <see cref="ClothMode.Off"/>. Zero allocation per frame.
     /// </summary>
-    internal sealed class ClothChainDriver
+    internal sealed partial class ClothChainDriver
     {
         private sealed class ChainState
         {
@@ -142,12 +150,14 @@ namespace FFXU.Runtime.Animation
             public Vector3[]? RestInThigh;
             public bool Initialized;
 
-            public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver)
+            public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver, Transform? end)
             {
                 Spec = spec;
-                int n = spec.Bones.Length;
+                int bones = spec.Bones.Length;
+                int n = end != null ? bones + 1 : bones;
                 Transforms = new Transform[n];
-                for (int i = 0; i < n; i++) Transforms[i] = driver.BoneTransform(spec.Bones[i]);
+                for (int i = 0; i < bones; i++) Transforms[i] = driver.BoneTransform(spec.Bones[i]);
+                if (end != null) Transforms[bones] = end;
                 LinkCount = Math.Max(0, n - 1);
                 RestLocalDir = new Vector3[LinkCount];
                 RestLen = new float[LinkCount];
@@ -165,18 +175,18 @@ namespace FFXU.Runtime.Animation
                 var descs = driver.Descs;
                 Vector3 pos = Vector3.zero;
                 Quaternion rot = Quaternion.identity;
-                for (int j = 0; j < n; j++)
+                for (int j = 0; j < bones; j++)
                 {
                     pos += rot * descs[spec.Bones[j]].RestPose.Position;
                     rot *= descs[spec.Bones[j]].RestPose.Rotation;
                     RestInRoot[j] = pos;
                 }
+                if (end != null) RestInRoot[bones] = pos + rot * spec.EndOffset;
                 for (int i = 0; i < LinkCount; i++)
                 {
                     int b0 = spec.Bones[i];
-                    int b1 = spec.Bones[i + 1];
                     RestLocalRot[i] = descs[b0].RestPose.Rotation;
-                    Vector3 childOffset = descs[b1].RestPose.Position;
+                    Vector3 childOffset = i + 1 < bones ? (Vector3)descs[spec.Bones[i + 1]].RestPose.Position : spec.EndOffset;
                     float len = childOffset.magnitude;
                     RestLen[i] = len;
                     RestLocalDir[i] = len > 1e-6f ? childOffset / len : Vector3.down;
@@ -263,8 +273,9 @@ namespace FFXU.Runtime.Animation
             for (int i = 0; i < specs.Count; i++)
             {
                 var spec = specs[i];
-                if (spec.Bones.Length < 2) continue;
-                var st = new ChainState(spec, driver);
+                bool hasEnd = spec.EndOffset.sqrMagnitude > 1e-10f && spec.Bones.Length >= 1;
+                if (spec.Bones.Length < (hasEnd ? 1 : 2)) continue;
+                var st = new ChainState(spec, driver, hasEnd ? EndNode(driver.BoneTransform(spec.Bones[spec.Bones.Length - 1]), spec.EndOffset) : null);
                 states.Add(st);
                 retargetView?.RegisterChain(spec.Name, st.Transforms);
             }
@@ -289,7 +300,26 @@ namespace FFXU.Runtime.Animation
                 rigView?.Bone(CanonicalRig.LeftToes),
                 rigView?.Bone(CanonicalRig.RightToes));
             cloth.SetThighRests(driver);
+            cloth.SetSkinSamples(driver);
             return cloth;
+        }
+
+        /// <summary>Lane B507: the name of the node a chain's missing end joint is hung at.</summary>
+        internal const string EndNodeName = "ClothEnd";
+
+        /// <summary>Lane B507: the node under <paramref name="last"/> at <paramref name="offset"/> (made once; a driver
+        /// built again for the same model reuses it).</summary>
+        private static Transform EndNode(Transform last, Vector3 offset)
+        {
+            for (int c = 0; c < last.childCount; c++)
+            {
+                var child = last.GetChild(c);
+                if (child.name == EndNodeName) { child.localPosition = offset; child.localRotation = Quaternion.identity; return child; }
+            }
+            var go = new GameObject(EndNodeName);
+            go.transform.SetParent(last, false);
+            go.transform.localPosition = offset;
+            return go.transform;
         }
 
         /// <summary>
@@ -322,11 +352,12 @@ namespace FFXU.Runtime.Animation
             foreach (var st in _chains)
             {
                 if (!Collides(st.Spec)) continue;
-                int joints = st.Spec.Bones.Length;
+                int bones = st.Spec.Bones.Length, joints = st.Transforms.Length;
                 var r = new Vector3[joints * 2];
                 for (int j = 0; j < joints; j++)
                 {
-                    Vector3 at = rest[st.Spec.Bones[j]].GetColumn(3);
+                    Vector3 at = j < bones ? (Vector3)rest[st.Spec.Bones[j]].GetColumn(3)
+                        : rest[st.Spec.Bones[bones - 1]].MultiplyPoint3x4(st.Spec.EndOffset);
                     r[2 * j] = li >= 0 ? toL.MultiplyPoint3x4(at) : new Vector3(float.NaN, 0f, 0f);
                     r[2 * j + 1] = ri >= 0 ? toR.MultiplyPoint3x4(at) : new Vector3(float.NaN, 0f, 0f);
                 }
@@ -368,8 +399,14 @@ namespace FFXU.Runtime.Animation
                 var elems = chain.Elements;
                 if (elems == null || elems.Length < 2) continue;
                 childCount ??= ChildCounts(driver);
-                var bones = ChainBones(driver, rig, elemToBone, childCount, elems);
-                if (bones.Count < 2) continue;
+                var bones = ChainBones(driver, rig, elemToBone, childCount, elems, out int missingAt);
+                // Lane B507: hair lying on the skull stays with the head (the chain starts where it leaves the skull).
+                if (isHair) DropSkullLinks(driver, rig, bones);
+                // Lane B507: the end element the model lacks becomes the chain's end, from the map's rest joints.
+                Vector3 endOffset = missingAt > 0 && bones.Count > 0
+                    && driver.Descs[bones[bones.Count - 1]].Element == elems[missingAt - 1]
+                    ? MapLocalOffset(chain, missingAt) : Vector3.zero;
+                if (bones.Count < (endOffset.sqrMagnitude > 1e-8f ? 1 : 2)) continue;
                 // Lane B438: cloth authored standing out (mean link > 50 deg from hanging: the wedding-dress feathers
                 // 112 deg, FFX-2 Yuna's hood 61) is an ornament: it springs to its authored shape and collides; only
                 // cloth authored hanging (skirt panels 6-37 deg, scarves 32) is draped with gravity.
@@ -378,7 +415,9 @@ namespace FFXU.Runtime.Animation
                 // from her head). Moved by another member's motions nothing poses those bones, so a spring to the
                 // authored shape holds them out stiff; there the hair hangs with gravity like a scarf.
                 if (isHair && !ownMotions) { isHair = false; isCloth = true; }
-                result.Add(SpecFor(name, bones.ToArray(), isCloth, ornament, drapeWithGravity, gravity));
+                var spec = SpecFor(name, bones.ToArray(), isCloth, ornament, drapeWithGravity, gravity);
+                spec.EndOffset = NodeSpace(endOffset);
+                result.Add(spec);
                 // Lane B469: a cloth chain that starts below a branching joint (the wedding dress's waist joint carries
                 // both feather sprays; the map names one) left the joint's other strands rigid beside the one that
                 // swings. Each other unnamed strand of that joint, as long as this one, is driven the same way.
@@ -427,6 +466,17 @@ namespace FFXU.Runtime.Animation
                 float length = 0f;
                 for (int k = 1; k < bones.Count; k++) length += ((Vector3)driver.Descs[bones[k]].RestPose.Position).magnitude;
                 if (bones.Count < 3 || length < 1e-3f) continue;
+                // Lane B507: a run that leads into a mapped bone is skeleton between two canonical bones, not cloth. FFX-2
+                // Rikku's foot joints 12-14 run from RightFoot to RightToes and carry boot skin; draped, they swung her
+                // toes across her other foot 35 times a minute in the idle.
+                if (LeadsIntoMapped(driver, rig, bones, n)) continue;
+                // Lane B507: loose hair locks under the head (FFX-2 Rikku's 80-83, on her skull) stay with the head
+                // until they leave the skull, as rig-map hair does.
+                if (UnderHead(driver, rig, bones[0]))
+                {
+                    DropSkullLinks(driver, rig, bones);
+                    if (bones.Count < 2) continue;
+                }
                 result.Add(new ClothChainSpec
                 {
                     Name = "Cloth.unmapped." + bones[0],
@@ -441,6 +491,14 @@ namespace FFXU.Runtime.Animation
                 });
             }
             return result;
+        }
+
+        /// <summary>Lane B507: whether a bone of <paramref name="run"/> has a mapped canonical bone as a child.</summary>
+        private static bool LeadsIntoMapped(StateView3D.BoneDriver driver, RetargetRig rig, List<int> run, int n)
+        {
+            for (int b = 0; b < n; b++)
+                if (rig.Bones[b].Slot >= 0 && run.Contains(driver.Descs[b].Parent)) return true;
+            return false;
         }
 
         /// <summary>
@@ -627,12 +685,24 @@ namespace FFXU.Runtime.Animation
         /// </summary>
         internal static List<int> ChainBones(StateView3D.BoneDriver driver, RetargetRig rig,
             Dictionary<int, int> elemToBone, int[] childCount, int[] elems)
+            => ChainBones(driver, rig, elemToBone, childCount, elems, out _);
+
+        /// <param name="missingAt">Lane B507: the index in <paramref name="elems"/> of the element the model lacks that
+        /// ended the chain right after its last bone (FFX-2 Yuna's skirt panels end at an element the glb does not carry),
+        /// or -1.</param>
+        internal static List<int> ChainBones(StateView3D.BoneDriver driver, RetargetRig rig,
+            Dictionary<int, int> elemToBone, int[] childCount, int[] elems, out int missingAt)
         {
+            missingAt = -1;
             var bones = new List<int>(elems.Length + 2);
             var path = new List<int>(4);
             for (int k = 0; k < elems.Length; k++)
             {
-                if (!elemToBone.TryGetValue(elems[k], out int bi)) break;
+                if (!elemToBone.TryGetValue(elems[k], out int bi))
+                {
+                    if (bones.Count > 0) missingAt = k;
+                    break;
+                }
                 if (bi < rig.Bones.Length && rig.Bones[bi].Slot >= 0) break;
                 if (bones.Count > 0)
                 {
@@ -660,6 +730,99 @@ namespace FFXU.Runtime.Animation
             if (bones.Count >= 3 && CarriesOtherStrand(driver, childCount, bones[0], bones[1])) bones.RemoveAt(0);
             return bones;
         }
+
+        /// <summary>
+        /// Lane B507: hair whose joints lie on the skull (within <see cref="SkullHugRadii"/> skull radii of the head
+        /// joint, the skull taken as <see cref="SkullRadiusOfHeight"/> of the head's height above the toes) is hair lying
+        /// on the head, not hanging from it: it stays with the head. The chain starts at the first joint past the last
+        /// one on the skull, so only hair that has left the skull turns. FFX-2 Yuna's Hair.0 is [13, 20] (0 and 1.24 from
+        /// her head joint; 13 carries the seven locks of her crown): draped on another member's motions it swung her
+        /// crown 0.29-0.91 of the head's radius. Rikku's temple locks (1.4-1.9 from the head) lifted hers 2.0 radii,
+        /// and her ponytail runs over the back of her skull (95-97, 1.75-1.94) before it hangs from 98.
+        /// </summary>
+        internal static void DropSkullLinks(StateView3D.BoneDriver driver, RetargetRig rig, List<int> bones)
+        {
+            if (bones.Count == 0) return;
+            var rest = RestGlobals(driver);
+            if (!SkullOf(driver, rig, rest, out Vector3 head, out float reach)) return;
+            int last = -1;
+            for (int i = 0; i < bones.Count; i++)
+                if (((Vector3)rest[bones[i]].GetColumn(3) - head).sqrMagnitude <= reach * reach) last = i;
+            if (last >= 0) bones.RemoveRange(0, last + 1);
+        }
+
+        /// <summary>Lane B507: whether <paramref name="bone"/> hangs below the canonical head bone.</summary>
+        internal static bool UnderHead(StateView3D.BoneDriver driver, RetargetRig rig, int bone)
+        {
+            if (!rig.ByName.TryGetValue(CanonicalRig.Head, out int head) || head < 0) return false;
+            for (int p = bone < driver.BoneCount ? driver.Descs[bone].Parent : -1, guard = 0; p >= 0 && guard < 256;
+                 p = driver.Descs[p].Parent, guard++)
+                if (p == head) return true;
+            return false;
+        }
+
+        /// <summary>Lane B507: the head joint's rest place and the reach of the skull round it
+        /// (<see cref="SkullHugRadii"/> × <see cref="SkullRadiusOfHeight"/> × the head joint's height above the toes).</summary>
+        private static bool SkullOf(StateView3D.BoneDriver driver, RetargetRig rig, Matrix4x4[] rest, out Vector3 head,
+            out float reach)
+        {
+            head = default;
+            reach = 0f;
+            if (!rig.ByName.TryGetValue(CanonicalRig.Head, out int hb) || hb < 0 || hb >= rest.Length) return false;
+            head = rest[hb].GetColumn(3);
+            Vector3 up = rig.Bones.Length > 0 && rig.ByName.TryGetValue(CanonicalRig.Hips, out int hips) && hips >= 0
+                && hips < rest.Length ? (head - (Vector3)rest[hips].GetColumn(3)).normalized : Vector3.up;
+            float low = float.PositiveInfinity;
+            foreach (var name in Feet)
+                if (rig.ByName.TryGetValue(name, out int f) && f >= 0 && f < rest.Length)
+                    low = Mathf.Min(low, Vector3.Dot((Vector3)rest[f].GetColumn(3) - head, up));
+            if (!float.IsFinite(low) || low >= 0f) return false;
+            reach = SkullHugRadii * SkullRadiusOfHeight * -low;
+            return reach > 1e-4f;
+        }
+
+        private static readonly string[] Feet =
+            { CanonicalRig.LeftToes, CanonicalRig.RightToes, CanonicalRig.LeftFoot, CanonicalRig.RightFoot };
+
+        /// <summary>Lane B507: a skull's radius as a share of the head joint's height above the toes (head skin p90: FFX-2
+        /// Yuna 1.54 of 14.5, Rikku 1.67 of 14.1, FFX Yuna 1.83 of 14.0, Rikku 1.88 of 14.0).</summary>
+        internal const float SkullRadiusOfHeight = 0.115f;
+
+        /// <summary>Lane B507: hair joints within this many skull radii of the head joint lie on the skull.</summary>
+        internal const float SkullHugRadii = 1.2f;
+
+        private static Matrix4x4[] RestGlobals(StateView3D.BoneDriver driver)
+        {
+            int n = driver.BoneCount;
+            var descs = driver.Descs;
+            var rest = new Matrix4x4[n];
+            for (int b = 0; b < n; b++)
+            {
+                Matrix4x4 local = descs[b].RestMatrix;
+                int p = descs[b].Parent;
+                rest[b] = p >= 0 && p < b ? rest[p] * local : local;
+            }
+            return rest;
+        }
+
+        /// <summary>
+        /// Lane B507: the rest offset of the chain's element <paramref name="k"/> from element k - 1, in k - 1's frame, from
+        /// the rig map's game-space rest joints (equal to the glb's local translation where the model carries the
+        /// joint). Zero when the map has no rest joints.
+        /// </summary>
+        internal static Vector3 MapLocalOffset(RigMap.Chain chain, int k)
+        {
+            if (k <= 0 || k >= chain.Elements.Length || chain.RestPositions.Length != chain.Elements.Length
+                || chain.RestRotations.Length != chain.Elements.Length) return Vector3.zero;
+            Quaternion r = chain.RestRotations[k - 1];
+            if (!(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w > 1e-8f)) return Vector3.zero;
+            Vector3 v = Quaternion.Inverse(Quaternion.Normalize(r)) * (chain.RestPositions[k] - chain.RestPositions[k - 1]);
+            return IsFinite(v) ? v : Vector3.zero;
+        }
+
+        /// <summary>Lane B507: a <see cref="MapLocalOffset"/> in the drawn node's local frame (ClothChainCensusTests checks it
+        /// equals the node's rest translation for every chain element the model carries).</summary>
+        internal static Vector3 NodeSpace(Vector3 mapLocal) => RigMap.NodeOffset(mapLocal);
 
         /// <summary>
         /// Finds every unmapped chain of 2+ bones hanging off a mapped ancestor (parents-first bone list).
@@ -768,11 +931,13 @@ namespace FFXU.Runtime.Animation
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             if (_hasDrape) SnapshotBody();
             ClothMode? globalOverride = ClothModes.Override;
+            var stepped = _skinStepped;
 
             for (int c = 0; c < _chains.Length; c++)
             {
                 var st = _chains[c];
                 if (st.LinkCount == 0 || st.Transforms[0] == null) continue;
+                if (stepped != null) stepped[c] = false;
                 ClothMode mode = globalOverride ?? st.Spec.Mode;
                 if (mode == ClothMode.Off)
                 {
@@ -789,7 +954,9 @@ namespace FFXU.Runtime.Animation
                 // Physics mode (or Game mode fallback when actor has no active PS2 cloth segments):
                 StepPhysics(st, stepDt, cut, mode == ClothMode.Game ? clothView : null, slot, alpha);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
+                if (stepped != null) stepped[c] = Collides(st.Spec);
             }
+            if (stepped != null && stepDt > 1e-6f && SkinLegs) CollideSkin();
         }
 
         private bool TryStepGameCloth(ChainState st, Actor? actor, ushort slot, float alpha,
@@ -1299,8 +1466,8 @@ namespace FFXU.Runtime.Animation
             if (!LegBroadPhase || CanReach(origin, tip, lower, foot, shinR * LegKeepSide))
             {
                 LegPartTests++;
-                pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, lower, foot, shinR), lower, foot,
-                    shinR, shinR * LegKeepSide);
+                pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, lower, foot, shinR), lower, foot, shinR,
+                    shinR * LegKeepSide);
                 pushed |= PushLinkClearOfLimb(ref tip, origin, lower, foot, shinR);
             }
             // Lane B469: the foot, heel to toes (the owner saw the foot come through the back of the dress running).
