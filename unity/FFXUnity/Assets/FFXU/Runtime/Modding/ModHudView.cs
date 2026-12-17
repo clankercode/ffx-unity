@@ -3382,6 +3382,18 @@ namespace FFXU.Modding
             return false;
         }
 
+        /// <summary>Lane B494 (its review): EditMode count of the under layer's labels placed this frame for a word.</summary>
+        internal int ActiveWatermarkLabelCountForTest(string text)
+        {
+            int n = 0;
+            for (int i = 0; i < _underLabels.Count; i++)
+            {
+                var pl = _underLabels[i];
+                if (pl.Used && string.Equals(pl.Text, text, StringComparison.Ordinal)) n++;
+            }
+            return n;
+        }
+
         /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
         public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1, bool battleStarted = false)
         {
