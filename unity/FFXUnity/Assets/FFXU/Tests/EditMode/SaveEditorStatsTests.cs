@@ -365,7 +365,7 @@ namespace FFXU.Tests
             _services.StatsJson = SampleStatsJson;
             _services.AbilitiesJson = Abilities(secondLearned: true);
             var mod = LoadBundled();
-            Assert.That(mod.Actions.Count, Is.EqualTo(32), "31 entries before slice 2 and its one row; the cap is " + ModHost.MaxActions);
+            Assert.That(mod.Actions.Count, Is.EqualTo(33), "31 entries before slice 2, its one row and slice 5's blitzball row; the cap is " + ModHost.MaxActions);
             ModMenuAction row = null;
             foreach (var a in mod.Actions) if (a.Id == "attributes") row = a;
             Assert.That(row, Is.Not.Null, "the attributes row");
@@ -563,7 +563,7 @@ namespace FFXU.Tests
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             var manifest = ModManifest.Parse(tomlText, "save-editor", out string err);
             Assert.That(manifest, Is.Not.Null, err);
-            Assert.That(manifest.Api, Is.EqualTo(39), "the bundled Save Editor asks for API 39");
+            Assert.That(manifest.Api, Is.EqualTo(47), "the bundled Save Editor asks for API 47 (lane B518)");
             Assert.That(manifest.Cheats, Is.True);
             string tempDir = Path.Combine(_root, "save-editor");
             Directory.CreateDirectory(tempDir);

@@ -47,6 +47,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 34) Api34Save(m, save); // lane B445 (room-flags)
             if (m.Manifest.Api >= 36) Api36Save(m, save); // lane B457
             if (m.Manifest.Api >= 39) Api39Save(m, save); // lane B484 (save-editor-2; 38 is B483 walk-model-mod)
+            if (m.Manifest.Api >= 47) Api47Save(m, save); // lane B518 (save-editor-5: blitzball)
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
@@ -59,6 +60,7 @@ namespace FFXU.Modding
             cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
             if (m.Manifest.Api >= 36) Api36Cheats(m, cheats); // lane B457
             if (m.Manifest.Api >= 39) Api39Cheats(m, cheats); // lane B484 (save-editor-2)
+            if (m.Manifest.Api >= 47) Api47Cheats(m, cheats); // lane B518 (save-editor-5: blitzball)
         }
 
         // ---- ffxu.save (API 26, read-only, nil when no game is loaded) ----------------------------------------------
@@ -506,11 +508,30 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "modes_after", DataType.Number);
                 CopyIfPresent(result, t, "left_after", DataType.Number);
                 CopyIfPresent(result, t, "tab", DataType.String);
+                // lane B518 (save-editor-5): blitzball players
+                CopyIfPresent(result, t, "player", DataType.Number);
+                CopyIfPresent(result, t, "level_before", DataType.Number);
+                CopyIfPresent(result, t, "level_after", DataType.Number);
+                CopyIfPresent(result, t, "slots_before", DataType.Number);
+                CopyIfPresent(result, t, "slots_after", DataType.Number);
+                CopyIfPresent(result, t, "tech", DataType.Number);
+                CopyIfPresent(result, t, "tech_before", DataType.Number);
+                CopyIfPresent(result, t, "tech_after", DataType.Number);
                 if (result["chr"] != null && result["chr"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(LivePartyName((int)result["chr"], (string)result["name"] ?? "")));
                 if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(ResolveCommandName((uint)(int)result["cmd"])));
                 string op = (string)result["op"] ?? "";
+                if ((op == "set_blitz_level" || op == "set_blitz_tech_learned" || op == "set_blitz_equipped")
+                    && result["player"] != null && result["player"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(BlitzPlayerName((int)result["player"])));
+                if (result["cleared_slots"] is JArray clearedSlots)
+                {
+                    var cst = new Table(script);
+                    for (int i = 0; i < clearedSlots.Count; i++)
+                        cst.Set(i + 1, DynValue.NewNumber((int)clearedSlots[i]));
+                    t.Set("cleared_slots", DynValue.NewTable(cst));
+                }
                 if ((op == "set_item_count" || op == "set_key_item") && result["item"] != null && result["item"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(op == "set_item_count"
                         ? ItemName((uint)(int)result["item"]) : KeyItemName((uint)(int)result["item"])));
@@ -608,6 +629,10 @@ namespace FFXU.Modding
                 case "set_overdrive_current":
                 case "set_learned":
                     return SaveStatsSummary(result, compact);
+                case "set_blitz_level": // lane B518 (save-editor-5)
+                case "set_blitz_tech_learned":
+                case "set_blitz_equipped":
+                    return SaveBlitzSummary(result, compact);
                 default:
                     return "save updated";
             }

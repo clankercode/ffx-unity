@@ -678,7 +678,7 @@ the menu from any of these pages.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 32 actions a mod. |
+| `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 40 actions a mod. |
 | `ffxu.menu.remove(id)` | Removes it; true when it was there. |
 
 A mod's actions go when it stops or reloads (its script adds them again).
@@ -962,7 +962,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 | Call | What it does |
 | --- | --- |
 | `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`, and from [API 26](#api-version-26) also `cheats = bool`: `cheats = true` marks a section of cheats, which Esc › Mods keeps collapsed and greyed while Allow cheat mods is off. Collapsed state set by the player persists while the session runs. |
-| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. The row's own label is cut at 64 characters, so a mod that joins long names into one splits its rows by width (the bundled grant-ap does, by the game's names). |
+| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 40-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. The row's own label is cut at 64 characters, so a mod that joins long names into one splits its rows by width (the bundled grant-ap does, by the game's names). |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
 
@@ -1374,14 +1374,18 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 39`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 47`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it), and **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
+to toggle it), **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
 each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
-see [API version 39](#api-version-39)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+see [API version 39](#api-version-39)), and **Blitzball: Players & Techs** (API 47: one row with **Open**, opening
+its own window: team tabs with the Aurochs first, the other five teams and the free agents; each player's card with
+its level, slots in use and learned count; then the picked player's level with step buttons, the learned techs to
+learn or forget, and the five equipped slots to equip or clear by the game's own names; see
+[API version 47](#api-version-47)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
 built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
 budget, and a handler over it stops its mod.
 
@@ -2185,6 +2189,63 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 47
+
+`api = 47` in `mod.toml` (lane B518, save-editor-5: the save editor's blitzball players). Everything in API 1 to 42
+stays; a mod at `api = 46` or lower sees none of the API 47 additions. (43 to 46 are lanes in flight.)
+
+### Blitzball players, read-only
+
+`ffxu.save.blitzball()` reads the running game's save block the way `ffxu.save.party()` does (API 26): a read-only
+table, `nil` with no game loaded. Call it on open, `map_loaded`, an edit's answer or Refresh, not every frame.
+
+| Field | What it holds |
+| --- | --- |
+| `players` | 60 (player ids `0..59`). |
+| `teams` | The six teams, the Aurochs (team 5) first, then teams 0..4, from the save's team sizes and rosters (`BlitzballTeamSizes` `save+0x0c74`, `BlitzballTeamRosters` `save+0x1606`): `{ team, size, players }`. |
+| `free_agents` | Every player id not on an active roster: the same player tables, with `team = 255`. |
+
+Each player table is `{ player, team, level, slots, slots_by_level, max_slots, equipped, learned }`: `level` is the
+saved level (`1..99`, `BlitzballPlayerLevels` `save+0x15ba`); `slots` is the tech slot count in use
+(`BlitzballPlayerTechSlots` `save+0x157e`); `slots_by_level` is what the game sets from the level after a match (0
+below level 3, then 1 to 5 at levels 3, 7, 12, 20 and 30); `max_slots` is 5; `equipped` is the five equipped tech ids
+(`BlitzballPlayerTechs` `save+0x1452`; a slot may hold a leftover tech past the count in use; 0 is empty); `learned`
+lists the learned tech ids in order (`BlitzballPlayerTechsLearnedPage1/2`, `save+0x11ec` and `save+0x12dc`: techs
+1..30 and 31..60).
+
+### Blitzball names (`ffxu.data`)
+
+Not cheat-gated; the game's own localized text, `nil, reason` while no game is loaded or it has no such entry.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.data.blitz_player_name(id)` | The player's name (`id` `0..59`). |
+| `ffxu.data.blitz_team_name(id)` | The team's name (`id` `0..5`, or `255` for the free agents). |
+| `ffxu.data.blitz_tech_name(id)` | The tech's name (`id` `1..60`). |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, with no
+game, in battle, during a blitzball game, during a save or load, a room change, the sphere grid, a cutscene or a
+locked menu. The native side owns every rule and writes exact bytes at the next frame boundary; a refusal comes back
+as a toast that says why. A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs
+when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_blitz_level(player, level[, done])` | Sets player `player`'s level (1..99) and its tech slot count the game's way (from the level, as the game does after a match). Leaves the equipped slots as they are. `result` has `player`, `name`, `level_before`, `level_after`, `slots_before`, `slots_after`, `changed`. |
+| `ffxu.cheats.save_set_blitz_tech_learned(player, tech, learned[, done])` | Learns or forgets tech `tech` (1..60): one bit of one page word, writing only that word's changed bytes (the other bits, including a page's bit 0, stay). Forgetting a tech that is equipped also clears its equipped slots; `result` has `player`, `name`, `tech`, `learned_before`, `learned_after`, `changed`, and `cleared_slots` (the 0-based slot indices it cleared). |
+| `ffxu.cheats.save_set_blitz_equipped(player, slot, tech[, done])` | Sets equipped slot `slot` (0..4) to tech `tech` (1..60), or clears it with `0`. A tech must be learned, the slot must be inside the slot count in use, and the tech must not already be in another slot; clearing an empty or leftover slot is allowed. `result` has `player`, `name`, `slot`, `tech_before`, `tech_after`, `changed`. |
+
+The bundled **Save Editor** mod's **Blitzball: Players & Techs** section is built on these calls (under "The bundled
+mod: Save Editor"). No team-size or roster edits are in this slice.
+
+Tests: EditMode `SaveEditorBlitzTests` (the API 47 gate, read-only tables, the game's names, the typed edit queue and
+its answers, refusal toasts, the bundled mod's blitzball window and clicks) and native `save_editor` tests in
+`save_editor/blitz.rs` (exact bytes for every write, the slot-count rule, the game's refusals, the blitzball gate,
+the developers' saves). Live: `--selftest-save-editor-blitz --devsave=108 --mods` raises Tidus's level, learns and
+equips a tech, saves in game, reloads and checks that every edit stayed.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2261,6 +2322,14 @@ end)
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
   the scripts, and the flag read counts the placed bits only.
+- EditMode `SaveEditorBlitzTests` (API 47, lane B518): API 46 isolation for `ffxu.save.blitzball`, the three cheat
+  calls and the three data names; read-only blitzball tables (Aurochs first, the free agents with team 255, nil with
+  no game); bad arguments throw; the typed edit queue with answers, toasts and cleared equipped slots; the refusal
+  toasts' short forms; the bundled save-editor's blitzball section and window (team tabs, player cards, level steps,
+  learn/forget, the five equipped slots and Clear; other teams and free agents; a slot past the count in use). Native
+  `save_editor::blitz` tests: exact bytes for level + slot count, tech bits set/clear preserving other bits, equipped
+  slot write, refusals (unlearned tech, slot past the count, duplicate tech), the blitzball game gate, and the
+  developers' saves' invariants. Live: `--selftest-save-editor-blitz --devsave=108 --mods`.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
@@ -2323,7 +2392,7 @@ end)
   `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs, read from its `main.lua`, against the game's
   kernel item table; that the mod writes none of the game's names; and that in every language the game folder has,
   each sphere's name fits on its button and in the descriptions, and the rows the mod builds from those names fit
-  their label and the host's 32 entries a mod may add.
+  their label and the host's 40 entries a mod may add.
 - EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
   `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
   cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
