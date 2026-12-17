@@ -23,7 +23,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Reads a flow item's second value (<c>{ width, height, nodes, edges, path, on_click }</c>) into the item.
-        /// Re-reading the same graph costs no layout and marks nothing dirty; a changed one does both.
+        /// Reading the same nodes and edges again keeps the graph the item holds (no layout, no new boxes for the
+        /// view); a changed graph is laid out, and only a changed graph or path marks the item dirty.
         /// </summary>
         private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where)
         {
@@ -95,14 +96,26 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
             graph.CutNodes = nodeTotal - nodeCount;
             graph.CutEdges = (edgeTotal - edgeCount) + dropped;
-            FlowLayout.Compute(graph, width, out int laidHeight);
-            if (height <= 0) height = laidHeight;
-            else graph.Height = height; // an explicit canvas height wins over the height the layout needs
-
             var path = ReadFlowPath(spec.Get("path"), where);
 
-            bool changed = item.Flow == null || !item.Flow.SameAs(graph)
-                || item.FlowWidth != width || item.FlowHeight != height || !SamePath(item.FlowPath, path);
+            // B464 review: the same nodes and edges, in the same width, as the item holds are the graph the item
+            // holds, laid out already. A mod shows its chart again for every turn's route, so this is the common
+            // case: the view keeps its boxes and lights the new route (it rebuilt every box on each turn: 13.6 ms
+            // for a 119-rule chart).
+            bool sameGraph = item.Flow != null && item.FlowWidth == width && item.Flow.SameAs(graph);
+            if (sameGraph)
+            {
+                graph = item.Flow;
+                if (height <= 0) height = item.FlowHeight;
+                graph.Height = height;
+            }
+            else
+            {
+                FlowLayout.Compute(graph, width, out int laidHeight);
+                if (height <= 0) height = laidHeight;
+                else graph.Height = height; // an explicit canvas height wins over the height the layout needs
+            }
+            bool changed = !sameGraph || item.FlowHeight != height || !SamePath(item.FlowPath, path);
             item.Flow = graph;
             item.FlowWidth = width;
             item.FlowHeight = height;
