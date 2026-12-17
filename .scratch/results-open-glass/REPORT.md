@@ -1,6 +1,24 @@
-ready 87b11e942
+ready 98257011b
 
 # B504 results-open-glass — the results panel's glass is there from its first frame
+
+## Lead review fix (commit 8b541f290)
+The lead review found the one leftover: `StartCloseFade` (the old call at ~line 917) started the
+whole-panel close fade from the content's appear value, so a close that begins inside the 0.26 s
+fade-in (fast skip, auto battle at x4) made the root jump from 1 to ~appear in one frame — the
+glass pops darker. The fix starts the fade from the root's real drawn opacity
+(`CloseFadeStart(DrawnOpacity(_root), _fadeOut)`; the root sits at 1 while the opening runs, so
+the fade descends from there and `CloseFadeStart` keeps a current fade that is already lower),
+while the content keeps its own fade, so the drawn text only ever moves as the two fades
+multiply. The trigger is now `StartCloseFade()` (test seam `NotifyClosingForTest`); production
+behaviour when fully open is unchanged.
+- Fail first (EditMode): `ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText` — open,
+  stop at appear 0.3, mark the backdrop as present, close, one frame: **glass 1.000 → 0.218
+  (allowed one step, 0.135)**. Evidence `.scratch/results-open-glass/closefade-failfirst.xml`.
+- After the fix: both new rules green; the brief's filter rerun **240 total / 240 passed / 0
+  failed / 0 skipped** (`.scratch/unity-EditMode.QfAcMS6J.xml`); `tools/unity.sh check` compile
+  ok before and after re-merging ffxu-dev (98257011b). `CloseFadeStartMatchesAppearOpacity…`
+  gained the root-at-1 case (`CloseFadeStart(1, 1) == 1`).
 
 ## Owner report (build 227)
 The battle-results panel was mostly transparent until the S.Lv stuff was filled in: the old
