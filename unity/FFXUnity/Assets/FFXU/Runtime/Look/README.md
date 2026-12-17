@@ -13,8 +13,26 @@ look data).
 | Test view | `LookTest.cs` | `--look-test=...`: pictures and costs (dev builds) |
 | Live look | `LiveLook/` | The one Classic / Remastered state: F7, Settings › Graphics › Look, `--look=` (lane B67) |
 | Water | `Water/` | The game's water, clear by depth and with real (planar mirror) reflections, Remastered only (lane R11) |
-| Ambient occlusion | `AmbientOcclusion/` | URP SSAO (`Source: Depth`, after opaques, Remastered only): Settings › Graphics › Ambient occlusion, `--ao=on\|off` (lane B124; on/off only: `low`/`high` are refused with a warning since B130) |
+| Ambient occlusion | `AmbientOcclusion/` | URP SSAO (`Source: DepthNormals`, after opaques, Remastered only): Settings › Graphics › Ambient occlusion, `--ao=on\|off` (lane B124; on/off only: `low`/`high` are refused with a warning since B130) |
 | Model detail | `ModelDetail/` | Smooth hands (Loop subdivision, default On) and experimental high-detail field models (`c10x`) (lanes B90, B116) |
+
+## Ambient occlusion: diagonal stripe check (B513)
+
+`StableSSAO.shader` is URP's persistent SSAO shader resource in `UniversalRenderPipelineGlobalSettings`.
+Keep `PC_Renderer` on `InterleavedGradient` for its tap radii and static sampling. Only the noise call inside
+URP's `PickSamplePoint` is replaced: each 2×2 pixel block covers four quarters of the phase range in a
+scrambled order per tap. This breaks up the screen-wide diagonal without animating noise as URP BlueNoise
+does. URP supplies the estimator and every blur/composite pass. On URP upgrades check the call and pass
+order against the package, then run `AmbientOcclusionTests` and the picture probe.
+
+For an unscaled 1861×1024 Vulkan picture use `tools/xleft.sh --host x-left run --fresh --timeout 120
+--size 1861x1024 --api vulkan -- --mute --assume-focus --devsave=7 --look=remastered --shadows=high
+--ao=on --high-detail-field-models=on --selftest-model-detail --md-actors=c001 --md-views=face
+--md-face-dist=5.8 --md-shots=probe --md-prefix=probe`. Fetch `<stamp>/data/probe` and run
+`python3 -I tools/check-ao-stripes.py --crop 798 690 209 177 .scratch/xleft/probe/probe-c001-face.png`.
+Repeat with `--ao=off` as a control. Check framing: this is the cheek below the eye on screen left, not
+an edge or hair. The limit is 0.12/255 sine amplitude at the known 9.69-render-pixel period, not a test
+for arbitrary noise. Check that shading under the hair and nose is still present with AO on.
 
 ## Caustics
 
