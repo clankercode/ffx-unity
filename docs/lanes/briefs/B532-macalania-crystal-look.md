@@ -8,6 +8,12 @@ a report's saves.
    in the foreground left and right, and many thin pale spikes along the ridge, reading as stuck-on and plasticky next
    to the game's own painted crystal.
 
+2. `.scratch/owner-2026-12-18c/reports/2026-12-18_0155_mcfr02/` (Macalania Woods - North, game camera, build 236):
+   "The textures for the remastered plants and things in macalania are a bit off and noticeable." In the shot: the
+   blue leaf/flower sprays on the left and bottom read as flat paper cut-outs with banded stripes across them, and
+   pale low-res speckle; the green crystal spikes on the right look cleaner. Treat the plant textures (not only the
+   shards) as part of the look: no banding, no visible low-res cut-outs, at the game camera.
+
 ## What is known
 
 - B404 macalania-flora (`Runtime/Look/Flora/FloraMacalania.cs`, `Resources/FloraCrystal.shader`) cuts leaves, sprays,
@@ -30,3 +36,8 @@ a report's saves.
 - `tools/unity.sh check`; filtered EditMode (Flora|Foliage + `AllocationWindowsRuleTests|UiOrderTests`).
 - Live with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/macalania-crystal-look`, developer saves only; sweep `7 15 27`;
   cost before/after (GPU and main thread).
+
+## Owner rule
+
+The Macalania additions are visual only (owner, 12-18): no colliders, no walk-mesh, camera-collision, map or
+game-state change from any design.
