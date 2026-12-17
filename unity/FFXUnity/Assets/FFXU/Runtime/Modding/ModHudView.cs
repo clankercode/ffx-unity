@@ -101,9 +101,11 @@ namespace FFXU.Modding
             internal float SuffixMeasuredWidth;
             // Lane B494: the watermark warm-up's cached upper- and lower-case forms of the text
             internal string WarmUpperSrc, WarmUpper, WarmLowerSrc, WarmLower;
-            // Lane B494: the watermark text and font its label was prepared for, and the warm-up tick it was last placed on
+            // Lane B494: the watermark text and font its label was prepared for (or, under --no-watermark-prepare, whose
+            // preparation was skipped), whether the probe of its first real draw ran, and the warm-up tick it was last
+            // placed on
             internal string PreparedSrc, PreparedFont;
-            internal bool PreparedUpper;
+            internal bool PreparedUpper, PreparedDrawn;
             internal int WmPlacedTick = -1;
         }
 
@@ -1597,11 +1599,13 @@ namespace FFXU.Modding
             uint gLow = t.ColorLow != 0 ? t.ColorLow : HudGeom.MixRgb(drawColor, t.ColorBottom, 0.80f);
             if (countAlpha > 0.005f)
             {
+                long firstDraw = t.Watermark ? BeginFirstDrawProbe(ts) : 0; // lane B494: once, after a preparation
                 float mw = PlaceLabel(text, t.Font, drawSize, ls * textScale, drawColor, effAlpha * countAlpha,
                     drawX, y - drawSize * baseRatio + textDy, t.Align, t.Outline, t.Watermark, 1f, 1f, 0f,
                     useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark);
                 if (mw > 1f) ts.MeasuredWidth = mw;
                 if (t.Watermark) ts.WmPlacedTick = _warmTick; // lane B494: a watermark drawn this frame is not prepared
+                EndFirstDrawProbe(ts, text, firstDraw);
             }
 
             // Optional flanking tapered rules with diamonds and quadratic Bezier curls
