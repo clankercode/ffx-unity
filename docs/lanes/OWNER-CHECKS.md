@@ -3200,7 +3200,10 @@ will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master,
 empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
 locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
-(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+(c) Pause and Resume. Owner 12-18: the Stop notice says "Stopped" (fixed in B529 autofill-sweep-legs, land
+5750cf211: Stop and Esc both toast "Stopped", the driver notice reads "Stopped by player input"). B529 also makes the
+route take every side gain Move & Sweep would: after a run, press Auto-fill again and nothing reachable beside the
+walked route should still be dark; with only a few S.Lv it walks to its cluster and lights it.
 
 ### 457. B516 magic-urn-helper: which Magic Urn is right
 Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
@@ -3208,6 +3211,56 @@ Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn
 that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
 trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
 over the wrong urn, or if a Wrong! came from an urn that had the badge.
+
+### 458. B497 free-cam-keys: F toggles the free camera, P pauses
+Build: the first build with B497. In the field, press F: the free camera turns on and the game holds (as the
+operations menu's Free does); press P to let the game run and P again to hold it (a toast with the P key shows while
+held); F again goes back to the game's camera. In a battle (Settings › Battle camera controls on), F turns the
+battle's free camera on without pausing the battle: mouse and WASD/QE move it, a toast shows the F key while the
+controls are on, F again gives the menus back. Tell us if anything reached the game that shouldn't have (cursor moving
+in a menu while you flew the camera).
+
+### 459. B494 watermark-font-prewarm: no hitch when FINAL FORM first shows
+Build: the first build with B494. With boss bars on, fight a boss to its final form: the FINAL FORM watermark should
+appear without a stutter (the first frames used to take 18-33 ms; now about 7-14 ms).
+
+### 460. B518 save-editor-5: blitzball players in the Save Editor
+Build: the first build with B518. With cheats on, open Save Editor › **Blitzball: Players & Techs** on a save of yours.
+Pick a team and a player; raise the level (the slot count follows 3/7/12/20/30), learn a tech and equip it; save,
+reload and check it all stayed. Click a card right after picking another player or slot tab: the edit goes to the
+player and slot the card was showing. During a blitzball game every edit is refused with a toast.
+
+### 461. B404 macalania-flora: Macalania's own flora
+Build: the first build with B404, Remastered. In Macalania Woods (mcfr00 at your usual view, mcfr03) the vines are
+replaced by crystal leaves, sprays, flowers, shards and motes cut from the room's own crystal textures, with a soft
+glow, plus thin crystal strands. Look for pieces that blend into the room's crystal and blue light, with no black
+specks at their edges. Kilika (klyt01) looks as before. Baaj underwater and Moonflow are not done yet.
+
+### 462. B507 x2-yuna: FFX-2 Yuna's crown, skirt and hair tail
+Build: the first build with B507. Walk Yuna in any room with the FFX-2 (Gunner) model on. Her crown is smooth with no
+lump; her skirt and rope stay outside her legs when walking, seen from the side and from behind; standing still, the
+hair tail hangs centred and never jumps to the other shoulder. Also walk Auron and Lulu with the walk-model mod:
+Auron's coat tail should not flick; Lulu's belts may still poke a little on Tidus's walk (known follow-up).
+
+### 463. B514 walk-model-yuna: Yuna (or anyone) as the walking model moves like herself
+Build: the first build with B514. Pick Yuna (also try Auron or Lulu) as the walking model and walk in a 3D room and a
+rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the leader's turns); her hair moves;
+skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
+through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
+moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
+### 464. B509 shop-lists: shop key badges, paging to both ends, faster Sell Marked
+Build: the first build with B509. In a shop's Sell list the hint shows [Enter] confirm, [Z] Sell Marked and [Esc]
+back as key badges. In a long list (shop, Equipment, the Items gear list) Page Up and Page Down go all the way: at
+the top the window shows rows 1-8, at the bottom the last full page. Mark many rows and Sell Marked: it no longer
+slows down when the walk has to scroll (about half a second a row). Press Page Down twice quickly: the second press
+extends the walk and nothing jumps in the game's own window.
+
+### 465. B515 sphere-grid-stats: what the Sphere Grid can still give
+Build: the first build with B515. Open the Sphere Grid and press T (or the Stats button). Expand HP and Strength;
+switch character with S/D and the summary follows; activate a node and the counts and "+N left" move. Wheel over the
+panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
+lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
 
 ## Done
 
