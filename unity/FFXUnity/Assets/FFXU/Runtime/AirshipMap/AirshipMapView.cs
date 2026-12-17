@@ -196,11 +196,11 @@ namespace FFXU.Runtime.AirshipMap
             if (front == null)
             {
                 if (at == root.childCount - 1) return false;
-                e!.BringToFront();
+                e!.BringToFront(); // order: only when not already last; UiOrder has no "over the safe area" move
                 return true;
             }
             if (at == root.IndexOf(front) - 1) return false;
-            e!.PlaceBehind(front);
+            e!.PlaceBehind(front); // order: only when not already right behind the first front layer over the safe area
             return true;
         }
 

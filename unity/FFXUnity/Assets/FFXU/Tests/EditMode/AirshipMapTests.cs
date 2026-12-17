@@ -375,24 +375,50 @@ namespace FFXU.Tests
             foreach (var p in none) Assert.False(p.Found, "mask -1 (no game) means nothing is found");
         }
 
+        // One place table (lead note): the API-17 catalog is built from AirshipMapData.Destinations, so this checks
+        // the build carries every field across, and the one table's facts that the Lua API's text lookups rely on.
         [Test]
-        public void PlaceFactsMatchTheApi17Catalog()
+        public void Api17CatalogIsBuiltFromTheOnePlaceTable()
         {
             var api = FFXU.Modding.ModAirshipDestinations.All;
             var mine = AirshipMapData.Destinations;
-            Assert.That(mine.Length, Is.EqualTo(api.Length), "same number of places as the Lua API catalog");
-            for (int i = 0; i < api.Length; i++)
+            Assert.That(api.Length, Is.EqualTo(mine.Length), "the Lua API catalog has every place of the one table");
+            for (int i = 0; i < mine.Length; i++)
             {
-                Assert.That(mine[i].Id, Is.EqualTo(api[i].Id), "id of place " + i);
-                Assert.That(mine[i].Bit, Is.EqualTo(api[i].Bit), "bit of " + api[i].Id);
-                Assert.That(mine[i].IsPassword, Is.EqualTo(api[i].IsPassword), "kind of " + api[i].Id);
-                Assert.That(mine[i].SearchX, Is.EqualTo(api[i].SearchX), "Search x of " + api[i].Id);
-                Assert.That(mine[i].SearchY, Is.EqualTo(api[i].SearchY), "Search y of " + api[i].Id);
-                Assert.That(mine[i].PasswordNum, Is.EqualTo(api[i].PasswordNum), "password of " + api[i].Id);
+                string id = mine[i].Id;
+                Assert.That(api[i].Id, Is.EqualTo(id), "id of place " + i);
+                Assert.That(api[i].Bit, Is.EqualTo(mine[i].Bit), "bit of " + id);
+                Assert.That(api[i].IsPassword, Is.EqualTo(mine[i].IsPassword), "kind of " + id);
+                Assert.That(api[i].SearchX, Is.EqualTo(mine[i].SearchX), "Search x of " + id);
+                Assert.That(api[i].SearchY, Is.EqualTo(mine[i].SearchY), "Search y of " + id);
+                Assert.That(api[i].PasswordNum, Is.EqualTo(mine[i].PasswordNum), "password of " + id);
+                Assert.That(api[i].HikuMessageIndex, Is.EqualTo(mine[i].HikuMessageIndex), "message index of " + id);
+                Assert.That(api[i].MacroPlaceKey, Is.EqualTo(mine[i].MacroPlaceKey), "place-name key of " + id);
+                Assert.That(api[i].Suffix, Is.EqualTo(mine[i].Suffix), "suffix of " + id);
             }
             int mask = 0;
             foreach (var d in mine) mask |= 1 << d.Bit;
             Assert.That((uint)mask, Is.EqualTo(FFXU.Modding.ModAirshipDestinations.AllMask), "bits cover the discoverable mask");
+            // hiku2100's message layout: discovery lines 14..19 for the 6 Search places, password text 8..10.
+            for (int i = 0; i < mine.Length; i++)
+            {
+                var d = mine[i];
+                if (d.IsPassword)
+                {
+                    Assert.That(d.HikuMessageIndex, Is.EqualTo(7 + d.PasswordNum), "password text index of " + d.Id);
+                    Assert.That(d.MacroPlaceKey, Is.Not.Null.And.Not.Empty, "place-name key of " + d.Id);
+                    Assert.That(d.SearchX + d.SearchY, Is.EqualTo(0), "no Search position for " + d.Id);
+                }
+                else
+                {
+                    Assert.That(d.HikuMessageIndex, Is.EqualTo(14 + i), "discovery line index of " + d.Id);
+                    Assert.That(d.MacroPlaceKey, Is.Null, "no place-name key for " + d.Id);
+                    Assert.That(d.Suffix, Is.Empty, "no suffix for " + d.Id);
+                }
+            }
+            // The two password places in the same room are told apart only by their suffix.
+            Assert.That(mine[7].MacroPlaceKey, Is.EqualTo(mine[8].MacroPlaceKey));
+            Assert.That(mine[7].Suffix, Is.Not.EqualTo(mine[8].Suffix), "password_2 and password_3 differ by suffix");
         }
 
         [Test]

@@ -199,6 +199,12 @@ frame times (main−waits + GPU, mean + p99), before/after against the game's ow
   screen. Tab / Home / pad North return to it; activating a place flies in as before.
 - **Land from triangles.** The map-382 land is rasterised triangle by triangle onto the board grid (`SampleBoardMesh`),
   and the sea is the board plane's own height (`BoardPlaneY` → `SeaFromBoard`), not a fixed share of the range.
+- **One place table (lead's design note; chosen: move, no pin test).** The 9 discoverable places' facts (id, bit,
+  Search X/Y, password number, hiku2100 message index, macrodic key, suffix) live once, in Runtime
+  (`AirshipMapData.Destinations`). The API-17 catalog `ModAirshipDestinations.All` is built from that table at type
+  load (`FromRuntimeTable`; FFXU.Modding already references FFXU.Runtime and sees its internals), so the Lua API and the
+  3D map cannot disagree. The earlier second table and its field-by-field pin test are gone;
+  `Api17CatalogIsBuiltFromTheOnePlaceTable` checks the build carries every field (red step `catalog-no-suffix`).
 
 ## Open points (measure at step 2, do not guess)
 
