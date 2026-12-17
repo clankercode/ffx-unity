@@ -459,12 +459,12 @@ namespace FFXU.Tests
             // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
             var longError = session.Run("error(string.rep('x', 20000))", 2000, 5000);
             Assert.That(longError.Ok, Is.False);
-            Assert.That(longError.Error.Length, Is.LessThanOrEqualTo(ModHost.MaxErrorChars + 32));
+            Assert.That(longError.Error.Length, Is.LessThanOrEqualTo(EvalSession.MaxErrorChars + 32));
             StringAssert.EndsWith("...(truncated)", longError.Error);
             var deep = session.Run("local function f(n) if n == 0 then error('deep-boom') end return f(n - 1) end\nreturn f(200)", 2000, 5000);
             Assert.That(deep.Ok, Is.False);
-            Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(ModHost.MaxTraceChars + 32));
-            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(ModHost.MaxTraceFrames), "exactly the cap's frames");
+            Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(EvalSession.MaxTraceChars + 32));
+            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(EvalSession.MaxTraceFrames), "exactly the cap's frames");
             StringAssert.Contains("more)", deep.Traceback, "the frames past the cap are counted, not listed");
         }
 
