@@ -31,6 +31,9 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal VisualElement Root, Body;
+            /// <summary>Round 3 (lead): a max_height window's body scrolls inside the cap — this wraps
+            /// <see cref="Body"/> when the window has one; null for plain windows (no behaviour change).</summary>
+            internal ScrollView BodyScroll;
             /// <summary>Lane B506 (API 50): whether the body was swapped to a scroll view (a resizable window's
             /// one). The body element itself is then the scroll's content container — a plain VisualElement — so
             /// the type cannot be tested again; the swap state lives here.</summary>
@@ -67,6 +70,8 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
+            /// <summary>Lane B400: warned once about drawing wholly off-screen (until it is back on-screen).</summary>
+            internal bool OffScreenWarned;
             /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
             internal Vector2 UnderMinimapMemory;
             internal bool HasUnderMinimapMemory;
@@ -264,11 +269,13 @@ namespace FFXU.Modding
                     if (w.AvoidHud && !w.HasDragPos)
                     {
                         AvoidAnchored(v, battle);
+                        WarnOffScreen(v);
                     }
                     else
                     {
                         var wb = v.Root.worldBound;
                         if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
+                        WarnOffScreen(v);
                     }
                     shown++;
                 }
@@ -420,6 +427,30 @@ namespace FFXU.Modding
             v.AvoidPlaced = true;
             v.PlacedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
             _placedAnchored.Add(layer.LocalToWorld(v.PlacedLocal));
+        }
+
+        /// <summary>
+        /// Lane B400: an anchored window that ends wholly off-screen is silent for the player and puzzling for the
+        /// mod author (a positive x/y on a right/bottom anchor translates away from the screen — the offsets are a
+        /// plain translate, positive is right/down for every anchor, so a right or bottom anchor needs a negative
+        /// offset to move inward; docs/modding.md says so). One warning per showing; the flag clears as soon as the
+        /// window is back on-screen, so a window that moves on and off warns again each time it goes away.
+        /// </summary>
+        private void WarnOffScreen(View v)
+        {
+            var w = v.Window;
+            var wb = v.Root.worldBound;
+            if (wb.width <= 1f || wb.height <= 1f) return;
+            // worldBound lives in the panel's coordinate space, which maps onto the screen with a scale factor
+            // (ScreenPoint does the same conversion the other way); "off-screen" therefore means wholly outside
+            // the panel's own visible rect, not outside Screen.width/height.
+            if (v.Root.panel?.visualTree.worldBound is not { } vis || vis.width <= 1f || vis.height <= 1f) return;
+            bool off = wb.xMax <= vis.xMin || wb.xMin >= vis.xMax || wb.yMax <= vis.yMin || wb.yMin >= vis.yMax;
+            if (off == v.OffScreenWarned) return;
+            v.OffScreenWarned = off;
+            if (off)
+                Debug.Log($"mod windows: '{w.Id}' (mod '{w.ModId}') drew wholly off-screen at {Screen.width}x{Screen.height} "
+                    + $"(anchor {w.Anchor}, x {w.X:F0}, y {w.Y:F0} — right/bottom anchors need a negative offset to move inward)");
         }
 
         /// <summary>
@@ -648,6 +679,37 @@ namespace FFXU.Modding
                 else st.maxHeight = new StyleLength(StyleKeyword.None);
             }
             st.overflow = Overflow.Hidden;
+            // Round 3 (lead): a max_height window's body must scroll inside the cap (the checklist's
+            // unfolded primers group once ran past the screen bottom with no way to reach the rest), so
+            // wrap the body in a vertical ScrollView — the mouse wheel scrolls it natively and
+            // GamepadScroll also targets it. Windows without max_height keep the plain body.
+            // Lane B506 (API 50): a resizable window's body is swapped for its own scroll view (SwapBody, below), so
+            // this wrap is for the capped windows that are not resizable. Wrapped first, that swap took the wrap out
+            // of the tree and the view kept a dead scroll view, which the pad's stick chose over a cards list.
+            bool capped = w.MaxHeight > 0f && !w.Resizable;
+            if (capped && v.BodyScroll == null)
+            {
+                v.BodyScroll = new ScrollView(ScrollViewMode.Vertical)
+                {
+                    name = "mod-body-scroll",
+                    focusable = false,
+                    horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                    verticalScrollerVisibility = ScrollerVisibility.Auto,
+                    mouseWheelScrollSize = 28f,
+                    style = { flexGrow = 1f, flexShrink = 1f },
+                };
+                v.Body.RemoveFromHierarchy();
+                v.BodyScroll.contentContainer.Add(v.Body);
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.BodyScroll);
+            }
+            else if (!capped && v.BodyScroll != null)
+            {
+                v.Body.RemoveFromHierarchy();
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.Body);
+                v.BodyScroll.RemoveFromHierarchy();
+                v.BodyScroll = null;
+            }
+            if (v.BodyScroll != null) v.BodyScroll.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
             if (w.Style == ModWindowStyle.Blitz)
             {
                 v.Title.RemoveFromClassList("ui-title");
@@ -1018,9 +1080,18 @@ namespace FFXU.Modding
                 if (Mathf.Abs(v.Root.style.maxWidth.value.value - Math.Max(capW, w.MinWidth)) > 0.5f) v.Root.style.maxWidth = Math.Max(capW, w.MinWidth);
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - Math.Max(capH, w.MinHeight)) > 0.5f) v.Root.style.maxHeight = Math.Max(capH, w.MinHeight);
             }
-            if (layerChanged && w.MaxHeight > 0f)
+            if ((layerChanged || winChanged) && w.MaxHeight > 0f)
             {
-                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
+                // Round 3 (lead): cap against the visible panel, not just the layer — a window whose top
+                // sits low (the checklist docks at panel y≈256) must stop at the panel's own bottom edge,
+                // so the allowed height is the visible rect's bottom minus the window's drawn top. Both
+                // sides are worldBound panel coordinates (VisibleBoundOf and the drawn root), never screen
+                // pixels — the panel maps onto the screen with a scale factor.
+                float cap;
+                if (v.Root.panel?.visualTree.worldBound is { } vis && vis.width > 1f && vis.height > 1f && curH > 1f)
+                    cap = Math.Min(w.MaxHeight, Math.Max(80f, vis.yMax - v.Root.worldBound.yMin - 4f));
+                else
+                    cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
                 for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
                 {
@@ -1652,6 +1723,11 @@ namespace FFXU.Modding
 
         private bool _padL2Held, _padR2Held;
 
+        /// <summary>Test seam: the pad scroll's frame time, where an EditMode test has no frames (null: the game's
+        /// unscaled delta). Read once per scroll, boxed nowhere. Public like the other ForTest seams: this assembly
+        /// has no InternalsVisibleTo for the EditMode tests.</summary>
+        public static float? PadScrollFrameForTest;
+
         /// <summary>
         /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list without touching D-pad,
         /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
@@ -1659,7 +1735,10 @@ namespace FFXU.Modding
         /// </summary>
         private void GamepadScroll()
         {
-            if (_nameEntryOpen || _hidden) return;
+            // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
+            // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
+            bool overMenu = _hidden && _pcActive;
+            if (_nameEntryOpen || (_hidden && !overMenu)) return;
             var pad = Gamepad.current;
             if (pad == null) { _padL2Held = _padR2Held = false; return; }
             float rsy = pad.rightStick.y.ReadValue();
@@ -1669,6 +1748,7 @@ namespace FFXU.Modding
             bool r2Edge = r2 && !_padR2Held;
             _padL2Held = l2;
             _padR2Held = r2;
+            if (overMenu) l2Edge = r2Edge = false;
             if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
 
             // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
@@ -1688,6 +1768,9 @@ namespace FFXU.Modding
                         break;
                     }
                 }
+                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded
+                // rows), so the pad's right stick scrolls it too when the window has no Cards list.
+                if (target == null && v.BodyScroll != null) { target = v; targetScroll = v.BodyScroll; }
                 if (target != null) break;
             }
             if (target == null) return;
@@ -1701,7 +1784,7 @@ namespace FFXU.Modding
                 if (r2Edge) ScrollCardsBy(targetScroll, 140f);
                 else if (Mathf.Abs(rsy) >= 0.2f)
                 {
-                    float dt = Math.Min(0.05f, Time.unscaledDeltaTime);
+                    float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
                     ScrollCardsBy(targetScroll, -rsy * 360f * dt);
                 }
             }
@@ -1958,6 +2041,32 @@ namespace FFXU.Modding
 
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+        /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
+        /// WorldBoundOf (NOT screen pixels — the panel maps onto the screen with a scale factor; the self-test's
+        /// off-screen checks compare a drawn bound against this, never against Screen.width/height).</summary>
+        internal Rect? VisibleBoundOf(ModWindow w) =>
+            _views.TryGetValue(w, out var v) && v.Shown && v.Root.panel?.visualTree.worldBound is { } r && r.width > 1f && r.height > 1f
+                ? r : (Rect?)null;
+
+        /// <summary>The row texts a shown window draws now, in draw order: a list item contributes each row button's
+        /// text (a fold mark draws separately, so a folded group row reads "Al Bhed Primers (0/26)" without its
+        /// chevron), the other items their labels; null when the window isn't drawn. The self-test's drawn-window
+        /// check reads this, not the mod's log line — the lead's rule: the screen, not what the mod says it drew.</summary>
+        internal List<string> DrawnRows(ModWindow w)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown) return null;
+            var rows = new List<string>();
+            for (int i = 0; i < v.Items.Count; i++)
+            {
+                if (v.Kinds[i] == ModItemKind.List)
+                    for (int r = 0; r < v.Items[i].childCount; r++)
+                        if (v.Items[i][r] is Button { } b) rows.Add(b.text);
+                else
+                    foreach (var t in v.Items[i].Query<TextElement>().ToList())
+                        rows.Add(t.text);
+            }
+            return rows;
+        }
 
         /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
         public bool PointerOverForTest => PointerOver;

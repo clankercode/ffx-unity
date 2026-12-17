@@ -20,7 +20,7 @@ namespace FFXU.Modding
         // 42 B485 (jecht-sphere-ten: the story's sphere, the list row), 43-45 other lanes (43 B499 save-editor-3: the save's gear; B400 completionist, B517
         // soundtrack-toggle ...), 46 B516 (magic-urn-helper: the Magic Urn battles' live pick and outcome),
         // 47 B518 (save-editor-5: the save editor's blitzball players: ffxu.save.blitzball, blitz names in ffxu.data and three save_set_blitz_* cheats),
-        // 48 B464 (autobattle-editor, in flight), 49 B400 (completionist, in flight),
+        // 48 B464 (autobattle-editor, in flight), 49 B400 (completionist: ffxu.progress),
         // 50 B506 (arena-helper: resizable windows, arena.names and the species/creation group names).
         public const int CurrentApi = 50;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
