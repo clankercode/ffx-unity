@@ -12,6 +12,7 @@ local app = {
   override_enabled = ffxu.settings.override_vanilla ~= false,
   log_vanilla = ffxu.settings.log_vanilla == true,
   paused = ffxu.settings.start_paused == true,
+  auto_revive = ffxu.settings.auto_revive ~= false, -- lane B523: the panel checkbox (default on)
   profile_name = ffxu.store.profile or "default",
   rules = {},
   last_action = nil,
@@ -466,7 +467,9 @@ end
 local function preview_memo()
   local m = app.chest_memo
   if not m then return nil end
-  return { chest_index = m.chest_index, chest_wait = m.chest_wait }
+  -- knows is shared, not copied: what a member was seen to have is a fact (learned from its own catalog),
+  -- not a turn count a preview must not commit (lane B523).
+  return { chest_index = m.chest_index, chest_wait = m.chest_wait, knows = m.knows or {} }
 end
 
 local function skipped_text(d)
@@ -547,7 +550,7 @@ function app:release_turn(turn_seq, actor, sliced)
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
-    preview_memo(), sliced and pause or nil)
+    preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
   -- The chart and the pick are their own resume when the walk was cut, or ran long. (A 119-rule profile's last
   -- slice with the chart and the pick on top of it was 18,000 steps: most of an event's free step count.)
@@ -647,6 +650,15 @@ function app:end_deciding(turn_seq)
   end
 end
 
+-- The Auto-revive checkbox (lane B523): a plain boolean; the routine (lib/std.lua) runs before the
+-- profile's rules while it is on. Turning it on while a turn is held re-decides that turn.
+function app:set_auto_revive(v)
+  self.auto_revive = v == true
+  ffxu.settings.auto_revive = self.auto_revive
+  self.ui:refresh_window(true)
+  if self.auto_revive and self.held_turn_seq ~= nil and not self.paused then self:release_later() end
+end
+
 function app:toggle_pause()
   self.paused = not self.paused
   sync_hold()
@@ -709,6 +721,14 @@ ffxu.ui.settings({
       app:redraw("menu") -- the Esc menu's row reads Pause or Resume
       if not app.paused then app:release_later() end -- a turn held until now is the mod's to take
     end,
+  },
+  {
+    key = "auto_revive",
+    label = "Auto-revive KO'd allies",
+    kind = "bool",
+    default = true,
+    description = "Revive a KO'd ally before the profile's rules: Phoenix Down first, then Life only at 1 MP.",
+    on_change = function(_, v) app:set_auto_revive(v == true) end,
   },
 })
 
