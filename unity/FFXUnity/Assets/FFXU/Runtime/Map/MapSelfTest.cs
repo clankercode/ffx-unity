@@ -995,6 +995,11 @@ namespace FFXU.Runtime.RoomMap
             if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
             dir = Path.GetFullPath(dir);
             Directory.CreateDirectory(dir);
+            // lane B501: the label suffix "-diag" skips the census and tints the fog volume by what its own
+            // ground lookup saw (the shader's _MapFogDiag), so the pose pictures show shader-vs-census
+            // disagreement directly: green = the shader says this fog is invisible, blue = unrevealed ground
+            bool diag = Path.GetFileName(dir).EndsWith("-diag", StringComparison.Ordinal);
+            if (map.RendererForChecks is { } diagRenderer) diagRenderer.FogDiagnose = diag;
             var game = host.Game!;
             map.PollFog(game);
             Debug.Log($"ffx map fog walls (start): level={map.Level} player={map.PlayerAt:F1} {map.FogSummary}");
@@ -1031,7 +1036,7 @@ namespace FFXU.Runtime.RoomMap
                     map.Orbit(pose.Yaw, pose.Pitch, pose.Zoom);
                     for (int k = 0; k < 8; k++) yield return null;
                     yield return Shot(dir, $"{look}-{pose.Name}");
-                    if (pose.Name != "steep" && pose.Name != "top") continue;
+                    if (diag || (pose.Name != "steep" && pose.Name != "top")) continue;
                     var census = new CensusResult { SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png" };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;

@@ -28,6 +28,9 @@ Shader "Hidden/FFXU/Map/Fog"
         CBUFFER_START(UnityPerMaterial)
         float _Side;
         CBUFFER_END
+        // lane B501 census diagnosis (--map-fog-walls=...-diag): a global, not a material property — 1 makes the
+        // volume draw without its discards, tinting every fragment by what its own ground lookup saw
+        float _MapFogDiag;
         struct Attributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
         struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; float2 ndc : TEXCOORD4; };
         struct Targets { float4 colour : SV_Target0; float4 aux : SV_Target1; };
@@ -52,6 +55,15 @@ Shader "Hidden/FFXU/Map/Fog"
             float2 groundXZ = gwp.xy / (abs(gwp.z) > 1e-5 ? gwp.z : 1e-5);
             float reveal = MapFogReveal(groundXZ);
             float fogVis = MapFogVisibility(reveal);
+            if (_MapFogDiag > .5)
+            {
+                // census diagnosis: never discard; green = the shader's own rule says this fog is invisible,
+                // yellow = the reveal feather, blue = unrevealed ground (legitimate fog)
+                float3 tone = fogVis > .5 ? float3(0, .8, 0) : fogVis > .05 ? float3(.85, .85, 0) : float3(0, .15, .85);
+                o.colour = float4(tone, 1);
+                o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, _Side < .5 ? -(1 - fogVis) * .85 : -1);
+                return o;
+            }
             if (_Side < .5)
             {
                 // the top: the ground's reveal mask, so Classic stays crisp and Remastered feathers, and the

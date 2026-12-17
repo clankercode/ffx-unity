@@ -176,7 +176,7 @@ namespace FFXU.Runtime.RoomMap
             InkColour = Shader.PropertyToID("_MapInkColour"), RingColour = Shader.PropertyToID("_MapRingColour"),
             FogTex = Shader.PropertyToID("_MapFogTex"), FogRect = Shader.PropertyToID("_MapFogRect"),
             FogStyle = Shader.PropertyToID("_MapFogStyle"), FogClipToPlane = Shader.PropertyToID("_MapFogClipToPlane"),
-            FogCensusId = Shader.PropertyToID("_MapFogCensus");
+            FogCensusId = Shader.PropertyToID("_MapFogCensus"), FogDiagId = Shader.PropertyToID("_MapFogDiag");
         private static readonly GlobalKeyword FogKeyword = GlobalKeyword.Create("FFXU_MAP_FOG");
 
         // the look (sRGB values; the shaders convert): the game UI's sea-glass palette
@@ -272,6 +272,17 @@ namespace FFXU.Runtime.RoomMap
             set { if (_fogCensus == value) return; _fogCensus = value; _live.HasBase = _still.HasBase = false; }
         }
         private bool _fogCensus;
+        private bool _fogDiag;
+        /// <summary>Lane B501 census diagnosis (<c>--map-fog-walls=...-diag</c>): while on, the fog volume draws
+        /// without its discards and tints every fragment by what its own ground lookup saw (the shader's
+        /// <c>_MapFogDiag</c>), so the pose pictures can be read against the census mask directly: green = the
+        /// shader itself says this fog is invisible, yellow = the reveal feather, blue = unrevealed ground.
+        /// Never set in normal play.</summary>
+        internal bool FogDiagnose
+        {
+            get => _fogDiag;
+            set { if (_fogDiag == value) return; _fogDiag = value; _live.HasBase = _still.HasBase = false; }
+        }
         /// <summary>Lane B501 census: the live targets' last drawn room picture, for <c>--map-fog-walls</c> read-backs.</summary>
         internal RenderTexture? LiveSceneForChecks => _live.Scene;
         internal RenderTexture? LiveAuxForChecks => _live.Aux;
@@ -1222,6 +1233,7 @@ namespace FFXU.Runtime.RoomMap
                 FogStatePush('-');
             }
             cmd.SetGlobalFloat(FogCensusId, _fogCensus ? 1f : 0f);
+            cmd.SetGlobalFloat(FogDiagId, _fogDiag ? 1f : 0f);
             _slab = RoomParts == 0;
             if (_slab)
             {
