@@ -1,4 +1,4 @@
-ready 4229a22d5
+ready 817e973c4
 
 # B517 soundtrack-toggle — ready
 
@@ -85,3 +85,9 @@ None taken (can't read images; self-test logs are the evidence).
   assigns it) — not run by this lane.
 - Owner check: switch Arranged/Original mid-battle from the Audio page
   and confirm the track restarts on the other bank as in the game.
+
+
+## Lead review fixes (after first ready)
+
+- Dropped third step while a switch runs: `ChangeSoundtrack` overwrites the queued index on every step now, so rapid steps settle on the last choice (TickSoundtrack skips when equal). Red test first (`StepsWhileASwitchRunsSettleOnTheLastChoice`, held-ticket seam; failed Expected 1 was 2 applies), then fix. EditMode `SoundtrackToggle|OptionsPanel|Audio|EscMusic`: XML total=72 passed=72 failed=0, all 5 SoundtrackToggleTests passed.
+- media.rs: removed duplicated volume doc line above MUSIC_BANK; clippy clean, compile ok.
