@@ -22,7 +22,7 @@ namespace FFXU.Runtime.UI
     /// skeleton is hung under gravity (<see cref="Build"/>): the field moves those chains with the game's cloth, which does
     /// not run for a menu figure;</item>
     /// <item>parts: <see cref="PartsMask"/>, the game's hidden models, applied as the field applies them
-/// (<see cref="HiddenParts.Apply"/>); the loading screen's party pool, where a member stands on its own skeleton, cuts
+        /// (<see cref="HiddenParts.Apply"/>); the loading screen's party pool, where a member stands on its own skeleton, cuts
     /// the same ones (<see cref="StageParts"/>).</item>
     /// </list>
     /// The pose is the member's own idle loop (ReserveIdle): a menu has no game pose to read.
@@ -121,6 +121,25 @@ namespace FFXU.Runtime.UI
                 PartyPicker.PartyPickerStage.PoseBody(Body, BodyPosed);
                 PartyPicker.PartyPickerStage.HangChains(Hang, BodyPosed);
             }
+        }
+
+        /// <summary>
+        /// Review B511, the census's one comparison: whether a menu figure cuts what the field cuts for the same character.
+        /// <paramref name="game"/>: the game's hidden models of the character as the field has them (null: the character
+        /// is not in the room, so the game's rule for a menu character), <paramref name="clawOn"/>: the figure holds
+        /// Rikku's claw (its forearm is a menu's own cut, the game's <c>MsHideArm(6, 1)</c>, left out).
+        /// <paramref name="figureApplied"/> must be the parts rule's answer (<see cref="PartsMask(ulong?, string, string, bool)"/>).
+        /// Where the field shows the model the figure shows (<paramref name="sameModel"/>), the submeshes say it too: a
+        /// model the field cuts away (<paramref name="fieldCut"/>) is cut on the figure (<paramref name="figureCut"/>), and
+        /// a model of that model (<paramref name="present"/>) the figure cuts is cut in the field. Pure: for the tests.
+        /// </summary>
+        internal static bool PartsAgree(ulong? game, string gameModel, string model, bool clawOn, ulong figureApplied,
+            ulong figureCut, bool sameModel, ulong fieldCut, ulong present)
+        {
+            if (figureApplied != PartsMask(game, gameModel, model, clawOn)) return false;
+            if (!sameModel) return true;
+            ulong claw = clawOn && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase) ? 1UL << 1 : 0UL;
+            return (fieldCut & ~figureCut) == 0UL && (figureCut & ~claw & present & ~fieldCut) == 0UL;
         }
 
         /// <summary>

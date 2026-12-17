@@ -417,6 +417,12 @@ namespace FFXU.Runtime.SelfTests
             {
                 Debug.Log($"ffx picker models: {name}: world [{StateView3D.Instance?.HiddenPartsReport()}]");
                 Debug.Log($"ffx picker models: {name}: stage [{picker.Stage.ModelsReport()}]");
+                // review (B511): the census is a check: every figure cuts what its character has hidden in the field
+                string differ = picker.Stage.PartsCensus(StateView3D.Instance, out int figures, out int agree, out int onMenuRule);
+                Debug.Log($"ffx picker models: {name}: census {figures} figures, {agree} agree, {onMenuRule} on the menu rule"
+                    + (differ.Length > 0 ? ";" + differ : ""));
+                if (agree != figures)
+                { Finish(false, $"{name}: {figures - agree} of {figures} figures cut other parts than the field:{differ}"); yield break; }
             }
             if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");

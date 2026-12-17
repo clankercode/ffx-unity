@@ -1485,6 +1485,76 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Lane B511, for the checks: the hidden models applied to cell <paramref name="cell"/>'s figure.</summary>
         internal ulong HiddenAppliedOf(int cell) => (uint)cell < MaxCells && _cells[cell] != null ? _cells[cell]!.HiddenApplied : 0UL;
 
+        private static readonly MaterialPropertyBlock _censusBlock = new();
+
+        /// <summary>
+        /// Review B511, for the census: the model ids <paramref name="instance"/> has (<paramref name="present"/>) and those
+        /// with a submesh cut away now (<paramref name="cut"/>), whichever rule cut it. No allocation.
+        /// </summary>
+        internal static void CutModelsOf(ClassicLibrary.Instance instance, out ulong present, out ulong cut)
+        {
+            present = 0UL;
+            cut = 0UL;
+            for (int p = 0; p < instance.Parts.Count; p++)
+            {
+                var part = instance.Parts[p];
+                var r = part.Renderer;
+                if (r == null || part.Mesh == null) continue;
+                int sub = Mathf.Min(part.SubmeshModels.Length, part.Mesh.subMeshCount);
+                for (int i = 0; i < sub; i++)
+                {
+                    int id = part.SubmeshModels[i];
+                    if (id < 0 || id >= 64) continue;
+                    ulong bit = 1UL << id;
+                    present |= bit;
+                    _censusBlock.Clear();
+                    r.GetPropertyBlock(_censusBlock, i);
+                    if (_censusBlock.HasFloat(ThresholdId) && _censusBlock.GetFloat(ThresholdId) >= HiddenParts.CutAll) cut |= bit;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Review B511, the census behind <c>--picker-models</c>: every staged figure against the field's character of the
+        /// same game model (<see cref="MenuFigure.PartsAgree"/>); a member whose character is not in the room (<paramref
+        /// name="world"/> null, or none staged) is held to the game's rule for a menu character and counted in <paramref
+        /// name="onMenuRule"/>. <paramref name="figures"/>: the figures checked; <paramref name="agree"/>: those that cut
+        /// what they should. Returns what differs, or empty. Allocates.
+        /// </summary>
+        internal string PartsCensus(StateView3D? world, out int figures, out int agree, out int onMenuRule)
+        {
+            figures = agree = onMenuRule = 0;
+            var sb = new System.Text.StringBuilder();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m?.Instance == null) continue;
+                figures++;
+                ulong? game = null;
+                ulong fieldHidden = 0UL;
+                string fieldModel = "";
+                ClassicLibrary.Instance? field = null;
+                if (world != null && world.TryHiddenParts(m.GameModel, out fieldHidden, out fieldModel, out field)) game = fieldHidden;
+                else onMenuRule++;
+                bool same = game.HasValue && field != null
+                    && string.Equals(fieldModel, m.Model, StringComparison.OrdinalIgnoreCase);
+                ulong fieldCut = 0UL, present = 0UL;
+                if (same) CutModelsOf(field!, out present, out fieldCut);
+                CutModelsOf(m.Instance, out _, out ulong figureCut);
+                if (MenuFigure.PartsAgree(game, m.GameModel, m.Model, m.ClawOn, m.HiddenApplied, figureCut, same, fieldCut, present))
+                {
+                    agree++;
+                    continue;
+                }
+                sb.Append(' ').Append(m.GameModel);
+                if (!string.Equals(m.GameModel, m.Model, StringComparison.OrdinalIgnoreCase)) sb.Append('>').Append(m.Model);
+                sb.Append(" figure ").Append(HiddenParts.Describe(m.HiddenApplied)).Append(" cut ").Append(HiddenParts.Describe(figureCut));
+                if (game.HasValue) sb.Append(" field ").Append(HiddenParts.Describe(game.Value)).Append(" cut ").Append(HiddenParts.Describe(fieldCut));
+                else sb.Append(" menu rule ").Append(HiddenParts.Describe(MenuFigure.PartsMask(null, m.GameModel, m.Model, m.ClawOn)));
+            }
+            return sb.ToString();
+        }
+
         private static readonly MaterialPropertyBlock _reportBlock = new();
         private static readonly List<int> _reportTris = new();
         private static readonly Dictionary<int, float> _reportWeights = new();

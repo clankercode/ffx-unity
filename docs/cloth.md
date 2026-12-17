@@ -230,7 +230,8 @@ their own figure, with rules of their own. Both now build it through `Runtime/UI
 - Loading showcase's aeons and gear, aeon pages (`AeonPreviewPane`), enemy editor previews: no party model, so no
   character parts to cut and no retargeted chains; `BoneDriver.Play`.
 
-Parts: while the character's actor is in the room, a menu shows what the field shows (`StateView3D.LiveHiddenMask`);
+Parts: while the character's actor is in the room, a menu shows what the field shows (`StateView3D.LiveHiddenMask`:
+the character as drawn now answers before a second, hidden actor of the same model);
 outside the room it gets the game's rule for a menu character (`HiddenParts.MenuDefault`: `TkCh_Allocate` hides
 Auron's model 1 and shows Rikku's). Rikku's claw hides her forearm on top of either. The cut is the instance's state,
 so it is written again when an instance is re-staged or gets new detail meshes.
@@ -247,13 +248,17 @@ down; the chooser hung it at 21 degrees, through her back, while the 6 skirt and
 After the fix the same two lines read (chooser, then the field's character): Auron's 5 submeshes of model 1 cut,
 as the field's Auron in the room has them (`hidden 1 applied 1`); the feather spray at 89 degrees in the chooser
 and 90 in the field; `Cloth.1` to `Cloth.6` at 104, 11, 13, 8, 12 and 7 degrees in the chooser, at 107, 8,
-12, 8, 12 and 6 in the field.
- A model on its own skeleton keeps
+12, 8, 12 and 6 in the field. A model on its own skeleton keeps
 the hang rule: the field moves those chains with the game's cloth, which does not run for a menu figure.
 
 Census (`--selftest-party-picker --devsave=N --picker-models`, developers' saves): `ffx picker models:` lines list
 each figure's submeshes by model id (`id:triangles`, `/cut` while clipped away, `@` the bones they follow) and each
 chain's angle from straight down as authored and as posed. The `world` line (`StateView3D.HiddenPartsReport`) lists
 the field's characters in the room with their masks, submeshes and the same chain angles, to compare number by
-number. Tests: `MenuFigureTests`, `ClothSideTests.AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes`.
+number. Review B511 made it a check: the `census` line counts the figures (`PartyPickerStage.PartsCensus`) and
+the run fails when one cuts other parts than its character in the field has hidden (or, for a character outside
+the room, than the game's menu rule says); Rikku's forearm under her claw is the one cut it leaves out. Tests:
+`MenuFigureTests` (the rule over all eight party models, the outfits, the census),
+`ClothSideTests.AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes` and
+`ClothSideTests.AWrappedIdleClockStepsTheSpraysAcrossTheSeam`.
 Nothing here is exposed to Lua: a figure rule is engine behaviour, not mod data.
