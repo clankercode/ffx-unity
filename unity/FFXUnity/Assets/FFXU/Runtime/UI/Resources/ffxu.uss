@@ -1,7 +1,7 @@
 .ui-game { color: #f4f5ec; font-size: 22px; }
 .ui-panel {
     position: absolute; max-width: 92%; padding: 12px 20px 14px 20px;
-    background-color: rgb(13, 36, 45);
+    background-color: rgba(13, 36, 45, 0.96);
     border-width: 1px; border-color: #426a70; border-top-width: 3px; border-top-color: #84c8ba;
     border-radius: 4px 4px 12px 4px;
 }
@@ -518,7 +518,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     min-width: 230px;
     max-width: 420px;
     padding: 8px 12px 10px 12px;
-    background-color: rgb(8, 20, 40);
+    background-color: rgba(8, 20, 40, 0.80);
     border-color: rgba(150, 210, 255, 0.55);
     border-width: 1px;
     border-radius: 8px;
@@ -550,7 +550,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 /* Classic: square look matching .blitz-radar-classic */
 .blitz-card-classic {
     border-radius: 0;
-    background-color: rgb(0, 0, 0);
+    background-color: rgba(0, 0, 0, 0.72);
     border-color: rgba(255, 255, 255, 0.6);
 }
 .blitz-card-classic .blitz-card-sep { background-color: rgba(255, 255, 255, 0.35); }
