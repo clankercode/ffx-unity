@@ -123,6 +123,8 @@ namespace FFXU.Tests
         private sealed class RecordingHost : IFreeCamPauseHost
         {
             public readonly System.Collections.Generic.List<bool> Calls = new();
+            public bool HoldAll { get; set; }
+            public void BlockHeldInput() { }
             private readonly System.Collections.Generic.HashSet<object> _holders = new();
             public bool Paused => _holders.Count > 0;
             public bool HoldPause(object owner, bool on, out bool refused)
@@ -138,6 +140,8 @@ namespace FFXU.Tests
         private sealed class RefusingHost : IFreeCamPauseHost
         {
             public readonly System.Collections.Generic.List<bool> Calls = new();
+            public bool HoldAll { get; set; }
+            public void BlockHeldInput() { }
             public object? Last;
             private readonly System.Collections.Generic.HashSet<object> _holders = new();
             public bool Paused => _holders.Count > 0;
@@ -380,6 +384,126 @@ namespace FFXU.Tests
         /// list through FFXU's own taps (the favourites-first Weapon/Armor list, lane B391) or is logged as a held-back
         /// Confirm (the gil entry, lane B374). They take the host's "input blocked", which did not look at a held input.
         /// </summary>
+        // ---- lane B520 item 5: the wiring (StepBattleFree and Leave) behind a seam ----
+
+        /// <summary>
+        /// Lane B520 item 5: the battle wiring behind a seam, as <see cref="IFreeCamPauseHost"/> is for the hold.
+        /// Records the input hold and the held-input block the cameras ask for, and plays the game's part of the
+        /// hold through <see cref="PauseHolds"/> as <c>GameHost.HoldPause</c> applies it (a refused answer leaves
+        /// the owner counted until the take-back the host now does itself).
+        /// </summary>
+        private sealed class WiringHost : IFreeCamPauseHost
+        {
+            public readonly PauseHolds Holds = new PauseHolds();
+            public bool Refuse;
+            public bool HoldAll { get; set; }
+            public int Blocks;
+            public bool PausedNative;
+            public bool Paused => Holds.Count > 0;
+            public void BlockHeldInput() => Blocks++;
+
+            public bool HoldPause(object owner, bool on, out bool refused)
+            {
+                bool changed = Holds.Set(owner, on, out bool flip);
+                refused = false;
+                if (flip)
+                {
+                    if (Refuse) { refused = true; }
+                    else PausedNative = on;
+                }
+                // lane B520 item 1: the host takes a refused hold back itself, in this one place
+                if (on && refused) Holds.Set(owner, false, out _);
+                return changed;
+            }
+        }
+
+        private static FFXU.Api.Snapshot BattleSnapshot(bool battleEnd = false)
+        {
+            var s = new FFXU.Api.Snapshot();
+            s.World.Battle = true;
+            if (battleEnd) s.Menus.BattleEnd.Open = true;
+            return s;
+        }
+
+        /// <summary>
+        /// The seams the wiring test drives: F in a battle (the battle's keys taken, the game running), P (the
+        /// battle paused, the input still held), the battle's end and a game over (both dropped, the input given
+        /// back, Free's own hold let go) and leaving Free in the field (the hold let go, the input given back).
+        /// A bare component has no constructor-run fields, so the pause and the wiring host are set here; the
+        /// room colliders are a plain object whose Clear is safe unbuilt, and SeeThroughFade.Off only clears a
+        /// shader global.
+        /// </summary>
+        private static (CameraModes Modes, WiringHost Host) WiredModes()
+        {
+            var modes = FrameCall.Bare<CameraModes>();
+            var host = new WiringHost();
+            FrameCall.Set(modes, "_pause", new FreeCamPause());
+            FrameCall.Set(modes, "_room", new RoomColliders());
+            FrameCall.Set(modes, "_host", host);
+            FrameCall.Set(modes, "_hidden", new System.Collections.Generic.List<UnityEngine.Renderer>());
+            FrameCall.Set(modes, "_scan", new System.Collections.Generic.List<UnityEngine.Renderer>());
+            FrameCall.Set(modes, "<Suspended>k__BackingField", ""); // Enter lengths it; a bare instance has none
+            return (modes, host);
+        }
+
+        [Test]
+        public void FBattleAndItsEndDriveTheInputHoldAndThePauseTogether()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true; // the battle camera controls (the bar is the way back)
+            CameraModes.ForcedBattleFree = true;
+            try
+            {
+                var s = BattleSnapshot();
+                modes.StepBattleFreeForTest(host, s, fPressed: true); // F: the battle's camera is the player's, controls on
+                Assert.That(modes.BattleFree && modes.BattleControl, Is.True, "F: free with its controls on");
+                Assert.That(host.HoldAll, Is.True, "F: the battle's input is the camera's (GameInput.HoldAll)");
+                Assert.That(host.Paused || modes.HoldsPause, Is.False, "F in a battle never pauses it");
+
+                modes.PressPauseForTest(host); // P: the battle held, the input still the camera's
+                Assert.That(modes.HoldsPause && host.Paused, Is.True, "P pauses the battle");
+                Assert.That(host.HoldAll, Is.True, "P keeps the input held");
+
+                modes.StepBattleFreeForTest(host, s, fPressed: true); // F again: the controls off, the camera stays drawn
+                Assert.That(modes.BattleFree && !modes.BattleControl, Is.True, "F again: the camera stays, its controls off");
+                Assert.That(host.HoldAll, Is.False, "the controls off give the battle its menus back");
+                Assert.That(host.Blocks, Is.EqualTo(1), "what was still held stays from the battle until let go");
+                Assert.That(modes.HoldsPause && host.Paused, Is.True, "the controls off do not let P's pause go");
+
+                modes.StepBattleFreeForTest(host, BattleSnapshot(battleEnd: true), fPressed: false); // the results
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "the battle's end drops the free camera");
+                Assert.That(host.HoldAll, Is.False, "the input is back with the game");
+                Assert.That(modes.HoldsPause || host.Paused, Is.False, "the battle's end lets Free's own hold go");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; }
+        }
+
+        [Test]
+        public void AGameOverDropsTheBattlesFreeCameraAndLeavingFreeLetsGo()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true; // the battle camera controls (the bar is the way back)
+            CameraModes.ForcedBattleFree = true;
+            try
+            {
+                var s = BattleSnapshot();
+                modes.StepBattleFreeForTest(host, s, fPressed: true);
+                Assert.That(modes.BattleFree && modes.BattleControl && host.HoldAll, Is.True, "F: controls on, input held");
+                modes.StepBattleFreeForTest(host, s, fPressed: false, gameOver: true); // a game over, not the results
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "a game over drops the free camera");
+                Assert.That(host.HoldAll, Is.False, "the input is back with the game");
+
+                // the field's Free: entering holds the game, leaving lets go of only its own hold
+                modes.LeaveForTest(host, CameraMode.Free); // enters Free (was Game): held, input held
+                Assert.That(modes.HoldsPause && host.Paused && host.HoldAll, Is.True, "field Free: held, input held");
+                modes.LeaveForTest(host, CameraMode.Game); // leaving Free
+                Assert.That(modes.HoldsPause || host.Paused, Is.False, "leaving Free lets its hold go");
+                Assert.That(host.HoldAll, Is.False, "leaving Free gives the input back");
+                Assert.That(host.Blocks, Is.EqualTo(1), "leaving Free blocks what was still held until let go (the battle drop above already gave its input back)");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; }
+        }
+
         [Test]
         public void HeldInputBlocksTheHelpersThatReadTheKeys()
         {
