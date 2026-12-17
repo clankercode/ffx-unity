@@ -1052,8 +1052,9 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>
         /// The fog census verdict, on one census-marked pixel, testable: hidden when the normal render's nearest
-        /// surface is the fog volume itself (<paramref name="fogAlpha"/> is the fog volume's aux w, -1 when it won),
-        /// or when something revealed is nearer than the census fragment's depth. A leak only when the unrevealed
+        /// surface is the fog volume itself (<paramref name="fogAlpha"/> is the winning fragment's aux w — the
+        /// fog writes NEGATIVE mist strength, so any negative means the fog stood in front), or when something
+        /// revealed is nearer than the census fragment's depth. A leak only when the unrevealed
         /// fragment itself still drew at its own depth with at least half the map surface's visibility — the aux
         /// alpha IS that visibility ((1-fade) · fogVis, the pixel's colour is lerp(fogBack, col, fogVis) faded by
         /// the same fade), so the census's magenta band (fogVis &lt; .5) can never produce an alpha of .5 or more:
@@ -1068,12 +1069,15 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>
         /// The opposite census direction, testable: a baseline fragment that is REVEALED (non-magenta, finite aux
-        /// depth — the corridor under YOU, not the dark background) must still show at least half strength in the
-        /// normal render. The aux w is the winning fragment's own visibility ((1-fade) · fogVis): the fog volume
-        /// writes -1 there, so anything that painted over revealed ground reads below .5. This is the census gap
-        /// that let B501's wall faces bury the revealed corridor without a single leak.
+        /// depth — the corridor under YOU, not the dark background) must not be covered by the FOG at more than
+        /// half strength. The aux w is the winning fragment's presence: the map surface writes its own visibility
+        /// ((1-fade) · fogVis ≥ 0), the fog volume writes NEGATIVE mist strength (top -(1-fogVis)·.85, walls -1).
+        /// Hidden ⇔ w &lt; -.5. Nearer room geometry over the corridor (a trench wall at an oblique pose, w ≥ 0)
+        /// is legitimate depth, and the reveal's thin mist (strength ≤ .5) is the old veil's soft edge — neither
+        /// buries the corridor. This is the census gap that let B501's wall faces bury the revealed corridor
+        /// without a single leak, and that an unconditional fog w = -1 turned into a false burial under thin mist.
         /// </summary>
-        internal static bool CensusShows(float fogAlpha) => fogAlpha >= .5f;
+        internal static bool CensusShows(float fogW) => fogW >= -.5f;
 
         /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)

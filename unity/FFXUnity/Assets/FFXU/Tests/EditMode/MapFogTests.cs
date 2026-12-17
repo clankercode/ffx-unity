@@ -923,14 +923,19 @@ namespace FFXU.Tests.EditMode
             // Lane B501 round 2 (omeg00/omeg01, all tall-shell rooms): the leak-only census could not see that
             // the fog volume's wall faces had painted OVER the revealed corridor — leaks stayed 0 while the
             // corridor vanished. The opposite direction: a baseline fragment that is revealed (non-magenta,
-            // finite aux depth) must still show at least half strength in the normal render. The aux w is the
-            // winning fragment's own visibility; the fog volume writes -1 there, so anything that covered
-            // revealed ground reads below .5.
+            // finite aux depth) must not be covered by the FOG at more than half strength. The aux w is the
+            // winning fragment's presence: the map surface writes its own visibility (≥ 0), the fog volume
+            // writes NEGATIVE mist strength (top -(1-fogVis)·.85, walls -1). Hidden ⇔ w < -.5 — so nearer
+            // room geometry over the corridor (a trench wall at an oblique pose, w ≥ 0) is legitimate depth,
+            // and the reveal's thin mist (≤ half strength) is the old veil's soft edge, not a burial. The
+            // first encoding (fog w = -1 unconditionally) failed this census itself: the top's sub-half-strength
+            // mist over revealed ground read as a burial on ~15-24k pixels per pose.
             Assert.That(MapSelfTest.CensusShows(1f), Is.True, "the revealed fragment itself won: shown");
-            Assert.That(MapSelfTest.CensusShows(.5f), Is.True, "half strength is the floor: shown");
-            Assert.That(MapSelfTest.CensusShows(.49f), Is.False, "below half strength: something covered the revealed ground");
-            Assert.That(MapSelfTest.CensusShows(-1f), Is.False, "the fog volume is nearest: the corridor is buried");
-            Assert.That(MapSelfTest.CensusShows(0f), Is.False, "nothing drew: the corridor is gone");
+            Assert.That(MapSelfTest.CensusShows(.5f), Is.True, "the map surface's half visibility: shown");
+            Assert.That(MapSelfTest.CensusShows(0f), Is.True, "nearer room geometry over the corridor is depth, not fog");
+            Assert.That(MapSelfTest.CensusShows(-.5f), Is.True, "mist at exactly half strength: the soft edge, shown");
+            Assert.That(MapSelfTest.CensusShows(-.51f), Is.False, "mist beyond half strength covers the corridor");
+            Assert.That(MapSelfTest.CensusShows(-1f), Is.False, "an opaque fog wall is nearest: the corridor is buried");
         }
 
         [Test]

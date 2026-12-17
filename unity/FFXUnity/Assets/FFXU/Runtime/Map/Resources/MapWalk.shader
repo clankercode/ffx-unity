@@ -81,7 +81,7 @@ Shader "Hidden/FFXU/Map/Walk"
                 c.a *= lerp(1, _Width.z, behind);
                 #ifdef FFXU_MAP_FOG
                 // lane B501: where the fog volume stands in front of this floor/rim/gate pixel, it must not
-                // ghost through the wall — the aux w = -1 marks fog, and its depth (aux z) covers this pixel
+                // ghost through the wall — the aux w = negative mist strength marks fog, and its depth (aux z) covers this pixel
                 if (aux.w < -.5 && aux.z * 1.03 + 3 < i.pixel.y) discard;
                 c.a *= fogVis;
                 #endif

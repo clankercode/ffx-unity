@@ -105,8 +105,9 @@ even when FFXU's minimap is hidden.
   steep map tilts unrevealed geometry peeked over its top. Now the renderer draws an actual mist volume: one masked top
   quad at the room's top height, plus vertical walls down to the room's lowest point along every revealed/unrevealed
   cell edge (grid border counts as unrevealed), built in C# from the bitmap on each reveal batch and drawn into the
-  scene + aux targets after the room layers (aux w = -1 marks fog). The composite pass no longer paints a flat screen
-  veil: ink is suppressed where the nearest surface is fog, and `MapWalk`'s floor/rim/gates are discarded where the fog
+  scene + aux targets after the room layers (aux w = negative mist strength marks fog: the top writes
+  `-(1-fogVis)·.85`, the walls -1 when opaque). The composite pass no longer paints a flat screen
+  veil: ink fades out with the mist standing in front, and `MapWalk`'s floor/rim/gates are discarded where the fog
   volume stands in front of them, so nothing ghosts through a wall. Both looks share the volume (Classic crisp cells,
   Remastered the soft mask), and the reveal fade still animates it.
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
