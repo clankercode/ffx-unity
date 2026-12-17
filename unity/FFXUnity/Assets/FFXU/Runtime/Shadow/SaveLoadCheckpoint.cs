@@ -52,7 +52,9 @@ namespace FFXU.Shadow
                 _returnMap = state.ReturnMap;
                 _returnEntrance = state.ReturnEntrance;
                 c.Report.Note($"saveLoad: block sampled at update {c.Update}, {c.Update - c.RequestResultUpdate} after the answer");
-                CompareBlock(c.Report, at, state, c.Snapshot);
+                // B496: the native side answered a developer save, and by this update (the first after the answer)
+                // B490's rebuild has run on the frame the block was copied in, so the game's record is the rebuilt one
+                CompareBlock(c.Report, at, state, c.Snapshot, rebuilt: true);
                 return true;
             }
             // the room the load goes to: the first update after the answer with no map change under way
@@ -85,6 +87,9 @@ namespace FFXU.Shadow
         }
 
         /// <summary>Every field the snapshot's <c>Save</c> and <c>World</c> carry that the state block holds.</summary>
+        /// <param name="rebuilt">True on a developer-save boot, when native devboot.rs has run the game's load-path
+        /// rebuild (eiAbmParaGet, ending in MsSetSaveParamAll) on the party's records; the fields it writes are then
+        /// not compared with the file (lane B496).</param>
         public static void CompareBlock(ShadowReport r, in ShadowSample at, SaveState cs, Snapshot s, bool rebuilt = false)
         {
             var save = s.Save;
@@ -133,10 +138,25 @@ namespace FFXU.Shadow
                     r.Compare(at, "items.count", cs.ItemCount(slot), (byte)0, $"items[{slot}].count");
         }
 
+        /// <summary>Party fields that the developer-save boot's rebuild writes in <c>ply_save</c> (native devboot.rs:
+        /// MsSetSaveParam for all eighteen): the maximums and stats from bonus, grid and gear, the commands merged
+        /// from the grid, and current HP/MP clamped to the rebuilt maximums.</summary>
+        private static readonly (string Field, string Reason)[] RebuiltPartyFields =
+        {
+            ("party.maxHp", "the rebuild works max HP out from the sphere grid, bonus and gear (MsSetSaveParam); the file stores what was saved"),
+            ("party.maxMp", "the rebuild works max MP out from the sphere grid, bonus and gear (MsSetSaveParam); the file stores what was saved"),
+            ("party.stats", "the rebuild works the stats out from the sphere grid, bonus and gear (MsSetSaveParam); the file stores what was saved"),
+            ("party.commands", "the rebuild merges the sphere grid's commands into the record (MsSetSaveParam); the file stores what was saved"),
+            ("party.hp", "the rebuild clamps current HP to the rebuilt maximum (MsSetSaveParam)"),
+            ("party.mp", "the rebuild clamps current MP to the rebuilt maximum (MsSetSaveParam)"),
+        };
+
         public static void CompareParty(ShadowReport r, in ShadowSample at, SaveState cs, Save save, bool rebuilt = false)
         {
-            _ = rebuilt;
             r.Compare(at, "party.members", SaveState.PlyCount, save.Members.Count);
+            if (rebuilt)
+                foreach (var (field, reason) in RebuiltPartyFields)
+                    r.NotComparable(Id, field, reason);
             foreach (var m in save.Members)
             {
                 if (m.Index >= SaveState.PlyCount) continue;
@@ -144,11 +164,14 @@ namespace FFXU.Shadow
                 string path = $"party[{m.Index}]";
                 r.Compare(at, "party.name", cs.Name(m.Index).ToArray(), m.Name, path + ".name");
                 r.Compare(at, "party.joined", p.Joined, m.Joined, path + ".joined");
-                r.Compare(at, "party.hp", p.Hp, m.Hp, path + ".hp");
-                r.Compare(at, "party.mp", p.Mp, m.Mp, path + ".mp");
-                r.Compare(at, "party.maxHp", p.MaxHp, m.MaxHp, path + ".maxHp");
-                r.Compare(at, "party.maxMp", p.MaxMp, m.MaxMp, path + ".maxMp");
-                r.Compare(at, "party.stats", p.Stats.ToArray(), m.Stats, path + ".stats");
+                if (!rebuilt)
+                {
+                    r.Compare(at, "party.hp", p.Hp, m.Hp, path + ".hp");
+                    r.Compare(at, "party.mp", p.Mp, m.Mp, path + ".mp");
+                    r.Compare(at, "party.maxHp", p.MaxHp, m.MaxHp, path + ".maxHp");
+                    r.Compare(at, "party.maxMp", p.MaxMp, m.MaxMp, path + ".maxMp");
+                    r.Compare(at, "party.stats", p.Stats.ToArray(), m.Stats, path + ".stats");
+                }
                 r.Compare(at, "party.ap", p.Ap, m.Ap, path + ".ap");
                 r.Compare(at, "party.totalAp", p.TotalAp, m.TotalAp, path + ".totalAp");
                 r.Compare(at, "party.sphereLevels", p.SphereLevels, m.SphereLevels, path + ".sphereLevels");
@@ -156,7 +179,8 @@ namespace FFXU.Shadow
                 r.Compare(at, "party.limitChargeMax", p.LimitChargeMax, m.LimitChargeMax, path + ".limitChargeMax");
                 r.Compare(at, "party.weapon", p.Weapon, m.Weapon, path + ".weapon");
                 r.Compare(at, "party.armour", p.Armour, m.Armour, path + ".armour");
-                r.Compare(at, "party.commands", p.Commands.ToArray(), m.Commands, path + ".commands");
+                if (!rebuilt)
+                    r.Compare(at, "party.commands", p.Commands.ToArray(), m.Commands, path + ".commands");
                 r.Compare(at, "party.overdriveMode", p.OverdriveMode, m.OverdriveMode, path + ".overdriveMode");
                 r.Compare(at, "party.overdriveModes", p.OverdriveModes, m.OverdriveModes, path + ".overdriveModes");
             }
