@@ -11,6 +11,8 @@
 // span the room's full height, so from an oblique or top pose (omeg00, omeg01) their faces sit over revealed
 // ground far away in xz and painted right over the revealed corridor. The top also keeps the veil's everywhere
 // noise (no flat slab) at the veil's .85 strength, and the walls carry the same noisy fog shading, fading down.
+// Round 3: that ground-plane point comes from the pixel's NDC (see the Varyings note) — interpolating it
+// perspective-correctly buried the corridor at every oblique pose while the top pose looked right.
 Shader "Hidden/FFXU/Map/Fog"
 {
     Properties
@@ -32,7 +34,11 @@ Shader "Hidden/FFXU/Map/Fog"
         // volume draw without its discards, tinting every fragment by what its own ground lookup saw
         float _MapFogDiag;
         struct Attributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
-        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; float2 ndc : TEXCOORD4; };
+        // ndc must be noperspective: it is affine in screen space, so the default perspective-correct
+        // interpolation (which is affine in eye space) displaces it wherever clip.w varies across a triangle —
+        // a wall at an oblique pitch lands groundXZ tens of metres off and never discards over the corridor
+        // (round 3, found by the -diag tint: the shader's own ground lookup read unrevealed cells)
+        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; noperspective float2 ndc : TEXCOORD4; };
         struct Targets { float4 colour : SV_Target0; float4 aux : SV_Target1; };
         Varyings Vert(Attributes i)
         {
