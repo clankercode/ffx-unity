@@ -3324,6 +3324,50 @@ end)";
             view.Dispose();
         }
 
+        // Item 6, its review: the flag is keyed to the font cache's generation. The game's UI clears that cache when
+        // it goes (Ui): the assets are new and have no character, so a text is scanned and warmed again. A flag kept
+        // across that would leave every draw of the word to add its glyphs itself, on the frame the word is placed.
+        [Test]
+        public void AWarmTextIsWarmedAgainOnceTheFontCacheIsCleared()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-agen", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-agen").Running, Is.True, host.Find("wm-agen").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Visible = false; // declared, not drawn
+
+            double t = 1.0;
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL FORM"), Is.True, "the word is warm");
+            int added = ModFontRegistry.WatermarkCharactersAddedByWarm;
+            Assert.That(added, Is.GreaterThan(0));
+            long scans = view.WatermarkWarmScansForTest;
+            int generation = ModFontRegistry.WatermarkWarmGeneration;
+
+            ModFontRegistry.ClearCache();
+            Assert.That(ModFontRegistry.WatermarkWarmGeneration, Is.EqualTo(generation + 1), "a cleared cache is a new generation");
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL FORM"), Is.False, "the new asset has no character of the word");
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL FORM"), Is.True, "warmed again");
+            Assert.That(view.WatermarkWarmScansForTest, Is.GreaterThan(scans), "scanned again");
+            Assert.That(ModFontRegistry.WatermarkCharactersAddedByWarm, Is.EqualTo(added), "the same characters, on the new asset");
+            scans = view.WatermarkWarmScansForTest;
+            TickFrames(view, ref t, 120, 1280f, 720f);
+            Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "and then not again");
+
+            // A draw after it finds every glyph in place.
+            wm.Visible = true;
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.True, "the watermark is drawn");
+            Assert.That(ModFontRegistry.WatermarkCharactersAddedOnDraw, Is.Zero, "no draw had to add a glyph");
+            view.Dispose();
+        }
+
         private const string CountWatermarkMod = @"
 ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
 ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
