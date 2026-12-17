@@ -19,7 +19,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float _MaxDistance;
 
     struct BushAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
-    struct BushVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; };
+    struct BushVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };
 
     BushVaryings BushVert(BushAttributes i, uint svInstanceID : SV_InstanceID)
     {
@@ -28,7 +28,8 @@ Shader "Hidden/FFXU/Look/FloraBush"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
-        fade *= FloraViewFade(b.position, b.scale.y); // lane B295: never fills the camera's view
+        // Lane B531: no shrink near the camera; only a near-plane dither (placement keeps the path clear).
+        float nearKeep = FloraNearKeep(b.position, b.scale.y);
 
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
         float ca = cos(ang), sa = sin(ang);
@@ -49,6 +50,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
         rgb = FoliageShade(rgb, world, n, weight, b.seed, 1, .58, .72);
 
         o.world = world;
+        o.nearKeep = nearKeep;
         o.uv = isGrass ? float2(-1, 0) : i.uv;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
@@ -59,6 +61,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float4 BushFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float3 atlasCol = float3(1, 1, 1);
         if (i.uv.x >= 0)
         {
@@ -78,6 +81,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float4 BushDepthFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uv.x >= 0)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
@@ -88,6 +92,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float4 BushDepthNormalsFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uv.x >= 0)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);

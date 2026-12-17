@@ -119,6 +119,23 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private bool _frameBytesUnknown;
         private int _frameSteps;
         private bool _frameWorked, _frameBuilt;
+        // lane B488: of the floating bodies' steps in a measured frame, how many were asleep (nothing simulated for them)
+        private int _frameAsleep, _frameLimp;
+        private long _hookAsleep, _hookLimp;
+        // ... and of the steps that were simulated, why each was (RagdollSway.HeldStill .. HeldPusher)
+        private readonly int[] _frameHeld = new int[4];
+        private readonly long[] _hookHeld = new long[4];
+        /// <summary>Lane B488: the pushers in reach (awake), for what reaches a sleeping body. Refilled each update; no allocation once made.</summary>
+        private readonly List<RagdollRig> _awake = new();
+        /// <summary>Lane B488: whether the step being made has anything to simulate (a body awake, or on its way back).</summary>
+        private bool _simulate;
+        /// <summary>Lane B488: steps made with nothing to simulate since the last that stepped (the pushers are put where they moved to before the next).</summary>
+        private int _skipped;
+        /// <summary>
+        /// Lane B488 dev switch (<c>--ragdoll-sway=sim</c>): a settled underwater body stays awake and simulated, as before
+        /// B488, to set beside the sway it is drawn with.
+        /// </summary>
+        internal static bool SimulatedSway;
 
         // ---- for the checks ----
         public int Falls, Returns, Impulses, Rescues, Shoves, Stepped, Wakes;
@@ -271,6 +288,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // lane B345 dev switches: the medium (air, water; else the battle's own flag) and the joints' rest (fall: before B345)
             _forcedMedium = GameSettings.Arg("ragdoll-medium") is "air" or "water" ? GameSettings.Arg("ragdoll-medium") : null;
             RagdollRig.LegacyFallRest = GameSettings.Arg("ragdoll-rest") == "fall";
+            SimulatedSway = GameSettings.Arg("ragdoll-sway") == "sim";
             ConfigurePhysics();
         }
 
@@ -300,6 +318,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!Measure) { Before(world, view); return; }
             long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = _frameDriftTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
+            _frameAsleep = _frameLimp = 0;
+            System.Array.Clear(_frameHeld, 0, 4);
             _frameBytesUnknown = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
@@ -328,6 +348,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
+            _hookAsleep += _frameAsleep; _hookLimp += _frameLimp;
+            for (int i = 0; i < 4; i++) _hookHeld[i] += _frameHeld[i];
             if (_driftFrames < _driftMs.Length) _driftMs[_driftFrames++] = _frameDriftTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // B133 review: a build that cannot count makes the phase's bytes -1 ("not measurable"), never a fake 0
             if (_frameBytesUnknown || HookBytes < 0) HookBytes = HookBytesMost = -1;
@@ -417,6 +439,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 WatchRuns(world, view, s);
             }
             // the steps for the game time this update carried; the pushers move from where they were to the game's pose over them
+            // lane B488: a body asleep and swaying starts the update from where it was drawn at the end of the one before
+            if (steps > 0) foreach (var body in _bodies) body.Rig?.Begin();
             for (int k = 1; k <= steps; k++)
             {
                 long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -425,12 +449,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 foreach (var body in _bodies)
                     if (body.Rig is { } limp && !body.Returning && limp.Broken == null) { body.Age += RagdollClock.Step; limp.Ease(RagdollClock.Step); }
                 _waveTime += RagdollClock.Step;
+                _simulate = false;
                 Bounds();
+                // lane B488: every body asleep and swaying: nothing to step (a body wakes before anything reaches it)
+                if (!_simulate) { _skipped++; continue; }
+                if (_skipped > 0)
+                {
+                    // ... and the pushers followed their bones meanwhile: they are put where they were moved to, not swept there
+                    foreach (var pusher in _pushers.Values) pusher.Rig.Snap();
+                    _skipped = 0;
+                }
                 if (RagdollGuard.Verify) VerifyStep(s.Update, k);
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Physics.Simulate(RagdollClock.Step);
                 // what the step left must be fit for the next (lane B278): a rig that is not is dropped before it
-                foreach (var body in _bodies) body.Rig?.Validate();
+                foreach (var body in _bodies) SteppedBody(body);
                 if (Measure)
                 {
                     long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); _frameFollowTicks += t1 - t0; _frameStepTicks += t2 - t1; _frameSteps++;
@@ -533,6 +566,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return r;
         }
 
+        /// <summary>
+        /// Lane B488, for the checks: since the last call, of the steps the floating bodies were given, how many found each
+        /// asleep and swaying, how many there were, and of the rest why each was simulated (still settling, its joints'
+        /// limits easing, a wave coming, a pusher's capsules in reach); then counted afresh. No allocation.
+        /// </summary>
+        public (long Asleep, long Steps, long Still, long Easing, long Wave, long Pusher) TakeAsleep()
+        {
+            var r = (_hookAsleep, _hookLimp, _hookHeld[0], _hookHeld[1], _hookHeld[2], _hookHeld[3]);
+            _hookAsleep = _hookLimp = 0;
+            System.Array.Clear(_hookHeld, 0, 4);
+            return r;
+        }
+
         /// <summary>The game time of the moment drawn this frame, in seconds (one update behind the newest).</summary>
         private static float DrawnTime(Snapshot s, GameStateView view) =>
             view.Previous is { } prev && !view.Cut ? (float)(prev.GameTime + (s.GameTime - prev.GameTime) * view.Alpha) : (float)s.GameTime;
@@ -632,6 +678,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!world.SetOverride(a.Slot, body.Over)) { rig.Destroy(); return false; }
             Hold(view, s, a, body, world);
             _bodies.Add(body);
+            // lane B488: a body asleep and swaying near where this one fell (its capsules within reach of its) is woken where it
+            // is drawn, before it can land on it
+            float falling = Reach * rig.Size;
+            foreach (var other in _bodies)
+                if (!other.Returning && other.Rig is { Asleep: true } sleeper && rig.Gap(sleeper, falling) < falling) sleeper.Rouse();
             _justFell = true;
             Falls++;
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
@@ -779,8 +830,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             foreach (var body in _bodies)
             {
-                if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
-                var hips = rig.Parts[0].Body.position;
+                if (body.Rig is not { } rig || rig.Broken != null) continue;
+                // lane B488: on its way back it is stepped as it always was
+                if (body.Returning) { _simulate = true; continue; }
+                bool asleep = rig.Asleep;
+                var hips = rig.HipsNow;
                 var out_ = hips - _arenaCentre; out_.y = 0;
                 float d = out_.magnitude;
                 float floor = body.Floor;
@@ -791,13 +845,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     if (_terrainFloor != null && _terrainFloor.enabled)
                     {
                         body.Floor = floor = FloorAt(hips.x, hips.z, hips.y);
-                        if (hips.y >= floor - .25f * rig.Size) continue;
+                        if (hips.y >= floor - .25f * rig.Size) { if (!asleep) _simulate = true; continue; }
                     }
+                    // lane B488: one asleep and swaying goes back to being simulated, where it is drawn
+                    if (asleep) { rig.Rouse(); asleep = false; hips = rig.Parts[0].Body.position; }
                     // never sunk through: lifted back clear of the floor, still
                     float lift = RagdollFloor.RescueLift(floor, hips.y, rig.Lowest(), rig.Size);
-                    if (RagdollGuard.On && !(RagdollGuard.Finite(lift) && lift <= RagdollGuard.MostCoordinate)) continue;
+                    if (RagdollGuard.On && !(RagdollGuard.Finite(lift) && lift <= RagdollGuard.MostCoordinate)) { _simulate = true; continue; }
                     foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; }
                     Rescues++;
+                    _simulate = true;
                     continue;
                 }
                 var pull = Vector3.zero;
@@ -805,12 +862,23 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var medium = rig.Medium;
                 if (!medium.Water && Wake(body, rig, floor, this)) Wakes++;
                 if (hips.y > floor + medium.Ceiling * rig.Size) pull += Vector3.down * Gravity;
+                bool awake = true;
                 if (medium.Water)
                 {
                     long tf = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                    Float(body, rig, medium, hips.y - floor, CurrentClock, _waves, _waveTime);
-                    if (Measure) _frameDriftTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tf;
+                    // lane B488: asleep and swaying (no force, no step) or simulated, as the water and what reaches it decide
+                    awake = Water(body, rig, medium, hips, floor, CurrentClock, _waves, _waveTime, _awake);
+                    if (Measure)
+                    {
+                        _frameDriftTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tf;
+                        _frameLimp++;
+                        if (!awake) _frameAsleep++;
+                        else { int held = rig.Sway.Held; if ((uint)held < 4u) _frameHeld[held]++; }
+                    }
                 }
+                // lane B488: a body awake is simulated; nothing is given to a sleeping body
+                if (!awake) continue;
+                _simulate = true;
                 if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts)
                 {
@@ -895,7 +963,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 b.Floor = Mathf.Min(b.Floor, floorY);
                 b.Settled = false;
                 if (b.Rig is { } lyingRig)
+                {
+                    // lane B488: asleep and swaying, it wakes where it is drawn first
+                    lyingRig.Rouse();
                     foreach (var part in lyingRig.Parts) part.Body.WakeUp();
+                }
             }
         }
 
@@ -932,12 +1004,32 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // water either), so the bodies can sleep where they float; never while a current moves the water
             body.Settled = medium.Flow <= 0 && fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
             if (body.Settled) return;
+            if (!Forces(body, rig, medium, above, rising, at, clock, waves, now, out var push, out var tumble)) return;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var rb = rig.Parts[b].Body;
+                rb.AddForce(push, ForceMode.Acceleration);
+                if (b == 0 && tumble != Vector3.zero) rb.AddTorque(tumble, ForceMode.Acceleration);
+            }
+            // lane B488: how long it has floated about its rest height (a second of that, with nothing reaching it: it sleeps, Water)
+            rig.Sway.Calm = medium.Flow > 0 && medium.Settled(false, above, rising, rig.Size, body.Seed, Gravity) ? rig.Sway.Calm + RagdollClock.Step : 0;
+        }
+
+        /// <summary>
+        /// Lane B488: what the water gives a floating body for one step: <paramref name="push"/> (units/s²) on every body of the
+        /// rig and <paramref name="tumble"/> (rad/s²) on its hips, from the state Float reads (or a sleeping body's sway keeps:
+        /// <see cref="Rest"/>). The body's anchor follows <paramref name="at"/>. False when either is not one PhysX can take.
+        /// </summary>
+        internal static bool Forces(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above, float rising, Vector3 at, double clock, RagdollWaves? waves,
+            double now, out Vector3 push, out Vector3 tumble)
+        {
+            float fade = medium.Fade(body.Age);
             if (!body.Anchored) { body.Anchor = at; body.Anchored = true; }
             // the place it floats about follows it slowly (10 s): a push moves it for good, the current only sways it
             body.Anchor = Vector3.Lerp(body.Anchor, at, RagdollClock.Step / 10f);
             float lift = medium.Lift(above, rising, rig.Size, body.Seed, Gravity);
             var drift = fade > 0 ? medium.DriftAt(body.Age, body.Seed) * (fade * rig.Size) : Vector3.zero;
-            var tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Seed) * fade : Vector3.zero;
+            tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Seed) * fade : Vector3.zero;
             // the current comes in as the fall's own drift fades (it is the same water: no step where one hands over)
             var (flow, turn) = medium.Current(at, clock >= 0 ? clock : body.Age, body.Seed, rig.Size);
             float into = 1 - fade;
@@ -949,15 +1041,132 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 drift += waves.Push(at, body.Seed, now, out int reached, out spin);
                 if (reached > 0) { body.Pushes += reached; body.PushedSpeed = Mathf.Max(body.PushedSpeed, waves.LastSpeed); }
             }
-            var push = new Vector3(drift.x, lift + drift.y, drift.z);
+            push = new Vector3(drift.x, lift + drift.y, drift.z);
             tumble += spin;
-            if (RagdollGuard.On && (!RagdollGuard.Speed(push, RagdollGuard.MostSpeed) || !RagdollGuard.Speed(tumble, RagdollGuard.MostSpin))) return;
-            for (int b = 0; b < rig.Parts.Length; b++)
+            return !RagdollGuard.On || RagdollGuard.Speed(push, RagdollGuard.MostSpeed) && RagdollGuard.Speed(tumble, RagdollGuard.MostSpin);
+        }
+
+        /// <summary>
+        /// Lane B488: one step for a limp body floating in water, the way the director gives it. A body asleep stays so, drawn
+        /// swaying (<see cref="Rest"/>), unless something reaches it; one awake is simulated (<see cref="Float"/>), and it falls
+        /// asleep (<see cref="RagdollRig.Sleep"/>) once it has floated calmly about its rest height for
+        /// <see cref="RagdollSway.CalmSeconds"/> with nothing reaching it. True when PhysX has something to do for it (the body
+        /// is awake); false when it is asleep and swaying. <paramref name="pushers"/>: the pushers in reach (null: none).
+        /// </summary>
+        internal static bool Water(RagdollBody body, RagdollRig rig, in RagdollMedium medium, Vector3 hips, float floor, double clock, RagdollWaves? waves, double now,
+            List<RagdollRig>? pushers)
+        {
+            if (SimulatedSway) { Float(body, rig, medium, hips.y - floor, clock, waves, now); Shadow(body, rig, medium, hips, floor, clock, waves, now, pushers); return true; }
+            if (rig.Sway.Asleep) return !Rest(body, rig, medium, floor, clock, waves, now, pushers);
+            Float(body, rig, medium, hips.y - floor, clock, waves, now);
+            int held = RagdollSway.HeldStill;
+            if (rig.Sway.Calm >= RagdollSway.CalmSeconds)
             {
-                var rb = rig.Parts[b].Body;
-                rb.AddForce(push, ForceMode.Acceleration);
-                if (b == 0 && tumble != Vector3.zero) rb.AddTorque(tumble, ForceMode.Acceleration);
+                held = rig.Easing ? RagdollSway.HeldEasing : Stirred(body.Seed, rig, hips, now, waves, pushers);
+                if (held < 0) { rig.Sleep(); return false; }
             }
+            rig.Sway.Held = held;
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B488, only under <c>--ragdoll-sway=sim</c> (the self-test's comparison; nothing in the game runs it): beside the
+        /// body as it is simulated, the sway it would be drawn by had it fallen asleep. From the step it would have slept in
+        /// (what <see cref="Water"/> goes by: a calm second about its rest height, and nothing reaching it) the same water acts
+        /// on the hips as they would be drawn (<see cref="RagdollRig.ShadowStep"/>).
+        /// </summary>
+        private static void Shadow(RagdollBody body, RagdollRig rig, in RagdollMedium medium, Vector3 hips, float floor, double clock, RagdollWaves? waves, double now,
+            List<RagdollRig>? pushers)
+        {
+            if (rig.ShadowOn) { rig.ShadowStep(body, in medium, floor, clock, waves, now); return; }
+            if (rig.Sway.Calm < RagdollSway.CalmSeconds || rig.Easing || Stirred(body.Seed, rig, hips, now, waves, pushers) >= 0) return;
+            rig.ShadowStart();
+        }
+
+        /// <summary>
+        /// Lane B488: what reaches a body whose hips are at <paramref name="hips"/>: the front of a wave within
+        /// <see cref="RagdollWaves.Lead"/> of it (<see cref="RagdollSway.HeldWave"/>) or a pusher's capsules within reach of
+        /// its (<see cref="Reaches"/>, <see cref="RagdollSway.HeldPusher"/>), else <see cref="RagdollSway.HeldNone"/>. No allocation.
+        /// </summary>
+        internal static int Stirred(int seed, RagdollRig rig, Vector3 hips, double now, RagdollWaves? waves, List<RagdollRig>? pushers)
+        {
+            if (waves != null && waves.Coming(hips, seed, now, RagdollWaves.Lead)) return RagdollSway.HeldWave;
+            if (pushers == null) return RagdollSway.HeldNone;
+            for (int i = 0; i < pushers.Count; i++) if (Reaches(pushers[i], rig, hips)) return RagdollSway.HeldPusher;
+            return RagdollSway.HeldNone;
+        }
+
+        /// <summary>
+        /// Lane B488: how far a pusher's capsules may be from a floating body's, as a share of the pusher's size, for the body
+        /// to be kept awake: what two steps of a quick swing bring (four and a half body sizes a second: 81 units/s for an
+        /// 18-unit model), so the body is simulated where it is drawn before anything touches it. Measured between the
+        /// capsules as they stand (<see cref="RagdollRig.Gap"/>): the party's neighbours in its formation, and fiends a
+        /// little way off, keep no body awake. The hips are a cheap first test.
+        /// </summary>
+        internal const float Reach = .15f;
+
+        /// <summary>
+        /// Lane B488: whether a pusher in reach (following its bones) has any capsule within <see cref="Reach"/> of its size
+        /// of a floating body's (<paramref name="rig"/>'s) capsules, level: as the body is (<paramref name="hips"/>: its hips
+        /// as drawn). No allocation.
+        /// </summary>
+        internal static bool Reaches(RagdollRig other, RagdollRig rig, Vector3 hips)
+        {
+            if (!other.Awake || other.Parts.Length == 0 || rig.Parts.Length == 0) return false;
+            float reach = Reach * other.Size;
+            // the cheap test first: a model's size covers all its parts from its hips, so farther apart than the two sizes
+            // added and the reach, no capsule of one can be near the other's
+            var d = other.Parts[0].Target - hips;
+            d.y = 0;
+            float apart = other.Size + rig.Size + reach;
+            return d.sqrMagnitude <= apart * apart && other.Gap(rig, reach) < reach;
+        }
+
+        /// <summary>
+        /// Lane B488: one step for a body asleep where it floats: swayed by the same water Float would give it (<see cref="Forces"/>
+        /// at the hips as they are drawn), unless it must wake: a pusher's capsules within reach of its, a wave coming for it,
+        /// its joints' limits still easing, or no water. Then it wakes where it is drawn (<see cref="RagdollRig.Rouse"/>).
+        /// True when it stayed asleep.
+        /// </summary>
+        internal static bool Rest(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float floor, double clock, RagdollWaves? waves, double now,
+            List<RagdollRig>? pushers)
+        {
+            var sway = rig.Sway;
+            var hips = sway.Pivot + sway.Offset;
+            if (!medium.Water || rig.Easing || Stirred(body.Seed, rig, hips, now, waves, pushers) >= 0)
+            {
+                rig.Rouse();
+                return false;
+            }
+            if (Forces(body, rig, medium, hips.y - floor, sway.Speed.y, hips, clock, waves, now, out var push, out var tumble))
+            {
+                rig.Swayed(in medium, push, tumble);
+                if (RagdollGuard.On && !RagdollGuard.Turn(rig.Sway.Turn)) rig.Sway.Turn = rig.Sway.WasTurn;
+                if (RagdollGuard.On && !RagdollGuard.Place(rig.Sway.Offset)) rig.Sway.Offset = rig.Sway.WasOffset = Vector3.zero;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// After a physics step: what the step left must be fit for the next (lane B278). Lane B488: a body that slept and does
+        /// not any more was woken by a touch: it is put where it was drawn (<see cref="RagdollRig.Roused"/>).
+        /// </summary>
+        internal static void SteppedBody(RagdollBody body)
+        {
+            if (body.Rig is not { } rig) return;
+            if (rig.Sway.Asleep) rig.Roused();
+            else rig.Validate();
+        }
+
+        /// <summary>
+        /// Lane B488: the kick a blast gives one body (every body of it <paramref name="kick"/> as a change of speed, its hips
+        /// <paramref name="tumble"/>). A body asleep and swaying wakes where it is drawn first.
+        /// </summary>
+        internal static void Kick(RagdollRig rig, Vector3 kick, Vector3 tumble)
+        {
+            rig.Rouse();
+            foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
+            rig.Parts[0].Body.AddTorque(tumble, ForceMode.VelocityChange);
         }
 
         /// <summary>
@@ -1164,7 +1373,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (travels && !isDirect) continue;
                 float bodySpeed = isDirect ? speed : (splashSpeed >= 0f ? splashSpeed : speed);
                 if (bodySpeed <= 0f) continue;
-                var hipsPos = rig.Parts[0].Body.position;
+                // lane B488: as drawn (a body asleep and swaying is drawn from where its bodies sleep)
+                var hipsPos = rig.HipsNow;
                 var d = hipsPos - at; d.y = 0;
                 float distance = d.magnitude;
                 if (!isDirect && distance > reach) continue;
@@ -1172,9 +1382,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 float falloff = isDirect ? 1f : 1 - .6f * distance / reach;
                 var kick = (dir + Vector3.up * .55f).normalized * (bodySpeed * falloff);
                 if (RagdollGuard.On && !RagdollGuard.Speed(kick, RagdollGuard.MostSpeed)) continue;
-                foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
                 // a tumble: the trunk spins about the axis across the push, and the joints carry the rest along
-                rig.Parts[0].Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (5f * falloff), ForceMode.VelocityChange);
+                Kick(rig, kick, Vector3.Cross(Vector3.up, dir) * (5f * falloff));
                 body.Pushes++;
                 body.PushedSpeed = Mathf.Max(body.PushedSpeed, kick.magnitude);
                 loggedSpeed = Mathf.Max(loggedSpeed, bodySpeed);
@@ -1227,6 +1436,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 pusher.Reach(near);
             }
             DropBroken(world);
+            // lane B488: the ones in reach, for what reaches a sleeping body (steps until the next update)
+            _awake.Clear();
+            foreach (var pair in _pushers) if (pair.Value.Rig.Awake) _awake.Add(pair.Value.Rig);
             if (built) Physics.SyncTransforms();
             return built;
         }
@@ -1294,7 +1506,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var body in _bodies)
             {
                 if (body.Rig is not { } rig) continue;
-                var d = rig.Parts[0].Body.position - p; d.y = 0;
+                var d = rig.HipsNow - p; d.y = 0;
                 if (d.sqrMagnitude < reach * reach) return true;
             }
             return false;
@@ -1655,6 +1867,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private void Rise(StateView3D world, GameStateView view, Snapshot s, Actor a, RagdollBody body, float now)
         {
             if (body.Rig is not { } rig) { Release(world, body); return; }
+            // lane B488: asleep and swaying, it is woken where it is drawn (from here the way back is stepped as it always was)
+            rig.Rouse();
             // the pose it lies in, each bone in its parent's space, about the root where it lies
             for (int i = 0; i < body.Bones.Length; i++)
             {

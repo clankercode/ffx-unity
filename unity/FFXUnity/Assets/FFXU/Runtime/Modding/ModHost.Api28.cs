@@ -248,9 +248,11 @@ namespace FFXU.Modding
                 ev.Set("game_time", DynValue.NewNumber(gameTime));
                 m.Args1[0] = ReadOnly(m, ev, "mix_used");
                 int n = list.Count;
+                bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, m.Args1, EventBudgetMs, "mix_used");
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                    else emptied = true;
+                DropEmptied(m, list, emptied);
             }
         }
 
@@ -264,6 +266,18 @@ namespace FFXU.Modding
             m.Args2[0] = DynValue.NewNumber(Math.Round(x));
             m.Args2[1] = DynValue.NewNumber(Math.Round(y));
             Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
+        }
+
+        /// <summary>Lane B506 (API 50): the player finished resizing a resizable window to (<paramref name="w"/>, <paramref name="h"/>).
+        /// The size is kept on the window (the view re-lays it out) and remembered with its place like a drag is;
+        /// the elements are the mod's own, so no Lua runs for a resize.</summary>
+        public void WindowResized(ModWindow win, float w, float h)
+        {
+            if (win.Remember) RememberSize(win.ModId, win.Id, w, h);
+            win.HasSize = true;
+            win.SizeW = w;
+            win.SizeH = h;
+            win.LayoutDirty = true;
         }
 
         /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>

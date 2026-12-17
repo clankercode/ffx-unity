@@ -227,10 +227,9 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public readonly Dictionary<int, Transform> AllBones = new();
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
-            public Animation.RetargetClipPose? RetargetClip;
-            public Transform[][] Hang = Array.Empty<Transform[]>();
-            public UI.PartyPicker.PartyPickerStage.BodyCapsule[] Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
-            public UI.PartyPicker.PartyPickerStage.PosedCapsule[] BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            /// <summary>Lane B511: the portrait's figure by the rules every menu shares (null on the model's own skeleton).</summary>
+            public UI.MenuFigure? Figure;
+            public Animation.RetargetClipPose? RetargetClip => Figure?.Retarget;
         }
 
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
@@ -986,18 +985,9 @@ namespace FFXU.Runtime
                 : null;
             if (rig != null && shownMap != null)
             {
-                bool foreign = WalkModel.IsCrossCharacter(n.GameModel, n.Model);
-                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f,
-                    ownMotions: !foreign);
-                // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
-                if (foreign)
-                {
-                    var taken = new HashSet<int>();
-                    foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
-                    chainSpecs.AddRange(Animation.ClothChainDriver.UnmappedClothSpecs(driver, rig,
-                        Animation.ClothChainDriver.ClothSkinnedBones(n.Instance!.Parts, driver), taken));
-                }
-                n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
+                // lane B511: the menus build their figures' chains through this same rule (UI.MenuFigure)
+                n.ClothChains = Animation.ClothChainDriver.CreateRetargeted(driver, n.GameModel, n.Model, shownMap, rig,
+                    n.Instance!.Parts, n.MappedView);
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "
                     + $"cloth={n.Instance.Cloth.Count}, chains={n.ClothChains?.ChainCount ?? 0})");
@@ -2191,8 +2181,9 @@ namespace FFXU.Runtime
                     _reserveHolderNodes.Add(a.Slot);
                     if (!_noHiddenParts)
                     {
-                        ulong rMask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(
-                            n.GameModel, n.Model, ReserveHiddenMask(a.Slot, n.GameModel));
+                        // lane B511: the reserve portrait's parts by the menus' one rule (its actor is always in the battle)
+                        ulong rMask = UI.MenuFigure.PartsMask(_hidden.Mask(a.Slot), n.GameModel, n.Model,
+                            _reserveWeaponPlaced.Contains(a.Slot) && string.Equals(n.GameModel, "c007", StringComparison.OrdinalIgnoreCase));
                         n.HiddenApplied = _hidden.Apply(n.Instance!, rMask, n.HiddenApplied);
                     }
                     bool reserveStoneForce = n.StoneMeshSwaps != ClassicLibrary.MeshSwaps
@@ -2229,11 +2220,8 @@ namespace FFXU.Runtime
                             if (cache.RetargetClip != null)
                             {
                                 posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
-                                if (cache.Hang.Length > 0)
-                                {
-                                    UI.PartyPicker.PartyPickerStage.PoseBody(cache.Body, cache.BodyPosed);
-                                    UI.PartyPicker.PartyPickerStage.HangChains(cache.Hang, cache.BodyPosed);
-                                }
+                                // review B511: the idle clock wraps at the loop's end: one step across the seam, not a cut
+                                cache.Figure!.AfterPose(seconds, (float)idle.Length);
                             }
                             else
                             {
@@ -2685,6 +2673,12 @@ namespace FFXU.Runtime
             {
                 var n = kv.Value;
                 if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
+                // review (B511): a reserve portrait's chains are its figure's, stepped by the pose clock (MenuFigure.AfterPose).
+                // The holder has no frame of its own here, and the world only ran while another actor had chains, so the
+                // chains stepped twice a frame or once by what else was in the battle. A holder without a figure (the
+                // identity rig seam) keeps the world's step, as before the lane.
+                if (_reserveHolderNodes.Contains(kv.Key)
+                    && _reserveHolderCache.TryGetValue(kv.Key, out var reserve) && reserve.Figure?.Chains != null) continue;
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
         }
@@ -4231,28 +4225,17 @@ namespace FFXU.Runtime
                 cache.AllBones[57] = b57;
                 cache.ExtraBones.Add((b57, 57));
             }
-            cache.RetargetClip = null;
-            cache.Hang = Array.Empty<Transform[]>();
-            cache.Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
-            cache.BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            cache.Figure = null;
             if (holder.Bones?.Retarget is { Rig: { Identity: false } rig })
             {
-                cache.RetargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
-                if (cache.RetargetClip != null && _library != null)
+                var retargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
+                if (retargetClip != null && _library != null)
                 {
                     var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
-                    if (shownMap != null)
-                    {
-                        cache.Hang = Animation.RetargetClipPose.UnmappedRigChains(shownMap, cache.AllBones, holder.Bones, rig);
-                        if (cache.Hang.Length > 0)
-                        {
-                            cache.Body = UI.PartyPicker.PartyPickerStage.ClearOfChains(
-                                UI.PartyPicker.PartyPickerStage.BodyCapsules(holder.Instance), cache.Hang);
-                            cache.BodyPosed = cache.Body.Length > 0
-                                ? new UI.PartyPicker.PartyPickerStage.PosedCapsule[cache.Body.Length]
-                                : Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
-                        }
-                    }
+                    // lane B511: by the menus' one rule; the holder's own field driver is stepped by the figure (AfterPose),
+                    // review B511: the world passes this holder over (TickReplacementCloth), so its chains move once a frame
+                    cache.Figure = UI.MenuFigure.OnRig(holder.GameModel, holder.Model, holder.Instance, holder.Bones!, retargetClip,
+                        rig, shownMap, Array.Empty<Transform[]>(), holder.ClothChains);
                 }
             }
             return cache;
@@ -4272,16 +4255,89 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Lane B284: the models of reserve holder <paramref name="slot"/> to cut away: the game's hidden parts, and
-        /// Rikku's (c007) forearm, model 1, while her claw is on it (the game's <c>MsHideArm(6, 1)</c>, as
-        /// <see cref="UI.PartyPicker.PartyPickerStage"/> does).
+        /// Lane B511, for menus (<see cref="UI.MenuFigure.PartsMask"/>): the game's hidden models of the character with game
+        /// model <paramref name="gameModel"/> as the field draws it (its own actor's), or null when none is in the room.
+        /// No allocation.
         /// </summary>
-        private ulong ReserveHiddenMask(ushort slot, string gameModel)
+        internal ulong? LiveHiddenMask(string gameModel) =>
+            TryLiveActor(gameModel, out ushort slot, out _) ? (_noHiddenParts ? 0UL : _hidden.Mask(slot)) : (ulong?)null;
+
+        /// <summary>
+        /// Review B511, the picker's census (<see cref="UI.PartyPicker.PartyPickerStage.PartsCensus"/>): the character with
+        /// game model <paramref name="gameModel"/> as the field draws it: the game's hidden models (<paramref name="game"/>),
+        /// the model it is shown on (<paramref name="model"/>) and that instance, by the same choice
+        /// <see cref="LiveHiddenMask"/> makes. False when none is in the room. No allocation.
+        /// </summary>
+        internal bool TryHiddenParts(string gameModel, out ulong game, out string model, out ClassicLibrary.Instance? instance)
         {
-            ulong mask = _hidden.Mask(slot);
-            if (_reserveWeaponPlaced.Contains(slot) && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
-                mask |= 1UL << 1;
-            return mask;
+            if (TryLiveActor(gameModel, out ushort slot, out var n))
+            {
+                game = _noHiddenParts ? 0UL : _hidden.Mask(slot);
+                model = n.Model;
+                instance = n.Instance;
+                return true;
+            }
+            game = 0UL;
+            model = "";
+            instance = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B511, review B511: the field's actor of game model <paramref name="gameModel"/>: one drawn now (its root
+        /// active: on screen, kept for a portrait) before any other, so a second, hidden actor of the same model (a
+        /// stand-in) never answers for the character the player sees; else the first one staged. The hidden-parts switch
+        /// is not looked at here (<see cref="TryHiddenParts"/> answers the field's none then).
+        /// </summary>
+        private bool TryLiveActor(string gameModel, out ushort slot, out ActorNode n)
+        {
+            slot = 0;
+            n = null!;
+            ActorNode? staged = null;
+            foreach (var kv in _actors)
+            {
+                var a = kv.Value;
+                if (a.Instance == null || !string.Equals(a.GameModel, gameModel, StringComparison.OrdinalIgnoreCase)) continue;
+                if (a.Root is { activeInHierarchy: true }) { slot = kv.Key; n = a; return true; }
+                if (staged == null) { staged = a; slot = kv.Key; }
+            }
+            if (staged == null) return false;
+            n = staged;
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B511, for the checks: every staged character's slot, model (and shown model), the game's hidden models and
+        /// those applied, its submeshes by model id (<see cref="UI.PartyPicker.PartyPickerStage.PartsOf"/>) and how many
+        /// chains its driver moves. Allocates.
+        /// </summary>
+        internal string HiddenPartsReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.Instance == null) continue;
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(kv.Key).Append(' ').Append(n.GameModel);
+                if (!string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase)) sb.Append('>').Append(n.Model);
+                sb.Append(" hidden ").Append(HiddenParts.Describe(_hidden.Mask(kv.Key)))
+                    .Append(" applied ").Append(HiddenParts.Describe(n.HiddenApplied))
+                    .Append(" parts [").Append(UI.PartyPicker.PartyPickerStage.PartsOf(n.Instance)).Append(']')
+                    .Append(" chains ").Append(n.ClothChains?.ChainCount ?? 0);
+                // lane B511: the field's chain angles, to compare with a menu figure's (PartyPickerStage.ModelsReport)
+                if (n.ClothChains != null && n.Bones != null && n.Instance != null && _library != null)
+                {
+                    var shownMap = Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true));
+                    if (shownMap != null)
+                    {
+                        var reportBones = new Dictionary<int, Transform>();
+                        UI.PartyPicker.PartyPickerStage.IndexBones(reportBones, n.Instance.Root.transform);
+                        sb.Append(UI.PartyPicker.PartyPickerStage.ChainAngles(shownMap, reportBones, n.Bones));
+                    }
+                }
+            }
+            return sb.ToString();
         }
 
         /// <summary>
