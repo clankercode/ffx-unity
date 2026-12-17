@@ -544,16 +544,17 @@ namespace FFXU.Runtime.UI.Arena
                 _nextBtn.style.visibility = _model.HasNextPage ? Visibility.Visible : Visibility.Hidden;
             }
 
-            string back = Text.ButtonGlyphs.Label(Text.GameButton.Cross) + "/Esc: Back";
-            string hint = _model.FooterHint.Length > 0
-                ? _model.FooterHint
-                : (showArticle
-                    ? back
-                    : "Arrows/D-pad: Select  ·  Enter/Click: Confirm  ·  " + back);
-            Ui.Text(_hint, hint);
+            // lane B509: the game's own hint is a game text; FFXU's is a template (Ui.Hint names its keys for the
+            // player's device and bindings, as the ButtonGlyphs labels did, and draws each as a badge)
+            if (_model.FooterHint.Length > 0) Ui.Text(_hint, _model.FooterHint);
+            else Ui.Hint(_hint, showArticle ? FooterBackHint : FooterArticleHint);
 
             ApplyDialog();
         }
+
+        // lane B509: FFXU's own footer hints, templates whose tokens Ui.Hint names for the device and the bindings
+        private const string FooterBackHint = "[Cross]/[Esc]: Back";
+        private const string FooterArticleHint = "[Arrows]: Select  ·  [Enter]/Click: Confirm  ·  [Cross]/[Esc]: Back";
 
         private void ApplyAreas()
         {

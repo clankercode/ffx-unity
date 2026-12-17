@@ -24,6 +24,10 @@ namespace FFXU.Runtime.UI.Shop
     {
         private const uint ShopMask = 0x3000u; // slot 0xc weapon shop (0x1000) | slot 0xd item shop (0x2000)
         private const float StickDeadzone = 0.55f;
+        // lane B509: the hints of FFXU's own, templates whose keys are tokens (Ui.Hint names them for the player's
+        // device and bindings and draws each as a badge)
+        private const string ShopHint = "Click to select  ·  Click again or [Confirm] to confirm  ·  [Back] back";
+        private const string DialogSelectHint = "[↑]/[↓] Select  ·  [Confirm] Confirm  ·  [Back] Cancel";
 
         private readonly VisualElement _layer, _panel, _listHost, _detailTop, _compareBox;
         private readonly VisualElement _modalScrim, _qtyCard, _dialogCard;
@@ -46,6 +50,9 @@ namespace FFXU.Runtime.UI.Shop
 
         // Confirm / Notice modal controls.
         private readonly Label _dialogPrompt, _dialogSummary, _dialogHint;
+        // lane B509: the lines while a marked batch sells (the count in them moves), made again only when it does
+        private string _batchHint = "", _batchHelp = "", _sellMarkedHint = "";
+        private int _batchHintSold = -1, _batchHintTotal = -1, _sellMarkedHintCount = -1;
         private readonly Button _dialogYes, _dialogNo;
 
         private readonly ShopState _state = new ShopState();
@@ -264,7 +271,7 @@ namespace FFXU.Runtime.UI.Shop
             Ui.Show(_sellMarkedBtn, false);
             actionRow.Add(_sellMarkedBtn);
 
-            _hint = Ui.Label(detailBottom, "shop-hint", "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+            _hint = Ui.Label(detailBottom, "shop-hint", "");
 
             // ---- Footer Help Line ----
             var footer = new VisualElement { name = "shop-footer" };
@@ -308,7 +315,7 @@ namespace FFXU.Runtime.UI.Shop
             _qtyCancel = MakeModalButton(qtyButtons, "shop-qty-cancel", "Cancel", () => OnQtyTap(ShopDriver.ScanCancel));
             _qtyConfirm = MakeModalButton(qtyButtons, "shop-qty-confirm", "Confirm", () => OnQtyTap(ShopDriver.ScanConfirm));
             _qtyConfirm.AddToClassList("shop-modal-btn-selected");
-            Ui.Label(_qtyCard, "shop-modal-hint", "←/→ ±1  ·  ↑/↓ ±10  ·  Enter Confirm  ·  Esc Cancel");
+            Ui.Hint(Ui.Label(_qtyCard, "shop-modal-hint", ""), "[←]/[→] ±1  ·  [↑]/[↓] ±10  ·  [Confirm] Confirm  ·  [Back] Cancel");
 
             // Confirm / Notice Card.
             _dialogCard = Ui.Panel(_modalScrim, "shop-dialog-card");
@@ -325,7 +332,8 @@ namespace FFXU.Runtime.UI.Shop
             _dialogYes = MakeModalButton(dlgButtons, "shop-dialog-yes", "Yes", () => OnDialogClick(true));
             _dialogNo = MakeModalButton(dlgButtons, "shop-dialog-no", "No", () => OnDialogClick(false));
             GameYesNo.Stack(dlgButtons);
-            _dialogHint = Ui.Label(_dialogCard, "shop-modal-hint", "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
+            _dialogHint = Ui.Label(_dialogCard, "shop-modal-hint", "");
+            Ui.Hint(_dialogHint, DialogSelectHint);
 
             Ui.Show(_qtyCard, false);
             Ui.Show(_dialogCard, false);
@@ -971,8 +979,19 @@ namespace FFXU.Runtime.UI.Shop
                 if (_dialogNo.text != "No") _dialogNo.text = "No";
                 _dialogYes.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(true, _ownModalCursor));
                 _dialogNo.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(false, _ownModalCursor));
-                Ui.Text(_dialogHint, "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
+                Ui.Hint(_dialogHint, DialogSelectHint);
             }
+        }
+
+        /// <summary>Lane B509: the footer's and the help line's templates while a marked batch sells.</summary>
+        private void BuildBatchHints()
+        {
+            int sold = _driver.BatchSoldCount, total = _driver.BatchTotalPlanned;
+            if (_batchHint.Length > 0 && sold == _batchHintSold && total == _batchHintTotal) return;
+            _batchHintSold = sold;
+            _batchHintTotal = total;
+            _batchHint = $"Selling marked gear ({sold}/{total})  ·  [Back] cancel";
+            _batchHelp = $"Selling marked gear ({sold}/{total})… press [Back] to cancel.";
         }
 
         private void Hide(uint gil)
@@ -1086,6 +1105,7 @@ namespace FFXU.Runtime.UI.Shop
 
             bool showSellMarked = _model.IsWeaponShop && _model.ActiveTab == 1;
             Ui.Show(_sellMarkedBtn, showSellMarked);
+            if (_driver.SellingBatch) BuildBatchHints();
             if (showSellMarked)
             {
                 string sellMarkedText = _model.SellMarkedCount > 0
@@ -1093,24 +1113,32 @@ namespace FFXU.Runtime.UI.Shop
                     : "Sell Marked";
                 if (_sellMarkedBtn.text != sellMarkedText) _sellMarkedBtn.text = sellMarkedText;
                 _sellMarkedBtn.SetEnabled(_model.SellMarkedCount > 0 && _model.Page == ShopPage.SellList && !_driver.SellingBatch);
-                string keyName = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.EquipMark));
-                Ui.Text(_hint, _driver.SellingBatch
-                    ? $"Selling marked gear ({_driver.BatchSoldCount}/{_driver.BatchTotalPlanned})  ·  Esc cancel"
-                    : _model.SellMarkedCount > 0
-                        ? $"Click to select  ·  Enter confirm  ·  {keyName} Sell Marked ({_model.SellMarkedCount})  ·  Esc back"
-                        : "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+                if (_driver.SellingBatch) Ui.Hint(_hint, _batchHint);
+                else
+                {
+                    int marked = _model.SellMarkedCount;
+                    if (marked > 0)
+                    {
+                        if (marked != _sellMarkedHintCount)
+                        {
+                            _sellMarkedHintCount = marked;
+                            _sellMarkedHint = $"Click to select  ·  [Confirm] confirm  ·  [Mark] Sell Marked ({marked})  ·  [Back] back";
+                        }
+                        Ui.Hint(_hint, _sellMarkedHint);
+                    }
+                    else Ui.Hint(_hint, ShopHint);
+                }
             }
             else
             {
-                Ui.Text(_hint, "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+                Ui.Hint(_hint, ShopHint);
             }
 
-            string help = _driver.SellingBatch
-                ? $"Selling marked gear ({_driver.BatchSoldCount}/{_driver.BatchTotalPlanned})… press Esc to cancel."
-                : _model.HelpText.Length > 0
-                    ? _model.HelpText
-                    : (_model.CommandFocused ? "Choose Buy, Sell, or Exit." : "Select an item to inspect or confirm.");
-            Ui.Text(_help, help);
+            // the footer's help line: the game's help text while it has one, FFXU's own line otherwise (a hint template)
+            if (_driver.SellingBatch) Ui.Hint(_help, _batchHelp);
+            else Ui.Text(_help, _model.HelpText.Length > 0
+                ? _model.HelpText
+                : (_model.CommandFocused ? "Choose Buy, Sell, or Exit." : "Select an item to inspect or confirm."));
 
             // Modals.
             if (_ownModal != OwnModalKind.None)
@@ -1150,14 +1178,14 @@ namespace FFXU.Runtime.UI.Shop
                     if (_dialogNo.text != _model.DialogNoLabel) _dialogNo.text = _model.DialogNoLabel;
                     _dialogYes.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(true, _model.DialogCursor));
                     _dialogNo.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(false, _model.DialogCursor));
-                    Ui.Text(_dialogHint, "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
+                    Ui.Hint(_dialogHint, DialogSelectHint);
                 }
                 else
                 {
                     Ui.Show(_dialogNo, false);
                     if (_dialogYes.text != "OK") _dialogYes.text = "OK";
                     _dialogYes.EnableInClassList("shop-modal-btn-selected", true);
-                    Ui.Text(_dialogHint, "Enter / Esc Close");
+                    Ui.Hint(_dialogHint, "[Confirm] / [Back] Close");
                 }
             }
         }
