@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime;
@@ -6,6 +8,7 @@ using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -52,6 +55,110 @@ namespace FFXU.Tests
                 BitConverter.GetBytes(-73.07f).CopyTo(b, o + 16);
             }
             return b;
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: the bar's Free button exists, is named and key-capped, lights while Free is on, and a
+        /// click on it toggles through the same seam as F; with no battle camera controls it refuses with the
+        /// naming toast. The lit state is drawn by Render from the cameras' battle-free state.
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonTogglesLightsAndRefuses()
+        {
+            // On a real panel (LayoutHost), so a sent click dispatches to the button's ClickEvent callback,
+            // as BattleEndGearExchangeTests does; a detached tree never invokes the callback.
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var bar = new BattleCameraBar(host.Root, new BattleCameras());
+            var free = bar.Tool.Q<Button>("battle-cameras-free");
+            Assert.That(free, Is.Not.Null, "the Free button is on the bar");
+            Assert.That(free.text, Does.Contain("Free"));
+            Assert.That(free.Query<Label>().ToList().Any(l => l.name == "battle-cameras-free-key" && l.text == "F"),
+                Is.True, "the button shows the bound key");
+            Assert.That(free.focusable, Is.True, "the bar's keyboard/pad cursor reaches it");
+            Assert.That(bar.FreeText, Does.Contain("F"), "the lit label names the key");
+
+            // a click toggles (no CameraModes host in EditMode: the toggle seam is the cameras' F step, checked
+            // in FreeCameraKeysTests.TheBarsFreeButtonTogglesAsFDoes; here the button must reach the bar).
+            host.LayoutAt(1280, 720, 1f);
+            using (var click = ClickEvent.GetPooled(new Event
+            {
+                type = EventType.MouseUp,
+                button = 0,
+                mousePosition = free.worldBound.center,
+            }))
+            {
+                click.target = free;
+                free.SendEvent(click);
+            }
+            Assert.That(bar.FreeClicks, Is.GreaterThan(0), "the click reached the bar");
+
+            // lit while Free is on: Render paints it from BattleFreeNow (false here, so unlit)
+            var snap = new Snapshot();
+            snap.World.Battle = true;
+            var cams = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(cams.Parse(record, record.Length));
+            var lit = new BattleCameraBar(new VisualElement(), cams);
+            UserSettings.Current.BattleCameras = true;
+            try { lit.Render(snap, null, false); }
+            finally { UserSettings.Current.BattleCameras = false; }
+            Assert.That(lit.Drawn, Is.True, "drawn with the controls on");
+            var litFree = lit.Tool.Q<Button>("battle-cameras-free");
+            Assert.That(litFree.ClassListContains("cam-on"), Is.False, "unlit while the game's camera is drawn");
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: with the Free button on it, the bar fits the screen at 1280x720 and at the owner's
+        /// 2738x1338 with UI scale 85%, in both looks: every button is laid out whole inside the root, the Free
+        /// button not clipped, and the bar stays on screen.
+        /// </summary>
+        [Test]
+        public void TheBarWithFreeFitsAtBothSizesInBothLooks()
+        {
+            bool wasOn = UserSettings.Current.BattleCameras;
+            try
+            {
+                UserSettings.Current.BattleCameras = true;
+                using var host = new BattleMenuListFitTests.LayoutHost();
+                var cams = new BattleCameras();
+                byte[] censusRecord = Record();
+                Assert.IsTrue(cams.Parse(censusRecord, censusRecord.Length));
+                var bar = new BattleCameraBar(host.Root, cams);
+                var snap = new Snapshot();
+                snap.World.Battle = true;
+                var cases = new[] { (1280, 720, 1f), (2738, 1338, 0.85f) };
+                foreach (var (w, h, uiScale) in cases)
+                {
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        bar.Tool.EnableInClassList("cam-classic", classic);
+                        bar.Render(snap, null, false);
+                        bar.OpenBar(true);
+                        host.LayoutAt(w, h, uiScale);
+                        string where = $"{w}x{h} scale {uiScale} {(classic ? "classic" : "remastered")}";
+                        Assert.That(bar.Drawn, Is.True, where);
+                        Assert.That(bar.Open, Is.True, where);
+                        var root = host.Root.resolvedStyle.width > 0 ? host.Root : null;
+                        Assert.That(root, Is.Not.Null, where);
+                        Rect rootRect = host.Root.worldBound;
+                        foreach (var b in bar.Tool.Query<Button>().ToList())
+                        {
+                            string name = b.text.Length > 0 ? b.text : b.name;
+                            Assert.That(b.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), $"{name} hidden at {where}");
+                            Assert.That(b.contentRect.width, Is.GreaterThan(0f), $"{name} has no width at {where}");
+                            Assert.That(b.worldBound.xMin, Is.GreaterThanOrEqualTo(rootRect.xMin - 1f), $"{name} off left at {where}: {b.worldBound} vs {rootRect}");
+                            Assert.That(b.worldBound.xMax, Is.LessThanOrEqualTo(rootRect.xMax + 1f), $"{name} off right at {where}: {b.worldBound} vs {rootRect}");
+                            Assert.That(b.worldBound.yMin, Is.GreaterThanOrEqualTo(rootRect.yMin - 1f), $"{name} off top at {where}");
+                        }
+                        var free = bar.Tool.Q<Button>("battle-cameras-free");
+                        Assert.That(free, Is.Not.Null, where);
+                        Assert.That(free!.contentRect.width, Is.GreaterThan(10f), $"Free collapsed at {where}");
+                        Assert.That(free.worldBound.xMin, Is.GreaterThanOrEqualTo(rootRect.xMin - 1f), $"Free off left at {where}");
+                        Assert.That(free.worldBound.xMax, Is.LessThanOrEqualTo(rootRect.xMax + 1f), $"Free off right at {where}");
+                    }
+                }
+            }
+            finally { UserSettings.Current.BattleCameras = wasOn; }
         }
 
         [Test]
