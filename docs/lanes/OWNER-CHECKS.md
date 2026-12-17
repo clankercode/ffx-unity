@@ -3200,7 +3200,7 @@ will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master,
 empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
 locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
-(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+(c) Pause and Resume. Owner 12-18: the Stop notice says "Stopped" (fix in B529 autofill-sweep-legs, next build with it).
 
 ### 457. B516 magic-urn-helper: which Magic Urn is right
 Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
