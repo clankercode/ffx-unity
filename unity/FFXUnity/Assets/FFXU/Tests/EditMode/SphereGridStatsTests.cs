@@ -101,6 +101,29 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void PanelStartsCollapsedAndTypeRowsExpandIndependently()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            Assert.That(view.StatsPanelOpen, Is.False, "collapsed by default");
+            var strength = view.StatsTypeRowForTest("Strength");
+            Assert.That(strength, Is.Not.Null);
+            Assert.That(view.StatsTypeExpandedForTest("Strength"), Is.False);
+            view.ToggleStatsTypeForTest("Strength");
+            view.ToggleStatsTypeForTest("HP");
+            Assert.That(view.StatsTypeExpandedForTest("Strength"), Is.True);
+            Assert.That(view.StatsTypeExpandedForTest("HP"), Is.True);
+            view.ToggleStatsTypeForTest("Strength");
+            Assert.That(view.StatsTypeExpandedForTest("Strength"), Is.False);
+            Assert.That(view.StatsTypeExpandedForTest("HP"), Is.True, "collapsing one type leaves another open");
+            view.StatsPanelOpen = true;
+            Assert.That(view.StatsPanelOpen, Is.True);
+            var panel = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-stats-panel");
+            Assert.That(panel, Is.Not.Null);
+            Assert.That(panel.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+        }
+
+        [Test]
         public void AbilitiesSplitByGlyphColour()
         {
             var b = Board();

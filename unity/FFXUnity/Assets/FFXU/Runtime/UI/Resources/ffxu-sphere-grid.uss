@@ -941,6 +941,56 @@
     margin-top: 6px;
 }
 
+/* ---- Lane B515: completionist statistics panel (bottom-left dock) ---- */
+.sg-stats-panel {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 430px;
+    max-width: 46%;
+    max-height: 62%;
+    padding: 8px 10px;
+    background-color: rgba(9, 21, 31, 0.92);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.42);
+    border-top-width: 3px;
+    border-top-color: #84c8ba;
+    border-radius: 4px 4px 10px 4px;
+    overflow: hidden;
+}
+
+.sg-stats-toggle {
+    padding: 4px 8px;
+    margin: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #d6eae6;
+    background-color: rgba(16, 38, 50, 0.78);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.36);
+    border-radius: 4px;
+    white-space: nowrap;
+    align-self: flex-start;
+}
+
+.sg-stats-toggle:hover { background-color: rgba(28, 62, 76, 0.94); border-color: #f0c97a; color: #ffe6b3; }
+.sg-stats-body { flex-direction: column; margin-top: 6px; overflow: hidden; }
+.sg-stats-summary { margin: 0 0 5px 2px; padding: 0; font-size: 12px; color: #fff0ce; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-stats-row { flex-direction: row; align-items: center; margin-bottom: 1px; }
+.sg-stats-arrow { width: 22px; flex-shrink: 0; padding: 1px 0; margin: 0 4px 0 0; font-size: 11px; color: #f0c97a; background-color: rgba(0, 0, 0, 0); border-width: 0; }
+.sg-stats-name { width: 108px; flex-shrink: 0; margin: 0; padding: 0; font-size: 12px; color: #f0f4ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-stats-track { flex-grow: 1; height: 7px; background-color: rgba(70, 90, 100, 0.55); border-radius: 3px; overflow: hidden; }
+.sg-stats-fill { height: 100%; background-color: #4ce0a0; }
+.sg-stats-count { width: 58px; flex-shrink: 0; margin: 0 0 0 6px; padding: 0; font-size: 12px; color: #b4d8d2; white-space: nowrap; }
+.sg-stats-extra { flex-shrink: 0; margin: 0 0 0 4px; padding: 0; font-size: 11px; color: #a7c9c3; white-space: nowrap; }
+.sg-stats-subrow { flex-direction: row; align-items: center; margin: 0 0 1px 26px; }
+.sg-stats-sublabel { flex-shrink: 0; margin: 0 6px 0 0; padding: 0; font-size: 11px; color: #c9d8d2; white-space: nowrap; }
+.sg-stats-subtrack { flex-grow: 0; width: 90px; height: 5px; }
+.sg-stats-locks { margin: 6px 0 0 2px; padding: 0; font-size: 11px; color: #b4d8d2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-stats-note { margin: 4px 0 0 2px; padding: 0; font-size: 10px; color: #8fa8a2; white-space: normal; }
+.sg-classic .sg-stats-panel { background-color: rgba(12, 14, 34, 0.94); border-color: rgba(124, 132, 180, 0.5); border-top-color: #7c84b4; }
+.sg-classic .sg-stats-name { color: #e8eaf6; }
+
 .sg-btn {
     padding: 6px 12px;
     margin-right: 6px;
