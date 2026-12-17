@@ -392,7 +392,7 @@ namespace FFXU.Tests
                 Assert.That((a.Rig.Parts[b].Body.angularVelocity - sway.Spin).magnitude, Is.LessThan(1e-3f), $"body {b} spins as the sway span");
             }
             // the kick is a change of speed the next step gives every body, on top of that motion (less a step's drag) ...
-            float spin = SpinAboutUp(a.Rig), hips = InertiaAboutUp(a.Rig.Parts[0].Body);
+            float spin = SpinAboutUp(a.Rig), hipsInertia = InertiaAboutUp(a.Rig.Parts[0].Body);
             Physics.Simulate(RagdollClock.Step);
             Debug.Log($"B488 a blast's kick on a body asleep and swaying: its bodies moved at {motion[0].magnitude:F2} and spun at {sway.Spin.magnitude:F2} rad/s; "
                 + $"a step after the kick the hips move at {a.Rig.Parts[0].Body.linearVelocity.magnitude:F2} (the kick alone {kick.magnitude:F2})");
@@ -402,8 +402,8 @@ namespace FFXU.Tests
             // momentum grows by what the hips' inertia gives 1 rad/s, less a step's drag (the joints only hand it between
             // the bodies, so the hips' own spin is not the measure of it)
             float turn = SpinAboutUp(a.Rig) - spin;
-            Debug.Log($"B488 a blast's tumble on a body asleep and swaying: about up the rig's angular momentum grew by {turn / hips:F2} of the hips' 1 rad/s");
-            Assert.That(Mathf.Abs(turn - hips), Is.LessThan(.2f * hips), "the blast's tumble is given to the body");
+            Debug.Log($"B488 a blast's tumble on a body asleep and swaying: about up the rig's angular momentum grew by {turn / hipsInertia:F2} of the hips' 1 rad/s");
+            Assert.That(Mathf.Abs(turn - hipsInertia), Is.LessThan(.2f * hipsInertia), "the blast's tumble is given to the body");
         }
 
         /// <summary>Lane B488: a body's inertia about the world's up axis: its tensor, diagonal about its principal axes, turned as the body is.</summary>
