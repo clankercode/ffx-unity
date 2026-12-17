@@ -560,7 +560,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>Frames of a Lua call stack a traceback shows; the most an error, and a traceback, may be long.</summary>
-        internal const int MaxTraceFrames = 64, MaxErrorChars = EvalJson.MaxString, MaxTraceChars = 4 * EvalJson.MaxString;
+        public const int MaxTraceFrames = 64, MaxErrorChars = EvalJson.MaxString, MaxTraceChars = 4 * EvalJson.MaxString;
 
         private void Fail(EvalCall call, string error, string traceback)
         {
