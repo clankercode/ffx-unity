@@ -189,7 +189,7 @@ namespace FFXU.Runtime
                 {
                     modes.OrbitYaw = Mathf.Lerp(from, to, i / (float)(frames - 1));
                     yield return new WaitForEndOfFrame();
-                    Capture("third", i, "third");
+                    Capture("third", i, "third", cam);
                 }
             }
             modes.Ask(CameraMode.Game); // give the room back the game's view
@@ -204,6 +204,12 @@ namespace FFXU.Runtime
             if (dir0.sqrMagnitude < 1e-4f) dir0 = new Vector3(.4f, .1f, .9f);
             dir0.Normalize();
             world.CloseUpFov = 30f;
+            // hoist the game camera like the boom sweep does: omeg00's entry event disables the tagged camera
+            // right after the clip starts, and re-asking Camera.main every frame silently dropped 359 of 360
+            // captures (the before runs' 1-frame clips). A disabled camera still reports and the screen still
+            // shows the mode's view, so the sweep keeps measuring with the camera it started with.
+            var cam = Camera.main;
+            if (cam == null) { Fail("no game camera for the closeups"); yield break; }
             foreach (float d in _dists)
             {
                 const float span = 20f;
@@ -218,7 +224,7 @@ namespace FFXU.Runtime
                         var dir = Quaternion.AngleAxis(angle, Vector3.up) * dir0;
                         world.CloseUp = (_at + dir * d, _at);
                         yield return new WaitForEndOfFrame();
-                        Capture($"closeup{d:0}", i, $"closeup{d:0}");
+                        Capture($"closeup{d:0}", i, $"closeup{d:0}", cam);
                     }
                 }
             }
@@ -309,9 +315,8 @@ namespace FFXU.Runtime
             File.WriteAllBytes(Path.Combine(_dir, "shots", $"{tag}-{frame:0000}.jpg"), _shotTex.EncodeToJPG(90));
         }
 
-        private void Capture(string tag, int frame, string mode)
+        private void Capture(string tag, int frame, string mode, Camera cam)
         {
-            var cam = Camera.main;
             if (cam == null || _tex == null || _current == null) return;
             var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
             var before = RenderTexture.active;
