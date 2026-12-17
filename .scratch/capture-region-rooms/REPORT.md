@@ -1,43 +1,40 @@
-ready 049fcba72
+ready 43abbfde5
 
-B535 capture-region-rooms: Captures here now keys by the game's own encounter lookup.
+B535 capture-region-rooms: Captures here keys by the game's own encounter lookup, and the Arena
+window's Regions tab opens on the room's region.
 
-Cause (numbers): old code passed World.Map (event map, g_SaveData+0) to EditorFieldsList,
-which matches btl.bin battle-map numbers. mcfr02: event 242 -> no field (hidden). mcfr04:
-event 221 -> wrong field kino01 (monsters 6,24,44,60,79,214). The game rolls encounters by
-g_SaveData+4 (jump map), already exposed natively (EncounterMaps). Fix: ModRuntime reads it
-once per room at PlayerControl (MapPrefetch gate); tracker reads that map once on the worker
-thread; no jump field -> settles known+empty, so towns/boss/no-encounter rooms stay hidden.
+Cause: old code passed World.Map (event map, g_SaveData+0) keyed to EditorFieldsList's battle
+numbers. mcfr02: event 242 -> no field, hidden. mcfr04: event 221 -> wrong field kino01. The
+game rolls encounters by g_SaveData+4 (jump map). Landed B506 now keys the region read by jump
+map (MapFields, level-name stand-in before control, one worker read per room); towns/boss/no-
+encounter rooms settle known+empty. This lane dedupes to B506's single keying (ArenaRegion.cs
+== ffxu-dev, own tracker removed), keeps its census tests on the keyed reader, and retargets
+the live region legs to B506's arena-helper window.
 
-Census from btl.bin: 96 fields, 54 random-encounter, 54 distinct battle maps, 0 multi-field
-maps, every random field has monsters. Sampled rooms (full table in census-table.md):
+Census (btl.bin): 96 fields, 54 random-encounter, 54 distinct battle maps; 45 roll-capable + 9
+boss-only hiding. mcfr00/01/02 (310/311/312) share block 34; mcfr03 (313) rate-0 hidden; mcfr04
+has no field, jump 312 -> mcfr02's field; maca01 no field, hidden. Table: census-table.md.
 
-| room | event map | battle map | monsters | got before | got after (live) |
-|---|---|---|---|---|---|
-| mcfr02 | 242 | 312 | 3,26,33,81,87,217 | none (hidden) | mcfr00 stand-in: 10 fiends PASS |
-| mcfr04 | 221 | 312* | 3,26,33,81,87,217 | kino01 wrong | mcfr00 stand-in: 10 fiends PASS |
-| mihn00 | 95 | 210 | 1,10,35,55,78,193 | unknown | 8 fiends PASS |
-| kami00 | 140 | 300 | 7,25,36,61,80,209 | unknown | 8 fiends PASS |
+Follow: window.lua follows the room until the player picks a card this visit — the room's region
+opens picked and unfolded (fiends + captures, zero clicks), follows room changes, a pick ends
+following, and closing/reopening the window restarts it. Counter is NOT auto-enabled; fresh
+settings keep window and counter off, as the old Region window was. Zero-click is for everyone.
 
-* mcfr00/01/02 (310/311/312) share block 34; no devsave lands in mcfr01/02/04, so nearest
-Macalania devsave 54 -> mcfr00 stands in, per brief. Census test
-Api41EveryFieldResolvesByItsBattleMapWhenTheGameIsThere checks every field by battle map
-when the game folder is present (skipped without it).
+Tests (fail-first red on unpatched window.lua, then green): ModdingTests|AllocationWindows-
+RuleTests|UiOrderTests = 352 total, 351 passed, 0 skipped, 1 failed (TasksGoWithTheirMod GC-leak
+flake; passed the previous run; census ran with FFX_GAME_DIR + rebuilt plugin). New follow test
+incl. reopen reset. unity check ok; Linux64 built, synced to x-boss.
 
-Tests (fail-first confirmed): ModdingTests|AllocationWindowsRuleTests|UiOrderTests = 317 passed,
-0 failed, 1 inconclusive (Api4ReadsAreChargedAndApi3DoesNotSeeThem, pre-existing timing).
-unity check: FFXU compile ok / CHECK_OK. Linux64 build Succeeded, synced to x-boss.
+Live (x-boss hidden, devsaves, --selftest-capture-helper):
+- region dev54 mcfr00 PASS: Arena window opened on Macalania, 10 fiends listed, no click;
+  setting off hid it, on restored identical items; no update/frame handler. Still live2/.
+- region-hidden dev80 mcfr11 PASS: map 183 known, jump 0, area 0, no rows, nothing picked.
+(region-hidden on an encounter room correctly shows that room's region instead.)
 
-Live x-boss hidden, devsaves only, region=on self-test:
-- 54 mcfr00 (event 110, jump 310): 'Captures here' lists 10 fiends - PASS
-- 32 mihn00 (95, jump 210): 8 fiends - PASS
-- 51 kami00 (140, jump 300): 8 fiends - PASS
-- 58 mcyt06 (80, jump 345, rate-0 field): known, area 0, rows [] - hidden, correct
-- 80 mcfr11 (183, jump 0): region-hidden PASS, known area 0, window closed
-PASS lines also verified: window hid with setting off, returned same rows, no update handler.
+Owner check: enable the Arena window (Settings > Mods > arena-helper), walk Macalania Woods
+mcfr01 -> mcfr04: Regions opens on Macalania with 10 fiends listed in mcfr01, mcfr02, mcfr04;
+nothing picked in mcfr03 (no encounters) or the agency. Capture-helper Region-window players
+get the Arena window on by one-time migration; a manual pick sticks until close/reopen.
 
-Stills (.scratch/capture-region-rooms/live/, uncommitted): mcfr00-region.png, mihn00-region.png,
-kami00-region.png, mcfr11-hidden.png.
-
-Follow-ups (not this lane): EnemyEditorView LiveMapId uses same wrong event-map key; mcfr03
-(map 313) is rate-0, hidden by design.
+Follow-ups (not this lane): EnemyEditorView LiveMapId same event-map key; window scrolls at
+minimum height when unfolded (pre-existing B506 layout).
