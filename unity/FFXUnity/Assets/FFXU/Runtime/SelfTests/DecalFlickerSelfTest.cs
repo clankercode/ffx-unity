@@ -522,8 +522,8 @@ namespace FFXU.Runtime
             // from the wall — measure there what the run can see: the same pose with the effect draws
             // held back for one frame (the wall alone; the room and camera are static), mean |diff|
             // inside the glyph mask. Below the 8/255 flicker threshold zeros here are "cannot see".
-            EffectDrawView.TestHide = true;
             Color32[]? hpx; int hw, hh;
+            EffectDrawView.TestHide = true;
             try
             {
                 yield return new WaitForEndOfFrame();
