@@ -348,7 +348,7 @@ mod tests {
                 *node = [kind, bits];
             }
         }
-        m.write_bytes(SAVE_GRID.sym, &nodes.as_flattened());
+        m.write_bytes(SAVE_GRID.sym, nodes.as_flattened());
         // every character joined, no weapon or armour, 100 HP, 10 MP and 5 of every stat of their own
         for chr in 0..18u8 {
             let p = ply(chr);
