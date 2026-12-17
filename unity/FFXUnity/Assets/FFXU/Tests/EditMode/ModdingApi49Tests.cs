@@ -88,22 +88,22 @@ namespace FFXU.Tests
         {
             Write("old43", @"ffxu.on('update', function() ffxu.log(tostring(ffxu.progress)) end)", Toml("old43", 43));
 
-            Write("new44", @"
+            Write("new49", @"
                 ffxu.on('update', function()
                     local ro = pcall(function() ffxu.progress.read = 1 end)
                     local ro2 = pcall(function() ffxu.progress.navmap = 1 end)
                     ffxu.log(string.format('%s %s %s %s', type(ffxu.progress.read), type(ffxu.progress.navmap),
                         tostring(ro), tostring(ro2)))
                 end)
-            ", Toml("new44", 44));
+            ", Toml("new49", 49));
 
             _services = new Api49Services();
             var host = Load();
             Assert.That(host.Find("old43").Running, Is.True, host.Find("old43").Error);
-            Assert.That(host.Find("new44").Running, Is.True, host.Find("new44").Error);
+            Assert.That(host.Find("new49").Running, Is.True, host.Find("new49").Error);
             host.Fire(ModEvent.Update);
             Assert.That(LastLine(_services, "old43"), Is.EqualTo("nil"), "a mod at API 43 sees no table");
-            Assert.That(LastLine(_services, "new44"), Is.EqualTo("function function false false"),
+            Assert.That(LastLine(_services, "new49"), Is.EqualTo("function function false false"),
                 "API 49 gives the table, read-only");
             host.UnloadAll();
         }
@@ -111,36 +111,36 @@ namespace FFXU.Tests
         [Test]
         public void Api49ReadCountsMatchTheSyntheticSave()
         {
-            Write("p44", @"
+            Write("p49", @"
                 local st = ffxu.progress.read()
                 for _, gr in ipairs(st.groups) do ffxu.log(gr.id .. ' ' .. gr.done .. ' ' .. gr.total) end
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             var s = Api49Record();
             _services = s;
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
             Assert.That(s.Reads, Is.GreaterThan(0), "the read went to the service");
-            Assert.That(Line(_services, "p44", "primers"), Does.StartWith("primers 2 26"));
-            Assert.That(Line(_services, "p44", "celestials"), Does.StartWith("celestials 2 7"));
-            Assert.That(Line(_services, "p44", "jecht "), Does.StartWith("jecht 3 10"));
-            Assert.That(Line(_services, "p44", "aeons"), Does.StartWith("aeons 2 8"));
-            Assert.That(Line(_services, "p44", "dark_aeons"), Does.StartWith("dark_aeons 1 9"));
-            Assert.That(Line(_services, "p44", "cloister"), Does.StartWith("cloister 2 6"));
-            Assert.That(Line(_services, "p44", "lightning"), Does.StartWith("lightning 1 1"));
-            Assert.That(Line(_services, "p44", "chocobo"), Does.StartWith("chocobo 2 4"));
-            Assert.That(Line(_services, "p44", "cactuar"), Does.StartWith("cactuar 1 1"));
-            Assert.That(Line(_services, "p44", "arena"), Does.StartWith("arena 1 2"));
-            Assert.That(Line(_services, "p44", "airship"), Does.StartWith("airship 9 9"));
+            Assert.That(Line(_services, "p49", "primers"), Does.StartWith("primers 2 26"));
+            Assert.That(Line(_services, "p49", "celestials"), Does.StartWith("celestials 2 7"));
+            Assert.That(Line(_services, "p49", "jecht "), Does.StartWith("jecht 3 10"));
+            Assert.That(Line(_services, "p49", "aeons"), Does.StartWith("aeons 2 8"));
+            Assert.That(Line(_services, "p49", "dark_aeons"), Does.StartWith("dark_aeons 1 9"));
+            Assert.That(Line(_services, "p49", "cloister"), Does.StartWith("cloister 2 6"));
+            Assert.That(Line(_services, "p49", "lightning"), Does.StartWith("lightning 1 1"));
+            Assert.That(Line(_services, "p49", "chocobo"), Does.StartWith("chocobo 2 4"));
+            Assert.That(Line(_services, "p49", "cactuar"), Does.StartWith("cactuar 1 1"));
+            Assert.That(Line(_services, "p49", "arena"), Does.StartWith("arena 1 2"));
+            Assert.That(Line(_services, "p49", "airship"), Does.StartWith("airship 9 9"));
             host.UnloadAll();
         }
 
         [Test]
         public void Api49ReadGivesMembersMissablesAndRegions()
         {
-            Write("p44", @"
+            Write("p49", @"
                 local st = ffxu.progress.read()
                 local function g(n) return st.groups[n] end
                 -- primers: the fourth is missable, the third rides the ship's region
@@ -166,79 +166,79 @@ namespace FFXU.Tests
                 local ok2, why2 = pcall(function() st.mirror = 1 end)
                 ffxu.log('ro1 ' .. tostring(ok1) .. ' ' .. tostring(why1))
                 ffxu.log('ro2 ' .. tostring(ok2) .. ' ' .. tostring(why2))
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             _services = Api49Record();
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(Line(_services, "p44", "true kilika 2"), Is.Not.Empty, "primer IV missable, III rides the Kilika ferry");
-            Assert.That(Line(_services, "p44", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
-            Assert.That(Line(_services, "p44", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
-            Assert.That(Line(_services, "p44", "false false true true"), Is.Not.Empty, "story summons unknown, optional real");
-            Assert.That(Line(_services, "p44", "true false 9"), Is.Not.Empty, "Penance beaten, Dark Valefor not");
-            Assert.That(Line(_services, "p44", "true true 210"), Is.Not.Empty, "Bevelle missable, lightning done");
-            Assert.That(Line(_services, "p44", "2 1 true"), Is.Not.Empty, "arena: two slots seen, slot 0 maxed, first capture done");
-            Assert.That(Line(_services, "p44", "9 baaj"), Is.Not.Empty, "all nine destinations");
-            Assert.That(Line(_services, "p44", "ro1 false"), Does.StartWith("ro1 false"), "a group's field is read-only");
-            Assert.That(Line(_services, "p44", "ro2 false"), Does.StartWith("ro2 false"), "the top table is read-only");
+            Assert.That(Line(_services, "p49", "true kilika 2"), Is.Not.Empty, "primer IV missable, III rides the Kilika ferry");
+            Assert.That(Line(_services, "p49", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
+            Assert.That(Line(_services, "p49", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
+            Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "story summons unknown, optional real");
+            Assert.That(Line(_services, "p49", "true false 9"), Is.Not.Empty, "Penance beaten, Dark Valefor not");
+            Assert.That(Line(_services, "p49", "true true 210"), Is.Not.Empty, "Bevelle missable, lightning done");
+            Assert.That(Line(_services, "p49", "2 1 true"), Is.Not.Empty, "arena: two slots seen, slot 0 maxed, first capture done");
+            Assert.That(Line(_services, "p49", "9 baaj"), Is.Not.Empty, "all nine destinations");
+            Assert.That(Line(_services, "p49", "ro1 false"), Does.StartWith("ro1 false"), "a group's field is read-only");
+            Assert.That(Line(_services, "p49", "ro2 false"), Does.StartWith("ro2 false"), "the top table is read-only");
             host.UnloadAll();
         }
 
         [Test]
         public void Api49ReadIsCachedUntilTheSaveChanges()
         {
-            Write("p44", @"
+            Write("p49", @"
                 local last
                 ffxu.on('update', function()
                     local now = ffxu.progress.read()
                     ffxu.log(tostring(now == last))
                     last = now
                 end)
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             var s = Api49Record();
             _services = s;
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update); // first: last was nil, now a table
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("false"), "the first read builds");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("false"), "the first read builds");
             host.Fire(ModEvent.Update);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("true"), "an unchanged save gives the same table");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("true"), "an unchanged save gives the same table");
             int reads = s.Reads;
             s.BumpFingerprint();
             host.Fire(ModEvent.Update);
             Assert.That(s.Reads, Is.EqualTo(reads + 1), "the poll still reads (host work)");
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("false"), "a new save rebuilds");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("false"), "a new save rebuilds");
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("true"), "and is cached again");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("true"), "and is cached again");
             host.UnloadAll();
         }
 
         [Test]
         public void Api49NoSaveRefuses()
         {
-            Write("p44", @"
+            Write("p49", @"
                 local st, why = ffxu.progress.read()
                 ffxu.log(tostring(st) .. ' ' .. why)
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             _services = new Api49Services { HasSave = false };
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Does.StartWith("nil ffxu.progress.read: no save is loaded"));
+            Assert.That(LastLine(_services, "p49"), Does.StartWith("nil ffxu.progress.read: no save is loaded"));
             host.UnloadAll();
         }
 
         [Test]
         public void Api49NavMapReadsTheCursorAndItsRegion()
         {
-            Write("p44", @"
+            Write("p49", @"
                 local last
                 ffxu.on('update', function()
                     local now = ffxu.progress.navmap()
@@ -251,43 +251,43 @@ namespace FFXU.Tests
                     end
                     last = now
                 end)
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             var s = new Api49Services { NavActive = true };
             s.SetNav(3, 24, 9, 263); // destination 9 (Thunder Plains) selected
             _services = s;
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("9 thunder 263 3 24"), "the cursor's row and destination");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("9 thunder 263 3 24"), "the cursor's row and destination");
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("true thunder"), "the same cursor gives the same table");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("true thunder"), "the same cursor gives the same table");
             s.SetNav(20, 24, 13, 223); // the cursor moved to the Calm Lands
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("false calm"), "a new row gives a new region");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("false calm"), "a new row gives a new region");
             s.NavActive = false;
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p44"), Is.EqualTo("shut"), "a shut NavMap gives nil, why");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("shut"), "a shut NavMap gives nil, why");
             host.UnloadAll();
         }
 
         [Test]
         public void Api49PollingAllocatesNothingWhileNothingChanges()
         {
-            Write("p44", @"
+            Write("p49", @"
                 ffxu.on('update', function()
                     ffxu.progress.read()
                     ffxu.progress.navmap()
                 end)
-            ", Toml("p44", 44));
+            ", Toml("p49", 49));
 
             var s = Api49Record();
             s.NavActive = true;
             s.SetNav(0, 24, 2, 19);
             _services = s;
             var host = Load();
-            var mod = host.Find("p44");
+            var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update); // build both caches once
             long bytes = Allocations.LeastBytes(() =>
