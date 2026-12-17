@@ -1,0 +1,11 @@
+# FFXU's own Lua mod (docs/modding.md, API 46): in a Magic Urn battle (formations nagi05_06 and nagi05_50, Cavern of
+# the Stolen Fayth), marks the one urn that is not the trap with a RIGHT badge in the shared over-head badge row.
+# A cheat: it reveals information the game hides (the battle's own shared pick). Off by default; Settings › Mods turns
+# it on (with "Allow cheat mods"). Edit main.lua while the game runs.
+id = "magic-urn-helper"
+name = "Magic Urn helper"
+version = "1.0.0"
+author = "FFXU"
+api = 46
+enabled = false
+cheats = true

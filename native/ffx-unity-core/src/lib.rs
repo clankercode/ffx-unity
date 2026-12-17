@@ -63,6 +63,7 @@ mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
+mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original music switch
 mod map_jump; // lane B66 (room-warp)
 mod room_flags; // lane B445 (room-flags): save-byte flags that gate a room's doors, gates and lifts
 mod media;
@@ -71,6 +72,7 @@ mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
+mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles (m202/m255 shared storage)
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
