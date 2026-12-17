@@ -662,8 +662,8 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>
         /// Capsules fitted to the body's own vertices (those of <paramref name="body"/>), one per bone that dominates at
-        /// least <paramref name="minVerts"/> of them: the vertices' principal axis between its 8th and 92nd percentiles,
-        /// the median distance from it as the radius.
+        /// least <paramref name="minVerts"/> of them: the vertices' principal axis between its 8th and 92nd percentiles
+        /// (the caps a radius beyond), the median distance from it as the radius.
         /// </summary>
         internal static Capsule[] FitBody(IReadOnlyList<Vector3> verts, BoneWeight[] weights, bool[] body, int boneCount, int minVerts = 24)
         {
@@ -724,10 +724,11 @@ namespace FFXU.Runtime.Effects
                 // a limb is a tube: most of its vertices lie near the median radius. A bone that carries scattered parts
                 // (a root holding a belt and a hem) would make a capsule that swallows the cloth: none for it.
                 if (perp[(int)(0.85f * (perp.Count - 1))] > 1.6f * r) continue;
-                // the capsule's caps reach the ends: shorten the segment by the radius (a sphere when too short)
+                // Lane B534: the segment spans the vertices' 8th..92nd percentiles and the caps reach a radius past
+                // them, over the joint: a thigh's and a shin's capsules meet at the knee (shortened by the radius, the
+                // knee and the hip were bare and a skirt passed through the bent leg there)
                 float half = 0.5f * (hi - lo), mid = 0.5f * (hi + lo);
-                float seg = Mathf.Max(0f, half - r);
-                result.Add(new Capsule(b, c + axis * (mid - seg), c + axis * (mid + seg), r));
+                result.Add(new Capsule(b, c + axis * (mid - half), c + axis * (mid + half), r));
             }
             return result.ToArray();
         }
@@ -878,7 +879,7 @@ namespace FFXU.Runtime.Effects
         // ---- the Unity side: topology from the renderer's mesh, skin from its bones ---------------------------------
 
         private static readonly Dictionary<(Mesh Mesh, int Submesh, int Uv, int First, int Count), Topology?> Topologies = new();
-        private static readonly Dictionary<(Mesh Mesh, ulong ClothMask), Capsule[]> Bodies = new();
+        private static readonly Dictionary<(Mesh Mesh, ulong ClothMask, bool Parts), Capsule[]> Bodies = new();
         private static readonly Dictionary<string, Dictionary<(int Model, int Strand), ClothParams>> ModelParams = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<Vector3> VertScratch = new();
         private static readonly List<Vector2> UvScratch = new();
@@ -922,7 +923,8 @@ namespace FFXU.Runtime.Effects
             Interop.FfxGame? game = null,
             string? paramModel = null,
             int paramPs2Model = -1,
-            int paramPs2Piece = -1)
+            int paramPs2Piece = -1,
+            IReadOnlyList<ClassicLibrary.Part>? parts = null)
         {
             var renderer = item.Renderer;
             if (renderer == null) return null;
@@ -971,7 +973,7 @@ namespace FFXU.Runtime.Effects
                 st.Bindposes = null;
                 st.Rigid = renderer.transform;
             }
-            st.Capsules = st.Bones != null ? BodyOf(mesh, renderer, modelCloth) : Array.Empty<Capsule>();
+            st.Capsules = st.Bones != null ? BodyOf(mesh, smr!, modelCloth, parts) : Array.Empty<Capsule>();
             st.Frame = SharedFrame(st, renderer, modelCloth);
             Allocate(st);
             st.Broken = false;
@@ -983,7 +985,7 @@ namespace FFXU.Runtime.Effects
             var dead = new List<(Mesh, int, int, int, int)>();
             foreach (var k in Topologies.Keys) if (k.Mesh == null) dead.Add(k);
             foreach (var k in dead) Topologies.Remove(k);
-            var deadB = new List<(Mesh, ulong)>();
+            var deadB = new List<(Mesh, ulong, bool)>();
             foreach (var k in Bodies.Keys) if (k.Mesh == null) deadB.Add(k);
             foreach (var k in deadB) Bodies.Remove(k);
             var deadW = new List<Mesh>();
@@ -1028,27 +1030,120 @@ namespace FFXU.Runtime.Effects
                 origins.Length != 0 ? origins : null);
         }
 
-        private static Capsule[] BodyOf(Mesh mesh, Renderer renderer, List<ClothView.Binding> modelCloth)
+        /// <summary>
+        /// The body capsules of a cloth renderer, in its bind space: fitted to its own mesh's submeshes that are not
+        /// cloth and (lane B534) to the model's other skinned parts on the same bones. The party models keep every
+        /// cloth piece in a renderer of its own (the body is another part), so without them the skirt, the sleeves and
+        /// the coats had no body to stay out of, and a boot walked through the skirt.
+        /// </summary>
+        private static Capsule[] BodyOf(Mesh mesh, SkinnedMeshRenderer renderer, List<ClothView.Binding> modelCloth,
+            IReadOnlyList<ClassicLibrary.Part>? parts)
         {
-            ulong mask = 0;
-            foreach (var b in modelCloth)
-                if (b.Renderer == renderer && b.Submesh >= 0 && b.Submesh < 64) mask |= 1UL << b.Submesh;
-            if (Bodies.TryGetValue((mesh, mask), out var caps)) return caps;
-            VertScratch.Clear();
-            mesh.GetVertices(VertScratch);
-            var weights = mesh.boneWeights;
-            var body = new bool[VertScratch.Count];
+            ulong mask = ClothMask(renderer, modelCloth);
+            bool withParts = parts != null && parts.Count > 1;
+            if (Bodies.TryGetValue((mesh, mask, withParts), out var caps)) return caps;
+            var verts = new List<Vector3>();
+            mesh.GetVertices(verts);
+            var weights = new List<BoneWeight>(mesh.boneWeights);
+            if (weights.Count != verts.Count) weights.Clear();
+            var body = new List<bool>(new bool[verts.Count]);
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
                 if (sm < 64 && (mask & (1UL << sm)) != 0) continue;
                 TriScratch.Clear();
                 mesh.GetTriangles(TriScratch, sm);
-                foreach (int v in TriScratch) if (v < body.Length) body[v] = true;
+                foreach (int v in TriScratch) if (v < body.Count) body[v] = true;
             }
-            caps = FitBody(VertScratch, weights, body, mesh.bindposeCount);
-            Bodies[(mesh, mask)] = caps;
+            if (withParts && weights.Count == verts.Count)
+                AddOtherParts(renderer, mesh.bindposes, parts!, modelCloth, verts, weights, body);
+            caps = weights.Count == verts.Count
+                ? FitBody(verts, weights.ToArray(), body.ToArray(), mesh.bindposeCount)
+                : Array.Empty<Capsule>();
+            Bodies[(mesh, mask, withParts)] = caps;
             return caps;
         }
+
+        private static ulong ClothMask(Renderer renderer, List<ClothView.Binding> modelCloth)
+        {
+            ulong mask = 0;
+            foreach (var b in modelCloth)
+                if (b.Renderer == renderer && b.Submesh >= 0 && b.Submesh < 64) mask |= 1UL << b.Submesh;
+            return mask;
+        }
+
+        /// <summary>
+        /// Lane B534: appends the vertices of the model's other skinned parts that are not cloth, moved into
+        /// <paramref name="renderer"/>'s bind space and weighted on its bone indices (a bone it does not have drops out).
+        /// A vertex goes over by its main bone: <c>bind⁻¹(cloth) × bind(part)</c>, the identity when the parts share
+        /// bind poses (as the party models' do).
+        /// </summary>
+        private static void AddOtherParts(SkinnedMeshRenderer renderer, Matrix4x4[] bind, IReadOnlyList<ClassicLibrary.Part> parts,
+            List<ClothView.Binding> modelCloth, List<Vector3> verts, List<BoneWeight> weights, List<bool> body)
+        {
+            var bones = renderer.bones;
+            if (bones.Length == 0 || bind.Length != bones.Length) return;
+            var index = new Dictionary<Transform, int>(bones.Length);
+            for (int b = 0; b < bones.Length; b++) if (bones[b] != null && !index.ContainsKey(bones[b])) index[bones[b]] = b;
+            var partVerts = new List<Vector3>();
+            foreach (var part in parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer other || other == renderer) continue;
+                var m = other.sharedMesh;
+                if (m == null || !m.isReadable || m.vertexCount == 0) continue;
+                var obones = other.bones;
+                var obind = m.bindposes;
+                if (obones.Length == 0 || obind.Length != obones.Length) continue;
+                // each of the part's bones on the cloth renderer's (-1: none) and the move between their bind spaces
+                var map = new int[obones.Length];
+                var move = new Matrix4x4[obones.Length];
+                bool any = false;
+                for (int b = 0; b < obones.Length; b++)
+                {
+                    map[b] = obones[b] != null && index.TryGetValue(obones[b], out int to) ? to : -1;
+                    if (map[b] < 0) continue;
+                    any = true;
+                    move[b] = bind[map[b]].inverse * obind[b];
+                }
+                if (!any) continue;
+                var ow = m.boneWeights;
+                partVerts.Clear();
+                m.GetVertices(partVerts);
+                if (ow.Length != partVerts.Count) continue;
+                var keep = new bool[partVerts.Count];
+                ulong clothMask = ClothMask(other, modelCloth);
+                var clothFlags = part.ClothSubmeshes;
+                for (int sm = 0; sm < m.subMeshCount; sm++)
+                {
+                    if (sm < 64 && (clothMask & (1UL << sm)) != 0) continue;
+                    if (clothFlags != null && sm < clothFlags.Length && clothFlags[sm]) continue;
+                    TriScratch.Clear();
+                    m.GetTriangles(TriScratch, sm);
+                    foreach (int v in TriScratch) if (v < keep.Length) keep[v] = true;
+                }
+                for (int v = 0; v < partVerts.Count; v++)
+                {
+                    if (!keep[v]) continue;
+                    var w = ow[v];
+                    int main = w.boneIndex0;
+                    float most = w.weight0;
+                    if (w.weight1 > most) { most = w.weight1; main = w.boneIndex1; }
+                    if (w.weight2 > most) { most = w.weight2; main = w.boneIndex2; }
+                    if (w.weight3 > most) { main = w.boneIndex3; }
+                    if ((uint)main >= (uint)map.Length || map[main] < 0) continue;
+                    verts.Add(move[main].MultiplyPoint3x4(partVerts[v]));
+                    weights.Add(new BoneWeight
+                    {
+                        boneIndex0 = Remap(map, w.boneIndex0), weight0 = Remap(map, w.boneIndex0) >= 0 ? w.weight0 : 0f,
+                        boneIndex1 = Remap(map, w.boneIndex1), weight1 = Remap(map, w.boneIndex1) >= 0 ? w.weight1 : 0f,
+                        boneIndex2 = Remap(map, w.boneIndex2), weight2 = Remap(map, w.boneIndex2) >= 0 ? w.weight2 : 0f,
+                        boneIndex3 = Remap(map, w.boneIndex3), weight3 = Remap(map, w.boneIndex3) >= 0 ? w.weight3 : 0f,
+                    });
+                    body.Add(true);
+                }
+            }
+        }
+
+        private static int Remap(int[] map, int bone) => (uint)bone < (uint)map.Length ? map[bone] : -1;
 
         internal static void Allocate(State st)
         {

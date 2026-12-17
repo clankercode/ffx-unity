@@ -3,13 +3,16 @@
 // rates and game speeds, and (with FFXU_HD_CENSUS_DIR) covers every cloth part of c001..c008 and c101..c108.
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Runtime;
 using FFXU.Runtime.Animation;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -833,6 +836,248 @@ namespace FFXU.Tests.EditMode
             }
             TestContext.WriteLine($"census: {parts} parts, {transfers} transfers, {fallbacks} with a C# cloth, {autoPinned} pinned at their bone");
             Assert.That(parts, Is.GreaterThan(0));
+        }
+
+        /// <summary>
+        /// A skirt: a tube <paramref name="ring"/> slots round and <paramref name="rows"/> deep, radius
+        /// <paramref name="radius"/>, hanging down y from the waist at y 0; the waist row is pinned (red 0.2), all on bone 0.
+        /// Slot ids in uv2.x (surface First 0). One submesh: every vertex is cloth, as in a party model's cloth part.
+        /// </summary>
+        private static Mesh SkirtMesh(int ring, int rows, float radius)
+        {
+            var verts = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var colours = new List<Color>();
+            var weights = new List<BoneWeight>();
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                float a = c * Mathf.PI * 2f / ring;
+                verts.Add(new Vector3(Mathf.Cos(a) * radius, -r, Mathf.Sin(a) * radius));
+                uv.Add(new Vector2(r * ring + c, 0f));
+                colours.Add(r == 0 ? new Color(0.2f, 0, 0, 1) : Color.white);
+                weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                int a = r * ring + c, b = r * ring + (c + 1) % ring, d = a + ring, e = b + ring;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var mesh = new Mesh { name = "skirt" };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(2, uv);
+            mesh.SetColors(colours);
+            mesh.SetTriangles(tris, 0);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            return mesh;
+        }
+
+        /// <summary>
+        /// A leg: a tube of radius <paramref name="radius"/> round x = <paramref name="x"/>, from y <paramref name="top"/>
+        /// down to <paramref name="bottom"/>, all on bone 1.
+        /// </summary>
+        private static Mesh LegMesh(float x, float radius, float top, float bottom, Matrix4x4[] bind, int ring = 8, int rows = 8)
+        {
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                float a = c * Mathf.PI * 2f / ring, y = Mathf.Lerp(top, bottom, r / (rows - 1f));
+                verts.Add(new Vector3(x + Mathf.Cos(a) * radius, y, Mathf.Sin(a) * radius));
+                weights.Add(new BoneWeight { boneIndex0 = 1, weight0 = 1f });
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < rows; r++)
+            for (int c = 0; c < ring; c++)
+            {
+                int a = r * ring + c, b = r * ring + (c + 1) % ring, d = a + ring, e = b + ring;
+                tris.Add(a); tris.Add(b); tris.Add(d);
+                tris.Add(b); tris.Add(e); tris.Add(d);
+            }
+            var mesh = new Mesh { name = "leg" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = bind;
+            return mesh;
+        }
+
+        /// <summary>
+        /// Lane B534 (the owner: "Yuna's boots clip through her dress while walking"): a party model keeps its cloth in
+        /// a part of its own, and the legs are another part on the same bones. The cloth's body capsules come from the
+        /// model's other parts, so a leg swung forward pushes the skirt out instead of passing through it. Before the
+        /// fix the cloth part had no body of its own and no capsule at all. A twin skirt with no body walks alongside:
+        /// the leg goes through it, so the measure is real.
+        /// </summary>
+        [Test]
+        public void AClothPartWithNoBodyOfItsOwnStaysOutOfTheOtherPartsLegs()
+        {
+            var root = new GameObject("model");
+            _made.Add(root);
+            var hips = new GameObject("hips").transform;
+            hips.SetParent(root.transform, false);
+            var thigh = new GameObject("thigh").transform;
+            thigh.SetParent(hips, false);
+            thigh.localPosition = new Vector3(0.9f, -1f, 0f);   // the hip joint: below the waist, off the middle
+            var bones = new[] { hips, thigh };
+            var bind = new[] { Matrix4x4.identity, thigh.worldToLocalMatrix * root.transform.localToWorldMatrix };
+
+            var skirtMesh = SkirtMesh(16, 6, 2f);
+            skirtMesh.bindposes = bind;
+            var legMesh = LegMesh(0.9f, 0.8f, -1.2f, -6f, bind);
+            SkinnedMeshRenderer Part(string name, Mesh mesh)
+            {
+                var go = new GameObject(name);
+                go.transform.SetParent(root.transform, false);
+                var smr = go.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = bones;
+                return smr;
+            }
+            var skirt = Part("cloth part", skirtMesh);
+            var bare = Part("cloth part, no body", skirtMesh);
+            var body = Part("body part", legMesh);
+            try
+            {
+                var surface = new ClothView.Surface(0, 0, 0, 16 * 6, 2);
+                var item = new ClothView.Binding { Renderer = skirt, Submesh = 0, Surface = surface };
+                var twin = new ClothView.Binding { Renderer = bare, Submesh = 0, Surface = surface };
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    new ClassicLibrary.Part(skirt, skirtMesh, default, 0, 0, clothSubmeshes: new[] { true }),
+                    new ClassicLibrary.Part(body, legMesh, default, 1, 1),
+                };
+                var st = ClothFallback.Prepare(item, new List<ClothView.Binding> { item }, parts: parts);
+                var none = ClothFallback.Prepare(twin, new List<ClothView.Binding> { twin });
+                Assert.IsNotNull(st);
+                Assert.IsNotNull(none);
+                Assert.That(none!.Capsules, Is.Empty, "a cloth part on its own has no body");
+                Assert.That(st!.Capsules.Length, Is.EqualTo(1), "the leg part gives the skirt one capsule");
+                var cap = st.Capsules[0];
+                Assert.AreEqual(1, cap.Bone);
+                Assert.That(cap.Radius, Is.EqualTo(0.8f).Within(0.05f), "the leg's radius");
+                Assert.That(st.CapsuleRadius[0], Is.EqualTo(cap.Radius).Within(1e-4f), "the skirt's bind pose is clear of the leg");
+                // Lane B534: the caps reach a radius past the vertices: the capsule covers the leg's whole length
+                Assert.That(Mathf.Min(cap.A.y, cap.B.y) - cap.Radius, Is.LessThan(-6f + 0.5f), "the capsule reaches the foot");
+
+                for (int f = 0; f < 60; f++) { JobStep(st, 1f / 60f, snap: f == 0); JobStep(none, 1f / 60f, snap: f == 0); }
+                // the walk: the thigh swings 35° forward and back, twice, a second each way
+                float with = 0f, without = 0f;
+                for (int f = 0; f < 240; f++)
+                {
+                    thigh.localRotation = Quaternion.AngleAxis(35f * Mathf.Sin(f / 60f * Mathf.PI), Vector3.right);
+                    JobStep(st, 1f / 60f);
+                    JobStep(none, 1f / 60f);
+                    ClothFallbackJob.ReadState(st);
+                    ClothFallbackJob.ReadState(none);
+                    var m = thigh.localToWorldMatrix * bind[1];
+                    Vector3 a = m.MultiplyPoint3x4(cap.A), b = m.MultiplyPoint3x4(cap.B);
+                    for (int i = 0; i < st.Topo!.Count; i++)
+                    {
+                        if (st.Topo.Rep[i] < 0 || st.Topo.Pinned[i]) continue;
+                        with = Mathf.Max(with, cap.Radius - ClothFallback.DistanceToSegment(st.X[i], a, b));
+                        without = Mathf.Max(without, cap.Radius - ClothFallback.DistanceToSegment(none.X[i], a, b));
+                    }
+                }
+                TestContext.WriteLine($"deepest a skirt slot went into the leg: {with:F3} with its body, {without:F3} without (radius {cap.Radius:F2})");
+                Assert.That(without, Is.GreaterThan(0.5f * cap.Radius), "with no body the leg passes through the skirt");
+                Assert.That(with, Is.LessThan(0.3f * cap.Radius), "the skirt stays outside the swinging leg");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(skirtMesh);
+                UnityEngine.Object.DestroyImmediate(legMesh);
+            }
+        }
+
+        /// <summary>
+        /// Lane B534, the census: every cloth surface of the party models (c001..c008, c101..c108) gets body capsules
+        /// from the model's other parts, and Yuna's skirt (c102 submeshes 2 and 16) has live capsules within reach of
+        /// its free slots (the legs inside it). Reports, per surface, its free slots, capsules and live capsules. Before the fix every
+        /// party cloth surface had none. Needs FFXU_HD_CENSUS_DIR.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator EveryPartyClothSurfaceHasABodyToStayOutOf()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding c001..c008 and c101..c108");
+            var root = new GameObject("BodyCensus");
+            var problems = new List<string>();
+            var report = new System.Text.StringBuilder();
+            try
+            {
+                foreach (string id in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008",
+                             "c101", "c102", "c103", "c104", "c105", "c106", "c107", "c108" })
+                {
+                    string path = Path.Combine(dir!, id + ".glb");
+                    if (!File.Exists(path)) { problems.Add($"missing {path}"); continue; }
+                    var load = ClassicLibrary.LoadForTestAsync(path, "chr", id, System.Threading.CancellationToken.None);
+                    while (!load.IsCompleted) yield return null;
+                    Assert.IsNull(load.Exception, $"{id}: load failed: {load.Exception}");
+                    using var asset = load.Result!;
+                    var make = asset.Instantiate(root.transform, System.Threading.CancellationToken.None);
+                    while (!make.IsCompleted) yield return null;
+                    Assert.IsNull(make.Exception, $"{id}: instantiate failed: {make.Exception}");
+                    var inst = make.Result!;
+                    try
+                    {
+                        int surfaces = 0, withBody = 0;
+                        var near = new Dictionary<int, int>();
+                        foreach (var item in inst.Cloth)
+                        {
+                            if (item.Renderer is not SkinnedMeshRenderer) continue;
+                            var st = ClothFallback.Prepare(item, inst.Cloth, parts: inst.Parts);
+                            if (st?.Topo == null) continue;
+                            surfaces++;
+                            int live = 0;
+                            foreach (float r in st.CapsuleRadius) if (r > 0f) live++;
+                            if (st.Capsules.Length > 0) withBody++;
+                            else problems.Add($"{id} sub {item.Submesh} ({st.Topo.Free} free): no body capsule");
+                            int reach = 0;
+                            for (int c = 0; c < st.Capsules.Length; c++)
+                            {
+                                if (st.CapsuleRadius[c] <= 0f) continue;
+                                for (int i = 0; i < st.Topo.Count; i++)
+                                    if (st.Topo.Rep[i] >= 0 && !st.Topo.Pinned[i]
+                                        && ClothFallback.DistanceToSegment(st.Topo.Rest[i], st.Capsules[c].A, st.Capsules[c].B) < 2f * st.CapsuleRadius[c])
+                                    { reach++; break; }
+                            }
+                            near[item.Submesh] = reach;
+                            report.Append(FormattableString.Invariant(
+                                $"body census {id} sub {item.Submesh}: free {st.Topo.Free}, capsules {st.Capsules.Length}, live {live}, within reach {reach}\n"));
+                        }
+                        report.Append(FormattableString.Invariant($"body census {id}: {withBody}/{surfaces} cloth surfaces with a body\n"));
+                        if (id == "c102")
+                        {
+                            // Yuna's skirt (submeshes 2 and 16, its two halves): live capsules within reach of its free
+                            // slots as modelled (twice the capsule's radius): the legs inside it
+                            foreach (int sub in new[] { 2, 16 })
+                            {
+                                if (!near.TryGetValue(sub, out int n)) { problems.Add($"c102 skirt sub {sub}: not driven"); continue; }
+                                report.Append(FormattableString.Invariant($"body census c102 skirt sub {sub}: {n} live capsules within reach\n"));
+                                if (n < 2) problems.Add($"c102 skirt sub {sub}: {n} live capsules within reach (want the legs)");
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        inst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(inst.Root);
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                TestContext.WriteLine(report.ToString());
+            }
+            Assert.IsEmpty(problems, string.Join("\n", problems));
         }
 
         [Test]
