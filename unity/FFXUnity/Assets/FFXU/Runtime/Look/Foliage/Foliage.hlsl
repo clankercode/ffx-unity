@@ -45,23 +45,30 @@ float FoliageHash2(float seed, float channel)
     return frac((p.x + p.y) * p.z);
 }
 
-// Lane B295: generated flora never fills a camera's view (the game's cutscene cameras included). An item whose height
-// `size` (world units) would cover more than FLORA_VIEW_FULL of the view's height shrinks away, gone by
-// FLORA_VIEW_GONE. Scales with the drawing camera's field of view, so a narrow cutscene lens fades sooner.
-#define FLORA_VIEW_FULL .40
-#define FLORA_VIEW_GONE .70
-float FloraViewShare(float3 position, float size)
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+
+// Lane B531 (supersedes the B295 view-share shrink): a piece never scales down as the camera approaches — on the
+// lake the crystals visibly melted away as the Free camera neared, which reads as a bug, not a fade. The path and
+// the lens are kept clear by placement (the bake thins pieces near the walk path and the room's camera path), and
+// for Free/Third cameras that go anywhere a piece only dithers out (screen-door, no size change) when it would
+// cross the near plane. `size` is the piece's own extent in world units; `far - size` is the depth of its nearest
+// point and _ProjectionParams.y is the drawing camera's near plane, so the fade runs over about three near-plane
+// depths — a few frames at walking speed, never a shrink. Returns 1 (fully kept) everywhere beyond that band.
+float _FloraViewFadeOff; // 1 turns the near dither off (dev --flora-legacy-b295, before/after checks)
+float FloraNearKeep(float3 position, float size)
 {
     float far = length(position - GetCameraPositionWS());
-    // view height at distance `far` is 2 * far * tan(fov / 2) and UNITY_MATRIX_P[1][1] = 1 / tan(fov / 2)
-    return size * abs(UNITY_MATRIX_P[1][1]) / max(2.0 * far, 1e-3);
+    float near = max(_ProjectionParams.y, 1e-3);
+    float depth = max(far - size, 0.0);
+    float keep = saturate((depth - near * 1.4) / (near * 3.0));
+    return max(keep, saturate(_FloraViewFadeOff));
 }
-// 1 turns the view fade off (dev --flora-legacy-b295, before/after checks)
-float _FloraViewFadeOff;
-float FloraViewFade(float3 position, float size)
+// Screen-door cut for the near band: keeps a `keep` share of the piece's fragments (interleaved gradient noise on
+// the pixel position), discarding the rest. No size change at any distance. `clipPos` is the SV_POSITION varying.
+void FloraNearDitherClip(float keep, float4 clipPos)
 {
-    float fade = 1.0 - smoothstep(FLORA_VIEW_FULL, FLORA_VIEW_GONE, FloraViewShare(position, size));
-    return max(fade, saturate(_FloraViewFadeOff));
+    if (keep < .999)
+        clip(keep - InterleavedGradientNoise(clipPos.xy, 0));
 }
 
 // Travelling gust wave (0 calm trough .. 1 gust crest) rolling visibly across a field along _FoliageWind.xy.

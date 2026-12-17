@@ -268,6 +268,18 @@ namespace FFXU.Modding
             Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
         }
 
+        /// <summary>Lane B506 (API 50): the player finished resizing a resizable window to (<paramref name="w"/>, <paramref name="h"/>).
+        /// The size is kept on the window (the view re-lays it out) and remembered with its place like a drag is;
+        /// the elements are the mod's own, so no Lua runs for a resize.</summary>
+        public void WindowResized(ModWindow win, float w, float h)
+        {
+            if (win.Remember) RememberSize(win.ModId, win.Id, w, h);
+            win.HasSize = true;
+            win.SizeW = w;
+            win.SizeH = h;
+            win.LayoutDirty = true;
+        }
+
         /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>
         public void ClickTab(ModWindow w, int index, string tabId)
         {
