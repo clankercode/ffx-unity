@@ -3,8 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime;
+using FFXU.Runtime.RoomMap;
 using NUnit.Framework;
 
 namespace FFXU.Tests
@@ -726,6 +728,35 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("args").HandlerCount, Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// B522 review: a handler of one event may remove a handler of another (here battle_end removes the update
+        /// poll). ffxu.off empties the slot and sets the mod's "dirty" flag, but the flag was cleared at the end of
+        /// the battle_end dispatch while the empty slot stayed in the update list. So Handles(update) answered true
+        /// for good and every game update pushed the state to a mod that had no handler to call.
+        /// </summary>
+        [Test]
+        public void AHandlerRemovedFromAnotherEventsHandlerIsDroppedOnTheNextDispatch()
+        {
+            Write("off-cross", @"
+                local function tick() ffxu.log('tick') end
+                ffxu.on('update', tick)
+                ffxu.on('battle_end', function() ffxu.log('off ' .. tostring(ffxu.off('update', tick))) end)
+            ", Toml("off-cross", 46));
+            var host = Load();
+            var mod = host.Find("off-cross");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.BattleEnd, 12.0, "won");
+            host.Fire(ModEvent.Update); // the dispatch that steps over the emptied slot drops it
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the slot emptied from battle_end is gone");
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.BattleEnd, 3.0, "won");
+            var logs = _services.Logs("off-cross");
+            Assert.That(logs.FindAll(l => l == "tick"), Is.EqualTo(new[] { "tick" }), "one tick: the updates after the removal ran nothing");
+            Assert.That(logs, Does.Contain("off true"));
+            Assert.That(logs, Does.Contain("off false"), "a second removal finds nothing");
+        }
+
         [Test]
         public void TheStateFollowsTheGame()
         {
@@ -1021,6 +1052,68 @@ end)", Toml("lt", 9));
             _state.Update = 6;
             host.Fire(ModEvent.RoomEnter, 1, 0, "");
             Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "elsewhere the window is closed");
+        }
+
+        /// <summary>Lane B526: a field event takes control (talks, lightning, cutscenes) without leaving the field:
+        /// the passive minimap picture stays where it was, even though opening the room map still needs control.</summary>
+        [Test]
+        public void TheMinimapPictureStaysDuringAFieldEvent()
+        {
+            Snapshot FieldSnapshot()
+            {
+                var s = new Snapshot();
+                s.World.Level = "/map/azit/azit03/";
+                s.World.Map = 280;
+                s.World.PlayerControl = true;
+                return s;
+            }
+            var s = FieldSnapshot();
+            s.World.PlayerControl = false;
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: true), Is.True,
+                "a field event has no control, but the room and player are still there");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: false, settingsOn: true), Is.False,
+                "with no player found there is no place to draw");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: false), Is.False,
+                "the minimap setting still turns the picture off");
+            Assert.That(MapView.ShowsMinimap(s, false, hasPlayer: true, settingsOn: true, sceneHeld: true), Is.False,
+                "a scene the game holds through a hidden walker hides the minimap on purpose");
+            Assert.That(MapView.ShowsMinimap(s, true, hasPlayer: true, settingsOn: true), Is.False, "a menu hides it");
+            var battle = FieldSnapshot(); battle.World.PlayerControl = false; battle.World.Battle = true;
+            Assert.That(MapView.ShowsMinimap(battle, false, hasPlayer: true, settingsOn: true), Is.False,
+                "no field room, no minimap");
+        }
+
+        /// <summary>Lane B526: an <c>under_minimap</c> window keeps the last minimap place when the minimap is briefly
+        /// gone (a lightning strike takes control), instead of jumping to the top-left corner.</summary>
+        [Test]
+        public void AnUnderMinimapWindowRemembersItsPlaceWhenTheMinimapGoes()
+        {
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', width = 190, items = { {'row', 'Dodged', '4'} } })", Toml("um", 9));
+            var host = Load();
+            var w = Window(host, "um", "w");
+            Assert.That(w, Is.Not.Null);
+            var layer = new UnityEngine.UIElements.VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+
+            // no minimap has been seen yet: the corner is the only place it has
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+            var root = views.RootOfForTest(w);
+            Assert.That(root, Is.Not.Null);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "before any minimap, top left");
+            Assert.That(root.style.top.value.value, Is.EqualTo(16f).Within(0.01f));
+
+            // the minimap is found at (100, 40): the window moves under it (6 below), and remembers the place
+            views.PlaceUnderMinimapForTest(w, 100f, 40f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "under the minimap's left edge");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f), "under its bottom edge");
+
+            // the minimap goes (the strike): the window stays where it was, it does not jump to the corner
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the remembered place, not top left");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f));
         }
 
         [Test]
@@ -1520,8 +1613,8 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(47),
-                "47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50),
+                "50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
                 " 34 room-flags (B445); 33 auto-sale-marks (B449); 32 capture-float (B412);" +
                 " 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }

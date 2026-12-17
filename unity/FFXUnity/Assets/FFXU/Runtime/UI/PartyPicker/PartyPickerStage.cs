@@ -108,8 +108,18 @@ namespace FFXU.Runtime.UI.PartyPicker
             public ClassicLibrary.Instance? Instance;
             public StateView3D.BoneDriver? Bones;
             public Animation.RetargetClipPose? Retarget;
+            /// <summary>Lane B511: the figure's shared staging (bones, retarget, chains) and rules.</summary>
+            public MenuFigure? Figure;
+            public Animation.RigMap? ShownMap;
+            public Animation.ClothChainDriver? Chains;
+            /// <summary>Lane B511: the hidden models last applied to <see cref="Instance"/>: the cut state belongs to the instance.</summary>
+            public ulong HiddenApplied;
+            /// <summary>Review B511 (the census): the last parts rule ran with Rikku's claw on this figure (her forearm hidden).</summary>
+            public bool ClawOn;
             public ReserveIdle.Clip? Clip;
-            public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
+            public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive;
+            /// <summary>Lane B511: the instance's parts may not be as <see cref="HiddenApplied"/> says (staged, re-staged, new detail meshes).</summary>
+            public bool PartsDirty;
             public bool IsSwapped => !string.Equals(GameModel, Model, StringComparison.OrdinalIgnoreCase);
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
@@ -138,6 +148,16 @@ namespace FFXU.Runtime.UI.PartyPicker
             public string WantArmour = "";
             public Vector3 Centre;
             public float HalfHeight;
+            /// <summary>
+            /// Review B511, for the frame census: the fit box the member was sized by (<see cref="Frame"/>): world y of its feet and of
+            /// its head, and its least and greatest extent across the view. NaN when it fell back to the default frame.
+            /// </summary>
+            public float FitLo = float.NaN, FitHi = float.NaN, FitLeft = float.NaN, FitRight = float.NaN;
+            /// <summary>
+            /// Review B511: the half-height this member needs alone (<see cref="PickerFraming.Fit"/> of its fit box, the wider
+            /// need of its height and its width). The party's frame is the most of these in the cells. NaN on the default frame.
+            /// </summary>
+            public float OwnHalf = float.NaN;
             public float FloorV = 0.08f;
             public int LastUsed;
         }
@@ -247,7 +267,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
         private readonly Vector4[] _studioColours = new Vector4[3];
-        private readonly MaterialPropertyBlock _armBlock = new();
+        /// <summary>Lane B511: cuts and shows the figures' models (<see cref="HiddenParts.Apply"/>); the rules are <see cref="MenuFigure.PartsMask"/>.</summary>
+        private readonly HiddenParts _hidden = new();
 
         private GameObject? _stage;
         private RenderTexture? _canvas, _atlas;
@@ -733,6 +754,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }
             }
             _cellCount = n;
+            if (PlaceParty()) allAlreadyInAtlas = false; // review B511: the party's one frame over the cells just set
             if (!_open)
             {
                 _open = true;
@@ -785,6 +807,12 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// a garment and the legs it hangs over are seen, instead of the whole body. Null: as the player sees it.
         /// </summary>
         internal string? CloseUpForTest;
+
+        /// <summary>
+        /// Review B511, for the checks (<c>--picker-yaw=DEG</c>): every cell's camera turned this many degrees more about its
+        /// figure (180: seen from behind, where a dress's train hangs). 0: as the player sees it.
+        /// </summary>
+        internal static float CellExtraYawForTest;
 
         /// <summary>Lane B247: for the checks, every staged member whose model is up (the model's name and its instance).</summary>
         internal void Staged(Action<string, ClassicLibrary.Instance> visit)
@@ -876,7 +904,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     if (m.Clip != null)
                     {
-                        PlayPose(m, poseSeconds);
+                        PlayPose(m, poseSeconds, m.Clip.Length);
                         Poses++;
                     }
                     else
@@ -1301,41 +1329,43 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
-            Animation.RigMap? shownMap = null;
+            // lane B511: bones, retarget and chains by the one rule every menu shares (MenuFigure); review B511: on the
+            // driver made above (the all-bones index was taken with it), not a second one
+            var figure = MenuFigure.Build(m.GameModel, m.Model, model, library, m.AllBones, m.IsSwapped, m.Bones);
+            m.Figure = figure;
+            m.Bones = figure.Bones;
+            m.Retarget = figure.Retarget;
+            m.ShownMap = figure.ShownMap;
+            m.Hang = figure.Hang;
+            m.Chains = figure.Chains;
+            m.Body = figure.Body;
+            m.BodyPosed = figure.BodyPosed;
             if (m.IsSwapped && library != null)
             {
-                m.Retarget = Animation.RetargetClipPose.TryCreate(m.GameModel, m.Model, m.Bones, library, out shownMap);
                 m.RetargetTried = true;
                 if (m.Retarget == null && Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(m.Model))
                     AssignGear(m, "", m.WantArmour);
             }
-            var clothChains = ClothOnlyChains(model, m.AllBones);
-            if (m.Retarget != null && shownMap != null)
-            {
-                var rigChains = Animation.RetargetClipPose.UnmappedRigChains(shownMap, m.AllBones, m.Bones, m.Retarget.Rig);
-                m.Hang = MergeChains(clothChains, rigChains);
-            }
-            else
-            {
-                m.Hang = clothChains;
-            }
-            m.FitBones = FitBonesOf(m.Bones, m.AllBones, m.Hang, shownMap ?? ShownRigMap(m.Model, library));
-            m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
-            m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
+            m.FitBones = FitBonesOf(m.Bones, m.AllBones, m.Hang, figure.ShownMap ?? ShownRigMap(m.Model, library));
             m.FollowOf = null;
             m.Follow.Clear();
             m.RetargetFollow.Clear();
-            m.ArmHidden = false;
+            m.PartsDirty = true;
             m.MirrorCull.Sync(model, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
             m.MirrorRevision = m.MirrorCull.LocalRevision;
             CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
+            ApplyParts(m, false);
             if (m.Draws.Count == 0) m.Failed = true;
             model.Root.SetActive(_open && InCells(m));
             HideFromWorld();
         }
 
-        private static Transform[][] MergeChains(Transform[][] a, Transform[][] b)
+        /// <summary>
+        /// Lane B511: the figure's chains as one list without a chain twice (the cloth-only ones first). Menus merge through
+        /// <see cref="MenuFigure"/>.
+        /// </summary>
+        internal static Transform[][] MergeChains(Transform[][] a, Transform[][] b)
         {
             if (a.Length == 0) return b;
             if (b.Length == 0) return a;
@@ -1392,6 +1422,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     m.MirrorRevision = m.MirrorCull.LocalRevision;
                     CollectDraws(m.Instance, m.Draws, m.Skins);
                     m.SkinRecalcActive = false;
+                    m.PartsDirty = true;
                     changed = true;
                 }
             }
@@ -1466,6 +1497,425 @@ namespace FFXU.Runtime.UI.PartyPicker
                 sb.Append(System.FormattableString.Invariant($" fitBones {m.FitBones.Length}/{m.Bones.BoneCount}"));
             }
             return sb.ToString();
+        }
+
+        /// <summary>Lane B511, for the checks: the hidden models applied to cell <paramref name="cell"/>'s figure.</summary>
+        internal ulong HiddenAppliedOf(int cell) => (uint)cell < MaxCells && _cells[cell] != null ? _cells[cell]!.HiddenApplied : 0UL;
+
+        private static readonly MaterialPropertyBlock _censusBlock = new();
+
+        /// <summary>
+        /// Review B511, for the census: the model ids <paramref name="instance"/> has (<paramref name="present"/>) and those
+        /// with a submesh cut away now (<paramref name="cut"/>), whichever rule cut it. No allocation.
+        /// </summary>
+        internal static void CutModelsOf(ClassicLibrary.Instance instance, out ulong present, out ulong cut)
+        {
+            present = 0UL;
+            cut = 0UL;
+            for (int p = 0; p < instance.Parts.Count; p++)
+            {
+                var part = instance.Parts[p];
+                var r = part.Renderer;
+                if (r == null || part.Mesh == null) continue;
+                int sub = Mathf.Min(part.SubmeshModels.Length, part.Mesh.subMeshCount);
+                for (int i = 0; i < sub; i++)
+                {
+                    int id = part.SubmeshModels[i];
+                    if (id < 0 || id >= 64) continue;
+                    ulong bit = 1UL << id;
+                    present |= bit;
+                    _censusBlock.Clear();
+                    r.GetPropertyBlock(_censusBlock, i);
+                    if (_censusBlock.HasFloat(ThresholdId) && _censusBlock.GetFloat(ThresholdId) >= HiddenParts.CutAll) cut |= bit;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Review B511, the census behind <c>--picker-models</c>: every staged figure against the field's character of the
+        /// same game model (<see cref="MenuFigure.PartsAgree"/>); a member whose character is not in the room (<paramref
+        /// name="world"/> null, or none staged) is held to the game's rule for a menu character and counted in <paramref
+        /// name="onMenuRule"/>. <paramref name="figures"/>: the figures checked; <paramref name="agree"/>: those that cut
+        /// what they should. Returns what differs, or empty. Allocates.
+        /// </summary>
+        internal string PartsCensus(StateView3D? world, out int figures, out int agree, out int onMenuRule)
+        {
+            figures = agree = onMenuRule = 0;
+            var sb = new System.Text.StringBuilder();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m?.Instance == null) continue;
+                figures++;
+                ulong? game = null;
+                ulong fieldHidden = 0UL;
+                string fieldModel = "";
+                ClassicLibrary.Instance? field = null;
+                if (world != null && world.TryHiddenParts(m.GameModel, out fieldHidden, out fieldModel, out field)) game = fieldHidden;
+                else onMenuRule++;
+                bool same = game.HasValue && field != null
+                    && string.Equals(fieldModel, m.Model, StringComparison.OrdinalIgnoreCase);
+                ulong fieldCut = 0UL, present = 0UL;
+                if (same) CutModelsOf(field!, out present, out fieldCut);
+                CutModelsOf(m.Instance, out _, out ulong figureCut);
+                if (MenuFigure.PartsAgree(game, m.GameModel, m.Model, m.ClawOn, m.HiddenApplied, figureCut, same, fieldCut, present))
+                {
+                    agree++;
+                    continue;
+                }
+                sb.Append(' ').Append(m.GameModel);
+                if (!string.Equals(m.GameModel, m.Model, StringComparison.OrdinalIgnoreCase)) sb.Append('>').Append(m.Model);
+                sb.Append(" figure ").Append(HiddenParts.Describe(m.HiddenApplied)).Append(" cut ").Append(HiddenParts.Describe(figureCut));
+                if (game.HasValue) sb.Append(" field ").Append(HiddenParts.Describe(game.Value)).Append(" cut ").Append(HiddenParts.Describe(fieldCut));
+                else sb.Append(" menu rule ").Append(HiddenParts.Describe(MenuFigure.PartsMask(null, m.GameModel, m.Model, m.ClawOn)));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Review B511: no staged figure's height (feet to head) may be more than this multiple of the median figure's.</summary>
+        internal const float MaxFitOverMedian = 1.3f;
+
+        /// <summary>
+        /// Review B511: whether a figure <paramref name="fit"/> tall (feet to head) keeps to the stage's one sizing rule beside
+        /// figures of a median height of <paramref name="median"/>.
+        /// </summary>
+        internal static bool FitWithin(float fit, float median) => fit <= MaxFitOverMedian * median;
+
+        /// <summary>
+        /// Review B511, for the checks: where a framed member's fit box lands in its cell under a cell camera. The box's four
+        /// corners (feet and head, at the least and the greatest extent across the view) are projected, and the least and the
+        /// greatest fraction of the cell's height (V, from its floor) and of its width (U, from its left) are returned. A corner
+        /// behind the camera gives infinite extents. Allocates nothing.
+        /// </summary>
+        internal static void FitBoxExtent(in Matrix4x4 view, in Matrix4x4 projection, Vector3 centre, Vector3 across, float lo, float hi,
+            float left, float right, out float v0, out float v1, out float u0, out float u1)
+        {
+            float c = Vector3.Dot(centre, across);
+            v0 = u0 = float.MaxValue;
+            v1 = u1 = float.MinValue;
+            for (int i = 0; i < 4; i++)
+            {
+                var p = centre + across * ((i & 1) == 0 ? left - c : right - c);
+                p.y = (i & 2) == 0 ? lo : hi;
+                var clip = projection * view * new Vector4(p.x, p.y, p.z, 1f);
+                if (clip.w <= 1e-6f)
+                {
+                    v0 = u0 = float.NegativeInfinity;
+                    v1 = u1 = float.PositiveInfinity;
+                    continue;
+                }
+                float v = (clip.y / clip.w + 1f) * 0.5f, u = (clip.x / clip.w + 1f) * 0.5f;
+                v0 = Mathf.Min(v0, v); v1 = Mathf.Max(v1, v);
+                u0 = Mathf.Min(u0, u); u1 = Mathf.Max(u1, u);
+            }
+        }
+
+        /// <summary>Review B511: whether extents from <see cref="FitBoxExtent"/> lie whole inside their cell.</summary>
+        internal static bool InsideCell(float v0, float v1, float u0, float u1) => v0 >= 0f && v1 <= 1f && u0 >= 0f && u1 <= 1f;
+
+        private static string TwoDecimals(float v) => System.FormattableString.Invariant($"{v:F2}");
+
+        private bool CloseUp(Member m) =>
+            CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
+
+        private static string NameOf(Member m) => m.IsSwapped ? $"{m.Model}({m.GameModel})" : m.Model;
+
+        /// <summary>The camera a member's cell is drawn with.</summary>
+        private struct CellCamera
+        {
+            public Matrix4x4 View;
+            public Matrix4x4 Projection;
+            public Vector3 Eye;
+            public float Near;
+            public float Far;
+        }
+
+        /// <summary>
+        /// The stage's one framing rule (review B511): every member is sized by its own fit (<see cref="Frame"/>), feet to head,
+        /// whatever model it shows. The camera stands <c>HalfHeight * dolly * gearScale</c> from the figure; <paramref name="focus"/>
+        /// is 1 for the member under the cursor. A member named by <see cref="CloseUpForTest"/> is drawn close on the hips instead
+        /// (a check's framing: 2.4x, its head out of the cell), which the frame census leaves out.
+        /// </summary>
+        private CellCamera CameraOf(int cell, Member m, float focus, int count, out Vector3 viewDir)
+        {
+            bool close = CloseUp(m);
+            viewDir = CellViewDir(cell, count, focus, m.GameModel, m.Model);
+            float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
+            // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
+            if (close) dolly *= 0.42f;
+            float gearScale = close ? 1f : (_cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f);
+            float distance = m.HalfHeight * dolly * gearScale / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
+            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward;
+            // if a last-resort gearScale pull-back applies, keep the feet anchored on the cell floor.
+            float floorAnchor = gearScale > 1f ? m.HalfHeight * dolly * (gearScale - 1f) : 0f;
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus) + floorAnchor, 0f);
+            var eye = centre + viewDir * distance;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            view.SetRow(2, -view.GetRow(2)); // camera looks along -z
+            float near = distance * 0.25f;
+            float far = distance * 3.0f;
+            float camShift = close ? 0f : _cellCamShift[cell];
+            return new CellCamera
+            {
+                View = view,
+                Projection = PickerFraming.OffAxisPerspective(Fov, StageAspect, camShift, near, far),
+                Eye = eye,
+                Near = near,
+                Far = far,
+            };
+        }
+
+        /// <summary>
+        /// Review B511, for the checks (<c>--picker-models</c>): the stage's one sizing rule over every staged figure. A figure's
+        /// height is its fit (feet to head, <see cref="Frame"/>), whatever it wears. <paramref name="figures"/> figures are framed;
+        /// <paramref name="sized"/> of them are at most <see cref="MaxFitOverMedian"/> times the median height; <paramref name="whole"/>
+        /// of them have their feet and head inside their cell, drawn as the player sees a member under the cursor and not (a member
+        /// drawn by <see cref="CloseUpForTest"/> is left out: a check's framing, not the rule); <paramref name="shared"/> of them
+        /// are on the party's one camera distance (<see cref="PlaceParty"/>). Returns each figure's numbers;
+        /// <paramref name="differ"/> says what is wrong, or is empty. Allocates.
+        /// </summary>
+        internal void FitBoxOf(int cell, float focus, out float v0, out float v1, out float u0, out float u1)
+        {
+            var m = _cells[cell]!;
+            var camera = CameraOf(cell, m, focus, _cellCount, out _);
+            FitBoxExtent(camera.View, camera.Projection, m.Centre, FrameAcross(m.GameModel), m.FitLo, m.FitHi, m.FitLeft, m.FitRight,
+                out v0, out v1, out u0, out u1);
+        }
+
+        internal string FrameCensus(out int figures, out int sized, out int whole, out int shared, out string differ)
+        {
+            figures = sized = whole = shared = 0;
+            differ = "";
+            var heights = new List<float>();
+            var cells = new List<int>();
+            var members = new List<Member>();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m == null || !m.Framed || float.IsNaN(m.FitHi) || CloseUp(m)) continue;
+                heights.Add(m.FitHi - m.FitLo);
+                cells.Add(c);
+                members.Add(m);
+            }
+            figures = members.Count;
+            if (figures == 0) return "";
+            FFXU.Runtime.Effects.FloatSort.Sort(heights); // lane B315's rule: no Mono sort of floats in the runtime
+            float median = (figures & 1) == 1 ? heights[figures / 2] : 0.5f * (heights[figures / 2 - 1] + heights[figures / 2]);
+            float frame = 0f;
+            foreach (var m in members) frame = Mathf.Max(frame, m.HalfHeight);
+            var report = new System.Text.StringBuilder();
+            var wrong = new System.Text.StringBuilder();
+            for (int k = 0; k < members.Count; k++)
+            {
+                var m = members[k];
+                float fit = m.FitHi - m.FitLo;
+                bool sizedOk = FitWithin(fit, median);
+                if (sizedOk) sized++;
+                bool wholeOk = true;
+                var place = new System.Text.StringBuilder();
+                for (int f = 0; f <= 1; f++)
+                {
+                    FitBoxOf(cells[k], f, out float v0, out float v1, out float u0, out float u1);
+                    wholeOk &= InsideCell(v0, v1, u0, u1);
+                    place.Append(f == 0 ? " cell v" : " focused v").Append(TwoDecimals(v0)).Append('-').Append(TwoDecimals(v1))
+                        .Append(" u").Append(TwoDecimals(u0)).Append('-').Append(TwoDecimals(u1));
+                }
+                if (wholeOk) whole++;
+                bool sharedOk = Mathf.Abs(m.HalfHeight - frame) <= 1e-4f * Mathf.Max(1f, frame);
+                if (sharedOk) shared++;
+                if (report.Length > 0) report.Append("; ");
+                report.Append(NameOf(m)).Append(" fit ").Append(TwoDecimals(fit)).Append(" x").Append(TwoDecimals(fit / median))
+                    .Append(" of the median").Append(place);
+                if (sizedOk && wholeOk && sharedOk) continue;
+                if (wrong.Length > 0) wrong.Append("; ");
+                var why = new System.Text.StringBuilder();
+                if (!sharedOk) why.Append("is not on the party's one camera distance");
+                if (!sizedOk) why.Append(why.Length > 0 ? ", is x" : "is x").Append(TwoDecimals(fit / median)).Append(" the median height ").Append(TwoDecimals(median));
+                if (!wholeOk) why.Append(why.Length > 0 ? ", has" : "has").Append(" its feet or head outside its cell");
+                wrong.Append(NameOf(m)).Append(' ').Append(why);
+            }
+            differ = wrong.ToString();
+            return report.ToString();
+        }
+
+        /// <summary>
+        /// Tests (review B511): stages pre-instantiated members into cells 0..N-1 as an open does (what
+        /// <see cref="StageMemberForTest"/> does for cell 0), for the checks over a whole party. Frame them with <see cref="FrameForTest"/>.
+        /// </summary>
+        internal void StageMembersForTest((string Model, ClassicLibrary.Instance Instance)[] members)
+        {
+            for (int c = 0; c < members.Length; c++)
+            {
+                var m = Keep(members[c].Model, members[c].Model);
+                StageCore(m, members[c].Instance);
+                m.ClipKnown = true;
+                m.Framed = true;
+                _cells[c] = m;
+                _cellCanvasDirty[c] = false;
+                _cellAtlasDirty[c] = false;
+                _cellDrawn[c] = true;
+            }
+            _cellCount = members.Length;
+            _open = true;
+        }
+
+        private static readonly MaterialPropertyBlock _reportBlock = new();
+        private static readonly List<int> _reportTris = new();
+        private static readonly Dictionary<int, float> _reportWeights = new();
+
+        /// <summary>
+        /// Lane B511, for the checks: each staged figure's model (its game model in brackets when swapped), its submeshes
+        /// by model id (<see cref="PartsOf"/>), and for a figure with a rig map each map chain's links: how far they point
+        /// from hanging straight down as authored and as posed now; else how many chains are hung. Allocates.
+        /// </summary>
+        internal string ModelsReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m?.Instance == null || m.Bones == null) continue;
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(c).Append(' ').Append(m.Model);
+                if (m.IsSwapped) sb.Append('(').Append(m.GameModel).Append(')');
+                sb.Append(" parts [").Append(PartsOf(m.Instance)).Append("] chains");
+                string angles = m.ShownMap != null ? ChainAngles(m.ShownMap, m.AllBones, m.Bones) : "";
+                sb.Append(angles);
+                if (angles.Length == 0) sb.Append(' ').Append(m.Hang.Length).Append(" hung");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Lane B511, for the census: <paramref name="shownMap"/>'s chains as posed on <paramref name="bones"/>: each
+        /// chain's link count and its mean angle off straight down, as authored (the rest pose) and as posed now. Empty
+        /// when no chain has two nodes among <paramref name="allBones"/>.
+        /// </summary>
+        internal static string ChainAngles(Animation.RigMap shownMap, IReadOnlyDictionary<int, Transform> allBones,
+            StateView3D.BoneDriver bones)
+        {
+            var sb = new System.Text.StringBuilder();
+            var list = new List<Transform>();
+            var boneList = new List<int>();
+            Dictionary<int, int>? elemToBone = null;
+            foreach (var chain in shownMap.Chains)
+            {
+                list.Clear();
+                foreach (int e in chain.Elements)
+                    if (allBones.TryGetValue(e, out var t) && t != null) list.Add(t);
+                if (list.Count < 2) continue;
+                boneList.Clear();
+                for (int i = 0; i < bones.BoneCount && boneList.Count < list.Count; i++)
+                    if (ReferenceEquals(bones.BoneTransform(i), list[boneList.Count])) boneList.Add(i);
+                float authored = -1f;
+                if (boneList.Count == list.Count)
+                {
+                    if (elemToBone == null)
+                    {
+                        elemToBone = new Dictionary<int, int>(bones.BoneCount);
+                        for (int i = 0; i < bones.BoneCount; i++)
+                        {
+                            int e = bones.Descs[i].Element;
+                            if (e >= 0 && !elemToBone.ContainsKey(e)) elemToBone[e] = i;
+                        }
+                    }
+                    authored = Animation.ClothChainDriver.MeanRestAngleFromDown(chain, elemToBone, boneList);
+                }
+                float sum = 0f;
+                for (int k = 1; k < list.Count; k++) sum += Vector3.Angle(list[k].position - list[k - 1].position, Vector3.down);
+                sb.Append(' ').Append(chain.Name).Append(' ').Append(list.Count).Append(" links authored ")
+                    .Append(System.FormattableString.Invariant($"{authored:F0}°")).Append(" now ")
+                    .Append(System.FormattableString.Invariant($"{sum / (list.Count - 1):F0}°"));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>An instance's <c>SkeletonNode_N</c> transforms by element (a primary node of an element wins).</summary>
+        internal static void IndexBones(Dictionary<int, Transform> into, Transform root)
+        {
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem, out bool isPrimary)) continue;
+                if (!into.TryGetValue(elem, out var existing)) into.Add(elem, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    into[elem] = t;
+            }
+        }
+
+        /// <summary>
+        /// Lane B511, for the checks: a model's submeshes by model id (<c>id:triangles</c>, <c>/cut</c> while alpha-clipped
+        /// away, whichever rule cut it) and, for skinned parts, the three bones (by element, heaviest first) each submesh's
+        /// skin follows. Allocates.
+        /// </summary>
+        internal static string PartsOf(ClassicLibrary.Instance instance)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int p = 0; p < instance.Parts.Count; p++)
+            {
+                var part = instance.Parts[p];
+                var r = part.Renderer;
+                if (r == null || part.Mesh == null) continue;
+                int sub = Mathf.Min(part.SubmeshModels.Length, part.Mesh.subMeshCount);
+                for (int i = 0; i < sub; i++)
+                {
+                    int id = part.SubmeshModels[i];
+                    if (id < 0) continue;
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(id).Append(':').Append(part.Mesh.GetSubMesh(i).indexCount / 3);
+                    _reportBlock.Clear();
+                    r.GetPropertyBlock(_reportBlock, i);
+                    if (_reportBlock.HasFloat(ThresholdId) && _reportBlock.GetFloat(ThresholdId) >= HiddenParts.CutAll) sb.Append("/cut");
+                    sb.Append('@').Append(SkinBonesOf(part, i));
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : "none";
+        }
+
+        private static string SkinBonesOf(ClassicLibrary.Part part, int submesh)
+        {
+            if (part.Renderer is not SkinnedMeshRenderer skin || !part.Mesh.isReadable || skin.bones == null) return "";
+            var weights = part.Mesh.boneWeights;
+            if (weights.Length == 0) return "";
+            _reportTris.Clear();
+            _reportWeights.Clear();
+            part.Mesh.GetTriangles(_reportTris, submesh);
+            foreach (int v in _reportTris)
+            {
+                if (v < 0 || v >= weights.Length) continue;
+                var w = weights[v];
+                Add(w.boneIndex0, w.weight0);
+                Add(w.boneIndex1, w.weight1);
+                Add(w.boneIndex2, w.weight2);
+                Add(w.boneIndex3, w.weight3);
+            }
+            int[] top = { -1, -1, -1 };
+            var best = new float[3];
+            foreach (var kv in _reportWeights)
+                for (int k = 0; k < 3; k++)
+                    if (kv.Value > best[k])
+                    {
+                        for (int j = 2; j > k; j--) { best[j] = best[j - 1]; top[j] = top[j - 1]; }
+                        best[k] = kv.Value;
+                        top[k] = kv.Key;
+                        break;
+                    }
+            var sb = new System.Text.StringBuilder();
+            for (int k = 0; k < 3; k++)
+            {
+                if (best[k] <= 0f || top[k] < 0 || top[k] >= skin.bones.Length || skin.bones[top[k]] == null) break;
+                if (k > 0) sb.Append('+');
+                sb.Append(StateView3D.BoneDriver.TryParseSkeletonElement(skin.bones[top[k]].name, out int elem, out _) ? elem : -1);
+            }
+            return sb.ToString();
+
+            void Add(int bi, float weight)
+            {
+                if (weight <= 0f || bi < 0 || bi >= skin.bones.Length || skin.bones[bi] == null) return;
+                _reportWeights.TryGetValue(bi, out float sum);
+                _reportWeights[bi] = sum + weight;
+            }
         }
 
         /// <summary>Tests (lane B480): frames cell <paramref name="cell"/>'s member from its current pose, as a first open does.</summary>
@@ -1592,7 +2042,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
-        private void PlayPose(Member m, float seconds)
+        /// <summary>
+        /// Poses <paramref name="m"/> at <paramref name="seconds"/> of its idle and places its gear. <paramref name="loopSeconds"/>
+        /// (review B511): the loop's length when <paramref name="seconds"/> is taken modulo it, so the chains step across
+        /// the seam where the clock wraps; 0 for a pose that is not on that clock (framing, an extent's samples), which cuts.
+        /// </summary>
+        private void PlayPose(Member m, float seconds, float loopSeconds = 0f)
         {
             if (m.Bones != null && m.Clip != null)
             {
@@ -1614,6 +2069,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     }
                 }
             }
+            if (m.Bones != null && m.Instance != null) m.Figure?.AfterPose(seconds, loopSeconds);
             PoseGear(m);
             if (m.Instance != null)
             {
@@ -1652,25 +2108,20 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void PoseGear(Member m)
         {
             if (m.Bones == null || m.Instance == null) return;
-            if (m.Hang.Length > 0)
-            {
-                PoseBody(m.Body, m.BodyPosed);
-                HangChains(m.Hang, m.BodyPosed);
-            }
             if (m.Retarget != null)
             {
                 var pts = PointsOf(m.GameModel);
                 bool hasWeapon = PositionRetargetedGearPiece(m, m.Weapon, pts.Weapon);
                 PositionRetargetedGearPiece(m, m.Armour, pts.Armour);
                 if (hasWeapon) FollowRetargetedHolder(m, m.Weapon!, pts.Weapon.Element);
+                ApplyParts(m, false);
                 return;
             }
             var nativePts = PointsOf(m.Model);
             bool hasNativeWeapon = PositionGearPiece(m, m.Weapon, nativePts.Weapon);
             PositionGearPiece(m, m.Armour, nativePts.Armour);
             if (hasNativeWeapon) FollowHolder(m, m.Weapon!, nativePts.Weapon.Element);
-            if (string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase))
-                ApplyRikkuArmHide(m, hasNativeWeapon);
+            ApplyParts(m, hasNativeWeapon && string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool PositionRetargetedGearPiece(Member m, GearPiece? g, AttachSpec spec)
@@ -2161,48 +2612,39 @@ namespace FFXU.Runtime.UI.PartyPicker
             turn = boneRot;
         }
 
-        private void ApplyRikkuArmHide(Member m, bool hide)
+        /// <summary>
+        /// Lane B511: cuts away or shows <paramref name="m"/>'s models by the menus' one rule (<see cref="MenuFigure.PartsMask"/>):
+        /// the game's hidden models of its character (as the field shows it while its actor is in the room, else as the game's
+        /// menus show it) and, while <paramref name="clawOn"/>, Rikku's (c007) part 1 forearm (FFX's <c>MsHideArm(6, 1)</c>).
+        /// The cut is the instance's state, so it is written again for a re-staged instance or new detail meshes.
+        /// </summary>
+        private void ApplyParts(Member m, bool clawOn)
         {
-            if (m.ArmHidden == hide || m.Instance == null) return;
-            m.ArmHidden = hide;
-            foreach (var part in m.Instance.Parts)
-            {
-                var r = part.Renderer;
-                if (r == null) continue;
-                var ids = part.SubmeshModels;
-                for (int i = 0; i < ids.Length; i++)
-                {
-                    if (ids[i] != 1) continue;
-                    r.GetPropertyBlock(_armBlock, i);
-                    if (hide)
-                    {
-                        _armBlock.SetFloat(ThresholdId, HiddenParts.CutAll);
-                    }
-                    else
-                    {
-                        var mat = i < r.sharedMaterials.Length ? r.sharedMaterials[i] : null;
-                        _armBlock.SetFloat(ThresholdId, mat != null && mat.HasProperty(ThresholdId) ? mat.GetFloat(ThresholdId) : 0f);
-                    }
-                    r.SetPropertyBlock(_armBlock, i);
-                }
-            }
+            if (m.Instance == null) return;
+            m.ClawOn = clawOn;
+            ulong mask = MenuFigure.PartsMask(m.GameModel, m.Model, clawOn);
+            m.HiddenApplied = _hidden.Apply(m.Instance, mask, m.PartsDirty ? ~mask : m.HiddenApplied);
+            m.PartsDirty = false;
         }
 
         /// <summary>
         /// Frames a member once, from its own body bones' extent (long weapons must not shrink the character).
+        /// </summary>
+
+        /// <summary>
+        /// Measures a member once (lane B480: feet to head by its fit bones) and gives it its own frame, which the party's
+        /// frame replaces in the cells (<see cref="PlaceParty"/>, review B511): every member is drawn from one distance, so
+        /// the figures keep their heights relative to each other.
         /// </summary>
         private void Frame(Member m)
         {
             if (m.Bones == null || m.Bones.BoneCount == 0)
             {
                 m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                m.FitLo = m.FitHi = m.FitLeft = m.FitRight = m.OwnHalf = float.NaN;
                 return;
             }
-            float yawOffset = PickerFraming.CharacterYawOffset(m.GameModel);
-            var viewDir = Mathf.Abs(yawOffset) > 1e-3f
-                ? (Quaternion.AngleAxis(14f + yawOffset, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized
-                : FrameViewDir;
-            var across = Vector3.Cross(Vector3.up, viewDir).normalized;
+            var across = FrameAcross(m.GameModel);
             float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
@@ -2223,9 +2665,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (n == 0 || !(hi - lo > 1e-3f))
             {
                 m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                m.FitLo = m.FitHi = m.FitLeft = m.FitRight = m.OwnHalf = float.NaN;
                 return;
             }
             var (centreY, centreX, half) = PickerFraming.Fit(lo, hi, left, right, CellAspect);
+            m.FitLo = lo; m.FitHi = hi; m.FitLeft = left; m.FitRight = right; m.OwnHalf = half;
             var mid = sum / n;
             mid += across * (centreX - Vector3.Dot(mid, across));
             m.Centre = new Vector3(mid.x, centreY, mid.z);
@@ -2234,7 +2678,56 @@ namespace FFXU.Runtime.UI.PartyPicker
             float bottom = centreY - half;
             m.FloorV = Mathf.Clamp((lo - bottom) / Mathf.Max(1e-3f, 2f * half), 0.04f, 0.16f);
             m.Framed = true;
+            PlaceParty(); // in the cells: the party's one frame
             Version++;
+        }
+
+        /// <summary>
+        /// Review B511 (the owner's report of 12-18 02:35: "show all the party on the same scale ... the characters are all
+        /// the same distance from the camera"): every member in the cells is drawn by one frame. The party's half-height is the
+        /// most any of them needs alone (<see cref="Member.OwnHalf"/>), so nobody is cut and nobody is drawn larger than the
+        /// cell allows; each member keeps that half and stands with its feet on the floor of its cell, so the figures keep their
+        /// heights relative to each other (a figure drawn by <see cref="CloseUpForTest"/> is a check's and keeps its own). A
+        /// member is never scaled: an outfit, HD or X-2 model is drawn at its character's scale as the field draws it. Returns
+        /// whether any cell's frame changed (those cells are drawn again).
+        /// </summary>
+        private bool PlaceParty()
+        {
+            float half = float.NegativeInfinity; // a member on the default frame (NaN) never raises it
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m != null && m.Framed && m.OwnHalf > half) half = m.OwnHalf;
+            }
+            if (float.IsInfinity(half)) return false; // nothing measured yet
+            bool changed = false;
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m == null || !m.Framed || float.IsNaN(m.FitHi) || CloseUp(m)) continue;
+                float y = m.FitLo + half * (1f - 2f * PickerFraming.Feet);
+                if (Mathf.Abs(m.HalfHeight - half) < 1e-5f && Mathf.Abs(m.Centre.y - y) < 1e-5f) continue;
+                m.HalfHeight = half;
+                m.Centre = new Vector3(m.Centre.x, y, m.Centre.z);
+                m.FloorV = PickerFraming.Feet;
+                _cellCanvasDirty[c] = true;
+                _cellAtlasDirty[c] = true;
+                _cellDrawn[c] = false;
+                _cellPoseQuant[c] = long.MinValue;
+                ResetCellExtent(c);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>The side axis of the frame of a game model: across the view <see cref="Frame"/> measures a member's fit.</summary>
+        private static Vector3 FrameAcross(string? gameModel)
+        {
+            float yawOffset = PickerFraming.CharacterYawOffset(gameModel);
+            var viewDir = Mathf.Abs(yawOffset) > 1e-3f
+                ? (Quaternion.AngleAxis(14f + yawOffset, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized
+                : FrameViewDir;
+            return Vector3.Cross(Vector3.up, viewDir).normalized;
         }
 
         private void ResetCellExtent(int cell)
@@ -2743,6 +3236,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float baseYaw = 12f - u * 13f;
                 yaw = Mathf.Lerp(baseYaw, 6f, focus * 0.45f) + PickerFraming.CharacterYawOffset(gameModel);
             }
+            yaw += CellExtraYawForTest; // review B511: a check's camera (--picker-yaw)
             float pitch = (strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus)) + PickerFraming.CharacterPitchOffset(gameModel, visualModel);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
         }
@@ -2772,27 +3266,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
 
-            bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
-            var viewDir = CellViewDir(cell, count, focus, m.GameModel, m.Model);
+            var camera = CameraOf(cell, m, focus, count, out var viewDir);
             ApplyCellLighting(cmd, viewDir, focus);
-
-            float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
-            // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
-            if (close) dolly *= 0.42f;
-            float gearScale = close ? 1f : (_cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f);
-            float distance = m.HalfHeight * dolly * gearScale / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
-            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward;
-            // if a last-resort gearScale pull-back applies, keep the feet anchored on the cell floor.
-            float floorAnchor = gearScale > 1f ? m.HalfHeight * dolly * (gearScale - 1f) : 0f;
-            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus) + floorAnchor, 0f);
-            var eye = centre + viewDir * distance;
-            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
-            view.SetRow(2, -view.GetRow(2)); // camera looks along -z
-            float near = distance * 0.25f;
-            float far = distance * 3.0f;
-            float camShift = close ? 0f : _cellCamShift[cell];
-            var projection = PickerFraming.OffAxisPerspective(Fov, StageAspect, camShift, near, far);
-            var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
+            var view = camera.View;
+            var projection = camera.Projection;
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, camera.Eye, camera.Near, camera.Far,
                 _canvas!.width, _canvas.height, _canvas.antiAliasing);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
 
@@ -2943,6 +3421,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Follow.Clear();
             m.RetargetFollow.Clear();
             m.Hang = Array.Empty<Transform[]>();
+            m.Figure = null;
             m.FitBones = Array.Empty<Transform>();
             m.Body = Array.Empty<BodyCapsule>();
             m.BodyPosed = Array.Empty<PosedCapsule>();
@@ -3058,6 +3537,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
         /// <summary>Room below the lowest bone (the soles &amp; ground contact shadow).</summary>
         public const float Bottom = 0.08f;
+        /// <summary>
+        /// Review B511: the share of a cell's height where a figure's feet stand when the cell is as tall as a figure needs
+        /// (<see cref="Bottom"/>'s room under it): the one floor line of a party's frame, whatever a figure's height.
+        /// </summary>
+        public const float Feet = Bottom / (1f + Top + Bottom);
         /// <summary>Room each side of the widest bones (hands, equipped gear), as a share of the bones' height.</summary>
         public const float Side = 0.20f;
 

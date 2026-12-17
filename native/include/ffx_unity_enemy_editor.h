@@ -14,4 +14,9 @@ int32_t ffxu_editor_group_save(const char *game_dir, const char *mods_dir, const
 int32_t ffxu_editor_formation_save(const char *game_dir, const char *mods_dir, const char *language, const char *args_json, char *buf, uint32_t cap);
 int32_t ffxu_editor_formation_revert(const char *game_dir, const char *mods_dir, const char *language, const char *name, char *buf, uint32_t cap);
 
+/* Lane B506 (arena-helper): the Monster Arena keeper screens' area names bound
+ * to capture rows (UTF-8 JSON: {"title", "labels": [{"text_idx", "name",
+ * "rosters"}...]}). */
+int32_t ffxu_editor_arena_help(const char *game_dir, const char *mods_dir, const char *language, char *buf, uint32_t cap);
+
 #endif

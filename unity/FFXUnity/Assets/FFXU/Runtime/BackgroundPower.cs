@@ -454,7 +454,7 @@ namespace FFXU.Runtime
                 host.HoldPause(PauseOwner, true, out bool refused);
                 if (refused)
                 {
-                    host.HoldPause(PauseOwner, false);
+                    // lane B520 item 1: GameHost already took the refused hold back; nothing of ours is counted
                     _pausedHost = null;
                     _pausedGame = null;
                     _pauseHeld = false;
