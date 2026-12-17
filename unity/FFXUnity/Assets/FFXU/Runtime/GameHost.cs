@@ -633,19 +633,27 @@ namespace FFXU.Runtime
         internal PauseHolds PauseHolds => _pausers;
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
-        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the set of
-        /// owners changed. Every view that pauses goes through this (lane B31: F12's "Pause updates" and the room map too);
-        /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
+        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the ask
+        /// changed the set of owners (true also for a hold the game refused: the host takes that back at once, so
+        /// nothing stays counted, and <paramref name="refused"/> says it was). Every view that pauses goes through this
+        /// (lane B31: F12's "Pause updates" and the room map too); only the self-tests and benchmarks, which run alone,
+        /// call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
         // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
         bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
+        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
+        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
+        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {
             refused = false;
             bool changed = _pausers.Set(owner, on, out bool flip);
             if (flip && Game != null && Started) refused = !Game.SetPaused(on);
+            // lane B520 item 1: a hold the game refused is taken back here, in this one place (the owner counted
+            // above while the game would not pause stays counted otherwise, and every holder used to let go itself)
+            if (on && refused) _pausers.Set(owner, false, out _);
             return changed;
         }
 
