@@ -107,10 +107,13 @@ namespace FFXU.Runtime.UI.SphereGrid
                 _seen = new int[n]; _used = new int[source.SphereCount]; _heap = new IntMinHeap(n);
                 for (ushort k = 0; k < source.KindCount; k++)
                     if (source.Kinds[k].IsEmpty && source.Kinds[k].Glyph == 1) { _empty = k; break; }
-                for (int s = 0; s < source.SphereCount; s++)
+                // Lane B515: the lock/key census lives in SphereGridPlanner.CountLocksAndKeys so the
+                // statistics panel shows exactly the counts Auto-fill plans with.
+                SphereGridPlanner.CountLocksAndKeys(source, out int[] lockCount, out int[] keyCount);
+                for (int lvl = 0; lvl < lockCount.Length; lvl++)
                 {
-                    var sp = source.Spheres[s];
-                    if (sp.IsKeySphere) _plan.Held[sp.Special] += sp.Count;
+                    _plan.Locks[lvl] = lockCount[lvl];
+                    _plan.Held[lvl] = keyCount[lvl];
                 }
                 for (int i = 0; i < n; i++)
                 {
@@ -119,7 +122,6 @@ namespace FFXU.Runtime.UI.SphereGrid
                     if (info.IsLock)
                     {
                         int level = info.LockLevel;
-                        if (level > 0) _plan.Locks[level]++;
                         _keyLevel[i] = allowed[i] ? level : -1;
                     }
                     if (!HasBasicGain(source, chr, i, out _)) continue;
