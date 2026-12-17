@@ -153,6 +153,22 @@ namespace FFXU.Tests
                 Is.EqualTo("Skip: [End], [LS]"));
         }
 
+        [TestCase(PromptDevice.Keyboard, "Enter", "Esc", "N")]
+        [TestCase(PromptDevice.Xbox, "A", "B", "View")]
+        [TestCase(PromptDevice.PlayStation, "\u00d7", "\u25cb", "Share")]
+        public void TheBattleEndHintsNameConfirmBackAndTheSelectButtonToo(int deviceValue, string confirm, string back, string select)
+        {
+            // the review of lane B509: the gear exchange's lines badged their arrows and left Confirm, Cancel and the
+            // game's Select button as words; a keyboard player was never told Select is N
+            var device = (PromptDevice)deviceValue;
+            ButtonGlyphs.UseForTest(device);
+            Assert.That(HintLine.Of("[Confirm]: skip the count").Plain, Is.EqualTo($"[{confirm}]: skip the count"));
+            Assert.That(HintLine.Of("[↑] [↓]  choose     [Confirm]: swap     [Back]: back").Plain,
+                Is.EqualTo($"[↑] [↓]  choose     [{confirm}]: swap     [{back}]: back"));
+            Assert.That(HintLine.Of("[←] [→]  switch list     [↑] [↓]  choose     [Confirm]: pick     [Select]: done").Plain,
+                Is.EqualTo($"[←] [→]  switch list     [↑] [↓]  choose     [{confirm}]: pick     [{select}]: done"));
+        }
+
         [Test]
         public void AGameHelpWithAHintUnderItDrawsBothKindsOfKey()
         {
