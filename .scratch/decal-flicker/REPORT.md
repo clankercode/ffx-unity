@@ -1,6 +1,6 @@
-ready 07189a99a
+ready 406cabc83
 
-# B503 decal-flicker — round 6: measured under the owner's exact conditions (Third at their pose, OpenGLCore, ×2); still-camera flicker ~0 in every column; the split stays
+# B503 decal-flicker — round 6 + split: still-camera flicker ~0 under the owner's exact conditions; NearFor/CoplanarBias reverted on the branch (parked on lane/decal-flicker-nearfor-coplanar); only test hooks remain in the diff
 
 Round 6 corrects round 5's conditions and its one wrong claim, per the lead. The owner's snapshot says
 `Camera: Third`, `GraphicsApi: OpenGLCore`, `GameSpeed: 2×` — so round 5's "the owner's camera is the game
@@ -110,6 +110,48 @@ pan/dolly clips are the motion columns for contrast.
 - Third mode now applies the owner eye when `--flicker-eye` is unset (previously only owner mode did — the
   first round-6 Third columns posed the closeup default eye and the glyph was out of frame; re-ran).
 - Speed restore after the pulse block restores the clip's `--flicker-speed` (was hard-coded ×1).
+
+## (7) The split (lead's directive, done)
+
+NearFor and CoplanarBias are **kept for later** and **reverted on this branch**, no history rewrite:
+
+- `git branch lane/decal-flicker-nearfor-coplanar 27f86f961` (local only, no push) — the full state with
+  NearFor (32b4e0535) and CoplanarBias (2cca9c568, 7fadbe40a, 4c3110d9b) active, plus round-6 instrument.
+- Revert commits on lane/decal-flicker: 3d44f9ebe (coplanar plane key), 2ac8a1b4b (ordered coplanar
+  drawing — removes the ClassicLibrary.cs hook and the ClassicSurface.hlsl hunks), 47ed0e24a (bias tests —
+  deletes CoplanarBias.cs/.meta + CoplanarBiasTests.cs/.meta), 208134747 (NearFor — StateView3D back to
+  `!gameCamera ? OwnModeNear : ...`), 17eba0ca4 (NearPlaneRuleTests.cs/.meta deleted; UnderwaterTests
+  cases back to OwnModeNear). CoplanarBiasTests and NearPlaneRuleTests leave with their code, since they
+  live on the kept branch.
+- BACKLOG entry 406cabc83 points at the kept branch: class-proven (180-room census, 25,832 ranked
+  clusters, fail-first tests), live-neutral ((6.1) numbers), revive if a real coplanar z-fight reproduces.
+- Kept from this lane: the census tool, DecalFlickerSelfTest, DecalFlickerVerdictTests, PinOrbitForTest.
+
+**Hunks left in `git diff ffxu-dev...HEAD` (9 files) and why each is inert without the self-test:**
+
+| file | what remains | why it changes nothing live |
+|---|---|---|
+| CameraModes.cs (+51) | `PinOrbitForTest` field + `PlaceOrbitForTest(pivot,yaw,pitch)` + `if (!PinOrbitForTest)` gate + pinned branch in Third() | the flag is false unless the self-test sets it; normal Third follows/lerps exactly as before |
+| EffectDrawView.Rendering.cs (+7) | `internal static bool TestHide;` + `if (TestHide || ...) continue;` | TestHide is only set by the self-test's contrast probe; false means the original condition |
+| StateView3D.cs (+11) | `DepthBufferStep(near, distance)` census helper + comments | pure helper called only by the census/self-test; NearFor reverted, near-plane choice unchanged |
+| DecalFlickerSelfTest.cs (+1113) | the instrument | only runs under `--selftest-decal-flicker` |
+| DecalFlickerVerdictTests.cs (+54) | verdict tests | EditMode only |
+| docs/dev-tools.md (+12) | probe docs | docs |
+| .scratch REPORT, meta files | — | no code |
+
+No ClassicSurface.hlsl edit, no ClassicLibrary.cs edit, no camera near-plane change, no CoplanarBias.cs —
+product drawing is ffxu-dev-identical.
+
+**Checks after the split (step 4):** `tools/unity.sh check` ok (FFXU compile ok, chain exit 0 with
+per-step fail guards); filtered EditMode
+`DecalFlicker|CameraModes|OpsCameras|Underwater|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
+(names validated with tools/check-test-filter.py): **172 Passed / 0 Failed / 0 Skipped**
+(.scratch/unity-EditMode.1TlLzEmB.xml), touched classes 109 Passed. x-left self-test on the split tree
+(stamp `20261217-214237-1151954`, glcore, log-scan ok): **PASS (3 clips)** — and the instrument's numbers
+reproduce the before-glcore column exactly: near **0.500**, still-camera glyph-mask flicker **0.01 mean /
+3 peak** px/frame over 240 frames at the owner pose, pan 4154/9816 and dolly 2366/6820 (the motion
+artifact), contrast probe disc mean 0.00/255 — same as (6.1), confirming the instrument is unchanged
+without the fixes.
 
 Sections (0) pulse, (1) glyph identity, cause-with-numbers, census, and tests are unchanged from round 5
 and remain the class background.
