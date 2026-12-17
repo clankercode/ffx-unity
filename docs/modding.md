@@ -1392,7 +1392,10 @@ Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
 to toggle it), **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
 each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
-see [API version 39](#api-version-39)), and **Blitzball: Players & Techs** (API 47: one row with **Open**, opening
+see [API version 39](#api-version-39)), and **Equipment & Auto-Abilities** (API 43: one row whose **Gear** button opens
+a window over the game with one card per piece in the save's equipment table; click one for its ability-slot tabs, a
+**Clear this slot** button, the game's valid auto-abilities for its type as cards, and a slot-count strip; an edit to
+worn gear rebuilds the wearer's stats at once; see [API version 43](#api-version-43)), and **Blitzball: Players & Techs** (API 47: one row with **Open**, opening
 its own window: team tabs with the Aurochs first, the other five teams and the free agents; each player's card with
 its level, slots in use and learned count; then the picked player's level with step buttons, the learned techs to
 learn or forget, and the five equipped slots to equip or clear by the game's own names; see
@@ -2202,6 +2205,312 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 43
+
+`api = 43` in `mod.toml` (lane B499, save-editor-3: the save's equipment and its auto-abilities). Everything in API 1
+to 42 stays; a mod at `api = 42` or lower sees none of the API 43 additions. (API 42 is lane B485's
+jecht-sphere-ten.)
+
+### The save's gear, read-only
+
+`ffxu.save.gear()` reads the running game's equipment table the way `ffxu.save.stats(chr)` does (API 39): a read-only
+table, `nil` with no game loaded.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.gear()` | `{ capacity, used, gear }`: `capacity` is 200 (the save's equipment table), `used` how many slots hold a piece, `gear` one read-only row per piece in use in the game's order, each `{ slot, name_record, name, owner, armor, equipped_by, slots, used, abilities }`. `name` is the game's own name for the piece (the same lookup the equipment UI makes, in the player's language), `owner` who the piece belongs to, `armor` whether it is armour (else a weapon), `equipped_by` the character wearing it or `nil`, `slots` the piece's ability slot count (1..4), `used` how many of them hold an auto-ability, `abilities` the four auto-ability ids (an empty slot is `0` or `0x00ff`). It also has `valid_ability_ids`: `{ weapon, armor }`, the auto-abilities the game's customize list offers for each type — the only ids `save_set_gear_ability` accepts — and `ability_names`: each worn or valid auto-ability id mapped to the game's name of it (auto-ability ids are 0x8000-based kernel text ids, which `ffxu.data.item_name` does not take). |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, in a battle,
+a cutscene or a locked menu; the edit runs at the next frame boundary through the game's own save block, lands in the
+running game and in its next in-game save, and anything the game cannot hold is refused with a toast that says why.
+A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs when the game has answered.
+The native side owns every rule (`save_editor/gear.rs`).
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_gear_ability(slot, index, ability[, done])` | Puts auto-ability `ability` (0x8000..0x8fff, from `valid_ability_ids` for the piece's type) into ability slot `index` (1..4) of equipment slot `slot` (0..199). Refused for an empty equipment slot, an id the type does not take, an id the piece already holds in another ability slot (the game's customize list marks it taken), or an `index` beyond the piece's slot count. An edit to a piece a character wears rebuilds that wearer's derived stats the game's way (`MsSetSaveParam`), so they change at once. `result` has `slot`, `name_record` (the game's name lookup), `index`, `ability_before`, `ability_after`, `changed`, `wearers`, `rebuilt`. |
+| `ffxu.cheats.save_clear_gear_ability(slot, index[, done])` | Empties ability slot `index` of equipment slot `slot`. Refused for an empty equipment slot or an `index` beyond the piece's slot count; clearing an empty ability slot changes nothing (`changed` false). `result` has `slot`, `name_record`, `index`, `changed`, `wearers`, `rebuilt`. |
+| `ffxu.cheats.save_set_gear_slots(slot, slots[, done])` | Sets the piece's ability slot count to `slots` (1..4), never fewer than the auto-abilities it holds (the game's own rule) and never below its last filled ability slot (a Clear empties its slot in place, so an ability can sit past an empty one). `result` has `slot`, `name_record`, `slots_before`, `slots_after`, `used`, `changed`, `wearers`, `rebuilt`. |
+
+No piece is created or deleted: the gear edits change what is already in the save, exact bytes at a time.
+
+The bundled **Save Editor** mod's **Equipment & Auto-Abilities** section is built on these calls (under "The bundled
+mod: Save Editor").
+
+Tests: EditMode `SaveEditorGearTests` (the API 43 gate, the read-only gear tables, the typed edit queue and its
+answers, refusal toasts, the bundled mod's gear section and window) and `SaveEditorTests`; native rule tests in
+`save_editor/gear.rs` (every write's exact bytes, the type's valid list from the game's kaizou table, slot-count and
+empty-slot refusals, the wearer rebuild on the developers' saves). Live:
+`--selftest-save-editor-gear --devsave=108 --mods` opens the window from Esc › Mods, lists the save's gear, adds a
+valid weapon auto-ability to Tidus's equipped weapon (the first the native rules let in; weapon abilities never move
+field stats), saves in game, reloads and checks that the ability, the name record and the wearer's stats stayed.
+
+## Live reload
+
+A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
+for when Linux's inotify watches run out. A quarter of a second after the last change (editors save in steps), at the
+start of the next frame, that mod alone is reloaded:
+
+- **gone**: its handlers, its panel and windows, its key binds, its pause hold, its Lua state (globals, upvalues,
+  required modules);
+- **kept**: `ffxu.store` (API 2); nothing else of its Lua state;
+- **read again**: `mod.toml`, `settings.toml` and every script; a mod that failed gets another try;
+- **other mods** are not touched. A new folder loads; a deleted one is unloaded.
+
+A reload never happens inside a call: changes are noted on the watcher's thread and applied on the main thread
+between frames.
+
+## Examples
+
+The repo's `samples/mods/` holds four; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
+to try it.
+
+- `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes (API 1).
+- `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP (API 1).
+- `widgets`: a window with every API 2 element, plus HP bars following each party member in battle (API 2).
+- `anim-wave`: an original wave clip in place of Tidus's field idle and walk, on the person stand-in (API 6).
+
+```lua
+-- the whole of a mod that plays battles at x1 and puts the speed back after
+local before = 1
+ffxu.on("battle_start", function()
+  before = ffxu.state.speed
+  ffxu.request.speed(1)
+end)
+ffxu.on("battle_end", function(seconds)
+  ffxu.request.speed(before)
+  ffxu.log(string.format("the battle took %.1f s", seconds))
+end)
+```
+
+## Checks
+
+- EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
+  JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
+  answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
+  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
+  capture, it hides outside such regions, its `[×]` turns the setting off and it stays away until the setting is on
+  again); `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
+  setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
+  table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
+  0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
+  player left it, inside the screen; a drag past the screen keeps the window in it; `pc_menu` windows over the Esc menu
+  alone; `ffxu.party.progress` (nil with no game, read-only, `party_changed` on a change only); checkbox rows; a
+  toast's whole text. The Mods page's output box: a long result whole (never cut with "…"), the newest last, the last
+  8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
+  counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
+  reads it again after a grant, drags it, and closes and reopens it in place.
+- EditMode `ModdingTests` (`ModdingApi38Tests.cs`) and `WalkModelTests` (API 38, lane B483): API 37 isolation and a
+  read-only `ffxu.field`; `set_leader_model` chooses a member and outfit (any case) and refuses unknown ones with the
+  reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
+  `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
+  member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
+  turning it off put Tidus back. Live: `--selftest-walk-model`.
+- EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
+  (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
+  colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
+  refusals with nothing kept; each mod's markers its own, the map draws only the room's, and they go when the mod
+  stops; 16 a mod and 64 over every mod; `here()` and `progress()` with rows, `reading`, `none` and no game; the
+  bundled mod: the star, its label, Dimmed and Hidden, the count window and the Esc › Mods line in every room from
+  one read a room load, the toast when a sphere is taken (in its room, or when the pickup's scene leaves the room)
+  and none for a save that holds more spheres, the setting that shows and hides the window and the fold that holds,
+  the count read every 16 updates only while the room has a sphere to take, the read's retry and its limit of 240
+  updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
+  props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
+  the scripts, and the flag read counts the placed bits only.
+- EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
+  42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
+  developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
+  to 41 promised it; the `list` row (rows, summary, the empty line; refused below API 42); the settings file keeps
+  only what the player set. The bundled mod: `n/10` with no S.S. Winno wording, the checklist of ten by area in the
+  card and in the window over the Esc menu (or the line that says there is no game), the count window off until the
+  player turns it on, and its `[×]` turning that setting off.
+- EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
+  isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
+  `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
+  mark makes one event a frame; `set` needs a loaded save. The remembered list's rule (one piece unmarked or made a
+  favourite takes its kind off; a sale keeps it); what the watch takes for an arrival (a free slot; the results gear
+  exchange, never a piece customized, renamed, unlearned or moved where it lies; nothing compared under a load, a room
+  change or the title; a whole table replaced); 0 B a frame; the marks file (the step up from version 1, a corrupt or newer
+  file, marks and list each save's own). Native `equipment_table`: what moves the stamp, nothing kept until asked,
+  and the cost of an update with nothing changed.
+- EditMode `AbilitiesUnlearnTests` & native `ability_curator` tests (API 30, lane B431): API 29 isolation; read-only
+  `ffxu.abilities` tables (nil with no game, names from the game's text); the cheat gate (no request reaches the game
+  while cheats are off); ticket queueing, callback, toast and the short refusal; `keep_unlearned` validation and push;
+  `page_action` registration, `CheckAbility` with the rules' reason and `RunPageAction`; the bundled `ability-curator`
+  manifest and its per-character "Learn again" rows; the page's action button (greyed when refused or with cheats off,
+  arms on the first press, runs on the second, lapses with time or a row change); the rebindable key (Z, pad West). Native:
+  every refusal class, the game state gate, the typed edit through `MsSetSaveCommand`, the re-grant after a load and
+  the kept set clearing it again outside battle.
+- Native `autobattle` tests & EditMode `SmartAutobattleTests` (API 31, lane B432): native hook attachment to ported
+  battle pad table entries, `"FXAB"` header/enemies/CTB/commands/reserve round-trip, fallback equivalence to ported
+  vanilla auto-battle (`TOBtlGetMainPad` + `TOBtlGetTargetPad`), custom command submenu/target picking, party swap via
+  Change window, single-choice-per-turn guard and instant F4-off handover; API 30 isolation, `ffxu.autobattle` takeover
+  exclusivity, `ffxu.files` traversal/extension/size sandboxing, draggable windows in Remastered & Classic looks,
+  bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
+  Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
+  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+- EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
+  arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
+  bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
+  the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
+  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
+  counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
+  under its number since, and not after a new battle begins or the room changes (its review; since lane B478 a place outlives its battle's end); the
+  capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
+  (one capture kill against the arena's counts; see `dev-tools.md`).
+- EditMode, lane B478 (captured-last-fiend): the battle's last capture is worded when its death and the battle's end
+  reach the mod in one read, and an uncaptured last fiend gets no word (`CaptureFloatTests`); a word is taken from
+  `battle_end` until the next battle begins or every mod is unloaded; a word plays to the end of its time after
+  its battle, with the mod HUD just over the results' backdrop (only the words are drawn while it is there: a
+  mod's field HUD stays under the results) and back under the game's UI tier after it; a word and its kept place
+  are not cut by a long frame (`ModHudFloatWordTests`, `UiOrderTests`). Live: `--capture-kill-all` in a
+  one-fiend battle at ×1 and ×4 (see `dev-tools.md`).
+- EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
+  lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
+  from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names
+  given: on the buttons, the rows and the descriptions; the rows are built again only when a name differs), every
+  sphere of the item table granted at ×1 and ×99, and the rows split by label width on the real Lua (two 30-character
+  names share a row and three do not; the width is counted in UTF-16 code units, as the host counts it; a name too
+  long for a row of its own is cut once, alone; the rows there is no longer room for are removed).
+  `ModActionsViewTests`: the selected row is scrolled fully into view after an expand. Native `cheats` test
+  `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs, read from its `main.lua`, against the game's
+  kernel item table; that the mod writes none of the game's names; and that in every language the game folder has,
+  each sphere's name fits on its button and in the descriptions, and the rows the mod builds from those names fit
+  their label and the host's 32 entries a mod may add.
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
+  `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
+  cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
+  that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 6 sections, and 0 B/frame
+  between events; native rule tests for party `can_join` (`MsSetSavePlyJoin`), front/reserve swaps
+  (`MsExchangeSaveParty`), `IN_PARTY` left-compaction, `TkMenuRefreshPartyList`, Kimahri's 12 Ronso Rages
+  (`g_SaveSharedCommands` `+0x3d6d..+0x3d6e`, starting-Rage lock refusal, `st_number.bin` census), Omega Ruins chest
+  bit writes & 4-cluster minigame reset, safety-gate refusals, and shipped VBF `omeg0000.ebp` / `omeg0100.ebp` chest
+  census; `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu
+  party update, Kimahri Ronso Rage unlock -> save/reload -> battle Overdrive list -> lock, and Omega Ruins minigame +
+  fixed chest open/reset/reload and save+reload persistence.
+- EditMode `SaveEditorGearTests` & native `save_editor::gear` tests (API 43, lane B499): API 42 isolation for
+  `ffxu.save.gear` and the three gear cheats (an older mod sees none); the read-only gear tables (nil with no game,
+  rows with the game's own names, `equipped_by` `nil` or a character, `valid_ability_ids`); the typed edit queue and
+  its answers (set/clear/slot-count `done` callbacks and toasts, bad arguments refused); the native refusals and their
+  short toasts (an id the type does not take, a slot beyond the piece's count, a slot count below the abilities
+  present); the bundled mod's gear section locked while cheat mods are off and its gear window's list and edit views
+  (cards, ability-slot tabs, Clear, valid-ability cards, the slot-count strip); native rule tests for the kaizou
+  table's valid lists, every write's exact bytes, and the wearer's stat rebuild (`MsSetSaveParam`) on the developers'
+  saves; `--selftest-save-editor-gear --devsave=108 --mods` verifies the gear list, a valid weapon auto-ability added
+  to Tidus's equipped weapon with the wearer's stats moving, and save+reload persistence.
+- EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
+  `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
+  ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
+  `0xff` permanent and hit-absorbed Nul-elementals), zero-overlap badge row layout across 10 badges / narrow 4:3–21:9
+  screens / UI scales, HUD and multi-fiend `TopReserve` clearance, smoothed head anchor jitter elimination & camera-cut
+  snap, API 19 isolation & API 20 Lua validation, bundled `capture-helper` + `ronso-hint` + built-in ordering, and 0 B/frame
+  steady-state allocation; `--selftest-overhead-badges` on `--devsave=82 --battle=57,0,1` verifies live Calm Lands
+  Capture + Ronso + Doom tick, Remastered & Classic looks, jitter before/after, and 3-enemy battle cost.
+- EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save
+  file (none, some, all, only the 26 letter bits), the scan's union over both books, the autosaves and the quick saves
+  at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, one read a
+  save, a full-size file with a bad check word skipped), `ffxu.primers.known/list/scan/last` (read-only cached tables, the `primers_scanned` event and callback, no
+  game), `ffxu.cheats.learn_primers` (`"scanned"`, `"all"`, numbers, tables, cheat gates, no game, battle, one
+  log/toast per grant, callback, the game thread's refusal, the waiting cap), `show = "sphere"` and
+  `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
+  bundled `primer-helper` (window, scan, rows, refusals, both learn buttons, nothing allocated between events);
+  `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
+- EditMode `ModdingTests` (API 27, `ModdingApi27Tests.cs`, lane B399): `ffxu.places.name` (API 26 isolation, the
+  game's name, "" for none, kept per mod and asked again when the language changes, bad indices, no game, no service,
+  the 256-name cap, read-only), `on_fold` (called with the new state on each title click, not for an API 26 mod, a
+  non-function refused), and the bundled `primer-helper` guide: `guide.lua`'s 26 primers once each in order with their
+  numerals and known regions, the four missable ones; the grouping for primers I and II known (Known 2/26, the first 8
+  regions in story order with counts, the rest as one line, a click opening one region's spots right under its row
+  with the later regions after them (a click there opens one too), another closing it, an
+  Esc › Mods row opening a region beyond the 8, a region gone when learnt, one line at 26/26, a place without a name);
+  and the NavMap (map 382) window: field only, folded by default, the player's unfold kept across leaving and coming
+  back, Esc › Mods folding it, left of the Airship Helper's window with a gap and clear of the game's list at 16:9 and
+  21:9.
+- EditMode `ModdingTests` (`ModdingCheatToastTests.cs`): a pickup feed in a laid-out panel measures every Primer
+  Helper toast and every cheat's refusal (before the grant is queued and when the game thread says no): the toast is
+  the mod's name and the reason first, every reason the host and the game can give is said short and shows whole
+  after a bundled mod's name, the host's width estimate is never under what the row draws, and a long name or
+  reason is cut with an ellipsis and never runs past the row; a count is its button's own. `PickupFeedTests` pins
+  the row's one line (380 px, overflow hidden, an ellipsis).
+- EditMode `ModdingTests` (`ModdingToastFitTests.cs`, lane B379): a mod's own `ffxu.ui.toast` text, a stopped mod, a
+  refused clip registration and a cheat's answer are each cut to the pickup feed's row at a word's end and fit it as the
+  feed's own font draws it; every toast comes through the host's one cut (read from the sources); the regular width
+  table is never under what the row draws; and the bundled mods' toast texts fit the row or are listed with how they
+  read cut. The review adds: the bold table held to the row's font character by character and on words (never under, not
+  far over); 300 cut toasts, bold and regular, no wider than the row as its font draws them; the Esc menu's Mods page
+  note showing the whole toast through `ModRuntime` and `Ui`; tags in a toast drawn as written; a name wider than the
+  row; a toast that begins with a line break; and a sign never halved at the 120.
+- Native `cheats` tests: the maps with no game are one list (`NO_GAME_MAPS`: before the game starts, the title, the
+  opening and the attract movie, by `map_jump`'s names) that every gate and reader asks.
+- EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
+  live found state, Search coordinates and Password entries, nil when no game loaded), `ffxu.cheats.unlock_airship`
+  (single id/bit, batch, `"all"`, story/superboss bit rejection, cheat gates, one log/toast per grant, callback,
+  native refusal), `show = "password"` and `ffxu.state.password_entry` (API 16 isolation, `ModWindowVisibility` showing
+  beside airship password screen only and never during character/aeon rename), `AirshipDestinationText.ExtractLocatedName`,
+  and bundled `airship-helper` visibility, gating, password toggle, and unlock checks; native `cheats` tests verify
+  `SaveData + 0xc81` (`v3`) and `SaveData + 0x451..0x452` (`v5`) writes, story/visited bit preservation, safety gate
+  refusals, and `hiku2100.ebp` script variable offsets; `--selftest-airship-helper` on `--devsave=108` verifies the
+  live helper window, cheat-off refusal, unlock one, unlock all, password screen helper, and flying to an unlocked
+  destination.
+- EditMode `ModdingTests` (API 16, `ModdingApi16Tests.cs`) & `ModActionsViewTests`: `ffxu.menu.section`, `ffxu.menu.row`,
+  sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
+  batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
+  (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
+  description), button-aware filter flattening (including collapsed sections), and bundled `grant-ap` load & action checks.
+- Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
+  stack, full inventory refusal, request bounds, gate).
+- EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
+  threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
+  fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only
+  enforcement, and 0-allocation steady frames (`AllocCounter`) with head-motion parity against API 14.
+- EditMode `ModdingTests` (API 12, `ModdingApi12Tests.cs`): `ffxu.menu.action` (add, replace, run, its argument checks
+  and its cap), `ffxu.menu.remove`, a failing action, `ffxu.cheats.grant_ap` refused without `cheats = true`, refused
+  with Allow cheat mods off (one log line, one toast, nothing sent), queued with both and answered (callback, log, toast),
+  `who`/`amount`/waiting checks, the game's own refusal, `ffxu.cheats.members()`, the `cheats` manifest key, and the
+  Mods page's list (grouping, order, filter); `ModActionsViewTests`: the Esc Mods row (before Quit, off without actions),
+  one mod straight to its actions, 30 mods × 10 actions grouped with wrapping and Back, the filter across mods, a
+  republish while open, Settings › Mods' two rows and its way to the same page, and the shut page doing nothing.
+- Native `cheats` tests (`tools/native.sh test cheats`): the AP rule (a step pays at most the next level, the cut at 98,
+  the rest dropped at 99, "next"), the gate's refusals and the result JSON.
+- EditMode `BattleInfoTests`: API 11's `statuses`, `limit_bar`, `limit` and `limit_max` (read-only, absent from API 10
+  mods, no more allocations a frame than an API 10 mod while the heads move), the encounters mod's Overdrive-only
+  window and its HP bars hidden off screen.
+- EditMode `ModdingTests`: API 13's `ffxu.state.arena` and `ffxu.state.capture` (read-only, absent from API 12
+  mods), `ffxu.area_progress` (the at-least-once rule), `arena_id`/`captures` on enemies, `captures_changed`,
+  `CaptureTracker`, and the bundled `capture-helper` mod's rules (off by default, no label without a Capture weapon,
+  none at 10 or on non-arena enemies); native `capture` tests read the arena list, captures, the battle/field party's
+  weapons and each enemy's arena fiend from a fake memory. API 10's `ffxu.state.kimahri` (`joined`, `in_battle`, `rages`, read-only), `ronso_rage` on
+  `battlers`/`enemies` (nil on non-teachers, party and API 9 mods), `rage_learnt` and `enemies_changed` events, `bare`
+  windows, `RonsoTracker`, and the bundled `ronso-hint` mod's rules; API 9's `ffxu.state.lightning`, `lightning` event,
+  `under_minimap` anchor and `lightning-dodges`; API 8's `ffxu.menus.extra()` (the Aeons and Customize fields, read-only, nil while
+  shut, absent from API 7 mods); API 7's `ffxu.blitz` (the match and team-menu fields, read-only, nil outside, absent
+  from API 6 mods); API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
+  link out of the folder, another mod's motion, a reload that clears first and swaps the clip, rig and socket reads,
+  the motion fields and event, absence from API 5 mods); `ClipOverrideTests`: the registry, the sampler's stretch
+  and loop, the hokan weights, cuts, the fixed blend at ×4, the batch's clip layer on the stand-in (Classic
+  bit-equal, a fade-out without a jump); API 5's `ffxu.fire` reads, bounded tuning, unload reset, and absence from API 4 mods; API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
+  images inside the folder, the store across reloads, its cap and its file, key binds and their refusals, the battlers
+  (read-only, unscanned enemies hidden), API 2's events, bundled mods, an API 1 mod without API 2; and API 1's: the TOML
+  subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each
+  blocked library absent, a loop stopped within its budget, read-only state, `require` inside the folder), the
+  order of handlers, events' arguments, reload without leaked handlers, an error stopping only its mod, the switch.
+- `--selftest-mods=samples/mods --devsave=7` (docs/dev-tools.md): the samples and the bundled Encounter counter on the
+  game, with a live edit of the counter's `main.lua` that keeps its store.
+- `--selftest-ronso-hint=teach|no-teach|unjoined|cost` (docs/dev-tools.md): the bundled Ronso Rage hint mod on live
+  developer-save battles (icon over teaching enemy, Lancet learning removes it, non-teaching enemy and pre-Kimahri
+  save show no icon, and battle A/B/A/B cost).
+- `--selftest-capture-helper=capture|no-capture` (docs/dev-tools.md): the bundled capture helper on live developer-save
+  battles (labels exactly over the arena fiends under 10 with a Capture weapon given for the check, none without one,
+  and battle A/B/A/B cost).
 ## API version 46
 
 Lane B516 (magic-urn-helper): the Magic Urn battles' live pick and outcome, read from the game's own battle scripts'
