@@ -986,7 +986,7 @@ namespace FFXU.Runtime.RoomMap
         /// marks the unrevealed ones magenta, then the normal render must hide all of those pixels behind the fog
         /// volume (a nearer fog surface, or any nearer geometry). The visible share must be 0.
         /// </summary>
-        private sealed class CensusResult { public int Baseline, Leaks; }
+        private sealed class CensusResult { public int Baseline, Leaks; public string? SaveMask; }
 
         private IEnumerator FogWalls(MapView map, GameHost host, string dir, Func<bool> late)
         {
@@ -1028,7 +1028,7 @@ namespace FFXU.Runtime.RoomMap
                     for (int k = 0; k < 8; k++) yield return null;
                     yield return Shot(dir, $"{look}-{pose.Name}");
                     if (pose.Name != "steep" && pose.Name != "top") continue;
-                    var census = new CensusResult();
+                    var census = new CensusResult { SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png" };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
                     Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit}");
@@ -1075,6 +1075,7 @@ namespace FFXU.Runtime.RoomMap
                 var px = scene.GetPixels32();
                 var a0 = auxBase.GetPixels();
                 var a1 = auxNow.GetPixels();
+                Color32[]? mask = result.SaveMask != null ? new Color32[px.Length] : null;
                 int baseline = 0, leaks = 0;
                 for (int i = 0; i < px.Length; i++)
                 {
@@ -1084,10 +1085,23 @@ namespace FFXU.Runtime.RoomMap
                     float d0 = a0[i].b; // the aux z (view depth) in the Colour's blue, the aux w in its alpha
                     bool hidden = a1[i].a < -.5f // the nearest surface is the fog volume itself
                         || a1[i].b < d0 - Mathf.Max(.5f, d0 * .003f); // something revealed is nearer
-                    if (!hidden) leaks++;
+                    if (!hidden) { leaks++; if (mask != null) mask[i] = new Color32(255, 0, 0, 255); }
+                    else if (mask != null) mask[i] = new Color32(0, 0, 0, 255);
                 }
                 result.Baseline = baseline;
                 result.Leaks = leaks;
+                if (mask != null && leaks > 0)
+                {
+                    var mtex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)
+                    { name = "Map fog census leak mask", hideFlags = HideFlags.HideAndDontSave };
+                    try
+                    {
+                        mtex.SetPixels32(mask);
+                        mtex.Apply(false, false);
+                        File.WriteAllBytes(result.SaveMask, mtex.EncodeToPNG());
+                    }
+                    finally { Destroy(mtex); }
+                }
             }
             finally
             {
