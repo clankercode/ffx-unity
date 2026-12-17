@@ -1516,7 +1516,7 @@ namespace FFXU.Runtime.UI
                 RoomMap.MapView.StillSize = null;
                 RoomMap.MapView.StillScale = null;
             }
-            // (the message view has nothing to release since lane B216: it no longer follows the look)
+            Messages?.Dispose(); // lane B492: each window's baked next-page mark
             _opening?.Dispose(); // lane B217: the autosave chocobo sprite sheet
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
