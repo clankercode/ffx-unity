@@ -194,6 +194,15 @@ namespace FFXU.Runtime
         /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (for views that
         /// consume a game key press themselves, e.g. Confirm during a grid walk or Sphere Grid shortcuts).</summary>
         internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) { WithholdPending[scan] = true; _hasWithholdPending = true; } }
+        // lane B520 item 2: the cameras ask (after Poll, in their Update) for the pause key to be withheld from the
+        // game while Free is drawn; the next Poll takes the ask up before the key loop, as WithholdUntilReleased's
+        // pending entries are, and a held key then stays blocked until let go (the loop's own release rule)
+        private static bool _withholdPauseKeyPending;
+        /// <summary>Lane B520 item 2: withhold the free camera's pause key (as bound) from the game next Poll, until
+        /// released. Asked each frame Free is drawn; a no-op outside it (no ask is made).</summary>
+        internal static void WithholdPauseKeyNow() => _withholdPauseKeyPending = true;
+        /// <summary>Lane B520 item 2: tests: no ask stands.</summary>
+        internal static void ClearPauseKeyWithholdForTest() => _withholdPauseKeyPending = false;
         /// <summary>Keeps the player's pad button bit(s) in <paramref name="mask"/> from the game until released.</summary>
         internal static void WithholdPadButtonUntilReleased(ushort mask) { _withholdPadButtonsPending |= mask; }
         /// <summary>Keeps every key, button and pad control held now from the game until it is let go (a menu that
@@ -980,6 +989,13 @@ namespace FFXU.Runtime
         /// </summary>
         public void Poll(FfxGame game, bool focused, bool captured, long update, bool paused = false, bool ffxuInput = false)
         {
+            // lane B520 item 2: take up the cameras' ask from last frame's Update before the key loop below
+            if (_withholdPauseKeyPending)
+            {
+                _withholdPauseKeyPending = false;
+                int pauseScan = FfxuKeys.ScanOf(FfxuAction.PauseGame);
+                if (pauseScan > 0) WithholdUntilReleased(pauseScan);
+            }
             var keyboard = Keyboard.current;
             if (_blockHeldPending) { _blockHeldPending = false; BlockHeld(); }
             bool horizontalNav = HorizontalListNav;
