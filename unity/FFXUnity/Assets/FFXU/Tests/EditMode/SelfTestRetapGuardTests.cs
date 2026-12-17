@@ -34,7 +34,7 @@ namespace FFXU.Tests
         /// At most this many deliberate raw presses among the scanned self-tests: the marker is for a test of pressing
         /// twice, not a way around the rule.
         /// </summary>
-        private const int MaxDeliberateRetaps = 4;
+        private const int MaxDeliberateRetaps = 5; // +1 B502: AeonKoSelfTest's body mode clears stuck battle dialogue with Confirm (3 marked there, MsgSkipTest 2)
 
         private static readonly Regex RawTapUpdatesCall = new(@"\.\s*TapUpdates\s*\(", RegexOptions.Compiled);
         // A wall-clock comparison (`now >= x`, `now - x > y`, the same with `t` or `elapsed`) or a Unity wall clock.
