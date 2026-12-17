@@ -73,6 +73,9 @@ namespace FFXU.Modding
         private int _warmTick;
         private bool _preparedThisTick;
         private readonly WatermarkPrepareGate _prepareGate = new WatermarkPrepareGate();
+        // Lane B494 (its review): a word waited at the gate since the last frame was noted; one that stops waiting
+        // (it was drawn for real, or is gone) does not leave its wait behind for the next word
+        private bool _gateAsked;
 
         /// <summary>The command-line switch that leaves every watermark's label to its first real draw.</summary>
         public const string NoWatermarkPrepareFlag = "no-watermark-prepare";
@@ -98,7 +101,8 @@ namespace FFXU.Modding
         {
             _warmTick++;
             StepProbes();
-            if (Application.isPlaying) _prepareGate.Note(Time.unscaledDeltaTime * 1000.0); // the frame that just ended
+            if (Application.isPlaying) _prepareGate.Note(Time.unscaledDeltaTime * 1000.0, _gateAsked); // the frame that just ended
+            _gateAsked = false;
             if (_warmBusy && _warmQuiet) LogWarmReport();
             _preparedThisTick = false;
 
@@ -203,6 +207,7 @@ namespace FFXU.Modding
                     // That frame is the label's first blurred draw (some 10 ms however quiet the frame), and the first
                     // frames of a battle are long for the game's own reasons: wait for quiet ones.
                     _prepareGate.Arm();
+                    _gateAsked = true;
                     return;
                 }
                 int waited = _prepareGate.Waited;
@@ -431,10 +436,19 @@ namespace FFXU.Modding
             if (_waiting >= 0) _waiting++;
         }
 
-        /// <summary>Notes the length of the frame that just ended, and whether a label still waits at the gate.</summary>
-        public void Note(double frameMs, bool waiting) => Note(frameMs);
+        /// <summary>
+        /// Notes the length of the frame that just ended, and whether a word still waits at the gate. A wait lasts only
+        /// while a word asks: when none does (the word was drawn for real before its preparation, or is gone), the wait
+        /// is dropped, and the next word waits afresh. Allocates nothing.
+        /// </summary>
+        public void Note(double frameMs, bool waiting)
+        {
+            Note(frameMs);
+            if (!waiting) _waiting = -1;
+        }
 
-        /// <summary>A watermark is warm and its label is ready: it waits from this frame on if the frames are long.</summary>
+        /// <summary>A watermark is warm and its label is ready: it waits from this frame on if the frames are long, for
+        /// as long as it keeps asking (once a frame).</summary>
         public void Arm()
         {
             if (_waiting < 0) _waiting = 0;
