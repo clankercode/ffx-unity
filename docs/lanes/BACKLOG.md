@@ -1,5 +1,122 @@
 
 
+## B509 shop-lists: LANDED f1603aaaf (lane e5f8c4763)
+Owner reports (build 229, airship shop): the shop hint wrote "Enter confirm" and "Z Sell Marked" as words; Sell
+Marked slowed down whenever the walk scrolled the page; Page Up/Down stopped one page short of both ends (rows 2-9
+shown, Page Up did nothing). Hints are `HintLine` templates drawn as key badges, with a census test that no hint
+literal names a bare key. `ListPager` is one paging rule: a page moves FFXU's window by its own rows, past an end the
+window is the full first or last page, and the game's cursor is walked there by page taps or steps (no cursor
+write). Shop batch, Equipment and the Items gear list use it. glm54-medium review: land with follow-ups, 4 fix
+commits (cursor outside a wheel-scrolled page, page key mid-walk retargets instead of reaching the game, held page
+dropped on a short walk or a resize, quiet page taps in all drivers, battle-end hints badged). Live x-boss devsave 55:
+page down/up 6 taps 4.42 s to both ends; batch 30 rows 13.91 s (0.46 s a row). Batch 186 POSTLAND OK. Owner check
+464. Follow-ups:
+1. Two-column game lists (Items usable, Abilities, Overdrive) and target windows still take the raw page key.
+2. Items, Abilities, ExtraMenus, PartyPicker and Arena hints write Confirm and Back as words while Shop and
+   Equipment use badges: badge them all and extend the census.
+3. No live self-test for the Equipment and Items page key (tests and reading only).
+4. A 37-row batch is not live (devsave 55 has 40 sellable, 30 marked).
+5. Self-test per-row tap counts can lag a row.
+
+## B514 walk-model-yuna: LANDED 2567e6dbf (lane af0fea199)
+Owner reports (build 229): Yuna as the walking model walked with Tidus's gait and idle legs, her hair didn't move with
+the wedding skin, and her dress went through the floor in 2D rooms. A walking model now plays its own character's
+walk, run and turn moves when it has them (party c001-c007; Rikku has no turns, so she keeps the retarget), else the
+leader's motion through the retarget rig; hair springs on every model with hair; cloth chains feel the body's motion
+(body damping, air drag, origin-speed cap), so skirts and belts trail when running; a floor pass hides the parts below
+a rebuilt 2D room's walk floor. Flags switch each part off (`--no-walk-own-moves` and others). Opus lane; Opus-high
+review: land with follow-ups, 1 fix (8115da3c2: the wall self-test passed a leader that never moved; new WallRunMeter
+with a 2-unit travel floor and jump filter, 5 tests from the lane's own logs). Full EditMode 5945, 0 failed; sweep
+7/15/27 3/3 exact; 3D room cost within noise. Batch 185 POSTLAND OK 337/363 (26 skip). Owner check 463. Follow-ups:
+1. The floor pass hides with the 0.5-alpha skirt, about 5.8 units past the walk mesh: hide with the core or inner
+   collar only, or check one ledge room.
+2. `WalkFloor.TryPlaneUnder` is an O(n) triangle scan per drape actor per Tick; add a grid for big walk meshes.
+3. `RetargetClipPose.TryCreate` is retried every frame for a pair that can't be made; remember the failure.
+4. Watch the FFX-2 skirt (B507) walking with body damping live (tests pass on the merge).
+
+## B503 decal-flicker: LANDED 8ba1bc959 (lane 9c86a8e4f)
+Owner report (build 219, Remastered): an Omega Ruins wall glyph flickers and clips as the Third camera moves. This
+round lands the probe only: `--selftest-decal-flicker` with an owner-pose mode and a third mode, two test hooks
+(`EffectDrawView.TestHide`, `CameraModes.PinOrbitForTest`; one bool read per draw / two per Third frame when off) and
+the near-plane rule tests; the near-for-coplanar branch stays parked on `lane/decal-flicker-nearfor-coplanar`.
+Opus lane; glm54-medium review: land with follow-ups, 13 fixes, 12 tests (hooks cleared on destroy, isolation reset
+in RealDataIsolation, dead DepthBufferStep removed). Lead resolved the RealDataIsolation conflict with B497 (both
+resets kept). Batch 184 POSTLAND OK 5992/6035 (43 skip). No owner check (nothing player-visible). Follow-ups:
+1. Live run: the contrast probe's positive control (third-mode line must come back inconclusive or with a real
+   whole-frame change); until then what draws the omeg00 glyph is open and the parked branch undecided.
+2. Live run: third mode on the landed tree; if the 0.25-unit posed-orbit tolerance is too tight the run FAILs on the pin.
+3. Live run: the owner's state with the glyph glow on.
+4. Third mode has no brightness gate; calibrate one from the logged disc glyph px.
+5. Move the lane's census scripts into tools/.
+
+## B507 x2-yuna: LANDED 343408ada (lane 61ae7c2e4)
+Owner reports (12-17): FFX-2 Gunner Yuna (x2_c001) had a lump on her crown, her skirt and rope passed through her
+legs when walking, and her hair tail snapped to the other shoulder in idle. General rules for every swapped model: a
+skull rule drops chain links inside 1.2 skull radii (crown error x2_c001 0.291 -> 0.017, x2_c201/c026/c202 too),
+unmapped runs keep real cloth, and a skin pass pushes skin samples out of the legs (<=768 samples, 0 B/frame). Opus
+lane; Opus-high review: land with follow-ups, 1 fix (3c20696e9: a link pushes only skin it has leverage on, so skin at
+a chain's pivot no longer swings Auron's coat; red test first) and the census now covers c002/c003/c006/c007 on
+Tidus's walk. Cost +0.04 ms main, GPU flat. Batch 182 POSTLAND OK 296/320 (24 skip). Owner check 462. Follow-ups:
+1. Lulu (c006) on Tidus's walk: walk depth 0.665 -> 0.938 (belt skin past the shin's axis pushed out the near side).
+   Push along the side the sample came from; then lower the c006 WalkDepthLimit ratchet from 0.96 to about 0.70.
+2. The skull rule drops c007's braid joints 80-83, so the Hair.0.1 strand swings less; keep joints below the skull's
+   lower half.
+3. x2_c026's ponytail keeps the rigid 97->98 segment.
+4. No Tick allocation test covers the skin pass (add one to AllocationWindowsRuleTests or the cloth tests).
+5. Add an explicit NaN guard on skin points (safe today only because the comparison fails on NaN).
+
+## B404 macalania-flora: LANDED d657b0095 (lane b91b611d7)
+Owner reports (builds 195-201): Macalania's vines didn't fit, and Baaj underwater and Moonflow needed their own flora.
+Per-region flora sets picked by a reusable scene classifier (region, not room). Macalania gets crystal leaves, sprays,
+shards, motes and thin crystal strands. Each piece wears a window cut from the room's own crystal and leaf textures,
+lit toward the room's crystal-card light (`FloraCrystal` shader, DepthNormals for SSAO). Cost in mcfr00: GPU
+2.451 -> 2.660 ms, main 2.14 -> 2.26 ms; the worker takes 61-247 ms, off the main thread. Kilika klyt01 is unchanged.
+Opus lane, 4 look rounds after lead looks; Opus-high review: land with follow-ups, 3 fixes (FloatSort median + nullable
+guard, crystal rim NaN, census recomputed by the shipped C# classifier). Batch 131 POSTLAND OK 5974/6016 (0 fail, 42
+skip). Owner check 461. Follow-ups:
+1. **Baaj underwater and Moonflow are not done** (named in the brief): add region entries and sets; Baaj needs an
+   underwater variant of FloraCrystal or of the region set.
+2. Run the classifier at runtime for every region, not only regions with a set, so others can reuse it.
+3. FloraCrystal has no ShadowCaster pass (no map shadow).
+4. mcfr04 shards behind the save sphere are dark (0.75x); mcfr00 sprays in front of the sphere's glow read dark.
+5. scene-census.py should store hue unrounded, or the census test keeps its 0.1 edge allowance.
+
+## B518 save-editor-5: LANDED 3182e5ec6 (lane 05965b224)
+Save editor slice 5, blitzball: each team's players, levels (1..99, tech slots follow 3/7/12/20/30), learned techs by
+name (pages 1/2), the five equipped techs, team sizes; typed, queued edits at the frame boundary, refused during a
+blitzball game. Mod API 47 (`ffxu.save.blitzball`, `ffxu.cheats.save_blitz_*`). DeepSeek-Flash lane, finished by
+muse-ember-1.1; Opus-high review: land with follow-ups, 1 fix (8d4d95205: a click just after a pick acted on the new
+player; handlers now take the drawn player and slot; red test first). Batch 130 POSTLAND OK 5898/5939 (0 fail).
+Owner check 460. Follow-ups:
+1. Slice 2 has the same stale-press bug: `toggle_ability(a)` (main.lua ~699) and the stat steps read the live
+   `attr.chr`; pass the drawn character into the handler.
+2. Toasts over mod windows: move the pickup feed clear of an open mod window, or let mods place their toasts (also
+   raised by save-editor-4's review).
+3. Optional: when a level goes down, clear equipped bytes past the new slot count (inert today, as in the game).
+
+## B494 watermark-font-prewarm: LANDED 09426d040 (lane 8f582a0dd)
+B491 follow-up: the first FINAL FORM frames allocated up to 4.98 MB and took 18-33 ms of main-thread work. A watermark
+font declared by a mod HUD is now made and its characters added before the watermark first shows, under a 0.75 ms
+per-frame budget, and the label is prepared ahead. Placing frame 20-23 -> 6.6-14.3 ms; the watermark's own draw costs
+0.05 ms and 0 B. glm54 lane; glm54-medium review: land with follow-ups, 5 fixes and 6 tests. Batch 129 POSTLAND OK
+5892/5933 (0 fail). Owner check 459. Follow-ups 1-7 -> B521 watermark-nits (muse-ember, running): re-attach test, a
+counting watermark's own label, diagnostics behind a flag, prepare at drawX, a cap on the gate's patience, end the warm
+scan, remove `_probe`. Item 8 (the blur's first draw) stays here.
+
+## B497 free-cam-keys: LANDED 81a354032 (lane 858fb5dc5)
+Owner requests (2026-12-17): F toggles the free camera in the field (holds the game; P pauses and resumes while Free
+is drawn, with a "[P] game paused" toast) and in a battle (never holds the battle; a toast names the key while the
+camera controls are on). Opus-high lane; glm54-medium review: land with follow-ups, 3 fixes (FFXU's own list helpers
+walked the game's lists while the camera had the keys; a refused hold handled two ways; the bar's Auto lit under the
+free camera). Batch 129 POSTLAND OK 5892/5933 (0 fail; the BossBarsApi14 zero-bytes failure in batch 128 was a flake).
+Owner check 458. Follow-ups 2, 3, 4, 5, 7 -> B520 free-cam-nits (muse-ember, running). Owner decisions (not in B520):
+1. Free entered in a battle another way (operations Mode row, `--camera=free`, a self-test's `Ask(Free)`) still holds
+   the battle; F's rule doesn't apply. Should "battle keeps running" hold for every way in? RagdollSelfTest relies on
+   the hold for its afloat stage.
+6. Field Free with P letting the game run through a room change: the camera stays where it was until F. The owner may
+   want Free to return to the game's camera on a room change or load.
+8. Not checked live: P with the battle camera controls off; no Classic-look pictures of the toasts.
+
 ## B492 message-mark-nits: LANDED 0c26a8102 (lane cfd02235b)
 B461 follow-ups 3, 7, 9. The next-page mark fades from its own per-window phase and releases its texture on teardown
 (4da33e15a); the results frame ring is written only while `BattleEndView.LogFrames` is on (dev self-test only;
@@ -185,3 +302,17 @@ lines are not verdicts; one rule shared with the menu-open confirm) + docs 0773e
 Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
 fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
 5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.
+
+## B503 follow-up: nearfor-coplanar branch parked (branch lane/decal-flicker-nearfor-coplanar @ 27f86f961)
+Split out of the decal-flicker lane (reverts 3d44f9ebe/2ac8a1b4b/47ed0e24a/208134747, tests 17eba0ca4): NearFor (own
+modes draw with the scene's near, 32b4e0535) and CoplanarBias (ranked coplanar layers keep the game's draw order via
+ClassicSurface.hlsl, 2cca9c568 + 7fadbe40a + 4c3110d9b) live on that branch, local only — class-proven (census: 180
+rooms, 25,832 ranked clusters, fail-first tests + ordered-drawing fix; the census scripts and outputs are in the
+lane's ignored scratch, kept under `.scratch/landed/decal-flicker/`, not tracked) but **live-neutral so far**: round 6
+measured with the Third camera pinned at the owner's pose (OpenGLCore, ×2; the glyph's glow off, unlike the owner's
+frame) and the still-camera disc flicker is ~0 in every column (before-glcore near 0.5: 0.01/3 px/frame; after-glcore
+near 1.0: 0.00/0; after-vulkan: 0.01/1; owner-glcore: 0.00/0). What draws the omeg00 glyph is not settled: hiding
+every effect draw changed no pixel in the probe's frames, but that probe read its hidden frame before it rendered
+(review 2026-12-17), and the census finds 12,188 coplanar pairs in omeg00. Revive this branch if a real coplanar
+z-fight ever reproduces; the glcore depth-step numbers (near 0.5 vs 1.0 at far 65536) are in
+`.scratch/decal-flicker/REPORT.md` (B503 round 6).
