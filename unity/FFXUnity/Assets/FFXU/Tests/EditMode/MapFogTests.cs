@@ -1321,5 +1321,39 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility + .01f), Is.True);
             Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility), Is.False);
         }
+
+        [Test]
+        public void FogStateRingStaysIdleOutsideTheCensus()
+        {
+            // Review (B501): the census's mask-state ring hashed the whole 16 KB smooth mask on every room draw
+            // and every reveal step in normal play. It records only while the --map-fog-walls self-test runs.
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            using var renderer = new MapRenderer();
+            int before = MapRenderer.FogStateNextForChecks;
+            var historyBefore = MapRenderer.FogStateHistoryForChecks;
+            renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true, now: 1.0);
+            var more = (byte[])bmp.Clone();
+            RevealCell(more, 4, 5);
+            renderer.SetFog(true, false, 0f, 0f, 40f, more, true, now: 2.0);
+            Assert.That(MapRenderer.FogStateNextForChecks, Is.EqualTo(before), "no ring entry outside the census");
+            Assert.That(MapRenderer.FogStateHistoryForChecks, Is.EqualTo(historyBefore));
+
+            renderer.FogCensus = true;
+            var third = (byte[])more.Clone();
+            RevealCell(third, 5, 5);
+            renderer.SetFog(true, false, 0f, 0f, 40f, third, true, now: 3.0);
+            Assert.That(MapRenderer.FogStateNextForChecks, Is.EqualTo(before), "the census flag alone does not record");
+
+            MapRenderer.FogStateRecording = true; // what --map-fog-walls sets for its whole run
+            try
+            {
+                var fourth = (byte[])third.Clone();
+                RevealCell(fourth, 6, 5);
+                renderer.SetFog(true, false, 0f, 0f, 40f, fourth, true, now: 4.0);
+                Assert.That(MapRenderer.FogStateNextForChecks, Is.Not.EqualTo(before), "the self-test still records its state");
+            }
+            finally { MapRenderer.FogStateRecording = false; }
+        }
     }
 }

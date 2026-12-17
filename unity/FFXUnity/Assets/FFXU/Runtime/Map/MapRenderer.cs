@@ -321,12 +321,16 @@ namespace FFXU.Runtime.RoomMap
         // lane B501 census-leak diagnostic: a preallocated ring of the fog state each mask build and each
         // scene render used (rect, look, active, mask version, bytes hash), so a leak can be matched to the
         // exact mask state the census pass and the normal pass each sampled; written by the fog code only,
-        // zero allocations, and read by the self-test only on a failing room
+        // zero allocations, and read by the self-test only on a failing room. It records only while
+        // FogStateRecording is on (the --map-fog-walls self-test sets it for its whole run): in normal play the
+        // 16 KB mask hash per draw and per reveal step would be pure cost (review B501)
+        internal static bool FogStateRecording { get; set; }
         internal struct FogStateEvent { public char Kind; public Vector4 Rect; public bool Classic, Active; public int Version; public uint Hash; }
         static readonly FogStateEvent[] _fogStateRing = new FogStateEvent[16];
         static int _fogStateNext;
         void FogStatePush(char kind)
         {
+            if (!FogStateRecording) return;
             _fogStateRing[_fogStateNext] = new FogStateEvent
             {
                 Kind = kind, Rect = _fogRect, Classic = _fogClassicLook, Active = _fogActive,

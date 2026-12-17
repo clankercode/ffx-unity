@@ -1009,6 +1009,7 @@ namespace FFXU.Runtime.RoomMap
             // disagreement directly: green = the shader says this fog is invisible, blue = unrevealed ground
             bool diag = Path.GetFileName(dir).EndsWith("-diag", StringComparison.Ordinal);
             if (map.RendererForChecks is { } diagRenderer) diagRenderer.FogDiagnose = diag;
+            MapRenderer.FogStateRecording = true; // the census's mask-state ring (off in normal play)
             var game = host.Game!;
             map.PollFog(game);
             Debug.Log($"ffx map fog walls (start): level={map.Level} player={map.PlayerAt:F1} {map.FogSummary}");
