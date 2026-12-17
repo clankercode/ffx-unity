@@ -3,11 +3,20 @@
 The lead writes one row per finished lane for any model on trial: what the lane asked for, the review verdict, the fixes
 the review needed, and anything the model did well or badly. Evidence for picking runners.
 
-## DeepSeek-Flash (trial from 2026-12-17)
+## DeepSeek-Flash (trial 2026-12-17, paused the same day)
 
 Agent type `deepseek-flash`; shares the MiniMax quota; at most 10 at once. Cannot read images: the lead looks at
-pictures. The owner (12-17): give it hard lanes too, with Opus reviews.
+pictures. The owner (12-17): give it hard lanes too, with Opus reviews. Paused 12-17 afternoon: it used more of the
+shared MiniMax quota than expected; its running lanes (B496, B499, B400, B500, B501-B506) moved to glm-5.3-flash.
 
 | Lane | Size | Verdict | Fixes in review | Notes |
 |---|---|---|---|---|
 | B498 subtitle-speaker-badge | small (settings default + migration) | lead review: land | 0 | brief followed exactly; red step shown (CS1061); 215/215; honest about a foreign-player TearDown inconclusive and the clean rerun |
+
+## glm-5.3-flash (trial from 2026-12-17, the lanes moved from DeepSeek-Flash)
+
+Agent type `glm53-flash`. Cannot read images: the lead looks at pictures. Started staggered so the glm API isn't hit
+at once. Rows note when a lane began on DeepSeek-Flash.
+
+| Lane | Size | Verdict | Fixes in review | Notes |
+|---|---|---|---|---|
