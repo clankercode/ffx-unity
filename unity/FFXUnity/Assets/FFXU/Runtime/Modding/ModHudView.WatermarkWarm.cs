@@ -30,7 +30,8 @@ namespace FFXU.Modding
         //   its warm-up ended) adds the text's missing characters at once, as before, and the boss-bars self-test
         //   prints how many (ModFontRegistry.WatermarkCharactersAddedOnDraw).
         // - Once the font is warm, it draws the watermark once, unseen (WatermarkPrepareOpacity), in the place and at
-        //   the size it will have. That frame makes the label, lays its nine texts out and draws the blur filter for the
+        //   the size it will have, on a quiet frame (WatermarkPrepareGate: the battle's first frames are long for the
+        //   game's own reasons, and this frame is the label's first blurred draw). That frame makes the label, lays its nine texts out and draws the blur filter for the
         //   first time. The first real draw then takes that same label (PlaceLabel prefers the one prepared for the
         //   word) and changes only its opacity. Once per font and text; a watermark that is drawn is never prepared.
         // When a warm-up has gone quiet the view logs what it took, and the frame of a preparation and the frame of the
@@ -65,6 +66,7 @@ namespace FFXU.Modding
 
         private int _warmTick;
         private bool _preparedThisTick;
+        private readonly WatermarkPrepareGate _prepareGate = new WatermarkPrepareGate();
 
         /// <summary>The command-line switch that leaves every watermark's label to its first real draw.</summary>
         public const string NoWatermarkPrepareFlag = "no-watermark-prepare";
@@ -90,6 +92,7 @@ namespace FFXU.Modding
         {
             _warmTick++;
             StepProbes();
+            if (Application.isPlaying) _prepareGate.Note(Time.unscaledDeltaTime * 1000.0); // the frame that just ended
             if (_warmBusy && _warmQuiet) LogWarmReport();
             _preparedThisTick = false;
 
@@ -189,6 +192,16 @@ namespace FFXU.Modding
                     return;
                 }
 
+                if (Application.isPlaying && !_prepareGate.Open)
+                {
+                    // That frame is the label's first blurred draw (some 10 ms however quiet the frame), and the first
+                    // frames of a battle are long for the game's own reasons: wait for quiet ones.
+                    _prepareGate.Arm();
+                    return;
+                }
+                int waited = _prepareGate.Waited;
+                _prepareGate.Disarm();
+
                 TextMetrics(t, gs, out float fontSize, out float ls, out bool isCinzel, out float x, out float y);
                 float textScale = ComputeTextScale(t, gs.DrawnRect, gs.Scale, text, fontSize, ls, isCinzel, out _);
                 float drawSize = fontSize * textScale;
@@ -208,7 +221,7 @@ namespace FFXU.Modding
                 _preparedThisTick = true;
                 _warmBusy = true;
                 _warmQuiet = false;
-                BeginProbe(ProbePrepare, "prepared", text, ms, bytes);
+                BeginProbe(ProbePrepare, "prepared", text, ms, bytes, waited);
                 return;
             }
         }
@@ -237,7 +250,7 @@ namespace FFXU.Modding
         private struct PrepareProbe
         {
             internal ProfilerRecorder Work, Wait;
-            internal int Ticks;
+            internal int Ticks, Waited;
             internal double[] Rows, FrameLengths;
             internal long[] Allocs;
             internal long LastAlloc;
@@ -250,13 +263,14 @@ namespace FFXU.Modding
         private readonly PrepareProbe[] _probes = new PrepareProbe[2];
         private long _firstDrawAlloc;
 
-        private void BeginProbe(int slot, string what, string text, double placeMs, long bytes)
+        private void BeginProbe(int slot, string what, string text, double placeMs, long bytes, int waited = 0)
         {
             if (!Application.isPlaying) return;
             ref PrepareProbe p = ref _probes[slot];
             if (p.Work.Valid) p.Work.Dispose();
             if (p.Wait.Valid) p.Wait.Dispose();
             p = default;
+            p.Waited = waited;
             p.Work = Recorder("CPU Main Thread Frame Time");
             p.Wait = Recorder("CPU Main Thread Present Wait Time");
             p.Ticks = ProbeRows + ProbeLaterFrames;
@@ -334,6 +348,9 @@ namespace FFXU.Modding
             sb.Append("; the managed bytes allocated from that frame on, frame by frame: ").Append(ValuesText(p.Allocs));
             sb.Append("; main work at most ").Append(MsText(p.Later)).Append(" ms in the ")
                 .Append(ProbeLaterFrames.ToString(ci)).Append(" rows after those");
+            if (p.Waited > 0)
+                sb.Append("; after waiting ").Append(p.Waited.ToString(ci)).Append(p.Waited == 1 ? " frame" : " frames")
+                    .Append(" for a quiet one");
             Debug.Log(sb.ToString());
             if (p.Work.Valid) p.Work.Dispose();
             if (p.Wait.Valid) p.Wait.Dispose();
@@ -376,22 +393,61 @@ namespace FFXU.Modding
     }
 
     /// <summary>
-    /// Lane B494: says when a watermark's label may be prepared.
+    /// Lane B494: says when a watermark's label may be prepared. That frame is the label's first blurred draw, some
+    /// 10 ms however quiet the frame is, and the first frames of a battle are long for the game's own reasons (35-57 ms
+    /// measured without a preparation), so a preparation waits for quiet frames: the last <see cref="QuietFrames"/>
+    /// each at most <see cref="QuietFrameMs"/>. A game that never gets that quiet (a slow one) is not kept waiting
+    /// for ever: after <see cref="PatienceFrames"/> frames the label is prepared all the same.
     /// </summary>
     public sealed class WatermarkPrepareGate
     {
+        /// <summary>Frames that must each be quiet before a label is prepared.</summary>
         public const int QuietFrames = 3;
+
+        /// <summary>The longest frame (ms) that still passes for quiet: a 60 Hz frame with vsync is 16.7 ms.</summary>
         public const double QuietFrameMs = 20.0;
+
+        /// <summary>Frames a preparation waits for quiet ones at most.</summary>
         public const int PatienceFrames = 90;
 
-        public int Waited => 0;
+        private readonly double[] _lengths = new double[QuietFrames];
+        private int _noted, _next, _waiting = -1;
 
-        public void Note(double frameMs) { }
+        /// <summary>Frames since a preparation first found the frames too long (0 when none waits).</summary>
+        public int Waited => _waiting < 0 ? 0 : _waiting;
 
-        public void Arm() { }
+        /// <summary>Notes the length of the frame that just ended. Allocates nothing.</summary>
+        public void Note(double frameMs)
+        {
+            _lengths[_next] = frameMs;
+            _next = (_next + 1) % QuietFrames;
+            if (_noted < QuietFrames) _noted++;
+            if (_waiting >= 0) _waiting++;
+        }
 
-        public void Disarm() { }
+        /// <summary>A watermark is warm and its label is ready: it waits from this frame on if the frames are long.</summary>
+        public void Arm()
+        {
+            if (_waiting < 0) _waiting = 0;
+        }
 
-        public bool Open => true;
+        /// <summary>The label was prepared: the next one waits afresh.</summary>
+        public void Disarm() => _waiting = -1;
+
+        /// <summary>
+        /// True once enough frames were noted to tell, when the last <see cref="QuietFrames"/> were each quiet, or when
+        /// the preparation has waited its patience.
+        /// </summary>
+        public bool Open
+        {
+            get
+            {
+                if (_waiting >= PatienceFrames) return true;
+                if (_noted < QuietFrames) return false;
+                for (int i = 0; i < QuietFrames; i++)
+                    if (!(_lengths[i] <= QuietFrameMs)) return false; // a length that is not a number is not quiet
+                return true;
+            }
+        }
     }
 }

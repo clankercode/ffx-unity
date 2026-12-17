@@ -1982,8 +1982,11 @@ and checks:
   `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first drawn after its
   preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the main-thread recorder's
   next 14 rows, the lengths of that frame and the eight after it, and the managed bytes allocated over those nine
-  frames. `--no-watermark-prepare` skips the preparations (the font is still warmed), so that the two frames can be
-  compared without them; the first line then reads `watermark label not prepared (--no-watermark-prepare)`.
+  frames. A preparation waits for three quiet frames (each at most 20 ms; 90 frames at most), because its frame is the
+  label's first blurred draw and a battle's first frames are long for the game's own reasons; its line ends
+  `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the preparations (the font
+  is still warmed), so that the two frames can be compared without them; the first line then reads
+  `watermark label not prepared (--no-watermark-prepare)`.
 - `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
   [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
   two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the

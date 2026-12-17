@@ -825,8 +825,9 @@ disabled in Classic and when idle), and pools SDF labels with named bundled font
 A text with `watermark = true` draws from a second, wide-padding asset of its font on a blurred label of its own. The
 HUD pays for that before the text first shows (lane B494): from the frame a mod declares the text it adds a few of the
 characters the text can draw to that asset per frame (as declared, then upper- and lower-case, then the digits of a
-count), and once they are in, it draws the label once, unseen, in its place and at its size. A mod needs to do nothing
-for this but declare the watermark before it shows, as the bundled `boss-bars` does from the battle's first frame.
+count), and once they are in, it draws the label once, unseen, in its place and at its size, on a quiet frame (a
+battle's first frames are long for the game's own reasons). A mod needs to do nothing for this but declare the
+watermark before it shows, as the bundled `boss-bars` does from the battle's first frame.
 
 | Name | What it does |
 | --- | --- |
