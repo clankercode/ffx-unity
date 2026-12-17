@@ -9,8 +9,8 @@ formula shared by shader, census and tests. Opus-high review: land with follow-u
 every draw in normal play → census only; no alloc/log per wall rebuild; one named wall-clear constant; NDC source pin
 ignores layout; QuitCodes failing on a raw Application.Quit). 132/133 (1 skip); census 0/0 omeg00 + sins02 on Vulkan
 and OpenGL (first OpenGL run); fog +0.03-0.07 ms GPU at 1080p and 4K, main flat, 0 B. Six game-frame PNGs the lane
-committed were purged from its history before landing (backup ref refs/ffxu-backup/map-fog-walls-prepurge, local only,
-delete after build 243). Follow-ups: omeg01 Classic pitch-88 6-texel sliver; the booster-tap change is a self-test
+committed were purged from its history before landing (the pre-purge backup ref was deleted after post-land).
+Follow-ups: omeg01 Classic pitch-88 6-texel sliver; the booster-tap change is a self-test
 timing workaround; devsave 105 sometimes loads the wrong room; one D3D census on a Windows build. Owner check 483.
 
 ## B530 lua-eval: LANDED a02e205f5 (lane 3600a484d)
