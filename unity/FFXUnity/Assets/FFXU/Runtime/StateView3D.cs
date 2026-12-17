@@ -344,15 +344,18 @@ namespace FFXU.Runtime
         internal const float OwnModeNear = .5f;
 
         /// <summary>
-        /// Lane B163: the near plane to draw with. The game camera uses the game's own (<c>gameNear</c>, read from its
-        /// PCamera; 1 on the fields), unknown (≤ 0 or not finite) as 1: effects the game lays across the camera, such as
-        /// lchb13's light shafts, pass between 0.5 and 1 in front of it and covered the view at FFXU's old 0.5. FFXU's
-        /// own camera modes keep <see cref="OwnModeNear"/> (a boom close to walls). The game's value is floored at that
-        /// old 0.5: mtgz00 reads under 0.01 for a frame while its camera changes, which would cost the depth buffer its
-        /// precision against a far plane of 65,536.
+        /// Lane B163: the near plane to draw with — the game's own (<c>gameNear</c>, read from its PCamera; 1 on
+        /// the fields), unknown (≤ 0 or not finite) as 1: effects the game lays across the camera, such as lchb13's
+        /// light shafts, pass between 0.5 and 1 in front of it and covered the view at FFXU's old 0.5. Lane B503
+        /// (owner report 2026-12-17, omeg00's flickering glyph): FFXU's own camera modes draw with the scene's near
+        /// too. The old fixed <see cref="OwnModeNear"/> halved the depth buffer's precision — the Third camera sits
+        /// ~52 units from that wall, whose coplanar layers are 0.0001–0.0006 apart: 1.6 steps at 0.5, 3.1 steps at
+        /// the scene's 1. <c>gameCamera</c> is kept for the census and the tests; both paths now take the same rule.
+        /// The game's value is still floored at <see cref="OwnModeNear"/>: mtgz00 reads under 0.01 for a frame
+        /// while its camera changes, which would cost the depth buffer its precision against a far plane of 65,536.
         /// </summary>
         internal static float NearFor(float gameNear, bool gameCamera) =>
-            !gameCamera ? OwnModeNear : float.IsFinite(gameNear) && gameNear > 0 ? Mathf.Clamp(gameNear, OwnModeNear, 100f) : 1f;
+            float.IsFinite(gameNear) && gameNear > 0 ? Mathf.Clamp(gameNear, OwnModeNear, 100f) : 1f;
 
         private void LateUpdate()
         {
