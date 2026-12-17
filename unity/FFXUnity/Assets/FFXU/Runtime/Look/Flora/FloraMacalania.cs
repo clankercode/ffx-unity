@@ -160,11 +160,16 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Far ground (a wide valley seen across) keeps a quarter: the budget goes where the eye is.</summary>
         private static float Far(float fromWalk) => 1f - .75f * Smooth(22f, 50f, fromWalk);
 
+        /// <summary>Ground well below the walk floor (a lower forest floor seen from the paths above) keeps a third: from
+        /// above the pieces read small, and a wide floor down there would take the budget from the path's sides.</summary>
+        private static float Below(float aboveWalk) => 1f - .68f * Smooth(3f, 12f, -aboveWalk);
+
         /// <summary>The edge band: shards gather 0.6-7 m out from the walkable area's edge.</summary>
         private static float EdgeBand(float fromWalk) => Smooth(.6f, 1.8f, fromWalk) * (1f - Smooth(4.5f, 7f, fromWalk));
 
-        // per kind: pieces per m² at density 1 (high quality), and the most the density can reach (for thinning)
-        private static readonly float[] Rates = { 2.4f, .40f, .22f, .20f, .22f };
+        // per kind: pieces per m² at density 1 (high quality), and the most the density can reach (for thinning).
+        // Fewer, larger pieces: a carpet of small ones is lost at the game camera's distance and fills the cap first.
+        private static readonly float[] Rates = { .80f, .30f, .16f, .16f, .22f };
         private const float ShardBand = 5f, WaterMoteRate = .45f;
         private static readonly float[] Peaks = { 1.6f, 1.6f, 3.2f, 1.6f + ShardBand, 1.6f };
 
@@ -181,7 +186,7 @@ namespace FFXU.Runtime.Looks.Flora
         private static float DensityOf(int kind, in ScenePatch p, Vector3 at, SceneKind anchor)
         {
             if (!InReach(p)) return 0f;
-            float far = Far(p.FromWalk);
+            float far = Far(p.FromWalk) * Below(p.AboveWalk);
             if (anchor == SceneKind.Water) return Smooth(.5f, 3f, p.FromWalk) * far;
             switch (kind)
             {
@@ -195,7 +200,7 @@ namespace FFXU.Runtime.Looks.Flora
                 case Shard:
                 {
                     float band = p.Slope <= .7f ? ShardBand * EdgeBand(p.FromWalk) : 0f;
-                    return ScenePatchRules.Density(p, .7f) * far + band;
+                    return (ScenePatchRules.Density(p, .7f) + band) * far;
                 }
                 default: return ScenePatchRules.Density(p) * far;
             }
@@ -332,20 +337,21 @@ namespace FFXU.Runtime.Looks.Flora
             switch (kind)
             {
                 case Cover:
-                    it.Scale = Mathf.Lerp(.7f, 1.4f, u) * (1f + .45f * Smooth(3f, 18f, patch.FromWalk));
+                    it.Scale = Mathf.Lerp(1.3f, 2.3f, u) * (1f + .35f * Smooth(3f, 18f, patch.FromWalk));
                     it.Colour = Vary(Pick(leaves, w), Mathf.Lerp(.85f, 1.15f, v), Mathf.Lerp(.72f, 1.08f, FloraRng.Next(ref state)));
                     break;
                 case Spray:
-                    it.Scale = Mathf.Lerp(.65f, 1.35f, u) * (1f + .35f * Smooth(5f, 22f, patch.FromWalk));
+                    it.Scale = Mathf.Lerp(1.1f, 1.9f, u) * (1f + .3f * Smooth(5f, 22f, patch.FromWalk));
                     it.Colour = Vary(Pick(leaves, w), Mathf.Lerp(.9f, 1.2f, v), Mathf.Lerp(.8f, 1.1f, FloraRng.Next(ref state)));
                     break;
                 case Flower:
-                    it.Scale = Mathf.Lerp(.7f, 1.25f, u);
+                    it.Scale = Mathf.Lerp(1.1f, 1.6f, u);
                     it.Colour = Vary(palette.Glow, Mathf.Lerp(.65f, 1f, v), 1f);
                     break;
                 case Shard:
-                    it.Scale = Mathf.Lerp(.55f, 1.5f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
-                    it.Colour = Vary(Pick(grounds, w), Mathf.Lerp(.8f, 1.15f, v), Mathf.Lerp(.95f, 1.3f, FloraRng.Next(ref state)));
+                    it.Scale = Mathf.Lerp(.9f, 2.0f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
+                    // never lighter than the ground it breaks from (a lighter shard reads as added)
+                    it.Colour = Vary(Pick(grounds, w), Mathf.Lerp(.8f, 1.1f, v), Mathf.Lerp(.75f, 1.0f, FloraRng.Next(ref state)));
                     break;
                 default:
                     it.Position = pos + Vector3.up * Mathf.Lerp(6f, 28f, u);
@@ -455,7 +461,8 @@ namespace FFXU.Runtime.Looks.Flora
             d.Indices.Add(i); d.Indices.Add(i + 1); d.Indices.Add(i + 2);
         }
 
-        /// <summary>Six arching crystal leaves, each a creased diamond (4 facets): 24 triangles, ~0.3 m across.</summary>
+        /// <summary>Six arching crystal leaves, each a creased diamond (4 facets): 24 triangles, ~0.3 m across at scale 1
+        /// (placed at 1.3-3.1, so 0.4-0.9 m).</summary>
         private static void LeafRosette(PieceData d)
         {
             const int leaves = 6;
@@ -471,7 +478,7 @@ namespace FFXU.Runtime.Looks.Flora
                 var rightPt = mid + right * (len * .2f);
                 var ridge = mid + Vector3.up * (len * .09f);
                 var tip = fwd * len + Vector3.up * (len * .30f);
-                Color cb = W(0f, .55f, 0f), cm = W(.5f, .82f, .05f), ct = W(1f, 1f, .22f);
+                Color cb = W(0f, .55f, 0f), cm = W(.5f, .82f, .10f), ct = W(1f, 1f, .42f);
                 var outward = (Vector3.up + fwd * .3f).normalized;
                 Facet(d, basePt, left, ridge, cb, cm, cm, outward);
                 Facet(d, basePt, ridge, rightPt, cb, cm, cm, outward);
@@ -480,7 +487,8 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
-        /// <summary>Four tall crystal blades leaning out, each ridged (6 facets): 24 triangles, ~0.9 m tall.</summary>
+        /// <summary>Four tall crystal blades leaning out, each ridged (6 facets): 24 triangles, ~0.9 m tall at scale 1
+        /// (placed at 1.1-2.5).</summary>
         private static void CrystalSpray(PieceData d)
         {
             const int blades = 4;
@@ -497,7 +505,7 @@ namespace FFXU.Runtime.Looks.Flora
                 var tip = Axis(1f);
                 var l0 = c0 - right * half; var r0 = c0 + right * half; var k0 = c0 + fwd * (half * .6f);
                 var l1 = c1 - right * (half * .75f); var r1 = c1 + right * (half * .75f); var k1 = c1 + fwd * (half * .45f);
-                Color w0 = W(0f, .55f, 0f), w1 = W(.5f, .85f, .08f), wt = W(1f, 1f, .3f);
+                Color w0 = W(0f, .55f, 0f), w1 = W(.5f, .85f, .14f), wt = W(1f, 1f, .5f);
                 var outward = fwd;
                 Facet(d, l0, k0, k1, w0, w0, w1, outward);
                 Facet(d, l0, k1, l1, w0, w1, w1, outward);
@@ -569,7 +577,7 @@ namespace FFXU.Runtime.Looks.Flora
                     ring0[i] = baseC + o * r;
                     ring1[i] = shoulder + o * (r * .9f);
                 }
-                Color cb = W(0f, .6f, 0f), cs = W(.15f, .92f, .12f), ca = W(.2f, 1f, .35f);
+                Color cb = W(0f, .6f, 0f), cs = W(.15f, .92f, .16f), ca = W(.2f, 1f, .5f);
                 for (int i = 0; i < 4; i++)
                 {
                     int j = (i + 1) % 4;

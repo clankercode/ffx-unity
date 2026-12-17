@@ -193,6 +193,51 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ABankOfManyRootLumpsIsAMoundAndSmallFittingsAreNot()
+        {
+            // the Macalania spring's root banks (mcfr03 material 4): 174 lighter pieces of ~34 triangles, each 2.5 m
+            // across and tall; below the 60-triangle piece rule, but a bank of that many metre-sized lumps is ground
+            var bank = Facts(Tex(60, 70, 72, .30f, 7372, .69f), -6, 4, 60, 577, .8f, 2.5f, 120, 174, 2.5f, 2.5f, 34);
+            bank.Measures.AxisStructure = .54f; bank.Measures.MirrorSymmetry = .17f;
+            Assert.AreEqual(SceneKind.Mound, Kind(bank));
+            // an airship's small fittings (hiku08): many light pieces, but each well under a metre
+            var fittings = Facts(Tex(90, 80, 60, .42f, 1449, .71f), 0, 3, 40, 500, .5f, 2, 30, 36, .6f, .8f, 38);
+            Assert.AreNotEqual(SceneKind.Mound, Kind(fittings));
+            // a few light lumps are still props
+            var few = bank; few.Islands = 12;
+            Assert.AreNotEqual(SceneKind.Mound, Kind(few));
+        }
+
+        [Test]
+        public void IslandsAreWeldedPiecesPerMaterial()
+        {
+            var islands = new SceneIslands();
+            // material 0: two quads sharing an edge (one piece, 20 x 10 units = 2 m x 1 m) and a separate quad
+            Quad(islands, 0, new Vector3(0, 0, 0), new Vector3(10, 0, 0), new Vector3(10, 10, 0), new Vector3(0, 10, 0));
+            Quad(islands, 0, new Vector3(10, 0, 0), new Vector3(20, 0, 0), new Vector3(20, 10, 0), new Vector3(10, 10, 0));
+            Quad(islands, 0, new Vector3(50, 0, 0), new Vector3(60, 0, 0), new Vector3(60, 30, 0), new Vector3(50, 30, 0));
+            // material 1 shares material 0's corners but is its own piece
+            Quad(islands, 1, new Vector3(0, 0, 0), new Vector3(10, 0, 0), new Vector3(10, 10, 0), new Vector3(0, 10, 0));
+            // corners within half a centimetre weld
+            Quad(islands, 2, new Vector3(0, 0, 0), new Vector3(10, 0, 0), new Vector3(10, 10, 0), new Vector3(0, 10, 0));
+            Quad(islands, 2, new Vector3(10.04f, 0, 0), new Vector3(20, 0, 0), new Vector3(20, 10, 0), new Vector3(10.04f, 10, 0));
+            var p = islands.Measure(4, .1f);
+            Assert.AreEqual(2, p[0].Count);
+            Assert.AreEqual(3f, p[0].Tris, 1e-4f, "median of 4 and 2 triangles");
+            Assert.AreEqual(2f, p[0].Height, 1e-4f, "median of 1 m and 3 m tall");
+            Assert.AreEqual(1.5f, p[0].Width, 1e-4f, "median of 2 m and 1 m wide");
+            Assert.AreEqual(1, p[1].Count);
+            Assert.AreEqual(1, p[2].Count, "a corner moved under a centimetre still joins");
+            Assert.AreEqual(0, p[3].Count, "a material with no triangles has no pieces");
+        }
+
+        private static void Quad(SceneIslands s, int material, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            s.Add(material, a, b, c);
+            s.Add(material, a, c, d);
+        }
+
+        [Test]
         public void ABuiltPieceOfTheSameShapeIsNotAMound()
         {
             // Luca's trim and rails, an airship's banded fittings: lumpy, small, at the floor, but their texture is made

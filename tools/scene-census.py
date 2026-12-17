@@ -53,6 +53,7 @@ STACKED_MIN_ISLANDS, STACKED_MIN_ISLAND_TRIS, STACKED_MIN_ISLAND_HEIGHT, STACKED
 MOUND_MIN_UPRIGHT, MOUND_MAX_UPRIGHT, MOUND_MIN_ISLAND_TRIS = .3, .8, 60.0
 MOUND_FLOOR_REACH, MOUND_MAX_WIDTH = 6.0, 30.0
 MOUND_MAX_AXIS_STRUCTURE, MOUND_MAX_MIRROR_SYMMETRY = .6, .3
+MOUND_BANK_MIN_ISLANDS, MOUND_BANK_MIN_ISLAND_TRIS, MOUND_BANK_MIN_ISLAND_SIZE = 40, 30.0, 1.0
 GROUND_MAX_UPRIGHT, GROUND_FLOOR_REACH, GROUND_MIN_AREA, GROUND_MAX_CUT, GROUND_DECAL_UPRIGHT = .4, 8.0, 1.0, .05, .1
 CANOPY_MIN_HEIGHT, CANOPY_ABOVE_FLOOR = 38.0, 6.0
 CRYSTAL_HUE_MIN, CRYSTAL_HUE_MAX, CRYSTAL_MIN_SATURATION = 165.0, 265.0, .25
@@ -131,6 +132,12 @@ def ground_kind(f):
     return "GroundSoil"
 
 
+def is_bank(f):
+    """A bank of many pieces, each a metre or more across and tall (SceneClassifier.IsBank)."""
+    return (f["islands"] >= MOUND_BANK_MIN_ISLANDS and f["island_tris"] >= MOUND_BANK_MIN_ISLAND_TRIS
+            and f["island_height"] >= MOUND_BANK_MIN_ISLAND_SIZE and f["island_width"] >= MOUND_BANK_MIN_ISLAND_SIZE)
+
+
 def classify(f):
     if f["water"]:
         return "Water"
@@ -185,7 +192,7 @@ def classify(f):
     tex = f.get("texture") or {}
     if (not f["cut"] and MOUND_MIN_UPRIGHT <= up <= MOUND_MAX_UPRIGHT and iw <= MOUND_MAX_WIDTH
             and (not walk or f["above_walk"] <= MOUND_FLOOR_REACH)
-            and (f["islands"] == 0 or it >= MOUND_MIN_ISLAND_TRIS)
+            and (f["islands"] == 0 or it >= MOUND_MIN_ISLAND_TRIS or is_bank(f))
             and (tex.get("axis_structure") or 0) < MOUND_MAX_AXIS_STRUCTURE
             and (tex.get("mirror_symmetry") or 0) < MOUND_MAX_MIRROR_SYMMETRY):
         return "Mound"

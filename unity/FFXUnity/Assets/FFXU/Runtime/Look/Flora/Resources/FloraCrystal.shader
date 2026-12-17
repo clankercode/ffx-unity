@@ -49,9 +49,19 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float maxD = mote ? min(_MaxDistance, 260.0) : _MaxDistance;
         float fade = saturate((maxD - far) / (.28 * maxD));
         fade *= fade * (3.0 - 2.0 * fade);
-        float size = mote ? 1.4 * b.scale : (b.kind < .5 ? 3.6 : (b.kind < 1.5 ? 10.0 : 5.0)) * b.scale;
-        fade *= FloraViewFade(centre, size);
-        if (mote) fade *= smoothstep(6.0, 22.0, far);
+        float size = mote ? 1.4 * b.scale : (b.kind < .5 ? 4.5 : (b.kind < 1.5 ? 10.0 : 5.0)) * b.scale;
+        // The set thins out towards the camera: each rooted piece leaves at its own size on screen (12-24% of the view's
+        // height), so the foreground keeps a few small pieces and none stands in front of the path. A mote never grows
+        // past a small spark (about 1% of the view) and keeps 3-8 m clear of the lens.
+        float share = FloraViewShare(centre, size);
+        float off = saturate(_FloraViewFadeOff);
+        if (mote)
+            fade *= max(min(1.0, .009 / max(share, 1e-5)), off) * smoothstep(30.0, 80.0, far);
+        else
+        {
+            float limit = lerp(.12, .24, FoliageHash2(b.seed, 23.0));
+            fade *= max(1.0 - smoothstep(limit * .7, limit, share), off);
+        }
 
         float sc = b.scale * fade;
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853 + (mote ? t * (160 * FOLIAGE_W) : 0);
@@ -71,14 +81,18 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         rgb *= lerp(.72, 1.22, facing);
         if (!mote)
             rgb = FoliageShade(rgb, world, n, weight, b.seed, 1, shard ? .35 : .62, .45);
+        // Every added light follows the light where the piece stands (the ground's baked colour, as the room's own
+        // surfaces multiply it): a piece in a dark hollow glows as little as its ground is lit, never brighter than its place.
+        float3 here = saturate(b.light.rgb);
         // a slow glint where a facet turns the room's light towards the eye, and a cool rim on the crystal's edges
         float glint = pow(saturate(dot(reflect(eye, n), L)), 24.0) * (.55 + .45 * sin(t * (180 * FOLIAGE_W) + ph * 3.0));
         float rim = pow(1 - abs(dot(n, eye)), 3.0);
         float level = saturate(_FoliageLight.w + .35);
-        rgb += b.colour.rgb * (glint * (shard ? 1.1 : .7) + rim * .22) * level;
-        // own light: leaf tips a little, petals and motes most, breathing slowly
+        rgb += b.colour.rgb * here * (glint * (shard ? .8 : .6) + rim * .14) * level;
+        // own light: leaf tips a little, petals most, breathing slowly; a mote is a faint spark in the room's own colour
         float breath = .8 + .2 * sin(t * (64 * FOLIAGE_W) + ph * 2.0);
-        rgb += b.colour.rgb * i.c.b * (mote ? 1.15 : .55) * breath;
+        if (mote) rgb = b.colour.rgb * lerp(.22, .4, i.c.b * breath);
+        else rgb += b.colour.rgb * here * i.c.b * .45 * breath;
 
         o.world = world;
         o.colour = rgb;
