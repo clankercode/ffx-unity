@@ -1584,6 +1584,27 @@ namespace FFXU.Runtime.UI
             if (label.text != text) label.text = text;
         }
 
+        /// <summary>
+        /// Lane B509: the same for a text of FFXU's own whose keys are placed (<see cref="FFXU.Runtime.UI.Text.KeyedText"/>,
+        /// a hint: <see cref="Hint"/>), drawn as badges; one with no key is a plain label.
+        /// </summary>
+        internal static void Text(Label label, string text, int[] keySpans)
+        {
+            if (FFXU.Runtime.UI.Text.KeyRunLabel.Show(label, text, keySpans)) return;
+            if (label.text != text) label.text = text;
+        }
+
+        /// <summary>
+        /// Lane B509: a hint line of FFXU's own, written as a template (<see cref="FFXU.Runtime.UI.Text.HintLine"/>: each
+        /// key a bracketed token, <c>"[Enter] confirm  ·  [Esc] back"</c>). Its keys are named for the player's device and
+        /// bindings and drawn as badges. A text with no token is shown as it is.
+        /// </summary>
+        internal static void Hint(Label label, string template)
+        {
+            var text = FFXU.Runtime.UI.Text.HintLine.Of(template);
+            Text(label, text.Plain, text.Spans);
+        }
+
         /// <summary>Lane B273: draws the game UI at the Interface scale <paramref name="setting"/> (1 = "100%"); the panel
         /// scale comes from <see cref="InterfaceScale.Panel"/> (the 0.8× base and the fit cap).</summary>
         internal void SetScale(float setting)
