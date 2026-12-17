@@ -123,6 +123,7 @@ namespace FFXU.Modding
             // Lane B429: the container's own box while it carries the filter (UI Toolkit skips the filter on an element
             // with no size, and the container's children are all absolutely placed, so it is 0x0 unless sized; -1 = auto)
             internal float BoxW = -1f, BoxH = -1f;
+            internal float BoxPad; // lane B491: a watermark's box inset (its ring and shadow); 0 for any other label
             internal string Text, Font;
             internal float Size = -1f, Ls = float.NaN, Opacity = -1f, ScaleX = 1f, ScaleY = 1f;
             internal float Tx = float.NaN, Ty = float.NaN, MaxW = -1f;
@@ -2124,6 +2125,7 @@ namespace FFXU.Modding
 
             // Front full-weight fill label (disabled completely on soft watermarks; unityTextOutlineWidth is ALWAYS 0)
             bool isCinzel = IsCinzelFont(font);
+            bool padReset = false; // lane B491: the label stopped being a watermark on this call
             float measuredW;
             float estW;
             float lineH;
@@ -2159,8 +2161,18 @@ namespace FFXU.Modding
                     blurFn.AddParameter(new FilterParameter(sigma));
                     pl.Container.style.filter = new StyleList<FilterFunction>(new List<FilterFunction> { blurFn });
                 }
+                // Lane B491: the box is the word's grown by its outer ring and shadow (the filter draws only what lies
+                // inside its element), and the word's own copies sit that same pad in from the box's edge
+                float pad = HudHeraldStyle.WatermarkBoxPad(size);
+                bool padChanged = Mathf.Abs(pl.BoxPad - pad) > 0.01f;
+                if (padChanged)
+                {
+                    pl.BoxPad = pad;
+                    pl.Stroke.style.left = pad;
+                    pl.Stroke.style.top = pad;
+                }
                 bool wmMetrics = wmFull || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
-                bool wmStyle = wmCreated || strokeStyleDirty;
+                bool wmStyle = wmCreated || strokeStyleDirty || padChanged;
                 if (wmMetrics || wmStyle)
                 {
                     if (wmFull && !needFont) fontDef = ModFontRegistry.ResolveWatermark(font);
@@ -2179,8 +2191,8 @@ namespace FFXU.Modding
                         if (wmStyle)
                         {
                             HudHeraldStyle.WatermarkRingCopy(ri, size, out float ox, out float oy, out float rSh);
-                            rst.left = ox;
-                            rst.top = oy;
+                            rst.left = pad + ox;
+                            rst.top = pad + oy;
                             rst.color = (Color)HudGeom.Rgb(rgb, rSh * HudHeraldStyle.WatermarkFaceAlphaRatio);
                             rst.unityTextOutlineWidth = 0f;
                             rst.textShadow = new TextShadow
@@ -2199,8 +2211,8 @@ namespace FFXU.Modding
                 lineH = (!textChanged && !sizeChanged && !watermarkChanged && pl.Stroke.layout.height > 1f)
                     ? pl.Stroke.layout.height : size * 1.28f;
                 // the filter draws only for an element with a size: the container takes the word's box
-                float boxW = Mathf.Ceil(Mathf.Max(1f, maxW > 0f ? Mathf.Min(estW, maxW) : estW));
-                float boxH = Mathf.Ceil(Mathf.Max(1f, lineH));
+                // (HudHeraldStyle.WatermarkBox; lane B491: grown by the ring and the shadow, which the filter would trim)
+                HudHeraldStyle.WatermarkBox(estW, lineH, maxW, size, out _, out _, out _, out float boxW, out float boxH);
                 if (Mathf.Abs(pl.BoxW - boxW) > 0.5f || Mathf.Abs(pl.BoxH - boxH) > 0.5f)
                 {
                     pl.BoxW = boxW; pl.BoxH = boxH;
@@ -2220,6 +2232,15 @@ namespace FFXU.Modding
                     pl.BoxW = -1f; pl.BoxH = -1f;
                     cst.width = StyleKeyword.Null;
                     cst.height = StyleKeyword.Null;
+                }
+                if (pl.BoxPad > 0f)
+                {
+                    // reused as a plain label: its word's copies go back to the container's corner, the box to the word
+                    pl.BoxPad = 0f;
+                    pl.Stroke.style.left = StyleKeyword.Null;
+                    pl.Stroke.style.top = StyleKeyword.Null;
+                    pl.Tx = float.NaN;
+                    padReset = true;
                 }
                 if (watermarkChanged && pl.WatermarkCopies != null)
                 {
@@ -2286,10 +2307,12 @@ namespace FFXU.Modding
             if (Mathf.Abs(pl.Opacity - alpha) > 0.003f) { pl.Opacity = alpha; cst.opacity = alpha; }
 
             float tx = align == 1 ? x - estW * sx * 0.5f : align == 2 ? x - estW * sx : x;
-            if (float.IsNaN(pl.Tx) || Mathf.Abs(pl.Tx - tx) > 0.005f || Mathf.Abs(pl.Ty - y) > 0.005f)
+            // a watermark's box starts a pad left of and above its word, so the word itself stays at (tx, y)
+            float vx = tx - pl.BoxPad * sx, vy = y - pl.BoxPad * sy;
+            if (float.IsNaN(pl.Tx) || padReset || Mathf.Abs(pl.Tx - tx) > 0.005f || Mathf.Abs(pl.Ty - y) > 0.005f)
             {
                 pl.Tx = tx; pl.Ty = y;
-                cst.translate = new Translate(tx, y);
+                cst.translate = new Translate(vx, vy);
             }
             if (Mathf.Abs(pl.ScaleX - sx) > 0.0005f || Mathf.Abs(pl.ScaleY - sy) > 0.0005f)
             {

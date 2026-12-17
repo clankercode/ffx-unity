@@ -1651,6 +1651,55 @@ namespace FFXU.Modding
         }
 
         /// <summary>
+        /// Lane B491: how far (panel px, on every side) a soft watermark word's ink reaches past its own text box: the
+        /// outer ring copies' offset plus the SDF shadow's blur, and a pixel for sampling at the edge. The blur filter draws
+        /// only what lies inside its element, so that element is the word's box grown by this on every side.
+        /// </summary>
+        public static float WatermarkBoxPad(float fontSizePx) =>
+            Mathf.Ceil(WatermarkOuterRing * fontSizePx / WatermarkSize + WatermarkBlurRadius(fontSizePx)) + 1f;
+
+        /// <summary>
+        /// Lane B491: the element that carries a watermark word's blur filter. <paramref name="wordW"/> x
+        /// <paramref name="wordH"/> is the word's own box (its width cut at <paramref name="maxW"/> where that is set) and
+        /// <paramref name="fontSizePx"/> its font size. The element is that box grown by <see cref="WatermarkBoxPad"/> on
+        /// every side: <paramref name="x"/> and <paramref name="y"/> are its top-left against the word's (the pad up and
+        /// to the left), <paramref name="width"/> and <paramref name="height"/> its size. The word's copies sit the
+        /// <paramref name="pad"/> in from the element's corner, so the word is drawn where it was.
+        /// </summary>
+        public static void WatermarkBox(float wordW, float wordH, float maxW, float fontSizePx,
+            out float pad, out float x, out float y, out float width, out float height)
+        {
+            float w = Mathf.Ceil(Mathf.Max(1f, maxW > 0f ? Mathf.Min(wordW, maxW) : wordW));
+            float h = Mathf.Ceil(Mathf.Max(1f, wordH));
+            pad = WatermarkBoxPad(fontSizePx);
+            x = -pad;
+            y = -pad;
+            width = w + 2f * pad;
+            height = h + 2f * pad;
+        }
+
+        /// <summary>
+        /// Lane B491: true when the element <see cref="WatermarkBox"/> gives holds all nine copies of the word: the centre
+        /// and the eight ring copies at their offsets, each with its SDF shadow's blur around it. With the word's own box
+        /// the outer ring and the shadow were trimmed at the element's edge.
+        /// </summary>
+        public static bool WatermarkBoxHolds(float wordW, float wordH, float maxW, float fontSizePx)
+        {
+            WatermarkBox(wordW, wordH, maxW, fontSizePx, out float pad, out float x, out float y, out float width, out float height);
+            float w = Mathf.Max(1f, maxW > 0f ? Mathf.Min(wordW, maxW) : wordW);
+            float blur = WatermarkBlurRadius(fontSizePx);
+            float wordX = x + pad, wordY = y + pad; // the word's own corner: the pad in from the element's
+            for (int ri = 0; ri < WatermarkRingCopies; ri++)
+            {
+                WatermarkRingCopy(ri, fontSizePx, out float ox, out float oy, out _);
+                float copyX = wordX + ox, copyY = wordY + oy;
+                if (copyX - blur < x || copyX + w + blur > x + width || copyY - blur < y || copyY + wordH + blur > y + height)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Converts desired letter-spacing in UI panel pixels (<paramref name="lsPx"/>) at <paramref name="fontSizePx"/>
         /// into Unity UI Toolkit TextCore's <c>characterSpacing</c> units (1/100 em): <c>UITKTextHandle</c> forwards
         /// <c>style.letterSpacing.value</c> verbatim into <c>characterSpacing</c>, which <c>TextGenerator</c> multiplies
