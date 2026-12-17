@@ -161,7 +161,8 @@ namespace FFXU.Tests
                 -- aeons: no party flags in this record, so only +0xc7b's Anima and the Sisters are obtained
                 ffxu.log(string.format('%s %s %s %s', tostring(g(4).members[1].done), tostring(g(4).members[2].done),
                     tostring(g(4).members[6].done), tostring(g(4).members[8].done)))
-                -- dark aeons: eight members (no ninth), Dark Valefor not beaten, Penance locked; the unlock is a field
+                -- dark aeons: eight members (no ninth), Dark Valefor not beaten; the unlock byte is set in this record
+                -- and is a field of the group, never a member's win
                 ffxu.log(string.format('%s %s %s %s', tostring(g(5).members[9] == nil), tostring(g(5).members[1].done),
                     g(5).total, tostring(g(5).penance_unlocked)))
                 -- cloister: Bevelle is the missable one; lightning done at a 200 streak
@@ -186,7 +187,8 @@ namespace FFXU.Tests
             Assert.That(Line(_services, "p49", "cel3 mushroom"), Is.Not.Empty, "Rikku's weapon: the ravine an airship password opens");
             Assert.That(Line(_services, "p49", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
             Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "no party flags: Anima and the Sisters by +0xc7b");
-            Assert.That(Line(_services, "p49", "true false 8 false"), Is.Not.Empty, "no ninth member, Dark Valefor not beaten, Penance locked");
+            Assert.That(Line(_services, "p49", "true false 8 true"), Is.Not.Empty,
+                "no ninth member, Dark Valefor not beaten; the unlock is the group's field");
             Assert.That(Line(_services, "p49", "true true 210"), Is.Not.Empty, "Bevelle missable, lightning done");
             Assert.That(Line(_services, "p49", "2 1 true"), Is.Not.Empty, "arena: two slots seen, slot 0 maxed, first capture done");
             Assert.That(Line(_services, "p49", "9 baaj"), Is.Not.Empty, "all nine destinations");
@@ -280,9 +282,9 @@ namespace FFXU.Tests
             };
             string[,] dark =
             {
-                { "valefor", "besaid" }, { "ifrit", "bikanel" }, { "ixion", "thunder" }, { "shiva", "macalania" },
-                { "bahamut", "zanarkand" }, { "yojimbo", "calm" }, { "anima", "gagazet" },
-                { "magus_sisters", "mushroom" },
+                { "dark_valefor", "besaid" }, { "dark_ifrit", "bikanel" }, { "dark_ixion", "thunder" },
+                { "dark_shiva", "macalania" }, { "dark_bahamut", "zanarkand" }, { "dark_yojimbo", "calm" },
+                { "dark_anima", "gagazet" }, { "dark_magus_sisters", "mushroom" },
             };
 
             Write("p49", @"
@@ -452,9 +454,13 @@ namespace FFXU.Tests
         [Test]
         public void Api49JechtTenthSphereWaitsForTheSpringScene()
         {
+            // A mod's chunk runs once, at load: a test with phases reads inside an update handler, as a mod that
+            // polls does.
             Write("p49", @"
-                local g = ffxu.progress.read().groups[3]
-                ffxu.log(string.format('%d %d %s', g.done, g.total, tostring(g.members[10].done)))
+                ffxu.on('update', function()
+                    local g = ffxu.progress.read().groups[3]
+                    ffxu.log(string.format('%d %d %s', g.done, g.total, tostring(g.members[10].done)))
+                end)
             ", Toml("p49", 49));
 
             var s = Api49Record();
@@ -512,9 +518,11 @@ namespace FFXU.Tests
         public void Api49PenanceIsAnUnlockNotAWin()
         {
             Write("p49", @"
-                local g = ffxu.progress.read().groups[5]
-                ffxu.log(string.format('dark %d %d %s %s', g.done, g.total, tostring(g.members[9] == nil),
-                    tostring(g.penance_unlocked)))
+                ffxu.on('update', function()
+                    local g = ffxu.progress.read().groups[5]
+                    ffxu.log(string.format('dark %d %d %s %s', g.done, g.total, tostring(g.members[9] == nil),
+                        tostring(g.penance_unlocked)))
+                end)
             ", Toml("p49", 49));
 
             var s = Api49Record();
@@ -544,9 +552,11 @@ namespace FFXU.Tests
         public void Api49ArenaCountsTheFiendsAndTheCreationsApart()
         {
             Write("p49", @"
-                local g = ffxu.progress.read().groups[10]
-                ffxu.log(string.format('arena %d %d %d %d %s %s %s', g.done, g.total, g.seen, g.maxed,
-                    tostring(g.members[1].done), tostring(g.members[2].done), tostring(g.members[3].done)))
+                ffxu.on('update', function()
+                    local g = ffxu.progress.read().groups[10]
+                    ffxu.log(string.format('arena %d %d %d %d %s %s %s', g.done, g.total, g.seen, g.maxed,
+                        tostring(g.members[1].done), tostring(g.members[2].done), tostring(g.members[3].done)))
+                end)
             ", Toml("p49", 49));
 
             var s = Api49Record();
@@ -565,9 +575,6 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        /// <summary>The NavMap card groups members by the destination's region key. The ids are the order the NavMap
-        /// event's script fills its list with; id 6 is Djose Highroad (the lane filed it under Mushroom Rock, so the
-        /// Djose row listed the wrong members) and 12 is never listed.</summary>
         /// <summary>The aeons are the party save's own flags (g_PlySave slots 8..=17, +0x2c: bit 0 can be summoned, bit 4
         /// ever was). The lane read only the three optional aeons and sent the five story summons as never done, so the
         /// group could not pass 3/8 and no checklist reached its total. The Sisters count once for their three slots.</summary>
@@ -575,9 +582,11 @@ namespace FFXU.Tests
         public void Api49AeonsComeFromThePartySaveFlags()
         {
             Write("p49", @"
-                local g = ffxu.progress.read().groups[4]
-                ffxu.log(string.format('aeons %d %d %s %s %s %s', g.done, g.total, tostring(g.members[1].done),
-                    tostring(g.members[2].done), tostring(g.members[6].done), tostring(g.members[8].done)))
+                ffxu.on('update', function()
+                    local g = ffxu.progress.read().groups[4]
+                    ffxu.log(string.format('aeons %d %d %s %s %s %s', g.done, g.total, tostring(g.members[1].done),
+                        tostring(g.members[2].done), tostring(g.members[6].done), tostring(g.members[8].done)))
+                end)
             ", Toml("p49", 49));
 
             var s = Api49Record();
@@ -586,8 +595,8 @@ namespace FFXU.Tests
             var mod = host.Find("p49");
             Assert.That(mod.Running, Is.True, mod.Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 2 8 false false false true"),
-                "without the party flags only +0xc7b's Anima and the Sisters are obtained");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 2 8 false false true true"),
+                "without the party flags, +0xc7b's Anima (bit 0) and the Sisters (bit 2) are obtained");
 
             // Valefor summoned once, Bahamut summonable, Yojimbo by the party save alone
             s.BumpFingerprint();
@@ -603,8 +612,8 @@ namespace FFXU.Tests
             s.SetByte(25, 0);
             s.SetByte(222 + 8, 0x11);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 4 8 true false true true"),
-                "the party save alone: one of the Sisters' three slots is enough");
+            Assert.That(LastLine(_services, "p49"), Is.EqualTo("aeons 4 8 true false false true"),
+                "+0xc7b off: Anima has no flag; the party save alone keeps Yojimbo and one of the Sisters' three slots");
             host.UnloadAll();
         }
 

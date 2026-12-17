@@ -343,9 +343,8 @@ namespace FFXU.Modding
             // optional also answer to +0xc7b (ff33's rule), so either source keeps an aeon obtained.
             members = Members(m, n =>
             {
-                bool ok = n == 7
-                    ? AeonHeld(b, 7) || AeonHeld(b, 8) || AeonHeld(b, 9)
-                    : AeonHeld(b, n) || (n >= 5 && (optional & (1u << (n - 5))) != 0);
+                bool ok = (n >= 5 && (optional & (1u << (n - 5))) != 0)
+                    || (n == 7 ? AeonHeld(b, 7) || AeonHeld(b, 8) || AeonHeld(b, 9) : AeonHeld(b, n));
                 return (NewMember(script, Aeons[n].Id, ok, Aeons[n].Region), ok);
             }, Aeons.Length, out done);
             SetGroup(m, groups, ++g, Group(m, "aeons", done, Aeons.Length, members));
