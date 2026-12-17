@@ -1,0 +1,390 @@
+// FFXU (lane B507, x2-yuna): the general cloth and hair chain rules behind FFX-2 Yuna's four faults on another member's
+// motions (walk-model mod): hair lying on the skull stays with the head, a chain whose end element the model lacks keeps
+// an end link, an unmapped skeleton run between two canonical bones is not cloth, and draped cloth's skin stays out of
+// the legs. Each test builds a small body (no game files) and fails on the rules before B507.
+#nullable enable
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.Animation;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class ClothChainRulesTests
+    {
+        private sealed class BodyView : ClassicRigView, IRigView
+        {
+            public readonly Dictionary<string, Transform> Map = new Dictionary<string, Transform>();
+            public BodyView(GameObject root) : base(root) { }
+            Transform? IRigView.Bone(string name) => Map.TryGetValue(name, out var t) ? t : null;
+        }
+
+        private sealed class Body
+        {
+            public GameObject Root = null!;
+            public BodyView View = null!;
+            public StateView3D.BoneDriver Driver = null!;
+            public RetargetRig Rig = null!;
+            public readonly List<Transform> Bones = new List<Transform>();
+            public readonly Dictionary<string, Transform> ByName = new Dictionary<string, Transform>();
+            public int Index(string name) => Bones.IndexOf(ByName[name]);
+            public int El(string name) => Driver.Descs[Index(name)].Element;
+            /// <summary>Game space (y down), as the importer writes rest joints.</summary>
+            public Vector3 G(string name) { var p = ByName[name].position; return new Vector3(p.x, -p.y, p.z); }
+        }
+
+        private static int _element;
+
+        private static Transform Node(Body b, string key, Transform? parent, Vector3 local)
+        {
+            var go = new GameObject("SkeletonNode_" + _element++);
+            go.transform.SetParent(parent != null ? parent : b.Root.transform, false);
+            go.transform.localPosition = local;
+            b.Bones.Add(go.transform);
+            b.ByName[key] = go.transform;
+            return go.transform;
+        }
+
+        /// <summary>A standing body about 14.5 units tall (y up, faces -z, left is -x), head joint at y 13.5.</summary>
+        private static Body Build(System.Action<Body> extra, System.Action<Body>? skeleton = null)
+        {
+            _element = 0;
+            var b = new Body { Root = new GameObject("b507-body") };
+            var hips = Node(b, CanonicalRig.Hips, null, new Vector3(0f, 9f, 0f));
+            var spine = Node(b, CanonicalRig.Spine, hips, new Vector3(0f, 1.5f, 0f));
+            var chest = Node(b, CanonicalRig.Chest, spine, new Vector3(0f, 1.5f, 0f));
+            var neck = Node(b, CanonicalRig.Neck, chest, new Vector3(0f, 1f, 0f));
+            Node(b, CanonicalRig.Head, neck, new Vector3(0f, 0.5f, 0f));
+            foreach (var (side, sx) in new[] { ("Left", -1f), ("Right", 1f) })
+            {
+                var ua = Node(b, side + "UpperArm", chest, new Vector3(1.5f * sx, 0.3f, 0f));
+                var la = Node(b, side + "LowerArm", ua, new Vector3(0.4f * sx, -2.5f, 0f));
+                Node(b, side + "Hand", la, new Vector3(0.1f * sx, -2.4f, 0f));
+                var ul = Node(b, side + "UpperLeg", hips, new Vector3(0.66f * sx, -0.3f, 0f));
+                var ll = Node(b, side + "LowerLeg", ul, new Vector3(0f, -4f, 0f));
+                var foot = Node(b, side + "Foot", ll, new Vector3(0f, -4.2f, 0f));
+                if (skeleton != null && side == "Right") { b.ByName["rfoot"] = foot; skeleton(b); }
+                else Node(b, side + "Toes", foot, new Vector3(0f, -0.4f, -1.1f));
+            }
+            extra(b);
+            var meshGo = new GameObject("body");
+            meshGo.transform.SetParent(b.Root.transform, false);
+            var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
+            smr.bones = b.Bones.ToArray();
+            var inst = new ClassicLibrary.Instance(b.Root);
+            inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+            b.Driver = new StateView3D.BoneDriver(inst);
+            b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
+            b.View = new BodyView(b.Root);
+            for (int i = 0; i < b.Rig.Bones.Length; i++) b.Rig.Bones[i].Slot = -1;
+            foreach (var name in CanonicalRig.PersonBones)
+                if (b.ByName.TryGetValue(name, out var t))
+                {
+                    b.View.Map[name] = t;
+                    b.Rig.Bones[b.Index(name)].Slot = 0;
+                    b.Rig.ByName[name] = b.Index(name);
+                }
+            return b;
+        }
+
+        private static RigMap Map(Body b, params RigMap.Chain[] chains)
+        {
+            var bones = new List<RigMap.Bone>();
+            foreach (var name in CanonicalRig.PersonRequired)
+                bones.Add(new RigMap.Bone(name, b.El(name), b.G(name), Quaternion.identity));
+            var map = RigMap.Create("x2_test", RigKind.Person, "test", b.Bones.Count, 14.5f, 0f, 9f, bones.ToArray(),
+                chains, System.Array.Empty<RigMap.Socket>(), out string error);
+            Assert.IsNotNull(map, error);
+            return map!;
+        }
+
+        private static RigMap.Chain Chain(Body b, string name, params string[] keys) => new RigMap.Chain(name,
+            System.Array.ConvertAll(keys, b.El), System.Array.ConvertAll(keys, b.G),
+            System.Array.ConvertAll(keys, _ => Quaternion.identity));
+
+        private static void Run(ClothChainDriver cloth, Body b, int frames, System.Action<int>? pose = null,
+            System.Action<int>? after = null)
+        {
+            const float dt = 1f / 60f;
+            cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+            for (int f = 1; f <= frames; f++)
+            {
+                pose?.Invoke(f);
+                cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                after?.Invoke(f);
+            }
+        }
+
+        [Test]
+        public void HairLyingOnTheSkullStaysWithTheHeadOnAnotherMembersMotions()
+        {
+            // FFX-2 Yuna (x2_c001): Hair.0 is [13, 20]. 13 sits on her head joint and carries the seven locks of her crown
+            // (14-20). On another member's motions hair drapes with gravity (B483), so 13 turned and swung the crown off
+            // her head (0.29 of the head's radius walking as Tidus, 0.91 for x2_c201). Hair joints on the skull stay put.
+            var b = Build(body =>
+            {
+                var hub = Node(body, "hub", body.ByName[CanonicalRig.Head], new Vector3(0f, 0.1f, 0f));
+                for (int k = 0; k < 6; k++)
+                    Node(body, "lock" + k, hub, Quaternion.Euler(0f, 60f * k, 0f) * new Vector3(0f, 0.6f, 1.2f));
+                Node(body, "front", hub, new Vector3(0.3f, 0.5f, -1.2f));
+            });
+            try
+            {
+                var map = Map(b, Chain(b, "Hair.0", "hub", "front"));
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                foreach (var s in specs)
+                    Assert.That(s.Bones, Has.No.Member(b.Index("hub")), $"{s.Name} turns the crown's hub");
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs);
+                var head = b.ByName[CanonicalRig.Head];
+                var restLocal = new Vector3[6];
+                for (int k = 0; k < 6; k++) restLocal[k] = head.InverseTransformPoint(b.ByName["lock" + k].position);
+                if (cloth != null) Run(cloth, b, 120);
+                float moved = 0f;
+                for (int k = 0; k < 6; k++)
+                    moved = Mathf.Max(moved, (head.InverseTransformPoint(b.ByName["lock" + k].position) - restLocal[k]).magnitude);
+                Assert.Less(moved, 0.02f, "the crown's locks stay on the head");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void HairStartsWhereItLeavesTheSkull()
+        {
+            // FFX-2 Rikku (x2_c026): her ponytail runs over the back of her skull (94-97, 1.75-1.94 from the head joint)
+            // and hangs from 98; her temple locks (107-108, 110-111) lie on the skull. Draped on another member's motions
+            // the temple locks lifted her crown 2.0 head radii. Hanging hair still swings from where it leaves the skull.
+            var b = Build(body =>
+            {
+                var head = body.ByName[CanonicalRig.Head];
+                var tie = Node(body, "tie", head, new Vector3(0f, 1.2f, 1.2f));
+                var over = Node(body, "over", tie, new Vector3(0f, -0.6f, 0.4f));
+                var tail1 = Node(body, "tail1", over, new Vector3(0f, -1.5f, 0.3f));
+                Node(body, "tail2", tail1, new Vector3(0f, -2f, 0f));
+                var temple = Node(body, "temple", head, new Vector3(-1.2f, 0.6f, -0.5f));
+                Node(body, "templeTip", temple, new Vector3(-0.2f, -0.6f, 0f));
+            });
+            try
+            {
+                var map = Map(b, Chain(b, "Hair.0", "tie", "over", "tail1", "tail2"), Chain(b, "Hair.1", "temple", "templeTip"));
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                Assert.That(specs.Count, Is.EqualTo(1), "the temple lock lies on the skull: not driven");
+                Assert.That(specs[0].Bones, Is.EqualTo(new[] { b.Index("tail1"), b.Index("tail2") }),
+                    "the ponytail swings from the first joint off the skull");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void AChainWhoseEndElementIsMissingKeepsItsEndLink()
+        {
+            // FFX-2 Yuna's skirt panels (Cloth.2-5) end at elements the glb lacks (102, 108, 115, 121): the chain stopped
+            // at the last present joint, so the last 2.33 units of hem hung rigid from it and never met a leg collider
+            // (0.94 of a leg radius into the shin walking). Her rope (Cloth.0 85-89, 90 missing) had 1.39 rigid at its end.
+            // The missing end becomes a virtual end joint at the map's rest offset, so the last link swings and collides.
+            var b = Build(body =>
+            {
+                var top = Node(body, "top", body.ByName[CanonicalRig.Hips], new Vector3(-0.9f, 0f, -0.9f));
+                var mid = Node(body, "mid", top, new Vector3(0f, -2.3f, 0f));
+                Node(body, "end", mid, new Vector3(0f, -2.3f, 0f));
+            });
+            try
+            {
+                var map = Map(b, Chain(b, "Cloth.2", "top", "mid", "end"));
+                // The glb drops the last joint: the driver never sees it, the map still has its rest place.
+                var end = b.ByName["end"];
+                RebuildWithout(b, end);
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                Assert.That(specs.Count, Is.EqualTo(1));
+                Assert.That(specs[0].EndOffset.magnitude, Is.EqualTo(2.3f).Within(1e-3f), "the end link is the map's");
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var mid = b.ByName["mid"];
+                var tip = mid.Find(ClothChainDriver.EndNodeName);
+                Assert.IsNotNull(tip, "the chain has an end node under its last joint");
+                Assert.That(cloth.ChainCount, Is.EqualTo(1));
+                // The left leg kicks forward through the panel; its end must swing out of the shin, not hang rigid in it.
+                var thigh = b.ByName[CanonicalRig.LeftUpperLeg];
+                Quaternion rest = thigh.localRotation;
+                float worst = 0f;
+                Run(cloth, b, 120, f =>
+                {
+                    thigh.localRotation = Quaternion.AngleAxis(-35f * Mathf.Clamp01(f / 40f), Vector3.right) * rest;
+                    var shin = b.ByName[CanonicalRig.LeftLowerLeg].position;
+                    var foot = b.ByName[CanonicalRig.LeftFoot].position;
+                    float shinR = 0.2f * Vector3.Distance(shin, foot);
+                    if (f > 60) worst = Mathf.Max(worst, shinR - DistToSegment(tip!.position, shin, foot));
+                });
+                Assert.Less(worst, 0.05f, "the panel's end stays outside the shin");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>Remakes <paramref name="b"/>'s driver and rig without <paramref name="dropped"/> (and its
+        /// children), as a glb that lacks a joint the rig map names.</summary>
+        private static void RebuildWithout(Body b, Transform dropped)
+        {
+            Object.DestroyImmediate(dropped.gameObject);
+            b.Bones.RemoveAll(t => t == null);
+            var smr = b.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            smr.bones = b.Bones.ToArray();
+            var inst = new ClassicLibrary.Instance(b.Root);
+            inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+            b.Driver = new StateView3D.BoneDriver(inst);
+            b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
+            for (int i = 0; i < b.Rig.Bones.Length; i++) b.Rig.Bones[i].Slot = -1;
+            foreach (var name in CanonicalRig.PersonBones)
+                if (b.ByName.TryGetValue(name, out var t) && t != null)
+                {
+                    b.Rig.Bones[b.Index(name)].Slot = 0;
+                    b.Rig.ByName[name] = b.Index(name);
+                }
+        }
+
+        private static float DistToSegment(Vector3 p, Vector3 a, Vector3 c)
+        {
+            Vector3 ac = c - a;
+            float t = Mathf.Clamp01(Vector3.Dot(p - a, ac) / Mathf.Max(ac.sqrMagnitude, 1e-8f));
+            return Vector3.Distance(p, a + ac * t);
+        }
+
+        [Test]
+        public void AnUnmappedRunBetweenTwoCanonicalBonesIsNotCloth()
+        {
+            // FFX-2 Rikku (x2_c026): joints 12-14 run from RightFoot (11) to RightToes (15) and carry boot skin. B483 took
+            // them for a cloth strip and draped them on another member's motions: her toes swung across the other foot 35
+            // times a minute in the idle. A run that leads into a mapped bone is skeleton.
+            var b = Build(_ => { }, body =>
+            {
+                var j1 = Node(body, "boot1", body.ByName["rfoot"], new Vector3(0f, -0.1f, -0.3f));
+                var j2 = Node(body, "boot2", j1, new Vector3(0f, -0.1f, -0.3f));
+                var j3 = Node(body, "boot3", j2, new Vector3(0f, -0.1f, -0.3f));
+                Node(body, CanonicalRig.RightToes, j3, new Vector3(0f, -0.1f, -0.2f));
+            });
+            try
+            {
+                var clothSkin = new bool[b.Bones.Count];
+                clothSkin[b.Index("boot1")] = clothSkin[b.Index("boot2")] = clothSkin[b.Index("boot3")] = true;
+                var specs = ClothChainDriver.UnmappedClothSpecs(b.Driver, b.Rig, clothSkin, new HashSet<int>());
+                Assert.That(specs, Is.Empty, "the foot run leads into the toes: skeleton, not cloth");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>A readable skin for <paramref name="b"/>: rings round each thigh and shin (the leg's own skin, all on
+        /// the leg bone) and the rows of <paramref name="cloth"/> (each vertex on two bones).</summary>
+        private static void Skin(Body b, List<(Vector3 P, string A, float WA, string B)> cloth)
+        {
+            var smr = b.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var verts = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            foreach (var side in new[] { "Left", "Right" })
+                foreach (var (part, end, r) in new[] { ("UpperLeg", "LowerLeg", 0.8f), ("LowerLeg", "Foot", 0.7f) })
+                {
+                    Vector3 a = b.ByName[side + part].position, c = b.ByName[side + end].position;
+                    for (int h = 1; h <= 3; h++)
+                        for (int k = 0; k < 8; k++)
+                        {
+                            float ang = k * Mathf.PI / 4f;
+                            verts.Add(Vector3.Lerp(a, c, h / 4f) + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r);
+                            weights.Add(new BoneWeight { boneIndex0 = b.Index(side + part), weight0 = 1f });
+                        }
+                }
+            foreach (var (p, a, wa, c) in cloth)
+            {
+                verts.Add(p);
+                weights.Add(new BoneWeight { boneIndex0 = b.Index(a), weight0 = wa, boneIndex1 = b.Index(c), weight1 = 1f - wa });
+            }
+            var binds = new Matrix4x4[b.Bones.Count];
+            for (int i = 0; i < binds.Length; i++) binds[i] = b.Bones[i].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+            var tris = new List<int>();
+            for (int i = 0; i + 2 < verts.Count; i += 3) { tris.Add(i); tris.Add(i + 1); tris.Add(i + 2); }
+            var mesh = new Mesh { name = "b507-skin" };
+            mesh.SetVertices(verts);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = binds;
+            mesh.SetTriangles(tris, 0);
+            smr.sharedMesh = mesh;
+        }
+
+        private static readonly Dictionary<string, Matrix4x4> _bind = new Dictionary<string, Matrix4x4>();
+        private static Vector3 Pose(Body b, string bone, Vector3 rest) =>
+            (b.ByName[bone].localToWorldMatrix * _bind[bone]).MultiplyPoint3x4(rest);
+
+        [Test]
+        public void DrapedPanelsKeepTheirSkinOutOfTheLeg()
+        {
+            // FFX-2 Yuna's back panels: Cloth.3 hangs behind the body's centre, Cloth.5 behind her left leg's outside,
+            // and the hem between them is skinned to both ends (107 + 120). Each end kept its own side of the shin
+            // (B469), so when the knee kicked back the shin went between the two ends and through the hem: 0.93 of the
+            // shin's radius walking, with every joint outside the leg. The skin pass pushes skinned cloth out of the leg
+            // by turning the links that carry it.
+            float Worst(bool skinLegs)
+            {
+                var b = Build(body =>
+                {
+                    var hips = body.ByName[CanonicalRig.Hips];
+                    var c0 = Node(body, "centre0", hips, new Vector3(-0.15f, -0.2f, 0.9f));
+                    var c1 = Node(body, "centre1", c0, new Vector3(0f, -2.4f, 0f));
+                    Node(body, "centre2", c1, new Vector3(0f, -2.4f, 0f));
+                    var s0 = Node(body, "side0", hips, new Vector3(-1.3f, -0.2f, 0.6f));
+                    var s1 = Node(body, "side1", s0, new Vector3(0f, -2.4f, 0f));
+                    Node(body, "side2", s1, new Vector3(0f, -2.4f, 0f));
+                });
+                bool was = ClothChainDriver.SkinLegs;
+                try
+                {
+                    ClothChainDriver.SkinLegs = skinLegs;
+                    // The hem and the row above it, from the centre panel to the side panel.
+                    var cloth = new List<(Vector3 P, string A, float WA, string B)>();
+                    for (int k = 0; k <= 8; k++)
+                    {
+                        float t = k / 8f;
+                        cloth.Add((Vector3.Lerp(b.ByName["centre2"].position, b.ByName["side2"].position, t), "centre2", 1f - t, "side2"));
+                        cloth.Add((Vector3.Lerp(b.ByName["centre1"].position, b.ByName["side1"].position, t), "centre1", 1f - t, "side1"));
+                    }
+                    Skin(b, cloth);
+                    _bind.Clear();
+                    foreach (var key in new[] { "centre1", "centre2", "side1", "side2" })
+                        _bind[key] = b.ByName[key].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                    var map = Map(b, Chain(b, "Cloth.3", "centre0", "centre1", "centre2"),
+                        Chain(b, "Cloth.5", "side0", "side1", "side2"));
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                    Assert.That(specs.Count, Is.EqualTo(2));
+                    var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Assert.Greater(drv.SkinSampleCount, 0, "the hem is sampled");
+                    var thigh = b.ByName[CanonicalRig.LeftUpperLeg];
+                    var shinBone = b.ByName[CanonicalRig.LeftLowerLeg];
+                    var footBone = b.ByName[CanonicalRig.LeftFoot];
+                    Quaternion thighRest = thigh.localRotation, shinRest = shinBone.localRotation;
+                    float worst = float.NegativeInfinity;
+                    const float shinR = 0.7f;
+                    Run(drv, b, 240, f =>
+                    {
+                        // The walk's back swing: thigh back, knee bent, foot behind.
+                        float s = Mathf.Sin(f / 60f * Mathf.PI * 1.8f);
+                        thigh.localRotation = Quaternion.AngleAxis(28f * s, Vector3.right) * thighRest;
+                        shinBone.localRotation = Quaternion.AngleAxis(-40f * Mathf.Max(0f, Mathf.Sin(f / 60f * Mathf.PI * 1.8f + 1.2f)),
+                            Vector3.right) * shinRest;
+                    }, after: f =>
+                    {
+                        if (f < 30) return;
+                        foreach (var (p, a, wa, c) in cloth)
+                        {
+                            Vector3 q = wa * Pose(b, a, p) + (1f - wa) * Pose(b, c, p);
+                            worst = Mathf.Max(worst, (shinR - DistToSegment(q, shinBone.position, footBone.position)) / shinR);
+                        }
+                    });
+                    return worst;
+                }
+                finally
+                {
+                    ClothChainDriver.SkinLegs = was;
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            float without = Worst(false), with = Worst(true);
+            Assert.Greater(without, 0.25f, $"without the skin pass the hem goes into the shin ({without:F2} of its radius)");
+            Assert.Less(with, 0.25f, $"the hem between the panels stays out of the shin ({with:F2} of its radius; {without:F2} without)");
+        }
+    }
+}
