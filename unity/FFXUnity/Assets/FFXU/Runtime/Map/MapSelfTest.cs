@@ -1080,6 +1080,16 @@ namespace FFXU.Runtime.RoomMap
         internal static bool CensusShows(float fogW) => fogW >= -.5f;
 
         /// <summary>
+        /// Lane B501 round 2, testable: when the fog stands in front of a revealed fragment
+        /// (<paramref name="fogW"/> &lt; -.5), it is a burial only if the pixel's OWN ground xz is revealed
+        /// (<paramref name="groundReveal"/> &gt; .5 — the same threshold the fog shader's visibility uses).
+        /// A fog wall over ground that is still unrevealed legitimately hides the geometry behind it at an
+        /// oblique pose: the fragment sits behind the fog's trench wall, which is exactly what the fog is
+        /// for. Any w ≥ -.5 (depth, thin mist) is never a burial.
+        /// </summary>
+        internal static bool CensusBuried(float fogW, float groundReveal) => fogW < -.5f && groundReveal > .5f;
+
+        /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)
         /// gives the visible unrevealed-geometry pixels and their depths; the normal render must then show something
         /// nearer at every one of those pixels (the fog volume, or geometry in front of it). Both passes read the same
@@ -1113,6 +1123,43 @@ namespace FFXU.Runtime.RoomMap
                 Color32[]? mask = result.SaveMask != null ? new Color32[px.Length] : null;
                 List<int>? leakIdx = null; // only on the first leak, so the passing path allocates nothing
                 int baseline = 0, leaks = 0, revealed = 0, hidden = 0;
+                // CPU-side twin of MapCommon.hlsl's MapFogReveal: the same saturate + clamp sample the GPU
+                // does, so a census pixel's reveal can be compared against what its lookup returned
+                static float CensusRevealSample(byte[]? mask, int n, bool bilinear, Vector4 rect, float wx, float wz)
+                {
+                    if (mask == null || n <= 0) return -1f;
+                    float u = Mathf.Clamp01((wx - rect.x) * rect.z), v = Mathf.Clamp01((rect.y - wz) * rect.z);
+                    if (!bilinear)
+                        return mask[Mathf.Clamp((int)(v * n), 0, n - 1) * n + Mathf.Clamp((int)(u * n), 0, n - 1)] / 255f;
+                    float fx = Mathf.Clamp(u * n - .5f, 0f, n - 1f), fy = Mathf.Clamp(v * n - .5f, 0f, n - 1f);
+                    int x0 = (int)fx, y0 = (int)fy, x1 = Mathf.Min(x0 + 1, n - 1), y1 = Mathf.Min(y0 + 1, n - 1);
+                    float tx = fx - x0, ty = fy - y0;
+                    return (Mathf.Lerp(mask[y0 * n + x0], mask[y0 * n + x1], tx) * (1f - ty)
+                        + Mathf.Lerp(mask[y1 * n + x0], mask[y1 * n + x1], tx) * ty) / 255f;
+                }
+                // lane B501 round 2: the hidden direction judges a fog-covered revealed fragment by the pixel's
+                // OWN ground xz, exactly like the fog shader does — unproject the pixel through the census
+                // camera onto the fog volume's ground plane (the same PlaneToClip the fog pass set) and sample
+                // the reveal there. A fog wall over ground that is still unrevealed legitimately hides the
+                // geometry behind it (that is what the fog is for); only fog standing over revealed ground
+                // buries the corridor. Ground-revealed pixels stay green in the leak mask, legitimate fog teal
+                bool groundReady = false;
+                byte[]? groundMask = null; int groundN = 0; bool groundBilinear = false;
+                Vector4 groundRect = default; Rect groundViewport = default;
+                Matrix4x4 clipToGround = Matrix4x4.identity;
+                if (renderer.TryGetCensusCamera(out var gView, out var gProj, out groundViewport, out _))
+                {
+                    var (gSmooth, gClassic, gMaskRect, gClassicLook) = renderer.FogMaskForChecks;
+                    groundMask = gClassicLook ? gClassic : gSmooth;
+                    groundN = gClassicLook ? MapFog.GridSize : MapFog.SmoothSize;
+                    groundBilinear = !gClassicLook;
+                    groundRect = gMaskRect;
+                    if (groundMask != null)
+                    {
+                        clipToGround = MapRenderer.PlaneToClip(gProj * gView, renderer.FogGroundYForChecks).inverse;
+                        groundReady = true;
+                    }
+                }
                 for (int i = 0; i < px.Length; i++)
                 {
                     var c = px[i];
@@ -1125,8 +1172,24 @@ namespace FFXU.Runtime.RoomMap
                             revealed++;
                             if (!CensusShows(a1[i].a))
                             {
-                                hidden++;
-                                if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
+                                // fog stands in front — burial only when this pixel's own ground is revealed
+                                bool buried = true;
+                                if (groundReady)
+                                {
+                                    int x = i % scene.width, y = i / scene.width;
+                                    float vx = (x + .5f - groundViewport.x) / groundViewport.width;
+                                    float vy = (y + .5f - groundViewport.y) / groundViewport.height;
+                                    var gwp = clipToGround.MultiplyVector(new Vector3(2f * vx - 1f, 2f * vy - 1f, 1f));
+                                    float gz = Mathf.Abs(gwp.z) > 1e-5f ? gwp.z : 1e-5f;
+                                    float gr = CensusRevealSample(groundMask, groundN, groundBilinear, groundRect, gwp.x / gz, gwp.y / gz);
+                                    buried = CensusBuried(a1[i].a, gr);
+                                }
+                                if (buried)
+                                {
+                                    hidden++;
+                                    if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
+                                }
+                                else if (mask != null) mask[i] = new Color32(0, 200, 200, 255); // fog over unrevealed ground: legitimate
                             }
                             else if (mask != null) mask[i] = new Color32(0, 96, 255, 255); // revealed and shown
                         }
@@ -1162,20 +1225,6 @@ namespace FFXU.Runtime.RoomMap
                     var fogRange = renderer.FogRangeForChecks;
                     var (smoothMask, classicMask, maskRect, classicLook) = renderer.FogMaskForChecks;
                     var names = new StringBuilder();
-                    // CPU-side twin of MapCommon.hlsl's MapFogReveal: the same saturate + clamp sample the GPU
-                    // does, so a leaked fragment's reveal can be compared against what its lookup returned
-                    static float CensusRevealSample(byte[]? mask, int n, bool bilinear, Vector4 rect, float wx, float wz)
-                    {
-                        if (mask == null || n <= 0) return -1f;
-                        float u = Mathf.Clamp01((wx - rect.x) * rect.z), v = Mathf.Clamp01((rect.y - wz) * rect.z);
-                        if (!bilinear)
-                            return mask[Mathf.Clamp((int)(v * n), 0, n - 1) * n + Mathf.Clamp((int)(u * n), 0, n - 1)] / 255f;
-                        float fx = Mathf.Clamp(u * n - .5f, 0f, n - 1f), fy = Mathf.Clamp(v * n - .5f, 0f, n - 1f);
-                        int x0 = (int)fx, y0 = (int)fy, x1 = Mathf.Min(x0 + 1, n - 1), y1 = Mathf.Min(y0 + 1, n - 1);
-                        float tx = fx - x0, ty = fy - y0;
-                        return (Mathf.Lerp(mask[y0 * n + x0], mask[y0 * n + x1], tx) * (1f - ty)
-                            + Mathf.Lerp(mask[y1 * n + x0], mask[y1 * n + x1], tx) * ty) / 255f;
-                    }
                     byte[]? revealMask = classicLook ? classicMask : smoothMask;
                     int revealN = classicLook ? MapFog.GridSize : MapFog.SmoothSize;
                     // is there any reveal in the mask at all, and how close does it come to each candidate's
