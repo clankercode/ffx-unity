@@ -20,10 +20,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         public const float CalmSeconds = 1f;
         /// <summary>
-        /// How much of a free body's turn the hips of a jointed body show under the same torque (its limbs hang from them
-        /// and hold them back). Measured in EditMode on the test humanoid, three bodies over 30 s each: 0.27, 0.27, 0.28.
+        /// How much of a free body's turn the hips of a jointed body show under the same torque when its limbs hang from
+        /// them and hold them back: for a rig whose own share was never measured (<see cref="Share"/>). Measured in
+        /// EditMode on the test humanoid, three bodies over 30 s each: 0.27, 0.27, 0.28.
         /// </summary>
         public const float TurnShare = .28f;
+        /// <summary>
+        /// Lane B488: how much of a free body's turn this body's root shows, measured on the rig while it floated awake
+        /// (<c>RagdollRig.TurnShare</c>). It is not one number for every body: the game's models' root is 7-12 % of the
+        /// mass and about 1 % of the inertia and turns far more of a free body's turn than the test humanoid's, which is
+        /// most of the body's. <see cref="TurnShare"/> until the rig measured its own.
+        /// </summary>
+        public float Share;
         /// <summary>The most a sleeping body is drawn from where it sleeps, level, in body sizes (the tether keeps it within about half).</summary>
         public const float Most = 1f;
 
@@ -60,16 +68,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
             level.y = 0;
             float d = level.magnitude, most = Most * size;
             if (d > most) { level *= most / d; Offset = new Vector3(level.x, Offset.y, level.z); }
-            Spin = (Spin + tumble * (TurnShare * dt)) * (1 - medium.AngularDamping * dt);
+            Spin = (Spin + tumble * ((Share > 0 ? Share : TurnShare) * dt)) * (1 - medium.AngularDamping * dt);
             float angle = Spin.magnitude * dt;
             if (angle > 1e-7f) Turn = Quaternion.AngleAxis(angle * Mathf.Rad2Deg, Spin / angle) * Turn;
         }
 
-        /// <summary>Where a body at <paramref name="at"/> turned <paramref name="rotation"/> is drawn (and where it wakes).</summary>
-        public void Place(Vector3 at, Quaternion rotation, out Vector3 position, out Quaternion turn)
+        /// <summary>
+        /// Where a body at <paramref name="at"/> turned <paramref name="rotation"/> is drawn (and where it wakes). The root
+        /// (<paramref name="root"/>) turns about the pivot with the sway; the rest of the body keeps the pose it sleeps in
+        /// and goes with the hips.
+        /// </summary>
+        public void Place(bool root, Vector3 at, Quaternion rotation, out Vector3 position, out Quaternion turn)
         {
-            turn = Turn * rotation;
-            position = Pivot + Offset + Turn * (at - Pivot);
+            turn = root ? Turn * rotation : rotation;
+            position = root ? Pivot + Offset + Turn * (at - Pivot) : at + Offset;
         }
     }
 }

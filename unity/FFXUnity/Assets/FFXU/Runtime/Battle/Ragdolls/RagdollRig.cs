@@ -702,7 +702,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 ref var part = ref Parts[b];
                 var rotation = Quaternion.Slerp(part.WasTurn, part.NowTurn, alpha);
                 var position = Vector3.Lerp(part.Was, part.Now, alpha);
-                if (swaying) { rotation = sway * rotation; position = pivot + offset + sway * (position - pivot); }
+                // lane B488: the root turns with the sway; the rest of the body keeps its pose and goes with the hips
+                if (swaying && b == 0) { rotation = sway * rotation; position = pivot + offset + sway * (position - pivot); }
+                else if (swaying) position += offset;
                 part.Lead.SetPositionAndRotation(position + rotation * part.LeadAt, rotation * part.LeadTurn);
             }
         }
@@ -712,7 +714,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             ref var part = ref Parts[b];
             rotation = part.NowTurn; position = part.Now;
-            if (Sway.Asleep) Sway.Place(position, rotation, out position, out rotation);
+            if (Sway.Asleep) Sway.Place(b == 0, position, rotation, out position, out rotation);
         }
 
         /// <summary>Lane B488: where the hips are now: where a body asleep and swaying is drawn, else where its body is.</summary>
@@ -753,6 +755,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Sway.Turn = Sway.WasTurn = Quaternion.identity;
             Sway.Speed = hips.linearVelocity;
             Sway.Spin = hips.angularVelocity;
+            // lane B488: the share this rig showed of a free body's turn while it floated awake (least squares), or the
+            // humanoid's if it never did. The step it sleeps in is not simulated, so the turn it was given is not owed.
+            _turnGiven = Vector3.zero;
+            TurnShare = TurnMeasured ? Mathf.Clamp(_turnTW / _turnTT, 0f, 1f) : RagdollSway.TurnShare;
+            Sway.Share = TurnShare;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
@@ -776,19 +783,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
-                sway.Place(part.Body.position, part.Body.rotation, out var at, out var turn);
+                sway.Place(b == 0, part.Body.position, part.Body.rotation, out var at, out var turn);
                 if (!Check(b, at, turn, WokenFromItsSway)) return;
                 part.Now = at; part.NowTurn = turn;
             }
-            var hips = sway.Pivot + sway.Offset;
+            // lane B488: its turn is measured from where it wakes
+            _turnGiven = Vector3.zero;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
                 var rb = part.Body;
                 part.Was = part.Now; part.WasTurn = part.NowTurn;
                 rb.position = part.Now; rb.rotation = part.NowTurn;
-                rb.linearVelocity = sway.Speed + Vector3.Cross(sway.Spin, part.Now - hips);
-                rb.angularVelocity = sway.Spin;
+                // lane B488: every body goes with the hips; the root alone spins, as it alone turned
+                rb.linearVelocity = sway.Speed;
+                rb.angularVelocity = b == 0 ? sway.Spin : Vector3.zero;
                 rb.WakeUp();
             }
         }
@@ -811,11 +820,128 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 ref var part = ref Parts[b];
                 var rb = part.Body;
-                sway.Place(rb.position, rb.rotation, out var at, out var turn);
+                sway.Place(b == 0, rb.position, rb.rotation, out var at, out var turn);
                 if (!Check(b, at, turn, WokenByATouch)) return;
                 rb.position = at; rb.rotation = turn;
                 part.Was = part.Now = at; part.WasTurn = part.NowTurn = turn;
             }
+        }
+
+        // ---- lane B488: the root's share of a free body's turn, and where its joints hold it -------------------------------
+
+        private Vector3 _turnGiven, _turnFree, _turnNone;
+        private float _turnTT, _turnTW;
+        /// <summary>
+        /// Lane B488: how much of a free body's turn this rig's root shows (<see cref="RagdollSway.Share"/>): least squares,
+        /// over the steps it floated under the water's turn with no joint of the root holding it (<see cref="WatchTurn"/>), of
+        /// the root's spin against a free body's under the same turn; <see cref="RagdollSway.TurnShare"/> until it measured
+        /// its own (<see cref="TurnMeasured"/>). Read once, when the body sleeps. No allocation: five fields.
+        /// </summary>
+        internal float TurnShare { get; private set; } = RagdollSway.TurnShare;
+
+        /// <summary>Lane B488: whether this rig's own <see cref="TurnShare"/> was measured (it floated under a turn).</summary>
+        internal bool TurnMeasured => _turnTT > 1e-6f;
+
+        /// <summary>
+        /// Lane B488: the start of a step afloat (<paramref name="spin"/>: the root's spin then). What the last step's turn
+        /// (<see cref="GivenTurn"/>) made, of the root and of a free body, goes into <see cref="TurnShare"/>, unless the root
+        /// slept or one of its joints held it. No allocation.
+        /// </summary>
+        internal void WatchTurn(Vector3 spin)
+        {
+            var given = _turnGiven;
+            if (given == Vector3.zero) { _turnNone = spin; _turnFree = Vector3.zero; }   // the turn begins here: nothing is owed yet
+            float keep = 1 - Medium.AngularDamping * RagdollClock.Step;
+            _turnFree = (_turnFree + given) * keep;
+            _turnNone *= keep;
+            _turnGiven = Vector3.zero;
+            if (_turnFree.sqrMagnitude > 1e-10f && !Parts[0].Body.IsSleeping() && !RootHeld())
+            {
+                var did = spin - _turnNone;   // the root's spin beyond what it had when the turn began
+                _turnTT += _turnFree.sqrMagnitude; _turnTW += Vector3.Dot(_turnFree, did);
+            }
+        }
+
+        /// <summary>Lane B488: the turn the water gave the root on this step (<paramref name="tumble"/> in rad/s², as Float gives it).</summary>
+        internal void GivenTurn(Vector3 tumble) => _turnGiven = tumble * RagdollClock.Step;
+
+        /// <summary>Lane B488: whether a joint of the root holds it: at its swing or twist limit (within a degree) about the rest pose.</summary>
+        private bool RootHeld()
+        {
+            var root = Parts[0].Body.rotation;
+            for (int c = 1; c < Parts.Length; c++)
+            {
+                if (Plan.Bodies[c].Parent != 0 || Parts[c].Joint == null) continue;
+                var joint = Parts[c].Joint!;
+                var turn = Quaternion.Inverse(Parts[c].Body.rotation) * root * Parts[c].RestTurn;
+                SwingTwist(turn, joint.axis, out float swing, out float twist);
+                if (swing > joint.angularYLimit.limit - 1f || twist > joint.highAngularXLimit.limit - 1f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B488: one step of the sway, then the root's turn is held where its joints hold the simulated root: from the rest
+        /// pose, as it stood when the body fell asleep, no further than each joint's swing and twist (<see cref="Within"/>). The
+        /// sway's spin is left as it is: it is what the root would have, and wakes with. No allocation.
+        /// </summary>
+        internal void Swayed(in RagdollMedium medium, Vector3 push, Vector3 tumble)
+        {
+            Sway.Advance(in medium, push, tumble, Size);
+            var turn = Sway.Turn;
+            var root = Parts[0].NowTurn;
+            var back = Quaternion.Inverse(root);
+            // one child's clamp can undo another's: over them again while one still cuts (at most four times)
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool cut = false;
+                for (int c = 1; c < Parts.Length; c++)
+                {
+                    ref var part = ref Parts[c];
+                    if (Plan.Bodies[c].Parent != 0 || part.Joint == null) continue;
+                    var joint = part.Joint!;
+                    // the joint's turn from the rest pose, in the child's frame (where the joint's axis is given), within its limits
+                    var now = Quaternion.Inverse(part.NowTurn) * turn * root * part.RestTurn;
+                    now = Within(now, joint.axis, joint.angularYLimit.limit, joint.highAngularXLimit.limit, out bool here);
+                    if (!here) continue;
+                    cut = true;
+                    turn = part.NowTurn * now * Quaternion.Inverse(part.RestTurn) * back;
+                }
+                if (!cut) break;
+            }
+            // the clamps are products of many turns: kept unit, as a body's rotation has to be
+            Sway.Turn = turn.normalized;
+        }
+
+        /// <summary>
+        /// <paramref name="turn"/> (a joint's turn from the rest pose, in its body's frame) brought back within its limits: a
+        /// twist of at most <paramref name="twist"/> about <paramref name="axis"/>, and a swing of at most
+        /// <paramref name="swing"/> off it (the same two angles <see cref="SwingTwist"/> reads); <paramref name="cut"/>
+        /// says whether it had to.
+        /// </summary>
+        private static Quaternion Within(Quaternion turn, Vector3 axis, float swing, float twist, out bool cut)
+        {
+            cut = false;
+            var n = axis.sqrMagnitude > 1e-12f ? axis.normalized : Vector3.up;
+            var along = turn * n;
+            float off = Vector3.Angle(n, along);
+            if (off > swing)
+            {
+                var way = Vector3.Cross(along, n);
+                if (way.sqrMagnitude > 1e-12f) turn = Quaternion.AngleAxis(off - swing, way.normalized) * turn;
+                cut = true;
+                along = turn * n;
+            }
+            // the twist: what is left of the turn once its swing is taken out (a turn about the axis)
+            var wind = Quaternion.FromToRotation(along, n) * turn;
+            if (wind.w < 0) wind = new Quaternion(-wind.x, -wind.y, -wind.z, -wind.w);
+            float by = 2 * Mathf.Atan2(wind.x * n.x + wind.y * n.y + wind.z * n.z, wind.w) * Mathf.Rad2Deg;
+            if (Mathf.Abs(by) > twist)
+            {
+                turn = Quaternion.AngleAxis(twist * Mathf.Sign(by) - by, along) * turn;
+                cut = true;
+            }
+            return turn;
         }
 
         // ---- lane B488: what the capsules cover, level -------------------------------------------------------------------
@@ -834,7 +960,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Vector3 at;
                 Quaternion turn;
                 if (Pusher) { at = part.Target; turn = part.TargetTurn; }
-                else if (drawn) sway.Place(part.Now, part.NowTurn, out at, out turn);
+                else if (drawn) sway.Place(b == 0, part.Now, part.NowTurn, out at, out turn);
                 else { at = part.Body.position; turn = part.Body.rotation; }
                 var axis = turn * Vector3.up;
                 _ends[2 * b] = new Vector3(at.x + axis.x * part.Half, 0, at.z + axis.z * part.Half);
