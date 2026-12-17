@@ -402,10 +402,12 @@ namespace FFXU.Modding
             _overHudOn && PlayerWorksIn(w) ? (w.Full && _overHudFull != null ? _overHudFull : _overHud) : null;
 
         /// <summary>B464 review: a framed, screen-anchored window with something to click in it (a button, a list with
-        /// <c>on_select</c>, a tab): one the player opens to work in, not a counter or a bar that merely sits on the HUD.</summary>
+        /// <c>on_select</c>, a tab): one the player opens to work in, not a counter or a bar that merely sits on the HUD.
+        /// A window that asks <c>avoid_hud</c> stays under the HUD as well: it has said the HUD comes first (the first
+        /// still of a battle with this layer had the autobattle panel's quick rules over the party's HP and MP).</summary>
         private static bool PlayerWorksIn(ModWindow w)
         {
-            if (w.Follow >= 0 || w.Bare || !w.Interactive) return false;
+            if (w.Follow >= 0 || w.Bare || !w.Interactive || w.AvoidHud) return false;
             for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null) return true;
             return false;
         }

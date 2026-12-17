@@ -256,6 +256,7 @@ Every window hides under the Esc menu and FFXU's PC menu, in movies, and while t
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
 something to click in it (a button, a list with `on_select`, a tab) draws over the battle HUD too, still under Scan and
 every FFXU screen; one without (a counter, a bar) stays under the game's UI there, and out of battle every window does.
+One that sets `avoid_hud = true` has said the HUD comes first: it stays under the battle HUD too, buttons or not.
 A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
 (click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
@@ -2969,8 +2970,9 @@ end)
   saved under a deleted name); a save writes the profile text it always did; a `max_height` window fits its
   layer with its frame in both looks (read as layout plus translate, after a live still); a 63-rule list is its own
   clipped scroll area and the rule's buttons keep their place; in battle a window the player works in draws over the
-  battle HUD and out of it every window is back under the game's UI (`UiOrderTests` pins the layer's place); and a
-  window that changes size after its first layout stays on its anchor.
+  battle HUD and out of it every window is back under the game's UI (`UiOrderTests` pins the layer's place); a window
+  that asks `avoid_hud` stays under the battle HUD, buttons or not; and a window that changes size after its first
+  layout stays on its anchor.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
