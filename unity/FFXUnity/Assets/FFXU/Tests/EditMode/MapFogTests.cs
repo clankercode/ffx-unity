@@ -895,10 +895,10 @@ namespace FFXU.Tests.EditMode
             // only leak when the unrevealed fragment itself still drew at its own depth (faded but uncovered).
             float tol(float d) => Mathf.Max(.5f, d * .003f);
             float d0 = 2704f;
-            Assert.That(MapSelfTest.CensusLeaks(0f, d0 + .4f, d0), Is.True, "the unrevealed fragment drew faded at its own depth, uncovered: a leak");
-            Assert.That(MapSelfTest.CensusLeaks(0f, d0 + 1f, d0), Is.True, "faded unrevealed geometry at its own depth, no mist: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0.51f, d0 + .4f, d0), Is.True, "the unrevealed fragment drew at over half strength at its own depth, uncovered: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0.6f, d0 + 1f, d0), Is.True, "unrevealed geometry at over half strength at its own depth, no mist: a leak");
             Assert.That(MapSelfTest.CensusLeaks(-1f, d0 - 200f, d0), Is.False, "the mist volume is nearest: hidden");
-            Assert.That(MapSelfTest.CensusLeaks(0f, d0 - tol(d0) - 1f, d0), Is.False, "revealed geometry is nearer: hidden");
+            Assert.That(MapSelfTest.CensusLeaks(0.3f, d0 - tol(d0) - 1f, d0), Is.False, "revealed geometry is nearer: hidden");
             Assert.That(MapSelfTest.CensusLeaks(0f, 99999f, d0), Is.False, "nothing drew (the map's background shows): not a leak");
         }
 

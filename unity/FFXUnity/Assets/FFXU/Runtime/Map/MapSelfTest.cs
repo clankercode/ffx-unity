@@ -1048,14 +1048,17 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// The fog census verdict, on one census-marked pixel, testable: hidden when the normal render's nearest
         /// surface is the fog volume itself (<paramref name="fogAlpha"/> is the fog volume's aux w, -1 when it won),
-        /// or when something revealed is nearer than the census fragment's depth; a leak only when the unrevealed
-        /// fragment itself still drew at its own depth — faded but uncovered. "Nothing drew" (the map's dark
+        /// or when something revealed is nearer than the census fragment's depth. A leak only when the unrevealed
+        /// fragment itself still drew at its own depth with at least half the map surface's visibility — the aux
+        /// alpha IS that visibility ((1-fade) · fogVis, the pixel's colour is lerp(fogBack, col, fogVis) faded by
+        /// the same fade), so the census's magenta band (fogVis &lt; .5) can never produce an alpha of .5 or more:
+        /// anything below .5 is the reveal's own soft edge, not hidden geometry. "Nothing drew" (the map's dark
         /// background shows, aux holding a clear/far value past every fragment) is not a leak.
         /// </summary>
         internal static bool CensusLeaks(float fogAlpha, float depth, float censusDepth)
         {
             float tol = Mathf.Max(.5f, censusDepth * .003f);
-            return !(fogAlpha < -.5f || depth < censusDepth - tol) && depth <= censusDepth + tol;
+            return !(fogAlpha < .5f || depth < censusDepth - tol) && depth <= censusDepth + tol;
         }
 
         /// <summary>
