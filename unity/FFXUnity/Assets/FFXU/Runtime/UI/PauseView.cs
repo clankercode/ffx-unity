@@ -1085,6 +1085,14 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (close || i.Settings && _page == Page.Options) { Resume(); return; }
             if (_page == Page.Mods) { ModsInput(i); return; } // lane B290
+            // lane B505: a slider value field owns the keys while it is open (Enter applies, Esc or pad B cancels,
+            // Backspace types and must not go back); the close and Settings keys above still work.
+            if (_page == Page.Options && _options.EntryEditing)
+            {
+                if (i.Confirm || i.Enter) _options.CommitEntry();
+                else if (i.Escape || i.Pad == 8192) _options.CancelEntry();
+                return;
+            }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
             if (_page == Page.Options)
