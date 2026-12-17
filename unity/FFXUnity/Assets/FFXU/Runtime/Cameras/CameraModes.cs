@@ -65,6 +65,19 @@ namespace FFXU.Runtime.Cameras
         /// <summary>For the self-check: the third-person orbit's yaw (degrees, Unity's) and zoom.</summary>
         internal float OrbitYaw { get => _yaw; set => _yaw = value; }
 
+        /// <summary>Lane B503 (DecalFlickerSelfTest): pose the drawn third-person orbit at an explicit pivot and
+        /// look, so the boom lands on the owner report's eye position with its own near rule. Set
+        /// <see cref="PinOrbitForTest"/> too and the follow drift and the boom's scenery clamps are skipped:
+        /// the drawn camera is exactly this pose every frame (the boom snaps instead of easing). Without the
+        /// pin the follow step lerps the pivot back to the leader in LateUpdate — about 10% per frame of the
+        /// whole leader distance — and the caller must re-pose every frame and accept the clamps.
+        /// Test-only, per instance: nothing in the game sets it. Whoever sets it clears it on every way out
+        /// (DecalFlickerSelfTest: try/finally and OnDestroy; RealDataIsolation resets it around each EditMode test).</summary>
+        internal bool PinOrbitForTest;
+
+        internal void PlaceOrbitForTest(Vector3 pivot, float yaw, float pitch)
+        { _pivot = pivot; _hasPivot = true; _yaw = yaw; _pitch = Mathf.Clamp(pitch, -10, 70); }
+
         /// <summary>Self-tests (lane B445): put the drawn free camera at <paramref name="position"/>, looking at <paramref name="target"/>.</summary>
         internal void PlaceFreeForTest(Vector3 position, Vector3 target)
         {
@@ -860,22 +873,37 @@ namespace FFXU.Runtime.Cameras
                 TopBone(_leader, _leaderPrevious, _leaderAlpha, out var top);
                 target = new Vector3(LeaderPosition.x, Mathf.Lerp(LeaderPosition.y, top.y, .85f), LeaderPosition.z);
             }
-            _pivot = _hasPivot ? Vector3.Lerp(_pivot, target, CameraMath.Follow(dt, .1f)) : target;
+            if (!PinOrbitForTest) _pivot = _hasPivot ? Vector3.Lerp(_pivot, target, CameraMath.Follow(dt, .1f)) : target;
             _hasPivot = true;
             float pitch = Mathf.Clamp(_pitch, -10, 70);
             var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * ThirdBoomHeights * _zoom);
-            // the boom stops at the floor's edge (the walk mesh), and in front of the room's own plants, rocks and
-            // overhangs (its triangles): pulled in at once, let out again slowly so it doesn't pump
-            // past the floor's edge the boom still keeps clear of the floor below it (the room's triangles stop it at walls)
-            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, StopAtFloorEdge ? 0 : float.PositiveInfinity, h * .2f, h * .6f);
-            _room.Tick(StateView3D.Instance);
-            float full = (at - _pivot).magnitude;
-            // lane B41: see-through (the default) keeps the boom whole; the scenery in the way fades instead
-            float reach = PullInAtScenery ? Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f)) : full;
-            // see-through: the boom is the whole distance at once (the zoom's own steps); pulled in: in at once, out slowly
-            _boom = !_hasBoom || reach < _boom || !PullInAtScenery ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
-            _hasBoom = true;
-            BoomPulledIn = full - _boom;
+            Vector3 at;
+            float full;
+            if (PinOrbitForTest)
+            {
+                // B503 (DecalFlickerSelfTest): a pinned orbit draws exactly the pose the test set this
+                // frame — no follow drift, no boom easing, no floor/scenery clamps.
+                at = wanted;
+                full = (wanted - _pivot).magnitude;
+                _boom = full;
+                _hasBoom = true;
+                BoomPulledIn = 0;
+            }
+            else
+            {
+                // the boom stops at the floor's edge (the walk mesh), and in front of the room's own plants, rocks and
+                // overhangs (its triangles): pulled in at once, let out again slowly so it doesn't pump
+                // past the floor's edge the boom still keeps clear of the floor below it (the room's triangles stop it at walls)
+                at = CameraMath.ClampBoom(_pivot, wanted, _floor, StopAtFloorEdge ? 0 : float.PositiveInfinity, h * .2f, h * .6f);
+                _room.Tick(StateView3D.Instance);
+                full = (at - _pivot).magnitude;
+                // lane B41: see-through (the default) keeps the boom whole; the scenery in the way fades instead
+                float reach = PullInAtScenery ? Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f)) : full;
+                // see-through: the boom is the whole distance at once (the zoom's own steps); pulled in: in at once, out slowly
+                _boom = !_hasBoom || reach < _boom || !PullInAtScenery ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
+                _hasBoom = true;
+                BoomPulledIn = full - _boom;
+            }
             if (full > 1e-4f) at = _pivot + (at - _pivot) * (Mathf.Min(_boom, full) / full);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
             if (PullInAtScenery) SeeThroughFade.Off();
