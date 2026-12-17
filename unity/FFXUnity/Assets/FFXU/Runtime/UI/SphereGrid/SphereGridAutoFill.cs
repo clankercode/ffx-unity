@@ -16,12 +16,12 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal readonly List<ulong> Checkpoints = new List<ulong>();
 
         // Stable state only: cursor, camera, menu, VFX and selection flags change during a tap.
-        internal static ulong Stamp(SphereGridBoard b, int chr)
+        internal static ulong Stamp(SphereGridBoard b, int chr, int? origin = null)
         {
             ulong h = 14695981039346656037UL;
             void Add(int value) => h = unchecked((h ^ (uint)value) * 1099511628211UL);
             Add(b.GridKind); Add(b.JoinedMask); Add(b.NodeCount); Add(b.LinkCount); Add(b.SphereCount);
-            Add(b.Characters[chr].Node); Add(b.Characters[chr].SlvAvail);
+            Add(origin ?? b.Characters[chr].Node); Add(b.Characters[chr].SlvAvail);
             for (int i = 0; i < b.NodeCount; i++) Add(b.Nodes[i].Kind | b.Nodes[i].ActMask << 16);
             for (int i = 0; i < b.LinkCount; i++)
             {
@@ -141,13 +141,12 @@ namespace FFXU.Runtime.UI.SphereGrid
                     if (Left == 0) break;
                     int stand = BestStand();
                     if (stand < 0) break;
-                    // Walk back to the first required unlock or in-range gain. Re-price the
-                    // next leg after each stop: newly travelled links cost a quarter level.
+                    // Only split the chosen leg for a mandatory unlock. Stopping at the first
+                    // in-range gain can waste a level by rounding a travelled leg twice.
                     int next = stand, unlock = -1;
                     for (int v = stand; v != Home; v = _parent[v])
                     {
                         if (_keyLevel[v] > 0) { next = _parent[v]; unlock = v; }
-                        else if (Value(v) > 0) { next = v; unlock = -1; }
                     }
                     if (next != Home)
                     {
@@ -282,6 +281,14 @@ namespace FFXU.Runtime.UI.SphereGrid
 
             private void ExplainStop()
             {
+                // The comparison runs forbid some affordable keys. Don't mistake their
+                // temporary search restrictions for a permanent barrier to future gains.
+                for (int i = 0; i < _keyLevel.Length; i++)
+                {
+                    if (_keyLevel[i] >= 0 || !_sim.TryGetExactKind(_sim.Nodes[i].Kind, out var kind)) continue;
+                    int level = kind.LockLevel;
+                    if (level > 0 && _plan.Held[level] >= _plan.Locks[level]) _keyLevel[i] = level;
+                }
                 Distances();
                 for (int i = 0; i < _gain.Length; i++)
                 {

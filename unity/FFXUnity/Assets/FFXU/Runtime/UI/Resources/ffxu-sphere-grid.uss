@@ -683,10 +683,6 @@
     border-top-color: #4ce0a0;
 }
 
-.sg-auto-preview .sg-insp-title {
-    margin-bottom: 8px;
-}
-
 .sg-insp-head {
     flex-direction: row;
     align-items: center;
