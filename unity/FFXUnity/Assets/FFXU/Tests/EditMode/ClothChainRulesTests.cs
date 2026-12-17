@@ -117,6 +117,54 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ATailSwingsWithTheBodyOnAnotherMembersMotions()
+        {
+            // Lane B534 (owner, build 236, mcfr02): Kimahri walked as another member (walk-model mod) with a rigid tail. His
+            // rig map names it "Tail" (c004 114-122, c104 190-198); only Cloth* and Hair* chains were driven. On another
+            // member's motions the tail is a chain that keeps its authored line at rest, lags a start and swings back.
+            var b = Build(body =>
+            {
+                Transform parent = body.ByName[CanonicalRig.Hips];
+                for (int k = 0; k < 5; k++)
+                    parent = Node(body, "tail" + k, parent, k == 0 ? new Vector3(0f, -0.5f, 1f) : new Vector3(0f, -0.4f, 1.1f));
+            });
+            try
+            {
+                var map = Map(b, Chain(b, "Tail", "tail0", "tail1", "tail2", "tail3", "tail4"));
+                Assert.That(ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: true), Is.Empty,
+                    "on its member's own motions the game poses the tail");
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                Assert.That(specs.Count, Is.EqualTo(1), "the tail is a chain on another member's motions");
+                Assert.That(specs[0].HairSpring, Is.True, "it springs to its authored line (it does not hang like cloth)");
+                Assert.That(specs[0].DrapeWithGravity, Is.False);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var hips = b.ByName[CanonicalRig.Hips];
+                var tip = b.ByName["tail4"];
+                Vector3 restLocal = hips.InverseTransformPoint(tip.position);
+                Vector3 start = b.Root.transform.position;
+                float swing = 0f, settled = 0f, sag = 0f;
+                Vector3 standing = Vector3.zero;
+                // stand a second, run forward a second (18 units/s, as the census walks), stop, stand two seconds
+                Run(cloth, b, 240, f =>
+                {
+                    float t = f / 60f;
+                    b.Root.transform.position = start + Vector3.back * (18f * Mathf.Clamp(t - 1f, 0f, 1f));
+                }, f =>
+                {
+                    Vector3 local = hips.InverseTransformPoint(tip.position);
+                    if (f == 60) { standing = local; sag = (local - restLocal).magnitude; }
+                    if (f > 60 && f <= 150) swing = Mathf.Max(swing, (local - standing).magnitude);
+                    if (f > 225) settled = Mathf.Max(settled, (local - standing).magnitude);
+                });
+                float length = restLocal.magnitude;
+                Assert.Less(sag, 0.2f * length, "standing, the tail keeps near its authored line (it does not hang)");
+                Assert.Greater(swing, 0.05f * length, "the tail lags the start and swings at the stop");
+                Assert.Less(settled, 0.05f * length, "and comes back to where it stood");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
         public void HairLyingOnTheSkullStaysWithTheHeadOnAnotherMembersMotions()
         {
             // FFX-2 Yuna (x2_c001): Hair.0 is [13, 20]. 13 sits on her head joint and carries the seven locks of her crown
