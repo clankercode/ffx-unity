@@ -1,7 +1,8 @@
 -- Smarter Autobattle (lane B523): the small standard library profiles call, so a routine is written once and
 -- named in a profile instead of spelled out rule by rule. `auto_revive` is the owner routine: Phoenix Down
 -- first, then Life only when no Down can be used or Life costs 1 MP. The battle panel's Auto-revive checkbox
--- (default on) is this routine's switch; without the checkbox the profile verb `auto_revive` still runs it.
+-- (default on) is this routine's only switch: off, neither the implicit run nor a profile's
+-- `auto_revive` verb revives (lane B523: the owner report asked for the one battle-panel boolean).
 --
 -- A routine answers a decision table ({ mode = "command", command, parent, target, ... }) or nil when it has
 -- nothing to do this turn, exactly as lib/rules.lua's decide builds them. The context is the decide's ctx:
