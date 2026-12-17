@@ -244,7 +244,20 @@ namespace FFXU.Modding
                 + $"known={s2.ArenaRegionKnown} area={s2.ArenaRegionArea} rows={s2.ArenaRegionRows.Count} window={(window == null ? "closed" : window.Items.Count + " row(s)")}");
             yield return Shot(tag);
             if (s2.ArenaRegionRows.Count != 0) { Finish(false, $"rows in a room with no encounter field: {s2.ArenaRegionRows.Count}"); yield break; }
-            if (window != null && window.Items.Count > 0) { Finish(false, "the arena window shows in a room with no encounter field"); yield break; }
+            // Lane B535: the Arena window itself may open (its setting is on), but with no room region it
+            // picks nothing and unfolds nothing — a town's fiend list is never claimed to be "here".
+            if (window != null)
+            {
+                ModItem cards = null;
+                bool unfolded = false;
+                foreach (var it in window.Items)
+                {
+                    if (it.Kind == ModItemKind.Cards) cards = it;
+                    if (it.Kind == ModItemKind.Row) unfolded = true;
+                }
+                if (cards == null || cards.Selected != 0 || unfolded)
+                    { Finish(false, "the arena window picked or unfolded a region in a room with no encounter field"); yield break; }
+            }
             Finish(true, $"region-hidden: map {host.View.Current?.World.Map} settled known with jump={s2.ArenaJumpMap}, area 0 and no rows; "
                 + "the arena window stayed hidden with its setting on");
         }
