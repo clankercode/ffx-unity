@@ -77,6 +77,8 @@ namespace FFXU.Modding
             internal Vector2 CascadeOff;
             internal uint CascadeSig;
             internal bool CascadeCached;
+            /// <summary>B464 review: the window's size its anchor translate was last written for (0 before the first layout).</summary>
+            internal Vector2 AnchoredSize;
             /// <summary>Lane B400: warned once about drawing wholly off-screen (until it is back on-screen).</summary>
             internal bool OffScreenWarned;
             /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
@@ -287,7 +289,10 @@ namespace FFXU.Modding
                         // Hidden, it is back on its anchor: shown again as the first of its anchor (the neighbour closed
                         // meanwhile), it must not keep the old step.
                         if (!w.HasDragPos)
+                        {
                             v.Root.style.translate = AnchoredTranslate(w.Anchor, Vector2.zero, Vector2.zero);
+                            v.AnchoredSize = v.Root.layout.size;
+                        }
                         v.CascadeCached = false;
                     }
                     SyncHover();
@@ -311,6 +316,7 @@ namespace FFXU.Modding
                         if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
                         WarnOffScreen(v);
                     }
+                    if (!w.HasDragPos) ReAnchor(v);
                     shown++;
                 }
             }
@@ -415,6 +421,31 @@ namespace FFXU.Modding
             return new Translate(tx, ty);
         }
 
+        /// <summary>
+        /// B464 review: a centred window is moved back by half its own size, and UI Toolkit works a percent translate out
+        /// against the size the window had when it last placed the window on the screen. A change of size on its own (rows
+        /// given to a list, a rule deleted, the height cap put on a layout late) does not make it do that again: in the live
+        /// player a window that grew from 6 rows to 96 kept the top edge the small window had and ran 165 px off the bottom
+        /// of the screen (.scratch/autobattle-editor/still/grow-before/grow-at-22.png). So each frame a window on a centre anchor has
+        /// its laid-out size compared with the one its translate was written for; changed, the translate is written again in
+        /// pixels. At most one frame stands between the two. Windows the player dragged are where they put them.
+        /// </summary>
+        private void ReAnchor(View v)
+        {
+            var w = v.Window;
+            if (w.Anchor == ModAnchor.UnderMinimap) return;
+            int col = (int)w.Anchor % 3, row = (int)w.Anchor / 3;
+            if (col != 1 && row != 1) return;
+            var size = v.Root.layout.size;
+            if (float.IsNaN(size.x) || float.IsNaN(size.y) || size.x <= 1f || size.y <= 1f) return;
+            if (Mathf.Abs(size.x - v.AnchoredSize.x) < 0.01f && Mathf.Abs(size.y - v.AnchoredSize.y) < 0.01f) return;
+            Vector2 off = v.HasAppliedAvoid ? v.AppliedAvoidOffset : Vector2.zero;
+            v.Root.style.translate = new Translate(
+                col == 1 ? new Length(-size.x * 0.5f + off.x) : new Length(off.x),
+                row == 1 ? new Length(-size.y * 0.5f + off.y) : new Length(off.y));
+            v.AnchoredSize = size;
+        }
+
         /// <summary>How far a later window on a taken anchor steps, in UI pixels: more than a title bar (title 16 px +
         /// its 4 px gap + 8 px of top padding) plus the [×], so the window behind keeps both on show (B464).</summary>
         private const float CascadeStep = 40f;
@@ -465,6 +496,7 @@ namespace FFXU.Modding
                     var ly0 = v.Root.layout;
                     if (ly0.width > 1f && ly0.height > 1f)
                         v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly0.width, ly0.height), Vector2.zero);
+                        v.AnchoredSize = ly0.size;
                     v.HasAppliedAvoid = false;
                     v.AppliedAvoidOffset = default;
                     v.AvoidOffset = default;
@@ -498,6 +530,7 @@ namespace FFXU.Modding
                 v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
                 v.AppliedAvoidOffset = newOff;
                 v.HasAppliedAvoid = true;
+                v.AnchoredSize = ly.size;
             }
             v.AvoidOffset = newOff;
             placedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
@@ -636,6 +669,7 @@ namespace FFXU.Modding
                 v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
                 v.AppliedAvoidOffset = newOff;
                 v.HasAppliedAvoid = true;
+                v.AnchoredSize = ly.size;
             }
             v.AvoidOffset = newOff;
             v.AvoidPlaced = true;
@@ -823,6 +857,7 @@ namespace FFXU.Modding
             v.AppliedAvoidOffset = default;
             v.HasAppliedAvoid = false;
             v.CascadeCached = false;
+            v.AnchoredSize = v.Root.layout.size;
             var layer = LayerFor(w);
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
