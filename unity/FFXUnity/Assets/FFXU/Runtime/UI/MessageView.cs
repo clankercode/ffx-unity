@@ -2177,12 +2177,27 @@ namespace FFXU.Runtime.UI
         internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
 
         /// <summary>
-        /// Lane B461 review, for tests: fades window <paramref name="window"/>'s mark to the opacity of one shown for
-        /// <paramref name="seconds"/>, as the update does from the real-time clock.
+        /// Lane B461 review / B492, for tests: fades window <paramref name="window"/>'s mark to the opacity of one
+        /// shown for <paramref name="seconds"/>: the fade counts from when the mark showed (lane B492), not the clock.
         /// </summary>
         internal void FadeMoreForTest(int window, double seconds)
         {
-            if (_windows.TryGetValue(window, out var w)) w.FadeMore(seconds);
+            if (_windows.TryGetValue(window, out var w)) w.FadeMoreAt(seconds);
+        }
+
+        /// <summary>
+        /// Lane B492, for tests: the texture window <paramref name="window"/>'s mark was baked into (null: none).
+        /// </summary>
+        internal Texture MoreTextureForTest(int window) =>
+            _windows.TryGetValue(window, out var w) ? w.MoreTexture : null;
+
+        /// <summary>
+        /// Lane B492: the view's teardown (<see cref="Ui"/> calls it as it is destroyed): each window releases its
+        /// baked next-page mark (<see cref="Window.RetireMore"/>). Harmless twice.
+        /// </summary>
+        internal void Dispose()
+        {
+            foreach (var w in _windows.Values) w.RetireMore();
         }
 
         /// <summary>
@@ -2316,12 +2331,14 @@ namespace FFXU.Runtime.UI
                     w.RefreshKeyLabels(ButtonGlyphs.Version);
                     w.SyncKeyStyle();
                 }
-                // Lane B461: the mark stays up while a page follows; it eases in and out instead of blinking
+                // Lane B461: the mark stays up while a page follows; it eases in and out instead of blinking.
+                // Lane B492: its fade runs on its own count from when it showed (ShowMore), never on the frame's
+                // clock, so a mark that appears mid-cycle never starts half faded
                 if (w.MoreWanted)
                 {
                     w.ShowMore(true);
                     w.SyncMore();
-                    w.FadeMore(Time.realtimeSinceStartupAsDouble);
+                    w.FadeMore(seconds);
                 }
                 if (!w.Seen && !w.Fade.Visible) w.HideNow();
             }
@@ -2529,7 +2546,9 @@ namespace FFXU.Runtime.UI
 
             /// <summary>
             /// Lane B248: the mark is shown while a page follows and <paramref name="blinkOn"/>; where, depends on
-            /// the window: inside a plate's corner, or beside a bare line, which has no plate.</summary>
+            /// the window: inside a plate's corner, or beside a bare line, which has no plate. Lane B492: from the
+            /// frame it shows, its fade counts its own seconds (<see cref="FadeMore"/>): it comes in from its faintest.
+            /// </summary>
             internal void ShowMore(bool on)
             {
                 bool show = _more && on;
@@ -2538,17 +2557,29 @@ namespace FFXU.Runtime.UI
                 if (show)
                 {
                     SyncMore();
-                    _moreStep = 64;
-                    More.style.opacity = 1f;
+                    _moreAge = 0;
+                    _moreStep = -1;
+                    FadeMore(0);
                 }
                 Ui.Show(More, show);
             }
 
-            /// <summary>Lane B461: the mark's fade for one frame; its opacity is written only when it moved.</summary>
-            internal void FadeMore(double seconds)
+            /// <summary>
+            /// Lane B461 review / B492: the mark's fade for one frame: its age since it showed (<see cref="ShowMore"/>
+            /// starts it at 0, and a page's turn under a standing mark does not start it again) grows by
+            /// <paramref name="seconds"/>, whatever the clock says.
+            /// </summary>
+            internal void FadeMore(float seconds) => FadeMoreAt(_moreAge + seconds);
+
+            /// <summary>
+            /// Lane B492: the mark as it stands <paramref name="age"/> seconds after it showed (its cycle repeats).
+            /// Its opacity is written only when it moved.
+            /// </summary>
+            internal void FadeMoreAt(double age)
             {
                 if (!_moreShown) return;
-                int step = Mathf.Clamp(Mathf.RoundToInt((float)MoreOpacity(seconds) * 64f), 0, 64);
+                _moreAge = age;
+                int step = Mathf.Clamp(Mathf.RoundToInt((float)MoreOpacity(age) * 64f), 0, 64);
                 if (step == _moreStep) return;
                 _moreStep = step;
                 More.style.opacity = step / 64f;
@@ -2558,6 +2589,10 @@ namespace FFXU.Runtime.UI
             private bool _moreKeySet;
             private Texture2D _moreTex;
             private int _moreStep = -1;
+            /// <summary>Lane B492: seconds since the mark showed, the phase of its fade.</summary>
+            private double _moreAge;
+            /// <summary>Lane B492, for tests: the texture the mark was baked into (null: none).</summary>
+            internal Texture2D MoreTexture => _moreTex;
             /// <summary>Lane B461: whether the mark was baked for this window, and as what.</summary>
             internal bool MoreKeySet => _moreKeySet;
             internal MoreLook Look => _moreLook;
@@ -2648,6 +2683,19 @@ namespace FFXU.Runtime.UI
                 if (Application.isPlaying) UnityEngine.Object.Destroy(_moreTex);
                 else UnityEngine.Object.DestroyImmediate(_moreTex);
                 _moreTex = null;
+            }
+
+            /// <summary>
+            /// Lane B492: the view's teardown (<see cref="MessageView.Dispose"/>): the baked mark is released and the
+            /// window forgets it, so one shown again bakes anew (<see cref="SyncMore"/>) rather than drawing a texture
+            /// that is gone. Harmless twice.
+            /// </summary>
+            internal void RetireMore()
+            {
+                ReleaseMore();
+                if (!_moreKeySet) return;
+                _moreKeySet = false;
+                More.style.backgroundImage = StyleKeyword.Null;
             }
             /// <summary>
             /// Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.

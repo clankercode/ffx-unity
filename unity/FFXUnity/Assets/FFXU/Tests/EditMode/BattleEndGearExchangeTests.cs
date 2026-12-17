@@ -1996,5 +1996,49 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void TheFrameRingIsWrittenOnlyWhileACheckReadsIt()
+        {
+            // Lane B492 (B461's follow-up 7): the ring cost four stores a tick in every battle's results, and only the
+            // live gear-exchange self-test reads it (the panel's frames). Off, a tick does nothing for it.
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                Assert.That(BattleEndView.LogFrames, Is.False, "off until a check turns it on");
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = StagedLikeTheSelfTest(7, 0, 0, out var end, out var bv);
+                end.State = 0x1c; end.GearFull = false;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                NameStagedItems(text);
+                Settle(host, view, s, text, 90);
+                for (int f = 0; f < 30; f++) view.Tick(1f / 60f);
+                Assert.That(view.LoggedFrames, Is.EqualTo(0), "off: the results tick, and nothing is written to the ring");
+
+                BattleEndView.LogFrames = true;
+                for (int f = 0; f < 30; f++) view.Tick(1f / 60f);
+                Assert.That(view.LoggedFrames, Is.EqualTo(30), "on: one line for every tick");
+                var newest = view.LoggedFrame(29);
+                Assert.That(newest.panel, Is.EqualTo(view.PanelHeightForTest).Within(0.01f), "the newest line is the last frame's");
+                Assert.That(newest.results, Is.EqualTo(1f).Within(0.01f), "with the results whole on screen");
+                Assert.That(newest.phase, Is.EqualTo(0f), "and no exchange");
+
+                BattleEndView.LogFrames = false;
+                for (int f = 0; f < 30; f++) view.Tick(1f / 60f);
+                Assert.That(view.LoggedFrames, Is.EqualTo(30), "off again: the ring stands still");
+            }
+            finally
+            {
+                BattleEndView.LogFrames = false;
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
     }
 }

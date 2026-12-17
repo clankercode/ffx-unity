@@ -3139,6 +3139,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        sit on the same line as the name, like Foliage and Vines.
      Result:
 
+446. **Sin's clouds no longer flash at speed** (B405 sin-clouds-flash, 918871823; the fix itself is B479, first in
+     build 221).
+     - sins02 (the airship deck with Sin's clouds) at ×4, then ×1: the clouds drift and fade with no bright,
+       straight-edged square popping in for a frame or two.
+     - Look at the clouds' colour beside your build-195 video: here they render dark red/maroon, in your video they
+       were bright tan. Say which is right in your build (a look-parity follow-up).
+     Result:
+
+447. **Next-page mark fades in from when it appears** (B492 message-mark-nits, 0c26a8102).
+     - A multi-page message (Calm Lands arena, nagi07): each time the small next-page triangle appears it starts
+       faint and fades in, never popping in mid-pulse; turning a page under a mark that stays keeps its pulse
+       going without a blink.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
