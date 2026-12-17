@@ -19,15 +19,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// falling under 0.05 body sizes a second) before it sleeps.
         /// </summary>
         public const float CalmSeconds = 1f;
-        /// <summary>
-        /// For a body that has no share of its own (<see cref="Share"/>): the test humanoid's. Measured in EditMode, three
-        /// bodies over 30 s each: 0.27, 0.27, 0.28; what its inertia gives (<c>RagdollRig.TurnShareOfRoot</c>) is 0.30.
+       /// <summary>
+        /// How much of a free root's turn the root of a jointed body shows under the same turn with the rest of the body hanging
+        /// from it (<see cref="Share"/>): one number for every rig. Measured in EditMode on the test humanoid, three bodies over
+        /// 30 s each: 0.27, 0.27, 0.28 (what its inertia gives: 0.30). Not read per rig: <c>RagdollRig.TurnShare</c>.
         /// </summary>
         public const float TurnShare = .28f;
-        /// <summary>
-        /// Lane B488: how much of a free root's turn this body's root shows with the rest of the body hanging from it, read
-        /// once for the rig it is (<c>RagdollRig.TurnShare</c>): it is not one number for every body. <see cref="TurnShare"/>
-        /// for a body that has none of its own.
+       /// <summary>
+        /// Lane B488: how much of a free root's turn this body's root shows while it is drawn swaying: <see cref="TurnShare"/>
+        /// (<c>RagdollRig.TurnShare</c>).
         /// </summary>
         public float Share;
         /// <summary>The most a sleeping body is drawn from where it sleeps, level, in body sizes (the tether keeps it within about half).</summary>
