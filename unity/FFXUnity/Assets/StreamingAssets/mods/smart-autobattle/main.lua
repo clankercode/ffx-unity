@@ -663,7 +663,9 @@ end
 -- profile's rules while it is on. Turning it on while a turn is held re-decides that turn.
 function app:set_auto_revive(v)
   self.auto_revive = v == true
-  ffxu.settings.auto_revive = self.auto_revive
+  -- ffxu.settings is the host's read-only table: a write here threw and stopped the mod (lane B523). The
+  -- checkbox's own state is this field; the declared auto_revive setting (Settings › Mods) persists the
+  -- player's choice across restarts, and its on_change lands here too.
   self:refresh_panel_later()
   if self.auto_revive and self.held_turn_seq ~= nil and not self.paused then self:release_later() end
 end
