@@ -18,6 +18,7 @@ local app = {
   next_preview = nil,
   held_turn_seq = nil,
   held_actor = nil,
+  keys = {},          -- the keys that were bound (bind_key below): what the panel and its hints name
   editor = nil,        -- lane B464: profile manager / rule editor / live flow (lib.editor)
   flow_live = nil,     -- lane B464: the last decision's chart route { rule_index | fallback }
   -- B464 review: what is drawn from the rules, and from which rules (see app:redraw below)
@@ -640,9 +641,33 @@ ffxu.ui.settings({
   },
 })
 
--- Free keybinds (Settings › Controls).
-ffxu.keys.bind("pause", "P", "Smarter Autobattle: Pause / Resume")
-ffxu.keys.bind("step", "O", "Smarter Autobattle: Step 1 turn")
+-- The mod's keys (Settings › Controls, under its name). P and O are the mod's own choices, but a key belongs
+-- to whoever holds it: FFXU's free camera took P (lane B497, "Pause game") and the mix tracker has O, and a
+-- bind that is refused leaves the key with its holder. The mod went on showing "Pause [P]" for a key it did not
+-- have (the owner's report of 2026-12-18: "[P] didn't work"). Each bind takes its first choice that is free,
+-- and the panel and its hints name the key that was bound (Ui.key_hint). FFXU's log says which choice was
+-- refused and why.
+local function bind_key(name, label, choices)
+  local bound, refused
+  for i = 1, #choices do
+    local ok, info = ffxu.keys.bind(name, choices[i], label)
+    if ok == true then
+      bound = info or choices[i] -- the host answers with the key it bound (the player's own, if settings.toml names one)
+      break
+    end
+    refused = tostring(info or "taken")
+  end
+  app.keys[name] = bound
+  if not bound then
+    ffxu.log("no key is free for '" .. name .. "' (" .. choices[1] .. " is " .. tostring(refused)
+      .. "): the battle panel's buttons do it")
+  elseif bound ~= choices[1] then
+    ffxu.log("key " .. choices[1] .. " for '" .. name .. "' is " .. refused .. "; bound " .. bound .. " instead")
+  end
+end
+
+bind_key("pause", "Smarter Autobattle: Pause / Resume", { "P", "T", "G" })
+bind_key("step", "Smarter Autobattle: Step 1 turn", { "O", "L", "Y" })
 
 -- Events (zero update/frame polling -> 0 B/frame when idle!).
 ffxu.on("autobattle_changed", function(on)

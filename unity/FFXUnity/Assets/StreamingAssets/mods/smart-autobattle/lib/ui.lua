@@ -38,6 +38,19 @@ local function skipped_suffix(app)
   return "   [skipped: " .. s .. "]"
 end
 
+-- " [T]" for the key bound to <name> (Settings › Controls lists the mod's keys), or nothing when none is: a
+-- key that was refused is not the mod's to name.
+function M.key_hint(app, name)
+  local key = app.keys and app.keys[name]
+  return key and (" [" .. key .. "]") or ""
+end
+
+-- The same for a sentence's end: " (key: T).", or a full stop alone.
+local function key_note(app, name)
+  local key = app.keys and app.keys[name]
+  return key and (" (key: " .. key .. ").") or "."
+end
+
 function M.refresh_window(self, force)
   local app = self.app
   local show = ffxu.state.battle and ffxu.state.auto_battle and app.override_enabled
@@ -70,9 +83,9 @@ function M.refresh_window(self, force)
     { "row", "State", state_text, id = "state", color = state_color, bold = true },
     { "row", "Last", last_text, id = "last" },
     { "row", "Next", next_text .. skipped_suffix(app), id = "next", color = "accent" },
-    { "button", app.paused and "Resume [P]" or "Pause [P]", color = app.paused and "good" or "gold",
-      on_click = function() app:toggle_pause() end },
-    { "button", "Step 1 Turn [O]", color = "accent",
+    { "button", (app.paused and "Resume" or "Pause") .. M.key_hint(app, "pause"), id = "pause",
+      color = app.paused and "good" or "gold", on_click = function() app:toggle_pause() end },
+    { "button", "Step 1 Turn" .. M.key_hint(app, "step"), id = "step", color = "accent",
       on_click = function() app:step_once() end },
     { "button", "Profile: " .. (app.profile_name or "default") .. " ▸",
       on_click = function() app:cycle_profile() end },
@@ -112,9 +125,10 @@ function M.refresh_window(self, force)
       app.store.has_drag = true
     end,
     on_key = function(key)
-      if key == "Space" or key == "P" then
+      local bound = app.keys or {}
+      if key == "Space" or (bound.pause and key == bound.pause) then
         app:toggle_pause()
-      elseif key == "O" or key == "Enter" then
+      elseif key == "Enter" or (bound.step and key == bound.step) then
         app:step_once()
       else
         local d = key:match("^Digit([1-9])$") or key:match("^([1-9])$")
@@ -151,8 +165,8 @@ function M.build_menu(self)
   ffxu.menu.section("sab-controls", "Controls", { collapsed = false, description = "Pause/step, window position, and quick resets (works with keys, mouse, and gamepad)." })
   track("sab-controls")
   ffxu.menu.row("sab-ctrl-run", "Execution", {
-    { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick." },
-    { id = "step", label = "Step 1 Turn", fn = function() app:step_once() end, description = "Run a single turn while paused." },
+    { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick" .. key_note(app, "pause") },
+    { id = "step", label = "Step 1 Turn", fn = function() app:step_once() end, description = "Run a single turn while paused" .. key_note(app, "step") },
     { id = "reset-pos", label = "Reset Window Pos", fn = function() app:reset_position() end, description = "Return the draggable window to top-right." },
   }, { section = "sab-controls" })
   track("sab-ctrl-run")
