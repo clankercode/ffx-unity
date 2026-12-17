@@ -99,6 +99,21 @@ namespace FFXU.Modding
             var s = host.View.Current;
             if (s == null) { Idle(); return; }
 
+            // Room tracking runs every frame, run or no run, so _lastRoom is always the room of the
+            // previous frame: a room change only ends a run that is driving (see below). It freezes
+            // while a battle or a map change is in flight — those pause the run, and the room they
+            // land in is the same room (a battle reload is not a room change). MapLoading also
+            // freezes (the level string can flicker mid-load).
+            string level = s.World.Level;
+            int map = s.World.Map;
+            bool roomFrozen = s.World.Battle || s.World.MapChange || s.World.MapLoading;
+            bool roomChanged = !roomFrozen && (level != _lastRoomLevel || map != _lastRoomMap);
+            if (!roomFrozen)
+            {
+                _lastRoomLevel = level;
+                _lastRoomMap = map;
+            }
+
             string owner = mh.LoopOwner ?? "";
             if (owner.Length == 0)
             {
@@ -116,12 +131,8 @@ namespace FFXU.Modding
             }
 
             // A room change ends the run at the host (its event fires from PollLoop); stop steering now.
-            string level = s.World.Level;
-            int map = s.World.Map;
-            if (level != _lastRoomLevel || map != _lastRoomMap)
+            if (roomChanged)
             {
-                _lastRoomLevel = level;
-                _lastRoomMap = map;
                 mh.LoopRoomChanged();
                 Idle();
                 return;
@@ -436,6 +447,7 @@ namespace FFXU.Modding
                     _navLevel = level;
                     _navMap = map;
                     _navTask = null;
+                    Debug.Log($"ffx auto-run: walk mesh ready (MapView) for {level} map {map}");
                     return;
                 }
             }
@@ -469,6 +481,7 @@ namespace FFXU.Modding
             {
                 _nav = done.Result.Nav;
                 _exits = done.Result.Exits;
+                Debug.Log($"ffx auto-run: walk mesh ready (worker) for {_navTaskLevel} map {_navTaskMap}");
                 _navLevel = _navTaskLevel;
                 _navMap = _navTaskMap;
                 _navNoneLevel = "";
