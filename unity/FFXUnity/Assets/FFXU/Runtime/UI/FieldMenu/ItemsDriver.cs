@@ -30,6 +30,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             PickTargetRow = 5,
             Cancel = 6,
             SingleTap = 7,
+            Page = 8,
         }
 
         private GoalKind _goal;
@@ -225,6 +226,24 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
+        private ListPager _pager;
+
+        /// <summary>Lane B509: whether a page walk is under way (the page keeps its window while the cursor walks).</summary>
+        public bool Paging => _goal == GoalKind.Page;
+
+        /// <summary>
+        /// Lane B509: walks the gear list's cursor to <paramref name="target"/> with the fewest taps
+        /// (<see cref="ListPager"/>), confirming nothing.
+        /// </summary>
+        public bool Page(int target, ItemsState state, double now)
+        {
+            if (state == null || !state.Open || state.SubMenuOpen || state.ListCursor < 0) return false;
+            if (target < 0 || target >= state.ListTotal || target == state.ListCursor) return false;
+            BeginGoal(GoalKind.Page, target, confirm: false, state, now);
+            _pager.Begin(target);
+            return true;
+        }
+
         /// <summary>Requests a single Cancel tap (matches keyboard X / Esc / mouse Back).</summary>
         public bool RequestCancel(ItemsState state, double now)
         {
@@ -348,6 +367,20 @@ namespace FFXU.Runtime.UI.FieldMenu
                     int tap = _singleTapScan;
                     Clear();
                     return tap;
+
+                case GoalKind.Page:
+                    if (s.Focus != _originFocus || s.SubMenuOpen || s.ListCursor < 0 || s.ListCursor >= s.ListTotal
+                        || _target < 0 || _target >= s.ListTotal)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.ListCursor == _target)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    return _pager.Step(s.ListCursor, s.ListTop, s.ListVisibleRows, s.ListTotal);
 
                 case GoalKind.PickBarTab:
                     if (!s.IsBarEntryEnabled(_target)) { Clear(); return 0; }

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.FieldMenu;
 
 namespace FFXU.Runtime.UI.Shop
 {
@@ -199,6 +200,8 @@ namespace FFXU.Runtime.UI.Shop
         /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
         /// says the game's shop cannot be driven.
         /// </summary>
+        private ListPager _pager; // lane B509: the walk of a single-column list
+
         private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
 
         /// <summary>Lane B476: what changes when the game's cursor moves on any of the shop's pages.</summary>
@@ -274,7 +277,8 @@ namespace FFXU.Runtime.UI.Shop
             _commitCtrl = ctrl;
             _commitDialog = dialog;
             _commitAt = now;
-            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
+            // lane B509: the game's page key moves its cursor too: one of the walk's taps, as Up and Down are
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan) || scan == ListPager.ScanL2 || scan == ListPager.ScanR2);
             return scan;
         }
 
@@ -342,7 +346,9 @@ namespace FFXU.Runtime.UI.Shop
                     if (s.Page != ShopPage.BuyList && s.Page != ShopPage.SellList) { Clear(); return 0; }
                     if (s.ListCursor < 0) { Clear(); return 0; }
                     if (s.ListCursor == _target) { Clear(); return 0; }
-                    return StepList(s.ListCursor, _target, s.ListColumns, s.ListCount);
+                    return s.ListColumns == 1
+                        ? Walk(s.ListCursor, _target, s)
+                        : StepList(s.ListCursor, _target, s.ListColumns, s.ListCount);
 
                 case GoalKind.ConfirmRow:
                     if (s.Page != _originPage || (s.Page != ShopPage.BuyList && s.Page != ShopPage.SellList))
@@ -406,7 +412,9 @@ namespace FFXU.Runtime.UI.Shop
                     if (s.ListCursor != nextTarget)
                     {
                         _batchTargetGameIdx = -1;
-                        return StepList(s.ListCursor, nextTarget, s.ListColumns, s.ListCount);
+                        return s.ListColumns == 1
+                            ? Walk(s.ListCursor, nextTarget, s)
+                            : StepList(s.ListCursor, nextTarget, s.ListColumns, s.ListCount);
                     }
                     if (_batchValidator != null && !_batchValidator(s, nextTarget))
                     {
@@ -420,6 +428,31 @@ namespace FFXU.Runtime.UI.Shop
                     Clear();
                     return 0;
             }
+        }
+
+        /// <summary>
+        /// Lane B509: false walks a list the old way, one Up / Down tap per row (the self-test's <c>lists-steps</c>,
+        /// for the before number of a batch).
+        /// </summary>
+        internal static bool PagesEnabled = true;
+
+        /// <summary>Lane B509: walks a single-column list to <paramref name="target"/> the soonest way (<see cref="PlanWalk"/>).</summary>
+        private int Walk(int cursor, int target, ShopState s) =>
+            PlanWalk(ref _pager, cursor, target, s.ListFirst, s.ListVisible, s.ListCount);
+
+        /// <summary>
+        /// Lane B509: the next tap of a single-column list's walk from <paramref name="cursor"/> to
+        /// <paramref name="target"/>, the game's list window showing <paramref name="rows"/> rows from
+        /// <paramref name="top"/> of <paramref name="count"/>: the game's page key where it saves steps
+        /// (<see cref="ListPager"/>), Up or Down otherwise, 0 when the cursor is there. Never Confirm or Cancel, so a
+        /// batch can only sell the row its picker chose. A click on a far row and the marked batch both walk this way.
+        /// </summary>
+        internal static int PlanWalk(ref ListPager pager, int cursor, int target, int top, int rows, int count)
+        {
+            if (cursor == target) return 0;
+            if (!PagesEnabled || rows <= 0) return cursor > target ? ScanUp : ScanDown;
+            if (!pager.Begun || pager.Target != target) pager.Begin(target);
+            return pager.Step(cursor, top, rows, count);
         }
 
         private static int StepList(int current, int target, int columns, int count)

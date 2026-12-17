@@ -36,6 +36,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             SwitchMember = 3,
             AnswerDialog = 4,
             Cancel = 5,
+            Page = 63,
         }
 
         private GoalKind _goal;
@@ -149,6 +150,24 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (state.PlayerCount <= 1 || (uint)targetPos >= (uint)state.PlayerCount) return false;
             if (targetPos == state.PlayerPos && !state.ListOpen) return false;
             StartGoal(GoalKind.SwitchMember, targetPos, state, now);
+            return true;
+        }
+
+        private ListPager _pager;
+
+        /// <summary>Lane B509: whether a page walk is under way (the page keeps its window while the cursor walks).</summary>
+        public bool Paging => _goal == GoalKind.Page;
+
+        /// <summary>
+        /// Lane B509: walks the game's list cursor to <paramref name="target"/> with the fewest taps
+        /// (<see cref="ListPager"/>: the game's page keys where they save steps), confirming nothing.
+        /// </summary>
+        public bool Page(int target, EquipmentState state, double now)
+        {
+            if (state == null || !state.Open || !state.ListOpen || state.DialogOpen || state.ListCursor < 0) return false;
+            if (target < 0 || target >= state.Entries.Count || target == state.ListCursor) return false;
+            StartGoal(GoalKind.Page, target, state, now);
+            _pager.Begin(target);
             return true;
         }
 
@@ -293,6 +312,21 @@ namespace FFXU.Runtime.UI.FieldMenu
                     if (s.DialogCursor != 0) return ScanUp;
                     Clear();
                     return ScanConfirm;
+
+                case GoalKind.Page:
+                    if (!s.ListOpen || s.DialogOpen || s.AltMode != _originAltMode || s.PlayerPos != _originPlayerPos
+                        || s.ListCursor < 0 || (uint)s.ListCursor >= (uint)s.Entries.Count
+                        || (uint)_target >= (uint)s.Entries.Count)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.ListCursor == _target)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    return _pager.Step(s.ListCursor, s.ListFirst, s.ListVisible, s.Entries.Count);
 
                 case GoalKind.OpenSlot:
                     if (s.DialogOpen) { Clear(); return 0; }
