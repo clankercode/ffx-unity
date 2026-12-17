@@ -22,9 +22,11 @@ namespace FFXU.Modding
     /// <summary>
     /// Lane B494: the row math of the boss-bars self-test's hitch line. The frame-time recorders (main work, render,
     /// GPU, present waits) report a frame some frames after it ran, so a row read at its own index shows an earlier
-    /// frame's work: B491's line put FINAL FORM's first frame's 18-33 ms four rows later, on "the 4th frame". The
-    /// capture's first frame holds the main thread for <see cref="LagHoldMs"/> once, which makes the delay measurable
-    /// (<see cref="RecorderLag"/>) at no cost to the battle; the rows are then read moved by it (<see cref="ShiftedRows"/>).
+    /// frame's work: B491's line put FINAL FORM's first frame's 18-33 ms five rows later, on "the 4th frame after the
+    /// word was first drawn". The capture's first frame holds the main thread for <see cref="LagHoldMs"/> once, which
+    /// makes the delay measurable (<see cref="RecorderLag"/>) at no cost to the battle; the rows are then read moved by
+    /// it (<see cref="ShiftedRows"/>), and each frame's gap and bytes come from the row after its work
+    /// (<see cref="PlacedFrames"/>).
     /// </summary>
     public static class BossBarsHitchLine
     {
@@ -56,7 +58,33 @@ namespace FFXU.Modding
             return shifted;
         }
 
-        public static string PlacedFrames(List<double> work, List<double> gap, List<double> bytes, int placedAt, int count) => "";
+        /// <summary>
+        /// Lane B494: <paramref name="count"/> frames from the one a watermark was placed on, each as
+        /// "+k work w gap g alloc b". The HUD places in LateUpdate and the capture samples its rows just before that, so
+        /// the capture first shows the word in the frame after it was placed: that earlier frame is +0. The recorders
+        /// (read moved by their delay) give frame i's work at row i, while the gap and the bytes are sampled in frame i's
+        /// next row. A number a list does not reach is "n/a".
+        /// </summary>
+        public static string PlacedFrames(List<double> work, List<double> gap, List<double> bytes, int placedAt, int count)
+        {
+            var sb = new System.Text.StringBuilder(count * 44);
+            for (int k = 0; k < count; k++)
+            {
+                if (k > 0) sb.Append("; ");
+                int i = placedAt + k;
+                sb.Append('+').Append(k.ToString(CultureInfo.InvariantCulture))
+                    .Append(" work ").Append(Row(work, i, "F1"))
+                    .Append(" gap ").Append(Row(gap, i + 1, "F1"))
+                    .Append(" alloc ").Append(Row(bytes, i + 1, "F0"));
+            }
+            return sb.ToString();
+        }
+
+        private static string Row(List<double> values, int index, string format)
+        {
+            if (index < 0 || index >= values.Count || values[index] < 0) return "n/a";
+            return values[index].ToString(format, CultureInfo.InvariantCulture);
+        }
     }
 
     /// <summary>
@@ -532,15 +560,16 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B491: one log line naming the two slowest frames since a phase change (main-thread work, render thread,
         /// GPU and the gap between frames), each by its offset in frames from the change, next to the frame on which the
-        /// FINAL FORM watermark was first drawn; then the main work of that frame and the seven after it, where a shader
-        /// compiled the first time the watermark's blur filter draws shows as slow frames; then mean, p95, p99 and median
-        /// of the settled hold. It measures the watermark's first-use hitch (review B491: a boot warm-up of the filter
-        /// shaders' no-keyword variants did not change it, so it was removed; B494 found and removed the cause: the
-        /// watermark font's glyphs were made on that first frame; the HUD view now warms them frames earlier).
-        /// <paramref name="stageAt"/> is the first frame after the change, <paramref name="watermarkAt"/> the watermark's
-        /// first frame (-1: never), <paramref name="holdFrom"/> the first frame of the settled 1x hold and
+        /// FINAL FORM watermark was placed; then ten frames from that one with its work, gap and bytes, where a shader
+        /// compiled or a filter first drawn shows as slow frames; then mean, p95, p99 and median of the settled hold. It
+        /// measures the watermark's first-use hitch (review B491: a boot warm-up of the filter shaders' no-keyword variants
+        /// did not change it, so it was removed; B494 measured the cause, the font's glyphs and the label's first layout
+        /// and draw, and the HUD view now pays both frames earlier).
+        /// <paramref name="stageAt"/> is the first frame after the change, <paramref name="watermarkAt"/> the first row
+        /// that shows the watermark (-1: never), <paramref name="holdFrom"/> the first frame of the settled 1x hold and
         /// <paramref name="drawnAtStart"/> how many glyphs watermark draws had added when the capture began.
-        /// Lane B494: the recorders are read shifted by their measured delay, which the line states.
+        /// Lane B494: the recorders are read shifted by their measured delay, which the line states; the frame the word
+        /// was placed on is the one before the first row that shows it.
         /// </summary>
         private static string HitchLine(int stage, int targetStages, HitchFrames frames, int stageAt, int watermarkAt, int holdFrom,
             int drawnAtStart)
@@ -550,26 +579,25 @@ namespace FFXU.Modding
             var work = BossBarsHitchLine.ShiftedRows(frames.Work, lag);
             var render = BossBarsHitchLine.ShiftedRows(frames.Render, lag);
             var gpu = BossBarsHitchLine.ShiftedRows(frames.Gpu, lag);
-            var wait = BossBarsHitchLine.ShiftedRows(frames.Wait, lag);
-            var gfxWait = BossBarsHitchLine.ShiftedRows(frames.GfxWait, lag);
             var sb = new System.Text.StringBuilder(640);
             sb.Append("ffx selftest boss-bars: hitch phase ").Append(stage.ToString(ci)).Append('/').Append(targetStages.ToString(ci))
-                .Append(": ").Append((frames.Count - stageAt).ToString(ci)).Append(" frames since the change; FINAL FORM watermark first drawn ");
-            int wm = watermarkAt - stageAt;
+                .Append(": ").Append((frames.Count - stageAt).ToString(ci)).Append(" frames since the change; FINAL FORM watermark placed ");
+            int placedAt = watermarkAt - 1; // the HUD draws in LateUpdate; the capture's first row that shows the word is the next frame's
+            int wm = placedAt - stageAt;
             sb.Append(watermarkAt < 0 ? "never" : wm >= 0 ? "+" + wm.ToString(ci) : "before it");
             sb.Append("; frame-time recorders lag ").Append(lag < 0 ? "not measured (rows read as they are)" : lag.ToString(ci) + " frames (read shifted)");
             AppendWorst(sb, "main work", work, stageAt);
             AppendWorst(sb, "render", render, stageAt);
             AppendWorst(sb, "gpu", gpu, stageAt);
-            AppendWorst(sb, "gap", frames.Gap, stageAt);
-            AppendWatermarkFrames(sb, work, render, gpu, wait, gfxWait, frames, watermarkAt);
+            AppendWorst(sb, "gap", frames.Gap, stageAt + 1); // a gap row is the length of the frame before it
+            AppendWatermarkFrames(sb, work, render, gpu, frames, placedAt);
             sb.Append("; watermark glyphs added by draws since the capture began ")
                 .Append((ModFontRegistry.WatermarkCharactersAddedOnDraw - drawnAtStart).ToString(ci));
             sb.Append("; from +").Append((holdFrom - stageAt).ToString(ci)).Append(" (settled 1x hold):");
             AppendStats(sb, "main work", work, holdFrom);
             AppendStats(sb, "render", render, holdFrom);
             AppendStats(sb, "gpu", gpu, holdFrom);
-            AppendStats(sb, "gap", frames.Gap, holdFrom);
+            AppendStats(sb, "gap", frames.Gap, holdFrom + 1);
             return sb.ToString();
         }
 
@@ -591,34 +619,21 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// Lane B491: the main work of the first eight frames after the FINAL FORM watermark appears (where its blur
-        /// filter first draws), the worst of the other recorders in those
-        /// frames, and the worst main work of the next 52 frames for contrast.
+        /// Lane B491: ten frames from the one the FINAL FORM watermark was placed on (where its blur filter first
+        /// draws), each with its main work, its gap and its bytes (<see cref="BossBarsHitchLine.PlacedFrames"/>); the
+        /// worst render thread and GPU time among them; and the worst main work of the next 52 frames for contrast.
         /// </summary>
         private static void AppendWatermarkFrames(System.Text.StringBuilder sb, List<double> work, List<double> render, List<double> gpu,
-            List<double> wait, List<double> gfxWait, HitchFrames frames, int watermarkAt)
+            HitchFrames frames, int placedAt)
         {
-            const int count = 8, later = 52;
-            if (watermarkAt < 0 || watermarkAt >= frames.Count) return;
-            sb.Append("; watermark frames +0..+").Append((count - 1).ToString(CultureInfo.InvariantCulture)).Append(" main work");
-            for (int i = watermarkAt; i < watermarkAt + count && i < frames.Count; i++)
-                sb.Append(' ').Append(MsText(work[i], "F1"));
-            AppendRow(sb, "+0..+7 present wait", wait, watermarkAt, count, "F1");
-            AppendRow(sb, "+0..+7 gfx wait", gfxWait, watermarkAt, count, "F1");
-            AppendRow(sb, "+0..+7 gc collections", frames.Gc, watermarkAt, count, "F0");
-            AppendRow(sb, "+0..+7 gc alloc B", frames.Alloc, watermarkAt, count, "F0");
-            AppendMax(sb, "in those frames worst render", render, watermarkAt, count);
-            AppendMax(sb, "in those frames worst gpu", gpu, watermarkAt, count);
-            AppendMax(sb, "in those frames worst gap", frames.Gap, watermarkAt, count);
+            const int count = 10, later = 52;
+            if (placedAt < 0 || placedAt >= frames.Count) return;
+            sb.Append("; watermark frames (the word placed on +0): ")
+                .Append(BossBarsHitchLine.PlacedFrames(work, frames.Gap, frames.Alloc, placedAt, count));
+            AppendMax(sb, "in those frames worst render", render, placedAt, count);
+            AppendMax(sb, "in those frames worst gpu", gpu, placedAt, count);
             AppendMax(sb, "worst main work of the next " + later.ToString(CultureInfo.InvariantCulture) + " frames", work,
-                watermarkAt + count, later);
-        }
-
-        private static void AppendRow(System.Text.StringBuilder sb, string name, List<double> values, int from, int count, string format)
-        {
-            sb.Append("; ").Append(name);
-            for (int i = from; i < from + count && i < values.Count; i++)
-                sb.Append(' ').Append(MsText(values[i], format));
+                placedAt + count, later);
         }
 
         private static void AppendMax(System.Text.StringBuilder sb, string name, List<double> values, int from, int count)
