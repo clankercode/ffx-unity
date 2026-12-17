@@ -16,8 +16,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         internal static Act For(bool battle, bool ko) => battle && ko ? Act.KeepDormant : Act.Release;
 
         /// <summary>Whether the kept-dormant body is rebound to its actor's row now. rowBack: the row is present and
-        /// the slot not petrified; drawn: the game is actually drawing the row again (the pre-review gate ignores it;
-        /// the next commit requires it — see AKeptBodyIsNotReboundWhileItsRowIsStillHidden, which fails on this).</summary>
-        internal static bool Rebind(bool battle, bool ko, bool rowBack, bool drawn) => battle && ko && rowBack;
+        /// the slot not petrified; drawn: the game is actually drawing the row again. A summon keeps the row in the
+        /// snapshot (hidden 0x12, drawn False) for the whole aeon, so rowBack alone is not the party being back:
+        /// rebinding on it re-Holds every such frame and trades Hold/Unhold with the game's party-hide override.</summary>
+        internal static bool Rebind(bool battle, bool ko, bool rowBack, bool drawn) => battle && ko && rowBack && drawn;
     }
 }
