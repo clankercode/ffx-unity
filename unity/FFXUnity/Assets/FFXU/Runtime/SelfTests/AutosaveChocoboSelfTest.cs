@@ -100,7 +100,11 @@ namespace FFXU.Runtime.SelfTests
                 else readySince = -1;
                 yield return null;
             }
-            Finish(false, $"timed out waiting for field (map={host.View.Current?.World.Map}, level={host.View.Current?.World.Level})");
+            // review B526: say which of WorldReady's facts never came (the Remastered bika runs timed out here with no clue)
+            var w = host.View.Current?.World;
+            var world = StateView3D.Instance;
+            Finish(false, $"timed out waiting for field (map={w?.Map}, level={w?.Level}, mapLoading={w?.MapLoading}, "
+                + $"control={w?.PlayerControl}, sceneHold={SceneHold.Holds}, worldLevel={world?.MapLevel}, posedModels={world?.Posed.Models})");
         }
 
         private IEnumerator Run()

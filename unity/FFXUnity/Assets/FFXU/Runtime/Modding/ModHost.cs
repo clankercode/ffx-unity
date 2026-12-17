@@ -298,6 +298,7 @@ end";
                 }
             }
             ids.Sort(StringComparer.Ordinal);
+            MigrateRegionWindow(ids);
             foreach (var id in ids) Load(id);
             Version++;
         }
@@ -629,6 +630,8 @@ end";
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
             // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
             if (m.Manifest.Api >= 41) Api41Tables(m);
+            // API 50 (lane B506): every list row's fiend name, set into ffxu.state.arena before it is wrapped
+            if (m.Manifest.Api >= 50) Api50Tables(m);
             // API 46 (lane B516): the Magic Urn battles' live pick and outcome (absent from older APIs)
             if (m.Manifest.Api >= 46)
             {
@@ -1032,12 +1035,27 @@ end";
                 if (modCount > 1) args[1] = b;
                 if (modCount > 2) args[2] = c;
                 int n = list.Count; // handlers added during the dispatch run from the next one
+                bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                    else emptied = true;
+                DropEmptied(m, list, emptied);
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
             EventFired?.Invoke(e);
+        }
+
+        /// <summary>
+        /// Drops the slots <c>ffxu.off</c> emptied in this event's handler list. A handler that removes itself does so
+        /// behind the dispatch loop (the mod's <c>HandlersDirty</c> flag says so). A handler of another event that
+        /// removes one of this event's handlers leaves a null the loop steps over: that is what
+        /// <paramref name="emptied"/> counts. (B522 review: the flag is the mod's, not the list's. The other event's
+        /// dispatch reset it while the null stayed, so the host went on answering <see cref="Handles"/> with true and
+        /// pushing the state to the mod on every update, with no handler to call.)
+        /// </summary>
+        private static void DropEmptied(Mod m, List<DynValue> list, bool emptied)
+        {
+            if (emptied || m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
@@ -1124,6 +1142,7 @@ end";
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
             StopApi41(m); // lane B473
+            StopApi50(m); // lane B506
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1219,6 +1238,7 @@ end";
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
+            if (m.Manifest.Api >= 50) PushState50(m, all); // lane B506
             if (m.Manifest.Api >= 46) PushState46(m, all); // lane B516
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }

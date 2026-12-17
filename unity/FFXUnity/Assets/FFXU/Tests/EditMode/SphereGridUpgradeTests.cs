@@ -746,6 +746,99 @@ namespace FFXU.Tests
             Assert.That(plan.TotalSlv, Is.EqualTo(1));
         }
 
+
+        [Test]
+        public void AutoFillTakesEveryGainOnOrNextToItsLegs()
+        {
+            // B529: a long travelled leg (0..8, 8 links = 2 S.Lv) to the cluster at node 8.
+            // The branch gain at 9 hangs off route node 1. The old planner moved in one go,
+            // lit the cluster, and had 1 level left - not enough to walk back 8 links for 9.
+            // Move & Sweep stops at node 1 on the way (segments 1 + 2 levels = the 3 held).
+            var b = AutoBoard(3, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindEmpty, KindEmpty, KindStr4, KindAbility, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 8; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 9, travelled: 1); b.AddLink(8, 10, travelled: 1); b.AddLink(8, 11, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.Route, Does.Contain(1), "the route walks past node 1");
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "no gain on or next to the route may stay dark while a fitting sphere remains: " +
+                string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Does.Contain(9));
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Does.Contain(10));
+        }
+
+        [Test]
+        public void AutoFillFallsBackToTheUnsplitWalkWhenTheSweepLegCostsMore()
+        {
+            // B529 review: the sweep splits the 0..8 walk at node 1 (1 + 2 levels) but the game's
+            // unsplit walk costs 2. With 2 held the full sweep is refused as "Needs 3 S.Lv"; the
+            // fill must still play the affordable walk and light the cluster, not stop at 0 lights.
+            var b = AutoBoard(2, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindEmpty, KindEmpty, KindStr4, KindAbility, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 8; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 9, travelled: 1); b.AddLink(8, 10, travelled: 1); b.AddLink(8, 11, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(2), "never spends more than the levels held");
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Has.Member(10).And.Member(11),
+                "the cluster is still reached: " + string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+        }
+
+        [Test]
+        public void AutoFillKeyedRouteTakesTheBranchBeforeTheLockAndKeepsCheckpointsInStep()
+        {
+            // B529 review: a Lv.2 lock on the route, one key held. The branch gain at 7 hangs off
+            // node 1, before the lock at 3; the cluster 5/6 is behind it. The leg to the node
+            // before the lock is swept, the key is used, the leg after it is swept.
+            var b = AutoBoard(4, 9, 1, KindEmpty, KindEmpty, KindEmpty, KindLock2, KindEmpty,
+                KindStr4, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 5; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 7);
+            var plan = Auto(b);
+            var lit = plan.AllLights.ConvertAll(l => l.Node);
+            Assert.That(plan.KeysUsed[2], Is.EqualTo(1), "the held key opens the lock on the route");
+            Assert.That(lit, Has.Member(7).And.Member(5), "branch before the lock and the cluster after it");
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0));
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(4));
+            // The driver refuses a plan whose checkpoints do not match its operations 1:1.
+            int ops = 0;
+            foreach (var stop in plan.Stops)
+            {
+                if (stop.MovePath != null && stop.MovePath.Length > 1) ops++;
+                ops += stop.Lights.Count;
+            }
+            Assert.That(plan.Checkpoints.Count, Is.EqualTo(ops + 1));
+            Assert.That(b.Nodes[3].Kind, Is.EqualTo(KindLock2), "planning never touches the live board");
+        }
+
+        [Test]
+        public void AutoFillBranchGainBesideTheLegIsTaken()
+        {
+            // Same shape, two levels and the branch gain hanging off the first route node.
+            var b = AutoBoard(1, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindStr4, KindDef2, KindAgi2,
+                KindAbility);
+            b.AddLink(0, 1, travelled: 1); b.AddLink(1, 2, travelled: 1);
+            b.AddLink(2, 3, travelled: 1); b.AddLink(2, 4, travelled: 1); b.AddLink(2, 5, travelled: 1);
+            b.AddLink(1, 6, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "branch gain at 6 is on/next to the leg and must be taken: " +
+                string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+        }
+
+        [Test]
+        public void AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard()
+        {
+            // Fresh-links version of the same shape (no travelled link discounts).
+            var b = AutoBoard(1, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindStr4, KindDef2,
+                KindAgi2, KindAbility);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(2, 3);
+            b.AddLink(3, 4); b.AddLink(3, 5); b.AddLink(3, 6); b.AddLink(2, 7);
+            var plan = Auto(b);
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "lights: " + string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(1));
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void AutoFillDeclinesAnUnexpectedPriceOrRouteBeforeYes(bool wrongPrice)
