@@ -47,6 +47,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 34) Api34Save(m, save); // lane B445 (room-flags)
             if (m.Manifest.Api >= 36) Api36Save(m, save); // lane B457
             if (m.Manifest.Api >= 39) Api39Save(m, save); // lane B484 (save-editor-2; 38 is B483 walk-model-mod)
+            if (m.Manifest.Api >= 43) Api43Save(m, save); // lane B499 (save-editor-3; 40-42 elsewhere)
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
@@ -59,6 +60,7 @@ namespace FFXU.Modding
             cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
             if (m.Manifest.Api >= 36) Api36Cheats(m, cheats); // lane B457
             if (m.Manifest.Api >= 39) Api39Cheats(m, cheats); // lane B484 (save-editor-2)
+            if (m.Manifest.Api >= 43) Api43Cheats(m, cheats); // lane B499 (save-editor-3)
         }
 
         // ---- ffxu.save (API 26, read-only, nil when no game is loaded) ----------------------------------------------
@@ -608,6 +610,10 @@ namespace FFXU.Modding
                 case "set_overdrive_current":
                 case "set_learned":
                     return SaveStatsSummary(result, compact);
+                case "set_gear_ability": // lane B499 (save-editor-3)
+                case "clear_gear_ability":
+                case "set_gear_slots":
+                    return SaveGearSummary(result);
                 default:
                     return "save updated";
             }

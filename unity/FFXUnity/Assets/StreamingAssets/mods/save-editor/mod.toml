@@ -1,15 +1,17 @@
-# FFXU's own Lua mod (docs/modding.md, API 39): save-block editor. Slice 1: party availability & slots, Kimahri's
+# FFXU's own Lua mod (docs/modding.md, API 43): save-block editor. Slice 1: party availability & slots, Kimahri's
 # Ronso Rages, Omega Ruins chests and 12-chest minigame flags. Slice 4: items (0-99, the game's 112 bag slots), key
 # items and Al Bhed Primers in a window over the game. Slice 2: the party's and the aeons' attributes (HP, MP and
 # their maximums, the eight stats, AP, S.Lv, kills, Overdrive modes, learned abilities) in a second window, with the
-# game's own limits (stats 255; 9,999 HP unless Break HP Limit is worn). Edits the running game's save block (written by the next
+# game's own limits (stats 255; 9,999 HP unless Break HP Limit is worn). Slice 3: the save's equipment and its
+# auto-abilities (set, clear, slot count) in a window, with the game's customize list deciding what each type takes
+# and the wearer's stats rebuilt the game's way after an edit to worn gear. Edits the running game's save block (written by the next
 # in-game save), never .dat files on disk. Off until Settings › Mods turns it on, and edit sections stay collapsed
 # and greyed while Settings › Mods › "Allow cheat mods" is off.
 id = "save-editor"
 name = "Save Editor"
-version = "1.2.0"
+version = "1.3.0"
 author = "FFXU"
-api = 39
+api = 43
 enabled = false
 cheats = true
-description = "Edit the running game's save block: party, Kimahri's Ronso Rages, Omega Ruins flags, items, key items, primers, party and aeon attributes and abilities."
+description = "Edit the running game's save block: party, Kimahri's Ronso Rages, Omega Ruins flags, items, key items, primers, party and aeon attributes and abilities, equipment and its auto-abilities."
