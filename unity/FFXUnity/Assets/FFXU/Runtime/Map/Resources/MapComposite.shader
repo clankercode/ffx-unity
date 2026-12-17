@@ -47,25 +47,16 @@ Shader "Hidden/FFXU/Map/Composite"
                 float turn = 1 - min(min(dot(normal, MapOctDecode(e.xy)), dot(normal, MapOctDecode(w.xy))),
                     min(dot(normal, MapOctDecode(n.xy)), dot(normal, MapOctDecode(s.xy))));
                 float shown = max(a.w, max(max(e.w, w.w), max(n.w, s.w)));
-                float ink = saturate(max(smoothstep(_MapInk.y, _MapInk.y * 2.5, bend), smoothstep(.3, .8, turn) * .6)) * shown;
-                col = lerp(col, MapLinear(_MapInkColour.rgb), ink * _MapInkColour.a * _MapInk.z);
                 #ifdef FFXU_MAP_FOG
-                if (_MapFogStyle.x >= .5)
-                {
-                    float3 wp = mul((float3x3)_MapFogClipToPlane, float3(i.ndc, 1));
-                    float2 worldXZ = wp.xy / (abs(wp.z) > 1e-5 ? wp.z : 1e-5);
-                    float fogVis = MapFogVisibility(MapFogReveal(worldXZ));
-                    // Keep revealed 3D geometry clear even where its ground-plane ray hits an unrevealed cell.
-                    float clearVis = saturate(max(a.w, fogVis));
-                    float veil = 1 - clearVis;
-                    float edgeMist = 4 * fogVis * (1 - fogVis);
-                    float noise = MapFogVeilNoise(worldXZ);
-                    float3 mistTone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise));
-                    float3 edgeTone = MapLinear(float3(.110, .215, .240));
-                    col = lerp(col, mistTone, veil * .85);
-                    col = lerp(col, edgeTone, edgeMist * (.14 + .12 * noise) * (1 - a.w * .5));
-                }
+                // lane B501: the fog volume paints the mist itself now (top + walls, aux w = negative mist
+                // strength), so the flat screen veil is gone; the ink fades out continuously with the mist
+                // standing in front, gone entirely under an opaque fog wall
+                float mist = saturate(-min(min(a.w, min(e.w, w.w)), min(n.w, s.w)));
+                float ink = saturate(max(smoothstep(_MapInk.y, _MapInk.y * 2.5, bend), smoothstep(.3, .8, turn) * .6)) * shown * (1 - mist);
+                #else
+                float ink = saturate(max(smoothstep(_MapInk.y, _MapInk.y * 2.5, bend), smoothstep(.3, .8, turn) * .6)) * shown;
                 #endif
+                col = lerp(col, MapLinear(_MapInkColour.rgb), ink * _MapInkColour.a * _MapInk.z);
                 return float4(col, 1);
             }
             ENDHLSL
