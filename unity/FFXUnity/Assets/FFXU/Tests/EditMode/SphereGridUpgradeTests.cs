@@ -690,6 +690,250 @@ namespace FFXU.Tests
         // 3. Sweep planner (skips locks & redeems basic nodes)
         // =========================================================================
 
+        private static SphereGridBoard AutoBoard(byte slv, byte power, byte keys, params ushort[] kinds)
+        {
+            var b = new SphereGridBoard();
+            b.ResetSynthetic(joinedMask: 1);
+            PopulateStandardKinds(b);
+            PopulateOrdinarySpheres(b, power, 2, 2, 2, 2);
+            PopulateKeyAndMasterSpheres(b, keys);
+            for (int i = 0; i < kinds.Length; i++) b.AddNode((short)(40 * i), 0, kinds[i]);
+            b.SetCharacter(0, 0, slv);
+            return b;
+        }
+
+        private static AutoFillPlan Auto(SphereGridBoard b) => SphereGridPlanner.PlanAutoFill(b, 0);
+
+        [Test]
+        public void AutoFillExplainsWhatPreventsTheNextActivation()
+        {
+            var b = AutoBoard(0, 1, 0, KindEmpty, KindEmpty, KindStr4);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            Assert.That(Auto(b).Stop, Is.EqualTo(AutoFillStop.Levels));
+            b.Characters[0].SlvAvail = 1;
+            b.Spheres[0].Count = 0;
+            var shortPlan = Auto(b);
+            Assert.That(shortPlan.Stop, Is.EqualTo(AutoFillStop.Stock));
+            Assert.That(shortPlan.MissingItem, Is.EqualTo(ItemPower));
+            b.Nodes[2].ActMask = 1;
+            Assert.That(Auto(b).Stop, Is.EqualTo(AutoFillStop.NothingReachable));
+        }
+
+        [Test]
+        public void AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks()
+        {
+            var b = AutoBoard(3, 1, 1, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindLock2, KindLock3, KindStr4);
+            for (ushort i = 0; i < 7; i++) b.AddLink(i, (ushort)(i + 1), travelled: (byte)(i < 4 ? 1 : 0));
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.EqualTo(3));
+            Assert.That(plan.AllLights.Count, Is.EqualTo(1));
+            Assert.That(plan.KeysUsed, Is.EqualTo(new[] { 0, 0, 1, 1, 0 }));
+            b.Characters[0].SlvAvail = 2;
+            var shortPlan = Auto(b);
+            Assert.That(shortPlan.Stops, Is.Empty, "no speculative movement or keys");
+            Assert.That(shortPlan.Stop, Is.EqualTo(AutoFillStop.Levels), "the keys are eligible; only levels are short");
+        }
+
+        [Test]
+        public void AutoFillDoesNotSplitATravelledLegBeforeItsBestStand()
+        {
+            var b = AutoBoard(1, 3, 0, KindEmpty, KindEmpty, KindStr4, KindStr4, KindStr4);
+            for (ushort i = 0; i < 4; i++) b.AddLink(i, (ushort)(i + 1), travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(3));
+            Assert.That(plan.Target, Is.EqualTo(3));
+            Assert.That(plan.TotalSlv, Is.EqualTo(1));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AutoFillDeclinesAnUnexpectedPriceOrRouteBeforeYes(bool wrongPrice)
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var b = m.Board;
+            for (int i = 0; i < b.LinkCount; i++) b.Links[i].Travelled = 1;
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(b)), Is.True);
+            for (int i = 0; i < 500 && b.ClassifyMode(m.Panel) != SphereGridMode.ConfirmMove; i++) m.TickOnce(driver);
+            Assert.That(b.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.ConfirmMove));
+            if (wrongPrice) b.PendingSlv++;
+            else b.Links[0].Travelled = 0;
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNotice, Does.Contain("Grid changed"));
+            Assert.That(b.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.Browse));
+            Assert.That(b.Characters[0].Node, Is.Zero);
+            Assert.That(b.Characters[0].SlvAvail, Is.EqualTo(30));
+        }
+
+        [Test]
+        public void AutoFillStopWhilePausedBacksOutWithoutUsingTheSelectedSphere()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            for (int i = 0; i < 500 && m.Board.ClassifyMode(m.Panel) != SphereGridMode.ItemTarget; i++) m.TickOnce(driver);
+            Assert.That(m.Board.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.ItemTarget));
+            driver.TogglePause();
+            driver.StopAutoFill(m.Now);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(m.Board.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.Browse));
+            Assert.That(m.Board.Nodes[4].IsActivatedBy(0), Is.False);
+        }
+
+        [TestCase(1, 0)]
+        [TestCase(2, 1)]
+        [TestCase(3, 1)]
+        public void AutoFillCountsEvenDisconnectedLocksBeforeSpending(int keys, int gains)
+        {
+            var b = AutoBoard(1, 1, (byte)keys, KindEmpty, KindLock1, KindStr4, KindLock1, KindLock2);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(gains));
+            Assert.That(plan.TotalSlv, Is.EqualTo(gains));
+            Assert.That(plan.SphereNeeds.Exists(n => n.ItemId == ItemLv1Key && n.Need == 1), Is.EqualTo(gains > 0));
+            Assert.That(b.Nodes[1].Kind, Is.EqualTo(KindLock1));
+            Assert.That(b.SphereHeldCount(ItemLv1Key), Is.EqualTo(keys));
+            Assert.That(b.Characters[0].Node, Is.Zero);
+        }
+
+        [Test]
+        public void AutoFillKeepsAnOptionalKeyUnlessItBuysAnotherGain()
+        {
+            var b = AutoBoard(2, 1, 1, KindEmpty, KindLock3, KindStr4, KindEmpty, KindEmpty);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(0, 3); b.AddLink(3, 4); b.AddLink(4, 2);
+            var plan = Auto(b);
+            Assert.That(plan.Route, Is.EqualTo(new[] { 0, 3, 4 }));
+            Assert.That(plan.SphereNeeds.Count, Is.EqualTo(1));
+            b.Characters[0].SlvAvail = 1;
+            plan = Auto(b);
+            Assert.That(plan.Route, Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(plan.SphereNeeds.Exists(n => n.ItemId == ItemLv3Key), Is.True);
+        }
+
+        [Test]
+        public void AutoFillCannotSubstituteSpecialSpheresOrSpendPastStockAtZeroSlv()
+        {
+            var b = AutoBoard(0, 1, 9, KindEmpty, KindStr4, KindDef2, KindAbility, KindHp200);
+            for (ushort i = 1; i < 5; i++) b.AddLink(0, i);
+            foreach (byte special in new byte[] { 5, 12, 13, 14, 15, 16, 23 })
+                b.AddSphere((ushort)(0x2100 + special), special, 99, 2, 0x7ff, special: special);
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.Zero);
+            Assert.That(plan.AllLights.ConvertAll(l => l.SphereItemId), Is.EquivalentTo(new int[] { ItemPower, ItemAbility }));
+            Assert.That(plan.SphereNeeds.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AutoFillLooksPastTheNearestSingleGainToTheRichFork()
+        {
+            // 0-1-(2) offers one gain now, but no way back. 0-3-4 reaches three at once.
+            var b = AutoBoard(2, 5, 0, KindEmpty, KindEmpty, KindStr4, KindEmpty, KindEmpty,
+                KindStr4, KindAbility, KindAgi2);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(0, 3); b.AddLink(3, 4);
+            b.AddLink(4, 5); b.AddLink(4, 6); b.AddLink(4, 7);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Is.EquivalentTo(new[] { 5, 6, 7 }));
+            Assert.That(plan.TotalSlv, Is.EqualTo(2));
+            Assert.That(plan.RouteLinks, Is.EqualTo(new[] { 2, 3 }));
+        }
+
+        [Test]
+        public void AutoFillDriverRefusesDivergenceBeforeItsFirstTap()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var plan = Auto(m.Board);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(plan), Is.True);
+            m.Board.Spheres[0].Count--;
+            m.Run(driver);
+            Assert.That(driver.LastNoticeIsError, Is.True);
+            Assert.That(m.TapLog, Is.Empty);
+        }
+
+        [Test]
+        public void AutoFillPausesWithoutTappingAndRechecksStockOnResume()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            var plan = Auto(m.Board);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(4));
+            Assert.That(driver.StartSweep(plan), Is.True);
+            driver.TogglePause();
+            m.Run(driver, 20);
+            Assert.That(m.TapLog, Is.Empty);
+            Assert.That(driver.Active, Is.True);
+            driver.TogglePause();
+            // A stop lights its own node before its neighbours, not necessarily in node-number order.
+            int first = plan.AllLights[0].Node;
+            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[first].IsActivatedBy(0); i++) m.TickOnce(driver);
+            Assert.That(m.Board.Nodes[first].IsActivatedBy(0), Is.True, driver.LastNotice);
+            driver.TogglePause();
+            m.Board.Spheres[1].Count--;
+            m.Run(driver, 20);
+            driver.TogglePause();
+            m.Run(driver);
+            Assert.That(driver.LastNoticeIsError, Is.True);
+            for (int node = 4; node <= 7; node++)
+                Assert.That(m.Board.Nodes[node].IsActivatedBy(0), Is.EqualTo(node == first), $"node {node}");
+        }
+
+        [Test]
+        public void AutoFillDriverOpensTheRightLockBeforeMovingAndLighting()
+        {
+            var m = new FakeSphereGridMachine();
+            var b = AutoBoard(1, 1, 1, KindEmpty, KindLock4, KindStr4);
+            b.AddLink(0, 1); b.AddLink(1, 2);
+            var bytes = new byte[SphereGridBoard.Bytes];
+            Assert.That(m.Board.Parse(bytes, b.Encode(bytes)), Is.True);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNoticeIsError, Is.False, driver.LastNotice);
+            Assert.That(m.Board.Nodes[1].Kind, Is.EqualTo(KindEmpty));
+            Assert.That(m.Board.Nodes[2].ActMask, Is.EqualTo(1));
+            Assert.That(m.Board.Characters[0].SlvAvail, Is.Zero);
+            Assert.That(m.Board.SphereHeldCount(ItemLv4Key), Is.Zero);
+            Assert.That(driver.LastNotice, Does.Contain("1 activated"));
+        }
+
+        [Test]
+        public void AutoFillStopsAndRefusalsAreNoticesAboutAutoFillNotSweep()
+        {
+            // The player started an Auto-fill: its toast says how far that got, not "Sweep stopped (N lit)".
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            var plan = Auto(m.Board);
+            Assert.That(driver.StartSweep(plan), Is.True);
+            int first = plan.AllLights[0].Node;
+            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[first].IsActivatedBy(0); i++) m.TickOnce(driver);
+            Assert.That(m.Board.Nodes[first].IsActivatedBy(0), Is.True, driver.LastNotice);
+            int step = driver.StepIndex;
+            for (int i = 0; i < 60 && driver.Active && driver.StepIndex == step; i++) m.TickOnce(driver);
+            Assert.That(driver.StepIndex, Is.GreaterThan(step), "the op that lit it is counted done: " + driver.LastNotice);
+            driver.StopAutoFill(m.Now);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNotice, Does.StartWith("Auto-fill stopped (1 activated): "), driver.LastNotice);
+
+            // A refusal before anything was done is a failed Auto-fill.
+            m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            m.Board.Spheres[0].Count--;
+            m.Run(driver);
+            Assert.That(driver.LastNotice, Is.EqualTo("Auto-fill failed: Grid changed since Auto-fill preview"));
+        }
+
         [Test]
         public void PlanSweepRedeemsBasicNodesOnAndAdjacentInForwardOrderAndStrictlySkipsLocks()
         {
@@ -1473,16 +1717,14 @@ namespace FFXU.Tests
                 else if (scan == SphereGridDriver.ScanConfirm)
                 {
                     int chr = Board.CurrentChr;
-                    if (Panel.Cursor == 0)
+                    if (Panel.Cursor == 1)
                     {
-                        int home = Board.Characters[chr].Node;
+                        Board.Characters[chr].Node = _moveOrigin;
+                        foreach (int link in _provisionalLinks) Board.Links[link].Travelled &= (byte)~(1 << chr);
+                    }
+                    else
+                    {
                         int target = Board.CursorNode;
-                        if (SphereGridPlanner.TryReconstructGameMovePath(Board, home, target, out _, out int[] links))
-                        {
-                            byte bit = (byte)(1 << chr);
-                            for (int i = 0; i < links.Length; i++)
-                                Board.Links[links[i]].Travelled |= bit;
-                        }
                         int slvCost = Board.Nodes[target].MoveCostSlv;
                         if (slvCost > 0)
                         {
@@ -1572,8 +1814,23 @@ namespace FFXU.Tests
                 Board.StateRva = SphereGridBoard.RvaHelp;
             }
 
+            private readonly List<int> _provisionalLinks = new List<int>();
+            private ushort _moveOrigin;
             private void OpenConfirmMove()
             {
+                // At Yes/No the game has moved the character and marked new links, but
+                // hasn't charged levels. No undoes only this move's new travel marks.
+                int chr = Board.CurrentChr;
+                _moveOrigin = Board.Characters[chr].Node;
+                _provisionalLinks.Clear();
+                if (SphereGridPlanner.TryReconstructGameMovePath(Board, _moveOrigin, Board.CursorNode, out _, out int[] links))
+                    foreach (int link in links)
+                        if (!Board.Links[link].IsTravelledBy(chr))
+                        {
+                            _provisionalLinks.Add(link);
+                            Board.Links[link].Travelled |= (byte)(1 << chr);
+                        }
+                Board.Characters[chr].Node = Board.CursorNode;
                 Panel.Open = true;
                 Panel.Shown = true;
                 Panel.Panel = SphereGridPanel.ConfirmPanel;
@@ -1638,6 +1895,9 @@ namespace FFXU.Tests
                     bool canLit = inRange
                         && SphereGridPlanner.HasBasicGain(Board, chr, i, out BoardKind info)
                         && (activates & info.Bits) != 0;
+                    if (inRange && Board.TryGetExactKind(Board.Nodes[i].Kind, out var kind) && kind.IsLock
+                        && spIdx >= 0 && Board.Spheres[spIdx].IsKeySphere && Board.Spheres[spIdx].Special == kind.LockLevel)
+                        canLit = true;
                     Board.Nodes[i].Flags = (byte)(canLit ? 0x01 : 0x00);
                     if (canLit && firstSelectable < 0) firstSelectable = i;
                 }
@@ -1651,7 +1911,9 @@ namespace FFXU.Tests
             {
                 int chr = Board.CurrentChr;
                 int target = Board.CursorNode;
-                Board.Nodes[target].ActMask |= (byte)(1 << chr);
+                if (Board.TryGetExactKind(Board.Nodes[target].Kind, out var kind) && kind.IsLock)
+                    Board.Nodes[target].Kind = KindEmpty;
+                else Board.Nodes[target].ActMask |= (byte)(1 << chr);
                 if (Board.TryFindSphere(Board.SelectedSphereItem, out int spIdx) && Board.Spheres[spIdx].Count > 0)
                     Board.Spheres[spIdx].Count--;
                 Board.SelectedSphereItem = 0;
