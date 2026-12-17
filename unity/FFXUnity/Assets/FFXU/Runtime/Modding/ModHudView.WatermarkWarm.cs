@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using Unity.Profiling;
@@ -32,7 +33,9 @@ namespace FFXU.Modding
         //   the size it will have. That frame makes the label, lays its nine texts out and draws the blur filter for the
         //   first time. The first real draw then takes that same label (PlaceLabel prefers the one prepared for the
         //   word) and changes only its opacity. Once per font and text; a watermark that is drawn is never prepared.
-        // When a warm-up has gone quiet the view logs what it took, and each preparation's frame is timed for its own line.
+        // When a warm-up has gone quiet the view logs what it took, and the frame of a preparation and the frame of the
+        // label's first real draw are each timed for their own line (--no-watermark-prepare skips the preparations, to
+        // compare).
 
         /// <summary>
         /// Main-thread time one frame's warm-up may take after its first character; a frame with a character to add
@@ -63,6 +66,15 @@ namespace FFXU.Modding
         private int _warmTick;
         private bool _preparedThisTick;
 
+        /// <summary>The command-line switch that leaves every watermark's label to its first real draw.</summary>
+        public const string NoWatermarkPrepareFlag = "no-watermark-prepare";
+
+        /// <summary>
+        /// Lane B494: false under <c>--no-watermark-prepare</c>, which skips the labels' preparations so that what they
+        /// cost and buy can be compared (the font is still warmed).
+        /// </summary>
+        public static bool WatermarkPrepareEnabled { get; } = !GameSettings.Flag(NoWatermarkPrepareFlag);
+
         // A warm-up is under way from its first character or preparation until a frame finds nothing left to do; what it
         // took is logged then, once per font.
         private bool _warmBusy, _warmQuiet;
@@ -77,7 +89,7 @@ namespace FFXU.Modding
         public void WarmWatermarkFonts()
         {
             _warmTick++;
-            StepPrepareProbe();
+            StepProbes();
             if (_warmBusy && _warmQuiet) LogWarmReport();
             _preparedThisTick = false;
 
@@ -162,6 +174,21 @@ namespace FFXU.Modding
                 string text = t.Uppercase ? CachedUpper(t.Text, ref ts.CachedUpperSrc, ref ts.CachedUpper) : t.Text;
                 if (!ModFontRegistry.WatermarkHasCharacters(t.Font, text)) continue; // its glyphs first
 
+                double ms = 0;
+                long bytes = 0;
+                if (!WatermarkPrepareEnabled)
+                {
+                    // --no-watermark-prepare: the label is left to its first real draw. The text is remembered all the
+                    // same, so that this is asked once and the first draw's probe runs.
+                    ts.PreparedSrc = t.Text;
+                    ts.PreparedFont = t.Font;
+                    ts.PreparedUpper = t.Uppercase;
+                    ts.PreparedDrawn = false;
+                    _preparedThisTick = true;
+                    BeginProbe(ProbePrepare, "not prepared (--" + NoWatermarkPrepareFlag + ")", text, -1, 0);
+                    return;
+                }
+
                 TextMetrics(t, gs, out float fontSize, out float ls, out bool isCinzel, out float x, out float y);
                 float textScale = ComputeTextScale(t, gs.DrawnRect, gs.Scale, text, fontSize, ls, isCinzel, out _);
                 float drawSize = fontSize * textScale;
@@ -169,18 +196,19 @@ namespace FFXU.Modding
                 long t0 = Stopwatch.GetTimestamp();
                 PlaceLabel(text, t.Font, drawSize, ls * textScale, t.Color, WatermarkPrepareOpacity, x,
                     y - drawSize * (isCinzel ? 0.97f : 0.94f), t.Align, t.Outline, true, 1f, 1f, 0f, underLayer: true);
-                double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 long now = ModFontRegistry.ManagedBytesAllocated();
-                long bytes = b0 >= 0 && now >= b0 ? now - b0 : -1;
+                bytes = b0 >= 0 && now >= b0 ? now - b0 : -1;
 
                 ts.PreparedSrc = t.Text;
                 ts.PreparedFont = t.Font;
                 ts.PreparedUpper = t.Uppercase;
+                ts.PreparedDrawn = false;
                 WatermarkLabelsPrepared++;
                 _preparedThisTick = true;
                 _warmBusy = true;
                 _warmQuiet = false;
-                BeginPrepareProbe(text, ms, bytes);
+                BeginProbe(ProbePrepare, "prepared", text, ms, bytes);
                 return;
             }
         }
@@ -193,68 +221,123 @@ namespace FFXU.Modding
             return cached;
         }
 
-        // ---- The prepared frame's cost --------------------------------------------------------------------------------------
+        // ---- The frames around a preparation and around the first draw after it ---------------------------------------------
         //
-        // The frame-time recorders report a few frames late (BossBarsHitchLine measures how many), so the prepared frame
-        // cannot be read off directly. The probe keeps what the main-thread recorder gave for each of its first rows
-        // (work minus the present wait; a few frames behind), the length of the prepared frame and the eight after it
-        // (Time.unscaledDeltaTime of the next frame), and the most work of the twenty rows after those.
+        // The frame-time recorders report a few frames late (BossBarsHitchLine measures how many), so such a frame cannot
+        // be read off directly. Two probes each keep what the main-thread recorder gave for their first rows (work minus
+        // the present wait; a few frames behind), the lengths of their own frame and the eight after it (Time
+        // .unscaledDeltaTime of the next frame), the managed bytes allocated over the same nine frames, and the most
+        // work of the twenty rows after those. One starts when a warm watermark is first found in a drawn group (with its
+        // label's preparation, or without under --no-watermark-prepare), the other when that label is first drawn for
+        // real. A probe replaced before it is done is dropped.
 
         private const int ProbeRows = 14, ProbeFrameLengths = 9, ProbeLaterFrames = 20;
+        private const int ProbePrepare = 0, ProbeFirstDraw = 1;
 
         private struct PrepareProbe
         {
             internal ProfilerRecorder Work, Wait;
             internal int Ticks;
             internal double[] Rows, FrameLengths;
+            internal long[] Allocs;
+            internal long LastAlloc;
             internal double Later, PlaceMs;
             internal long Bytes;
             internal int Frame;
-            internal string Text;
+            internal string What, Text;
         }
 
-        private void BeginPrepareProbe(string text, double placeMs, long bytes)
+        private readonly PrepareProbe[] _probes = new PrepareProbe[2];
+        private long _firstDrawAlloc;
+
+        private void BeginProbe(int slot, string what, string text, double placeMs, long bytes)
         {
             if (!Application.isPlaying) return;
-            _probe.Work = Recorder("CPU Main Thread Frame Time");
-            _probe.Wait = Recorder("CPU Main Thread Present Wait Time");
-            _probe.Ticks = ProbeRows + ProbeLaterFrames;
-            _probe.Rows = new double[ProbeRows];
-            _probe.FrameLengths = new double[ProbeFrameLengths];
-            for (int i = 0; i < ProbeRows; i++) _probe.Rows[i] = -1;
-            for (int i = 0; i < ProbeFrameLengths; i++) _probe.FrameLengths[i] = -1;
-            _probe.Later = -1;
-            _probe.PlaceMs = placeMs;
-            _probe.Bytes = bytes;
-            _probe.Frame = Time.frameCount;
-            _probe.Text = text;
+            ref PrepareProbe p = ref _probes[slot];
+            if (p.Work.Valid) p.Work.Dispose();
+            if (p.Wait.Valid) p.Wait.Dispose();
+            p = default;
+            p.Work = Recorder("CPU Main Thread Frame Time");
+            p.Wait = Recorder("CPU Main Thread Present Wait Time");
+            p.Ticks = ProbeRows + ProbeLaterFrames;
+            p.Rows = new double[ProbeRows];
+            p.FrameLengths = new double[ProbeFrameLengths];
+            p.Allocs = new long[ProbeFrameLengths];
+            for (int i = 0; i < ProbeRows; i++) p.Rows[i] = -1;
+            for (int i = 0; i < ProbeFrameLengths; i++) { p.FrameLengths[i] = -1; p.Allocs[i] = -1; }
+            p.Later = -1;
+            p.PlaceMs = placeMs;
+            p.Bytes = bytes;
+            p.Frame = Time.frameCount;
+            p.What = what;
+            p.Text = text;
+            p.LastAlloc = ModFontRegistry.ManagedBytesAllocated();
         }
 
-        private void StepPrepareProbe()
+        // Lane B494: the first draw for real of a watermark whose label was prepared (or whose preparation was skipped)
+        // starts the second probe; the time from here to EndFirstDrawProbe is the HUD's own code of that draw.
+        private long BeginFirstDrawProbe(TextState ts)
         {
-            if (_probe.Ticks <= 0) return;
-            int tick = ProbeRows + ProbeLaterFrames - _probe.Ticks; // 0 on the frame after the preparation
-            double work = Ms(_probe.Work), wait = Ms(_probe.Wait);
+            if (ts.PreparedSrc == null || ts.PreparedDrawn) return 0;
+            ts.PreparedDrawn = true;
+            _firstDrawAlloc = ModFontRegistry.ManagedBytesAllocated();
+            return Stopwatch.GetTimestamp();
+        }
+
+        private void EndFirstDrawProbe(TextState ts, string text, long t0)
+        {
+            if (t0 == 0) return;
+            double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            long now = ModFontRegistry.ManagedBytesAllocated();
+            long bytes = now >= 0 && _firstDrawAlloc >= 0 && now >= _firstDrawAlloc ? now - _firstDrawAlloc : -1;
+            BeginProbe(ProbeFirstDraw, WatermarkPrepareEnabled ? "first drawn after its preparation" : "first drawn, not prepared",
+                text, ms, bytes);
+        }
+
+        private void StepProbes()
+        {
+            if (_probes[ProbePrepare].Ticks <= 0 && _probes[ProbeFirstDraw].Ticks <= 0) return;
+            long alloc = ModFontRegistry.ManagedBytesAllocated();
+            double frameMs = Time.unscaledDeltaTime * 1000.0;
+            for (int i = 0; i < _probes.Length; i++)
+                if (_probes[i].Ticks > 0) StepProbe(ref _probes[i], alloc, frameMs);
+        }
+
+        private void StepProbe(ref PrepareProbe p, long alloc, double frameMs)
+        {
+            int tick = ProbeRows + ProbeLaterFrames - p.Ticks; // 0 on the frame after the probe's own
+            double work = Ms(p.Work), wait = Ms(p.Wait);
             if (work > 0)
             {
                 double w = work - Math.Max(wait, 0);
-                if (tick < ProbeRows) _probe.Rows[tick] = w;
-                else if (w > _probe.Later) _probe.Later = w;
+                if (tick < ProbeRows) p.Rows[tick] = w;
+                else if (w > p.Later) p.Later = w;
             }
-            if (tick < ProbeFrameLengths) _probe.FrameLengths[tick] = Time.unscaledDeltaTime * 1000.0; // frame tick - 1
-            if (--_probe.Ticks > 0) return;
+            if (tick < ProbeFrameLengths)
+            {
+                p.FrameLengths[tick] = frameMs; // the frame that just ended: the probe's own when tick is 0
+                if (alloc >= 0 && p.LastAlloc >= 0) p.Allocs[tick] = alloc - p.LastAlloc;
+            }
+            p.LastAlloc = alloc;
+            if (--p.Ticks > 0) return;
 
             var ci = CultureInfo.InvariantCulture;
-            Debug.Log("ffx mod-hud: frame " + _probe.Frame.ToString(ci) + ": watermark label prepared: \"" + _probe.Text + "\": "
-                + _probe.PlaceMs.ToString("F2", ci) + " ms in the HUD's own code, " + BytesText(_probe.Bytes)
-                + "; the main-thread recorder's next " + ProbeRows.ToString(ci) + " rows (a few frames behind): "
-                + ValuesText(_probe.Rows)
-                + "; the lengths of that frame and the " + (ProbeFrameLengths - 1).ToString(ci) + " after it: "
-                + ValuesText(_probe.FrameLengths)
-                + "; main work at most " + MsText(_probe.Later) + " ms in the " + ProbeLaterFrames.ToString(ci) + " rows after those");
-            if (_probe.Work.Valid) _probe.Work.Dispose();
-            if (_probe.Wait.Valid) _probe.Wait.Dispose();
-            _probe = default;
+            var sb = new System.Text.StringBuilder(640);
+            sb.Append("ffx mod-hud: frame ").Append(p.Frame.ToString(ci)).Append(": watermark label ").Append(p.What)
+                .Append(": \\").Append(p.Text).Append('"');
+            if (p.PlaceMs >= 0)
+                sb.Append(": ").Append(p.PlaceMs.ToString("F2", ci)).Append(" ms in the HUD's own code, ").Append(BytesText(p.Bytes));
+            sb.Append("; the main-thread recorder's next ").Append(ProbeRows.ToString(ci)).Append(" rows (a few frames behind): ")
+                .Append(ValuesText(p.Rows));
+            sb.Append("; the lengths of that frame and the ").Append((ProbeFrameLengths - 1).ToString(ci)).Append(" after it: ")
+                .Append(ValuesText(p.FrameLengths));
+            sb.Append("; the managed bytes allocated from that frame on, frame by frame: ").Append(ValuesText(p.Allocs));
+            sb.Append("; main work at most ").Append(MsText(p.Later)).Append(" ms in the ")
+                .Append(ProbeLaterFrames.ToString(ci)).Append(" rows after those");
+            Debug.Log(sb.ToString());
+            if (p.Work.Valid) p.Work.Dispose();
+            if (p.Wait.Valid) p.Wait.Dispose();
+            p = default;
         }
 
         private static string MsText(double ms) => ms < 0 ? "n/a" : ms.ToString("F1", CultureInfo.InvariantCulture);
@@ -266,6 +349,17 @@ namespace FFXU.Modding
             {
                 if (i > 0) sb.Append(' ');
                 sb.Append(MsText(values[i]));
+            }
+            return sb.ToString();
+        }
+
+        private static string ValuesText(long[] values)
+        {
+            var sb = new System.Text.StringBuilder(values.Length * 8);
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (i > 0) sb.Append(' ');
+                sb.Append(values[i] < 0 ? "n/a" : values[i].ToString(CultureInfo.InvariantCulture));
             }
             return sb.ToString();
         }
