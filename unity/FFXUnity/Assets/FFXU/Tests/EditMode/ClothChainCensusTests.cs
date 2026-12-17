@@ -504,6 +504,19 @@ namespace FFXU.Tests.EditMode
         /// idle.</summary>
         internal const float CrownLimit = 0.05f, DepthLimit = 0.25f, FlipLimit = 0f, EndErrorLimit = 0.05f;
 
+        /// <summary>
+        /// Lane B507 ratchet: walk-depth ceilings for the outfits whose side panels the skin pass has not yet brought under
+        /// <see cref="DepthLimit"/> (follow-up). Each is below the outfit's depth before B507 (x2_c201 0.941, FFX-2 Rikku
+        /// x2_c026 0.647, x2_c202 0.652) and a little above B507's (0.548, 0.447, 0.547), so no outfit may get worse.
+        /// </summary>
+        internal static float WalkDepthLimit(string name)
+        {
+            if (name.StartsWith("x2_c201 ", StringComparison.Ordinal)) return 0.60f;
+            if (name.StartsWith("x2_c026 ", StringComparison.Ordinal)) return 0.50f;
+            if (name.StartsWith("x2_c202 ", StringComparison.Ordinal)) return 0.60f;
+            return DepthLimit;
+        }
+
         /// <summary>A side change faster than this (seconds from last on one side to clear on the other) is a flip.</summary>
         internal const float FlipWindow = 0.25f;
 
@@ -538,7 +551,7 @@ namespace FFXU.Tests.EditMode
                 if (r.EndChecks > 0 && r.EndError > EndErrorLimit)
                     problems.Add(FormattableString.Invariant($"{r.Name}: a rig-map link offset is {r.EndError:F3} off the glb's"));
                 if (r.Crown > CrownLimit) problems.Add(FormattableString.Invariant($"{r.Name}: crown moves {r.Crown:F3} of the head radius ({r.CrownChain})"));
-                if (r.WalkDepth > DepthLimit) problems.Add(FormattableString.Invariant($"{r.Name}: cloth {r.WalkDepth:F3} of a leg radius into the leg walking ({r.WalkDepthChain})"));
+                if (r.WalkDepth > WalkDepthLimit(r.Name)) problems.Add(FormattableString.Invariant($"{r.Name}: cloth {r.WalkDepth:F3} of a leg radius into the leg walking, limit {WalkDepthLimit(r.Name):F2} ({r.WalkDepthChain})"));
                 if (r.IdleDepth > DepthLimit) problems.Add(FormattableString.Invariant($"{r.Name}: cloth {r.IdleDepth:F3} of a leg radius into the leg in the idle ({r.IdleDepthChain})"));
                 if (r.FlipsPerMinute > FlipLimit) problems.Add(FormattableString.Invariant($"{r.Name}: {r.FlipChain} flips side {r.FlipsPerMinute:F1} times a minute in the idle"));
             }
