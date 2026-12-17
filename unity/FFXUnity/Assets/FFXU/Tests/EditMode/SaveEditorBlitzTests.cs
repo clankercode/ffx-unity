@@ -226,24 +226,24 @@ namespace FFXU.Tests
             Assert.That(_services.Applied.Count, Is.EqualTo(applied));
             Assert.That(host.RefusedCheat("editor47"), Is.EqualTo("tech 5 is not learned"));
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(
-                t => t.Mod == "editor47" && t.Error && t.Text.Contains("Save Editor: tech 5 not learned")));
+                t => t.Mod == "editor47" && t.Error && t.Text.Contains("editor47: tech 5 not learned")));
 
             _services.ApplyRefusal = "slot 2 is past the slot count in use (1)";
             Assert.That(host.RunAction("editor47", "a3"), Is.Null);
             Assert.That(_services.Applied.Count, Is.EqualTo(applied));
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(
-                t => t.Mod == "editor47" && t.Error && t.Text.Contains("Save Editor: slot 2 past the slot count")));
+                t => t.Mod == "editor47" && t.Error && t.Text.Contains("editor47: slot 2 past the slot count")));
 
             _services.ApplyRefusal = "tech 3 is already equipped in slot 1";
             Assert.That(host.RunAction("editor47", "a3"), Is.Null);
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(
-                t => t.Mod == "editor47" && t.Error && t.Text.Contains("Save Editor: tech 3 already equipped")));
+                t => t.Mod == "editor47" && t.Error && t.Text.Contains("editor47: tech 3 already equipped")));
 
             _services.ApplyRefusal = "not during a blitzball game";
             Assert.That(host.RunAction("editor47", "a1"), Is.Null);
             Assert.That(_services.Applied.Count, Is.EqualTo(applied));
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(
-                t => t.Mod == "editor47" && t.Error && t.Text.Contains("Save Editor: blitzball running")));
+                t => t.Mod == "editor47" && t.Error && t.Text.Contains("editor47: blitzball running")));
 
             // Allow cheat mods OFF: every API 47 edit is refused before any native call.
             _services.ApplyRefusal = null;
