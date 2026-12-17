@@ -52,6 +52,12 @@ namespace FFXU.Runtime
 
         private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
 
+        // fail closed: a run whose coroutine threw or stalled past the deadline ends as a FAIL, never runs on
+        private void Update()
+        {
+            if (!_done && _deadline > 0 && Time.realtimeSinceStartupAsDouble >= _deadline + 30) Finish(false, "no result 30 s after the deadline");
+        }
+
         private IEnumerator Run()
         {
             while (!Late() && (GameHost.Instance is not { Started: true } h || h.StartupPackPending || h.View.Current == null))
@@ -75,9 +81,13 @@ namespace FFXU.Runtime
             if (camArg != "off" && world != null)
             {
                 var v = camArg.Split(',');
-                float F(int i) => float.Parse(v[i], CultureInfo.InvariantCulture);
-                world.CloseUp = (new Vector3(F(0), F(1), F(2)), new Vector3(F(3), F(4), F(5)));
-                if (v.Length > 6) world.CloseUpFov = F(6);
+                var n = new float[v.Length];
+                bool parsed = v.Length is 6 or 7;
+                for (int i = 0; parsed && i < v.Length; i++)
+                    parsed = float.TryParse(v[i], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]) && float.IsFinite(n[i]);
+                if (!parsed) { Finish(false, $"bad --cloud-cam '{camArg}' (ex,ey,ez,tx,ty,tz[,fov] or off)"); yield break; }
+                world.CloseUp = (new Vector3(n[0], n[1], n[2]), new Vector3(n[3], n[4], n[5]));
+                if (v.Length > 6) world.CloseUpFov = n[6];
                 for (int i = 0; i < 12 && !Late(); i++) yield return null;
             }
             var s0 = host.View.Current!;
@@ -143,8 +153,10 @@ namespace FFXU.Runtime
             }
             if (world != null) world.CloseUp = null;
             // B405: a drawn quad faded in from a start far brighter than itself is the flash this test is about
-            bool ok = hotStarts == 0 || GameSettings.Flag("cloud-allow-hot");
-            Finish(ok, $"updates={seen} quads={quads} flashes={flashes} hotStarts={hotStarts} out={_outDir}");
+            // fail closed: a run cut short by the deadline, or one that never saw a quad of the texture, measured nothing
+            bool measured = seen >= _updates && (quads > 0 || _updates == 0);
+            bool ok = measured && (hotStarts == 0 || GameSettings.Flag("cloud-allow-hot"));
+            Finish(ok, $"{(measured ? "" : "not measured: ")}updates={seen}/{_updates} quads={quads} flashes={flashes} hotStarts={hotStarts} out={_outDir}");
         }
 
         private void Finish(bool ok, string note)
