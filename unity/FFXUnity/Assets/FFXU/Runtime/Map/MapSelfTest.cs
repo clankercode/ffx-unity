@@ -1156,10 +1156,30 @@ namespace FFXU.Runtime.RoomMap
                         return max;
                     }
                     float maskMaxAll = -1f;
+                    int argX = -1, argY = -1; float argWx = 0f, argWz = 0f;
                     if (revealMask != null)
                     {
                         maskMaxAll = 0;
-                        foreach (var b in revealMask) maskMaxAll = Mathf.Max(maskMaxAll, b / 255f);
+                        for (int ty = 0; ty < revealN; ty++)
+                            for (int tx = 0; tx < revealN; tx++)
+                            {
+                                float b = revealMask[ty * revealN + tx] / 255f;
+                                if (b > maskMaxAll)
+                                {
+                                    maskMaxAll = b;
+                                    argX = tx; argY = ty;
+                                    argWx = maskRect.x + (tx + .5f) / revealN / maskRect.z;
+                                    argWz = maskRect.y - (ty + .5f) / revealN / maskRect.z;
+                                }
+                            }
+                    }
+                    // the clamped row: uv.y out of the grid saturates to v=0, i.e. texel row 0 — if that row is
+                    // all zero, the nonzero GPU sample cannot have come from a clamp against these bytes
+                    float row0Max = -1f;
+                    if (revealMask != null)
+                    {
+                        row0Max = 0;
+                        for (int tx = 0; tx < revealN; tx++) row0Max = Mathf.Max(row0Max, revealMask[tx] / 255f);
                     }
                     // which unprojection candidate is in front of the census camera: the mirror ambiguity makes
                     // both land on the pixel, but only one can have been rasterised
@@ -1176,6 +1196,21 @@ namespace FFXU.Runtime.RoomMap
                         var pos = new Vector4((2f * vx - 1f) * w0 / cProj.m00, (2f * vy - 1f) * w0 / cProj.m11, w0, 1f);
                         var wp = invView * pos;
                         var wpAlt = invView * new Vector4(-pos.x, -pos.y, -w0, 1f);
+                        // walk the CPU reveal along the whole pixel ray, both mirror halves: if the sampled
+                        // nonzero reveal lives elsewhere on this ray, the depth-pinned candidates were not
+                        // where the GPU's fragment actually was (mapping error, not a texture mismatch)
+                        float rayMaxP = -1f, rayMaxN = -1f, rayWP = 0f, rayWN = 0f;
+                        Vector3 rayWpP = Vector3.zero, rayWpN = Vector3.zero;
+                        for (int s = 0; s <= 32; s++)
+                        {
+                            float w = Mathf.Lerp(w0 * .15f, w0 * 1.6f, s / 32f);
+                            var rp = invView * new Vector4((2f * vx - 1f) * w / cProj.m00, (2f * vy - 1f) * w / cProj.m11, w, 1f);
+                            float rv = CensusRevealSample(revealMask, revealN, !classicLook, maskRect, rp.x, rp.z);
+                            if (rv > rayMaxP) { rayMaxP = rv; rayWP = w; rayWpP = rp; }
+                            var rn = invView * new Vector4(-(2f * vx - 1f) * w / cProj.m00, -(2f * vy - 1f) * w / cProj.m11, w, 1f);
+                            float rvn = CensusRevealSample(revealMask, revealN, !classicLook, maskRect, rn.x, rn.z);
+                            if (rvn > rayMaxN) { rayMaxN = rvn; rayWN = w; rayWpN = rn; }
+                        }
                         // the census fragment's own normal (oct-encoded in the aux rg), for surface orientation
                         var nrm = CensusOctDecode(a0[i]);
                         names.Append($"\n  leak px=({x},{y}) depth={d0:F1} world=({wp.x:F1},{wp.y:F1},{wp.z:F1})"
@@ -1190,7 +1225,9 @@ namespace FFXU.Runtime.RoomMap
                             + $"/{CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wpAlt.x, wpAlt.z):F3})"
                             + $" near=({CensusMaskNearMax(revealMask, revealN, (wp.x - maskRect.x) * maskRect.z, (maskRect.y - wp.z) * maskRect.z):F3}"
                             + $"/{CensusMaskNearMax(revealMask, revealN, (wpAlt.x - maskRect.x) * maskRect.z, (maskRect.y - wpAlt.z) * maskRect.z):F3})"
-                            + $" maskmax={maskMaxAll:F3}");
+                            + $" row0={row0Max:F3}"
+                            + $" ray=({rayMaxP:F3}@{rayWP:F0}({rayWpP.x:F0},{rayWpP.z:F0})/{rayMaxN:F3}@{rayWN:F0}({rayWpN.x:F0},{rayWpN.z:F0}))"
+                            + $" maskAt=({argX},{argY}@({argWx:F0},{argWz:F0})) maskmax={maskMaxAll:F3}");
                     }
                     Debug.Log($"ffx map fog census: {leaks} leak(s) at:{names}\n  bounds: {renderer.CensusBoundsReport()}");
                 }
