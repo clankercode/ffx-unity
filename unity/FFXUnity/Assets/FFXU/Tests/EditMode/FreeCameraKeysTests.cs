@@ -373,5 +373,29 @@ namespace FFXU.Tests
             Assert.That(BattleCameraBar.AutoOn(free: false, pick: BattleCameraBar.Auto), Is.True, "Auto picked: lit");
             Assert.That(BattleCameraBar.AutoOn(free: false, pick: 0), Is.False, "a camera picked: Auto not lit");
         }
+
+        /// <summary>
+        /// Review of lane B497: while the free camera holds the player's input (GameInput.HoldAll), FFXU's own helpers
+        /// that scan the keys before the poll must stand down, or a key pressed for the camera navigates the battle's
+        /// list through FFXU's own taps (the favourites-first Weapon/Armor list, lane B391) or is logged as a held-back
+        /// Confirm (the gil entry, lane B374). They take the host's "input blocked", which did not look at a held input.
+        /// </summary>
+        [Test]
+        public void HeldInputBlocksTheHelpersThatReadTheKeys()
+        {
+            Assert.That(GameInput.NavigationBlocked(true, false, 0, false, false, false, holdAll: true), Is.True,
+                "the free camera has the keys (the field's Free, or a battle's free camera with its controls on)");
+            Assert.That(GameInput.NavigationBlocked(true, false, 0, false, false, false, holdAll: false), Is.False,
+                "nothing blocks and nobody holds the keys: the player's keys are live");
+            // what blocked before still blocks
+            Assert.That(GameInput.NavigationBlocked(false, false, 0, false, false, false, false), Is.True, "the window unfocused");
+            Assert.That(GameInput.NavigationBlocked(true, true, 0, false, false, false, false), Is.True, "a start-up load");
+            Assert.That(GameInput.NavigationBlocked(true, false, 1, false, false, false, false), Is.True, "a capturing view");
+            Assert.That(GameInput.NavigationBlocked(true, false, 0, true, false, false, false), Is.True, "the PC menu");
+            Assert.That(GameInput.NavigationBlocked(true, false, 0, false, true, false, false), Is.True, "the room map");
+            Assert.That(GameInput.NavigationBlocked(true, false, 0, false, false, true, false), Is.True, "the state overlay");
+            // the poll keeps that same input from the game, so none of it is the player's navigation
+            Assert.That(GameInput.Gates(focused: true, captured: false, pcCaptured: false, holdAll: true, ffxuInput: false).Player, Is.False);
+        }
     }
 }
