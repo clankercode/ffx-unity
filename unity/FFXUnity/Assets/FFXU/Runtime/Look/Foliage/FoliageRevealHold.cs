@@ -41,6 +41,9 @@ namespace FFXU.Runtime.Looks.Foliage
         public static float Vines(bool fullDetail, float scale = Scale) => (fullDetail ? 380f : 240f) * scale;
         /// <summary>Path-joint tufts, moss and ferns (<c>FloraJointPlants</c>).</summary>
         public static float JointPlants(bool fullDetail, float scale = Scale) => (fullDetail ? 240f : 150f) * scale;
+        /// <summary>Lane B404: a region set's pieces (<c>FloraMacalania</c>); thinned far ground still reads to the room's
+        /// edges, so the reach is the bushes' (motes keep their own short reach in the shader).</summary>
+        public static float RegionSet(bool high, float scale = Scale) => (high ? 420f : 240f) * scale;
     }
 
     /// <summary>

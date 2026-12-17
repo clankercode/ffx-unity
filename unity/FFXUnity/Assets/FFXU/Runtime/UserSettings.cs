@@ -302,6 +302,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // lane B497 (free-cam-keys): "Battle free camera" on the Game page, next to the battle camera controls (it counts
+        // only with them on). True: F in a battle gives the camera's controls to the player and back. Command line:
+        // --battle-free-camera=on|off.
+        public bool BattleFreeCamera;
+
         // lane B425 (ko-body): "Keep KO'd fighters in view" on the Game page. True (the default): while a KO'd fighter's
         // body lies out of frame and the battle shows its own idle shot, the camera steps back or widens (within limits)
         // to keep it in view (Cameras.KoFraming); a camera the game moves is never touched. Command line: --ko-framing=on|off.
@@ -351,6 +356,10 @@ namespace FFXU.Runtime
         // such field, so those files all hold the old default Off, which gets On once on load, like
         // UnderwaterVersion; an Off picked after the change stays (the file then says version 1).
         public int SphereGridStopBeforeSkipVersion = 1;
+
+        // lane B515 (sphere-grid-stats): Sphere Grid statistics panel open. False (the default):
+        // collapsed; the view remembers the player's last open/closed choice.
+        public bool SphereGridStatsOpen;
 
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
         // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
@@ -570,6 +579,7 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.BattleFreeCamera = Switch(arg("battle-free-camera"), BattleFreeCamera);
             run.KoFraming = Switch(arg("ko-framing"), KoFraming);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;

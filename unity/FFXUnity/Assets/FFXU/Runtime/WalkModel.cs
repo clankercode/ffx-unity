@@ -232,6 +232,140 @@ namespace FFXU.Runtime
             return 0;
         }
 
+        /// <summary>Lane B514: a field move the leader plays, by its place in its character's own move set.</summary>
+        public enum Move { None, Stand, Walk, Run, Turn0, Turn1, Turn2, Turn3 }
+
+        /// <summary>
+        /// Lane B514: one character's own field moves (motion numbers in its own resident groups): the stand, walk and
+        /// run of the <c>.chr</c> move table (header word 0x38: the slots <c>ch_move_motion</c> plays) and the four turns
+        /// its field script sets (<c>SetTurnMotions</c> order; 0 where the character sets none).
+        /// </summary>
+        public readonly struct MoveSet
+        {
+            public readonly int Character;
+            /// <summary>The model whose resident groups hold the moves (its standard field model).</summary>
+            public readonly string Model;
+            public readonly int Stand, Walk, Run, Turn0, Turn1, Turn2, Turn3;
+            public MoveSet(int character, string model, int stand, int walk, int run, int t0, int t1, int t2, int t3)
+            {
+                Character = character; Model = model; Stand = stand; Walk = walk; Run = run;
+                Turn0 = t0; Turn1 = t1; Turn2 = t2; Turn3 = t3;
+            }
+
+            public int Number(Move m) => m switch
+            {
+                Move.Stand => Stand, Move.Walk => Walk, Move.Run => Run,
+                Move.Turn0 => Turn0, Move.Turn1 => Turn1, Move.Turn2 => Turn2, Move.Turn3 => Turn3,
+                _ => 0,
+            };
+
+            public Move MoveOf(int number)
+            {
+                if (number == 0) return Move.None;
+                if (number == Stand) return Move.Stand;
+                if (number == Walk) return Move.Walk;
+                if (number == Run) return Move.Run;
+                if (number == Turn0) return Move.Turn0;
+                if (number == Turn1) return Move.Turn1;
+                if (number == Turn2) return Move.Turn2;
+                if (number == Turn3) return Move.Turn3;
+                return Move.None;
+            }
+        }
+
+        /// <summary>
+        /// Lane B514: the field move sets, keyed by the motion id's character half (<c>c001</c> is 1, the HD <c>c101</c>
+        /// 0x65). Read from each model's <c>.chr</c> move table (research: .scratch of lane B514, numbers only).
+        /// </summary>
+        public static readonly MoveSet[] MoveSets =
+        {
+            new MoveSet(0x01, "c001", 0x1040, 0x1094, 0x1093, 0x1067, 0x1068, 0x1065, 0x1066), // Tidus
+            new MoveSet(0x65, "c101", 0x104e, 0x1050, 0x104f, 0, 0, 0, 0),                     // Tidus, HD
+            new MoveSet(0x02, "c002", 0x100a, 0x1045, 0x1044, 0x1021, 0x1022, 0x101f, 0x1020), // Yuna (Via Purifico)
+            new MoveSet(0x03, "c003", 0x1064, 0x1065, 0x1066, 0x106a, 0x1069, 0x106c, 0x106b), // Auron
+            new MoveSet(0x04, "c004", 0x1028, 0x1024, 0x1023, 0x102a, 0x1029, 0x102c, 0x102b), // Kimahri
+            new MoveSet(0x05, "c005", 0x102e, 0x1033, 0x1035, 0x1030, 0x102f, 0x1032, 0x1031), // Wakka
+            new MoveSet(0x06, "c006", 0x1029, 0x1022, 0x1023, 0x102b, 0x102a, 0x102d, 0x102c), // Lulu
+            new MoveSet(0x07, "c007", 0x1047, 0x1044, 0x1045, 0, 0, 0, 0),                     // Rikku
+        };
+
+        private static int SetIndex(int character)
+        {
+            for (int i = 0; i < MoveSets.Length; i++) if (MoveSets[i].Character == character) return i;
+            return -1;
+        }
+
+        /// <summary>Lane B514: which field move a whole motion id (<c>character &lt;&lt; 16 | number</c>) is, or None.</summary>
+        public static Move MoveOf(uint motion)
+        {
+            int si = SetIndex((int)(motion >> 16));
+            return si < 0 ? Move.None : MoveSets[si].MoveOf((int)(motion & 0xffff));
+        }
+
+        /// <summary>
+        /// Lane B514: the shown model's own motion for what the leader plays: when <paramref name="visual"/> is another
+        /// party character than the motion's (<see cref="CharacterOf"/>: an outfit is its member's) and the leader's
+        /// motion is one of its field moves (stand, walk, run, a turn), the shown character's own move of that kind, in
+        /// <paramref name="model"/>'s resident groups (the member's standard model: the HD and outfit models carry only
+        /// some or none of the set). False for any other motion (a scripted one: the leader's own is retargeted then).
+        /// </summary>
+        public static bool TryOwnMotion(string? visual, uint leaderMotion, out string model, out int motion)
+        {
+            model = "";
+            motion = 0;
+            int leaderSet = SetIndex((int)(leaderMotion >> 16));
+            if (leaderSet < 0) return false;
+            int shown = CharacterOf(visual);
+            int leaderCharacter = PartyCharacter(MoveSets[leaderSet].Model);
+            if (shown == 0 || shown == leaderCharacter) return false;
+            var move = MoveSets[leaderSet].MoveOf((int)(leaderMotion & 0xffff));
+            if (move == Move.None) return false;
+            int si = SetIndex(shown);
+            if (si < 0) return false;
+            int number = MoveSets[si].Number(move);
+            if (number == 0) return false;
+            model = MoveSets[si].Model;
+            motion = number;
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B514: where the shown character's own clip is at the drawn moment, in seconds: the leader's motion frame
+        /// (<paramref name="frame1"/>, blended from <paramref name="frame0"/> by <paramref name="alpha"/> when the
+        /// previous update played the same motion, across the loop's wrap) as a share of the leader's motion span,
+        /// stretched over the own clip, so the shown character steps with the leader's timing.
+        /// </summary>
+        public static float OwnClipSeconds(float frame0, float frame1, bool samePrevious, float alpha, float start,
+            float length, int clipFrames, float clipFps, bool loop)
+        {
+            if (clipFrames <= 1 || !(clipFps > 0f)) return 0f;
+            float game = frame1;
+            if (samePrevious && float.IsFinite(frame0))
+            {
+                if (frame1 < frame0 && length > 0f) frame1 += length;
+                float t = alpha < 0f ? 0f : alpha > 1f ? 1f : alpha;
+                game = frame0 + (frame1 - frame0) * t;
+            }
+            return Animation.ClipSampling.ClipFrame(game, start, length, clipFrames, clipFps, loop) / clipFps;
+        }
+
+        /// <summary>Lane B514: whether a field move loops (stand, walk, run) or plays once (a turn).</summary>
+        public static bool Loops(Move move) => move == Move.Stand || move == Move.Walk || move == Move.Run;
+
+        /// <summary>
+        /// Lane B514: how long (game seconds) the walker fades from its last pose into a new source (its own clip, another
+        /// own clip, or the leader's retargeted motion): the game's own blend length (<paramref name="hokan"/> updates of
+        /// 1/30 s) when it blends, else four updates.
+        /// </summary>
+        public static float FadeSeconds(int hokan) => (hokan > 1 ? hokan : 4) / 30f;
+
+        /// <summary>Lane B514: the new source's weight <paramref name="elapsed"/> game seconds into a fade of <paramref name="seconds"/>.</summary>
+        public static float FadeWeight(double elapsed, float seconds)
+        {
+            if (!(seconds > 0f) || !(elapsed < seconds)) return 1f;
+            return elapsed <= 0 ? 0f : (float)(elapsed / seconds);
+        }
+
         /// <summary>
         /// Review (B483): whether a change of choice keeps drawing <paramref name="previous"/> on a
         /// <paramref name="gameModel"/> leader until the new one is ready: any walker the leader can show, members
