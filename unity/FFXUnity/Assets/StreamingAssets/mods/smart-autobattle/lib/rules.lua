@@ -449,20 +449,30 @@ end
 M.CHEST_WAIT_TURNS = 8
 -- "Why skipped" lines kept for one decision (shown in the window and the log).
 M.MAX_SKIPPED = 2
+-- Rules a decide walks before it may end and be taken up again by its task's next resume (app:release_turn in
+-- main.lua): at most this many failing `when`s, about 4,000 steps, run in any one call.
+M.DECIDE_A_SLICE = 12
 
 function M.chest_wait_exhausted(memo, stealable_chest)
   if not memo or not stealable_chest then return false end
   return memo.chest_index == stealable_chest.index and (memo.chest_wait or 0) > M.CHEST_WAIT_TURNS
 end
 
--- The first clause of an ANDed `when` that is false for `ctx`, or nil when the whole `when` holds.
-function M.first_failed_term(expr, ctx)
-  if expr == nil or trim(expr) == "" then return nil end
-  for term in (expr .. "+"):gmatch("([^+]*)%+") do
-    if not eval_single_term(trim(term), ctx) then return trim(term) end
+-- The first clause of an ANDed `when` that is false for `ctx`, or nil when the whole `when` holds (and for none).
+-- One walk: decide_inner walked every `when` that failed twice, once for the answer and once for the reason,
+-- which was most of what a turn cost on a profile nothing in it matched (B464 review).
+local function when_fails(expr, ctx)
+  if expr == nil then return nil end
+  local whole = trim(expr)
+  if whole == "" then return nil end
+  for term in (whole .. "+"):gmatch("([^+]*)%+") do
+    local failed = trim(term)
+    if not eval_single_term(failed, ctx) then return failed end
   end
   return nil
 end
+
+function M.first_failed_term(expr, ctx) return when_fails(expr, ctx) end
 
 local last_skipped
 local function note_skip(ctx, id, why)
@@ -484,13 +494,7 @@ local function skip_reason(term, ctx)
   return term .. " is false"
 end
 
-function M.eval_when(expr, ctx)
-  if not expr or trim(expr) == "" then return true end
-  for term in (expr .. "+"):gmatch("([^+]*)+") do
-    if not eval_single_term(term, ctx) then return false end
-  end
-  return true
-end
+function M.eval_when(expr, ctx) return when_fails(expr, ctx) == nil end
 
 -- Pick a target index for `target_spec` given `cmd` and active chest protection.
 function M.pick_target(target_spec, ctx, cmd, protect_chest)
@@ -576,10 +580,9 @@ end
 
 -- Decide the action for the current party turn.
 -- Returns `{ mode, command?, parent?, target?, member?, rule_id, label }`.
-local function decide_inner(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
+local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause)
   local actor = ab_state.actor
   local commands = ab_state.commands or {}
-  local enemies = M.collect_enemies(ab_state, state_enemies)
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
   local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
@@ -602,11 +605,13 @@ local function decide_inner(rules, ab_state, state_battlers, state_enemies, acto
     chest_given_up = M.chest_wait_exhausted(memo, stealable_chest),
   }
 
-  for i = 1, #rules do
+  local i = 1
+  while i <= #rules do
     local r = rules[i]
     if r.enabled and M.matches_character(r.character, actor) then
       ctx.custom_target = nil
-      if M.eval_when(r.when, ctx) then
+      local failed = when_fails(r.when, ctx)
+      if failed == nil then
         local act = trim(r.action)
         local act_l = lower(act)
 
@@ -676,11 +681,17 @@ local function decide_inner(rules, ab_state, state_battlers, state_enemies, acto
             end
           end
         end
-      else
-        local why = skip_reason(M.first_failed_term(r.when, ctx), ctx)
+      elseif #ctx.skipped < M.MAX_SKIPPED then
+        -- Why a rule was passed over is read only while the list of them has room: it is two rules long, and a
+        -- profile nothing matches fills it with its first two.
+        local why = skip_reason(failed, ctx)
         if why then note_skip(ctx, r.id, why) end
       end
     end
+    i = i + 1
+    -- The decide may end after a slice (DECIDE_A_SLICE rules): in a task a slice is a resume. False from the
+    -- pause function ends it without a decision (see app:release_turn in main.lua).
+    if pause and i <= #rules and (i - 1) % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
   end
 
   -- Final safety check: if chest protection is enabled and a chest is stealable, never let
@@ -715,12 +726,16 @@ local function decide_inner(rules, ab_state, state_battlers, state_enemies, acto
 end
 
 --- One turn's decision. `memo` (optional, one per battle) carries the chest wait: the chest rules hold
---- back only while a steal can still come (CHEST_WAIT_TURNS turns without one), then fight on.
-function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
-  local chest = count_chest_state(M.collect_enemies(ab_state, state_enemies))
+--- back only while a steal can still come (CHEST_WAIT_TURNS turns without one), then fight on. `pause`
+--- (optional) is called after every DECIDE_A_SLICE rules: it yields (a task's resume) and says whether to go
+--- on; a decide that ended there answers nil, and nothing of the turn counts.
+function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo, pause)
+  local enemies = M.collect_enemies(ab_state, state_enemies)
+  local chest = count_chest_state(enemies)
   local given_up = M.chest_wait_exhausted(memo, chest)
   last_skipped = nil
-  local d = decide_inner(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
+  local d = decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause)
+  if d == nil then return nil end
   -- lane B464: which rule decided (1-based), for the live rule-flow chart; the chest-guard
   -- returns carry their rule's id with a ":..." suffix, the after-loop ones do not
   local base = tostring(d.rule_id or ""):match("^[^:]+")
@@ -731,15 +746,21 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
   if d.mode == "fallback" and not d.rule_index then d.fallback = true end
   d.skipped = last_skipped or {}
   if given_up then d.given_up = true end
-  if memo then
-    if not chest then
-      memo.chest_index, memo.chest_wait = nil, 0
-    else
-      if memo.chest_index ~= chest.index then memo.chest_index, memo.chest_wait = chest.index, 0 end
-      if d.is_steal then memo.chest_wait = 0 else memo.chest_wait = (memo.chest_wait or 0) + 1 end
-    end
-  end
+  M.count_turn(memo, enemies, d)
   return d
+end
+
+--- Counts one decided turn on the chest wait (the tail of M.decide on its own): a turn that was decided on a
+--- copy of the memo, as a paused preview, and is taken after all is counted here, on the real one.
+function M.count_turn(memo, enemies, d)
+  if not memo then return end
+  local chest = count_chest_state(enemies)
+  if not chest then
+    memo.chest_index, memo.chest_wait = nil, 0
+  else
+    if memo.chest_index ~= chest.index then memo.chest_index, memo.chest_wait = chest.index, 0 end
+    if d.is_steal then memo.chest_wait = 0 else memo.chest_wait = (memo.chest_wait or 0) + 1 end
+  end
 end
 
 return M
