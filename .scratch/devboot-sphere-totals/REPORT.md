@@ -1,9 +1,11 @@
-ready 7c3cfadfe
+ready 47f25a338
 
 # B490 devboot-sphere-totals: report
 
-Branch `lane/devboot-sphere-totals`, ffxu-dev (13c6402ad) merged. 7 files, +972/-40 against the merge-base.
-No ABI change, no API change (CurrentApi stays 42). Developer saves only.
+Branch `lane/devboot-sphere-totals`, ffxu-dev (7090c5a8a) merged, tree compiles (`FFXU compile ok`,
+`logs/unity-check2.log`). Every other check ran on 7c3cfadfe, which differs from 47f25a338 only by the
+boss-bars-nits lane's files (ModHudAnim, ModHudView, their tests): no file of this lane, no native file.
+7 files, +972/-40 against the merge-base. No ABI change, no API change (CurrentApi stays 42). Developer saves only.
 
 ## What changed
 
@@ -91,4 +93,5 @@ empty.
 ## Commits
 
 955fc24d6 red test; 4821d374f the rebuild; c8fe0b19d docs and comments; 0129c82b0 clippy; c2dbc1de8 merge ffxu-dev;
-511ffbe3e the live check teaches its own ability, the test waits for the map; 7c3cfadfe merge ffxu-dev (13c6402ad).
+511ffbe3e the live check teaches its own ability, the test waits for the map; 7c3cfadfe merge ffxu-dev (13c6402ad);
+47f25a338 merge ffxu-dev (7090c5a8a). This report is the last commit.
