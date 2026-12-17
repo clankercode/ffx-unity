@@ -606,6 +606,45 @@ mod tests {
     }
 
     #[test]
+    fn a_rebuild_note_is_not_a_developer_saves_answer() {
+        // A dev-save request is answered once ("developer save N map M ..."); the rebuild's own lines follow it
+        // in the request results. They carry a prefix no request answer has, so a reader that picks the request's
+        // answer can tell them apart (lane B496). All three forms: rebuilt, given up in a battle, refused.
+        let mut f = game();
+        the_menus_load(&mut f);
+        let block = save_block(&f);
+        developers_loader(&mut f, &block, false);
+        let rebuilt = State { save: 108, waited: 0 }.serve(&mut f).expect("rebuilt");
+        assert!(rebuilt.starts_with("devboot: "), "{rebuilt}");
+        assert!(!rebuilt.starts_with("developer save"), "not an answer: {rebuilt}");
+        assert!(
+            rebuilt.starts_with("devboot: developer save 108: the sphere grid's totals rebuilt"),
+            "{rebuilt}"
+        );
+        developers_loader(&mut f, &block, false);
+        f.mem.write(BATTLE, 1u8);
+        let mut state = State { save: 108, waited: 0 };
+        for _ in 0..MAX_WAIT {
+            assert_eq!(state.serve(&mut f), None);
+        }
+        let gave_up = state.serve(&mut f).expect("gave up");
+        assert!(
+            gave_up.starts_with(
+                "devboot: developer save 108: the sphere grid's totals were not rebuilt: a battle was still running"
+            ),
+            "{gave_up}"
+        );
+        f.mem.write(BATTLE, 0u8);
+        developers_loader(&mut f, &block, false);
+        f.fails = true;
+        let refused = State { save: 108, waited: 0 }.serve(&mut f).expect("refused");
+        assert!(
+            refused.starts_with("devboot: developer save 108: the sphere grid's totals were not rebuilt: "),
+            "{refused}"
+        );
+    }
+
+    #[test]
     fn a_refused_call_is_reported_once_and_changes_nothing() {
         let mut f = game();
         the_menus_load(&mut f);

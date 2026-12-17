@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Text;
 using FFXU.Api;
 using FFXU.Game.Saves;
+using FFXU.Interop;
 using FFXU.Runtime.DebugTools;
 using FFXU.Shadow;
 using NUnit.Framework;
@@ -277,6 +278,38 @@ public sealed class ShadowTests
         c.Snapshot = new Snapshot { Update = 11 };
         new SaveLoadCheckpoint().Observe(c);
         Assert.That((r.Mismatches, r.Missing), Is.EqualTo((0, 1)));
+    }
+
+    [Test]
+    public void ADevBootNoteIsNotARequestAnswer()
+    {
+        // lane B496: the dev-save rebuild line follows the request's answer in the native request results and
+        // carries the devboot: prefix, so a reader that picks its own answer skips it.
+        const string load = "developer save 108 map 322 entrance 0 scenario 272";
+        const string rebuilt = "devboot: developer save 108: the sphere grid's totals rebuilt after the developers' loader: Tidus Strength 15 -> 55, max HP 520 -> 4420";
+        const string refused = "devboot: developer save 108: the sphere grid's totals were not rebuilt: the game refused the call";
+        Assert.That(FfxGame.IsDevBootNote(load), Is.False);
+        Assert.That(FfxGame.IsDevBootNote(rebuilt), Is.True);
+        Assert.That(FfxGame.IsDevBootNote(refused), Is.True);
+        Assert.That(FfxGame.RequestAnswers(new[] { load, rebuilt }), Is.EqualTo(new[] { load }),
+            "a drainer gets the request's own answer, not the note after it");
+        Assert.That(FfxGame.RequestAnswers(new[] { rebuilt, refused }), Is.Empty);
+        string? last = null;
+        foreach (string r in FfxGame.RequestAnswers(new[] { load, rebuilt })) last = r;
+        Assert.That(last, Is.EqualTo(load), "a reader keeping the last line still keeps the answer");
+    }
+
+    [Test]
+    public void RequestResultsReturnsAnswersWithoutDevBootNotes()
+    {
+        // The filter is in FfxGame.RequestResults itself, so every drainer (GameHost, StateOverlay,
+        // RoomWarpSelfTest, the self-tests) only ever sees answers.
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+            "FFXU/Interop/FfxGame.cs"));
+        int at = source.IndexOf("public string[] RequestResults()", StringComparison.Ordinal);
+        Assert.That(at, Is.GreaterThan(0));
+        int end = source.IndexOf(';', at);
+        Assert.That(source.Substring(at, end - at), Does.Contain("RequestAnswers("));
     }
 
     private static AtelScriptData Native(params (int Kind, uint[] Entries, uint[] Labels, int Instructions)[] workers)
