@@ -1,0 +1,10 @@
+ffx selftest save-editor-attributes: after save+reload: Strength 55 as the game holds it (was 55; before gear 55, was 55), HP 4420/4520 (was 4420/4520), max HP before gear 4520 (left 4520), ability 'Sleep Attack' learned=True
+ffx selftest save-editor-attributes: the window after the reload: HP '4,420 of 4,520' (expected '4,420 of 4,520')
+ffx selftest save-editor-attributes: the game's own record: Strength (before gear) 55 -> 56, as held 56, HP 4420/4520, base max HP 4520
+ffx selftest save-editor-attributes: reloading the game's own record: Quick save (/data/shared/ffxu-runs/release-checks-2/.scratch/20261217-142411-4095053/data/anywhere/quick/cee6cfbef5954ac3b75f95b2cf09baab/ffx_001)
+ffx selftest save-editor-attributes: after the second save+reload: Strength (before gear) 56 (asked 56), as held 56 (was 56), HP 4420/4520 (was 4420/4520), base max HP 4520 (was 4520)
+ffx selftest save-editor-attributes: PASS (Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability taught, forgotten and taught again, the Overdrive modes, save+reload, an edit on the reloaded record kept)
+Input System module state changed to: Shutdown.
+Vulkan PSO: data extracted [new size=5387800, old size=5387800, incomplete=0]
+Vulkan PSO: Pipeline cache has not changed skipping save handle[25548bb0]
+log-scan: ok: 20261217-142411-4095053.log: 0 exception/error line(s) in 0 kind(s), 0 over 10; 6 allowed native line(s)
