@@ -39,19 +39,29 @@ class Channel:
     def _q(self, p):
         return shlex.quote(p)
 
-    def write_req(self, body):
+    def write_req(self, body, wait=30):
         data = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         if self.local:
             os.makedirs(self.dir, exist_ok=True)
+            # New and 0600 from its first byte, never through a planted symlink; renamed into
+            # place whole, and never over a request the player has not taken yet.
+            final = os.path.join(self.dir, "req.json")
+            deadline = time.time() + wait
+            while os.path.lexists(final) and time.time() < deadline:
+                time.sleep(0.02)
             tmp = os.path.join(self.dir, "req.json.tmp")
-            with open(tmp, "w", encoding="utf-8") as f:
+            try: os.unlink(tmp)
+            except FileNotFoundError: pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(data)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, os.path.join(self.dir, "req.json"))
+            os.replace(tmp, final)
         else:
             tmp = self.dir + "/req.json.tmp"
-            ssh(self.host, "mkdir -p %s" % self._q(self.dir))
-            p = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, "cat > " + self._q(tmp)],
+            ssh(self.host, "umask 077 && mkdir -p %s" % self._q(self.dir))
+            # umask 077: 0600 from its first byte; noclobber: never through a link or over a file.
+            p = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host,
+                                "umask 077 && set -C && cat > " + self._q(tmp)],
                                input=data, capture_output=True, text=True, timeout=60)
             if p.returncode != 0:
                 raise RuntimeError("ssh write failed: " + p.stderr.strip()[:300])
@@ -65,7 +75,9 @@ class Channel:
                 return None
             try:
                 with open(p, encoding="utf-8") as f:
-                    return f.read()
+                    body = f.read()
+                os.unlink(p)  # taken: the channel folder keeps only what is in use
+                return body
             except OSError:
                 return None
         p = ssh(self.host, "cat %s 2>/dev/null" % self._q(self.dir + "/" + name), timeout=30)
@@ -122,7 +134,31 @@ def run_dir_for(host, stamp):
     base = os.environ.get("FFXU_XLEFT_DIR", "/data/shared/ffxu-runs/lua-eval")
     return base + "/.scratch/" + stamp + "/data"
 
+def pid_alive(pid):
+    """Whether an exact PID still exists (never a pattern: lane rule)."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+def stop_launcher(pid, term_seconds=20):
+    """Ends a launcher this client started (its own session, so its process group): the player
+    inside is torn down by the runner's own traps. Only when the quit request failed."""
+    if not pid:
+        return
+    for sig, seconds in ((signal.SIGTERM, term_seconds), (signal.SIGKILL, 5)):
+        try: os.killpg(pid, sig)
+        except OSError: return
+        for _ in range(seconds * 5):
+            if not pid_alive(pid): return
+            time.sleep(0.2)
+
 def do_start(host, idle, devsave, extra_args, timeout_s=600):
+    old = load_session()
+    if old and old.get("launcher_pid") and pid_alive(old["launcher_pid"]):
+        raise RuntimeError("a lua-eval session is already running (launcher PID %d, run %s): tools/lua.sh stop first"
+                           % (old["launcher_pid"], old.get("run_dir")))
     xleft("sync", host=host)
     # Background the xleft run; record its exact PID. xleft writes latest.stamp in its output dir.
     stamp_file = os.path.join(ROOT, ".scratch", "xleft", "latest.stamp")
@@ -141,6 +177,14 @@ def do_start(host, idle, devsave, extra_args, timeout_s=600):
                          stdout=logf, stderr=logf, env=env, start_new_session=True)
     # Wait for the stamp + ready.json (boot on a busy box can take minutes).
     deadline = time.time() + timeout_s
+    stamp = None
+    try:
+        return _await_ready(p, stamp_file, deadline, host, idle, timeout_s)
+    except Exception:
+        stop_launcher(p.pid)  # no player left behind by a start that failed
+        raise
+
+def _await_ready(p, stamp_file, deadline, host, idle, timeout_s):
     stamp = None
     while time.time() < deadline:
         if os.path.exists(stamp_file):
@@ -167,27 +211,27 @@ def do_stop(sess):
     if not sess: return
     host = sess.get("host", "x-boss"); rd = sess.get("run_dir")
     pid = sess.get("launcher_pid")
-    try:
-        ch = Channel(host, rd)
-        ch.write_req({"id": "quit-" + uuid.uuid4().hex[:8], "cmd": "quit", "code": "", "session": "", "budget": 0, "timeout": 0})
-    except Exception:
-        pass
-    # Wait on the exact recorded PID (never a pattern).
-    if pid:
+    alive = bool(pid) and pid_alive(pid)
+    ch = Channel(host, rd)
+    if alive:
+        try:
+            # A request the player never took is not waited for long: the player goes either way.
+            ch.write_req({"id": "quit-" + uuid.uuid4().hex[:8], "cmd": "quit", "code": "", "session": "",
+                          "budget": 0, "timeout": 0}, wait=5)
+        except Exception:
+            pass
+        # Wait on the exact recorded PID (never a pattern).
         for _ in range(100):
             try: os.kill(pid, 0)
             except OSError: break
             time.sleep(0.2)
         else:
-            try: os.kill(pid, signal.SIGTERM)
-            except OSError: pass
-            for _ in range(25):
-                try: os.kill(pid, 0)
-                except OSError: break
-                time.sleep(0.2)
+            stop_launcher(pid)  # the launcher and its group: a bare SIGTERM to bash leaves the player running
+    try: ch.read_resp("quit")  # the player's own reply: nothing of the channel is left behind
+    except Exception: pass
     clear_session()
 
-def eval_once(host, run_dir, code, budget, timeout_ms, session):
+def eval_once(host, run_dir, code, budget, timeout_ms, session, launcher_pid=None):
     ch = Channel(host, run_dir)
     rid = uuid.uuid4().hex[:12]
     ch.write_req({"id": rid, "code": code, "session": session or "",
@@ -198,6 +242,8 @@ def eval_once(host, run_dir, code, budget, timeout_ms, session):
         if body:
             try: return json.loads(body)
             except Exception as e: return err_obj("bad reply JSON: %s" % e)
+        if launcher_pid and not pid_alive(launcher_pid):
+            return err_obj("the session player is gone (its launcher exited before the reply); see .scratch/lua-eval/player.log")
         time.sleep(0.05)
     return err_obj("timeout: no reply within %d ms" % deadline_ms(timeout_ms))
 
@@ -233,6 +279,7 @@ def main(argv):
             sess = do_start(host, idle, devsave, extra)
         except Exception as e:
             return print_obj(err_obj(str(e)))
+        launcher = sess["launcher_pid"]
         if mode == "start":
             return print_obj({"ok": True, "value": {"host": sess["host"], "stamp": sess["stamp"]}, "log": [], "frames": 0, "ms": 0})
         host = sess["host"]; run_dir = sess["run_dir"]
@@ -244,14 +291,15 @@ def main(argv):
         code = sys.stdin.read()
     if code is None or code == "":
         return print_obj(err_obj("no code: pass 'code', -f file, or stdin"))
+    launcher = None
     if not run_dir:
         sess = load_session()
         if sess and sess.get("run_dir"):
-            run_dir = sess["run_dir"]; host = sess.get("host", host)
+            run_dir = sess["run_dir"]; host = sess.get("host", host); launcher = sess.get("launcher_pid")
         else:
             return print_obj(err_obj("no session player: run `tools/lua.sh start` first, use --run DIR, or use `once`"))
     try:
-        r = eval_once(host, run_dir, code, budget, timeout_ms, session)
+        r = eval_once(host, run_dir, code, budget, timeout_ms, session, launcher)
     except Exception as e:
         r = err_obj(str(e))
     if mode == "once":
