@@ -7,8 +7,11 @@ using System.IO;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.Battle.Ragdolls;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -25,6 +28,18 @@ namespace FFXU.Runtime
     /// ragdoll state whenever either changes (KO, summon, aeon on field, dismiss, party back) and verifies the KO'd
     /// body is still there and lying on the floor once the party is back. <c>--aeon-ko-body-victim=N</c> picks the
     /// party battler to KO (default: the first one that is not Yuna).
+    /// </para>
+    /// <para>
+    /// Lane B519 (ko-body-stays) extends the body mode: from the summon until the party is back the KO'd body is drawn
+    /// at full opacity on every frame (frames counted, any below 0.99 fails), a runner's kick (Yuna's run to summon),
+    /// the aeon's landing and a hit while the aeon is out (its Attack, or a fiend's on it) each push the body (logged
+    /// impulse and the body's push count), the body still lies where the aeon fight left it after the dismissal, and a
+    /// Phoenix Down gets it up from there. <c>--aeon-ko-clip=DIR</c> records a 60 fps clip from the summon to the
+    /// revive; <c>--aeon-ko-cost</c> measures the frames while the aeon is out (main-thread work minus waits, render
+    /// thread, GPU, the ragdolls' own time and physics steps); <c>--aeon-ko-f7</c> switches to Classic and back while
+    /// the aeon is out (the bodies go, then fall again). <c>--ragdoll-aeon=before</c> (the director's switch) runs the
+    /// behaviour from before B519, for the red run and the cost baseline. Every check is logged; the run finishes all
+    /// steps and fails at the end if any check failed.
     /// </para>
     /// </summary>
     [DefaultExecutionOrder(215)]
@@ -48,7 +63,7 @@ namespace FFXU.Runtime
 
         // ---- lane B502: the KO-then-summon-then-return path (--selftest-aeon-ko=body) ----
         private bool _body;
-        private enum BodyStep { Field, Menu, KnockOut, Settled, Heal, Summon, Aeon, Dismiss, Return, Done }
+        private enum BodyStep { Field, Menu, KnockOut, Settled, Heal, Summon, Aeon, Attack, Dismiss, Return, Revive, Done }
         private BodyStep _bStep;
         private int _victim = -1, _hits, _dismissPresses;
         private double _bSince, _bNextLog, _bNextTap, _bAimedAt, _bHealDiag;
@@ -56,6 +71,35 @@ namespace FFXU.Runtime
         private uint _bShots;
         private bool _bKoShot, _bAeonShot, _bBackShot;
         private Vector3 _bRest;
+
+        // ---- lane B519: the body through the summon, its pushes, the revive, the clip and the cost ----
+        private readonly List<string> _verdicts = new();
+        private bool _failed;
+        private SelfTestProgress? _progress;
+        private bool _watchOpacity;
+        private int _heldFrames, _bFadedFrames, _gameFadedFrames, _goneFrames;
+        private string _firstFade = "";
+        private float _leastOpacity = 1f;
+        private int _kicks, _landings, _hitsOnAeon, _otherHits;
+        private string _firstKick = "", _firstLanding = "", _firstHit = "";
+        private int _landBase = -1, _hitBase = -1;
+        private bool _landPushed, _hitPushed;
+        private double _hitAt = -1;
+        private Vector3 _hipsAtDismiss, _rootAtBack, _fallRoot;
+        private uint _reviveBase;
+        private double _revivedAt = -1;
+        private string _bItemSeen = "";
+        private readonly List<string> _shotQueue = new();
+        private string? _clipDir;
+        private FrameClip? _clip;
+        private bool _clipOn;
+        private bool _cost, _costOn;
+        private ProfilerRecorder _recMain, _recWait, _recGfxWait, _recRender, _recGpu;
+        private readonly List<double> _cMain = new(8192), _cRender = new(8192), _cGpu = new(8192), _cGap = new(8192);
+        private bool _f7;
+        private int _f7Step;
+        private double _f7At;
+        private const int FrameRate = 60;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -75,6 +119,35 @@ namespace FFXU.Runtime
             _body = string.Equals(GameSettings.Arg("selftest-aeon-ko"), "body", StringComparison.OrdinalIgnoreCase);
             _victim = GameSettings.Int("aeon-ko-body-victim", -1);
             _started = _since = Time.realtimeSinceStartupAsDouble;
+            if (!_body) return;
+            _progress = new SelfTestProgress("aeon-ko body");
+            Application.logMessageReceived += OnLog;
+            var clip = GameSettings.Arg("aeon-ko-clip");
+            _clipDir = clip == null ? null : Path.GetFullPath(Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip));
+            _cost = GameSettings.Flag("aeon-ko-cost");
+            _f7 = GameSettings.Flag("aeon-ko-f7");
+            if (_clipDir != null || _cost) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
+            if (_cost) StartCostRecorders();
+            if (_clipDir != null) { _clip = new FrameClip(_clipDir, 60 * 150); StartCoroutine(ClipFrames()); }
+            Debug.Log($"ffx selftest aeon-ko: body mode (ragdolls before B519: {RagdollDirector.BeforeKoBodyStays}, clip {_clipDir ?? "none"}, "
+                + $"cost {_cost}, F7 {_f7})");
+        }
+
+        private void OnDestroy()
+        {
+            Application.logMessageReceived -= OnLog;
+            DisposeCostRecorders();
+        }
+
+        /// <summary>The clip's frames, each taken at the end of its frame (as drawn), from the summon to the revive.</summary>
+        private IEnumerator ClipFrames()
+        {
+            var end = new WaitForEndOfFrame();
+            while (!_done)
+            {
+                yield return end;
+                if (_clipOn && _clip != null && GameHost.Instance?.View.Current is { } cs) _clip.Frame(cs.Update);
+            }
         }
 
         private void LateUpdate()
@@ -82,7 +155,7 @@ namespace FFXU.Runtime
             if (_done || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 180))
+            if (now - _started > GameSettings.Int("selftest-timeout", _body ? 420 : 180))
             {
                 if (_body) { Finish(false, $"timed out at body step {_bStep} (victim {_victim}, hits {_hits})"); return; }
                 Finish(false, $"timed out at step {_step} (dissolveFrames={_dissolveFrames}, visible={_visibleDuringDissolve}, faded={_fadedFrames}, hidden={_hiddenFrames})");
@@ -91,7 +164,17 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (host.Game is not { } game || s == null || StateView3D.Instance is not { } world) return;
             if (s.Update != _lastUpdate) _lastUpdate = s.Update;
-            if (_body) { BodyUpdate(host, game, s, world, now); return; }
+            if (_body)
+            {
+                if ((_clipDir != null || _cost) && Application.targetFrameRate != FrameRate) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
+                BodyUpdate(host, game, s, world, now);
+                if (_done) return;
+                BodyWatch(s, world, now);
+                if (_progress != null && _progress.Check(now, _bStep.ToString(), s.Update,
+                        _bStep == BodyStep.Field ? SelfTestProgress.BootStallSeconds : 15, $"the game to move on at body step {_bStep}"))
+                    Finish(false, _progress.Message);
+                return;
+            }
 
             switch (_step)
             {
@@ -252,6 +335,13 @@ namespace FFXU.Runtime
                 Debug.Log($"ffx selftest aeon-ko: shot {idx:D2} -> {path} (upd={update}, rootActive={active}, matAlpha={opacity:F3})");
             }
             _shotBusy = false;
+            // lane B519: a still asked for while another was being taken is taken next (a frame or two later)
+            if (_shotQueue.Count > 0 && GameHost.Instance?.View.Current is { } next)
+            {
+                string name = _shotQueue[0];
+                _shotQueue.RemoveAt(0);
+                BodyShot(name, next);
+            }
         }
 
         private static Actor? FindAeon(Snapshot s)
@@ -407,7 +497,8 @@ namespace FFXU.Runtime
 
         private void BodyShot(string name, Snapshot s)
         {
-            if (_shotDir == null || _shotBusy) return;
+            if (_shotDir == null) return;
+            if (_shotBusy) { _shotQueue.Add(name); return; }
             _bShots++;
             var aeon = FindAeon(s);
             bool active = true; float opacity = 1f;
@@ -514,6 +605,7 @@ namespace FFXU.Runtime
                     if (now - _bSince < 2.5 || body.LastMotion > 3f) break;
                     BodyLog(s, world, director, "settled");
                     _bRest = rig.Hips(1);
+                    _fallRoot = world.ActorRoot(body.Slot) is { } fellAt ? fellAt.position : _bRest;
                     if (!_bKoShot) { _bKoShot = true; BodyShot("aeon-ko-body-1-ko", s); }
                     _bStep = BodyStep.Heal; _bSince = now; _bMenuSeen = "";
                     break;
@@ -530,6 +622,10 @@ namespace FFXU.Runtime
                     {
                         Debug.Log($"ffx selftest aeon-ko: body: Yuna healed enough ({yuna.Hp}/{yuna.MaxHp}) at update {s.Update}, summoning");
                         _bStep = BodyStep.Summon; _bSince = now; _menuSeen = "";
+                        // lane B519: from here to the revive every frame of a lying body is counted, and the clip runs
+                        _watchOpacity = true;
+                        _clipOn = _clip != null;
+                        BodyShot("aeon-ko-body-2-summon", s);
                         break;
                     }
                     if (now - _bSince > 90) { Finish(false, $"Yuna was not healed within 90 s ({PartyLine(s)}, menu {_bMenuSeen})"); return; }
@@ -583,6 +679,8 @@ namespace FFXU.Runtime
                     {
                         Debug.Log($"ffx selftest aeon-ko: body: aeon {aeon.Model}#{aeon.Slot} drawn at update {s.Update}");
                         BodyLog(s, world, director, "summon");
+                        BodyShot("aeon-ko-body-3-aeon-arrives", s);
+                        if (_cost) StartCost(director);
                         _bStep = BodyStep.Aeon; _bSince = now; _bDismissSeen = ""; _bMenuSeen = ""; _dismissPresses = 0;
                         break;
                     }
@@ -617,11 +715,44 @@ namespace FFXU.Runtime
                         && m.BattleDepth == 0)
                     {
                         BodyLog(s, world, director, "aeon-on-field");
-                        if (!_bAeonShot) { _bAeonShot = true; BodyShot("aeon-ko-body-2-aeon", s); }
-                        _bStep = BodyStep.Dismiss; _bSince = now; _bDismissSeen = ""; _bMenuSeen = "";
+                        if (!_bAeonShot) { _bAeonShot = true; BodyShot("aeon-ko-body-4-aeon-landed", s); }
+                        Verdict(_landings > 0 && _landPushed, $"the aeon's landing pushed the body ({_landings} landing impulse(s): {Or(_firstLanding)})");
+                        _bStep = BodyStep.Attack; _bSince = now; _bDismissSeen = ""; _bMenuSeen = ""; _menuSeen = "";
                         break;
                     }
                     if (now - _bSince > 60) { Finish(false, $"the aeon's command window never opened ({PartyLine(s)})"); return; }
+                    break;
+                }
+                case BodyStep.Attack:
+                {
+                    // lane B519: the aeon attacks, turn after turn, until a hit while it is out pushed a body (its own hits
+                    // splash the bodies near the fiend it hits; the fiends' hits on it, where the party stood, splash the bodies)
+                    var aeon = FindAeon(s);
+                    if (aeon == null || !GameStateView.Drawn(aeon) || IsAeonDead(s))
+                    {
+                        Debug.Log($"ffx selftest aeon-ko: body: the aeon is gone during its fight at update {s.Update} (KO'd: {IsAeonDead(s)}); the party comes back");
+                        Verdict(_hitPushed, $"a hit while the aeon was out pushed the body ({_hitsOnAeon} on the aeon, {_otherHits} other: {Or(_firstHit)})");
+                        BodyLog(s, world, director, "aeon-gone");
+                        _hipsAtDismiss = LyingHips(director);
+                        StopCost(director);
+                        _bStep = BodyStep.Return; _bSince = now;
+                        break;
+                    }
+                    if (!s.World.Battle || m.BattleEnd.Open) { Finish(false, $"the battle ended while the aeon was out ({PartyLine(s)})"); return; }
+                    if (_f7 && F7Step(s, director, now)) break;
+                    bool hitSeen = _hitPushed && _hitAt >= 0 && now - _hitAt > 2.0;
+                    if ((hitSeen || now - _bSince > 75) && (!_f7 || _f7Step >= 3) && m.BattleWindow != 0 && m.BattleDepth == 0
+                        && BattleData.Shared.View.ActingActor == BattleView.NoActor && BattleHudView.ActorOf(s, m.BattleCharacter) is { Kind: 3 })
+                    {
+                        Verdict(_hitPushed, $"a hit while the aeon was out pushed the body ({_hitsOnAeon} on the aeon, {_otherHits} other: {Or(_firstHit)})");
+                        BodyShot("aeon-ko-body-5-after-hits", s);
+                        _bStep = BodyStep.Dismiss; _bSince = now; _bDismissSeen = ""; _bMenuSeen = "";
+                        break;
+                    }
+                    if (hitSeen) break;
+                    if (s.Messages.Count > 0) { if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 1)) _nextTap = now + 0.45; break; }
+                    if (BattleHudView.ActorOf(s, m.BattleCharacter) is not { Kind: 3 }) break;
+                    DriveMenu(host, s, now, "Attack", preferSelf: false);
                     break;
                 }
                 case BodyStep.Dismiss:
@@ -631,6 +762,9 @@ namespace FFXU.Runtime
                     {
                         Debug.Log($"ffx selftest aeon-ko: body: aeon dismissed at update {s.Update} after {_dismissPresses} press(es)");
                         BodyLog(s, world, director, "dismissed");
+                        _hipsAtDismiss = LyingHips(director);
+                        StopCost(director);
+                        BodyShot("aeon-ko-body-6-dismissed", s);
                         _bStep = BodyStep.Return; _bSince = now;
                         break;
                     }
@@ -646,7 +780,7 @@ namespace FFXU.Runtime
                     { if (now - _bSince > 30) { Finish(false, $"the party never came back within 30 s (actor {(a != null ? "present" : "absent")}, update {s.Update})"); return; } break; }
                     if (now - _bSince < 1.5) break;
                     BodyLog(s, world, director, "party-back");
-                    if (!_bBackShot) { _bBackShot = true; BodyShot("aeon-ko-body-3-party-back", s); }
+                    if (!_bBackShot) { _bBackShot = true; BodyShot("aeon-ko-body-7-party-back", s); }
                     var body = BodyOf(director, _victim);
                     if (body?.Rig is not { } rig)
                     {
@@ -667,12 +801,291 @@ namespace FFXU.Runtime
                             + $"lowest {lowest:F2}, returning {body.Returning}, {PartyLine(s)})");
                         return;
                     }
-                    Finish(true, $"the KO'd member's body stayed through the aeon and is back with its actor: hips {fromRoot:F2} from its root, "
+                    Verdict(true, $"the KO'd member's body stayed through the aeon and is back with its actor: hips {fromRoot:F2} from its root, "
                         + $"lowest {lowest:F2} above floor {body.Floor:F0}, motion {body.LastMotion:F1}, "
                         + $"{Flat(hips - _bRest):F1} from where it rested, {director!.Bodies.Count} body(ies), {PartyLine(s)}");
+                    // lane B519: where the aeon fight left it, not snapped back to where it fell
+                    float sinceDismiss = Flat(hips - _hipsAtDismiss);
+                    Verdict(sinceDismiss <= 20f, $"the body still lies where the aeon fight left it: {sinceDismiss:F1} from its place at the dismissal "
+                        + $"(that place {Flat(_hipsAtDismiss - _bRest):F1} from where it first rested; the fall's root {Flat(hips - _fallRoot):F1} away now)");
+                    _rootAtBack = root != null ? root.position : hips;
+                    _reviveBase = director.LastReviveUpdate;
+                    _bStep = BodyStep.Revive; _bSince = now; _bItemSeen = ""; _bMenuSeen = "";
+                    break;
+                }
+                case BodyStep.Revive:
+                {
+                    var body = BodyOf(director, _victim);
+                    if (_revivedAt < 0 && director != null && director.LastReviveUpdate != _reviveBase && body is { Returning: true })
+                    {
+                        _revivedAt = now;
+                        float off = Flat(body.LiePoint - _lastHips);
+                        Verdict(off <= 4f, $"the revive gets up from where the body lay: gets up at {body.LiePoint:F1}, {off:F1} from its hips as it lay "
+                            + $"({Flat(body.LiePoint - _fallRoot):F1} from where it fell, {Flat(body.LiePoint - _rootAtBack):F1} from its root at the party's return)");
+                        BodyShot("aeon-ko-body-8-revived", s);
+                        _watchOpacity = false;
+                        break;
+                    }
+                    if (_revivedAt >= 0)
+                    {
+                        if (now - _revivedAt < 4.0) break;
+                        BodyShot("aeon-ko-body-9-up", s);
+                        _clipOn = false;
+                        _bStep = BodyStep.Done;
+                        StartCoroutine(FinishBody());
+                        return;
+                    }
+                    if (!s.World.Battle || m.BattleEnd.Open) { Finish(false, $"the battle ended before the revive ({PartyLine(s)})"); return; }
+                    if (now - _bSince > 90) { Finish(false, $"no revive within 90 s ({PartyLine(s)}, menu {_bItemSeen})"); return; }
+                    DriveRevive(host, s, now);
                     break;
                 }
             }
+        }
+
+        // ---- lane B519 -----------------------------------------------------------------------------------------------
+
+        private Vector3 _lastHips;
+        private bool _aeonOut;
+
+        private void Verdict(bool ok, string what)
+        {
+            _verdicts.Add($"{(ok ? "ok" : "FAILED")}: {what}");
+            Debug.Log($"ffx selftest aeon-ko: check {(ok ? "ok" : "FAILED")}: {what}");
+            if (!ok) _failed = true;
+        }
+
+        private static string Or(string s) => s.Length == 0 ? "none" : s;
+
+        private Vector3 LyingHips(RagdollDirector? director) => BodyOf(director, _victim)?.Rig is { } rig ? rig.Hips(1) : _lastHips;
+
+        private static int PushesOfAll()
+        {
+            int n = 0;
+            if (RagdollDirector.Instance is { } d) foreach (var b in d.Bodies) n += b.Pushes;
+            return n;
+        }
+
+        /// <summary>The director's own lines say what pushed a body: a run, the aeon's landing, a hit (and on whom).</summary>
+        private void OnLog(string message, string stack, LogType type)
+        {
+            if (_done || message == null || !message.StartsWith("ffx ragdolls: ", StringComparison.Ordinal)) return;
+            bool push = message.StartsWith("ffx ragdolls: push from ", StringComparison.Ordinal);
+            bool wave = message.StartsWith("ffx ragdolls: a wave from ", StringComparison.Ordinal);
+            if (!push && !wave) return;
+            string line = message.Length > 220 ? message.Substring(0, 220) : message;
+            if (message.Contains("(a run by "))
+            {
+                _kicks++;
+                if (_firstKick.Length == 0) _firstKick = line;
+                return;
+            }
+            if (message.Contains(" lands (its body "))
+            {
+                _landings++;
+                if (_firstLanding.Length == 0) _firstLanding = line;
+                if (push) _landPushed = true; else if (_landBase < 0) _landBase = PushesOfAll();
+                return;
+            }
+            int at = message.IndexOf(" on battler ", StringComparison.Ordinal);
+            if (!_aeonOut || at < 0 || !message.Contains(" hit of ")) return;
+            int end = at + 12;
+            while (end < message.Length && char.IsDigit(message[end])) end++;
+            int battler = int.TryParse(message.Substring(at + 12, end - at - 12), NumberStyles.Integer, CultureInfo.InvariantCulture, out int b) ? b : -1;
+            if (battler >= AeonPreviewPane.FirstAeon && battler < BattlerInfo.FirstMonster) _hitsOnAeon++; else _otherHits++;
+            if (_firstHit.Length == 0) _firstHit = line;
+            if (push) { _hitPushed = true; _hitAt = Time.realtimeSinceStartupAsDouble; }
+            else if (_hitBase < 0) _hitBase = PushesOfAll();
+        }
+
+        /// <summary>
+        /// Each frame of the body mode: whether the aeon is out, every lying body's drawing while watched (its root shown
+        /// and at full opacity; the game's own alpha and hiding of the fighter are counted beside it), the pushes a wave
+        /// gives later than its line, and the cost frames.
+        /// </summary>
+        private void BodyWatch(Snapshot s, StateView3D world, double now)
+        {
+            var aeon = FindAeon(s);
+            _aeonOut = aeon != null && GameStateView.Drawn(aeon);
+            var director = RagdollDirector.Instance;
+            if (BodyOf(director, _victim)?.Rig is { } lying) _lastHips = lying.Hips(1);
+            if (_landBase >= 0 && !_landPushed && PushesOfAll() > _landBase) _landPushed = true;
+            if (_hitBase >= 0 && !_hitPushed && PushesOfAll() > _hitBase) { _hitPushed = true; _hitAt = now; }
+            if (_costOn) SampleCost();
+            if (!_watchOpacity || director == null) return;
+            foreach (var body in director.Bodies)
+            {
+                if (body.Rig == null || body.Returning) continue;
+                var a = BattleHudView.ActorOf(s, body.Battler);
+                if (a == null || a.Slot != body.Slot) continue;
+                var root = world.ActorRoot(a.Slot);
+                bool active = root != null && root.gameObject.activeInHierarchy;
+                float alpha = active ? SampleActorAlpha(root) : 0f;
+                _heldFrames++;
+                if (a.Alpha < 0.99f || a.Hidden != 0 || !GameStateView.Drawn(a)) _gameFadedFrames++;
+                if (!active) _goneFrames++;
+                else if (alpha < 0.99f) _bFadedFrames++;
+                if (alpha < _leastOpacity) _leastOpacity = alpha;
+                if ((!active || alpha < 0.99f) && _firstFade.Length == 0)
+                    _firstFade = $"{body.Model.Name}#{body.Slot} at update {s.Update} (step {_bStep}): root shown {active}, opacity {alpha:F3}, "
+                        + $"game alpha {a.Alpha:F2}, hidden 0x{a.Hidden:x}, drawn {GameStateView.Drawn(a)}";
+            }
+        }
+
+        /// <summary>
+        /// <c>--aeon-ko-f7</c>: Classic while the aeon is out (the bodies go: Classic draws the game's own), then
+        /// Remastered again (the KO'd fall anew, kept in view). True while it holds the step.
+        /// </summary>
+        private bool F7Step(Snapshot s, RagdollDirector? director, double now)
+        {
+            if (!_landPushed && _f7Step == 0) return false;
+            switch (_f7Step)
+            {
+                case 0:
+                    if (!LiveLook.Set(true, "aeon-ko self-test")) { Verdict(false, "F7: the look is pinned (--look=); can't switch"); _f7Step = 3; return false; }
+                    _f7Step = 1; _f7At = now;
+                    return true;
+                case 1:
+                    if (now - _f7At < 2.0) return true;
+                    Verdict(director == null || director.Bodies.Count == 0, $"F7 to Classic mid-aeon: the bodies go ({director?.Bodies.Count ?? 0} left)");
+                    BodyShot("aeon-ko-body-f7-classic", s);
+                    LiveLook.Set(false, "aeon-ko self-test");
+                    _f7Step = 2; _f7At = now;
+                    return true;
+                case 2:
+                    if (BodyOf(director, _victim)?.Rig != null && now - _f7At > 2.0)
+                    {
+                        Verdict(true, $"F7 back to Remastered: the KO'd fall again ({director!.Bodies.Count} body(ies)) and stay in view");
+                        BodyShot("aeon-ko-body-f7-back", s);
+                        _f7Step = 3;
+                        return false;
+                    }
+                    if (now - _f7At > 10) { Verdict(false, "F7 back to Remastered: no body within 10 s"); _f7Step = 3; return false; }
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>The standing member's Item › Phoenix Down on the KO'd member, one settled press at a time.</summary>
+        private void DriveRevive(GameHost host, Snapshot s, double now)
+        {
+            var m = s.Menus;
+            var data = BattleData.Shared;
+            var list = data.View.List;
+            var text = data.Text;
+            if (text == null || Ui.Instance is not { } ui) return;
+            if (s.Messages.Count > 0) { if (now >= _bNextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _bNextTap = now + 0.45; return; }
+            if (m.BattleTarget.Open)
+            {
+                if (now - _bAimedAt > 1.5 && data.PickTarget is { } pick) { pick(_victim, true); _bAimedAt = now; }
+                return;
+            }
+            if (!ui.Battle.PanelOpen || m.BattleWindow == 0 || data.View.ActingActor != BattleView.NoActor || !list.Open) return;
+            if (now < _bNextTap || unchecked(s.Update - _tapAt) < 10) return;
+            string seen = $"{list.Actor}/{list.Depth}/{list.Cursor}/{list.Count}";
+            bool settled = seen == _bItemSeen;
+            _bItemSeen = seen;
+            _bNextTap = now + 0.35;
+            if (!settled) return;
+            string want = list.Depth >= 1 ? "Phoenix Down" : "Item";
+            int cell = -1;
+            for (int i = 0; i < list.Count && cell < 0; i++)
+                if (!list.Cells[i].Blank && !list.Cells[i].Locked && text.Kernel(list.Cells[i].Id) == want) cell = i;
+            int press;
+            if (cell < 0) press = list.Depth >= 1 ? Cancel : 0;
+            else press = list.Cursor != cell ? CommandList.Step(list.Cursor, cell, list.Columns, list.Count) : Confirm;
+            if (press == 0) { Debug.Log($"ffx selftest aeon-ko: body: no {want} for actor {list.Actor} at depth {list.Depth}"); return; }
+            host.TapUpdates(press, 2);
+            _tapAt = s.Update;
+            _bItemSeen = "";
+        }
+
+        private IEnumerator FinishBody()
+        {
+            Verdict(_heldFrames > 0 && _goneFrames == 0 && _bFadedFrames == 0,
+                $"the lying body was drawn at full opacity on every frame from the summon to the revive: {_heldFrames} frame(s), {_goneFrames} hidden, "
+                + $"{_bFadedFrames} faded (least {_leastOpacity:F3}; first {Or(_firstFade)}); the game hid or faded the fighter on {_gameFadedFrames} of them");
+            Verdict(_kicks > 0, $"a runner kicked the body ({_kicks} kick(s): {Or(_firstKick)})");
+            if (_clip != null)
+            {
+                _clip.Close();
+                double wait = Time.realtimeSinceStartupAsDouble + 10;
+                while (_clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                Debug.Log($"ffx selftest aeon-ko: clip: {_clip.Frames} frames ({_clip.Skipped} skipped, {_clip.Refused} refused) at {FrameRate} fps in {_clipDir}");
+            }
+            while (_shotBusy) yield return null;
+            Finish(!_failed, $"{_verdicts.Count} check(s), {(_failed ? "some FAILED" : "all ok")}: " + string.Join("; ", _verdicts));
+        }
+
+        // ---- lane B519: the cost while the aeon is out --------------------------------------------------------------
+
+        private void StartCost(RagdollDirector? director)
+        {
+            if (!_cost || _costOn) return;
+            _costOn = true;
+            if (director != null) { director.Measure = true; director.TakeCost(); }
+        }
+
+        private void StopCost(RagdollDirector? director)
+        {
+            if (!_costOn) return;
+            _costOn = false;
+            string own = "n/a";
+            if (director != null)
+            {
+                var (ms, most, frames, _, _) = director.TakeCost(out var split);
+                own = FormattableString.Invariant($"{ms:F3} ms a frame (most {most:F3}) over {frames} frame(s), Simulate {split.StepMs:F3}, follow {split.FollowMs:F3}, physics steps {split.Steps}");
+            }
+            Debug.Log($"ffx selftest aeon-ko: cost while the aeon is out ({(RagdollDirector.BeforeKoBodyStays ? "before B519" : "B519")}, {_cGap.Count} frames): "
+                + $"mainWork {CostStat(_cMain)}, render {CostStat(_cRender)}, gpu {CostStat(_cGpu)}, gap {CostStat(_cGap)}; ragdolls {own}");
+        }
+
+        private void StartCostRecorders()
+        {
+            _recMain = TryRecorder("CPU Main Thread Frame Time");
+            _recWait = TryRecorder("CPU Main Thread Present Wait Time");
+            _recGfxWait = TryRecorder("Gfx.WaitForPresentOnGfxThread");
+            _recRender = TryRecorder("CPU Render Thread Frame Time");
+            _recGpu = TryRecorder("GPU Frame Time");
+        }
+
+        private void DisposeCostRecorders()
+        {
+            if (_recMain.Valid) _recMain.Dispose();
+            if (_recWait.Valid) _recWait.Dispose();
+            if (_recGfxWait.Valid) _recGfxWait.Dispose();
+            if (_recRender.Valid) _recRender.Dispose();
+            if (_recGpu.Valid) _recGpu.Dispose();
+        }
+
+        private static ProfilerRecorder TryRecorder(string name)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name, 1); }
+            catch { return default; }
+        }
+
+        /// <summary>One frame: main-thread work less its waits for present, the render thread, the GPU, and the gap.</summary>
+        private void SampleCost()
+        {
+            _cGap.Add(Time.unscaledDeltaTime * 1000.0);
+            double m = _recMain.Valid && _recMain.Count > 0 && _recMain.LastValue > 0 ? _recMain.LastValue * 1e-6 : -1;
+            double wPresent = _recWait.Valid && _recWait.Count > 0 && _recWait.LastValue >= 0 ? _recWait.LastValue * 1e-6 : 0;
+            double wGfx = _recGfxWait.Valid && _recGfxWait.Count > 0 && _recGfxWait.LastValue >= 0 ? _recGfxWait.LastValue * 1e-6 : 0;
+            if (m > 0) _cMain.Add(Math.Max(0.0, m - Math.Max(wPresent, wGfx)));
+            if (_recRender.Valid && _recRender.Count > 0 && _recRender.LastValue > 0) _cRender.Add(_recRender.LastValue * 1e-6);
+            if (_recGpu.Valid && _recGpu.Count > 0 && _recGpu.LastValue > 0) _cGpu.Add(_recGpu.LastValue * 1e-6);
+        }
+
+        private static string CostStat(List<double> values)
+        {
+            if (values.Count == 0) return "n/a";
+            double sum = 0;
+            for (int i = 0; i < values.Count; i++) sum += values[i];
+            values.Sort();
+            double mean = sum / values.Count;
+            double p95 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)];
+            double p99 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.99 * values.Count) - 1)];
+            return FormattableString.Invariant($"{mean:F3} ms (p95 {p95:F3}, p99 {p99:F3})");
         }
 
         private static float Flat(Vector3 d) { d.y = 0; return d.magnitude; }
@@ -707,6 +1120,8 @@ namespace FFXU.Runtime
         {
             if (_done) return;
             _done = true;
+            _clipOn = false;
+            if (_costOn) StopCost(RagdollDirector.Instance);
             Debug.Log($"ffx selftest aeon-ko: {(ok ? "PASS" : "FAIL")} — {detail}");
             SelfTestExit.Quit(ok ? 0 : 1);
         }
