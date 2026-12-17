@@ -119,6 +119,80 @@ namespace FFXU.Tests
             Assert.That(CameraModes.EnterHolds(battleFree: true), Is.False, "battle: still running after F");
         }
 
+        /// <summary>Records every hold the free camera asks of the game, as GameHost.HoldPause would count it.</summary>
+        private sealed class RecordingHost : IFreeCamPauseHost
+        {
+            public readonly System.Collections.Generic.List<bool> Calls = new();
+            private readonly System.Collections.Generic.HashSet<object> _holders = new();
+            public bool Paused => _holders.Count > 0;
+            public bool HoldPause(object owner, bool on)
+            {
+                Calls.Add(on);
+                return on ? _holders.Add(owner) : _holders.Remove(owner);
+            }
+        }
+
+        [Test]
+        public void FieldFOnThenFOffHoldsThenLetsGo()
+        {
+            var host = new RecordingHost();
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: false);
+            Assert.That(host.Paused && pause.Holding, Is.True, "field: paused right after F");
+            pause.Leave(host);
+            Assert.That(host.Paused || pause.Holding, Is.False, "F off lets the game go");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, false }), "one hold, one release");
+        }
+
+        [Test]
+        public void FieldFOnPFOffStaysRunningAndReleasesOnce()
+        {
+            var host = new RecordingHost();
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: false);
+            Assert.That(pause.Toggle(host), Is.False, "P lets the game run");
+            Assert.That(host.Paused, Is.False, "running after P");
+            pause.Leave(host);
+            Assert.That(host.Paused, Is.False, "F off leaves it running");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, false }), "F off asked nothing more of the game");
+        }
+
+        [Test]
+        public void BattleFOnFOffNeverHoldsTheGame()
+        {
+            var host = new RecordingHost();
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: true);
+            Assert.That(host.Paused || pause.Holding, Is.False, "battle: not paused after F");
+            pause.Leave(host);
+            Assert.That(host.Calls, Is.Empty, "HoldPause is never called in a battle without P");
+        }
+
+        [Test]
+        public void BattlePPausesAndFOffLetsThatGo()
+        {
+            var host = new RecordingHost();
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: true);
+            Assert.That(pause.Toggle(host), Is.True, "P pauses the battle");
+            Assert.That(host.Paused, Is.True);
+            pause.Leave(host);
+            Assert.That(host.Paused, Is.False, "F off lets P's pause go");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, false }));
+        }
+
+        [Test]
+        public void AnotherOwnersHoldOutlivesFOff()
+        {
+            var host = new RecordingHost();
+            var esc = new object();
+            host.HoldPause(esc, true);
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: false);
+            pause.Leave(host);
+            Assert.That(host.Paused, Is.True, "the other owner's hold is not let go by F off");
+        }
+
         [Test]
         public void ThePausedToastShowsOnlyWhileFreeHoldsTheGame()
         {
