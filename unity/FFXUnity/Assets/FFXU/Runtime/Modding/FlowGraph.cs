@@ -185,7 +185,9 @@ namespace FFXU.Modding
                 }
             }
 
-            // centre each row in the canvas, so a lone node (a root, a fallback) sits in the middle
+            // centre each row in the canvas, so a lone node (a root, a fallback) sits in the middle;
+            // a row that is wider than the canvas is squeezed by moving its nodes toward the middle,
+            // so nothing hangs off either edge (a squeezed gap reads as an overlap, never as boxes cut)
             for (int r = 0; r < rows; r++)
             {
                 float min = float.MaxValue, max = float.MinValue;
@@ -198,6 +200,17 @@ namespace FFXU.Modding
                 if (min > max) continue;
                 float shift = width * 0.5f - (min + max) * 0.5f;
                 foreach (var n in nodes) if (n.Row == r) n.Cx += shift;
+                if (max - min <= width - 2f * PadX) continue;
+                // squeeze: spread the row over the padded width with even gaps (they go negative past
+                // the fit point, so a too-wide row overlaps evenly instead of losing its outer boxes)
+                var inRow = new List<FlowNode>(8);
+                foreach (var n in nodes) if (n.Row == r) inRow.Add(n);
+                inRow.Sort((a, b) => a.Cx.CompareTo(b.Cx));
+                float sumW = 0f;
+                foreach (var n in inRow) sumW += n.W;
+                float gap = inRow.Count > 1 ? (width - 2f * PadX - sumW) / (inRow.Count - 1) : 0f;
+                float cursor = PadX;
+                foreach (var n in inRow) { n.Cx = cursor + n.W * 0.5f; cursor += n.W + gap; }
             }
             foreach (var n in nodes) n.Cy = rowY[n.Row];
             g.Width = width;
