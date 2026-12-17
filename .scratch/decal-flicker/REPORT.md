@@ -189,7 +189,8 @@ ids and the follow-ups are in `REVIEW.md` beside this file. What the text above 
 
 ### Round-5 sections, verbatim from a71c8eac3
 
-## (0) The pulse, measured (the lead's two questions)- **Was the mask built on a dim frame?** Partly. The after column's earlier mask (2146 px) was caught
+## (0) The pulse, measured (the lead's two questions)
+- **Was the mask built on a dim frame?** Partly. The after column's earlier mask (2146 px) was caught
   mid-fade and was genuine, but measurement then ran in the fully-off steady state. The before column's
   single-frame grabs caught 38 px and 0 px — that is why they failed. With the settle scan both columns
   catch the true bright peak: **246 cluster cells / 4960 px (after) and 246 / 4961 px (before)**, bbox
