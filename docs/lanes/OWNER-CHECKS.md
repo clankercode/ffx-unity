@@ -3270,6 +3270,14 @@ camera while the battle waits for a command; F again gives the menus back; P hol
 nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
 and the Battle free camera row say G; binding a Gameplay action to P is refused.
 
+### 467. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
+turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on
+swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each limb settled a little
+of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
+simulated sway, to compare. On land nothing changes.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
