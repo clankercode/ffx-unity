@@ -168,7 +168,7 @@ namespace FFXU.Modding
         private readonly Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>> _run;
         private readonly List<int> _rows = new List<int>();
         private Task<ArenaRegionRead>? _task;
-        private int _roomMap = -1;
+        private int _roomMap = -1, _roomKey;
         private bool _roomKnown, _tried, _pending;
         private int[] _monsters = new int[0];
         private IDictionary<int, string>? _names;
@@ -187,8 +187,14 @@ namespace FFXU.Modding
             return pending;
         }
 
-        /// <summary>Brings <paramref name="state"/>'s region up to date for its map. Call it every game update.</summary>
-        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language)
+        /// <summary>
+        /// Brings <paramref name="state"/>'s region up to date for its map. Call it every game update.
+        /// <paramref name="encounterMap"/> is the map number the game's own encounter lookup rolls by (lane B535:
+        /// <c>g_SaveData+4</c>, not the room's event map number), or &lt;= 0 while it is not known yet; then nothing
+        /// is asked. <paramref name="encounterMapKnown"/> says the runtime already checked this room and found no
+        /// encounter field there (a town, a boss room): the room settles known and empty, and stays that way.
+        /// </summary>
+        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language, int encounterMap, bool encounterMapKnown = false)
         {
             int map = state.Map;
             if (map != _roomMap)
@@ -196,21 +202,33 @@ namespace FFXU.Modding
                 // another room: the old room's region is not this one's, and its answer (if still on its way) is not either
                 _task = null;
                 _roomMap = map;
+                _roomKey = 0;
                 _roomKnown = false;
                 _tried = false;
                 _monsters = new int[0];
                 _names = null;
             }
-            if (map > 0 && !_roomKnown && !_tried && _task == null)
+            if (_roomKey == 0 && encounterMap > 0) _roomKey = encounterMap; // the room's encounter map arrived
+            if (!encounterMapKnown && encounterMap <= 0 && _task == null && !_roomKnown) { Resolve(state); return; }
+            if (encounterMapKnown && _roomKey == 0)
+            {
+                // checked, and no encounter field in this room: known, empty, asked for nothing
+                _roomKey = -1;
+                _roomKnown = true;
+                _monsters = new int[0];
+                _names = null;
+                _tried = true;
+            }
+            if (_roomKey > 0 && !_roomKnown && !_tried && _task == null)
             {
                 _tried = true;
-                try { _task = _run(() => reader.Read(map, gameDir, modsDir, language)); Observe(_task); }
+                try { _task = _run(() => reader.Read(_roomKey, gameDir, modsDir, language)); Observe(_task); }
                 catch (Exception) { _task = null; } // the read could not be started: unknown in this room
             }
             if (_task is { IsCompleted: true } task)
             {
                 _task = null;
-                if (task.Status == TaskStatus.RanToCompletion && task.Result is { Ok: true } read && read.Map == map)
+                if (task.Status == TaskStatus.RanToCompletion && task.Result is { Ok: true } read && read.Map == _roomKey)
                 {
                     _roomKnown = true;
                     _monsters = read.Monsters ?? new int[0];
@@ -226,6 +244,7 @@ namespace FFXU.Modding
             if (_roomMap < 0 && _task == null && !state.ArenaRegionKnown && state.ArenaRegionRows.Count == 0 && state.ArenaRegionNames.Count == 0) return;
             _task = null;
             _roomMap = -1;
+            _roomKey = 0;
             _roomKnown = false;
             _tried = false;
             _monsters = new int[0];
@@ -275,7 +294,8 @@ namespace FFXU.Modding
 
     /// <summary>
     /// Reads a room's random encounters with the enemy editor's reads of the game folder (file reads through the
-    /// native library, safe off the main thread; the editor itself loads the same way).
+    /// native library, safe off the main thread; the editor itself loads the same way). The map asked for is the
+    /// battle-map number the game's encounter lookup rolls by (lane B535), never the room's event map number.
     /// </summary>
     public sealed class ArenaRegionReader : ArenaRegionTracker.IReader
     {
