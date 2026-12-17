@@ -232,11 +232,12 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The FFXU action that holds <paramref name="scan"/> outside camera modes (so no game action may be
-        /// bound to it), or null.</summary>
+        /// bound to it), or null. Lane B520 item 2: the pause key counts too — while Free is drawn it is withheld
+        /// from the game, so a game action bound to it would never read it there and would warn here.</summary>
         internal static string? GameConflict(UserSettings prefs, int scan)
         {
             foreach (var info in Table)
-                if (info.Scope == FfxuScope.Always && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
+                if ((info.Scope == FfxuScope.Always || info.Action == FfxuAction.PauseGame) && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
             foreach (Key key in FixedKeys)
                 if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
             foreach (var e in ModKeys.Entries) // lane B91
