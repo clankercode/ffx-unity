@@ -576,6 +576,18 @@ the camera and each drawn actor's renderers (on, visible, viewport box, material
 `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
 with the game's own cards.
 
+**Decal flicker probe (lane B503).** `--selftest-decal-flicker=DIR` (dev builds) counts z-fighting around a coplanar
+decal as flickering pixels while a camera pans past it: a pixel counts when it moves more than 8/255 in a channel
+between consecutive frames, inside a 192×192 crop centred on the decal point. `--flicker-warp=MAP[:ENT]` jumps first
+(a map number or room code, e.g. `omeg00`), `--flicker-at=x,y,z` is the decal point in Unity scene space (omeg00's
+glyph wall: `-608,-323,492`), `--flicker-eye=x,y,z` sets the close-up direction's reference eye. `--flicker-mode=third`
+(default) pans FFXU's own Third camera (the own-mode near rule, zoom with `--flicker-zoom=F`, two half-sweeps of
+`--flicker-seconds=S` (3) seconds each); `--flicker-mode=closeup` holds `StateView3D.CloseUp` at exact distances
+(`--flicker-dists=7,15,27`), which draws through the game camera (the game-near rule). `DIR/counts.tsv` has one row
+per frame (near/far plane of the drawn camera, the decal's viewport position and view distance, flickering pixels),
+`DIR/summary.tsv` the per-clip mean/peak and near planes seen, `DIR/crops/` every 20th crop as a jpg. PASS = every
+clip finished; the numbers are the finding.
+
 **Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
 the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
 faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
