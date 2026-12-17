@@ -400,7 +400,6 @@ namespace FFXU.Runtime.RoomMap
             }
             return sb.ToString();
         }
-        internal Rect LiveBaseViewport => _live.BaseViewport;
         internal bool FogPassActive => _fogActive;
         internal bool FogAnimating => _fogActive && !_fogClassicLook && _fogReveal != null && _fogReveal.IsAnimating;
         internal int FogPassDraws { get; private set; }
@@ -427,7 +426,6 @@ namespace FFXU.Runtime.RoomMap
             public MapPose BasePose;
             public float BasePlane, BaseExtent;
             public int BaseWidth, BaseHeight;
-            public Rect BaseViewport;
             /// <summary>Lane B129 (the still's cache): <see cref="TextureChanges"/> and <see cref="SceneSignature"/> when the
             /// base was drawn (the minimap may have taken a texture change first; a room part may have moved or been hidden).</summary>
             public int BaseTextures = -1, BaseScene, BaseFogVersion = -1;
@@ -813,7 +811,7 @@ namespace FFXU.Runtime.RoomMap
             _hasField = false; FloorTriangles = 0; _live.HasBase = _still.HasBase = _still.HasPicture = false;
             _fade = new Vector4(1e6f, 1e6f, 2e6f, 1e6f);
             _walkBounds = g?.Bounds; // lane B501: the fog volume's height range follows the walk mesh
-            _fogWallsReady = false;
+            _fogWallsReady = false; _fogGrowLogged = false;
             if (g == null || g.FloorIndices.Length == 0) return;
             FloorTriangles = g.FloorIndices.Length / 3;
             _floorMesh = new Mesh { name = "Map floor", hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
@@ -941,6 +939,14 @@ namespace FFXU.Runtime.RoomMap
             return invalidate || FogAnimating;
         }
 
+        private static void GrowToBounds(Bounds? bounds, ref float x0, ref float x1, ref float z0, ref float z1)
+        {
+            if (!bounds.HasValue || !float.IsFinite(bounds.Value.size.x) || !float.IsFinite(bounds.Value.size.z)) return;
+            x0 = Mathf.Min(x0, bounds.Value.min.x); x1 = Mathf.Max(x1, bounds.Value.max.x);
+            z0 = Mathf.Min(z0, bounds.Value.min.z); z1 = Mathf.Max(z1, bounds.Value.max.z);
+        }
+        private bool _fogGrowLogged; // the grown-past-the-grid log line, once per room
+
         /// <summary>
         /// Lane B501 (map-fog-walls): fills the fog volume's meshes from <paramref name="bitmap"/> — the vertical
         /// walls on the revealed/unrevealed cell edges (4 verts / 2 tris each) and the room-top quad covering the
@@ -956,18 +962,19 @@ namespace FFXU.Runtime.RoomMap
             // the volume's footprint: the grid grown to the room's geometry bounds (xz; the walk shell and the
             // room shell both count — "walk or wall geometry")
             float x0 = rect.x, x1 = rect.x + size, z0 = rect.y - size, z1 = rect.y;
-            foreach (var bounds in new[] { _walkBounds, RoomShell })
-            {
-                if (!bounds.HasValue || !float.IsFinite(bounds.Value.size.x) || !float.IsFinite(bounds.Value.size.z)) continue;
-                x0 = Mathf.Min(x0, bounds.Value.min.x); x1 = Mathf.Max(x1, bounds.Value.max.x);
-                z0 = Mathf.Min(z0, bounds.Value.min.z); z1 = Mathf.Max(z1, bounds.Value.max.z);
-            }
+            GrowToBounds(_walkBounds, ref x0, ref x1, ref z0, ref z1);
+            GrowToBounds(RoomShell, ref x0, ref x1, ref z0, ref z1);
             MapFog.BuildVolumeWalls(bitmap, rect.x, rect.y, cellSize, _fogBottomY, _fogTopY, _fogWalls);
             MapFog.BuildVolumeRim(bitmap, rect.x, rect.y, cellSize, x0, x1, z0, z1, _fogBottomY, _fogTopY, _fogWalls);
             _fogWallsRect = rect;
-            if (x0 < rect.x - 1e-3f || x1 > rect.x + size + 1e-3f || z0 < rect.y - size - 1e-3f || z1 > rect.y + 1e-3f)
+            bool grown = x0 < rect.x - 1e-3f || x1 > rect.x + size + 1e-3f || z0 < rect.y - size - 1e-3f || z1 > rect.y + 1e-3f;
+            // logged once per room (the walls rebuild on every reveal step), not on every rebuild
+            if (grown && !_fogGrowLogged)
+            {
+                _fogGrowLogged = true;
                 Debug.Log($"ffx map fog volume: geometry extends past the grid by west={rect.x - x0:F0} east={x1 - (rect.x + size):F0} "
                     + $"south={(rect.y - size) - z0:F0} north={z1 - rect.y:F0} (grown to the room's bounds)");
+            }
 
             _fogVerts.Clear(); _fogNormals.Clear(); _fogUvs.Clear(); _fogIndices.Clear();
             for (int i = 0; i < _fogWalls.Count; i++)
@@ -1288,7 +1295,6 @@ namespace FFXU.Runtime.RoomMap
             t.BasePlane = f.Pose.Target.y;
             t.BaseExtent = f.Extent;
             t.BaseWidth = w; t.BaseHeight = h;
-            t.BaseViewport = viewport;
             t.HasBase = true;
         }
 
