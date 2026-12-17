@@ -1,8 +1,8 @@
 land with follow-ups
 
 Review of lane B500 (`lane/release-checks-2`; the lane was ready at 5bf5b2477, report 8b9a99b95). glm-5.4, medium,
-2026-12-17. `ffxu-dev` is merged: at the start, and again after B496 landed (d4763676d); both were clean, the second
-is 25ec1393a (13 files, none of them this lane's).
+2026-12-17. `ffxu-dev` is merged three times, each clean: at the start, after B496 landed (25ec1393a), and a last
+time as it moved again (558f94c8a, one brief file). No file of this lane's met a change on `ffxu-dev`.
 Nothing here ran `tools/release.sh`, a player or `--publish` (the brief: none needed). The evidence is the reading of
 every changed line of `tools/release.sh`, the two tests, and a scratch harness (not committed) that drives the real
 `run_check` with a stand-in `tools/xleft.sh`: 13 cases, re-run on the merged tree.
@@ -129,7 +129,7 @@ check reads, as the overdrive and menu-open checks do. The deviation is right.
    report says so too.
 7. `tools/tests/test_release_checks_table.sh` now takes about 6 s (the busy-box case sleeps 5 s once).
 
-## Checks (after the second merge, from the worktree root)
+## Checks (after the last merge, from the worktree root)
 
 - `bash -n tools/release.sh`: OK.
 - `bash tools/tests/test_release_checks_table.sh`: `release checks table test: PASS (5 cases)`.
@@ -143,5 +143,7 @@ check reads, as the overdrive and menu-open checks do. The deviation is right.
 - 3a393b352 fix: a verdict word stands alone (PASSING/FAILED lines are detail lines)
 - 0773e6b35 docs: the checks' hosts and slots, save-editor's times, a verdict word stands alone
 - 25ec1393a Merge branch 'ffxu-dev' into lane/release-checks-2
+- 93114d5e3 review(release-checks-2): land with follow-ups (this file)
+- 558f94c8a Merge branch 'ffxu-dev' into lane/release-checks-2
 
 Not verified: anything on a box (no player run); shellcheck (not installed); the check's time on x-left.
