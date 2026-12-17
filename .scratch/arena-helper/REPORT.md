@@ -1,4 +1,4 @@
-ready f4c6caed8
+ready a9931ae39
 
 # B506 arena-helper — REPORT
 
@@ -41,6 +41,29 @@ battle effects. Everything below is what was verified and how; anything not run 
     to 220x160 at 0,56` (the pre-fix player landed at 268x420 — see the matrix4 story), each
     run's `run-*.log` first line names `synced from f4c6caed8`, and all 6 pictures per run were
     fetched (24 files, one per stamp under `.scratch/xleft/<STAMP>/data/arena-shots/`).
+  - Sent-back round vs 241140ea6 + 5b88d8ded (matrix6, cost 0, devsave 82): EditMode
+    `ArenaHelper` filter 15/15 leaves PASS twice — clean run unity-EditMode.zYrCD31A.xml
+    (top-level result=Passed) and, after the min_height bump, unity-EditMode.JUOQbJet.xml
+    (all 15 leaves passed, failed=0; that run's top-level Failed(Child) is the
+    RealDataIsolation fixture TearDown Inconclusive: a foreign live player PID 2496191 held
+    the real data folder — the known environmental artifact, not a failure; it was still
+    running, so a lone rerun could not clear it and none was taken). Counter runs 4/4 PASS
+    (each logs the full keeper name, the chip sizing to its text, the agency hidden, 4
+    pictures): stamps m6-cnt-1280-rem 20261218-013402-2765622, m6-cnt-1280-cla
+    20261218-013510-2824563, m6-cnt-2974-rem 20261218-013621-2883391, m6-cnt-2974-cla
+    20261218-013739-2938708. Window runs 4/4 FAIL as evidence the minimum had to grow —
+    every run logged `only 2 card rows fit at the minimum 220x200` (m6-win-1280-rem
+    20261218-013904-3001921, m6-win-1280-cla 20261218-013929-3024869, m6-win-2974-rem
+    20261218-013953-3043664, m6-win-2974-cla 20261218-014018-3064305): the live font renders
+    card rows taller than the editor did, identically at both sizes and in both looks.
+  - Min-height fix round vs a9931ae39 (min_height 200→260 in 1ce16bfc0; matrix7, window specs
+    only — counter.lua is untouched by the fix, so the m6 counter PASSes stand): window runs
+    4/4 PASS, identical line each: `window 260x320 → 460x420 → clamped 220x120 at (0,56), 4
+    card rows fit at the minimum 200x260, tabs species+creations active, first region card 4
+    fiend rows`. Stamps: m7-win-1280-rem 20261218-022337-1126787, m7-win-1280-cla
+    20261218-022402-1152201, m7-win-2974-rem 20261218-022428-1173851, m7-win-2974-cla
+    20261218-022455-1198645; 6 pictures fetched per run (24 files), each run's log-scan ok
+    (0 exception/error lines).
   - Cost numbers: none measured — the live self-tests print no rate/cost columns and this lane
     made no frame-time claims; `--arena-cost=6` is the counter runs' run-cost knob, not a
     measured cost.
@@ -58,6 +81,9 @@ battle effects. Everything below is what was verified and how; anything not run 
   rerun — logged here, no code change.
 - `ModdingTests.NativeCapsStopHugeAllocationsAndPatternDos` is the known timing flake (RULES): rerun
   alone if it is the only failure.
+- Live vs editor row height: the EditMode 3-rows test passed at min_height 200 while all four
+  live window runs fit only two — the runtime font renders card rows taller than the editor's
+  panel; the live runs set the rule and the minimum grew to 260 (1ce16bfc0).
 - mark_color: the mod's dimmed rows now carry the gold/"muted" color after the review fix (the first
   draft used an orange hex the UI didn't render as intended).
 - Wrapper fetch bug (lane-local run-matrix.sh, found before the final matrix): its fetch line
@@ -221,12 +247,50 @@ battle effects. Everything below is what was verified and how; anything not run 
   included); `ArenaHelper` 12/12 (XML lCqzWPZL). Matrix5 proved it live: all 4 window runs vs
   the f4c6caed8 player PASS with `resized to 460x420 at 0,56` in the log (see Checks run).
 
+## The maca01 report (2026-12-17): another region's list inside the Lake Macalania Agency
+
+The owner's build 231 listed Raldo, Mi'ihen Fang, Ipiria, Floating Eye, Dual Horn, Vouivre,
+White Element, Bomb (Mi'ihen's own capture list) under "Captures here" *inside* the agency.
+Probe over the original btl.bin + FFX.exe capture table:
+
+- **No btl.bin field is named `maca01`.** Only `maca00`/`maca02`/`maca03` exist (field 40/44/43,
+  PS2 map bytes 330/332/333) and none rolls random encounters. The agency's room id (215) simply
+  has no encounter data.
+- **Build 231's map-byte read matched by coincidence.** btl.bin's map bytes are the PS2 battle
+  numbering, unrelated to the game's room ids; field 23 (`mihn05`, Mi'ihen New Road, block 21
+  shared with `mihn04`) carries map byte 215. The old read therefore resolved the agency to
+  Mi'ihen's fiends — the exact list the owner saw. The lane's fix keys fields by the PS2 field
+  name (a name-front prefix rule over the room's level path), so a level room never consults
+  the map byte.
+- **Rule (b) picked: hide.** A room whose read holds no capturable fiend (shops, agencies, inns;
+  boss-only rooms) resolves with area 0 and the counter chip hides; the Arena window is only
+  ever opened by the player. Nothing of the outside is shown inside — no indoor→outdoor room
+  graph is invented, the game's own data decides. The counter self-test now visits maca01
+  (map 215) and fails if anything shows: it logs `hidden at the agency (map 215 maca01)` and
+  takes the `<TAG>-counter-agency` picture.
+- **The census caught a real second class: cross-area stragglers.** `mihn04` (block 21) rolls
+  Mi'ihen's 8 own fiends *plus the Thunder Plains Thunder Flan* (0x011, listed area 7) — the
+  game attributes each capture to the fiend's own row, so a room must not be named by one
+  row's area. The old lowest-row rule would misname 5 rooms (a straggler whose area sits
+  earlier in the list names the whole room). `ArenaRegion.ResolveInto` now takes the strict
+  majority of the room's capturable fiends' areas (ties: the earliest row, which the census
+  keeps impossible).
+- **All-rooms census** (`census_encounter_rooms_map_to_the_majority_area_of_their_fiends`,
+  native, over the original btl.bin + exe capture table): 45 encounter fields of 54 roll-capable
+  each map to a strict-majority area; 9 boss-only rooms (`azit03 hiku02 hiku05 bvyt00 bvyt09
+  stbv00 stbv01 dome00 tori00`) have no capturable fiends and hide; 5 were misnamed by the old
+  lowest-row rule. Every formation file of every rolling group reads; the census fails on any
+  unreadable file, any tie, or any room whose region is not its fiends' majority.
+
 ## Pictures (I don't read images — the lead checks them)
 
 Each matrix run fetches its shots to `.scratch/xleft/<STAMP>/data/arena-shots/` (tag = the run's
 first field). Filenames are deterministic from the self-test; what each should show:
 
-Counter runs (cnt-*), 3 pictures each:
+Counter runs (cnt-*), 4 pictures each:
+- `<tag>-counter-agency` — the Lake Macalania Agency (map 215 maca01, the 2026-12-17 report):
+  no chip anywhere under the minimap and no capture window (rule (b): indoor no-encounter
+  rooms hide).
 - `<tag>-counter-start` — the town start room (map 223): the counter chip must NOT be visible
   anywhere under the minimap (outside the regions it hides — the run-2 bug drew "Area 0" here).
 - `<tag>-counter-region` — the region room (the counter leg probes the Mi'ihen Highroad rooms
@@ -241,7 +305,10 @@ Window runs (win-*), 6 pictures each, all over the Monster Arena (map 307):
   crash with the real native names.
 - `<tag>-window-large` — the same window after the host resize to 460x420 (grip clamp + remember
   path): content reflows, nothing clipped off-screen.
-- `<tag>-window-small2` — after a second resize to 220x160: min sizes hold, content clamps.
+- `<tag>-window-small2` — after a second below-minimum resize to 220x120 (clamps to the
+  200x260 minimum since 1ce16bfc0): min sizes hold, content clamps, three full card rows
+  still visible (live-verified at the new minimum by the m7 window runs; at the old 200
+  minimum only two runtime-rendered rows fit — see Checks run).
 - `<tag>-window-species` — the Species tab active (host tab click): species list.
 - `<tag>-window-creations` — the Creations tab active: creations list.
 - `<tag>-window-region` — back on Regions with the first area's card OPEN: its fiend rows listed.
