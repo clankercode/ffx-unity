@@ -3104,7 +3104,7 @@ namespace FFXU.Runtime.UI
                 if (used == 0 && held >= locks) continue;
                 if (_sb.Length != 0) _sb.AppendLine();
                 _sb.Append(used > 0 ? $"Lv.{level} Key ×{used}  (have {held}, {locks} locks left)"
-                    : $"Lv.{level} locks kept: {held} keys, {locks} locks");
+                    : $"Lv.{level} locks kept: {held} {(held == 1 ? "key" : "keys")}, {locks} {(locks == 1 ? "lock" : "locks")}");
             }
             Ui.Text(_fillLocks, _sb.Length == 0 ? "No keys needed" : _sb.ToString());
             Ui.Text(_fillReason, plan.Refusal.Length > 0 ? plan.Refusal : plan.Stop switch

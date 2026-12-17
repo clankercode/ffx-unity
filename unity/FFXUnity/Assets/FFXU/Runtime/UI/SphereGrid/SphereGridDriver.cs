@@ -1440,6 +1440,21 @@ namespace FFXU.Runtime.UI.SphereGrid
         private bool MatchesCheckpoint(SphereGridBoard board, int index) => _autoFill == null ||
             (board.CurrentChr == _autoFill.Chr && AutoFillPlan.Stamp(board, _autoFill.Chr) == _autoFill.Checkpoints[index]);
 
+        private bool MatchesPick(SphereGridBoard board, SphereGridMode mode)
+        {
+            if (_autoFill == null) return true;
+            if (mode == SphereGridMode.ConfirmMove)
+            {
+                // The game previews the destination in the character record before Yes.
+                // Require exactly that position and compare all other state to the origin.
+                return _sweepSubIsMove && _moveWalkConfirmed && board.CurrentChr == _moveChr
+                    && board.Characters[_moveChr].Node == _moveTarget
+                    && AutoFillPlan.Stamp(board, _moveChr, _moveFromNode) == _autoFill.Checkpoints[_sweepOpIndex];
+            }
+            return MatchesCheckpoint(board, _sweepOpIndex)
+                && (mode != SphereGridMode.ItemTarget || (!_sweepSubIsMove && board.SelectedSphereItem == _useItemId));
+        }
+
         private StepDecision StepSweep(SphereGridBoard board, SphereGridPanel? panel, SphereGridMode mode, double now)
         {
             // Loop allows immediately advancing to the next op when an op completes on the current observation.
@@ -1454,9 +1469,12 @@ namespace FFXU.Runtime.UI.SphereGrid
                          mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.ItemsPanel ||
                          mode == SphereGridMode.CommandPanel) &&
                         !(_useConfirmed && !_sweepSubIsMove && mode == SphereGridMode.ItemsPanel) &&
-                        (!MatchesCheckpoint(board, _sweepOpIndex) ||
-                         (mode == SphereGridMode.ItemTarget && board.SelectedSphereItem != _useItemId)))
+                        !MatchesPick(board, mode))
+                    {
+                        Tracer?.Invoke($"Changed in {mode}: chr={board.CurrentChr} at={board.Characters[_autoFill.Chr].Node} "
+                            + $"levels={board.Characters[_autoFill.Chr].SlvAvail} pending={board.PendingSlv} item={board.SelectedSphereItem:x}");
                         StopGoal("Grid changed during Auto-fill", now);
+                    }
                     StepDecision sub = _sweepSubIsMove
                         ? StepMove(board, panel, mode, now)
                         : StepUseSphere(board, panel, mode, now);
