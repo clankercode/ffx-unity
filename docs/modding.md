@@ -211,7 +211,7 @@ ffxu.ui.window("counter", {
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
-                             -- a second window on an anchor that already has one open steps aside (36 px toward
+                             -- a second window on an anchor that already has one open steps aside (40 px toward
                              -- the free side of the screen, again for each further window) so the window behind
                              -- still shows its title and its [×]; the step is clamped so the window stays on
                              -- screen. A dragged window stays. A framed window is opaque in both looks, so a

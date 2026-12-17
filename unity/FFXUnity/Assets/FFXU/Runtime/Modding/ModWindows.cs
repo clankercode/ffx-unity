@@ -20,7 +20,7 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class ModWindows
     {
-        internal static readonly Color Back = new Color32(13, 36, 45, 235), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
+        internal static readonly Color Back = new Color32(13, 36, 45, 255), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
             TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
             BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
@@ -380,8 +380,9 @@ namespace FFXU.Modding
             return new Translate(tx, ty);
         }
 
-        /// <summary>How far a later window on a taken anchor steps, in UI pixels. Enough to show the earlier title.</summary>
-        private const float CascadeStep = 28f;
+        /// <summary>How far a later window on a taken anchor steps, in UI pixels: more than a title bar (title 16 px +
+        /// its 4 px gap + 8 px of top padding) plus the [×], so the window behind keeps both on show (B464).</summary>
+        private const float CascadeStep = 40f;
 
         /// <summary>
         /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
@@ -766,6 +767,9 @@ namespace FFXU.Modding
                     var label = TextLabel(15, Muted);
                     var value = TextLabel(15, TextColor);
                     value.style.marginLeft = 16;
+                    // B464: the value gives up width (the label keeps its own) so a long value wraps inside the
+                    // window instead of running past its right edge
+                    value.style.flexShrink = 1;
                     value.style.unityTextAlign = TextAnchor.MiddleRight;
                     row.Add(label); row.Add(value);
                     return row;
@@ -1920,8 +1924,8 @@ namespace FFXU.Modding
     public static class ModWindowFrame
     {
         /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
-        /// <param name="opaque">Lead review B422: the window is over FFXU's Esc menu (a "pc_menu" window there): its panel
-        /// is opaque in both looks, since the HUD glass let a quarter of the page's text show through its rows.</param>
+        /// <param name="opaque">Kept from B422 (over FFXU's Esc menu). B464 makes every framed window opaque in both
+        /// looks: a see-through frame lets the window behind read through, so the parameter no longer changes the alpha.</param>
         public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false,
             bool opaque = false)
         {
@@ -1945,7 +1949,7 @@ namespace FFXU.Modding
                 root.RemoveFromClassList("ui-panel");
                 root.AddToClassList("blitz-card");
                 root.EnableInClassList("blitz-card-classic", classic);
-                st.backgroundColor = opaque ? (classic ? Color.black : (Color)new Color32(8, 20, 40, 255)) : new StyleColor(StyleKeyword.Null);
+                st.backgroundColor = classic ? Color.black : (Color)new Color32(8, 20, 40, 255);
                 st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
                 st.minWidth = width > 0 ? auto : new StyleLength(170);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
@@ -1958,14 +1962,14 @@ namespace FFXU.Modding
                 root.AddToClassList("ui-panel");
                 if (classic)
                 {
-                    st.backgroundColor = opaque ? Color.black : new Color(0f, 0f, 0f, 0.78f);
+                    st.backgroundColor = Color.black;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new Color(1f, 1f, 1f, 0.65f);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = 1f;
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 0f;
                 }
                 else
                 {
-                    st.backgroundColor = opaque ? ModWindows.BackOpaque : ModWindows.Back;
+                    st.backgroundColor = ModWindows.BackOpaque;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new StyleColor(StyleKeyword.Null);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);

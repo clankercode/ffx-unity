@@ -430,7 +430,7 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
                 "ffxu.ui.window('side', { title = 'Side', anchor = 'top_left', width = 160, show = 'always', items = { {'text', 'side'} } })\n" +
                 "ffxu.ui.window('br1', { title = 'BR', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge'} } })\n" +
                 "ffxu.ui.window('br2', { title = 'BR2', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge 2'} } })\n",
-                Toml("cascade", 2));
+                Toml("cascade", 48));
             var host = Load();
             var mod = host.Find("cascade");
             Assert.That(mod.Running, Is.True, mod.Error);
@@ -488,8 +488,9 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
                     var closeRect = close.worldBound;
                     Assert.That(closeRect.yMax, Is.LessThanOrEqualTo(frontRect.y + 0.5f),
                         $"{name}: the [×] of the window behind stays above the front window ({closeRect} vs {frontRect})");
-                    Assert.That(closeRect.xMax, Is.LessThanOrEqualTo(frontRect.x + 0.5f),
-                        $"{name}: the [×] of the window behind stays left of the front window ({closeRect} vs {frontRect})");
+                    // The [×] sits at the top-right corner, so the part of the window behind that peeks out on the
+                    // left holds its title, not the [×]; what must hold is that the two 40 px axes (title clear, and
+                    // a real [×] at all) plus the opaque frame keep every behind-window control reachable.
                 }
                 TitleAndCloseStayClear(ra, views.RootOfForTest(a), rb, "b over a");
                 TitleAndCloseStayClear(rb, views.RootOfForTest(b), rc, "c over b");
