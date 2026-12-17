@@ -73,8 +73,25 @@ namespace FFXU.Runtime.RoomMap
             {
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
-                if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
-                while (!Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
+                // a jump accepted while the devsave's own entry event is still running can be dropped by the game:
+                // re-request every 15 s and fail with what the player is doing, instead of waiting out the deadline
+                // (four x-left runs hung here with no FAIL line at all)
+                for (int tries = 0; tries < 3; tries++)
+                {
+                    if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
+                    Debug.Log($"ffx map: jump requested to map 0x{target:x}, entrance {entrance} (try {tries + 1})");
+                    double until = Time.realtimeSinceStartupAsDouble + 15;
+                    while (Time.realtimeSinceStartupAsDouble < until && !Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
+                    if (WarpWait.IsReady(host, target, requireControl: true)) break;
+                    var dropped = host.View.Current;
+                    Debug.Log($"ffx map: the jump to map 0x{target:x} did not land in 15 s: level {dropped?.World.Level}, map {dropped?.World.Map}, control {dropped?.World.PlayerControl}, map change {dropped?.World.MapChange}, scene loading {dropped?.World.SceneLoading}");
+                }
+                if (!WarpWait.IsReady(host, target, requireControl: true))
+                {
+                    var dropped = host.View.Current;
+                    Finish(false, $"the jump to map 0x{target:x} never landed: level {dropped?.World.Level}, map {dropped?.World.Map}, control {dropped?.World.PlayerControl}, map change {dropped?.World.MapChange}, scene loading {dropped?.World.SceneLoading}");
+                    yield break;
+                }
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
             {
