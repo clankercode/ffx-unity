@@ -119,7 +119,31 @@ as crystal ground, mounds (roots), crystal-wood trunks (stacked segments), cryst
 (`maca`) as ice ground and mounds; the leftover large props there are the bark walkways and crystal arches (built
 things, correctly not ground or plants). Kilika, Besaid and the Moonflow keep their green kinds. Two yellow-green
 ground textures (`djyt00`, `mihn05`) sit on the green rule's edge (hue 55) and read as grass.
+A bank of roots or rocks made of 40 or more welded pieces, each at least a metre tall and across and none of them
+a bare quad, is a mound too (`IsBank`): the spring's root banks (`mcfr03`, `mcfr04`, `mcfr12`, `mcfr13`) and a few
+Moonflow, Djose, Guadosalam and Calm Lands root banks; nothing in Kilika, Luca or the airship moved.
 `FloraRegions` picks a region's flora set from the room's region (`RoomGraphRegions`); only Macalania has one so far.
+
+### The Macalania set (`Look/Flora/FloraMacalania.cs`, `FloraCrystal.shader`)
+
+Five original faceted pieces, at most 48 triangles each, instanced: crystal-leaf ground cover (rosettes), tall
+crystal sprays, small luminous flowers, ice and crystal shards gathered at the walk mesh's edge, and motes drifting
+over the ground and still water. They grow only on the ground kinds the classifier names (crystal, ice, soil, rock,
+mounds), never on the walked floor. Density falls off near the path and the camera and rises at the sides and in the
+distance; ground far below the walk (mcfr00's lower forest floor, 10 m down) gets about a third. Towards the camera
+each rooted piece leaves once it would cover 12-24% of the view's height (its own share, by seed), so the foreground
+keeps a few small pieces and none stands between the camera and the path; a mote never grows past a spark of about 1%
+of the view and keeps 3-8 m clear of the lens. Colours come only from the room's own crystal and ground texture means
+(hue kept; a shard is never lighter than its ground); light from the ground's baked vertex colour, and every added
+light (glint, rim, tip glow) is scaled by that same baked light, so a piece in a dark hollow is never brighter than its
+place; sway from the room's wind (`FoliageWindTable`, calm in `mcfr`). The vines
+(`FloraVine.shader`) take the region's crystal tint (`_VineTint`): slender blades lit in luma only, never green, and
+a strand that would fill the view fades (`FloraViewFade`); Kilika's vines keep their look. Story rooms use no flag:
+the set reads only the room's geometry, so every visit to a room looks the same.
+
+Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-set=default` (the general flora
+in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per
+material: kind, facts, pieces). `--foliage-cost` adds a last `+crystal` phase in a room with a region set.
 
 ## Settings and flags
 

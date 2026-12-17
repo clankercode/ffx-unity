@@ -17,6 +17,17 @@ Shader "Hidden/FFXU/Look/FloraVine"
     // lane B404: a region's restyle (Macalania: crystal strands in the room's own crystal colour); w 0 = off
     float4 _VineTint;
     float3 VineTintHue() { return _VineTint.rgb / max(max(_VineTint.r, max(_VineTint.g, _VineTint.b)), 1e-3); }
+    static const float3 VineLuma = float3(.299, .587, .114);
+    // Restyled leaves are slender crystal blades: the atlas leaf (one half of the atlas each, centred on u .25 / .75)
+    // drawn 2.4 times narrower across the same card; what falls outside the narrowed leaf is cut.
+    float2 VineLeafUv(float2 uv)
+    {
+        if (_VineTint.w <= .5) return uv;
+        float centre = uv.x < .5 ? .25 : .75;
+        float du = (uv.x - centre) * 2.4;
+        clip(.235 - abs(du));
+        return float2(centre + du, uv.y);
+    }
 
     struct VineAttributes
     {
@@ -43,6 +54,9 @@ Shader "Hidden/FFXU/Look/FloraVine"
         float far = length(world - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
+        // lane B404: a restyled crystal strand never fills the camera's view (leaf cards <= 4.6 long); Kilika's
+        // vines keep their look
+        if (_VineTint.w > .5) fade *= FloraViewFade(world, 4.0);
 
         // Hanging vines & catenary arcs sway slowly (stiffness 0.72); in Kilika woods (_FoliageWind.z=0.10, calm=1)
         // this produces a subtle, serene sheltered-canopy drift with zero flutter.
@@ -55,7 +69,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
         if (isStem < .5)
             baseRgb = FoliageShade(baseRgb, world, n, i.wind.x, i.wind.y, 1, .52, .65);
         else if (_VineTint.w > .5)
-            baseRgb *= VineTintHue() * .62; // lane B404: a crystal strand in the room's own colour
+            baseRgb = dot(baseRgb, VineLuma) * VineTintHue() * .62; // lane B404: a crystal strand in the room's own colour
         else
             baseRgb *= float3(.36, .42, .20); // dark olive-woody vine stem
 
@@ -74,10 +88,10 @@ Shader "Hidden/FFXU/Look/FloraVine"
         float3 c = i.colour.rgb;
         if (i.colour.a < .5)
         {
-            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, VineLeafUv(i.uv));
             clip(t.a * i.fade - .40);
-            if (_VineTint.w > .5) // lane B404: the leaf's shading in the room's crystal colour, never the atlas green
-                c *= dot(t.rgb, float3(.299, .587, .114)) * 1.55 * VineTintHue();
+            if (_VineTint.w > .5) // lane B404: the leaf's light and shading in the room's crystal colour, never green
+                c = dot(c, VineLuma) * dot(t.rgb, VineLuma) * 1.55 * VineTintHue();
             else
                 c *= t.rgb * 1.24;
         }
@@ -97,7 +111,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
         SeeThroughClip(i.world, i.clip);
         if (i.colour.a < .5)
         {
-            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, VineLeafUv(i.uv));
             clip(t.a * i.fade - .40);
         }
         else
@@ -111,7 +125,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
         SeeThroughClip(i.world, i.clip);
         if (i.colour.a < .5)
         {
-            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, VineLeafUv(i.uv));
             clip(t.a * i.fade - .40);
         }
         else

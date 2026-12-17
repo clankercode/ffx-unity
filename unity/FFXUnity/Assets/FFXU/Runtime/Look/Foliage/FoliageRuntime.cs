@@ -1094,6 +1094,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var fromWalk = new List<float>?[matCount];
             var aboveWalk = new List<float>?[matCount];
             for (int i = 0; i < matCount; i++) { lo[i] = new Vector2(float.MaxValue, float.MaxValue); hi[i] = -lo[i]; }
+            var islands = new SceneIslands();
             var r = floor.FieldRect;
             for (int pi = 0; pi < setup.Parts.Count; pi++)
             {
@@ -1117,6 +1118,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         float len = n.magnitude;
                         if (len <= 0) continue;
                         allTris[mi]++;
+                        islands.Add(mi, a, b, c);
                         if (p.IsSky) skyTris[mi]++;
                         if (Mathf.Abs(n.y) > .7f * len) level[mi] += len * .5f;
                         lo[mi] = Vector2.Min(lo[mi], Vector2.Min(new Vector2(a.x, a.z), Vector2.Min(new Vector2(b.x, b.z), new Vector2(c.x, c.z))));
@@ -1136,6 +1138,7 @@ namespace FFXU.Runtime.Looks.Foliage
             for (int t = 0; t + 2 < fv.Length && t + 2 < floor.FloorColours.Length; t += 3)
                 if (floor.FloorColours[t].r == 0) walkArea += Vector3.Cross(fv[t + 1] - fv[t], fv[t + 2] - fv[t]).magnitude * .5f * m2;
 
+            var pieces = islands.Measure(matCount, m);
             var kinds = new SceneKind[matCount];
             var sources = new List<FloraMacalania.PaletteSource>();
             var census = new Dictionary<SceneKind, int>();
@@ -1161,6 +1164,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     AboveWalk = Median(aboveWalk[mi]),
                     WalkArea = walkArea,
                     LevelArea = level[mi] * m2,
+                    Islands = pieces[mi].Count,
+                    IslandHeight = pieces[mi].Height,
+                    IslandWidth = pieces[mi].Width,
+                    IslandTris = pieces[mi].Tris,
                 };
                 var kind = SceneClassifier.Classify(facts);
                 kinds[mi] = kind;
@@ -1243,7 +1250,11 @@ namespace FFXU.Runtime.Looks.Foliage
                             .Append(", up ").Append(output.MatMeasures[mi].UprightShare.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", aw ").Append(Median(aboveWalk[mi]).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
                             .Append(", fw ").Append(Median(fromWalk[mi]).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
-                            .Append(", level ").Append((level[mi] * m2).ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" m²)");
+                            .Append(", level ").Append((level[mi] * m2).ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" m²")
+                            .Append(", pieces ").Append(pieces[mi].Count).Append(" of ")
+                            .Append(pieces[mi].Height.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append('x')
+                            .Append(pieces[mi].Width.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" m, ")
+                            .Append(pieces[mi].Tris.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" tris)");
             output.RegionLog = line.ToString();
         }
 

@@ -31,12 +31,13 @@ namespace FFXU.Tests.EditMode
             return g;
         }
 
-        /// <summary>A level ground quad at height 0, facing up, white baked light.</summary>
-        private static FloraMacalania.Anchor Plane(float x0, float x1, float z0, float z1, SceneKind kind = SceneKind.GroundCrystal)
+        /// <summary>A level ground quad at height <paramref name="y"/> (0 = the walk floor), facing up, white baked light.</summary>
+        private static FloraMacalania.Anchor Plane(float x0, float x1, float z0, float z1, SceneKind kind = SceneKind.GroundCrystal,
+            float y = 0f)
         {
             return new FloraMacalania.Anchor
             {
-                Vertices = new[] { new Vector3(x0, 0, z0), new Vector3(x0, 0, z1), new Vector3(x1, 0, z1), new Vector3(x1, 0, z0) },
+                Vertices = new[] { new Vector3(x0, y, z0), new Vector3(x0, y, z1), new Vector3(x1, y, z1), new Vector3(x1, y, z0) },
                 Normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
                 Colours = null,
                 Triangles = new[] { 0, 1, 2, 0, 2, 3 },
@@ -296,6 +297,17 @@ namespace FFXU.Tests.EditMode
             }
             if (kind == FloraMacalania.Flower || kind == FloraMacalania.Mote)
                 Assert.AreEqual(1f, p.Colours.Max(c => c.b), 1e-4f, "petals and motes carry their own light");
+        }
+
+        [Test]
+        public void ALowerForestFloorFarBelowThePathGetsLess()
+        {
+            // a floor 10 m below the walk is seen from above: the budget goes to the path's own level first
+            int Count(float y) => Rooted(FloraMacalania.ComputeData(FloraSet.Macalania,
+                new[] { Plane(0, Width, 0, Width, SceneKind.GroundCrystal, y) }, Blue(), Field(), null, true)).Count();
+            int level = Count(0f), below = Count(-100f);
+            Assert.Greater(below, 0, "the lower floor still has some");
+            Assert.Less(below, level * .6f, "but far less than the path's level");
         }
     }
 }

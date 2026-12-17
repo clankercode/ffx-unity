@@ -113,9 +113,12 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>
         /// Mounds: lumpy (between level and upright), many triangles a piece, small, at the floor, and a texture that is
         /// not made: straight bands along one axis or a mirrored motif mean trim, rails or fittings (Luca, the airship).
+        /// A bank of roots or rocks built from many lighter pieces, each at least a metre across and tall, is a mound
+        /// too (the root banks of the Macalania spring, Moonflow's and Djose's roots).
         /// </summary>
         public const float MoundMinUpright = .3f, MoundMaxUpright = .8f, MoundMinIslandTris = 60f, MoundFloorReach = 6f,
             MoundMaxWidth = 30f, MoundMaxAxisStructure = .6f, MoundMaxMirrorSymmetry = .3f;
+        public const float MoundBankMinIslands = 40f, MoundBankMinIslandTris = 30f, MoundBankMinIslandSize = 1f;
         /// <summary>
         /// Ground: mostly level, at or below the walk floor's height (a lower forest floor or a valley is ground; a level
         /// surface far above the floor is a ledge or a roof). A cut material is ground only when almost nothing is cut
@@ -182,12 +185,17 @@ namespace FFXU.Runtime.Looks.Flora
                 return SceneKind.Trunk;
             if (!m.Cut && up >= MoundMinUpright && up <= MoundMaxUpright && iw <= MoundMaxWidth
                 && (f.WalkArea <= 0 || f.AboveWalk <= MoundFloorReach)
-                && (f.Islands == 0 || f.IslandTris >= MoundMinIslandTris)
+                && (f.Islands == 0 || f.IslandTris >= MoundMinIslandTris || IsBank(f))
                 && m.AxisStructure < MoundMaxAxisStructure && m.MirrorSymmetry < MoundMaxMirrorSymmetry)
                 return SceneKind.Mound;
             if (up >= WallUpright && ih >= WallMinHeight) return SceneKind.Wall;
             return SceneKind.Prop;
         }
+
+        /// <summary>A bank of many pieces, each a metre or more across and tall, and none of them a bare quad.</summary>
+        private static bool IsBank(in SceneMaterialFacts f) =>
+            f.Islands >= MoundBankMinIslands && f.IslandTris >= MoundBankMinIslandTris
+            && f.IslandHeight >= MoundBankMinIslandSize && f.IslandWidth >= MoundBankMinIslandSize;
 
         /// <summary>
         /// A sky dome, cloud layer or sky ceiling: the runtime's own sky test, a scrolling layer far wider than the walk
@@ -270,6 +278,128 @@ namespace FFXU.Runtime.Looks.Flora
             foreach (var e in Exceptions)
                 if (texturePath!.EndsWith(e.Key, StringComparison.OrdinalIgnoreCase)) { kind = e.Value; return true; }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// A material's connected pieces, as tools/scene-census.py counts them: triangles welded where their corners meet
+    /// (positions rounded to a centimetre), across every part that uses the material. The classifier reads a crystal
+    /// canopy of many small cards apart from a sky dome of a few big ones, and a bank of root lumps apart from one tall
+    /// cliff, by these. Pure (worker thread).
+    /// </summary>
+    public sealed class SceneIslands
+    {
+        /// <summary>One material's pieces: their count and the medians of height, widest span (metres) and triangles.</summary>
+        public struct Pieces
+        {
+            public int Count;
+            public float Height, Width, Tris;
+        }
+
+        private readonly Dictionary<(int, int, int, int), int> _corner = new Dictionary<(int, int, int, int), int>();
+        private readonly List<int> _parent = new List<int>();
+        private readonly List<int> _triMaterial = new List<int>();
+        private readonly List<int> _triCorner = new List<int>();
+        private readonly List<Vector3> _triMin = new List<Vector3>(), _triMax = new List<Vector3>();
+
+        /// <summary>Adds one world triangle (Unity units) of material <paramref name="material"/>.</summary>
+        public void Add(int material, Vector3 a, Vector3 b, Vector3 c)
+        {
+            int ia = CornerOf(material, a), ib = CornerOf(material, b), ic = CornerOf(material, c);
+            Union(ia, ib);
+            Union(ia, ic);
+            _triMaterial.Add(material);
+            _triCorner.Add(ia);
+            _triMin.Add(Vector3.Min(a, Vector3.Min(b, c)));
+            _triMax.Add(Vector3.Max(a, Vector3.Max(b, c)));
+        }
+
+        /// <summary>Per material (0 .. count-1): its pieces, lengths times <paramref name="toMetres"/>; 0 pieces for none.</summary>
+        public Pieces[] Measure(int materialCount, float toMetres)
+        {
+            var result = new Pieces[materialCount];
+            var island = new Dictionary<int, int>(); // root corner -> island slot
+            var tris = new List<int>();
+            var lo = new List<Vector3>();
+            var hi = new List<Vector3>();
+            var mat = new List<int>();
+            for (int t = 0; t < _triMaterial.Count; t++)
+            {
+                int root = Find(_triCorner[t]);
+                if (!island.TryGetValue(root, out int slot))
+                {
+                    slot = tris.Count;
+                    island[root] = slot;
+                    tris.Add(0);
+                    lo.Add(_triMin[t]);
+                    hi.Add(_triMax[t]);
+                    mat.Add(_triMaterial[t]);
+                }
+                tris[slot]++;
+                lo[slot] = Vector3.Min(lo[slot], _triMin[t]);
+                hi[slot] = Vector3.Max(hi[slot], _triMax[t]);
+            }
+            var heights = new List<float>[materialCount];
+            var widths = new List<float>[materialCount];
+            var counts = new List<float>[materialCount];
+            for (int s = 0; s < tris.Count; s++)
+            {
+                int mi = mat[s];
+                if (mi < 0 || mi >= materialCount) continue;
+                var size = hi[s] - lo[s];
+                (heights[mi] ??= new List<float>()).Add(size.y * toMetres);
+                (widths[mi] ??= new List<float>()).Add(Mathf.Max(size.x, size.z) * toMetres);
+                (counts[mi] ??= new List<float>()).Add(tris[s]);
+            }
+            for (int mi = 0; mi < materialCount; mi++)
+            {
+                if (counts[mi] == null) continue;
+                result[mi] = new Pieces
+                {
+                    Count = counts[mi].Count,
+                    Height = Median(heights[mi]),
+                    Width = Median(widths[mi]),
+                    Tris = Median(counts[mi]),
+                };
+            }
+            return result;
+        }
+
+        private int CornerOf(int material, Vector3 p)
+        {
+            // a centimetre is a tenth of a Unity unit
+            var key = (material, Mathf.RoundToInt(p.x * 10f), Mathf.RoundToInt(p.y * 10f), Mathf.RoundToInt(p.z * 10f));
+            if (_corner.TryGetValue(key, out int id)) return id;
+            id = _parent.Count;
+            _parent.Add(id);
+            _corner[key] = id;
+            return id;
+        }
+
+        private int Find(int i)
+        {
+            while (_parent[i] != i)
+            {
+                _parent[i] = _parent[_parent[i]];
+                i = _parent[i];
+            }
+            return i;
+        }
+
+        private void Union(int a, int b)
+        {
+            a = Find(a);
+            b = Find(b);
+            if (a == b) return;
+            if (a < b) _parent[b] = a; else _parent[a] = b;
+        }
+
+        /// <summary>The median, numpy's way (the mean of the middle two for an even count).</summary>
+        private static float Median(List<float> v)
+        {
+            FFXU.Runtime.Effects.FloatSort.Sort(v);
+            int n = v.Count;
+            return n == 0 ? 0f : (n % 2 == 1 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) * .5f);
         }
     }
 

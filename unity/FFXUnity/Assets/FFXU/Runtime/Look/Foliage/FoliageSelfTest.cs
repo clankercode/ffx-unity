@@ -1002,6 +1002,17 @@ namespace FFXU.Runtime.Looks.Foliage
                     ("+underwater", true,  false, false, true,  true,  true,  true,  true,  false),
                     ("+detail",     true,  false, false, true,  true,  true,  true,  true,  true),
                 };
+            // Lane B404: a room with a region set (Macalania's crystal pieces) measures it as one more phase, the set
+            // off in every phase before it.
+            bool wCrystal = foliage.CrystalOn;
+            bool crystalPhase = !r12 && wCrystal && foliage.CrystalCount > 0;
+            if (crystalPhase)
+            {
+                var withCrystal = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withCrystal, phases.Length);
+                withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
+                phases = withCrystal;
+            }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -1018,6 +1029,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
+                    if (crystalPhase) foliage.CrystalOn = k == phases.Length - 1;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1039,6 +1051,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
+            foliage.CrystalOn = wCrystal;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();
