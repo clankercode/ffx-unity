@@ -229,8 +229,11 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>One of the game's menus outside the battle's own windows is open.</summary>
         internal static bool GameMenuOpen(Snapshot s) => (s.Menus.MainMask & GameMenus) != 0;
 
-        /// <summary>Lane B497: whether the bar's Auto button is lit.</summary>
-        internal static bool AutoOn(bool free, int pick) => pick < 0;
+        /// <summary>
+        /// Lane B497: whether the bar's Auto button is lit: only while the game's own camera is picked (Auto) and the
+        /// battle's free camera has not taken it (<paramref name="free"/>: "Camera · free" is not Auto).
+        /// </summary>
+        internal static bool AutoOn(bool free, int pick) => pick < 0 && !free;
 
         /// <summary>
         /// Whether anything is drawn: the setting is on, a battle runs with its list read, nothing of the game's own is
