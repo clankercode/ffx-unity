@@ -234,6 +234,29 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>
+        /// Lane B511: the chain driver of <paramref name="shownModel"/> retargeted onto <paramref name="gameModel"/>'s
+        /// skeleton, by the field's one rule (<c>StateView3D.AttachX2Canonical</c> and, through <c>UI.MenuFigure</c>, every
+        /// menu): the rig map's <c>Cloth.*</c> and <c>Hair.*</c> chains (<see cref="BuildSpecsFromRigMap"/>: cloth authored
+        /// hanging drapes, cloth authored standing out is an ornament that keeps its shape, hair springs), and on another
+        /// character's motions the cloth chains no map names (<see cref="UnmappedClothSpecs"/>). <paramref name="rigView"/>
+        /// answers the body bones they keep out of. Null without a chain of two bones or more.
+        /// </summary>
+        internal static ClothChainDriver? CreateRetargeted(StateView3D.BoneDriver driver, string gameModel, string shownModel,
+            RigMap shownMap, RetargetRig rig, IReadOnlyList<ClassicLibrary.Part> parts, IRigView? rigView)
+        {
+            bool foreign = WalkModel.IsCrossCharacter(gameModel, shownModel);
+            var chainSpecs = BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f, ownMotions: !foreign);
+            // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
+            if (foreign)
+            {
+                var taken = new HashSet<int>();
+                foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
+                chainSpecs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken));
+            }
+            return Create(driver, rig, rigView, chainSpecs);
+        }
+
+        /// <summary>
         /// Discovers unmapped multi-bone helper chains on <paramref name="driver"/> (such as a ponytail, hair or cloth
         /// chain whose bones have <c>Slot &lt; 0</c> in <paramref name="rig"/>) and creates a driver for them.
         /// Single-bone end effectors (e.g. <c>HeadTop</c>, <c>LeftFingers</c>) stay rigidly under their mapped parent.

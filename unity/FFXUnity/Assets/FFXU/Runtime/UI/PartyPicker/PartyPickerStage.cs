@@ -115,7 +115,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             /// <summary>Lane B511: the hidden models last applied to <see cref="Instance"/>: the cut state belongs to the instance.</summary>
             public ulong HiddenApplied;
             public ReserveIdle.Clip? Clip;
-            public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
+            public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive;
+            /// <summary>Lane B511: the instance's parts may not be as <see cref="HiddenApplied"/> says (staged, re-staged, new detail meshes).</summary>
+            public bool PartsDirty;
             public bool IsSwapped => !string.Equals(GameModel, Model, StringComparison.OrdinalIgnoreCase);
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
@@ -253,7 +255,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
         private readonly Vector4[] _studioColours = new Vector4[3];
-        private readonly MaterialPropertyBlock _armBlock = new();
+        /// <summary>Lane B511: cuts and shows the figures' models (<see cref="HiddenParts.Apply"/>); the rules are <see cref="MenuFigure.PartsMask"/>.</summary>
+        private readonly HiddenParts _hidden = new();
 
         private GameObject? _stage;
         private RenderTexture? _canvas, _atlas;
@@ -1327,11 +1330,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.FollowOf = null;
             m.Follow.Clear();
             m.RetargetFollow.Clear();
-            m.ArmHidden = false;
+            m.PartsDirty = true;
             m.MirrorCull.Sync(model, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
             m.MirrorRevision = m.MirrorCull.LocalRevision;
             CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
+            ApplyParts(m, false);
             if (m.Draws.Count == 0) m.Failed = true;
             model.Root.SetActive(_open && InCells(m));
             HideFromWorld();
@@ -1398,6 +1402,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     m.MirrorRevision = m.MirrorCull.LocalRevision;
                     CollectDraws(m.Instance, m.Draws, m.Skins);
                     m.SkinRecalcActive = false;
+                    m.PartsDirty = true;
                     changed = true;
                 }
             }
@@ -1798,14 +1803,14 @@ namespace FFXU.Runtime.UI.PartyPicker
                 bool hasWeapon = PositionRetargetedGearPiece(m, m.Weapon, pts.Weapon);
                 PositionRetargetedGearPiece(m, m.Armour, pts.Armour);
                 if (hasWeapon) FollowRetargetedHolder(m, m.Weapon!, pts.Weapon.Element);
+                ApplyParts(m, false);
                 return;
             }
             var nativePts = PointsOf(m.Model);
             bool hasNativeWeapon = PositionGearPiece(m, m.Weapon, nativePts.Weapon);
             PositionGearPiece(m, m.Armour, nativePts.Armour);
             if (hasNativeWeapon) FollowHolder(m, m.Weapon!, nativePts.Weapon.Element);
-            if (string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase))
-                ApplyRikkuArmHide(m, hasNativeWeapon);
+            ApplyParts(m, hasNativeWeapon && string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool PositionRetargetedGearPiece(Member m, GearPiece? g, AttachSpec spec)
@@ -2296,31 +2301,18 @@ namespace FFXU.Runtime.UI.PartyPicker
             turn = boneRot;
         }
 
-        private void ApplyRikkuArmHide(Member m, bool hide)
+        /// <summary>
+        /// Lane B511: cuts away or shows <paramref name="m"/>'s models by the menus' one rule (<see cref="MenuFigure.PartsMask"/>):
+        /// the game's hidden models of its character (as the field shows it while its actor is in the room, else as the game's
+        /// menus show it) and, while <paramref name="clawOn"/>, Rikku's (c007) part 1 forearm (FFX's <c>MsHideArm(6, 1)</c>).
+        /// The cut is the instance's state, so it is written again for a re-staged instance or new detail meshes.
+        /// </summary>
+        private void ApplyParts(Member m, bool clawOn)
         {
-            if (m.ArmHidden == hide || m.Instance == null) return;
-            m.ArmHidden = hide;
-            foreach (var part in m.Instance.Parts)
-            {
-                var r = part.Renderer;
-                if (r == null) continue;
-                var ids = part.SubmeshModels;
-                for (int i = 0; i < ids.Length; i++)
-                {
-                    if (ids[i] != 1) continue;
-                    r.GetPropertyBlock(_armBlock, i);
-                    if (hide)
-                    {
-                        _armBlock.SetFloat(ThresholdId, HiddenParts.CutAll);
-                    }
-                    else
-                    {
-                        var mat = i < r.sharedMaterials.Length ? r.sharedMaterials[i] : null;
-                        _armBlock.SetFloat(ThresholdId, mat != null && mat.HasProperty(ThresholdId) ? mat.GetFloat(ThresholdId) : 0f);
-                    }
-                    r.SetPropertyBlock(_armBlock, i);
-                }
-            }
+            if (m.Instance == null) return;
+            ulong mask = MenuFigure.PartsMask(m.GameModel, m.Model, clawOn);
+            m.HiddenApplied = _hidden.Apply(m.Instance, mask, m.PartsDirty ? ~mask : m.HiddenApplied);
+            m.PartsDirty = false;
         }
 
         /// <summary>

@@ -10,15 +10,20 @@ namespace FFXU.Runtime.UI
 {
     /// <summary>
     /// Lane B511: a party member's model shown where the field does not pose it (the party chooser, the battle's reserve
-    /// portraits). Menus used to stage their own figures and two differed from the field: Auron showed both right arms
-    /// (the game hides one model) and wedding Yuna's back feathers hung straight down through her (the field keeps them
-    /// in their authored shape). Every menu builds its figure here, so one change of rule reaches all of them:
+    /// portraits), by the field's rules, so no menu figure differs from the character in the room. Menus used to stage their
+    /// own figures and two differed: Auron showed both right arms (the game hides one model) and wedding Yuna's back feathers
+    /// hung straight down through her (the field keeps them in their authored shape). Every menu builds its figure here, so
+    /// one change of rule reaches all of them:
     /// <list type="bullet">
     /// <item>bones: the model's <see cref="StateView3D.BoneDriver"/> and, for a swapped model, the retarget of the game
     /// model's motions onto it (<see cref="Animation.RetargetClipPose"/>);</item>
-    /// <item>cloth and hair: <see cref="Build"/> and <see cref="OnRig"/>, moved after each pose by <see cref="AfterPose"/>;</item>
+    /// <item>cloth and hair: a retargeted model gets the chain driver the field builds for it
+    /// (<see cref="Animation.ClothChainDriver.CreateRetargeted"/>), a battle holder its own field driver; a model on its own
+    /// skeleton is hung under gravity (<see cref="Build"/>): the field moves those chains with the game's cloth, which does
+    /// not run for a menu figure;</item>
     /// <item>parts: <see cref="PartsMask"/>, the game's hidden models, applied as the field applies them
-    /// (<see cref="HiddenParts.Apply"/>).</item>
+/// (<see cref="HiddenParts.Apply"/>); the loading screen's party pool, where a member stands on its own skeleton, cuts
+    /// the same ones (<see cref="StageParts"/>).</item>
     /// </list>
     /// The pose is the member's own idle loop (ReserveIdle): a menu has no game pose to read.
     /// </summary>
@@ -27,12 +32,15 @@ namespace FFXU.Runtime.UI
         /// <summary>The field drops a pose gap this long or more (its cloth clock): the chains hold, they do not jump.</summary>
         internal const float MaxStepSeconds = 0.25f;
 
+        /// <summary>The player's switch that shows every part of a model (settings flag <c>no-hidden-parts</c>).</summary>
+        private static readonly bool NoHiddenParts = GameSettings.Flag("no-hidden-parts");
+
         internal readonly StateView3D.BoneDriver Bones;
         internal readonly Animation.RetargetClipPose? Retarget;
         internal readonly Animation.RigMap? ShownMap;
         /// <summary>Chains moved here after each pose by the field's rule; null when the figure has none.</summary>
         internal readonly Animation.ClothChainDriver? Chains;
-        /// <summary>Bone chains hung straight down after each pose.</summary>
+        /// <summary>Bone chains hung straight down after each pose (a model on its own skeleton).</summary>
         internal readonly Transform[][] Hang;
         internal readonly PartyPicker.PartyPickerStage.BodyCapsule[] Body;
         internal readonly PartyPicker.PartyPickerStage.PosedCapsule[] BodyPosed;
@@ -65,26 +73,28 @@ namespace FFXU.Runtime.UI
             Animation.RigMap? shownMap = null;
             if (swapped && library != null)
                 retarget = Animation.RetargetClipPose.TryCreate(gameModel, model, bones, library, out shownMap);
-            return OnRig(gameModel, model, instance, bones, retarget, retarget?.Rig, shownMap, allBones,
-                PartyPicker.PartyPickerStage.ClothOnlyChains(instance, allBones));
+            return OnRig(gameModel, model, instance, bones, retarget, retarget?.Rig, shownMap,
+                PartyPicker.PartyPickerStage.ClothOnlyChains(instance, allBones), null);
         }
 
         /// <summary>
         /// A menu figure on a driver that exists: the party chooser's (<see cref="Build"/>) or a battle holder's own, posed
-        /// by <paramref name="retarget"/> (<paramref name="rig"/>) for its reserve portrait. <paramref name="extraHang"/> are
-        /// chain bones hung as well as the rig map's (<see cref="Build"/> passes the model's cloth-only chains).
+        /// by <paramref name="retarget"/> (<paramref name="rig"/>) for its reserve portrait. <paramref name="hang"/> are the
+        /// chains to hang when the field has no rule for the figure; <paramref name="fieldChains"/> is the field's own driver
+        /// of the holder, which the world keeps moving.
         /// </summary>
         internal static MenuFigure OnRig(string gameModel, string model, ClassicLibrary.Instance instance, StateView3D.BoneDriver bones,
             Animation.RetargetClipPose? retarget, Animation.RetargetRig? rig, Animation.RigMap? shownMap,
-            IReadOnlyDictionary<int, Transform> allBones, Transform[][] extraHang)
+            Transform[][] hang, Animation.ClothChainDriver? fieldChains)
         {
-            var hang = PartyPicker.PartyPickerStage.MergeChains(extraHang, rig != null && shownMap != null
-                ? Animation.RetargetClipPose.UnmappedRigChains(shownMap, allBones, bones, rig)
-                : Array.Empty<Transform[]>());
+            var chains = fieldChains;
+            if (chains == null && rig != null && shownMap != null)
+                chains = Animation.ClothChainDriver.CreateRetargeted(bones, gameModel, model, shownMap, rig, instance.Parts, new FigureRigView(bones, rig));
+            if (chains != null) hang = Array.Empty<Transform[]>();
             var body = hang.Length > 0
                 ? PartyPicker.PartyPickerStage.ClearOfChains(PartyPicker.PartyPickerStage.BodyCapsules(instance), hang)
                 : Array.Empty<PartyPicker.PartyPickerStage.BodyCapsule>();
-            return new MenuFigure(bones, retarget, shownMap, null, hang, body,
+            return new MenuFigure(bones, retarget, shownMap, chains, hang, body,
                 body.Length > 0 ? new PartyPicker.PartyPickerStage.PosedCapsule[body.Length] : Array.Empty<PartyPicker.PartyPickerStage.PosedCapsule>());
         }
 
@@ -109,15 +119,66 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// The parts of a menu figure to cut away, as the field cuts them: the game's hidden models of the character
-        /// (<paramref name="live"/>: its own actor's while it is in the room; null: the game's rule for a menu character),
-        /// Rikku's forearm (model 1) while her claw is on it (the game's <c>MsHideArm(6, 1)</c>), by the shown model's ids
+        /// (<paramref name="live"/>: its own actor's while it is in the room; null: the game's rule for a menu character,
+        /// <see cref="HiddenParts.MenuDefault"/>), Rikku's forearm (model 1) while her claw is on it (the game's
+        /// <c>MsHideArm(6, 1)</c>), by the shown model's ids
         /// (<see cref="Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask"/>).
         /// </summary>
         internal static ulong PartsMask(ulong? live, string gameModel, string visualModel, bool clawOn)
         {
-            ulong game = live ?? 0UL;
+            ulong game = live ?? HiddenParts.MenuDefault(gameModel);
             if (clawOn && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase)) game |= 1UL << 1;
             return Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(gameModel, visualModel, game);
         }
+
+        /// <summary>
+        /// <see cref="PartsMask(ulong?, string, string, bool)"/> for the character as the game has it now: its own actor's
+        /// parts while it is in the room (<see cref="StateView3D.LiveHiddenMask"/>), else the game's rule; nothing cut
+        /// while the player turned hidden parts off.
+        /// </summary>
+        internal static ulong PartsMask(string gameModel, string visualModel, bool clawOn) =>
+            PartsMask(NoHiddenParts ? 0UL : StateView3D.Instance?.LiveHiddenMask(gameModel), gameModel, visualModel, clawOn);
+
+        /// <summary>
+        /// A party member staged whole on its own skeleton (the loading screen's party pool) gets the cuts every menu
+        /// figure gets (<see cref="PartsMask"/>; a staged model holds no weapon, so no claw). Returns the mask, to hand
+        /// to <see cref="RestoreParts"/>.
+        /// </summary>
+        internal static ulong StageParts(HiddenParts hidden, ClassicLibrary.Instance instance, string gameModel,
+            string visualModel)
+        {
+            ulong mask = PartsMask(gameModel, visualModel, false);
+            if (mask != 0UL) hidden.Apply(instance, mask, ~mask);
+            return mask;
+        }
+
+        /// <summary>
+        /// Shows again what <see cref="StageParts"/> cut (<paramref name="mask"/>: what it applied, the bits
+        /// <see cref="HiddenParts.Apply"/> knows it set): the staged model goes back to its pool whole.
+        /// </summary>
+        internal static void RestoreParts(HiddenParts hidden, ClassicLibrary.Instance instance, ulong mask)
+        {
+            if (mask != 0UL) hidden.Apply(instance, 0UL, mask);
+        }
+    }
+
+    /// <summary>
+    /// Lane B511: the <see cref="IRigView"/> of a menu figure: its canonical bones by name, for the chain driver's body
+    /// collision (what the field's mapped view answers for a character in the room). Nothing else is asked of one: a menu
+    /// figure has no game pose, sockets or ragdoll.
+    /// </summary>
+    internal sealed class FigureRigView : ClassicRigView, IRigView
+    {
+        private readonly StateView3D.BoneDriver _driver;
+        private readonly RetargetRig _rig;
+
+        internal FigureRigView(StateView3D.BoneDriver driver, RetargetRig rig) : base(driver.InstanceRoot!.gameObject)
+        {
+            _driver = driver;
+            _rig = rig;
+        }
+
+        Transform? IRigView.Bone(string name) =>
+            _rig.ByName.TryGetValue(name, out int idx) && idx >= 0 && idx < _driver.BoneCount ? _driver.BoneTransform(idx) : null;
     }
 }

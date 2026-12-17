@@ -982,18 +982,9 @@ namespace FFXU.Runtime
                 : null;
             if (rig != null && shownMap != null)
             {
-                bool foreign = WalkModel.IsCrossCharacter(n.GameModel, n.Model);
-                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f,
-                    ownMotions: !foreign);
-                // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
-                if (foreign)
-                {
-                    var taken = new HashSet<int>();
-                    foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
-                    chainSpecs.AddRange(Animation.ClothChainDriver.UnmappedClothSpecs(driver, rig,
-                        Animation.ClothChainDriver.ClothSkinnedBones(n.Instance!.Parts, driver), taken));
-                }
-                n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
+                // lane B511: the menus build their figures' chains through this same rule (UI.MenuFigure)
+                n.ClothChains = Animation.ClothChainDriver.CreateRetargeted(driver, n.GameModel, n.Model, shownMap, rig,
+                    n.Instance!.Parts, n.MappedView);
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "
                     + $"cloth={n.Instance.Cloth.Count}, chains={n.ClothChains?.ChainCount ?? 0})");
@@ -2172,8 +2163,9 @@ namespace FFXU.Runtime
                     _reserveHolderNodes.Add(a.Slot);
                     if (!_noHiddenParts)
                     {
-                        ulong rMask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(
-                            n.GameModel, n.Model, ReserveHiddenMask(a.Slot, n.GameModel));
+                        // lane B511: the reserve portrait's parts by the menus' one rule (its actor is always in the battle)
+                        ulong rMask = UI.MenuFigure.PartsMask(_hidden.Mask(a.Slot), n.GameModel, n.Model,
+                            _reserveWeaponPlaced.Contains(a.Slot) && string.Equals(n.GameModel, "c007", StringComparison.OrdinalIgnoreCase));
                         n.HiddenApplied = _hidden.Apply(n.Instance!, rMask, n.HiddenApplied);
                     }
                     bool reserveStoneForce = n.StoneMeshSwaps != ClassicLibrary.MeshSwaps
@@ -2210,7 +2202,7 @@ namespace FFXU.Runtime
                             if (cache.RetargetClip != null)
                             {
                                 posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
-                                cache.Figure!.AfterPose((float)at);
+                                cache.Figure!.AfterPose(seconds);
                             }
                             else
                             {
@@ -4198,8 +4190,9 @@ namespace FFXU.Runtime
                 if (retargetClip != null && _library != null)
                 {
                     var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
-                    cache.Figure = UI.MenuFigure.OnRig(holder.GameModel, holder.Model, holder.Instance, holder.Bones, retargetClip, rig,
-                        shownMap, cache.AllBones, Array.Empty<Transform[]>());
+                    // lane B511: by the menus' one rule; the world already moves a holder that has the field's own driver
+                    cache.Figure = UI.MenuFigure.OnRig(holder.GameModel, holder.Model, holder.Instance, holder.Bones!, retargetClip,
+                        rig, shownMap, Array.Empty<Transform[]>(), holder.ClothChains);
                 }
             }
             return cache;
@@ -4216,19 +4209,6 @@ namespace FFXU.Runtime
                 target.SetLocalPositionAndRotation(p, r);
                 target.localScale = Vector3.one;
             }
-        }
-
-        /// <summary>
-        /// Lane B284: the models of reserve holder <paramref name="slot"/> to cut away: the game's hidden parts, and
-        /// Rikku's (c007) forearm, model 1, while her claw is on it (the game's <c>MsHideArm(6, 1)</c>, as
-        /// <see cref="UI.PartyPicker.PartyPickerStage"/> does).
-        /// </summary>
-        private ulong ReserveHiddenMask(ushort slot, string gameModel)
-        {
-            ulong mask = _hidden.Mask(slot);
-            if (_reserveWeaponPlaced.Contains(slot) && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
-                mask |= 1UL << 1;
-            return mask;
         }
 
         /// <summary>

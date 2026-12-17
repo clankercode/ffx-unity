@@ -36,10 +36,23 @@ namespace FFXU.Tests.MenuModels
             smrGo.transform.SetParent(root.transform, false);
             var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
             smr.sharedMesh = mesh;
+            smr.sharedMaterials = new[] { Skin, Skin, Skin }; // a renderer keeps per-material blocks only for materials it has
             smr.bones = new[] { head, hips, feet };
             var inst = new FFXU.Runtime.ClassicLibrary.Instance(root);
             inst.Parts.Add(new FFXU.Runtime.ClassicLibrary.Part(smr, mesh, default, 0u, 0, submeshModels: new[] { 0, 1, 2 }));
             return (root, inst, mesh);
+        }
+
+        private static Material? _skin;
+
+        /// <summary>One material per submesh of a test figure (dropped again after each test).</summary>
+        private static Material Skin => _skin ??= new Material(Shader.Find("Sprites/Default")!);
+
+        [TearDown]
+        public void DropSkin()
+        {
+            if (_skin != null) UnityEngine.Object.DestroyImmediate(_skin);
+            _skin = null;
         }
 
         private static Transform Node(Transform parent, int element, Vector3 local)
@@ -111,6 +124,30 @@ namespace FFXU.Tests.MenuModels
                 Assert.IsTrue(Cut(inst, 1), "and cut again for Auron");
             }
             finally { TearDown(stage, root, mesh); }
+        }
+
+        [Test]
+        public void APartyMemberStagedWholeGetsTheSameCutsAndReturnsWhole()
+        {
+            // The loading screen's party pool stages c001..c007 on their own skeletons, outside MenuFigure.Build: the
+            // parts rule reaches it there too (LoadingView.StageAeon), and the model goes back to its pool whole.
+            var (root, inst, mesh) = Figure("c003_loading");
+            try
+            {
+                var hidden = new FFXU.Runtime.HiddenParts();
+                ulong mask = FFXU.Runtime.UI.MenuFigure.StageParts(hidden, inst, "c003", "c003");
+                Assert.That(mask, Is.EqualTo(1UL << 1), "Auron's model 1 is hidden here as in the chooser");
+                Assert.IsTrue(Cut(inst, 1));
+                Assert.IsFalse(Cut(inst, 0) || Cut(inst, 2));
+                FFXU.Runtime.UI.MenuFigure.RestoreParts(hidden, inst, mask);
+                Assert.IsFalse(Cut(inst, 0) || Cut(inst, 1) || Cut(inst, 2), "whole again for the pool");
+                Assert.That(FFXU.Runtime.UI.MenuFigure.StageParts(hidden, inst, "c002", "c002"), Is.EqualTo(0UL), "Yuna: nothing to cut");
+            }
+            finally
+            {
+                if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [Test]
