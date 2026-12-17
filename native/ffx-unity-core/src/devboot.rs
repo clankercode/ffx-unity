@@ -30,6 +30,11 @@ use crate::map_jump::{BATTLE, BATTLE_PENDING};
 /// doc).
 pub const EI_ABM_PARA_GET: u32 = 0x00a5_4860;
 
+/// The prefix of every line [`observe`] returns, in the request results: it marks the line as a note about a
+/// developer-save boot rather than the answer to a request (lane B496), so a reader that picks a request's own
+/// answer skips it.
+pub const NOTE_PREFIX: &str = "devboot: ";
+
 /// The developer save whose totals wait to be rebuilt (its number); 0 when none does.
 static PENDING: AtomicU32 = AtomicU32::new(0);
 /// The frames that wait has lasted so far.
@@ -54,8 +59,8 @@ pub(crate) fn loaded(n: u32) {
 }
 
 /// Each frame, straight after its boundary: serves the rebuild that waits (see the module doc); its line for
-/// the log and the request results, `None` when nothing happened. Runs on the game's main thread, as the
-/// request's reply does, a moment earlier in the same frame.
+/// the log and the request results (prefixed [`NOTE_PREFIX`], not a request answer), `None` when nothing
+/// happened. Runs on the game's main thread, as the request's reply does, a moment earlier in the same frame.
 pub(crate) fn observe(exec: &mut Exec) -> Option<String> {
     let save = PENDING.load(Ordering::Acquire);
     if save == 0 {
@@ -79,8 +84,8 @@ struct State {
 }
 
 impl State {
-    /// Serves what waits: a line for the log and the request results when something happened, `None` when
-    /// nothing waited or the wait goes on.
+    /// Serves what waits: a [`NOTE_PREFIX`] line for the log and the request results when something happened,
+    /// `None` when nothing waited or the wait goes on.
     fn serve(&mut self, game: &mut impl Game) -> Option<String> {
         if self.save == 0 {
             return None;
@@ -93,8 +98,8 @@ impl State {
             let save = std::mem::take(&mut self.save);
             self.waited = 0;
             return Some(format!(
-                "developer save {save}: the sphere grid's totals were not rebuilt: a battle was still running \
-                 {MAX_WAIT} frames later"
+                "{NOTE_PREFIX}developer save {save}: the sphere grid's totals were not rebuilt: a battle was \
+                 still running {MAX_WAIT} frames later"
             ));
         }
         let save = std::mem::take(&mut self.save);
@@ -114,11 +119,14 @@ impl State {
                     })
                     .collect();
                 Some(format!(
-                    "developer save {save}: the sphere grid's totals rebuilt after the developers' loader: {}",
+                    "{NOTE_PREFIX}developer save {save}: the sphere grid's totals rebuilt after the developers' \
+                     loader: {}",
                     rows.join("; ")
                 ))
             }
-            Err(e) => Some(format!("developer save {save}: the sphere grid's totals were not rebuilt: {e}")),
+            Err(e) => {
+                Some(format!("{NOTE_PREFIX}developer save {save}: the sphere grid's totals were not rebuilt: {e}"))
+            }
         }
     }
 }
@@ -478,7 +486,8 @@ mod tests {
     const OTHERS: &str = "Yuna Strength 5 -> 11, max HP 100 -> 100; Auron Strength 5 -> 5, max HP 100 -> 100; \
                           Kimahri Strength 5 -> 5, max HP 100 -> 100; Wakka Strength 5 -> 5, max HP 100 -> 100; \
                           Lulu Strength 5 -> 5, max HP 100 -> 100; Rikku Strength 5 -> 5, max HP 100 -> 100";
-    const REBUILT: &str = "developer save 108: the sphere grid's totals rebuilt after the developers' loader: ";
+    const REBUILT: &str =
+        "devboot: developer save 108: the sphere grid's totals rebuilt after the developers' loader: ";
 
     #[test]
     fn a_developer_save_boots_with_the_grid_in_its_stats() {
@@ -582,8 +591,8 @@ mod tests {
             assert_eq!(
                 state.serve(&mut f).as_deref(),
                 Some(
-                    "developer save 108: the sphere grid's totals were not rebuilt: a battle was still running \
-                     600 frames later"
+                    "devboot: developer save 108: the sphere grid's totals were not rebuilt: a battle was still \
+                     running 600 frames later"
                 )
             );
             assert_eq!((state, f.asked.as_slice()), (State::default(), [].as_slice()));
@@ -656,8 +665,8 @@ mod tests {
         assert_eq!(
             state.serve(&mut f).as_deref(),
             Some(
-                "developer save 108: the sphere grid's totals were not rebuilt: the game refused the call \
-                 (the fixture was told to)"
+                "devboot: developer save 108: the sphere grid's totals were not rebuilt: the game refused the \
+                 call (the fixture was told to)"
             )
         );
         assert_eq!((state, f.mem.bytes == before, f.asked.len()), (State::default(), true, 1));
