@@ -23,3 +23,5 @@ results". The lane reverted everything (no FXBV version 7, no ABI bump; B461's c
 Follow-up: find a real "a battle stands behind the results" signal: who started the exchange screen (a field
 script's treasure native vs `TkBtlEndCtrl`), or the battle module still allocated while it shows. The chest sweep
 (`chest-sweep.patch`, recipe in the report) reaches a full-bag equipment chest on devsave 32.
+- B437 option B (owner check 439, 2026-12-17): the owner said no; keep the original look. No cut-outs for painted
+  counters; the 20-room option is closed.

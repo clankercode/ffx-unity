@@ -3066,13 +3066,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      until you turn the setting on again.
      Result:
 
-439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
-     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
-     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
-     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
-     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
-     Result:
-
 440. **No grey leftover damage number under an enemy bar** (B472 gray-damage-ghost, 5ae9cb443). With boss bars on,
      fight the Bevelle Warrior Monks again at ×3, with a 9,999 hit or a kill in the fight before. No grey "-9,999"
      or other number under a monster nobody has hit, neither when a battle begins nor after a kill when the next
@@ -3154,6 +3147,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 ## Done
+
+439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
+     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
+     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
+     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
+     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
+     Result: no, keep the original look (the owner, 2026-12-17): option B (hiding actors behind painted
+     counters in 20 rooms) is not wanted.
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
      Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":
