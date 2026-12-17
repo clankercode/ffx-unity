@@ -229,6 +229,9 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>One of the game's menus outside the battle's own windows is open.</summary>
         internal static bool GameMenuOpen(Snapshot s) => (s.Menus.MainMask & GameMenus) != 0;
 
+        /// <summary>Lane B497: whether the bar's Auto button is lit.</summary>
+        internal static bool AutoOn(bool free, int pick) => pick < 0;
+
         /// <summary>
         /// Whether anything is drawn: the setting is on, a battle runs with its list read, nothing of the game's own is
         /// over it (a message window, the status line, one of its menus, the PC menu, the battle's end), and a camera of
@@ -283,7 +286,7 @@ namespace FFXU.Runtime.UI.Battle
                     : "Auto   ·   " + c.Shots[Math.Min(Math.Max(c.GameShot, 0), n - 1)].Name);
                 _tool.EnableInClassList("cam-pick", pick >= 0 || free);
                 _tool.EnableInClassList("cam-wait", c.Pending);
-                _auto.EnableInClassList("cam-on", pick < 0);
+                _auto.EnableInClassList("cam-on", AutoOn(free, pick));
             }
             // this run's key (a rebind on Settings › Controls, or --bind, shows here at once)
             Key key = FfxuKeys.KeyOf(FfxuAction.CameraNext);
