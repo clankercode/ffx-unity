@@ -149,6 +149,26 @@ namespace FFXU.Modding
                     bool hasHead = canvasW > 1 && mods.TryGetSmoothedHead(b.Index, canvasW, canvasH, out hx, out hy, out depth);
                     var info = BattleData.Shared.View.Find(b.Index);
                     bool hasInfoHead = info is { HasHead: true };
+                    // Lane B533 diagnosis: raw game head, drawn head and body points on screen, so a travelling
+                    // plate can be told apart from a travelling raw point / a fallback carry / the envelope.
+                    float rawHeadY = -9999f, drawnHeadY = -9999f, bodyY = -9999f;
+                    string src = "-";
+                    {
+                        var a0 = BattleHudView.ActorOf(s, b.Index);
+                        if (hasInfoHead)
+                        {
+                            rawHeadY = ToPanelY(GameStateView.FieldPoint(new Vector3(info!.HeadX, info.HeadY, info.HeadZ)), canvasH);
+                            if (BattlerPoints.Head(s, b.Index, out var dh))
+                            {
+                                drawnHeadY = ToPanelY(dh, canvasH);
+                                int e = BattlerPoints.HeadElement(a0 != null ? a0.Model : "");
+                                bool posed = a0 != null && e >= 0 && e < a0.Bones.Count && BattlerPoints.Posed(a0.Bones[e].Matrix);
+                                src = posed ? "posedBone" : "carry";
+                            }
+                        }
+                        else if (a0 != null) src = "bodyFallback";
+                        if (a0 != null) bodyY = ToPanelY(StateView3D.BodyPoint(a0), canvasH);
+                    }
                     string gid = "fiend_" + b.Index;
                     bool plateShown = mods.TryGetHudGroupShown(ModId, gid, out Rect rect, out float alpha);
                     if (plateShown)
@@ -173,7 +193,7 @@ namespace FFXU.Modding
                         }
                         else if (_frame <= _firstFrame[b.Index] + 5 || _frame % 30 == 0)
                         {
-                            _lines.Add($"frame={_frame} battler={b.Index} plateY={F(rect.y)} headY={F(hy)} has={hasHead} infoHead={hasInfoHead}");
+                            _lines.Add($"frame={_frame} battler={b.Index} plateY={F(rect.y)} headY={F(hy)} has={hasHead} src={src} rawY={F(rawHeadY)} drawnY={F(drawnHeadY)} bodyY={F(bodyY)} infoHead={hasInfoHead}");
                         }
                     }
                 }
@@ -220,6 +240,16 @@ namespace FFXU.Modding
         }
 
         private static string F(float v) => v.ToString("0.0", CultureInfo.InvariantCulture);
+
+        // World point to panel y (same mapping as TryGetSmoothedHead's canvas proportions); -9999 when behind/absent.
+        private static float ToPanelY(Vector3 world, float canvasH)
+        {
+            var cam = Ui.Camera;
+            if (cam == null || canvasH <= 1f) return -9999f;
+            var vp = cam.WorldToViewportPoint(world);
+            if (vp.z <= 0f || !float.IsFinite(vp.x) || !float.IsFinite(vp.y)) return -9999f;
+            return (1f - vp.y) * canvasH;
+        }
 
         private bool _done;
         private void Finish(bool pass, string why)
