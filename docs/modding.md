@@ -214,8 +214,11 @@ ffxu.ui.window("counter", {
                              -- a second window on an anchor that already has one open steps aside (40 px toward
                              -- the free side of the screen, again for each further window) so the window behind
                              -- still shows its title and its [×]; the step is clamped so the window stays on
-                             -- screen. A dragged window stays. A framed window is opaque in both looks, so a
-                             -- window behind one never shows through it (a bare window has no frame).
+                             -- screen, and a step the screen's edge took back is no step: when the window would
+                             -- cover the title bar of one behind it, it walks along x (40 px at a time, toward
+                             -- the free side first) to where those title bars are on show, 8 px clear of the
+                             -- window. A dragged window stays. A framed window is opaque in both looks, so a
+                             -- window behind one never shows through it (a bare window has no frame, and stays clear).
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
@@ -1431,7 +1434,8 @@ the API 28 additions.
 
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
-  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (the window's most, frame
+  included; and never more than its layer leaves). A longer window scrolls inside it.
 - Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
   (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
   up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
@@ -2309,13 +2313,13 @@ it. A window item at `{ 'flow', graph, id = 'chart' }`, where `graph` is:
 ```lua
 {
   width = 400, height = 0,           -- height 0 (or left out) takes what the layout needs
-  nodes = {                            -- at most 48
+  nodes = {                            -- at most 240
     { id = 'start', label = 'Turn starts', shape = 'start', w = 104, h = 26 },
     { id = 'r1?', label = 'When: flying?', shape = 'diamond', w = 190, h = 44, muted = false },
     { id = 'r1a', label = 'Attack -> flyer', shape = 'box', w = 150, h = 30, color = '#84c8ba' },
     { id = 'end', label = 'Fallback', shape = 'end', w = 130, h = 26 },
   },
-  edges = {                            -- at most 64; both ends must name a node
+  edges = {                            -- at most 240; both ends must name a node of the graph
     { from = 'start', to = 'r1?', label = '', tone = 'plain' },   -- tone: plain | good | bad | gold
     { from = 'r1?', to = 'r1a', label = 'yes', tone = 'good' },
   },
@@ -2330,8 +2334,10 @@ their parents; the drawing is centred in its width) and scrolls it when the wind
 edges are drawn in attitude only). A node at most 400×80 px, a label one line of text. `ffxu.ui.set` with the item's
 id and a fresh graph table updates it in place. An identical graph and path change nothing: the canvas is built
 once per graph, a path change restyles the kept boxes (no layout, no new elements), and a frame where nothing
-changed does nothing at all — zero allocation while idle, measured by the view's redraw counter in EditMode. A flow
-item makes its window interactive; below API 48 it stops the mod (`'flow' is mod API 48`).
+changed does nothing at all — zero allocation while idle, measured by the view's redraw counter in EditMode. A
+graph past 240 nodes or 240 edges is cut to its first of each (an edge to a node that was cut goes with it) and the
+chart ends with a note saying how many more are not shown; the mod runs on. A flow item makes its window
+interactive; below API 48 it stops the mod (`'flow' is mod API 48`).
 
 The bundled **Smarter Autobattle** mod (now `api = 48`) uses it: the battle panel's [Editor] button (and Esc ›
 Mods › Smarter Autobattle › Profiles › Editor) opens a profile manager — click a profile to make it the battle
@@ -2340,7 +2346,16 @@ profile; New/Copy/Rename/Delete (two presses)/Export/Import act on the window's 
 action and target, moves it up or down, toggles and deletes it, and adds a rule — saving the profile file on every
 change; and the flow chart draws the active profile's rules in order, lighting the last turn's route (a decision
 reports the 1-based index of the rule that won it; a click on a rule opens the editor on it). The chart sits in
-scroll because the default profile's chart is taller than a settings window.
+scroll because the default profile's chart is taller than a settings window. The editor's windows show over the
+Esc menu too, as they open from it. Import lists the profile files in the mod's `export/` folder: a profile from
+anywhere is imported by putting its `.txt` there, under its own name or the next free one. A bundled profile the
+player deleted or renamed stays gone (the mod's store remembers it). A profile with a line the game could not
+read (a hand-edited file with a typo) is played as far as it reads and said in a toast (the lines are in the
+log), and is not edited: the editor says so, and nothing is saved over the file until it is fixed by hand and
+picked again. Deleting the profile in use makes its neighbour the battle profile and says so. Nothing that grows
+with a profile is done in a click: a picked profile is read, and the rule lists, the chart and the Esc menu's rows
+are built, a slice a frame by a `ffxu.task`, and each window is shown as soon as its own part is built (the profile
+in use stays, whole, until the new one is read), so a long profile never stops the mod for an event's budget.
 
 ## Live reload
 
@@ -2431,6 +2446,19 @@ end)
   it; an unchanged graph does not rebuild. The bundled Smarter Autobattle mod (`api = 48`): profile manager, rule
   editor and live chart. A second window on a taken anchor steps aside instead of covering the first. Live:
   `--selftest-smart-autobattle=editor`.
+- EditMode `ModdingTests` (`ModdingB464ReviewTests.cs`) (review of lane B464), each one red before its fix: the
+  chart holds a 50-rule profile and a graph past the caps is cut and says so; the editor's windows open over the
+  Esc menu; a deleted or renamed bundled profile stays gone across a restart; Import takes what is in the export
+  folder; names the sandbox refuses are not offered; a profile with an unreadable line is refused (editor and
+  battle panel) and edited again once fixed; a refused write is told as one; deleting the profile in use says
+  which one took over; a window hidden with its cascade step is back on its anchor; the editor's stack stays
+  inside 1280×720, 1920×1080 and 2738×1338 with every title bar on show and does not drift over twelve
+  close-and-open rounds; FFXU's own panels and the blitz cards keep their glass; an idle frame with the editor
+  open allocates nothing; a 50-rule profile is picked and edited (cycle, toggle, move, delete) without stopping the
+  mod, and every window shows the same rules; a turn lights a 119-rule profile's chart in the turn itself; a pick
+  leaves the profile in use whole until the new one is read (a second pick supersedes, an edit keeps it, nothing is
+  saved under a deleted name); a save writes the profile text it always did; and a `max_height` window fits its
+  layer with its frame in both looks.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
