@@ -2144,7 +2144,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2176,6 +2176,15 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `hair` (lane B534; e.g. developer save 54 with `--walk-jump=242,0`, Macalania woods, and `--camera=third`): for
+  each choice in `--walk-choices=A,B` (default `yuna,story`) and game speed in `--walk-speeds=` (default `0.5,1,2`),
+  walks 3 s and stands 1.5 s at 60 fps, then logs over the hanging hair strands per drawn frame the game time step, tip
+  travel (world), tip swing (from the strand's root: what the eye reads as the hair moving), head step, offset-chain
+  change, head tilt and offset from rest (mean, p95, max), with a picture mid-walk. `--walk-hair-max=U` fails a frame
+  whose swing is over U units (0 only measures). `--walk-probe=MODEL` measures, for `story`, a non-player actor drawn as
+  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side` puts a close camera on the walker and
+  `--walk-clip=DIR` records a 60 fps clip with `trace.csv` (one row per frame) and `hair-CHOICE-xSPEED.rec` (the
+  probed strands' solver inputs and outputs per step, for offline replays). `--walk-stick=F` as for `wall`.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
