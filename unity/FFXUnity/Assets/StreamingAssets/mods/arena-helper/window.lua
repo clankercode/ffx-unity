@@ -7,28 +7,34 @@
 --             area with no fiend caught yet carries a "0" flag; an area whose every fiend is caught is
 --             dimmed. Picking a card lists that area's fiends with captures/arena-max (full at the max
 --             dimmed); picking it again folds the list away (the pick stays marked).
---   Species   the Species Conquest groups (the arena list's species ids 1001+): each card is one
---             species with caught/total over its fiends, marked and dimmed like Regions; picking
---             lists the group's fiends.
---   Creations the arena's own three groups (areas 100..102), counted like Regions.
+--   Species   the Species Conquest fights (the arena list's area-101 rows): the game names these by
+--             their fiends' monster names, each card with its win flag (a created fiend's capture byte
+--             is a 0/1 unlock; won fights dim, un-won ones carry a "0" flag). The species categories
+--             themselves are pictures in the game — no text name for them exists in its data — so the
+--             fights are the rows shown. Fight cards are leaves: a pick marks, nothing unfolds.
+--   Creations the arena's own three groups (areas 100..102), counted like Regions, under structural
+--             English titles that mirror the game's picture labels (the keeper screens do not name
+--             these). Picking one lists the group's fights with their win flags.
 --
--- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 50) in the player's
--- language; the three areas the keeper screens do not name (11, 13, 14) and the arena's own groups
--- keep structural FFXU labels, and nothing is copied from the game into this mod. A fiend whose name
--- has not been read yet falls back to its list row number, the way API 41's region list already did.
+-- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 50) and the arena
+-- list's fiend names (ffxu.state.arena.names) in the player's language; the three areas the keeper
+-- screens do not name (11, 13, 14) and the three creations groups keep structural FFXU labels, and
+-- nothing is copied from the game into this mod. A fiend whose name has not been read yet falls back
+-- to its list row number, the way API 41's region list already did.
 --
 -- The window is event-driven (arena_region_changed, captures_changed) plus one draw as the mod loads
 -- or the setting turns on: no update or frame handler, no per-update work. Its [x] turns the
 -- "Arena window" setting off (close_setting): Settings > Mods turns it on again. Resizable: the lower
--- right grip drags the size, and the place and size come back where they were left (remember, API 50).
+-- right grip drags the size, and the place and size come back where they were left (remember, API 50);
+-- the minimum (200x200) keeps every tab at three full card rows.
 
 local ID = "arena"
 local TITLE = "Monster Arena"
 
 local shown = ffxu.settings.window == true
 
--- This load's view: the open tab, the picked card (an area id or a species id; 0 = none picked)
--- and whether the picked card's fiend list is unfolded.
+-- This load's view: the open tab, the picked card (an area id, a creations group id or a fight row;
+-- 0 = none picked) and whether the picked card's fiend list is unfolded.
 local tab = "regions"
 local sel = 0
 local open = false
@@ -37,6 +43,10 @@ local drawn
 
 local AREAS = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 } -- the Area Conquest regions
 local CREATIONS = { 100, 101, 102 }                          -- the arena's own groups
+local SPECIES_AREA = 101 -- the Species Conquest fights' area in the arena list
+-- The creations groups' titles: structural English mirrors of the game's picture labels (the keeper
+-- screens do not name these; the game renders them as pictures).
+local CREATION_TITLES = { "Original Fiends", "Species Conquest", "Area Conquest" }
 
 local function hide()
   if drawn then ffxu.ui.close(ID) drawn = nil end
@@ -50,7 +60,15 @@ local function area_label(s, area)
   return "Area " .. area
 end
 
--- The fiends of one area of the arena list (rows whose area matches), with captures/max.
+-- A creations group's structural title, or nil when the id is not one of the three groups.
+local function creation_title(group)
+  for i, area in ipairs(CREATIONS) do
+    if area == group then return CREATION_TITLES[i] end
+  end
+  return nil
+end
+
+-- The fiends of one region (rows whose area matches), with captures/arena-max.
 local function area_fiend_rows(s, area)
   local arena, rows = s.arena, {}
   for r = 1, #arena.areas do
@@ -65,16 +83,16 @@ local function area_fiend_rows(s, area)
   return rows
 end
 
--- The fiends of one species group (rows whose species id matches).
-local function species_fiend_rows(s, species)
+-- The fights of one of the arena's own groups (areas 100..102): the created fiends, each with its win
+-- flag (the capture byte of a created fiend is a 0/1 unlock, not a capture count).
+local function created_fight_rows(s, area)
   local arena, rows = s.arena, {}
-  for r = 1, #arena.species do
-    if arena.species[r] == species then
-      local n = arena.captures[r] or 0
-      local full = arena.max > 0 and n >= arena.max
+  for r = 1, #arena.areas do
+    if arena.areas[r] == area then
       local name = arena.names[r]
       if name == nil or name == "" then name = "row " .. r end
-      rows[#rows + 1] = { "row", name, n .. "/" .. arena.max, id = "fiend" .. r, color = full and "muted" or nil }
+      local won = (arena.captures[r] or 0) >= 1
+      rows[#rows + 1] = { "row", name, won and "won" or "—", id = "fiend" .. r, color = won and "muted" or nil }
     end
   end
   return rows
@@ -111,38 +129,30 @@ local function region_cards(s)
   return rows, order
 end
 
--- The Species tab: one card per species group (ids 1001+) with caught/total over its fiends.
+-- The Species tab: the Species Conquest fights themselves (the arena list's area-101 rows), each
+-- titled by its fiend's monster name with its win flag as the badge. The species categories the
+-- game's own menu shows as pictures have no text names anywhere in its data, so the fights — the
+-- conquests the game itself names — are the rows shown.
 local function species_cards(s)
-  local arena, rows, order, seen = s.arena, {}, {}, {}
-  for r = 1, #arena.species do
-    local sp = arena.species[r]
-    if sp ~= nil and sp >= 1001 then
-      local g = seen[sp]
-      if g == nil then
-        g = { total = 0, caught = 0 }
-        seen[sp] = g
-        rows[#rows + 1] = group_row(0, 0, "Species " .. sp)
-        order[#order + 1] = sp
-      end
-      g.total = g.total + 1
-      if (arena.captures[r] or 0) >= 1 then g.caught = g.caught + 1 end
+  local arena, rows, order = s.arena, {}, {}
+  for r = 1, #arena.areas do
+    if arena.areas[r] == SPECIES_AREA then
+      local name = arena.names[r]
+      if name == nil or name == "" then name = "row " .. r end
+      local won = (arena.captures[r] or 0) >= 1
+      rows[#rows + 1] = group_row(won and 1 or 0, 1, name)
+      order[#order + 1] = r
     end
-  end
-  for i = 1, #order do
-    local g = seen[order[i]]
-    rows[i].badge = g.caught .. "/" .. g.total
-    if g.caught == 0 then rows[i].mark, rows[i].mark_color = "0", "gold" end
-    if g.caught >= g.total then rows[i].muted = true end
   end
   return rows, order
 end
 
--- The Creations tab: the arena's own three groups, counted like Regions.
+-- The Creations tab: the arena's own three groups under their structural titles, counted like Regions.
 local function creation_cards(s)
   local rows, order = {}, {}
-  for _, area in ipairs(CREATIONS) do
+  for i, area in ipairs(CREATIONS) do
     local done, total = ffxu.area_progress(area)
-    rows[#rows + 1] = group_row(done, total, "Creations " .. (area - 99))
+    rows[#rows + 1] = group_row(done, total, CREATION_TITLES[i])
     order[#order + 1] = area
   end
   return rows, order
@@ -175,16 +185,18 @@ local function draw()
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
+        if tab == "species" then sel = id draw() return end -- fight cards are leaves
         if id == sel then open = not open else sel = id open = true end
         draw()
       end },
   }
 
-  -- the picked group's fiends, under a heading naming the group (unfolded by the pick)
-  if picked > 0 and open then
+  -- the picked group's fiends, under a heading naming the group (unfolded by the pick); fight cards
+  -- on the Species tab are leaves and never open a list
+  if picked > 0 and open and tab ~= "species" then
     local group = order[picked]
-    local list = (group >= 1001) and species_fiend_rows(s, group) or area_fiend_rows(s, group)
-    local title = (group >= 1001) and ("Species " .. group) or area_label(s, group)
+    local list = (creation_title(group) ~= nil) and created_fight_rows(s, group) or area_fiend_rows(s, group)
+    local title = creation_title(group) or area_label(s, group)
     items[#items + 1] = { "text", title .. " — " .. #list .. " fiends", size = 13, color = "muted" }
     for _, row in ipairs(list) do items[#items + 1] = row end
   end
@@ -210,7 +222,7 @@ local function draw()
     title = TITLE, anchor = "top_right", y = 56, width = 260, height = 320,
     show = "field", avoid_hud = true,
     draggable = true, remember = true, closable = true, collapsible = true,
-    resizable = true, min_width = 200, min_height = 140, max_width = 520,
+    resizable = true, min_width = 200, min_height = 200, max_width = 520,
     close_setting = "window", -- the [x] turns "Arena window" (main.lua's setting) off
     on_close = function() drawn = nil end,
     items = items,

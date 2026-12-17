@@ -1,14 +1,17 @@
 // FFXU (lane B506, arena-helper): EditMode tests for the bundled arena-helper mod. The Arena window opens off
 // by default and only when its setting is on, shows the thirteen Area Conquest areas with the game's own
 // captured/total counts (the room's region first and marked), lists a picked area's fiends with their
-// captures, groups the Species Conquest rows over 1001, and its [x] turns the setting off. The Region
-// counter shows the current region's name and count under the minimap and hides outside regions. Names are
-// the keeper screens' own (synthetic stand-ins here); areas they do not name keep structural labels. Slice 3:
-// capture-helper's Region window moved here — the one-time migration (the player's own choice wins, nothing
-// moves without the old setting), and the window's [×] as a real click on the view.
+// captures, shows the Species Conquest fights (the arena list's area-101 rows, named by their fiends — the
+// species categories themselves are pictures in the game with no text name anywhere in its data), the
+// creations groups under structural English titles, and its [x] turns the setting off. The Region counter
+// shows the current region's name and count under the minimap (sized to its text) and hides outside
+// regions. Names are the keeper screens' own (synthetic stand-ins here); areas they do not name keep
+// structural labels. Slice 3: capture-helper's Region window moved here — the one-time migration (the
+// player's own choice wins, nothing moves without the old setting), and the window's [×] as a real click.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Api;
 using FFXU.Modding;
 using NUnit.Framework;
@@ -41,6 +44,21 @@ namespace FFXU.Tests
             s.ArenaCaptures[31] = 3; s.ArenaNames[31] = "Ragora";
             s.ArenaMonsters[40] = 124; s.ArenaAreas[40] = 3; s.ArenaSpecies[40] = 1010;
             s.ArenaCaptures[40] = 10; s.ArenaNames[40] = "Killer Bee";
+            // the created fights (areas 100..102): the Species Conquest fights carry names and a win
+            // flag (a created fiend's capture byte is a 0/1 unlock). The stand-in names are this test's
+            // own strings; the game's text stays out of the repository.
+            int[] fights = { 112, 113, 114 };
+            string[] fightNames = { "Ragora", "Killer Bee", "Ragora" };
+            for (int i = 0; i < fights.Length; i++)
+            {
+                s.ArenaMonsters[fights[i]] = 123 + i;
+                s.ArenaAreas[fights[i]] = 101;
+                s.ArenaSpecies[fights[i]] = 1000;
+                s.ArenaCaptures[fights[i]] = i == 1 ? 1 : 0; // the middle fight won
+                s.ArenaNames[fights[i]] = fightNames[i];
+            }
+            s.ArenaMonsters[104] = 126; s.ArenaAreas[104] = 100; s.ArenaSpecies[104] = 1000; s.ArenaCaptures[104] = 0; s.ArenaNames[104] = "Killer Bee";
+            s.ArenaMonsters[120] = 127; s.ArenaAreas[120] = 102; s.ArenaSpecies[120] = 1000; s.ArenaCaptures[120] = 0; s.ArenaNames[120] = "Ragora";
             s.ArenaAreaNames[2] = "Besaid";
             s.ArenaAreaNames[3] = "Kilika";
             s.ArenaAreaNames[5] = "Mid";
@@ -148,7 +166,7 @@ namespace FFXU.Tests
             Assert.That(cards.Cards[1].Mark, Is.Empty);
             // an area with fiends and nothing caught: the game's total and the zero flag
             Assert.That(cards.Cards[3].Title, Is.EqualTo("Mid"), "display order 3,2,4,5..: card 4 is area 5");
-            Assert.That(cards.Cards[4].Badge, Is.EqualTo("0/14"), "area 6 holds every tenth filler row");
+            Assert.That(cards.Cards[4].Badge, Is.EqualTo("0/13"), "area 6 holds every tenth filler row (one moved to the creations)");
             Assert.That(cards.Cards[4].Mark, Is.EqualTo("0"), "nothing caught there yet");
             Assert.That(cards.Cards[4].Muted, Is.False);
             // areas the keeper screens do not name keep structural names
@@ -207,10 +225,13 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        // The Species tab: one card per species group (ids 1001+) with caught/total over its fiends; picking
-        // one lists the group's fiends.
+        // The Species tab: the Species Conquest fights themselves (the arena list's area-101 rows), each
+        // titled by its fiend's monster name with its win flag as the badge — the species categories the
+        // game's own menu shows as pictures have no text name anywhere in its data, so the fights, the
+        // conquests the game itself names, are the rows shown. Fight cards are leaves: a pick marks,
+        // nothing unfolds.
         [Test]
-        public void ArenaHelperTheSpeciesTabGroupsTheRowsOver1001()
+        public void ArenaHelperTheSpeciesTabShowsTheConquestFightsWithTheGamesNames()
         {
             _state = ArenaHelperState();
             var host = LoadArenaHelper(true);
@@ -221,39 +242,27 @@ namespace FFXU.Tests
             host.ClickTab(win, 0, "species");
             var cards = win.Items[1];
             Assert.That(win.Items[0].Tabs[1].Active, Is.True, "the Species tab is now active");
-            Assert.That(cards.Cards.Count, Is.EqualTo(7), "species 1001..1005 from the filler rows, 1009 and 1010");
+            Assert.That(cards.Cards.Count, Is.EqualTo(3), "the state's three area-101 fight rows");
+            Assert.That(cards.Cards[0].Title, Is.EqualTo("Ragora"), "the fight's own fiend name, never 'Species N'");
+            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/1"), "not won yet");
+            Assert.That(cards.Cards[0].Mark, Is.EqualTo("0"), "the zero flag, gold like the regions");
+            Assert.That(cards.Cards[0].Muted, Is.False);
+            Assert.That(cards.Cards[1].Title, Is.EqualTo("Killer Bee"));
+            Assert.That(cards.Cards[1].Badge, Is.EqualTo("1/1"), "won: the capture byte's unlock flag");
+            Assert.That(cards.Cards[1].Muted, Is.True);
+            Assert.That(cards.Cards[1].Mark, Is.Empty);
+            Assert.That(cards.Cards[2].Title, Is.EqualTo("Ragora"));
+            Assert.That(cards.Cards[2].Badge, Is.EqualTo("0/1"));
 
-            // every card's badge is its group's caught/total, computed here by the same rule
-            var caught = new Dictionary<int, (int Caught, int Total)>();
-            for (int i = 0; i < _state.ArenaSpecies.Length; i++)
-            {
-                int sp = _state.ArenaSpecies[i];
-                if (sp < 1001) continue;
-                var g = caught.TryGetValue(sp, out var v) ? v : (0, 0);
-                caught[sp] = (_state.ArenaCaptures[i] >= 1 ? g.Item1 + 1 : g.Item1, g.Item2 + 1);
-            }
-            foreach (var card in cards.Cards)
-            {
-                int sp = int.Parse(card.Title.Substring("Species ".Length));
-                Assert.That(caught.ContainsKey(sp), Is.True, "the card is a real group: " + card.Title);
-                Assert.That(card.Badge, Is.EqualTo(caught[sp].Caught + "/" + caught[sp].Total), card.Title);
-                Assert.That(card.Muted, Is.EqualTo(caught[sp].Caught >= caught[sp].Total), card.Title);
-            }
-            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/27"), "species 1001 lost row 40 to 1010");
-            Assert.That(cards.Cards[0].Mark, Is.EqualTo("0"));
-
-            // picking the group with Ragora (1009) lists it
-            int ragora = -1;
-            for (int i = 0; i < cards.Cards.Count; i++) if (cards.Cards[i].Title == "Species 1009") ragora = i + 1;
-            Assert.That(ragora, Is.GreaterThan(0));
-            host.ClickCard(win, 1, ragora);
-            Assert.That(win.Items.Count, Is.EqualTo(4), "tabs, cards, a heading and one fiend");
-            Assert.That(win.Items[3].Text, Is.EqualTo("Ragora"));
-            Assert.That(win.Items[3].Value, Is.EqualTo("3/10"));
+            host.ClickCard(win, 1, 1); // fight cards are leaves: the pick marks but opens nothing
+            Assert.That(win.Count, Is.EqualTo(2), "no fiend list under a fight card");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the pick stays marked");
             host.UnloadAll();
         }
 
-        // The Creations tab: the arena's own three groups, counted like Regions.
+        // The Creations tab: the arena's own three groups under structural English titles mirroring the
+        // game's picture labels (the keeper screens do not name these; the game renders them as pictures),
+        // counted like Regions; picking one lists its fights with their win flags.
         [Test]
         public void ArenaHelperTheCreationsTabShowsTheArenasOwnGroups()
         {
@@ -266,9 +275,143 @@ namespace FFXU.Tests
             var cards = win.Items[1];
             Assert.That(win.Items[0].Tabs[2].Active, Is.True);
             Assert.That(cards.Cards.Count, Is.EqualTo(3));
-            Assert.That(cards.Cards[0].Title, Is.EqualTo("Creations 1"), "structural labels: the keeper screens do not name these");
-            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/0"), "no list rows in areas 100..102 here");
+            Assert.That(cards.Cards[0].Title, Is.EqualTo("Original Fiends"), "structural: the game's own label is a picture");
+            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/1"), "the one area-100 fight, not won");
             Assert.That(cards.Cards[0].Highlight, Is.False, "the room's region never marks these");
+            Assert.That(cards.Cards[1].Title, Is.EqualTo("Species Conquest"));
+            Assert.That(cards.Cards[1].Badge, Is.EqualTo("1/3"), "the won fight among the three");
+            Assert.That(cards.Cards[2].Title, Is.EqualTo("Area Conquest"));
+            Assert.That(cards.Cards[2].Badge, Is.EqualTo("0/1"));
+
+            host.ClickCard(win, 1, 2); // the Species Conquest group lists its fights
+            Assert.That(win.Items.Count, Is.EqualTo(6), "tabs, cards, a heading and three fights");
+            Assert.That(win.Items[2].Text, Does.StartWith("Species Conquest"), "the heading names the group");
+            Assert.That(win.Items[3].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[3].Value, Is.EqualTo("—"), "not won yet");
+            Assert.That(win.Items[3].Color, Is.EqualTo(0));
+            Assert.That(win.Items[4].Text, Is.EqualTo("Killer Bee"));
+            Assert.That(win.Items[4].Value, Is.EqualTo("won"), "a won fight says so and dims");
+            Assert.That(win.Items[4].Color, Is.Not.EqualTo(0));
+            Assert.That(win.Items[5].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[5].Value, Is.EqualTo("—"));
+            host.UnloadAll();
+        }
+
+        // The census (the review's fix 1): across all three tabs no card title is a bare id or a
+        // "<Group> N" placeholder, and with names read no fiend row falls back to its row number.
+        [Test]
+        public void ArenaHelperNoTabShowsABareIdOrAPlaceholder()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+
+            foreach (string tab in new[] { "regions", "species", "creations" })
+            {
+                host.ClickTab(win, 0, tab);
+                var cards = win.Items[1];
+                Assert.That(cards.Cards.Count, Is.GreaterThan(0), tab + " shows cards");
+                foreach (var card in cards.Cards)
+                {
+                    Assert.That(Regex.IsMatch(card.Title, "^\\d+$"), Is.False,
+                        tab + " card title is a bare id: " + card.Title);
+                    Assert.That(Regex.IsMatch(card.Title, "^Species \\d+$"), Is.False,
+                        tab + " card title is a 'Species N' placeholder: " + card.Title);
+                    Assert.That(Regex.IsMatch(card.Title, "^Creations \\d+$"), Is.False,
+                        tab + " card title is a 'Creations N' placeholder: " + card.Title);
+                    Assert.That(card.Title.Trim().Length, Is.GreaterThan(0), tab + " card title is empty");
+                }
+            }
+
+            // the opened lists: every fiend row carries its name, not its row-number fallback
+            host.ClickTab(win, 0, "regions");
+            host.ClickCard(win, 1, 1); // the room's region (Kilika) is first
+            for (int i = 3; i < win.Count; i++)
+            {
+                Assert.That(win.Items[i].Text, Does.Not.Match("^row \\d+$"),
+                    "region fiend row fell back to its row number: " + win.Items[i].Text);
+                Assert.That(win.Items[i].Text.Trim().Length, Is.GreaterThan(0));
+            }
+            host.ClickTab(win, 0, "creations");
+            host.ClickCard(win, 1, 2); // the Species Conquest group
+            for (int i = 3; i < win.Count; i++)
+            {
+                Assert.That(win.Items[i].Text, Does.Not.Match("^row \\d+$"),
+                    "creation fight row fell back to its row number: " + win.Items[i].Text);
+                Assert.That(win.Items[i].Text.Trim().Length, Is.GreaterThan(0));
+            }
+            host.UnloadAll();
+        }
+
+        // The census (the review's fix 2): the counter chip sizes to its title text for every region —
+        // synthetic stand-in names here, the game's text stays out of the repository — and never wider
+        // than the screen it sits on.
+        [Test]
+        public void ArenaHelperTheCounterChipSizesToEveryRegionName()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(false, counter: true);
+            var mod = host.Find(ArenaHelper);
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                string[] names = { "A", "Short", "Midway Highroad", "The Longest Region Name In This Test" };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int area = 2 + i;
+                    _state.ArenaRegionArea = area;
+                    _state.ArenaAreaNames[area] = names[i];
+                    _state.ArenaRegionVersion++;
+                    _state.ArenaAreaNamesVersion++;
+                    host.Fire(ModEvent.ArenaRegionChanged);
+                    var snap = new Snapshot();
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0 + i, paused: false);
+                    panel.Layout(); // the editor panel only lays out on demand; without it layout reads are zeros
+                    ModWindow chip = ArenaWindow(mod, "arena-counter");
+                    Assert.That(chip, Is.Not.Null, "in a region the chip is up");
+                    Assert.That(chip.Title, Is.EqualTo(names[i]));
+                    var root = views.RootOfForTest(chip);
+                    var title = root?.Q<Label>(className: "ui-title");
+                    Assert.That(title, Is.Not.Null, "the chip has its title label");
+                    Assert.That(root.layout.width + 0.5f,
+                        Is.GreaterThanOrEqualTo(title.layout.width),
+                        $"the chip sizes to '{names[i]}', not a fixed width");
+                    Assert.That(root.layout.width, Is.LessThanOrEqualTo(panel.Root.layout.width + 0.5f),
+                        "the chip never gets wider than the screen");
+                }
+            }
+            host.UnloadAll();
+        }
+
+        // The minimum window fits three card rows (the review's fix 3): a below-minimum grip drag clamps
+        // to the grown minimum, and three full cards remain inside it.
+        [Test]
+        public void ArenaHelperTheMinimumStillFitsThreeCardRows()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout(); // real sizes before the grip: the resize steps from the laid-out window
+                Assert.That(win.MinHeight, Is.GreaterThanOrEqualTo(190), "the minimum grew past the old 140");
+                Assert.That(views.ResizeWindowForTest(win, 220, 120), Is.True, "the grip path resizes");
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+                panel.Layout(); // without a panel pass every worldBound is zero and no card counts
+                Assert.That(win.CurrentHeight, Is.EqualTo(win.MinHeight).Within(0.5f),
+                    "the below-minimum request clamps to the minimum");
+                Assert.That(views.VisibleCardRowsForTest(win, 1), Is.GreaterThanOrEqualTo(3),
+                    "three full card rows fit at the minimum");
+            }
             host.UnloadAll();
         }
 

@@ -5,15 +5,16 @@
 // <list type="bullet">
 // <item><c>window</c>: turns "Arena window" on, warps to the Monster Arena (map 307 — the proven
 // hop of the <c>--selftest-arena</c> checks) and checks the resizable window: drawn at its
-// remembered place, resized through the host (460x420, then 220x160, both over its 200x140
-// minimum), the Species and Creations tabs switching (each Active after its click), and the first
-// Regions card opening a fiend list. Pictures <c>TAG-window-small</c>, <c>-large</c>,
-// <c>-small2</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
+// remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x200
+// minimum with three full card rows inside), the Species and Creations tabs switching (each Active
+// after its click), and the first Regions card opening a fiend list. Pictures
+// <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-species</c>, <c>-creations</c>,
+// <c>-region</c>.</item>
 // <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
 // room — hidden where the room lies outside the Area Conquest regions, else drawn with the
 // region's keeper-screen name: at the start room, at Mi'ihen Highroad (map 120, a region room),
 // and hidden again at the Monster Arena (map 307, outside the regions). Pictures
-// <c>TAG-counter-start</c>, <c>-region</c>, <c>-arena</c>.</item>
+// <c>TAG-counter-start</c>, <c>-region</c>, <c>-agency</c>, <c>-arena</c>.</item>
 // <item><c>--arena-cost=S</c> (either mode, after the first room's checks): S seconds each of the
 // mode's setting off, on, off, on — main-thread work minus waits, render thread and GPU (mean,
 // p95, p99), the mod's own frame time and allocations, and frame GC bytes. A/B/A/B lines to the log.</item>
@@ -49,6 +50,7 @@ namespace FFXU.Modding
         private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
         private int _costSeconds;
         private bool _forceClassic, _started, _finish;
+        private int minRows; // card rows that fit at the window's minimum (the window leg's clamp check)
         private readonly SelfTestInput _input = new SelfTestInput();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -236,6 +238,11 @@ namespace FFXU.Modding
             { Finish(false, $"the counter shows '{drawn}' {where}, the state says '{truth}': {Describe(mods)}"); yield break; }
             Debug.Log($"ffx selftest arena-helper: counter {where}: {(drawn ?? "hidden")} "
                 + $"(area {st.ArenaRegionArea}, region known {st.ArenaRegionKnown}): {Describe(mods)}");
+            if (drawn != null)
+            {
+                var bound = mods.DrawnWorldBound(ModId, CounterId);
+                Debug.Log($"ffx selftest arena-helper: counter chip '{drawn}' is {(bound?.width ?? 0f):F0} px wide (sizes to its text)");
+            }
             yield return Shot(picture);
         }
 
@@ -319,6 +326,18 @@ namespace FFXU.Modding
                     if (_finish) yield break;
                 }
 
+                // The maca01 report (2026-12-17): the indoor agency's read holds no arena fiends
+                // at all (no btl.bin field is named maca01), so its region resolves with area 0
+                // and the chip must hide there — rule (b) picked: no-encounter indoor rooms show
+                // no capture window.
+                yield return Warp(mods, host, deadline, 215, "the Lake Macalania agency (maca01)");
+                if (_finish) yield break;
+                yield return WaitForRegionSettled(mods);
+                if (_finish) yield break;
+                mods.RegionProbe(215);
+                yield return CheckCounter(mods, "at the Lake Macalania agency (map 215 maca01)", Tag + "-counter-agency");
+                if (_finish) yield break;
+
                 yield return Warp(mods, host, deadline, ArenaMap, "the Monster Arena");
                 if (_finish) yield break;
                 yield return WaitForRegionSettled(mods);
@@ -327,7 +346,7 @@ namespace FFXU.Modding
                 if (_finish) yield break;
                 string arenaState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
                 Finish(true, $"counter '{startState}' at the start (map {startMap}), '{atRegion}' (area {regionArea}, {done}/{total}) "
-                    + $"at the region room (map {regionMap}), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
+                    + $"at the region room (map {regionMap}), hidden at the agency (map 215 maca01), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
                 yield break;
             }
 
@@ -350,12 +369,13 @@ namespace FFXU.Modding
                 if (_finish) yield break;
             }
 
-            // The host's own resize path (the grip's clamp + save), twice: big, then small.
+            // The host's own resize path (the grip's clamp + save), twice: big, then below the minimum —
+            // which must clamp to the window's own minimum and still fit three full card rows.
             yield return Resize(mods, 460, 420);
             if (_finish) yield break;
             yield return Shot(Tag + "-window-large");
             if (_finish) yield break;
-            yield return Resize(mods, 220, 160);
+            yield return ResizeClamped(mods, 220, 120);
             if (_finish) yield break;
             yield return Shot(Tag + "-window-small2");
             if (_finish) yield break;
@@ -392,7 +412,43 @@ namespace FFXU.Modding
             Debug.Log($"ffx selftest arena-helper: region card opened, {fiends} fiend rows: {Describe(mods)}");
             yield return Shot(Tag + "-window-region");
             if (_finish) yield break;
-            Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → 220x160 at ({x0:F0},{y0:F0}), tabs species+creations active, first region card {fiends} fiend rows");
+            var winMin = mods.Window(ModId, WindowId);
+            Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → clamped 220x120 at ({x0:F0},{y0:F0}), "
+                + $"{minRows} card rows fit at the minimum {winMin?.MinWidth:F0}x{winMin?.MinHeight:F0}, "
+                + $"tabs species+creations active, first region card {fiends} fiend rows");
+        }
+
+        /// <summary>Resizes below the minimum through the host's grip path: the size must land on the
+        /// window's own minimum, and three full card rows must fit inside it (the minimum grew to keep
+        /// every tab at three rows).</summary>
+        private IEnumerator ResizeClamped(ModRuntime mods, float tw, float th)
+        {
+            if (!mods.ResizeWindowForTest(ModId, WindowId, tw, th))
+            { Finish(false, $"ResizeWindowForTest({tw:F0}x{th:F0}) refused: {Describe(mods)}"); yield break; }
+            var win = mods.Window(ModId, WindowId);
+            double until = Time.realtimeSinceStartupAsDouble + 2;
+            while (Time.realtimeSinceStartupAsDouble < until && win != null)
+            {
+                if (Mathf.Abs(win.CurrentHeight - win.MinHeight) < 0.5f) break;
+                yield return null;
+            }
+            if (win == null) { Finish(false, "the window object is gone during resize: " + Describe(mods)); yield break; }
+            if (Mathf.Abs(win.CurrentHeight - win.MinHeight) > 0.5f)
+            {
+                Finish(false, $"the below-minimum resize landed at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}, "
+                    + $"not the {win.MinWidth:F0}x{win.MinHeight:F0} minimum: {Describe(mods)}");
+                yield break;
+            }
+            yield return null; // one frame for the layout to settle
+            int rows = mods.VisibleCardRows(win, 1);
+            if (rows < 3)
+            {
+                Finish(false, $"only {rows} card rows fit at the minimum {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: "
+                    + Describe(mods));
+                yield break;
+            }
+            minRows = rows;
+            Debug.Log($"ffx selftest arena-helper: {rows} card rows fit at the minimum {win.CurrentWidth:F0}x{win.CurrentHeight:F0}");
         }
 
         /// <summary>One host map jump, then field control again on the map it should land on.</summary>
