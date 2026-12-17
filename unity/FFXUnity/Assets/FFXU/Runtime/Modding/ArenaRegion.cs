@@ -370,18 +370,7 @@ namespace FFXU.Modding
                 _monsters = new int[0];
                 _names = null;
             }
-            if (_roomKey == 0 && encounterMap > 0) _roomKey = encounterMap; // the room's encounter map arrived
-            if (!encounterMapKnown && encounterMap <= 0 && _task == null && !_roomKnown) { Resolve(state); return; }
-            if (encounterMapKnown && _roomKey == 0)
-            {
-                // checked, and no encounter field in this room: known, empty, asked for nothing
-                _roomKey = -1;
-                _roomKnown = true;
-                _monsters = new int[0];
-                _names = null;
-                _tried = true;
-            }
-            if (_roomKey > 0 && !_roomKnown && !_tried && _task == null)
+            if (map > 0 && !_roomKnown && !_tried && _task == null)
             {
                 string level = state.Level;
                 if (encounterMapKnown && _roomKey <= 0)
@@ -556,8 +545,7 @@ namespace FFXU.Modding
 
     /// <summary>
     /// Reads a room's random encounters with the enemy editor's reads of the game folder (file reads through the
-    /// native library, safe off the main thread; the editor itself loads the same way). The map asked for is the
-    /// battle-map number the game's encounter lookup rolls by (lane B535), never the room's event map number.
+    /// native library, safe off the main thread; the editor itself loads the same way).
     /// </summary>
     public sealed class ArenaRegionReader : ArenaRegionTracker.IReader
     {
