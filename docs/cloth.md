@@ -152,6 +152,9 @@ EditMode (run the filter for what you touched):
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
   a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).
+  Three models are held to their own walk limits until their panels are fixed, a ratchet that may only go down
+  (`WalkDepthLimit`): `x2_c201` (HD Yuna) 0.60, `x2_c202` (HD Rikku) 0.60, `x2_c026` (Rikku) 0.50. Before B507
+  they went 0.94, 0.65 and 0.65 into a leg; now 0.55, 0.55 and 0.45.
   `FFXU_CHAIN_TRACE_DIR` writes a per-frame trace per model.
 - `HairMotionTests`: FFX-2 hair keeps its shape at a steady walk, swings on a stop, swings the same at every draw rate.
 - `ClothFallbackTests`, `ClothJobStateTests`, `ClothCullTests`, `ClothGarmentTests`: the surface cloth, its Burst job and
@@ -199,6 +202,9 @@ Live, on test-box (`tools/test-box.sh (not published)`), developer saves only:
   minute; chains lost their last link where the model lacks the end element (90, 93, 102, 108, 115, 121); and the skin
   between joints went 0.92-0.93 of a leg radius into the legs with every joint outside. Fixed by the skull rule, the
   unmapped-run rule, end links and the skin pass, for every model.
+  Left over: Rikku's side panels (`x2_c026` Cloth.1 left thigh 0.45, `x2_c202` Cloth.0 right thigh 0.55) and HD
+  Yuna's `x2_c201` Cloth.2 (left shin 0.55) still go into a leg walking. Their deepest vertices are weighted to the
+  panel's first link (0.93-1.00), so turning it keeps them out only as far as the 60° turn cap allows (a follow-up).
 
 Lessons:
 
