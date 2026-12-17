@@ -317,5 +317,79 @@ namespace FFXU.Tests
             }
             finally { UserSettings.Current.Music = saved; }
         }
+
+        // ---- review of lane B505 ----
+
+        [Test]
+        public void OnlyOneValueFieldIsOpenAtATime()
+        {
+            var a = MakeBoundSlider(() => "10");
+            var b = MakeBoundSlider(() => "20");
+            bool aCancelled = false;
+            a.CancelledEntry = () => aCancelled = true;
+            a.OpenEntry();
+            b.OpenEntry();
+            Assert.That(a.Editing, Is.False, "opening a second field closes the first");
+            Assert.That(aCancelled, Is.True, "the first field's row refreshes its label");
+            Assert.That(b.Editing, Is.True);
+            b.CancelEntry();
+        }
+
+        [Test]
+        public void APressOnAnotherSliderClosesAnOpenField()
+        {
+            var a = MakeBoundSlider(() => "10");
+            var b = MakeBoundSlider(() => "20");
+            a.OpenEntry();
+            b.Down(10f, ctrl: false);
+            Assert.That(a.Editing, Is.False, "a press elsewhere cancels the open field");
+        }
+
+        [Test]
+        public void EnterAppliesTheFieldBeingTypedInNotAnOlderOne()
+        {
+            float savedMusic = UserSettings.Current.Music, savedVoice = UserSettings.Current.Voice;
+            try
+            {
+                UserSettings.Current.Music = 0.4f;
+                UserSettings.Current.Voice = 0.4f;
+                var options = OpenOptions();
+                var music = options.AudioRowForTest("Music");
+                var voice = options.AudioRowForTest("Voice");
+                music.Slider.OpenEntry();
+                music.Slider.SetEntryTextForTest("90");
+                voice.Slider.OpenEntry(); // a click on Voice's value while Music's field is open
+                voice.Slider.SetEntryTextForTest("70");
+                options.CommitEntry();
+                Assert.That(UserSettings.Current.Voice, Is.EqualTo(0.7f).Within(1e-6f), "Enter applies Voice's field");
+                Assert.That(UserSettings.Current.Music, Is.EqualTo(0.4f).Within(1e-6f), "Music's abandoned text is not applied");
+                Assert.That(options.EntryEditing, Is.False);
+            }
+            finally { UserSettings.Current.Music = savedMusic; UserSettings.Current.Voice = savedVoice; }
+        }
+
+        [Test]
+        public void SpaceOrCWhileTypingDoesNotApplyTheField()
+        {
+            float saved = UserSettings.Current.Music;
+            try
+            {
+                UserSettings.Current.Music = 0.4f;
+                var options = OpenOptions();
+                _view.OptionsPageForTest();
+                _view.SetCategoryForTest(OptionsPanel.AudioPage);
+                var row = options.AudioRowForTest("Music");
+                row.Slider.OpenEntry();
+                row.Slider.SetEntryTextForTest("8");
+                // Space and C are the menu's Confirm, but in a text field they are typed characters
+                _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+                Assert.That(options.EntryEditing, Is.True, "a typed Space or C leaves the field open");
+                Assert.That(UserSettings.Current.Music, Is.EqualTo(0.4f).Within(1e-6f), "nothing applies mid-typing");
+                _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, Pad = 4096 });
+                Assert.That(options.EntryEditing, Is.False, "the pad's South still applies");
+                Assert.That(UserSettings.Current.Music, Is.EqualTo(0.08f).Within(1e-6f));
+            }
+            finally { UserSettings.Current.Music = saved; }
+        }
     }
 }
