@@ -1,4 +1,4 @@
-ready 301905ae3
+ready 35bd7dffb
 
 # B400 completionist — REPORT
 
@@ -387,3 +387,50 @@ but can still be picked up any time stay grey (muted); done rows are green-marke
 - Known flake `ModdingTests.NativeCapsStopHugeAllocationsAndPatternDos` did not fire in these runs.
 - Mod budget: the polls are host work (BeginHost around the read; the cache means an unchanged save
   spends one fingerprint check, no allocation).
+
+## Round 4 (lead): merge ffxu-dev + API 49 — ready 35bd7dffb
+
+The lead's round-4 instruction: merge ffxu-dev (181 commits behind), take mod API 49 (ffxu-dev was at
+46; 47 = B518 save-editor-5, 48 = B464 autobattle-editor), rebuild + install the native plug-in, run
+compile + the union test filter, and one live checklist + nav run at 1280x720 on the merged player.
+
+1. **Merge** — 5dc4a8727, 148 files; 4 conflicts (ModManifest.cs, ModHost.cs, docs/modding.md,
+   ModHost.Api44.cs), both sides kept. CurrentApi comment line now lists 42-49 with lanes.
+2. **API 49** — `ModManifest.CurrentApi = 49`; ModHost gate/stop renamed `Api49`/`StopApi49` in
+   `ModHost.Api49.cs` (git mv with .meta, GUID kept); tests `ModdingApi49Tests.cs` (git mv with
+   .meta) with `Api49Services`/`Api49Record()` and the 7 renamed test methods; CompletionistModTests
+   now `CompletionistServices : Api49Services`; pin tests in ModdingApi41Tests + ModdingTests say
+   "49 is completionist (B400); 48 B464, 47 B518; 46 is magic-urn-helper (B516); …". docs/modding.md:
+   my section retitled "## API version 49" and sits after 46's (47/48's sections and the 43-45 gap
+   note come from the other lanes' merges). mod.toml `api = 49`; main.lua comments say API 49.
+   The gate `Api >= 49` means mods at API 48 and below see `ffxu.progress` as nil — same promise the
+   docs made at 44.
+3. **Native** — rebuilt + installed (`tools/native.sh install-unity linux`, "built at 5dc4a8727");
+   `tools/native.sh test linux` → 978 passed / 0 failed / 2 ignored, exit 0. The first run's output
+   pipe masked one FAILED line (1 failed of 977 — grep ate the exit code); per the rerun-alone rule
+   it reran clean, so it was a one-off flake, not a regression. (.scratch/completionist/native-test-merge.log)
+4. **Tests** — check-test-filter: the old narrow filter started failing after the merge ("leaves out
+   2 of 4"); switched to the post-merge union filter used by REPORT line 97
+   (`Modding|LuaApi|ModWindows|Completion|Airship|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`),
+   which selects all 4 changed files. EditMode then failed twice for real reasons, both mine:
+   - run 1: CS0103 `StopApi49` — the `\bApi44\b` sed skipped `StopApi44`/`Api44Services`/`Api44Record`
+     (word-boundary trap: `\b` does not match before a word char), fixed 74443cf41.
+   - run 2: 6 test failures, "attempt to index a nil value" — my test fixture mods still wrote
+     `api = 44` (`p44`/`new44`), so the new gate stopped giving them `ffxu.progress`. Fixed 35bd7dffb:
+     fixtures renamed `p49`/`new49` with api 49; the below-gate `old43` fixture stays at 43 (it
+     asserts nil).
+   - Final run: **371 passed / 0 failed / 0 skipped, Unity exit 0** (.scratch/unity-EditMode.58xfMy0W.xml,
+     log .scratch/completionist/editmode-merge2.log).
+5. **Build + live** — `tools/unity.sh build linux64`: "FFXU build linux64: Succeeded (0 errors)";
+   synced with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/completionist tools/xleft.sh sync` (player at
+   35bd7dffb). Round-4 live script `.scratch/completionist/live-runs-round4.sh` (same per-step PASS
+   gate + marker freshness + `LIVE_DONE fail=<n>` protocol), both steps PASS:
+   - `r4-chk-108-rem-720`: "ffx selftest completionist: PASS: checklist opens, folds, closes"
+     (devsave 108, 1280x720, remastered).
+   - `r4-nav-rem-1280`: "ffx selftest airship-lang: navmap main ready map=382 … shown=[0..8]"
+     (navmap main/list/row1/row6 pictures).
+   `LIVE_DONE fail=0`. Pictures fetched with `xleft.sh fetch` and looked at directly: the open
+   checklist caps and scrolls inside its panel at 720 (window "Completionist 60/83", 11 groups,
+   Al Bhed Primers 25/26 expanded with ✓ marks), and the NavMap HUD card matches the highlighted
+   row ("Left in Sin — Nothing left in this region" on row 0; "Left in Kilika Port · · Sphere 6" on
+   row 6) — the round-3 behaviour survives the merge unchanged.

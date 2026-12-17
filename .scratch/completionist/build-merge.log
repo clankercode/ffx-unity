@@ -1,0 +1,405 @@
+Scripts-only build unavailable (the generated project files are stale (no project-file stamp (run tools/unity.sh csproj))): full Unity build.
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 0s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 27s (PID 3039600)
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 8s (PID 3051816)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh check, 12s (PID 3002534)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 30s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 57s (PID 3039600)
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 38s (PID 3051816)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh check, 42s (PID 3002534)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 60s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 88s (PID 3039600)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh check, 1s (PID 2756356)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh check, 73s (PID 3002534)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 90s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 118s (PID 3039600)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh check, 31s (PID 2756356)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh check, 29s (PID 2608655)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 120s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 148s (PID 3039600)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowFrame|ModdingApi35FrameOverTheMenuIsOpaqueInBothLooks|ModWindowRowValueWrapsInsideTheWindow|ModWindowsSameAnchorCascadesInsteadOfStacking, 23s (PID 3120882)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh test EditMode ModWindows|ModUi|Modding|PcMenu|Slider|BattleResults|Results|Autosave|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 25s (PID 3118754)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 150s; current holders:
+  /data/projects/ffx-unity-wt/walk-model-yuna: tools/unity.sh test EditMode WalkModel|ClothSide|ClothChain|Cloth|Hair|Rooms3D|WallRunMeter|X2Yuna|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 179s (PID 3039600)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode FreeCam|CameraModes|CameraMath|FfxuKeys|OptionsPanel|GameHost|PauseHoldTakeBackGuard|CameraSummaryGuard|OptionsPanelDescriptions|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 10s (PID 3102287)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh test EditMode ModWindows|ModUi|Modding|PcMenu|Slider|BattleResults|Results|Autosave|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 56s (PID 3118754)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 180s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 7s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode FreeCam|CameraModes|CameraMath|FfxuKeys|OptionsPanel|GameHost|PauseHoldTakeBackGuard|CameraSummaryGuard|OptionsPanelDescriptions|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 40s (PID 3102287)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh test EditMode ModWindows|ModUi|Modding|PcMenu|Slider|BattleResults|Results|Autosave|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 86s (PID 3118754)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 210s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 38s (PID 3123336)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh check, 25s (PID 2399036)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh check, 25s (PID 2460942)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 240s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 68s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 11s (PID 3188025)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh check, 55s (PID 2460942)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 270s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 99s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 42s (PID 3188025)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh test linux entry, 11s (PID 2951798)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 300s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 129s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 72s (PID 3188025)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh test linux entry, 41s (PID 2951798)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 330s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 159s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 102s (PID 3188025)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh test linux entry, 71s (PID 2951798)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 360s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 190s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 133s (PID 3188025)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 10s (PID 3236452)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 390s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh test EditMode MagicUrn|Modding|BossBars|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 220s (PID 3123336)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh test EditMode, 163s (PID 3188025)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 40s (PID 3236452)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 420s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 14s (PID 3287286)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode SphereGrid|SphereGridView|SphereGridStats|SphereStock|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 14s (PID 3244145)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh clippy, 11s (PID 3308806)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 450s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 44s (PID 3287286)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode SphereGrid|SphereGridView|SphereGridStats|SphereStock|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 44s (PID 3244145)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh test linux entry, 23s (PID 3350108)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 480s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh check, 21s (PID 3264023)
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh build linux64, 21s (PID 2876069)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/native.sh test linux entry, 54s (PID 3350108)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 510s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh check, 51s (PID 3264023)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 6s (PID 2708680)
+  /data/projects/ffx-unity-wt/watermark-nits: tools/unity.sh build linux64, 4s (PID 2825505)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 540s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 22s (PID 3412648)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 37s (PID 2708680)
+  /data/projects/ffx-unity-wt/watermark-nits: tools/unity.sh build linux64, 35s (PID 2825505)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 570s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 52s (PID 3412648)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 67s (PID 2708680)
+  /data/projects/ffx-unity-wt/watermark-nits: tools/unity.sh build linux64, 65s (PID 2825505)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 600s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 82s (PID 3412648)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 97s (PID 2708680)
+  /data/projects/ffx-unity-wt/watermark-nits: tools/unity.sh build linux64, 95s (PID 2825505)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 630s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 113s (PID 3412648)
+  /data/projects/ffx-unity-wt/arena-helper: tools/unity.sh check, 10s (PID 3426548)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 21s (PID 3411591)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 660s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 143s (PID 3412648)
+  /data/projects/ffx-unity-wt/arena-helper: tools/unity.sh check, 40s (PID 3426548)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 51s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 690s; current holders:
+  /data/projects/ffx-unity: tools/unity.sh test EditMode DecalFlicker|CameraModes|OpsCameras|Underwater|EffectsWire|RealDataIsolation|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 174s (PID 3412648)
+  /data/projects/ffx-unity-wt/menu-model-fixes: tools/unity.sh check, 11s (PID 3406775)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 82s (PID 3411591)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 720s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 4s (PID 3348987)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 15s (PID 3529895)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 112s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 750s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 35s (PID 3348987)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 46s (PID 3529895)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 143s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 780s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 65s (PID 3348987)
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 76s (PID 3529895)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 173s (PID 3411591)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 810s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 96s (PID 3348987)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 26s (PID 3557897)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 204s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 840s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 126s (PID 3348987)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 56s (PID 3557897)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 234s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 870s; current holders:
+  /data/projects/ffx-unity-wt/urn-helper-2: tools/unity.sh build linux64, 156s (PID 3348987)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 86s (PID 3557897)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 264s (PID 3411591)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 900s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 27s (PID 3621627)
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh test EditMode ListPager|HintLine|KeyHint|Shop|Equipment|Items|Abilities|Overdrive|Formation|PartyPicker|SphereGrid|Arena|BattleEnd|ExtraMenu|StatusPage|GameInput|AllocationWindowsRuleTests|UiOrderTests|SelfTestRetapGuard, 117s (PID 3557897)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode SmartAutobattle|ModWindows|Modding|ModWindowFrame|Blitz|LuaApi|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AbilitiesUnlearn|CaptureFloat|FixedAnchorUserModStaysPut|SaveEditorBlitz|PcMenu|ModActions, 4s (PID 3677507)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 930s; current holders:
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 28s (PID 3679110)
+  /data/projects/ffx-unity: tools/unity.sh check, 5s (PID 3553702)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode SmartAutobattle|ModWindows|Modding|ModWindowFrame|Blitz|LuaApi|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AbilitiesUnlearn|CaptureFloat|FixedAnchorUserModStaysPut|SaveEditorBlitz|PcMenu|ModActions, 34s (PID 3677507)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 960s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 9s (PID 3706226)
+  /data/projects/ffx-unity: tools/unity.sh check, 35s (PID 3553702)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode SmartAutobattle|ModWindows|Modding|ModWindowFrame|Blitz|LuaApi|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AbilitiesUnlearn|CaptureFloat|FixedAnchorUserModStaysPut|SaveEditorBlitz|PcMenu|ModActions, 64s (PID 3677507)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 990s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 40s (PID 3706226)
+  /data/projects/ffx-unity: tools/unity.sh check, 66s (PID 3553702)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode SmartAutobattle|ModWindows|Modding|ModWindowFrame|Blitz|LuaApi|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AbilitiesUnlearn|CaptureFloat|FixedAnchorUserModStaysPut|SaveEditorBlitz|PcMenu|ModActions, 95s (PID 3677507)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1020s; current holders:
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 15s (PID 3729163)
+  /data/projects/ffx-unity: tools/unity.sh check, 96s (PID 3553702)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode SmartAutobattle|ModWindows|Modding|ModWindowFrame|Blitz|LuaApi|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|AbilitiesUnlearn|CaptureFloat|FixedAnchorUserModStaysPut|SaveEditorBlitz|PcMenu|ModActions, 125s (PID 3677507)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1050s; current holders:
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard, 46s (PID 3729163)
+  /data/projects/ffx-unity: tools/unity.sh test EditMode WalkModel|WalkFloor|WallRun|Rooms3D|Hair|PartyHair|Cloth|Costume|X2|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 19s (PID 3777930)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 18s (PID 3710750)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1080s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 4s (PID 3805846)
+  /data/projects/ffx-unity: tools/unity.sh test EditMode WalkModel|WalkFloor|WallRun|Rooms3D|Hair|PartyHair|Cloth|Costume|X2|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 49s (PID 3777930)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowsSameAnchorCascadesInsteadOfStacking, 4s (PID 3796729)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1110s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 35s (PID 3805846)
+  /data/projects/ffx-unity: tools/unity.sh test EditMode WalkModel|WalkFloor|WallRun|Rooms3D|Hair|PartyHair|Cloth|Costume|X2|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests|TextCoreTestFontsTests, 80s (PID 3777930)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowsSameAnchorCascadesInsteadOfStacking, 35s (PID 3796729)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1140s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 65s (PID 3805846)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 17s (PID 3841503)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode SphereGrid|SphereGridView|SphereGridUpgrade|SphereStock|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 16s (PID 3827211)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1170s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 95s (PID 3805846)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 47s (PID 3841503)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode SphereGrid|SphereGridView|SphereGridUpgrade|SphereStock|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 46s (PID 3827211)
+Waiting: a progress build (PID 3887832) goes first (/data/projects/ffx-unity/.scratch/build.lock.next)...
+  build.lock slot wait: 1200s; current holders:
+  /data/projects/ffx-unity-wt/battle-entry-effect: tools/unity.sh test EditMode BattleEntryTests, 126s (PID 3805846)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 78s (PID 3841503)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode SphereGrid|SphereGridView|SphereGridUpgrade|SphereStock|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 77s (PID 3827211)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1230s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 23s (PID 3887832)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowsSameAnchorCascadesInsteadOfStacking, 22s (PID 3868188)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh check, 22s (PID 3855187)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1260s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 54s (PID 3887832)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowsSameAnchorCascadesInsteadOfStacking, 53s (PID 3868188)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh check, 53s (PID 3855187)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1290s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 84s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 9s (PID 3912490)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 9s (PID 3908399)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1320s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 114s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 39s (PID 3912490)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 39s (PID 3908399)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1350s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 145s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 70s (PID 3912490)
+  /data/projects/ffx-unity-wt/sphere-grid-stats: tools/unity.sh test EditMode StatsPanelRowsUseOneGrid, 70s (PID 3908399)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1380s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 175s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh test EditMode Water|SinWater|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 26s (PID 3959438)
+  /data/projects/ffx-unity-wt/autobattle-editor: tools/unity.sh test EditMode ModWindowsSameAnchorCascadesInsteadOfStacking, 25s (PID 3963315)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1410s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 206s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode ProbeSweepLeg, 9s (PID 4020206)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 9s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1440s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 236s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode ProbeSweepLeg, 39s (PID 4020206)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 39s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1470s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 267s (PID 3887832)
+  /data/projects/ffx-unity-wt/voice-line-missing: tools/native.sh test linux voice_cue, 12s (PID 3157016)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 70s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1500s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 297s (PID 3887832)
+  /data/projects/ffx-unity-wt/voice-line-missing: tools/native.sh test linux voice_cue, 42s (PID 3157016)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 100s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1530s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 327s (PID 3887832)
+  /data/projects/ffx-unity-wt/voice-line-missing: tools/native.sh test linux voice_cue, 72s (PID 3157016)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 130s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1560s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 358s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs, 5s (PID 4095466)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 161s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1590s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 388s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs, 35s (PID 4095466)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 191s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1620s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 419s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs, 66s (PID 4095466)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 222s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1650s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 450s (PID 3887832)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh build linux64, 2s (PID 3344798)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 253s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1680s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 480s (PID 3887832)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh build linux64, 32s (PID 3344798)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 283s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1710s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 510s (PID 3887832)
+  /data/projects/ffx-unity-wt/free-cam-nits: tools/unity.sh build linux64, 62s (PID 3344798)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 313s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1740s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 541s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 2s (PID 50274)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 344s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1770s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 571s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 32s (PID 50274)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 374s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1800s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 602s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 63s (PID 50274)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 405s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1830s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 632s (PID 3887832)
+  /data/projects/ffx-unity-wt/autofill-sweep-legs: tools/unity.sh test EditMode AutoFillTakesEveryGainOnOrNextToItsLegs|AutoFillBranchGainBesideTheLegIsTaken|AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard|AutoFillChainsKeysAndChargesOneLevelForFourTravelledLinks|AutoFillDoesNotSplitATravelledLegBeforeItsBestStand|AutoFillKeepsAnOptionalKeyUnles, 93s (PID 50274)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 435s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 1860s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 663s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 29s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 466s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1890s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 693s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 59s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 496s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1920s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 724s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 90s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 527s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1950s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 754s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 120s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 557s (PID 3265574)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 1980s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 236 yuna-walk-x2-yuna, 785s (PID 3887832)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 151s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 588s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2010s; current holders:
+  /data/projects/ffx-unity-wt/underwater-ragdoll-cost: tools/unity.sh test EditMode Ragdoll|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 4s (PID 171384)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 181s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 618s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2040s; current holders:
+  /data/projects/ffx-unity-wt/underwater-ragdoll-cost: tools/unity.sh test EditMode Ragdoll|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 35s (PID 171384)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 212s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 649s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2070s; current holders:
+  /data/projects/ffx-unity-wt/underwater-ragdoll-cost: tools/unity.sh test EditMode Ragdoll|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 65s (PID 171384)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 242s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 679s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2100s; current holders:
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh build linux64, 1s (PID 3680995)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 273s (PID 4066309)
+  /data/projects/ffx-unity-wt/small-ui-fixes-6: tools/unity.sh build linux64, 710s (PID 3265574)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2130s; current holders:
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh build linux64, 31s (PID 3680995)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 303s (PID 4066309)
+  /data/projects/ffx-unity-wt/voice-line-missing: tools/unity.sh check, 16s (PID 3157018)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 2160s; current holders:
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh build linux64, 62s (PID 3680995)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 334s (PID 4066309)
+  /data/projects/ffx-unity-wt/save-editor-3: tools/native.sh test linux -- save_editor::gear, 3s (PID 4101547)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 2190s; current holders:
+  /data/projects/ffx-unity-wt/shop-lists: tools/unity.sh build linux64, 92s (PID 3680995)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 364s (PID 4066309)
+  /data/projects/ffx-unity-wt/save-editor-3: tools/native.sh test linux -- save_editor::gear, 33s (PID 4101547)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2220s; current holders:
+  /data/projects/ffx-unity-wt/voice-line-missing: tools/unity.sh test EditMode VoiceLogTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests, 27s (PID 368810)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 395s (PID 4066309)
+  /data/projects/ffx-unity-wt/save-editor-3: tools/native.sh test linux -- save_editor::gear, 64s (PID 4101547)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2250s; current holders:
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh test EditMode SaveEditorGearTests, 5s (PID 447373)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 425s (PID 4066309)
+  /data/projects/ffx-unity-wt/save-editor-3: tools/native.sh test linux -- save_editor::gear, 94s (PID 4101547)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2280s; current holders:
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh test EditMode SaveEditorGearTests, 36s (PID 447373)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 456s (PID 4066309)
+  /data/projects/ffx-unity-wt/airship-world-map: tools/unity.sh check, 18s (PID 334060)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2310s; current holders:
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh test EditMode SaveEditorGearTests, 66s (PID 447373)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 486s (PID 4066309)
+  /data/projects/ffx-unity-wt/airship-world-map: tools/unity.sh check, 48s (PID 334060)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2340s; current holders:
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh test EditMode SaveEditorGearTests, 97s (PID 447373)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 517s (PID 4066309)
+  /data/projects/ffx-unity-wt/airship-world-map: tools/unity.sh check, 79s (PID 334060)
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 2370s; current holders:
+  /data/projects/ffx-unity-wt/save-editor-3: tools/unity.sh test EditMode SaveEditorGearTests, 127s (PID 447373)
+  /data/projects/ffx-unity-wt/sin-water-load-flash: tools/unity.sh build linux64, 547s (PID 4066309)
+  /data/projects/ffx-unity-wt/airship-world-map: tools/unity.sh check, 109s (PID 334060)
+Unity Editor log: /data/projects/ffx-unity-wt/completionist/.scratch/unity-BuildLinux64.log.9Rf0c0xi
+<claude-code-hint v="1" type="plugin" value="unity@claude-plugins-official" />
+FFXU build guard: no imported level in the build
+FFXU build linux64: Succeeded (0 errors)
