@@ -138,9 +138,11 @@ of the view and keeps 3-8 m clear of the lens. Every piece wears a window of one
 texture wide, the most opaque and brightest first (`TextureWindows`), and the texture's glow (the mean of its
 brightest tenth). Each piece projects its faces onto its window (`PieceData.Uvs`); draws go per kind and texture
 (`BuiltData.Groups`), each with the material's own `_Tex`, colour, emissiveness and scroll. The piece's colour tints
-the texel by its ratio to the texture mean (hue kept; a shard is never lighter than its ground). Light comes from the
-ground's baked vertex colour, raised toward the light the room bakes into its own crystal cards (`Lift`, never
-darker), and the rim, back light, glint and tip glow take the texture's own glow colour, scaled by that light, so a
+the texel by its ratio to a mean (hue kept): leaves, sprays and flowers against the texture's mean, so the lit
+windows read luminous like the room's crystal cards; shards against the mean of the windows they wear (`Worn`), so
+they average to their ground. Light comes from the ground's baked vertex colour, raised toward the light the room
+bakes into its own crystal cards (`Lift`, never darker; leaves .7, shards .3), and the rim, back light, glint and tip
+glow take the texture's own glow colour, scaled by that light, so a
 piece in a dark hollow is never brighter than its place. Sway comes from the room's wind (`FoliageWindTable`, calm in
 `mcfr`). The vines (`FloraVine.shader`) take the region's leading crystal texture: the atlas gives the leaf's shape
 and a soft vein shading, the room texture (`_Tex` window) its surface, and its glow shines toward the tip; a strand
