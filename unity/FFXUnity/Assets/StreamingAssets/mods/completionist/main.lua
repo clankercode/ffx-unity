@@ -8,9 +8,10 @@
 -- The polls themselves are host work and allocate nothing while nothing changes (API 49's cache).
 -- Names are the game's own where FFXU can read them: the primers' key-item names (ffxu.data.key_item_name), the
 -- party's and the aeons' names (ffxu.save.party), the nine discoverable airship destinations (API 17's
--- ffxu.airship.destinations), region labels in the NavMap list's own words (DEST_NAME). FFXU's own words: the group
--- titles, the dark aeons' "Dark ..." titles, the chocobo courses, and the NavMap list's row names (that list is
--- drawn art, so the card keeps a table of them, keyed by the API's destination id).
+-- ffxu.airship.destinations), region labels in the NavMap list's own words (DEST_NAME). A member sits under its own
+-- row and under every other row its pieces lie in (the API's member.also). FFXU's own words: the group titles,
+-- the dark aeons' "Dark ..." titles, the chocobo courses, and the NavMap list's row names (that list is drawn art,
+-- so the card keeps a table of them, keyed by the API's destination id).
 -- Penance is not counted anywhere: the save holds its unlock (the group's `penance_unlocked`), never a win.
 
 local WINDOW = "completionist" -- the checklist over the Esc menu
@@ -306,6 +307,14 @@ end
 -- right, clear of Airship Helper (top right, y 76) and Primer Helper (top right, y 120) in both looks. Bottom/right
 -- anchors inset with NEGATIVE offsets: positive x/y translate away from the screen (the window once drew fully
 -- off-screen with x = 12, y = 120).
+-- Does the member also lie in this region (the API's `also`: a primer's desert copy, a weapon's crest or sigil)?
+local function in_also(m, key)
+  local also = m.also
+  if not also then return false end
+  for _, other in ipairs(also) do if other == key then return true end end
+  return false
+end
+
 function show_nav(st, nav)
   fresh_labels()
   -- The window title names the highlighted row the way the game's list does (DEST_NAME, by the API's destination
@@ -317,7 +326,8 @@ function show_nav(st, nav)
   for gi, g in ipairs(st.groups) do
     for n = 1, g.total do
       local m = g.members[n]
-      if m and not m.done and m.region == nav.region and m.known ~= false then
+      -- the member's own row, and every other row its pieces lie in
+      if m and not m.done and m.known ~= false and (m.region == nav.region or in_also(m, nav.region)) then
         rows[#rows + 1] = member_line(gi, n, m)
       end
     end

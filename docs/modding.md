@@ -2624,7 +2624,9 @@ if not state then ffxu.log(why) end
 and `groups` — one group per checklist set, each `{ id, done, total, members }` (plus extras noted below), each member
 `{ id, done, missable, region }` with a region key from the NavMap destination list: a member sits under the row a
 player takes for it (the primers' regions and missable marks are Primer Helper's guide's, and an EditMode test holds
-the table to the guide). The groups: `primers` (26, four missable), `celestials` (7: done is held, read as held |
+the table to the guide). Some members carry `also`, the other region keys whose rows list them too: a primer the game
+also puts in the desert while it is missing, a celestial weapon's crest or sigil in another region. The groups:
+`primers` (26, four missable), `celestials` (7: done is held, read as held |
 half | full because the game's held bit can stay clear after
 the half step; `half`/`full` are on the member), `jecht` (10; the tenth is done from story 1450 on, the Spring scene
 that hands it over), `aeons` (8: done is obtained, from the party save's own flags, bit 0 can be summoned and bit 4
