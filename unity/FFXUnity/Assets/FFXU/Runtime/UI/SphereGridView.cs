@@ -1085,7 +1085,7 @@ namespace FFXU.Runtime.UI
             if (!_driver.Active) return false;
             if (_driver.IsAutoFill) _driver.StopAutoFill(Time.realtimeSinceStartupAsDouble);
             else _driver.Cancel();
-            ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
+            ShowToast("Stopped", Time.realtimeSinceStartupAsDouble);
             return true;
         }
 
