@@ -201,7 +201,9 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Lane B497: what the indicator and the bar's name say while the battle's camera is the player's.</summary>
-        internal const string FreeIndicator = "Camera · free", FreeName = "Free camera   ·   pick a camera or Auto to go back";
+        // Lane B528 fix round 2: short enough that the lit bar clears the turn order's name tag at 1280x720
+        // (the long form ran over the "now" row's tag; the bar's own Free button says what is on).
+        internal const string FreeIndicator = "Camera · free", FreeName = "Free · Auto to go back";
 
         /// <summary>The bar's tool (indicator and bar), for the checks.</summary>
         internal VisualElement Tool => _tool;
