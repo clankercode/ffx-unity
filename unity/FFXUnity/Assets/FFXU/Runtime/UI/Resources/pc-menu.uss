@@ -13,7 +13,7 @@
 .pc-heading { font-size: 32px; color: #f1e9cd; margin-bottom: 16px; white-space: normal; -unity-font-style: bold; }
 .pc-help { padding: 9px 20px; margin: 0; border-top-width: 1px; border-top-color: #4c777a; font-size: 16px; color: #ace0d4; background-color: #143944; }
 /* Lane B453 (esc-menu-shell): the shell. The breadcrumb takes the wordmark's place at the rail's head (its first crumb is
-   "FFX Unity"); Back and Close sit in the box's top right corner on every page; the heading keeps clear of them. */
+   "FFX|Unity"); Back and Close sit in the box's top right corner on every page; the heading keeps clear of them. */
 .pc-wordmark.shell-crumbs { margin-right: 0; }
 .pc-shell-buttons { position: absolute; top: 12px; right: 12px; }
 .pc-content > .pc-heading { margin-right: 92px; }
