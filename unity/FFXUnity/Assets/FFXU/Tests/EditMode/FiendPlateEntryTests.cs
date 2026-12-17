@@ -69,6 +69,33 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(300f - Gap, outputs[0].Rect.yMax, 0.01f, "reappearance snaps to the new head point");
         }
 
+        // A head off-screen (above, below or beside the layer) counts as no point: nothing drawn, and
+        // no plate clamped to the top inset floating down as the head enters. The first on-screen
+        // point then appears snapped at the point.
+        [Test]
+        public void AnOffScreenHeadDrawsNothingUntilItEntersTheLayer()
+        {
+            var outputs = new HudFollowLayout.Output[1];
+            float[][] off =
+            {
+                new[] { 960f, -100f },       // above (the Evil Eye at spawn)
+                new[] { 960f, H + 100f },    // below
+                new[] { -50f, 500f },        // left
+                new[] { W + 50f, 500f },     // right
+            };
+            foreach (var o in off)
+            {
+                int n = PlaceOnce(Input(o[0], o[1]), outputs);
+                Assert.AreEqual(0, n, $"off-screen head ({o[0]},{o[1]}): nothing may be placed");
+            }
+            // the head enters the layer: the plate appears at the point, no travel from the inset
+            int placed = PlaceOnce(Input(960f, 600f), outputs);
+            Assert.AreEqual(1, placed);
+            Assert.AreEqual(600f - Gap, outputs[0].Rect.yMax, 0.01f, "entry frame: plate bottom sits the gap above the head");
+            // and leaving the view again hides it at once (no clamp, no drift back)
+            Assert.AreEqual(0, PlaceOnce(Input(960f, -200f), outputs), "leaving the top hides the plate at once");
+        }
+
         // A valid head near the top still places inside the layer (not skipped, not off-screen).
         // Lane B533: after battle entry (the spawn pose's first samples), the held envelope offset must
         // snap to the settled raw head at once, not drift back over seconds at the drift cap (the Ice
