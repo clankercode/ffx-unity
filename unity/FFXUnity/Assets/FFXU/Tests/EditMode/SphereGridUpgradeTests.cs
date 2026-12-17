@@ -862,18 +862,26 @@ namespace FFXU.Tests
             var m = new FakeSphereGridMachine();
             BuildLoadBoard(m);
             var driver = new SphereGridDriver();
-            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            var plan = Auto(m.Board);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(4));
+            Assert.That(driver.StartSweep(plan), Is.True);
             driver.TogglePause();
             m.Run(driver, 20);
             Assert.That(m.TapLog, Is.Empty);
             Assert.That(driver.Active, Is.True);
             driver.TogglePause();
-            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[4].IsActivatedBy(0); i++) m.TickOnce(driver);
-            Assert.That(m.Board.Nodes[4].IsActivatedBy(0), Is.True, driver.LastNotice);
+            // A stop lights its own node before its neighbours, not necessarily in node-number order.
+            int first = plan.AllLights[0].Node;
+            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[first].IsActivatedBy(0); i++) m.TickOnce(driver);
+            Assert.That(m.Board.Nodes[first].IsActivatedBy(0), Is.True, driver.LastNotice);
+            driver.TogglePause();
             m.Board.Spheres[1].Count--;
+            m.Run(driver, 20);
+            driver.TogglePause();
             m.Run(driver);
             Assert.That(driver.LastNoticeIsError, Is.True);
-            Assert.That(m.Board.Nodes[5].IsActivatedBy(0), Is.False);
+            for (int node = 4; node <= 7; node++)
+                Assert.That(m.Board.Nodes[node].IsActivatedBy(0), Is.EqualTo(node == first), $"node {node}");
         }
 
         [Test]
