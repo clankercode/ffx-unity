@@ -57,7 +57,8 @@ class Channel:
         data = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         wait = UNTAKEN_WAIT_S if wait is None else wait
         if self.local:
-            os.makedirs(self.dir, exist_ok=True)
+            # 0700 like the player makes it: a folder this client had to make is this user's alone too.
+            os.makedirs(self.dir, mode=0o700, exist_ok=True)
             final = os.path.join(self.dir, "req.json")
             deadline = time.time() + wait
             while os.path.lexists(final) and time.time() < deadline:
@@ -103,7 +104,10 @@ class Channel:
                 return body
             except OSError:
                 return None
-        p = ssh(self.host, "cat %s 2>/dev/null" % self._q(self.dir + "/" + name), timeout=30)
+        # Taken like a local one: read, then removed, only once its content came back (a reply is
+        # never empty). The same sh -c form as the write, so one quoting is tested for both.
+        script = 'f=%s; [ -s "$f" ] && cat "$f" && rm -f -- "$f"' % self._q(self.dir + "/" + name)
+        p = ssh(self.host, "sh -c " + self._q(script), timeout=30)
         return p.stdout if p.returncode == 0 and p.stdout.strip() else None
 
     def ready(self):
@@ -196,6 +200,10 @@ def stop_launcher(pid, term_seconds=LAUNCHER_WAIT_S):
             time.sleep(0.2)
 
 def do_start(host, idle, devsave, extra_args, timeout_s=600):
+    if devsave < 1:
+        # A session is an automated run on a developer save. Without the flag the player would boot
+        # on whoever's ordinary saves are there, which is not what a probe may touch.
+        raise RuntimeError("--devsave needs a developer save number (1 or more; default 7)")
     old = load_session()
     if old and old.get("launcher_pid") and pid_alive(old["launcher_pid"]):
         raise RuntimeError("a lua-eval session is already running (launcher PID %d, run %s): tools/lua.sh stop first"
@@ -283,7 +291,7 @@ def eval_once(host, run_dir, code, budget, timeout_ms, session, launcher_pid=Non
             except Exception as e: return err_obj("bad reply JSON: %s" % e)
         if launcher_pid and not pid_alive(launcher_pid):
             return err_obj("the session player is gone (its launcher exited before the reply); see .scratch/lua-eval/player.log")
-        time.sleep(0.05)
+        time.sleep(0.05 if ch.local else 0.25)  # a remote poll is an ssh call: fewer of them
     return err_obj("timeout: no reply within %d ms" % deadline_ms(timeout_ms))
 
 def on_wait(timeout_ms):
