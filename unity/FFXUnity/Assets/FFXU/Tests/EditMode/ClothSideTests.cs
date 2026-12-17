@@ -348,7 +348,7 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
-                [Test]
+        [Test]
         public void AWrappedIdleClockStepsTheSpraysAcrossTheSeam()
         {
             // Review B511: the chooser poses a member on its idle's clock taken modulo the loop's length, so at every
