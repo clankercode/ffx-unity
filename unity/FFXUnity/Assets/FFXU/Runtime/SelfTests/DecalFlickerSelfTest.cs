@@ -7,12 +7,23 @@
 //   --flicker-warp=MAP[:ENT]                jump there first (a map number or room code, e.g. omeg00)
 //   --flicker-at=x,y,z                      the decal point, Unity scene space
 //                                           (omeg00's glyph wall: -608,-323,492)
-//   --flicker-mode=third|closeup|boom       third pans FFXU's own Third camera (the own-mode near rule); closeup
+//   --flicker-mode=third|closeup|boom|owner third pans FFXU's own Third camera (the own-mode near rule); closeup
 //                                           holds StateView3D.CloseUp at exact distances (which draws through the
 //                                           game camera, the game-near rule); boom sweeps the Third camera at its
 //                                           tightest zoom and First person in a narrow room, recording each frame
 //                                           how close the nearest scenery sits to the camera against the near plane
-//                                           (the boom-clipping check) — one run each
+//                                           (the boom-clipping check) — one run each; owner reproduces the Omega
+//                                           Ruins glyph report (2026-12-17 00:57): it poses the game camera at the
+//                                           report's exact drawn pose, identifies the glowing cyan glyph by
+//                                           solo-capturing every renderer candidate (stills + identify.tsv), then
+//                                           pans ±degrees and dollies ±units around that pose, counting flicker
+//                                           only inside the glyph's own pixels and its overhang pixels
+//   --flicker-eye=x,y,z                     the owner camera's eye, Unity scene space
+//                                           (default -566.6,-292.4,496.8 for owner)
+//   --flicker-rot=x,y,z                     the owner camera's euler degrees (default 24.2,269.3,0)
+//   --flicker-fovy=F                        the owner camera's vertical fov, degrees (default 31)
+//   --flicker-pan=F                         the owner pan half-span, degrees (default 3)
+//   --flicker-dolly=F                       the owner dolly half-span, units along the view dir (default 2)
 //   --flicker-dists=7,15,27                 the closeup sweep distances
 //   --flicker-seconds=S                     seconds per half-sweep (default 3)
 //   --flicker-zoom=F                        the third camera's zoom (default 1)
@@ -33,6 +44,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.Fire;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -51,14 +63,19 @@ namespace FFXU.Runtime
         private Vector3 _eye = new(-575.34f, -321.07f, 549.24f); // the owner's game eye, for the closeup direction
         private string _warp = "";
         private int _warpEnt;
-        private bool _closeup, _boom;
+        private bool _closeup, _boom, _owner;
         private float[] _dists = { 7f, 15f, 27f };
         private float _seconds = 3f;
         private float _zoom = 1f;
+        private Vector3 _ownerRot = new(24.2f, 269.3f, 0f); // the owner's drawn camera (report 2026-12-17 00:57 omeg00)
+        private float _fov = 31f, _panDeg = 3f, _dolly = 2f;
+        private Vector3 _glyphWorld; private Renderer? _glyphRenderer;
+        private bool[]? _overhang; private int _screenW, _screenH; // the overhang mask, full-frame pixel space
         private double _deadline;
         private bool _done;
         private readonly StringBuilder _rows = new(), _summary = new(), _booms = new();
         private Texture2D? _tex, _shotTex;
+        private Texture2D? _pulseTex; // the pulse phases' glyph-rect capture (sized to the rect)
         private Color32[]? _previous, _current;
         private GameHost? _host;
 
@@ -78,6 +95,13 @@ namespace FFXU.Runtime
             string mode = GameSettings.Arg("flicker-mode") ?? "";
             t._closeup = string.Equals(mode, "closeup", StringComparison.OrdinalIgnoreCase);
             t._boom = string.Equals(mode, "boom", StringComparison.OrdinalIgnoreCase);
+            t._owner = string.Equals(mode, "owner", StringComparison.OrdinalIgnoreCase);
+            if (t._owner && GameSettings.Arg("flicker-eye") == null)
+                t._eye = new Vector3(-566.6f, -292.4f, 496.8f); // the owner's drawn camera, scene space
+            if (GameSettings.Arg("flicker-rot") is { } rr && !ReadPoint(rr, out t._ownerRot)) { Debug.Log("ffx selftest decal-flicker: FAIL (--flicker-rot)"); return; }
+            if (float.TryParse(GameSettings.Arg("flicker-fovy"), NumberStyles.Float, CultureInfo.InvariantCulture, out float fov) && fov > 5f && fov < 150f) t._fov = fov;
+            if (float.TryParse(GameSettings.Arg("flicker-pan"), NumberStyles.Float, CultureInfo.InvariantCulture, out float pan) && pan >= .5f) t._panDeg = pan;
+            if (float.TryParse(GameSettings.Arg("flicker-dolly"), NumberStyles.Float, CultureInfo.InvariantCulture, out float dolly) && dolly >= .5f) t._dolly = dolly;
             if (GameSettings.Arg("flicker-dists") is { } ds)
             {
                 var list = ds.Split(',').Select(s => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float d) && d >= 1f ? d : 0f).Where(d => d > 0f).ToArray();
@@ -152,6 +176,7 @@ namespace FFXU.Runtime
             _rows.AppendLine("clip,frame,update,mode,near,far,drawn,vpx,vpy,view_dist,flicker_px");
             if (_boom) yield return BoomClip();
             else if (_closeup) yield return CloseUpClips();
+            else if (_owner) yield return OwnerMode();
             else yield return ThirdClip();
             _tex = null;
             // the verdict gate: a clip short of its asked-for frames is a FAIL (deadline-eaten or mode-wait cut)
@@ -229,6 +254,451 @@ namespace FFXU.Runtime
                 }
             }
             world.CloseUp = null;
+        }
+
+        /// <summary>The owner clip (report 2026-12-17 00:57 omeg00): pose the game camera at the report's exact
+        /// drawn pose, identify the glowing cyan glyph by solo-capturing every renderer candidate around its
+        /// screen region (stills + identify.tsv), then pan and dolly around that pose counting flicker only
+        /// inside the glyph's own pixels — and its overhang pixels (glyph pixels whose ray misses the scenery
+        /// colliders or hits them well behind the glyph: the corner that draws past the wall's edge).</summary>
+        private IEnumerator OwnerMode()
+        {
+            var world = StateView3D.Instance;
+            if (world == null) { Fail("no 3D view"); yield break; }
+            var cam0 = Camera.main;
+            if (cam0 == null) { Fail("no game camera for the owner clip"); yield break; }
+            Directory.CreateDirectory(Path.Combine(_dir, "stills"));
+            _screenW = Screen.width; _screenH = Screen.height;
+            var rot = Quaternion.Euler(_ownerRot);
+            world.CloseUpFov = _fov;
+            world.CloseUp = (_eye, _eye + rot * Vector3.forward * 10f);
+            for (int i = 0; i < 20 && !Late(); i++) yield return new WaitForEndOfFrame();
+            var cam = Camera.main;
+            if (cam == null) { Fail("owner camera vanished"); yield break; }
+            Log($"owner pose eye {_eye} rot {_ownerRot} fovy {_fov:0.#} screen {_screenW}x{_screenH}");
+
+            // settle scan: the glyph's glow pulses — a single grab can land on a dim phase — so scan
+            // 60 frames and keep the largest glyph cluster as the identification frame and mask
+            Color32[]? px = null; int w = 0, h = 0;
+            var scanBest = (MinX: 0, MinY: 0, MaxX: 0, MaxY: 0, Cells: 0);
+            int scanMin = int.MaxValue, scanMax = 0;
+            for (int i = 0; i < 60 && !Late(); i++)
+            {
+                yield return new WaitForEndOfFrame();
+                var (fx, fw, fh) = GrabFrame();
+                if (fx == null) continue;
+                var reg = GlyphRegion(fx, fw, fh);
+                if (reg.Cells < scanMin) scanMin = reg.Cells;
+                if (reg.Cells > scanMax) scanMax = reg.Cells;
+                if (reg.Cells > scanBest.Cells) { scanBest = reg; px = fx; w = fw; h = fh; }
+            }
+            if (px == null) { Fail("no full frame for the glyph identification"); yield break; }
+            var (minX, minY, maxX, maxY, cells) = scanBest;
+            int fullCyan = 0;
+            if (cells > 0)
+                for (int y = minY; y <= maxY; y++) for (int x = minX; x <= maxX; x++)
+                    if (IsGlyph(px[y * w + x])) fullCyan++;
+            Log($"settle scan: {scanMin}..{scanMax} cluster cells over 60 frames; identification frame = the largest ({cells} cells)");
+            Log(cells == 0 ? "no cyan glyph found in the owner pose"
+                : $"cyan glyph: {cells} cluster cells, {fullCyan} px, bbox {minX}-{maxX} x {minY}-{maxY}");
+            SaveFrame(px, w, h, Path.Combine(_dir, "stills", "identify-full.jpg"), 90);
+            if (cells < 25)
+            {
+                Fail(cells == 0 ? "the owner pose shows no cyan glyph"
+                    : $"the cyan cluster is too small to be the glyph (scan saw {scanMin}..{scanMax} cells over 60 frames — was every frame a dim pulse phase?)");
+                yield break;
+            }
+
+            // candidates: every enabled renderer whose projected bounds overlap the glyph bbox (expanded 40 px)
+            const int pad = 40;
+            var cands = new List<Renderer>();
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || r.GetComponentInParent<Canvas>() != null) continue;
+                var rect = ScreenRect(cam, r.bounds, w, h);
+                if (rect.xMax < minX - pad || rect.xMin > maxX + pad || rect.yMax < minY - pad || rect.yMin > maxY + pad) continue;
+                cands.Add(r);
+            }
+            Log($"candidates near the glyph: {cands.Count}");
+            var all = FindObjectsByType<Renderer>(FindObjectsSortMode.None).Where(r => r.enabled).ToArray();
+            var inst = world.MapInstance;
+            var ident = new StringBuilder();
+            ident.AppendLine("index,type,path,layer,material,shader,queue,part_order,part_dobj,cx,cy,cz,sx,sy,sz,cam_dist,cyan_px");
+            Renderer? best = null; int bestCyan = 0;
+            for (int ci = 0; ci < cands.Count && !Late(); ci++)
+            {
+                var r = cands[ci];
+                var prev = new List<(Renderer R, bool E)>();
+                foreach (var o in all) { prev.Add((o, o.enabled)); o.enabled = o == r; }
+                yield return new WaitForEndOfFrame();
+                var (spx, sw, sh) = GrabFrame();
+                foreach (var (o, e) in prev) o.enabled = e;
+                yield return new WaitForEndOfFrame();
+                if (spx == null) continue;
+                int cy = CountGlyph(spx, sw, sh);
+                var part = inst?.Parts.FirstOrDefault(p => p.Renderer == r);
+                var mat = r.sharedMaterial;
+                ident.Append(FormattableString.Invariant(
+                    $"{ci},{r.GetType().Name},{NodePath(r.transform)},{LayerMask.LayerToName(r.gameObject.layer)},{mat?.name ?? "-"},"));
+                ident.Append(FormattableString.Invariant(
+                    $"{mat?.shader?.name ?? "-"},{(mat != null ? mat.renderQueue : -1)},"));
+                ident.Append(FormattableString.Invariant(
+                    $"{(part is { } pp ? pp.Meta.RenderOrder?.ToString() ?? "-1" : "-")},{(part is { } pq ? pq.Meta.DobjKind?.ToString() ?? "-1" : "-")},"));
+                ident.Append(FormattableString.Invariant(
+                    $"{r.bounds.center.x:F2},{r.bounds.center.y:F2},{r.bounds.center.z:F2},{r.bounds.size.x:F2},{r.bounds.size.y:F2},{r.bounds.size.z:F2},"));
+                ident.AppendLine(FormattableString.Invariant(
+                    $"{Vector3.Distance(cam.transform.position, r.bounds.center):F2},{cy}"));
+                if (cy > 0) File.WriteAllBytes(Path.Combine(_dir, "stills", $"cand{ci:00}.jpg"), TexFrom(spx, sw, sh).EncodeToJPG(90));
+                if (cy > bestCyan) { bestCyan = cy; best = r; }
+            }
+            File.WriteAllText(Path.Combine(_dir, "identify.tsv"), ident.ToString());
+            if (best != null && bestCyan * 2 >= fullCyan)
+            {
+                _glyphRenderer = best;
+                _glyphWorld = best.bounds.center;
+                Log($"glyph renderer: {NodePath(best.transform)} ({best.GetType().Name}) cyan {bestCyan}/{fullCyan}");
+            }
+            else
+            {
+                // no single renderer reproduces the cyan: an effect drawn outside renderers, or a spread —
+                // fall back to the cyan centre unprojected onto the first scenery hit (the wall behind it)
+                var centre = new Vector2((minX + maxX) * .5f, (minY + maxY) * .5f);
+                var ray = cam.ScreenPointToRay(centre);
+                float d = Physics.Raycast(ray, out var hit, 500f, Cameras.RoomColliders.Mask, QueryTriggerInteraction.Ignore)
+                    ? Mathf.Max(1f, hit.distance * .98f) : 30f;
+                _glyphWorld = ray.GetPoint(d);
+                Log(best == null
+                    ? $"no renderer reproduces the cyan (drawn outside renderers?); glyph point at ~{d:F1} units"
+                    : $"no single renderer covers the cyan (best {NodePath(best.transform)} {bestCyan}/{fullCyan}); glyph point at ~{d:F1} units");
+            }
+
+            // overhang: per glyph pixel, the ray through it must hit scenery at the glyph's own distance;
+            // a miss or a hit well behind means the glyph draws past the wall's edge (the corner overhang)
+            float glyphDist = Vector3.Distance(cam.transform.position, _glyphWorld);
+            _overhang = new bool[w * h];
+            int over = 0, hits = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                if (x < minX || x > maxX || y < minY || y > maxY || !IsGlyph(px[y * w + x])) continue;
+                var ray = cam.ScreenPointToRay(new Vector3(x + .5f, y + .5f, 0));
+                if (Physics.Raycast(ray, out var hit, 500f, Cameras.RoomColliders.Mask, QueryTriggerInteraction.Ignore))
+                {
+                    hits++;
+                    if (hit.distance > glyphDist + 1f) { _overhang[y * w + x] = true; over++; }
+                }
+                else { _overhang[y * w + x] = true; over++; }
+            }
+            Log($"glyph at {glyphDist:F1} units: {fullCyan} px, overhang {over} px ({hits} ray hits on the scenery)");
+            File.WriteAllText(Path.Combine(_dir, "glyph.txt"),
+                $"renderer:{(_glyphRenderer != null ? NodePath(_glyphRenderer.transform) : "(none — drawn outside renderers)")}\n" +
+                $"type:{_glyphRenderer?.GetType().Name ?? "-"}\n" +
+                $"material:{_glyphRenderer?.sharedMaterial?.name ?? "-"}\n" +
+                $"shader:{_glyphRenderer?.sharedMaterial?.shader?.name ?? "-"}\n" +
+                $"queue:{_glyphRenderer?.sharedMaterial?.renderQueue.ToString() ?? "-"}\n" +
+                $"world:{_glyphWorld.x:F2},{_glyphWorld.y:F2},{_glyphWorld.z:F2}\n" +
+                $"cam_dist:{glyphDist:F2}\n" +
+                $"glyph_px:{fullCyan}\noverhang_px:{over}\nray_hits:{hits}\n");
+            SaveMask(Path.Combine(_dir, "stills", "glyph-mask.png"), w, h, (x, y) => IsGlyph(px[y * w + x]));
+            SaveMask(Path.Combine(_dir, "stills", "overhang-mask.png"), w, h, (x, y) => _overhang![y * w + x]);
+
+            // the glyph's glow pulse: period and fade smoothness at the owner pose, Remastered vs
+            // Classic at ×1 and ×2 (owner rule: animation must be smooth, never 30 Hz steps)
+            var pulseRows = new List<string> { "config,frame,speed,teal_px,rect_mean_g,rect_max_g,flicker_px" };
+            var game = _host?.Game;
+            if (game == null) { Fail("no FfxGame for the pulse measurement"); yield break; }
+            var fallback = (MinX: minX, MinY: minY, MaxX: maxX, MaxY: maxY, Cells: cells);
+            var pulses = new StringBuilder();
+            foreach (var (name, classic, speed) in new[] { ("rem1", false, 1.0), ("rem2", false, 2.0), ("cla1", true, 1.0), ("cla2", true, 2.0) })
+            {
+                if (LiveLook.Classic != classic && !LiveLook.Set(classic, "decal-flicker pulse"))
+                { Fail($"cannot switch the look to {(classic ? "Classic" : "Remastered")} for the pulse measurement"); yield break; }
+                if (Math.Abs(game.Speed - speed) > 1e-4) game.SetSpeed(speed);
+                for (int i = 0; i < 45 && !Late(); i++) yield return new WaitForEndOfFrame();
+                yield return PulsePhase(name, speed, fallback, pulseRows, pulses);
+            }
+            if (LiveLook.Classic) LiveLook.Set(false, "decal-flicker pulse restore");
+            if (Math.Abs(game.Speed - 1.0) > 1e-4) game.SetSpeed(1.0);
+            File.WriteAllText(Path.Combine(_dir, "pulse.tsv"), string.Join("\n", pulseRows) + "\n");
+            Log(pulses.ToString().TrimEnd());
+
+            // the pan and dolly clips, crop following the glyph
+            var ownerRows = new StringBuilder();
+            ownerRows.AppendLine("clip,frame,update,near,far,crop_px,glyph_px,over_px");
+            _expected["pan"] = 2 * Mathf.CeilToInt(_seconds * 60f);
+            _expected["dolly"] = 2 * Mathf.CeilToInt(_seconds * 60f);
+            foreach (var (tag, isPan) in new[] { ("pan", true), ("dolly", false) })
+            {
+                for (int pass = 0; pass < 2 && !Late(); pass++)
+                {
+                    int frames = Mathf.CeilToInt(_seconds * 60f);
+                    float from = pass == 0 ? -1f : 1f, to = pass == 0 ? 1f : -1f;
+                    for (int i = 0; i < frames && !Late(); i++)
+                    {
+                        float t = Mathf.Lerp(from, to, i / (float)(frames - 1));
+                        var rr = Quaternion.Euler(_ownerRot.x, _ownerRot.y + (isPan ? t * _panDeg : 0f), _ownerRot.z);
+                        var eye = _eye + rr * Vector3.forward * (isPan ? 0f : t * _dolly);
+                        world.CloseUp = (eye, eye + rr * Vector3.forward * 10f);
+                        yield return new WaitForEndOfFrame();
+                        CaptureOwner(tag, i, cam, ownerRows);
+                    }
+                }
+            }
+            world.CloseUp = null;
+            File.WriteAllText(Path.Combine(_dir, "owner.tsv"), ownerRows.ToString());
+            var (endPx, ew, eh) = GrabFrame();
+            if (endPx != null) SaveFrame(endPx, ew, eh, Path.Combine(_dir, "stills", "owner-full-end.jpg"), 90);
+        }
+
+        // One pulse window: grab the glyph rect every frame for ~4 s and record teal px, rect mean/max
+        // g and frame-to-frame flicker — the pulse's period and fade smoothness come from pulse.tsv.
+        private IEnumerator PulsePhase(string name, double speed, (int MinX, int MinY, int MaxX, int MaxY, int Cells) fallback,
+            List<string> rows, StringBuilder summary)
+        {
+            var (px, w, h) = GrabFrame();
+            if (px == null) { summary.AppendLine($"{name}: no full frame"); yield break; }
+            var reg = GlyphRegion(px, w, h);
+            if (reg.Cells < 25) reg = fallback; // never brightened in this look — use the bright identification frame's bbox
+            int rx = Math.Max(0, reg.MinX - 8), ry = Math.Max(0, reg.MinY - 8);
+            int rw = Math.Min(w - rx, reg.MaxX - reg.MinX + 17), rh = Math.Min(h - ry, reg.MaxY - reg.MinY + 17);
+            if (_pulseTex == null || _pulseTex.width != rw || _pulseTex.height != rh)
+            {
+                if (_pulseTex != null) UnityEngine.Object.Destroy(_pulseTex);
+                _pulseTex = new Texture2D(rw, rh, TextureFormat.RGBA32, false);
+            }
+            var prev = new Color32[rw * rh];
+            int frames = Mathf.CeilToInt(_seconds * 80f); // ~4 s at 60 fps: catch at least one full pulse
+            int tealMin = int.MaxValue, tealMax = 0, maxGMin = 255, maxGMax = 0;
+            int steps4 = 0, steps8 = 0, flickSum = 0, lastMaxG = -1, maxGStep = 0;
+            var pulseDir = Path.Combine(_dir, "stills", "pulses");
+            Directory.CreateDirectory(pulseDir);
+            for (int i = 0; i < frames && !Late(); i++)
+            {
+                yield return new WaitForEndOfFrame();
+                var cur = ReadPixelsRect(rx, ry, rw, rh);
+                int teal = 0, gSum = 0, maxG = 0, flick = 0;
+                for (int p = 0; p < cur.Length; p++)
+                {
+                    var c = cur[p];
+                    if (IsGlyph(c)) teal++;
+                    gSum += c.g;
+                    if (c.g > maxG) maxG = c.g;
+                    if (i > 0 && RectDiff(c, prev[p]) > DiffThreshold) flick++;
+                }
+                rows.Add(FormattableString.Invariant($"{name},{i},{speed:0.0},{teal},{gSum / cur.Length},{maxG},{flick}"));
+                if (teal < tealMin) tealMin = teal;
+                if (teal > tealMax) tealMax = teal;
+                if (maxG < maxGMin) maxGMin = maxG;
+                if (maxG > maxGMax) maxGMax = maxG;
+                if (lastMaxG >= 0)
+                {
+                    int step = Math.Abs(maxG - lastMaxG);
+                    if (step > maxGStep) maxGStep = step;
+                    if (step >= 4) steps4++;
+                    if (step >= 8) steps8++;
+                }
+                lastMaxG = maxG;
+                flickSum += flick;
+                if (i % 60 == 0)
+                    File.WriteAllBytes(Path.Combine(pulseDir, $"{name}-{i:0000}.jpg"), TexFrom(cur, rw, rh).EncodeToJPG(90));
+                prev = cur;
+            }
+            summary.AppendLine(FormattableString.Invariant(
+                $"{name}: speed x{speed:0.0}, {frames} frames, rect {rw}x{rh}; teal {tealMin}-{tealMax} px; rect max g {maxGMin}-{maxGMax}, biggest frame step {maxGStep}/255, steps>=4 {steps4}, steps>=8 {steps8}, flicker px total {flickSum}"));
+        }
+
+        // rect read in the same coordinate space GrabFrame's array uses (ReadPixels bottom-left origin)
+        private Color32[] ReadPixelsRect(int x, int y, int w, int h)
+        {
+            _pulseTex!.ReadPixels(new Rect(x, y, w, h), 0, 0);
+            _pulseTex.Apply(false);
+            return _pulseTex.GetPixels32();
+        }
+
+        private static int RectDiff(Color32 a, Color32 b)
+            => Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b)));
+
+        private void CaptureOwner(string tag, int frame, Camera cam, StringBuilder rows)
+        {
+            if (cam == null || _tex == null || _current == null) return;
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            var before = RenderTexture.active;
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            RenderTexture.active = rt;
+            var v = cam.WorldToViewportPoint(_glyphWorld);
+            float py = (SystemInfo.graphicsUVStartsAtTop ? 1f - v.y : v.y) * rt.height;
+            int x0 = Mathf.Clamp(Mathf.RoundToInt(v.x * rt.width) - CropHalf, 0, rt.width - CropSize);
+            int y0 = Mathf.Clamp(Mathf.RoundToInt(py) - CropHalf, 0, rt.height - CropSize);
+            _tex.ReadPixels(new Rect(x0, y0, CropSize, CropSize), 0, 0);
+            _tex.Apply(false);
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+            var cur = _tex.GetPixels32();
+            int cropDiff = 0, glyphDiff = 0, overDiff = 0, maskPx = 0;
+            if (_hasPrev)
+            {
+                var prev = _previous!;
+                bool[]? over = _overhang;
+                int W = _screenW;
+                for (int j = 0; j < CropSize; j++)
+                {
+                    int fy = y0 + j, frow = fy * W + x0;
+                    if (fy >= _screenH) continue;
+                    for (int i2 = 0; i2 < CropSize; i2++)
+                    {
+                        int k = j * CropSize + i2;
+                        var p = prev[k]; var q = cur[k];
+                        bool mask = IsGlyph(q) || IsGlyph(p);
+                        if (mask) maskPx++;
+                        bool d = Math.Abs(p.r - q.r) > DiffThreshold || Math.Abs(p.g - q.g) > DiffThreshold || Math.Abs(p.b - q.b) > DiffThreshold;
+                        if (!d) continue;
+                        cropDiff++;
+                        if (!mask) continue;
+                        glyphDiff++;
+                        if (over != null && frow + i2 < over.Length && over[frow + i2]) overDiff++;
+                    }
+                }
+            }
+            (_previous, _current) = (cur, _previous);
+            _hasPrev = true;
+            long update = _host?.View.Current?.Update is { } u ? u : -1;
+            rows.AppendLine(FormattableString.Invariant(
+                $"{tag},{frame},{update},{cam.nearClipPlane:F3},{cam.farClipPlane:F1},{cropDiff},{glyphDiff},{overDiff}"));
+            File.WriteAllBytes(Path.Combine(_dir, "crops", $"{tag}-{frame:0000}.jpg"), _tex.EncodeToJPG(88));
+            Summarize(tag, glyphDiff, cam.nearClipPlane);
+        }
+
+        /// <summary>Teal glyph pixels, calibrated on BOTH the owner screenshot (bright glow state: glyph
+        /// (32,96,64)–(160,192,192), teal spread over the whole room) and the captured warp-state frame
+        /// (dim: the diamond decal alone shows at (20,27,35)-ish, whole frame max g 47). Relative test so it
+        /// works in both brightness regimes: g above r by 4, b not far below g (the owner's glyph is greener,
+        /// ours bluer), b above r by 6. Excludes purple stone (r ≥ g) and blue braziers (g ≪ r).</summary>
+        private static bool IsGlyph(Color32 c) => c.g >= 12 && c.g >= c.r + 4 && c.b >= c.g - 40 && c.b >= c.r + 6;
+
+        /// <summary>The glyph's own region: the largest 8-connected cluster of IsGlyph cells on a stride-4 grid
+        /// (foliage scatters in many small clusters; the glyph is one big one). Returns its pixel-space mask cells
+        /// and bounding box.</summary>
+        private (int MinX, int MinY, int MaxX, int MaxY, int Cells) GlyphRegion(Color32[] px, int w, int h)
+        {
+            const int S = 4;
+            int gw = w / S, gh = h / S;
+            var grid = new bool[gw * gh];
+            for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++)
+                if (IsGlyph(px[(gy * S) * w + gx * S])) grid[gy * gw + gx] = true;
+            var seen = new bool[gw * gh];
+            int bestSz = 0, bestSeed = -1;
+            var stack = new Stack<int>();
+            for (int s = 0; s < grid.Length; s++)
+            {
+                if (!grid[s] || seen[s]) continue;
+                int sz = 0; stack.Clear(); stack.Push(s); seen[s] = true;
+                while (stack.Count > 0)
+                {
+                    int i = stack.Pop(); sz++;
+                    int ix = i % gw, iy = i / gw;
+                    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = ix + dx, ny = iy + dy;
+                        if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+                        int ni = ny * gw + nx;
+                        if (grid[ni] && !seen[ni]) { seen[ni] = true; stack.Push(ni); }
+                    }
+                }
+                if (sz > bestSz) { bestSz = sz; bestSeed = s; }
+            }
+            if (bestSeed < 0) return (0, 0, 0, 0, 0);
+            // second pass over the winning cluster for its bbox
+            Array.Clear(seen, 0, seen.Length);
+            int mnx = gw, mny = gh, mxx = -1, mxy = -1; stack.Clear(); stack.Push(bestSeed); seen[bestSeed] = true;
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                int ix = i % gw, iy = i / gw;
+                if (ix < mnx) mnx = ix; if (ix > mxx) mxx = ix;
+                if (iy < mny) mny = iy; if (iy > mxy) mxy = iy;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                {
+                    int nx = ix + dx, ny = iy + dy;
+                    if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+                    int ni = ny * gw + nx;
+                    if (grid[ni] && !seen[ni]) { seen[ni] = true; stack.Push(ni); }
+                }
+            }
+            return (mnx * S, mny * S, (mxx + 1) * S - 1, (mxy + 1) * S - 1, bestSz);
+        }
+
+        private static int CountGlyph(Color32[] px, int w, int h)
+        {
+            int n = 0;
+            foreach (var c in px) if (IsGlyph(c)) n++;
+            return n;
+        }
+
+        private (Color32[]? px, int w, int h) GrabFrame()
+        {
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            var before = RenderTexture.active;
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            RenderTexture.active = rt;
+            var t = new Texture2D(Screen.width, Screen.height, TextureFormat.RGBA32, false);
+            t.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
+            t.Apply(false);
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+            var px = t.GetPixels32();
+            var size = (t.width, t.height);
+            Destroy(t);
+            return (px, size.Item1, size.Item2);
+        }
+
+        private static Texture2D TexFrom(Color32[] px, int w, int h)
+        {
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            t.SetPixels32(px);
+            t.Apply(false);
+            return t;
+        }
+
+        private static void SaveFrame(Color32[] px, int w, int h, string path, int quality)
+        {
+            var t = TexFrom(px, w, h);
+            File.WriteAllBytes(path, t.EncodeToJPG(quality));
+            Destroy(t);
+        }
+
+        private void SaveMask(string path, int w, int h, Func<int, int, bool> on)
+        {
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            var black = new Color32(0, 0, 0, 255); var white = new Color32(255, 255, 255, 255);
+            var buf = new Color32[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) buf[y * w + x] = on(x, y) ? white : black;
+            t.SetPixels32(buf);
+            t.Apply(false);
+            File.WriteAllBytes(path, t.EncodeToPNG());
+            Destroy(t);
+        }
+
+        private static Rect ScreenRect(Camera cam, Bounds b, int w, int h)
+        {
+            Vector2 min = new(float.MaxValue, float.MaxValue), max = new(float.MinValue, float.MinValue);
+            var c = b.center; var e = b.extents;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = c + new Vector3((i & 1) != 0 ? e.x : -e.x, (i & 2) != 0 ? e.y : -e.y, (i & 4) != 0 ? e.z : -e.z);
+                var v = cam.WorldToViewportPoint(corner);
+                if (v.z <= 0) continue;
+                float px = v.x * w, py = (SystemInfo.graphicsUVStartsAtTop ? 1f - v.y : v.y) * h;
+                min = Vector2.Min(min, new(px, py)); max = Vector2.Max(max, new(px, py));
+            }
+            if (max.x < min.x) return Rect.zero;
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        /// <summary>The scene path of a transform ("Parent/Child"), for the identify log.</summary>
+        private static string NodePath(Transform t)
+        {
+            var s = t.name;
+            while (t.parent != null) { t = t.parent; s = t.name + "/" + s; }
+            return s;
         }
 
         /// <summary>The boom clip: Third pulled to the tightest zoom and First person, sweeping yaw in a narrow
