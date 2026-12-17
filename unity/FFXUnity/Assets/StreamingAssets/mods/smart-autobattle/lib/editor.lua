@@ -4,9 +4,19 @@
 --   editor  — the active profile's rules: pick a row, cycle its fields, move it, add, delete
 --   flow    — the rules as a flowchart; a turn's route through it lights up, a click opens the rule
 -- The sandbox has no rename, so rename is copy + delete. There is no text field, so new profiles
--- get fresh names (profile-1, profile-2, ...). Every edit saves as soon as it happens.
+-- get fresh names (profile-1, profile-2, ...). Every edit saves as soon as it happens; what is drawn from
+-- the rules (both rule lists, the chart, the Esc menu) is built a slice a frame afterwards by main.lua
+-- (app:redraw), never in the click.
+-- Import lists the profile files in the mod's export folder: a profile from anywhere (a friend's, the
+-- game's own mods/smart-autobattle/profiles folder) is imported by putting its .txt there.
+-- Every write and delete goes through what the sandbox answers: a refused file is told, never shown
+-- as a profile that exists. And a profile with lines the game could not read is not edited at all.
 
 local M = {}
+
+-- The windows show over FFXU's Esc menu too (API 35): Esc › Mods › Profiles › Editor opens them while
+-- that menu is up. With "always" alone they opened hidden under it.
+local SHOW = { "always", "pc_menu" }
 
 -- The cycles the editor walks (the engine's own roster and the documented targets; whens offer
 -- single terms of the engine's '+'-ANDed expression — edit the .txt for full chains).
@@ -46,6 +56,35 @@ local function free_name(app, stem)
   return stem .. "-" .. k
 end
 
+-- One place for every profile write. The sandbox answers false when it refuses a file (the mod's folder is
+-- at its file cap, a name it will not take): the refusal is told, and the caller does not go on to show
+-- a profile that was not made.
+local function write_profile(path, text)
+  local ok, why = ffxu.files.write(path, text)
+  if not ok then
+    ffxu.log("could not write " .. path .. ": " .. tostring(why or "unknown error"))
+    ffxu.ui.toast("Smarter Autobattle: profile not saved")
+    return false
+  end
+  return true
+end
+
+-- One place for every profile delete, the same way.
+local function delete_profile(path)
+  local ok, why = ffxu.files.delete(path)
+  if not ok then
+    ffxu.log("could not delete " .. path .. ": " .. tostring(why or "unknown error"))
+    ffxu.ui.toast("Smarter Autobattle: delete failed")
+    return false
+  end
+  return true
+end
+
+-- The profile files directly in the mod's export folder, by name: what Import offers.
+local function import_files(app)
+  return app:list_txt_names("export")
+end
+
 local function next_value(current, values)
   local cur = tostring(current or ""):lower()
   for i = 1, #values do
@@ -54,48 +93,33 @@ local function next_value(current, values)
   return values[1]
 end
 
-local function rule_row(i, r)
-  local state = r.enabled and "[on]" or "[off]"
-  return string.format("%d %s %s: %s\n-> %s [%s]", i, state, r.character or "any",
-    r.when or "always", r.action or "fallback", r.target or "default")
+-- Which route is lit, as a key that changes exactly when the chart's path does (see refresh_flow).
+local function route_key(app)
+  local d = app.flow_live
+  if not d then return "" end
+  if d.rule_index and d.rule_index >= 1 and d.rule_index <= #app.rules then return "rule" .. d.rule_index end
+  if d.fallback then return "fallback" end
+  if d.chest_guard then return "chest" end
+  return ""
 end
 
--- The chart's graph: start, one diamond and action box a rule (muted when the rule is off), the
--- vanilla fallback at the end, and the last decision as the lit route (app.flow_live, kept by
--- main.lua). Node ids: a rule's diamond is r<i>?, its action box r<i>a.
-local function build_graph(app)
-  local nodes, edges = {}, {}
-  nodes[#nodes + 1] = { id = "start", label = "Turn starts", shape = "start", w = 104, h = 26 }
-  for i = 1, #app.rules do
-    local r = app.rules[i]
-    local who = (r.character == "any" or not r.character) and "Any"
-      or (r.character:sub(1, 1):upper() .. r.character:sub(2))
-    nodes[#nodes + 1] = {
-      id = "r" .. i .. "?", shape = "diamond", w = 190, h = 44, muted = r.enabled == false,
-      label = "When: " .. (r.when or "always"):gsub(" %+", " +\n") .. " (" .. who .. ")",
-    }
-    nodes[#nodes + 1] = {
-      id = "r" .. i .. "a", shape = "box", w = 150, h = 30, muted = r.enabled == false,
-      label = (r.action or "fallback") .. " -> " .. (r.target or "default"),
-    }
-    edges[#edges + 1] = { from = i == 1 and "start" or ("r" .. (i - 1) .. "?"), to = "r" .. i .. "?", label = i > 1 and "no" or nil }
-    edges[#edges + 1] = { from = "r" .. i .. "?", to = "r" .. i .. "a", label = "yes", tone = "good" }
-  end
-  nodes[#nodes + 1] = { id = "end", label = "Fallback (vanilla)", shape = "end", w = 130, h = 26 }
-  edges[#edges + 1] = { from = #app.rules > 0 and ("r" .. #app.rules .. "?") or "start", to = "end", label = #app.rules > 0 and "no" or nil }
-
-  local path = {}
+-- The lit route (node ids) that route_key names: the rule's diamond and action box, every diamond for the
+-- vanilla fallback, or the chest guard's short way to the end.
+local function flow_path(app)
   local d = app.flow_live
-  if d and d.rule_index and d.rule_index >= 1 and d.rule_index <= #app.rules then
-    path = { "start", "r" .. d.rule_index .. "?", "r" .. d.rule_index .. "a" }
-  elseif d and d.fallback then
-    path = { "start" }
-    for i = 1, #app.rules do path[#path + 1] = "r" .. i .. "?" end
+  if not d then return {} end
+  local n = #app.rules
+  if d.rule_index and d.rule_index >= 1 and d.rule_index <= n then
+    return { "start", "r" .. d.rule_index .. "?", "r" .. d.rule_index .. "a" }
+  elseif d.fallback then
+    local path = { "start" }
+    for i = 1, n do path[#path + 1] = "r" .. i .. "?" end
     path[#path + 1] = "end"
-  elseif d and d.chest_guard then
-    path = { "start", "end" }
+    return path
+  elseif d.chest_guard then
+    return { "start", "end" }
   end
-  return { width = 430, nodes = nodes, edges = edges, path = path }
+  return {}
 end
 
 function M.new(app)
@@ -105,17 +129,19 @@ function M.new(app)
     editor_open = false,
     flow_open = false,
     manager_profile = app.profile_name or "default",
+    import_open = false,
     rule_idx = 1,
     delete_armed = nil,
-    last_chart_sig = "",
+    last_chart_version = -1, -- the rules_version and the route the chart was last shown from
+    last_chart_route = nil,
   }, { __index = M })
 end
 
 -- Which profile the manager's buttons act on: its selection (the active profile to begin with,
 -- then whatever New/Copy/Rename/Import just made).
-function M:manager_sel()
+function M:manager_sel(names)
   local app = self.app
-  local names = app:list_profiles()
+  names = names or app:list_profiles()
   for i = 1, #names do
     if names[i] == self.manager_profile then return names[i], i end
   end
@@ -137,6 +163,7 @@ end
 function M:close_manager()
   self.manager_open = false
   self.delete_armed = nil
+  self:close_import()
   ffxu.ui.close("manager")
 end
 
@@ -144,7 +171,7 @@ function M:refresh_manager()
   local app = self.app
   if not self.manager_open then return end
   local names = app:list_profiles()
-  local cur, curi = self:manager_sel()
+  local cur, curi = self:manager_sel(names)
   local rows = {}
   for i = 1, #names do rows[i] = names[i] end
 
@@ -152,8 +179,8 @@ function M:refresh_manager()
   ffxu.ui.window("manager", {
     title = "Autobattle Profiles",
     anchor = "center", area = "safe", x = 0, y = 0, width = 320,
-    show = "always", max_height = 540, closable = true,
-    on_close = function() self.manager_open = false; self.delete_armed = nil end,
+    show = SHOW, max_height = 540, closable = true,
+    on_close = function() self.manager_open = false; self.delete_armed = nil; self:close_import() end,
     items = {
       { "text", "Click a name to make it the battle profile; the buttons work on "
         .. tostring(cur) .. ":", size = 12, color = "muted" },
@@ -164,10 +191,10 @@ function M:refresh_manager()
           if n then
             self.manager_profile = n
             self.delete_armed = nil
+            -- the profile is read a slice a frame (app.select_profile; a pick while it is being read reads again:
+            -- the file may have been fixed by hand), and an open editor and chart change with it
             app:select_profile(n)
             self:refresh_manager()
-            self:refresh_editor()
-            self:refresh_flow()
           end
         end,
       },
@@ -192,9 +219,12 @@ function M:manager_new()
     .. "# Format: [on|off] <id> | <character> | <when> | <action> | <target>\n"
     .. "# First matching rule wins; no match plays the game's own auto-battle pick.\n"
     .. "on fallback_rule | any | always | fallback | default\n"
-  ffxu.files.write(profile_path(name), text)
-  self.manager_profile = name
   self.delete_armed = nil
+  if not write_profile(profile_path(name), text) then
+    self:refresh_manager()
+    return
+  end
+  self.manager_profile = name
   ffxu.ui.toast("Smarter Autobattle: new profile " .. name)
   self:refresh_manager()
 end
@@ -206,12 +236,14 @@ function M:manager_copy()
   local text = ffxu.files.read(profile_path(src))
   if not text then return end
   local dst = free_name(app, src .. "-copy")
-  ffxu.files.write(profile_path(dst), text)
+  if not write_profile(profile_path(dst), text) then return end
   self.manager_profile = dst
   self.delete_armed = nil
   self:refresh_manager()
 end
 
+-- Rename is copy + delete, so the profile is never lost: the copy is written first, and the old file
+-- goes only when that worked. A rename of the battle profile keeps it as the battle profile.
 function M:manager_rename()
   local app = self.app
   local src = self:manager_sel()
@@ -221,11 +253,17 @@ function M:manager_rename()
   -- a copy renames back to its base's name: profile-1-copy -> profile-1-renamed
   local base = src:gsub("%-copy$", "")
   local dst = free_name(app, base .. "-renamed")
-  ffxu.files.write(profile_path(dst), text)
-  ffxu.files.delete(profile_path(src))
+  if not write_profile(profile_path(dst), text) then return end
   self.manager_profile = dst
   self.delete_armed = nil
-  if src == app.profile_name then app:load_profile(dst) end
+  if not delete_profile(profile_path(src)) then
+    -- both files are there now; the copy under its new name is what the manager shows
+    self:refresh_manager()
+    return
+  end
+  app:note_profile_deleted(src)
+  -- a renamed battle profile is read again as its new name, and an open editor and chart with it
+  if src == app.profile_name then app:select_profile(dst, { kind = "replace" }) end
   self:refresh_manager()
 end
 
@@ -238,40 +276,93 @@ function M:manager_delete()
     self:refresh_manager()
     return
   end
-  ffxu.files.delete(profile_path(cur))
   self.delete_armed = nil
+  if not delete_profile(profile_path(cur)) then
+    self:refresh_manager()
+    return
+  end
+  app:note_profile_deleted(cur)
   -- selection falls to the profile above the deleted one (or the first that remains)
   local names = app:list_profiles()
   self.manager_profile = names[math.max(1, (curi or 2) - 1)] or names[1]
-  if cur == app.profile_name then app:load_profile(self.manager_profile) end
+  local active_gone = cur == app.profile_name
+  if active_gone then
+    -- another profile is the battle profile from here: said, as picking one is, and an open editor and
+    -- chart change with it (app.select_profile)
+    app:select_profile(self.manager_profile, { kind = "replace" })
+  end
   self:refresh_manager()
 end
 
 function M:manager_export()
-  local app = self.app
   local cur = self:manager_sel()
   if not cur then return end
   local text = ffxu.files.read(profile_path(cur))
   if not text then return end
-  ffxu.files.write(export_path(cur), text)
+  if not write_profile(export_path(cur), text) then return end
   ffxu.ui.toast("Smarter Autobattle: exported " .. cur)
   self:refresh_manager()
 end
 
+-- -- Import: a window listing the profile files in the mod's export folder ---------------------------------
+-- Before, Import read export/<the selected profile>.txt and nothing else could be brought in. The folder
+-- is where a profile from anywhere is put (a friend's, a backup, the game's own
+-- mods/smart-autobattle/profiles folder): a click on a name imports that file.
+
 function M:manager_import()
+  local files = import_files(self.app)
+  self.import_open = true
+  local items = {}
+  if #files == 0 then
+    items[#items + 1] = { "text", "No profile files to import.", size = 13, bold = true }
+    items[#items + 1] = { "text", "Put a profile .txt into this mod's export folder, then press Import again:"
+      .. " mod-data/smart-autobattle/export/", size = 12, color = "muted" }
+  else
+    local rows = {}
+    for i = 1, #files do rows[i] = files[i] end
+    items[#items + 1] = { "text", "Click a file to import it as a profile (under its own name, or the next free one):",
+      size = 12, color = "muted" }
+    items[#items + 1] = {
+      "list", rows, id = "import-files", selected = 0,
+      on_select = function(idx)
+        local stem = files[idx]
+        if stem then self:do_import(stem) end
+      end,
+    }
+  end
+  items[#items + 1] = { "button", "Back", id = "back", on_click = function() self:close_import() end }
+  ffxu.ui.window("import", {
+    title = "Import a Profile",
+    anchor = "center", area = "safe", x = 0, y = 0, width = 380,
+    show = SHOW, closable = true,
+    on_close = function() self.import_open = false end,
+    items = items,
+  })
+end
+
+function M:close_import()
+  self.import_open = false
+  ffxu.ui.close("import")
+end
+
+function M:do_import(stem)
   local app = self.app
-  local cur = self:manager_sel()
-  if not cur then return end
-  local text = ffxu.files.read(export_path(cur))
+  local text = ffxu.files.read(export_path(stem))
   if not text then
-    ffxu.ui.toast("Smarter Autobattle: no export for " .. cur)
+    ffxu.log("could not read " .. export_path(stem))
+    ffxu.ui.toast("Smarter Autobattle: import failed")
+    self:close_import()
+    self:refresh_manager()
     return
   end
   -- import under a fresh name, never silently over an existing profile
-  local dst = free_name(app, cur .. "-imported")
-  ffxu.files.write(profile_path(dst), text)
-  self.manager_profile = dst
-  ffxu.ui.toast("Autobattle: imported " .. dst)
+  local dst = free_name(app, stem)
+  if write_profile(profile_path(dst), text) then
+    self.manager_profile = dst
+    self.delete_armed = nil
+    ffxu.ui.toast("Autobattle: imported " .. dst)
+  end
+  self:close_import()
   self:refresh_manager()
 end
 
@@ -281,7 +372,8 @@ end
 
 function M:open_editor(profile_name, rule_index)
   local app = self.app
-  if profile_name and profile_name ~= app.profile_name then app:select_profile(profile_name) end
+  -- like picking it in the manager (one already being read is not read again)
+  if profile_name and profile_name ~= app.profile_name and app.loading ~= profile_name then app:select_profile(profile_name) end
   self.editor_open = true
   if rule_index then self.rule_idx = rule_index end
   if self.rule_idx < 1 or self.rule_idx > #app.rules then self.rule_idx = 1 end
@@ -296,11 +388,13 @@ end
 function M:refresh_editor()
   local app = self.app
   if not self.editor_open then return end
+  -- The rows are the app's (Rules.editor_row), built by app:redraw from the rules as they are now; while they
+  -- are being built again the window stays as it was.
+  if not app:ensure("rows") then return end
+  local rows = app.editor_rows
   local rules = app.rules
   if self.rule_idx > #rules then self.rule_idx = math.max(1, #rules) end
   if self.rule_idx < 1 then self.rule_idx = 1 end
-  local rows = {}
-  for i = 1, #rules do rows[i] = rule_row(i, rules[i]) end
   local r = rules[self.rule_idx]
   local items = {
     { "text", "Editing " .. tostring(app.profile_name) .. " — changes save at once", size = 13, color = "accent", bold = true },
@@ -312,22 +406,25 @@ function M:refresh_editor()
       end,
     },
   }
-  if r then
+  local problems = app.profile_problems
+  local unreadable = problems ~= nil and #problems > 0
+  if unreadable then
+    -- A profile with a line the game could not read is not edited: the first change would save the rules
+    -- as they were read, and the line the player wrote would be gone from the file. It says so instead.
+    local name = tostring(app.profile_name)
+    items[#items + 1] = { "text", name .. " has " .. #problems .. (#problems == 1 and " line" or " lines")
+      .. " the game could not read (they are in the log). Nothing is edited or saved until profiles/"
+      .. name .. ".txt is fixed by hand and the profile is picked again.", size = 13, color = "bad" }
+  elseif r then
     local idx = self.rule_idx
+    -- each button is one of the app's verbs: it saves, and asks for the windows to be drawn again (app.redraw)
     local function cycle(field, values)
       local rule = app.rules[idx]
-      if rule then
-        rule[field] = next_value(rule[field], values)
-        app:save_profile()
-        app.ui:refresh_menu()
-        app.ui:refresh_window(true)
-      end
-      self:refresh_editor()
-      self:refresh_flow()
+      if rule then app:set_rule_field(idx, field, next_value(rule[field], values)) end
     end
     items[#items + 1] = { "text", "Rule " .. idx .. " (" .. (r.id or "?") .. "):", size = 13, bold = true }
     items[#items + 1] = { "button", "On/Off: " .. (r.enabled and "on" or "off"), id = "f-enabled",
-      on_click = function() app:toggle_rule(idx); self:refresh_editor(); self:refresh_flow() end }
+      on_click = function() app:toggle_rule(idx) end }
     items[#items + 1] = { "button", "Character: " .. tostring(r.character or "any"), id = "f-character",
       on_click = function() cycle("character", CHARACTERS) end }
     items[#items + 1] = { "button", "When: " .. (r.when or "always"), id = "f-when",
@@ -339,15 +436,17 @@ function M:refresh_editor()
     items[#items + 1] = { "button", "Move Up", id = "r-up", on_click = function() self:editor_move(-1) end }
     items[#items + 1] = { "button", "Move Down", id = "r-down", on_click = function() self:editor_move(1) end }
     items[#items + 1] = { "button", "Delete Rule", id = "r-del", color = "bad",
-      on_click = function() app:delete_rule(self.rule_idx); self:refresh_editor(); self:refresh_flow() end }
+      on_click = function() app:delete_rule(self.rule_idx) end }
   else
     items[#items + 1] = { "text", "(no rules — add one below)", size = 13, color = "muted" }
   end
-  items[#items + 1] = { "button", "Add Rule", id = "add", color = "accent", on_click = function() self:editor_add() end }
+  if not unreadable then
+    items[#items + 1] = { "button", "Add Rule", id = "add", color = "accent", on_click = function() self:editor_add() end }
+  end
   ffxu.ui.window("editor", {
     title = "Edit Profile: " .. tostring(app.profile_name),
     anchor = "center", area = "safe", x = 0, y = 0, width = 460,
-    show = "always", max_height = 760, closable = true,
+    show = SHOW, max_height = 760, closable = true,
     on_close = function() self.editor_open = false end,
     items = items,
   })
@@ -363,8 +462,6 @@ function M:editor_add()
   while taken[id] do id = "new_rule-" .. k; k = k + 1 end
   app:add_rule_preset({ id = id, character = "any", when = "always", action = "fallback", target = "default" })
   self.rule_idx = #app.rules
-  self:refresh_editor()
-  self:refresh_flow()
 end
 
 function M:editor_move(delta)
@@ -373,17 +470,21 @@ function M:editor_move(delta)
   app:move_rule(idx, delta)
   if delta < 0 and idx > 1 then self.rule_idx = idx - 1 end
   if delta > 0 and idx < #app.rules then self.rule_idx = idx + 1 end
-  self:refresh_editor()
-  self:refresh_flow()
+end
+
+-- A click on the chart (main.lua gives the graph this function): a rule's node opens that rule in the editor.
+function M:chart_click(id)
+  local num = id:match("^r(%d+)")
+  if num then self:open_editor(self.app.profile_name, tonumber(num)) end
 end
 
 -- -- Live flow chart -------------------------------------------------------------------------------
 
 function M:open_flow(profile_name)
   local app = self.app
-  if profile_name and profile_name ~= app.profile_name then app:select_profile(profile_name) end
+  if profile_name and profile_name ~= app.profile_name and app.loading ~= profile_name then app:select_profile(profile_name) end
   self.flow_open = true
-  self.last_chart_sig = ""
+  self.last_chart_version = -1 -- the window was closed: shown again whatever the rules
   self:refresh_flow()
 end
 
@@ -395,32 +496,35 @@ end
 function M:refresh_flow()
   local app = self.app
   if not self.flow_open then return end
-  local graph = build_graph(app)
-  -- rebuild only when the rules or the lit route change: an open chart costs nothing a frame
-  local sig = tostring(app.profile_name) .. "|" .. #app.rules
-  for i = 1, #app.rules do
-    local r = app.rules[i]
-    sig = sig .. "|" .. (r.enabled and "1" or "0") .. ":" .. tostring(r.character)
-      .. ":" .. tostring(r.when) .. ":" .. tostring(r.action) .. ":" .. tostring(r.target)
+  -- The graph is the app's (app.flow_graph): built by app:redraw when the rules change, a slice a frame. The
+  -- chart is shown again only when the rules change or the lit route does, so an open chart costs nothing a
+  -- frame, and a turn's route is lit on the turn itself (the route is a handful of node ids). While a new graph
+  -- is being built the chart stays as it was.
+  if not app:ensure("flow") then return end
+  local version, route = app.rules_version, route_key(app)
+  if version == self.last_chart_version and route == self.last_chart_route then return end
+  self.last_chart_version, self.last_chart_route = version, route
+  local graph = app.flow_graph
+  graph.path = flow_path(app)
+  local items = {
+    { "text", "First matching rule wins. Click a rule to edit it.", size = 12, color = "muted" },
+  }
+  local problems = app.profile_problems
+  local unread = (problems ~= nil and #problems > 0) and #problems or 0
+  if unread > 0 then
+    -- the chart is what the game read: say that some of the file was not read, or the chart reads as all there is
+    items[#items + 1] = { "text", unread .. " line(s) of this profile the game could not read (they are in the log)."
+      .. " The chart shows the rules that were read; nothing is saved until profiles/"
+      .. tostring(app.profile_name) .. ".txt is fixed by hand.", size = 12, color = "bad" }
   end
-  sig = sig .. "#" .. table.concat(graph.path, ",")
-  if sig == self.last_chart_sig then return end
-  self.last_chart_sig = sig
-
-  graph.on_click = function(id)
-    local num = id:match("^r(%d+)")
-    if num then self:open_editor(app.profile_name, tonumber(num)) end
-  end
+  -- no item cap: the chart scrolls inside the window, so a long profile never clips its end
+  items[#items + 1] = { "flow", graph, id = "chart" }
   ffxu.ui.window("flow", {
     title = "Rule Flow: " .. tostring(app.profile_name),
     anchor = "center", area = "safe", x = 0, y = 0, width = 480,
-    show = "always", max_height = 760, closable = true,
+    show = SHOW, max_height = 760, closable = true,
     on_close = function() self.flow_open = false end,
-    items = {
-      { "text", "First matching rule wins. Click a rule to edit it.", size = 12, color = "muted" },
-      -- no item cap: the chart scrolls inside the window, so a long profile never clips its end
-      { "flow", graph, id = "chart" },
-    },
+    items = items,
   })
 end
 
