@@ -234,6 +234,9 @@ namespace FFXU.Runtime
                     // --stop-game-at=SECONDS (dev/test hook, lane B220): stops the native game thread on purpose after SECONDS
                     if (GameSettings.Arg("stop-game-at") is { Length: > 0 } stopAt)
                         Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", stopAt);
+                    // --voice-log (diagnostics, lane B510): the native sound notes of every voice cue (the queued
+                    // commands, the FMOD thread's read and start of each line); VoiceLog.cs logs the cues themselves
+                    foreach (var (name, value) in GameSettings.VoiceLogEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does. When TextLanguage is "Game default", keep any
                     // existing Language= in GameSetting.ini, or fall back to SetupChoice.language / "en" (B256:
@@ -280,8 +283,9 @@ namespace FFXU.Runtime
                 SendWindow(game);
                 // --mute runs without the game's output at all (the sweep's and bench's timing): the core's feeder
                 // follows the wall clock. Other muted runs (headless by default, AudioPolicy) still pull the mix, so
-                // its timing stays a normal run's, and GameAudio hands Unity silence.
-                if (!GameSettings.Flag("mute"))
+                // its timing stays a normal run's, and GameAudio hands Unity silence. --mute-pull keeps that with
+                // --mute (lane B510): the sound engine's clock then follows the game's speed, as in an audible run.
+                if (!GameSettings.Flag("mute") || GameSettings.PullsMutedMix())
                 {
                     // Not `??`: in the editor a missing component is a fake-null Unity object that `??` keeps.
                     if (!TryGetComponent<GameAudio>(out var audio)) audio = gameObject.AddComponent<GameAudio>();
@@ -361,6 +365,7 @@ namespace FFXU.Runtime
                     View.Refresh(game);
                     if (!game.IsRunning) { OnGameStopped(game); return; }
                     if (View.Error.Length != 0) { Fail(View.Error); return; }
+                    if (VoiceLog.On) VoiceLog.Shown(View.Current);
                     bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
                     if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
                         EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
