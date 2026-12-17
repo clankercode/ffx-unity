@@ -19,10 +19,13 @@ namespace FFXU.Runtime.Cameras
     /// other than Game puts its own pose and projection on the same camera.
     /// <list type="bullet">
     /// <item><b>Game</b> (the default): the game's camera, as before; this component then only reads the mode.</item>
-    /// <item><b>Free</b>: the game held at its frame boundary (<see cref="GameHost.HoldPause"/>), none of the player's
-    /// input reaching it (<see cref="GameInput.HoldAll"/>); WASD moves, Q/E go down and up, the mouse looks, Shift is
-    /// faster; on a pad the left stick moves, the right stick looks, the triggers go down and up. Leaving it lets the
-    /// game go on from the update it was held at, with its own camera.</item>
+    /// <item><b>Free</b>: entering it in the field holds the game (<see cref="GameHost.HoldPause"/>) and takes the
+    /// player's input (<see cref="GameInput.HoldAll"/>). In a battle (its free camera on) the game runs on until P
+    /// holds it, and the player's input is the camera's only while the camera's controls are on (the key again gives
+    /// the battle its menus back). P toggles the hold in the field too, and while Free is drawn it is FFXU's alone,
+    /// kept from the game. WASD moves, Q/E go down and up, the mouse looks, Shift is faster; on a pad the left stick
+    /// moves, the right stick looks, the triggers go down and up. Leaving it lets go of this camera's hold only, and
+    /// the game goes on from the update it was held at, with its own camera.</item>
     /// <item><b>Third person</b>: behind and above the party leader, following with smoothing, its boom pulled in at
     /// the room's walls (the walk mesh's floor field: the walls stand at the floor's edge). The mouse or the right stick
     /// orbits, the wheel zooms.</item>
@@ -162,6 +165,14 @@ namespace FFXU.Runtime.Cameras
         internal bool CursorFreed { get; private set; }
         // lane B497: Free's own hold on the game (F in the field, P in both), behind a seam the tests drive
         private readonly FreeCamPause _pause = new FreeCamPause();
+        // lane B520 item 5: the wiring seam (null in the game: GameHost.Instance and GameInput themselves)
+        private IFreeCamPauseHost? _host;
+        /// <summary>The live pause/input host: the seam when a test drives one, else the game host.</summary>
+        private IFreeCamPauseHost? WiringHost => _host ?? GameHost.Instance;
+        /// <summary>The player's input is the camera's, through the seam (lane B520 item 5).</summary>
+        private bool HoldAllInput { get => _host?.HoldAll ?? GameInput.HoldAll; set { if (_host != null) _host.HoldAll = value; else GameInput.HoldAll = value; } }
+        /// <summary>What the player still holds stays until let go, through the seam (lane B520 item 5).</summary>
+        private void BlockHeld() { if (_host != null) _host.BlockHeldInput(); else GameInput.BlockHeldInput(); }
         private bool _locked;
         /// <summary>Lane B110: dev flag to keep the game's field-effect camera cull even in own cameras (A/B cost runs).</summary>
         private static readonly bool NoVfxCullBypass = GameSettings.Flag("no-vfx-cull-bypass");
@@ -340,12 +351,12 @@ namespace FFXU.Runtime.Cameras
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
             if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
-            // lane B497: F (as bound): the free camera in the field, its controls in a battle (Settings › Game ›
-            // Battle free camera). The key's own state first: nothing else is read on a frame it isn't pressed.
+            // lane B497: F (as bound): the free camera in the field, its controls in a battle (lane B528: whenever the
+            // battle camera controls are on). The key's own state first: nothing else is read on a frame it isn't pressed.
             bool battle = s.World.Battle;
             bool fPressed = KeyWentDown(FfxuAction.FreeCamera) && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.FreeCamera);
             // (a Free asked in the field and still drawn in a battle the game ran into: F leaves it, as in the field)
-            bool fieldKey = !battle || Asked == CameraMode.Free;
+            bool fieldKey = FreeKeyIsTheFields(battle, Asked);
             if (fPressed && fieldKey) ToggleFree();
             if (_battleFree || fPressed && !fieldKey)
                 StepBattleFree(host, s, fPressed && !fieldKey);
@@ -374,15 +385,29 @@ namespace FFXU.Runtime.Cameras
             Suspended = why;
             bool wasBypass = _vfxCullBypass;
             SyncVfxCullBypass(effective);
-            // (the field's Free and the battle's are entered apart: F holds the field, never a battle)
-            if (effective != _was || effective == CameraMode.Free && _battleFree != _enteredBattleFree) { Leave(effective); Enter(effective, wasBypass); }
-            Drawn = effective;
+            Draw(effective, wasBypass);
             // lane B497: P (as bound) holds the game in Free (field or battle) and lets it run on
             if (PauseKeyCounts(Drawn) && KeyWentDown(FfxuAction.PauseGame) && HasInput(host)
                 && FfxuKeys.PressedFree(host, FfxuAction.PauseGame))
                 PressPause(host);
             _decideTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
             _decided = true;
+        }
+
+        /// <summary>
+        /// The mode drawn this frame becomes <paramref name="effective"/>: a mode left lets go of what it took (Free:
+        /// its hold on the game and the player's input), Free entered takes them as its kind says (lane B497), and while
+        /// Free is drawn the pause key is FFXU's alone (lane B520 item 2). This is the game's own transition (its last
+        /// step in <see cref="Update"/>) and the wiring tests' (<see cref="StepBattleFreeForTest"/> and
+        /// <see cref="LeaveForTest"/> drive it through the seam), so a test checks what Update does, not a copy of it.
+        /// </summary>
+        private void Draw(CameraMode effective, bool wasVfxBypass)
+        {
+            // (the field's Free and the battle's are entered apart: F holds the field, never a battle)
+            if (effective != _was || effective == CameraMode.Free && _battleFree != _enteredBattleFree) { Leave(effective); Enter(effective, wasVfxBypass); }
+            Drawn = effective;
+            // lane B520 item 2: the pause key is FFXU's alone while Free is drawn (the next Poll withholds it)
+            if (WithholdsPauseKey(Drawn)) GameInput.WithholdPauseKeyNow();
         }
 
         // ---- lane B497: the free camera's keys (F, P) and the battle's free camera ----------------------------------
@@ -399,6 +424,13 @@ namespace FFXU.Runtime.Cameras
         /// <summary>P (as bound) counts only while Free is drawn: the field's Free or a battle's free camera (the
         /// owner, 2026-12-17: P pauses and resumes in both).</summary>
         internal static bool PauseKeyCounts(CameraMode drawn) => drawn == CameraMode.Free;
+
+        /// <summary>Lane B520 item 2: while Free is drawn (field or battle, controls on or off) the pause key is
+        /// withheld from the game, so a press reaches FFXU's pause or the game's action, never both. The cameras ask
+        /// after Poll (their Update), every frame Free is drawn: the next Poll takes the ask up before its key loop, so
+        /// a key pressed on a later frame is withheld on its own press frame and a held one stays withheld until let go.
+        /// Only the frame Free is first drawn has no ask yet (its Poll ran before Free was drawn).</summary>
+        internal static bool WithholdsPauseKey(CameraMode drawn) => PauseKeyCounts(drawn);
 
         /// <summary>
         /// Whether F turning Free on also pauses the game (the owner, 2026-12-17): in the field yes, as P would; in a
@@ -436,6 +468,10 @@ namespace FFXU.Runtime.Cameras
         /// <summary>For the self-test: what the pause key does, without a key.</summary>
         internal void PressPauseForTest() { if (PauseKeyCounts(Drawn) && GameHost.Instance is { } host) PressPause(host); }
 
+        /// <summary>Lane B520 item 5: P through the seam host, without a key or a drawn mode to gate it (the wiring
+        /// test drives F, P and the battle's end together).</summary>
+        internal void PressPauseForTest(IFreeCamPauseHost host) => _pause.Toggle(host);
+
         /// <summary>
         /// One step of the battle's free camera: <paramref name="free"/> (the camera is the player's, drawn as Free)
         /// and <paramref name="control"/> (the mouse and keys move it). F turns the controls on (the camera taken from
@@ -450,7 +486,8 @@ namespace FFXU.Runtime.Cameras
             return control ? (true, false) : (true, true);
         }
 
-        /// <summary>The battle's free camera: <c>--battle-free-camera=on|off</c> or the self-test's, over the saved setting.</summary>
+        /// <summary>The battle's free camera: <c>--battle-free-camera=on|off</c> or the self-test's, for the run (there is no saved
+        /// setting since lane B528; the battle camera controls still gate it).</summary>
         internal static bool? ForcedBattleFree
         {
             get
@@ -470,11 +507,30 @@ namespace FFXU.Runtime.Cameras
         private static bool _forcedBattleFreeRead;
 
         /// <summary>
-        /// Settings › Game › "Battle free camera": counts only with "Battle camera controls" on (its bar is the way back
-        /// to the game's cameras, and shows "free" while the camera is the player's).
+        /// Lane B528: F in a battle works whenever the battle camera controls are on (their bar is the way back
+        /// to the game's cameras, and shows "free" while the camera is the player's); the separate "Battle free
+        /// camera" setting (lane B497) is gone. <c>--battle-free-camera=on|off</c> still forces it for a run.
         /// </summary>
         internal static bool BattleFreeAvailable =>
-            UI.Battle.BattleCameraBar.Enabled && (ForcedBattleFree ?? UserSettings.Current.BattleFreeCamera);
+            UI.Battle.BattleCameraBar.Enabled && (ForcedBattleFree ?? true);
+
+        /// <summary>Lane B528 item 2: the toast when F (or the bar's Free button) is refused in a battle.</summary>
+        internal static string RefusalText() =>
+            "Free camera in battle needs Settings \u203a Game \u203a Battle camera controls";
+
+        /// <summary>
+        /// Review of lane B528: refused for the run (<c>--battle-free-camera=off</c>), the controls on. No refusal of F in
+        /// a battle is silent.
+        /// </summary>
+        internal const string ForcedOffText = "Free camera in battle is off for this run: started with --battle-free-camera=off";
+
+        /// <summary>
+        /// Lane B528 item 3: where the Free camera key is the field's toggle and where it is the battle's step:
+        /// outside a battle always, and in a battle while Free is asked (a Free asked in the field and still drawn
+        /// when the game ran into it: F leaves it, as in the field). Update and the bar's Free button both ask this,
+        /// so the button does what F does where it is pressed.
+        /// </summary>
+        internal static bool FreeKeyIsTheFields(bool battle, CameraMode asked) => !battle || asked == CameraMode.Free;
 
         private bool _battleFree, _battleControl, _enteredBattleFree;
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
@@ -499,10 +555,51 @@ namespace FFXU.Runtime.Cameras
             if (GameHost.Instance is { View: { Current: { } s } } host) StepBattleFree(host, s, true);
         }
 
-        private void StepBattleFree(GameHost host, Api.Snapshot s, bool fPressed)
+        private void StepBattleFree(GameHost host, Api.Snapshot s, bool fPressed) =>
+            StepBattleFreeCore(s, fPressed, host.Game?.LoadAvailability == GameOverAvailability);
+
+        /// <summary>
+        /// Lane B528 item 3: the battle bar's Free button in the game: what F does where it is pressed (Update's rule,
+        /// <see cref="FreeKeyIsTheFields"/>), this frame's snapshot and game-over read off the host as Update reads them.
+        /// </summary>
+        internal void ToggleBattleFree()
         {
+            if (GameHost.Instance is not { View: { Current: { } s } } host) return;
+            if (FreeKeyIsTheFields(s.World.Battle, Asked)) ToggleFree();
+            else StepBattleFree(host, s, fPressed: true);
+        }
+
+        /// <summary>Lane B528 item 3: what the bar's Free button does, without a click: F through the seam, Update's
+        /// transition included.</summary>
+        internal void ToggleBattleFreeForTest(IFreeCamPauseHost host, Api.Snapshot s)
+        {
+            if (!FreeKeyIsTheFields(s.World.Battle, Asked)) { StepBattleFreeForTest(host, s, fPressed: true); return; }
+            // the field's toggle: Free is drawn while it is asked; left, a battle draws the game's camera
+            _host = host;
+            ToggleFree();
+            Draw(Asked == CameraMode.Free ? CameraMode.Free : CameraMode.Game, wasVfxBypass: false);
+        }
+
+        /// <summary>Lane B520 item 5: one step of the battle's free camera through the seam (a test): the game over
+        /// is named instead of read off the host. Update's transition follows in the same call, as it does in a frame:
+        /// the camera drawn is Free from F on, so its input follows the controls.</summary>
+        internal void StepBattleFreeForTest(IFreeCamPauseHost host, Api.Snapshot s, bool fPressed, bool gameOver = false)
+        {
+            _host = host;
+            StepBattleFreeCore(s, fPressed, gameOver);
+            // the mode Update would settle on in a battle: the free camera on, or a Free asked in the field, is drawn
+            // as Free; else the game's camera (Third and First give way in a battle)
+            Draw(_battleFree || Asked == CameraMode.Free ? CameraMode.Free : CameraMode.Game, wasVfxBypass: false);
+        }
+
+        private void StepBattleFreeCore(Api.Snapshot s, bool fPressed, bool gameOver)
+        {
+            // Lane B528 item 2: F pressed in a battle and refused says why, never silent: the battle camera controls
+            // are off (the toast names the setting), or the run was started with --battle-free-camera=off.
+            if (fPressed && s.World.Battle && !_battleFree && !BattleFreeAvailable)
+                CameraNotice.Show(UI.Battle.BattleCameraBar.Enabled ? ForcedOffText : RefusalText());
             // the battle's end and a game over are read only while the camera is the player's
-            bool over = _battleFree && (s.Menus.BattleEnd.Open || host.Game?.LoadAvailability == GameOverAvailability);
+            bool over = _battleFree && (s.Menus.BattleEnd.Open || gameOver);
             var (free, control) = BattleFreeStep(_battleFree, _battleControl, BattleFreeAvailable, s.World.Battle, over, fPressed);
             if (free == _battleFree && control == _battleControl) return;
             bool wasControl = _battleControl;
@@ -512,9 +609,9 @@ namespace FFXU.Runtime.Cameras
             // the camera already drawn: only the input changes (entering and leaving Free set it otherwise)
             if (free && _enteredBattleFree)
             {
-                GameInput.HoldAll = HoldsInput(CameraMode.Free, true, control);
+                HoldAllInput = HoldsInput(CameraMode.Free, true, control);
                 // what the player still holds (WASD) stays from the battle until let go
-                if (wasControl && !control) GameInput.BlockHeldInput();
+                if (wasControl && !control) BlockHeld();
             }
         }
         /// <summary><see cref="FfxGame.LoadAvailability"/> while a battle's game over runs.</summary>
@@ -747,18 +844,20 @@ namespace FFXU.Runtime.Cameras
                     {
                         // lane B497: F in a battle leaves the battle running (P pauses it); the player's input is
                         // the camera's only while its controls are on
-                        GameInput.HoldAll = HoldsInput(CameraMode.Free, true, _battleControl);
+                        HoldAllInput = HoldsInput(CameraMode.Free, true, _battleControl);
                         break;
                     }
-                    if (GameHost.Instance is { } host)
+                    if (WiringHost is { } host)
                     {
-                        bool alreadyPaused = host.Game?.IsPaused == true;
+                        // in the game the host is GameHost: the step below reads its game; through a seam there is none
+                        bool alreadyPaused = _host == null && GameHost.Instance?.Game?.IsPaused == true;
                         _pause.Enter(host, battleFree: false);
                         // lane B110: if we just entered Free from Game (turning the cull bypass on), run one game
                         // update before parking so field effects outside the game camera populate the frozen capture.
-                        if (!alreadyPaused && !wasVfxBypass && _vfxCullBypass) host.Game?.Step(1);
+                        if (!alreadyPaused && !wasVfxBypass && _vfxCullBypass && _host == null)
+                            GameHost.Instance?.Game?.Step(1);
                     }
-                    GameInput.HoldAll = true;
+                    HoldAllInput = true;
                     break;
                 case CameraMode.Third:
                 case CameraMode.First:
@@ -774,16 +873,26 @@ namespace FFXU.Runtime.Cameras
             Debug.Log($"ffx cameras: drawing {CameraMath.Names[(int)mode]}" + (Suspended.Length > 0 ? $" ({Asked} waits: {Suspended})" : ""));
         }
 
+        /// <summary>Lane B520 item 5: enter or leave a mode through the seam (a test), by the transition Update makes
+        /// (<see cref="Draw"/>): Free entered holds the game (the field) and takes the input; left, both are let go and
+        /// what the player still holds stays from the game until let go. The rest of leaving (the hidden leader, the
+        /// room colliders) is what Leave does in the game too.</summary>
+        internal void LeaveForTest(IFreeCamPauseHost host, CameraMode mode)
+        {
+            _host = host;
+            Draw(mode, wasVfxBypass: false);
+        }
+
         private void Leave(CameraMode next)
         {
             if (_was == CameraMode.Free)
             {
                 // lane B497: leaving Free lets go of its own pause only (F's or P's); a game P let run stays running
-                _pause.Leave(GameHost.Instance);
+                _pause.Leave(WiringHost);
                 _enteredBattleFree = false;
-                GameInput.HoldAll = false;
+                HoldAllInput = false;
                 // what the player still holds stays from the game until let go
-                GameInput.BlockHeldInput();
+                BlockHeld();
             }
             if (next != CameraMode.First) { Unhide(); StopTurningLeader(); }
             if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; SeeThroughFade.Off(); }

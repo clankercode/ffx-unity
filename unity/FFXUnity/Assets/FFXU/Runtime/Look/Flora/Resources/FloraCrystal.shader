@@ -37,6 +37,7 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float3 shade : TEXCOORD1; // multiplies the texel (the room's light on the piece)
         float3 add : TEXCOORD2;   // light through the crystal, scaled by the texel's brightness
         float2 uv : TEXCOORD3;
+        float nearKeep : TEXCOORD4;
     };
 
     CrystalVaryings CrystalVert(CrystalAttributes i, uint svInstanceID : SV_InstanceID)
@@ -62,18 +63,9 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float fade = saturate((maxD - far) / (.28 * maxD));
         fade *= fade * (3.0 - 2.0 * fade);
         float size = mote ? 1.4 * b.scale : (b.kind < .5 ? 4.5 : (b.kind < 1.5 ? 10.0 : 5.0)) * b.scale;
-        // The set thins out towards the camera: each rooted piece leaves at its own size on screen (12-24% of the view's
-        // height), so the foreground keeps a few small pieces and none stands in front of the path. A mote never grows
-        // past a small spark (about 1% of the view) and keeps 3-8 m clear of the lens.
-        float share = FloraViewShare(centre, size);
-        float off = saturate(_FloraViewFadeOff);
-        if (mote)
-            fade *= max(min(1.0, .009 / max(share, 1e-5)), off) * smoothstep(30.0, 80.0, far);
-        else
-        {
-            float limit = lerp(.12, .24, FoliageHash2(b.seed, 23.0));
-            fade *= max(1.0 - smoothstep(limit * .7, limit, share), off);
-        }
+        // Lane B531: no piece shrinks as the camera nears (the old per-piece screen-share limits melted the lake's
+        // crystals on approach). Placement keeps the path clear; a piece only dithers out at the near plane.
+        float nearKeep = FloraNearKeep(centre, size);
 
         float sc = b.scale * fade;
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853 + (mote ? t * (160 * FOLIAGE_W) : 0);
@@ -114,6 +106,7 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float2 uv = i.uv;
         if (FoliageHash2(b.seed, 31.0) > .5) uv.x = 1 - uv.x;
         o.uv = b.window.xy + uv * b.window.zw + _UvOffset.xy;
+        o.nearKeep = nearKeep;
         o.world = world;
         o.shade = shade;
         o.add = add;
@@ -125,6 +118,7 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     float4 CrystalFrag(CrystalVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float depth = -TransformWorldToView(i.world).z;
         float3 texel = 1;
         float bright = 1;
@@ -145,11 +139,13 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     float4 CrystalDepthFrag(CrystalVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         return 0;
     }
     float4 CrystalDepthNormalsFrag(CrystalVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
     }
     ENDHLSL

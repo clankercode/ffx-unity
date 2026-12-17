@@ -102,6 +102,7 @@ namespace FFXU.Tests
             private long _nextTicket = 1;
 
             public string StatsJson = "", AbilitiesJson = ""; // lane B484: "stats:N" and "abilities:N" answer these
+            public string GearJson = ""; // lane B499: "gear" answers this
             // lane B518 (save-editor-5): the bundled save editor's names; "blitzball" answers BlitzJson
             public string BlitzJson = "";
             public readonly Dictionary<int, string> BlitzPlayerNames = new Dictionary<int, string> { { 0, "Tidus" }, { 2, "Wakka" } };
@@ -158,6 +159,7 @@ namespace FFXU.Tests
                 if (section == "primers") { json = PrimersJson; return true; }
                 if (section == "blitzball") { json = BlitzJson; return json.Length > 0; } // lane B518
                 // lane B484: one sample for every character; nothing read while the field is empty
+                if (section == "gear") { json = GearJson; return json.Length > 0; } // lane B499
                 if (section.StartsWith("stats:", StringComparison.Ordinal)) { json = StatsJson; return json.Length > 0; }
                 if (section.StartsWith("abilities:", StringComparison.Ordinal)) { json = AbilitiesJson; return json.Length > 0; }
                 json = "";
@@ -334,7 +336,7 @@ namespace FFXU.Tests
             var mod = host.Find("save-editor");
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(mod.Sections, Has.Count.EqualTo(9)); // lane B518 adds "blitzball"
+            Assert.That(mod.Sections, Has.Count.EqualTo(10)); // 9 entries before slice 2; slice 3's "gear" and slice 5's "blitzball" bring it to 10
             Assert.That(mod.Actions.Count, Is.LessThanOrEqualTo(ModHost.MaxActions));
 
             // Verify edit sections require cheats while status + omega-progress do not

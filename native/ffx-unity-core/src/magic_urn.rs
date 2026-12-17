@@ -9,12 +9,17 @@
 // (trap slot 20+pick). Outcome storage1+0x28 is the transient outcome passed to m202's reaction (100 = none). The
 // pick is read live, never guessed; nothing is written to the game.
 //
-// Rule: the right urn is the real urn slot 20 when pick != 0; when pick == 0 the real urn is the trap, so the
-// lowest living un-hit copy (21..24, never the trap) is right. A second hit on any urn is always Wrong!
-// (m202 e3 l28 / m255 e3 l28 on their already-hit latches), so once the right urn has been hit it is spent:
-// slot 20 simply clears; on pick 0 the badge moves to the next un-hit copy. A pick outside 0..4, or every
-// non-trap urn already hit, shows nothing. The per-urn hit latches are read live into `hit_mask`
-// (m202 worker1 v4 = storage3+0x10; m255 worker0 v8 = storage3+0xc); nothing is written to the game.
+// Rule: the right urn is the best still-un-hit non-trap urn — the real urn slot 20 first (it alone pays
+// the rare prize table), then the lowest living un-hit copy (21..24, never the trap). A first hit on any
+// un-hit non-trap urn is 75% Bingo! (m202 e3 l31 / m255 e3 l32); a second hit on an already-hit urn is
+// always Wrong! (m202 e3 l28 / m255 e3 l28 on their already-hit latches), so once an urn has been hit it
+// is spent and the badge moves to the next urn in that order, until every non-trap urn has been hit
+// (B522: the owner's hit_mask 17/29/31 lines). The pick is rolled once per battle (m202 worker1 e2, v3
+// latch) and never re-picked. A pick outside 0..4, or every non-trap urn already hit, shows nothing.
+// The per-urn hit latches are read live into `hit_mask` (m202 worker1 v4 = storage3+0x10; m255 worker0 v8 =
+// storage3+0xc), each from the one worker that owns the latch (B522 review: a block's workers share one variable
+// table, and a worker with no private data shares the next worker's slice, so it must not be read); nothing is
+// written to the game.
 
 use ffx_script::vm::{Classes, ctrl, header, var, worker, worker_offset};
 
@@ -58,6 +63,9 @@ pub const M255_HIT_OFFSET: u32 = 0x0c;
 /// Descriptor indices of the latches (m202 worker1 `v4`; m255 worker0 `v8`).
 pub const M202_HIT_VAR: u32 = 4;
 pub const M255_HIT_VAR: u32 = 8;
+/// The worker header's private data length (`docs/formats/script.md`, worker header `+0x10`): all that
+/// `AtelSetMyWorkAdrs` clears of the worker's slice in battle, so all the worker owns of storage 3.
+const HEADER_PRIV_LEN: u32 = 0x10;
 /// Battle slots of the five urns (slot 20 is m202; 21..24 are m255).
 pub const FIRST_URN_SLOT: u32 = 20;
 pub const URN_COUNT: usize = 5;
@@ -69,10 +77,12 @@ pub fn is_urn_scene(scene: u32) -> bool {
 }
 
 /// The right urn's battle slot for a `pick` (0..4), the 5-bit `hit_mask` (bit k = slot 20+k already hit) and
-/// the living urn `slots`: slot 20 when pick is 1..4 and it is alive and un-hit; the lowest living un-hit copy
-/// 21..24 when pick == 0; `None` outside 0..4, when the would-be right urn is dead/gone or already hit (a second
-/// hit is always Wrong!: slot 20 clears rather than moving to a copy, since only the real urn pays the rare prize
-/// table), or when every non-trap urn is hit/gone. The trap slot (20+pick) is never returned.
+/// the living urn `slots`: the best still-un-hit non-trap urn — slot 20 first (it alone pays the rare prize
+/// table), then the lowest living un-hit copy 21..24. A hit urn is spent (a second hit is always Wrong!:
+/// m202 e3 l28 / m255 e3 l28), so the answer walks down that order as urns are hit (B522: the owner's
+/// hit_mask 17/29 lines keep slot 21 badged); `None` outside 0..4 or when every non-trap urn is hit/gone.
+/// The trap slot (20+pick) is never returned. The pick is rolled once per battle and never re-picked
+/// (m202 worker1 e2, v3 latch).
 /// Kept as the model's documented rule (the Lua helper applies it; native reads the pick and the latches).
 #[allow(dead_code, clippy::cast_possible_truncation)]
 #[must_use]
@@ -84,13 +94,10 @@ pub fn right_slot_pick(pick: i32, hit_mask: u32, slots: &[u32]) -> Option<u32> {
     let alive_unhit = |slot: u32| {
         slots.contains(&slot) && slot != trap && (hit_mask & (1u32 << (slot - FIRST_URN_SLOT))) == 0
     };
-    if pick == 0 {
-        (FIRST_URN_SLOT + 1..FIRST_URN_SLOT + URN_COUNT as u32).find(|&s| alive_unhit(s))
-    } else if alive_unhit(FIRST_URN_SLOT) {
-        Some(FIRST_URN_SLOT)
-    } else {
-        None
+    if alive_unhit(FIRST_URN_SLOT) {
+        return Some(FIRST_URN_SLOT);
     }
+    (FIRST_URN_SLOT + 1..FIRST_URN_SLOT + URN_COUNT as u32).find(|&s| alive_unhit(s))
 }
 
 /// Legacy scene+pick rule (lowest copy on pick 0, assuming every urn alive and un-hit): slot 20 when the pick
@@ -148,6 +155,15 @@ fn latch_hit<S: Source>(src: &S, w: u32, var: u32, off: u32) -> Option<bool> {
     if var::kind(word) != var::I32 || var::storage(word) != 3 || var::offset(word) != off {
         return None;
     }
+    // The latch must lie inside this worker's own private data. A block's workers share one variable table, so a
+    // worker that never runs the hit code passes the check above as well. m255's worker 1 and m202's worker 0
+    // have no private data (length 0): they get no bytes of their own, `AtelSetMyWorkAdrs` clears nothing, and
+    // their `+0xb8` is where the next worker's slice starts (past the whole area for the last worker). An `i32`
+    // there is the next copy's latch, or memory outside the area (B522 review: the fourth copy's worker 1 read
+    // past the end, so every battle began with bit 4 of `hit_mask` set and slot 24 counted as already hit).
+    if rd_u32(src, hdr.wrapping_add(HEADER_PRIV_LEN))? < off + 4 {
+        return None;
+    }
     let base = rd_u32(src, w + 0xb8)?;
     if base == 0 {
         return None;
@@ -170,7 +186,10 @@ fn rd_u8<S: Source>(src: &S, addr: u32) -> Option<u8> {
 /// monster workers; 0xff = none) — monster workers are not bound through
 /// `BIND_PC`. m202's latch lives in its worker 1 (v4), m255's in worker 0
 /// (v8); descriptors are verified per worker, so only those contribute.
-/// Unmapped/zero workers contribute no bit.
+/// Unmapped/zero workers contribute no bit. Both workers of an urn carry the slot byte (`MsAtelChrInit`
+/// stamps the workers of signals `0x3d`, `4` and `0x40`), so the private-data check in [`latch_hit`] is
+/// what leaves only the worker that owns the latch: m202's worker 1 (length 0x1c) and each m255's worker 0
+/// (length 0x18); the others have length 0.
 fn hit_mask<S: Source>(src: &S, c: u32) -> u32 {
     let count: u32 = rd_u32(src, c + ctrl::WORKERS).map(|v| v & 0xffff).unwrap_or(0);
     let Some(work_base) = rd_u32(src, c + ctrl::WORK) else { return 0 };
@@ -197,9 +216,8 @@ fn hit_mask<S: Source>(src: &S, c: u32) -> u32 {
         if !(FIRST_URN_SLOT..FIRST_URN_SLOT + URN_COUNT as u32).contains(&slot) {
             continue;
         }
-        // m202's hit latch is worker1 v4; m255's is worker0 v8. Both
-        // workers of an urn carry the slot byte, so the descriptor check
-        // (and the var index) decides which one is the latch.
+        // m202's hit latch is worker1 v4; m255's is worker0 v8. Both workers of an urn carry the slot byte;
+        // latch_hit takes the latch only from the worker whose private data holds it.
         let (var, off) = if slot == FIRST_URN_SLOT {
             (M202_HIT_VAR, M202_HIT_OFFSET)
         } else {
@@ -247,7 +265,6 @@ mod tests {
     const STORAGE1: u32 = 0x0113_4570;
     const WORK_BASE: u32 = 0x0200_0000;
     const BLK: u32 = 0x0210_0000;
-    const S3_BASE: u32 = 0x0220_0000;
 
     fn urn_memory(pick: i32, outcome: i32) -> Fake {
         let mut f = Fake::new();
@@ -301,8 +318,12 @@ mod tests {
         assert_eq!(right_slot_pick(0, 0, &[20, 22, 23, 24]), Some(22));
         // pick 0, slot 21 already hit: next un-hit copy.
         assert_eq!(right_slot_pick(0, 0b00010, &[20, 21, 22, 23, 24]), Some(22));
-        // pick != 0, real urn already hit: cleared (a second hit is always Wrong!).
-        assert_eq!(right_slot_pick(2, 0b00001, &[20, 21, 22, 23, 24]), None);
+        // pick != 0, real urn already hit: the best remaining un-hit copy (B522: copies pay Bingo! too).
+        assert_eq!(right_slot_pick(2, 0b00001, &[20, 21, 22, 23, 24]), Some(21));
+        // Owner lines: pick 4 with mask 17/29 -> slot 21; mask 31 -> nothing.
+        assert_eq!(right_slot_pick(4, 17, &[20, 21, 22, 23, 24]), Some(21));
+        assert_eq!(right_slot_pick(4, 29, &[20, 21, 22, 23, 24]), Some(21));
+        assert_eq!(right_slot_pick(4, 31, &[20, 21, 22, 23, 24]), None);
         // pick != 0, real urn un-hit: slot 20.
         assert_eq!(right_slot_pick(2, 0b11110, &[20, 21, 22, 23, 24]), Some(20));
         // Every non-trap urn hit: nothing. Trap is never badged.
@@ -313,46 +334,88 @@ mod tests {
         assert_eq!(right_slot_pick(3, 0, &[23]), None);
     }
 
-    #[test]
-    fn read_builds_hit_mask_from_worker_latches() {
-        // Real battle layout (upstream AtelBattleSetUp): ctrl VAR_ADDRESS is
-        // set (0x008756b0, rebased live but nonzero), so storage 3 resolves
-        // through GetFieldPtrb8: u32[w+0xb8] + off, where w+0xb8 is the
-        // worker's private work (AtelSetMyWorkAdrs). A worker's battle slot
-        // is its byte at w+0xc0 (MsAtelChrInit stamps 20..27 for monsters);
-        // m202's latch worker is its worker 1 and m255's is worker 0, so
-        // each urn contributes two workers and only the latch one's bit is
-        // the urn's (the other resolves the same byte).
-        let mut f = urn_memory(2, 100);
+    /// The private data of worker `i` of an urn battle (its header's `+0x10`): the scripts' own headers.
+    const PRIV_LEN: [u32; 10] = [0, 0x1c, 0x18, 0, 0x18, 0, 0x18, 0, 0x18, 0];
+    /// Where `AtelBattleSetUp` puts worker `i`'s slice: in worker order, each as long as its private data
+    /// rounded up to 16 bytes, so a worker without private data starts where the next one does (and the last
+    /// one where the area ends).
+    const SLICE: [u32; 10] = [0, 0, 0x20, 0x40, 0x40, 0x60, 0x60, 0x80, 0x80, 0xa0];
+    const AREA: u32 = 0x0230_0000;
+    const HDRS: u32 = 0x0240_0000;
+
+    /// The ten workers of an urn battle as the game sets them up: slot 20's m202 (worker 0 with no private
+    /// data, worker 1 with the hit latch `v4`), then four m255 (worker 0 with the hit latch `v8`, worker 1
+    /// with no private data). One variable table for the block, so every worker's `v4` and `v8` have the
+    /// latches' descriptors; `MsAtelChrInit` stamps both workers of an urn with its slot.
+    fn urn_workers(f: &mut Fake) {
         let ctrl = CTRL_WORKS + MONSTER_CTRL * ffx_script::vm::ctrl::SIZE;
-        f.w32(ctrl + ffx_script::vm::ctrl::ACTORS, 24);
-        f.w32(ctrl + ffx_script::vm::ctrl::WORKERS, 24);
+        f.w32(ctrl + ffx_script::vm::ctrl::ACTORS, 10);
+        f.w32(ctrl + ffx_script::vm::ctrl::WORKERS, 10);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_5B8, 0);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_558, 0);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_2E8, 0);
         f.w32(ctrl + ffx_script::vm::ctrl::VAR_ADDRESS, 0x0087_56b0);
         f.w32(ctrl + ffx_script::vm::ctrl::WORK, WORK_BASE);
-        // worker i: slot byte 20+(i/2); private work at S3_BASE+i*0x100;
-        // descriptor table at BLK (m202 v4 = word(kind5,stor3,off0x10) at
-        // entry 4; m255 v8 = word(5,3,0x0c) at entry 8).
         for i in 0..10u32 {
             let w = WORK_BASE + i * 0xb58;
-            f.w32(w + 0xb8, S3_BASE + i * 0x100);
-            f.write(w + ffx_script::vm::worker::BATTLE_ID, &[(20 + i / 2) as u8]);
-            f.w32(w + ffx_script::vm::worker::HEADER, BLK);
+            let hdr = HDRS + i * 0x40;
+            f.w32(w + 0xb8, AREA + SLICE[i as usize]);
+            f.write(w + ffx_script::vm::worker::BATTLE_ID, &[(FIRST_URN_SLOT + i / 2) as u8]);
+            f.w32(w + ffx_script::vm::worker::HEADER, hdr);
             f.w32(w + ffx_script::vm::worker::BLOCK, BLK);
+            f.w32(hdr + ffx_script::vm::header::VARS, 0x40); // the block's variable table, at BLK + 0x40
+            f.w32(hdr + HEADER_PRIV_LEN, PRIV_LEN[i as usize]);
         }
-        let m202_word = (5u32 << 28) | (3 << 25) | 0x10;
-        let m255_word = (5u32 << 28) | (3 << 25) | 0x0c;
-        f.w32(BLK + ffx_script::vm::header::VARS, 0); // table at BLK+0
-        f.w32(BLK + 4 * 8, m202_word);
-        f.w32(BLK + 8 * 8, m255_word);
-        // Latches: slot 20 (worker 1 of m202) hit, slot 22 (worker 0 of the
-        // second m255) hit; the paired workers resolve the same bytes.
-        f.w32(S3_BASE + 0x100 + 0x10, 1);
-        f.w32(S3_BASE + 4 * 0x100 + 0x0c, 1);
+        // m202 worker1 v4 = (i32, storage 3, +0x10); m255 worker0 v8 = (i32, storage 3, +0xc).
+        f.w32(BLK + 0x40 + 4 * ffx_script::vm::var::SIZE, (5u32 << 28) | (3 << 25) | 0x10);
+        f.w32(BLK + 0x40 + 8 * ffx_script::vm::var::SIZE, (5u32 << 28) | (3 << 25) | 0x0c);
+    }
+
+    #[test]
+    fn read_builds_hit_mask_from_worker_latches() {
+        let mut f = urn_memory(2, 100);
+        urn_workers(&mut f);
+        // Latches: slot 20 (worker 1 of m202) and slot 22 (worker 0 of the second m255) hit.
+        f.w32(AREA + 0x10, 1);
+        f.w32(AREA + 0x40 + 0xc, 1);
         let r = read(&f, SCENE_NAGI05_06, true);
         assert_eq!(r.hit_mask, 0b00101, "slots 20 and 22 already hit");
         assert_eq!(r.pick, 2);
+        // The other three latches: slots 21, 23 and 24 are the three other m255 worker 0s.
+        f.w32(AREA + 0x20 + 0xc, 1);
+        f.w32(AREA + 0x60 + 0xc, 1);
+        f.w32(AREA + 0x80 + 0xc, 1);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0b11111, "every urn hit");
+    }
+
+    /// B522 review: before the private-data check, a worker without private data was read too, and its `+0xb8`
+    /// is the next worker's slice (the end of the area for the last one): each copy's worker 1 read the next
+    /// copy's latch and the fourth copy's worker 1 read past the area, so every live battle began with
+    /// `hit_mask` 16 (the first line of the owner's logs and of the lane's runs) and slot 24 was never badged.
+    #[test]
+    fn hit_mask_reads_only_the_worker_that_owns_the_latch() {
+        let mut f = urn_memory(4, 100);
+        urn_workers(&mut f);
+        // Nothing hit; the words past the last slice are whatever the heap held.
+        f.w32(AREA + 0xa0 + 0xc, 0x0113_4570);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0, "no urn hit: no bit, whatever lies past the area");
+
+        // Slot 22 (worker 4) hit: its bit alone, though the first m255's worker 1 (worker 3) points at the
+        // same slice.
+        f.w32(AREA + 0x40 + 0xc, 1);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0b00100, "a hit on slot 22 is not a hit on slot 21");
+
+        // Slot 24 (worker 8) hit: its bit alone (the third m255's worker 1, worker 7, points there too).
+        f.w32(AREA + 0x80 + 0xc, 1);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0b10100, "a hit on slot 24 is not a hit on slot 23");
+
+        // Slot 20 (m202's worker 1) hit: m202's worker 0 points at that slice too and adds nothing.
+        f.w32(AREA + 0x10, 1);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0b10101, "slots 20, 22 and 24");
+
+        // A worker whose private data stops short of the variable does not own it either: with 0x10 bytes,
+        // m202's worker 1 no longer covers v4 at +0x10.
+        f.w32(HDRS + 0x40 + HEADER_PRIV_LEN, 0x10);
+        assert_eq!(read(&f, SCENE_NAGI05_06, true).hit_mask, 0b10100, "the latch lies past the worker's private data");
     }
 }

@@ -18,7 +18,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     float _MaxDistance;
 
     struct SeaAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
-    struct SeaVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float4 uvKind : TEXCOORD1; float3 colour : TEXCOORD2; };
+    struct SeaVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float4 uvKind : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };
 
     SeaVaryings SeaVert(SeaAttributes i, uint svInstanceID : SV_InstanceID)
     {
@@ -34,11 +34,10 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         float maxD = b.kind > 2.5 ? min(_MaxDistance, 220.0) : _MaxDistance;
         float fade = saturate((maxD - far) / (.28 * maxD));
         fade *= fade * (3.0 - 2.0 * fade);
-        // keep drifting motes and tall kelp ribbons from blocking the camera's near plane
-        if (b.kind > 2.5) fade *= smoothstep(6.0, 22.0, far);
-        else if (b.kind > .5 && b.kind < 1.5) fade *= smoothstep(8.0, 22.0, far);
-        // lane B295: no sea grass clump, kelp ribbon or coral fan fills the camera's view (cutscene cameras included)
-        if (b.kind < 2.5) fade *= FloraViewFade(b.position, b.scale.y);
+        // Lane B531: no shrink near the camera (motes and kelp keep their size too); a piece only dithers out when
+        // it would cross the drawing camera's near plane, for any camera that goes anywhere. Placement keeps the
+        // room's own camera paths clear.
+        float nearKeep = FloraNearKeep(b.position, b.scale.y);
 
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853 + (b.kind > 2.5 ? t * (280 * FOLIAGE_W) : 0);
         float ca = cos(ang), sa = sin(ang);
@@ -106,6 +105,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
             rgb *= 1.05;
 
         o.world = world;
+        o.nearKeep = nearKeep;
         o.uvKind = float4(i.uv.x, i.uv.y, b.kind, bladeSeed);
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
@@ -116,6 +116,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     float4 SeaFrag(SeaVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float3 col = i.colour;
         // coral (kind ~ 2): alpha-cut lacy branching coral texture from Quadrant 3
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
@@ -146,6 +147,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     float4 SeaDepthFrag(SeaVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uvKind.xy);
@@ -156,6 +158,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     float4 SeaDepthNormalsFrag(SeaVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uvKind.xy);
