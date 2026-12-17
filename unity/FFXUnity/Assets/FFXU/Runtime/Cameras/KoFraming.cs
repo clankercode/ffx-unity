@@ -241,13 +241,15 @@ namespace FFXU.Runtime.Cameras
             for (int i = 0; i < bodies.Count; i++)
             {
                 if (!bodies[i].Limp || bodies[i].Rig is not { } rig || rig.Broken != null) continue;
-                foreach (var part in rig.Parts)
+                for (int b = 0; b < rig.Parts.Length; b++)
                 {
+                    var part = rig.Parts[b];
                     if (part.Body == null) continue;
                     if (n + 2 > Points.Length) System.Array.Resize(ref Points, Points.Length * 2);
                     var c = part.Capsule;
-                    var along = part.Body.rotation * Vector3.up * Mathf.Max(0, c.height * .5f);
-                    var at = part.Body.position;
+                    // lane B488: as drawn (a body asleep and swaying is drawn moved from where its bodies sleep)
+                    rig.Drawn(b, out var at, out var turn);
+                    var along = turn * Vector3.up * Mathf.Max(0, c.height * .5f);
                     Points[n++] = at + along;
                     Points[n++] = at - along;
                 }

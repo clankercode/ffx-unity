@@ -3262,6 +3262,22 @@ switch character with S/D and the summary follows; activate a node and the count
 panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
 lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
 
+### 466. B520 free-cam-nits: nothing reaches the game in Free, P included
+Build: the first build with B520. Field: press F (game holds, camera yours: WASD, mouse, Q/E). Press P: the game runs
+on with the camera still yours and the toast says so; P again holds it; F gives the game's camera back. Nothing
+pressed in Free should reach the game. Battle (Battle camera controls on, Battle free camera on): F gives you the
+camera while the battle waits for a command; F again gives the menus back; P holds/runs the battle; after the battle
+nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
+and the Battle free camera row say G; binding a Gameplay action to P is refused.
+
+### 467. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
+turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on
+swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each limb settled a little
+of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
+simulated sway, to compare. On land nothing changes.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

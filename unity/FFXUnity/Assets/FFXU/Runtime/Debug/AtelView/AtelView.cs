@@ -251,7 +251,6 @@ namespace FFXU.Runtime.DebugTools
                 host.HoldPause(PauseOwner, true, out bool refused);
                 if (refused)
                 {
-                    host.HoldPause(PauseOwner, false);
                     SetStatus("Pause refused: " + game.LastError);
                     UpdatePauseButtons(host);
                     return false;
