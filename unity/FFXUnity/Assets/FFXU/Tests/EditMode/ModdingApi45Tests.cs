@@ -1,7 +1,8 @@
 // FFXU (lane B506, arena-helper): mod API 45 tests: resizable mod windows (the grip's math, the spec's refusals, a
 // resize saved with the place and restored, a grip drag through the pointer, a shrunk screen re-clamping the styles,
 // a non-resizable window staying its spec's size) and the arena list's fiend names per row (the tracker's fill, the
-// region's name refresh, ffxu.state.arena.names from Lua at API 45 only).
+// region's name refresh, ffxu.state.arena.names from Lua at API 45 only), with the keeper screens' area labels
+// joined into ffxu.state.arena.area_names through the arena list's own areas.
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
@@ -465,6 +466,149 @@ namespace FFXU.Tests
             Assert.That(_services.Logs("old44"), Does.Contain("nil"), "a mod at API 44 has no names table");
             Assert.That(OwnLogs(_services, "new45"),
                 Does.Contain("true | 139 | Ragora | true | false"), "139 rows, read-only, '' where the list has none");
+            host.UnloadAll();
+        }
+
+        // ---- 9. The keeper screens' labels join into area names -----------------------------------------------------------
+
+        /// <summary>The keeper screens' labels as the native read gives them: two areas with rows, one of each kind of
+        /// screenless area (no rows, no name) and a row the list has not read (area 0).</summary>
+        private static ArenaRegion.ArenaAreaHelp Api45Help() => new ArenaRegion.ArenaAreaHelp
+        {
+            Title = "Monster Arena",
+            Labels =
+            {
+                new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "Kilika", Rosters = new[] { 31, 40 } },
+                new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "Besaid", Rosters = new[] { 0 } },
+                new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "Mid", Rosters = new[] { 5, 0, 7 } },
+                new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "NoRows", Rosters = new int[0] },
+                new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "", Rosters = new[] { 1 } },
+            },
+        };
+
+        [Test]
+        public void Api45TheKeeperLabelsJoinIntoAreaNamesOnlyWhereTheyChange()
+        {
+            var state = Api41ArenaState(); // row 31 and 40 area 3, every other row 4 + row % 10
+            var names = state.ArenaAreaNames;
+
+            Assert.That(ArenaRegion.JoinAreaNames(null, Api45Help(), names), Is.False, "no areas, no join");
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, null, names), Is.False, "no help, no join");
+
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api45Help(), names), Is.True);
+            Assert.That(names[3], Is.EqualTo("Kilika"), "both roster rows agree on area 3");
+            Assert.That(names[4], Is.EqualTo("Besaid"));
+            Assert.That(names[9], Is.EqualTo("Mid"), "row 9 is the first row of the label with a read area");
+            Assert.That(names[12], Is.Null, "an area no keeper label names keeps its unfilled entry");
+            for (int area = 0; area < names.Length; area++)
+                if (area != 3 && area != 4 && area != 9) Assert.That(names[area], Is.Null, "area " + area + " untouched");
+
+            // again: nothing changed, nothing moved
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, Api45Help(), names), Is.False);
+
+            // rows the list has not read (area 0) are skipped: a label whose every row is unread names nothing
+            var unread = new int[139]; // all 0
+            unread[50] = 6;
+            var late = new ArenaRegion.ArenaAreaHelp { Labels = { new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "Late", Rosters = new[] { 50, 51 } } } };
+            Assert.That(ArenaRegion.JoinAreaNames(unread, late, names), Is.True);
+            Assert.That(names[6], Is.EqualTo("Late"));
+            Assert.That(ArenaRegion.JoinAreaNames(unread, new ArenaRegion.ArenaAreaHelp { Labels = { new ArenaRegion.ArenaAreaHelp.AreaLabel { Name = "Lost", Rosters = new[] { 51 } } } }, names),
+                Is.False, "a label with only unread rows changes nothing");
+        }
+
+        [Test]
+        public void Api45TheTrackerJoinsTheKeeperAreaNamesOnceAndKeepsThem()
+        {
+            var state = Api41ArenaState();
+            var reader = new Api41Reader();
+            var thread = new Api41Thread();
+            var tracker = new ArenaRegionTracker(thread.Run);
+            const string Game = "game", Mods = "mods", En = "en";
+            state.Map = 62;
+            var help = Api45Help();
+
+            // one read with the keeper labels: the areas are named, one event for the fill
+            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 },
+                Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" }, Help = help };
+            tracker.Read(state, reader, Game, Mods, En);
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNames[3], Is.EqualTo("Kilika"));
+            Assert.That(state.ArenaAreaNames[4], Is.EqualTo("Besaid"));
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1));
+            Assert.That(tracker.TakePending(), Is.True, "one event for the area fill");
+
+            // the same labels again: nothing moves
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1));
+            Assert.That(tracker.TakePending(), Is.False);
+
+            // a read whose help failed: the names keep (they are the list's, not the room's)
+            state.Map = 63;
+            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0] };
+            tracker.Read(state, reader, Game, Mods, En);
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1), "no help, nothing to join");
+            Assert.That(state.ArenaAreaNames[3], Is.EqualTo("Kilika"));
+            Assert.That(tracker.TakePending(), Is.True, "the room change is still an event");
+
+            // the help comes back (a fresh table, same names): the join runs, no name moved, no version
+            state.Map = 64;
+            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 }, Help = Api45Help() };
+            tracker.Read(state, reader, Game, Mods, En);
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1), "the same names move nothing");
+            Assert.That(tracker.TakePending(), Is.True, "the room change is the event");
+
+            // the list unread (areas all 0): the join waits, the names keep
+            state.ArenaKnown = false;
+            Array.Clear(state.ArenaAreas, 0, state.ArenaAreas.Length);
+            state.Map = 65;
+            tracker.Read(state, reader, Game, Mods, En);
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1), "unread areas: the join waits");
+            Assert.That(state.ArenaAreaNames[3], Is.EqualTo("Kilika"));
+            Assert.That(tracker.TakePending(), Is.True, "the room change is the event");
+
+            // the list back: the areas are named once more (the same labels, the same names); the region being
+            // known again is itself one event, and the room settles quiet after it
+            state.ArenaKnown = true;
+            for (int i = 0; i < state.ArenaAreas.Length; i++) state.ArenaAreas[i] = 4 + i % 10;
+            state.ArenaAreas[31] = 3; state.ArenaAreas[40] = 3;
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(state.ArenaAreaNamesVersion, Is.EqualTo(1), "the same names again: no version");
+            Assert.That(tracker.TakePending(), Is.True, "the region is known again: the rebuild event");
+            tracker.Read(state, reader, Game, Mods, En);
+            Assert.That(tracker.TakePending(), Is.False, "a settled room is quiet");
+        }
+
+        // ---- 10. ffxu.state.arena.area_names from Lua, API 45 only ---------------------------------------------------------
+
+        [Test]
+        public void Api45LuaSeesTheKeeperAreaNamesFromApi45Only()
+        {
+            _state = Api41ArenaState();
+            _state.ArenaAreaNames[3] = "Kilika";
+            _state.ArenaAreaNames[6] = "Calm Lands";
+            _state.ArenaAreaNamesVersion = 1;
+            Write("old44", "ffxu.on('update', function() ffxu.log(tostring(ffxu.state.arena.area_names)) end)", Toml("old44", 44));
+            Write("new45", @"
+                ffxu.on('update', function()
+                    local a = ffxu.state.arena
+                    local ok = pcall(function() a.area_names[3] = 'x' end)
+                    ffxu.log(tostring(a.area_names ~= nil) .. ' | ' .. tostring(a.area_names[12]) .. ' | '
+                        .. tostring(a.area_names[13]) .. ' | ' .. a.area_names[3] .. ' | ' .. tostring(ok))
+                end)
+            ", Toml("new45", 45));
+            var host = Load();
+            Assert.That(host.Find("new45").Running, Is.True, host.Find("new45").Error);
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("old44"), Does.Contain("nil"), "a mod at API 44 has no area names");
+            Assert.That(OwnLogs(_services, "new45"),
+                Does.Contain("true | nil | nil | Kilika | false"), "keyed by area id, nil where the keeper has no screen, read-only");
             host.UnloadAll();
         }
     }
