@@ -419,6 +419,55 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AWalkStartDoesNotFlingTheStrandOverTheHead()
+        {
+            // Owner report (build 236, mcfr02, lane B534): "yuna while walking has crazy hair physics". Recorded live,
+            // her 2.4-unit beaded tie swung up to 4.6 units off its rest shape (nearly flipped over) at x0.5, x1 and x2:
+            // the strands integrated in the world, so a walk start (the root at 60 units/s within 0.15 s, about 5 g)
+            // was felt in full, and nodes swung between substeps against colliders standing where the head is at the
+            // frame's end. A start and a stop under the head sphere must swing the tie (follow-through) but keep its
+            // tip within three quarters of its length of the target, the same at 30-144 fps and x0.5-x4, and settle.
+            const float length = 2.42f;
+            foreach (var (fps, speed) in new[] { (30f, 1f), (60f, .5f), (60f, 1f), (60f, 2f), (144f, 1f), (60f, 4f) })
+            {
+                var st = new HairStrandState(1);
+                Vector3 root = Vector3.zero;
+                void Lay()
+                {
+                    for (int k = 0; k < K; k++) st.Rest[k] = root + new Vector3(0, -2.4f * k / (K - 1), -.3f * k / (K - 1));
+                }
+                HairColliders Head() => new HairColliders(root + new Vector3(0, .3f, .83f), .84f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
+                Lay();
+                HairStrandSolver.Step(st, Vector3.down, Head(), float.NegativeInfinity, 0f, snap: true);
+                float dt = speed / fps, worst = 0f, end = 0f;
+                for (int i = 1; i <= Mathf.CeilToInt(3f * fps / speed); i++)
+                {
+                    float t = i * dt;
+                    root = new Vector3(WalkStartStop(t), 0, 0);
+                    Lay();
+                    HairStrandSolver.Step(st, Vector3.down, Head(), float.NegativeInfinity, dt, snap: false);
+                    Assert.IsFalse(st.LastSnapped, $"{fps} fps x{speed}: no reset at {t:0.00} s");
+                    float off = (st.Pos[K - 1] - st.Target[K - 1]).magnitude;
+                    worst = Mathf.Max(worst, off);
+                    if (t > 2.6f) end = Mathf.Max(end, off);
+                }
+                Assert.Greater(worst, .3f, $"{fps} fps x{speed}: the tie still swings when the body starts and stops");
+                Assert.Less(worst, .75f * length, $"{fps} fps x{speed}: the tie's tip stays within 3/4 of its length of its target");
+                Assert.Less(end, .5f, $"{fps} fps x{speed}: and it is settling a second after the stop");
+            }
+        }
+
+        /// <summary>Lane B534: x along a walk that starts at t = 0 and stops at 1.5 s, reaching or leaving 60 units/s in 0.15 s.</summary>
+        private static float WalkStartStop(float t)
+        {
+            const float v = 60f, ramp = .15f;
+            static float Go(float t) => t <= 0f ? 0f : t < ramp ? .5f * v / ramp * t * t : .5f * v * ramp + v * (t - ramp);
+            if (t <= 1.5f) return Go(t);
+            float s = t - 1.5f;
+            return Go(1.5f) + (s < ramp ? v * s - .5f * v / ramp * s * s : .5f * v * ramp);
+        }
+
+        [Test]
         public void AHangingSegmentTurnsItsNormalsWithIt()
         {
             // Review (B305): a vertex on a re-hung segment is lit by a normal turned the same way (ClassicSurface.hlsl
