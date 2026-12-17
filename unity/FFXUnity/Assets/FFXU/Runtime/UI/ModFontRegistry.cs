@@ -127,9 +127,13 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B521 (item 6): bumped by every <see cref="ClearCache"/>; a view's per-text warm flags are keyed to it.</summary>
+        public static int WatermarkWarmGeneration { get; private set; }
+
         /// <summary>Clears cached SDF font assets (for EditMode tests or domain teardown).</summary>
         public static void ClearCache()
         {
+            WatermarkWarmGeneration++;
             Definitions.Clear();
             WatermarkDefinitions.Clear();
             foreach (var asset in ByResource.Values)

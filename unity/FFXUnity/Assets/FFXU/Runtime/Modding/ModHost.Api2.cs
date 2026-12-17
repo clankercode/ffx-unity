@@ -660,9 +660,11 @@ namespace FFXU.Modding
             if (count > 1) args[1] = b;
             if (count > 2) args[2] = c;
             int n = list.Count;
+            bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
             for (int h = 0; h < n && m.Running; h++)
                 if (list[h] is { } fn) Invoke(m, fn, args, EventBudgetMs, EventNames[index]);
-            if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                else emptied = true;
+            DropEmptied(m, list, emptied);
         }
 
         // ---- ffxu.keys.bind -----------------------------------------------------------------------------------------
