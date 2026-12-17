@@ -2144,7 +2144,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2176,6 +2176,16 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
+  control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
+  the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
+  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
+  `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
+  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
+  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
+  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
+  playing a scripted motion with a window open.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
@@ -2220,6 +2230,99 @@ reference) within `--follow-max-px` (default 2; the max is reported beside it) a
 tools/test-box.sh (not published) --host local-box run --headless --fresh --timeout 200 -- --devsave=51 --mute \
   --selftest-follow-smooth --battle=34,0,4
 ```
+
+
+## Lua eval (lane B530): one throwaway script in a running player
+
+`tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
+(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
+exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
+kept after the reply except one explicitly named session table (memory only). The chunk runs on
+the main thread in a fresh throwaway environment with the full current
+`ffxu.*` API (no new API number), plus eval-only `ffxu.dev.*` helpers; `print`/`ffxu.log` come back
+in `log` (500 lines at most, 4096 characters each: the rest is counted in the last line). A script
+may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
+`--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
+`--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
+stopping anything else. `frames` counts the slices a call used, one a frame: a script without a
+wait is 1 and `ffxu.dev.wait(30)` is 31. A waiting script never holds a frame (input, room loads
+and drawing go on under it, so a tap it queued is delivered before its next slice) and a wait
+never advances a paused game (`ffxu.dev.step(n)` does, on request).
+
+```
+tools/lua.sh start [--host local-box|test-box] [--idle SEC] [--devsave N] [-- player-args...]
+tools/lua.sh [--host H] [--run DIR] [--budget MS] [--timeout MS] [--session NAME] 'code'
+tools/lua.sh -f probe.lua        # or: cat probe.lua | tools/lua.sh
+tools/lua.sh once [--host H] 'code'   # boot, eval, quit (one-off probes)
+tools/lua.sh stop                # quit request, then a wait on the recorded launcher PID
+```
+
+`start` syncs the player and launches it hidden through `tools/test-box.sh (not published) run --headless` with
+`--lua-eval [--lua-eval-idle=SEC]`, waiting for the run folder's `lua-eval/ready.json`; the session is
+recorded in `.scratch/lua-eval/client-session.json` (exact launcher PID, host, run dir). The player
+side is dev builds only: `LuaEvalServer` is not even installed without `--lua-eval` (0 ms a frame,
+no file channel), a release build compiles the install out under `FFXU_RELEASE` exactly as
+`--battle-win` (lane B310) does — a release player given `--lua-eval` logs that it is refused and
+does nothing — and the native memory path is fail-closed unless the one-shot `ffxu_enable_dev_eval`
+was armed at start in a dev build with the flag. The channel is a file pair in the run folder
+(`lua-eval/req.json` → `lua-eval/resp-<id>.json`, tmp+rename, mode 0600), reached locally on local-box
+or over ssh on test-box; it carries no secrets and no paths outside the run folder. The folder is
+0700 and its files are 0600 from their first byte; a symlinked `req.json` is deleted unread, a
+reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
+A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
+removed after that stops the channel (a warning line in the player's log, nothing more is read),
+one without a valid id is dropped with a line in the same log (the other fields are read
+leniently: no code answers `null`), and a channel folder that is
+itself a symlink keeps the channel off. The client never writes over a request the player has not
+taken: an eval waits 30 s for it, then refuses and leaves it there; only `stop`'s quit request
+replaces one (after 5 s). It takes its reply and removes it on both hosts (on test-box a poll is one
+ssh call every 250 ms). On test-box the same write rules run in one `sh -c` script (`umask 077`,
+noclobber, a rename).
+
+A session is an automated run on a developer save (`--devsave N`, default 7; `0` is refused): mods,
+the bundled ones included, are off unless `start` gets
+`-- --mods`. `ffxu.dev.pause(true)` holds the pause across calls until `pause(false)` or exit; a
+`ffxu.request.pause(true)` lasts its call (a call ends as a stopped mod ends: what its script asked
+the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`
+raise, and so does a `wait_until` that times out with an erroring condition (the message names the
+error). A chunk that returns nothing answers `value: null`. A chunk that raises answers `error` with
+its Lua position (`eval:(line,col): message`) and `traceback` with the call stack under it, one line
+a frame, innermost first, the chunk last. The innermost frame sits at the error; the interpreter
+keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
+so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
+function's frame is under its Lua name (`in function 'error'`). Both strings are cut (4096 and
+16384 characters, 64 frames). A named session table is small data: its
+copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
+cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
+name past that is refused; a name in use still works).
+
+`ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
+native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
+mapped, or lies outside the game image, raises an error and nothing is read as zeros or written
+(a read that comes back short is an error the same way).
+`u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
+(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
+and the call waits for its outcome (usually one frame); the reply's `log` then holds
+`eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
+ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
+`win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
+folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
+applies to it too.
+
+Worked examples (no game-derived output shown):
+
+- Read the party's HP: `tools/lua.sh 'return ffxu.state.party'` (or `{hp = ffxu.state.party[1].hp, max_hp = ffxu.state.party[1].max_hp}`).
+- Read a memory range: `tools/lua.sh 'return ffxu.dev.dump(0x400000, 64)'` — or one typed word with
+  `ffxu.dev.u32(addr)`. A write like `ffxu.dev.write_u32(addr, 1)` puts `old=... new=...` in `log`.
+- Press, wait, read (one call): `tools/lua.sh 'ffxu.dev.tap("enter"); ffxu.dev.wait_until(function() return ffxu.state.update > 0 end); ffxu.dev.wait(30); return ffxu.state.room'`.
+
+Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
+in `docs/lanes/RULES.md` ("Probe with lua.sh").
+
+**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget, the wait shapes, the
+channel files, the caps), and the client's own `python3 -I tools/tests/test_lua_eval_client.py`
+(22 tests: the request and reply files, the test-box script under the local `sh`, start/stop/once
+with stand-in launchers; no player and no ssh).
 
 ## Atel scripts viewer & live debugger
 
