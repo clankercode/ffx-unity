@@ -2185,6 +2185,40 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 44
+
+Mod API 44 (lane B400, the completionist mod) adds one read-only table, `ffxu.progress`. Nothing writes to the game;
+the reads are host work, charged only for the ask itself, and a save (or NavMap cursor) that has not changed gives
+back the very same Lua table — a window that polls every frame allocates nothing. (API 43 is another lane's.)
+
+### `ffxu.progress.read()`: the save's completion state
+
+```lua
+local state, why = ffxu.progress.read()
+if not state then ffxu.log(why) end
+```
+
+`state` is read-only: `valid`, `mirror` (the Celestial Mirror is upgraded), `primers_count`, `story`, `league_wins`,
+and `groups` — one group per checklist set, each `{ id, done, total, members }` (plus extras noted below), each member
+`{ id, done, missable, region }` with a region key from the NavMap destination list. The groups: `primers` (26, four
+missable), `celestials` (7, with `half`/`full` power bits), `jecht` (10), `aeons` (8 — the five story summons carry
+`known=false`: their save bytes are not read, they are story steps, not gaps), `dark_aeons` (9, Penance included),
+`cloister` (6, Bevelle missable), `lightning` (1, `dodged`/`best` on the group), `chocobo` (4, `min`/`sec`/`tenths`),
+`cactuar` (1), `arena` (2 summary members, `seen`/`maxed` on the group), `airship` (9 found bits). `nil, why` without
+a game or a save. Native: `ffxu_completion_read` (`native/include/ffx_unity_completion.h`); the record's layout is
+asserted by both sides.
+
+### `ffxu.progress.navmap()`: the NavMap's selected destination
+
+```lua
+local nav, why = ffxu.progress.navmap()
+if nav then ffxu.log(nav.destination .. " " .. nav.region) end
+```
+
+While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
+`map` (the room the script changes to), and `region` (a region key, "" for the two unknown destinations). Cached the
+same way; `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
