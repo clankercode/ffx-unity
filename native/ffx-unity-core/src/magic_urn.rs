@@ -9,11 +9,14 @@
 // (trap slot 20+pick). Outcome storage1+0x28 is the transient outcome passed to m202's reaction (100 = none). The
 // pick is read live, never guessed; nothing is written to the game.
 //
-// Rule: the right urn is the real urn slot 20 when pick != 0; when pick == 0 the real urn is the trap, so the
-// lowest living un-hit copy (21..24, never the trap) is right. A second hit on any urn is always Wrong!
-// (m202 e3 l28 / m255 e3 l28 on their already-hit latches), so once the right urn has been hit it is spent:
-// slot 20 simply clears; on pick 0 the badge moves to the next un-hit copy. A pick outside 0..4, or every
-// non-trap urn already hit, shows nothing. The per-urn hit latches are read live into `hit_mask`
+// Rule: the right urn is the best still-un-hit non-trap urn — the real urn slot 20 first (it alone pays
+// the rare prize table), then the lowest living un-hit copy (21..24, never the trap). A first hit on any
+// un-hit non-trap urn is 75% Bingo! (m202 e3 l31 / m255 e3 l32); a second hit on an already-hit urn is
+// always Wrong! (m202 e3 l28 / m255 e3 l28 on their already-hit latches), so once an urn has been hit it
+// is spent and the badge moves to the next urn in that order, until every non-trap urn has been hit
+// (B522: the owner's hit_mask 17/29/31 lines). The pick is rolled once per battle (m202 worker1 e2, v3
+// latch) and never re-picked. A pick outside 0..4, or every non-trap urn already hit, shows nothing.
+// The per-urn hit latches are read live into `hit_mask`
 // (m202 worker1 v4 = storage3+0x10; m255 worker0 v8 = storage3+0xc); nothing is written to the game.
 
 use ffx_script::vm::{Classes, ctrl, header, var, worker, worker_offset};
@@ -69,10 +72,12 @@ pub fn is_urn_scene(scene: u32) -> bool {
 }
 
 /// The right urn's battle slot for a `pick` (0..4), the 5-bit `hit_mask` (bit k = slot 20+k already hit) and
-/// the living urn `slots`: slot 20 when pick is 1..4 and it is alive and un-hit; the lowest living un-hit copy
-/// 21..24 when pick == 0; `None` outside 0..4, when the would-be right urn is dead/gone or already hit (a second
-/// hit is always Wrong!: slot 20 clears rather than moving to a copy, since only the real urn pays the rare prize
-/// table), or when every non-trap urn is hit/gone. The trap slot (20+pick) is never returned.
+/// the living urn `slots`: the best still-un-hit non-trap urn — slot 20 first (it alone pays the rare prize
+/// table), then the lowest living un-hit copy 21..24. A hit urn is spent (a second hit is always Wrong!:
+/// m202 e3 l28 / m255 e3 l28), so the answer walks down that order as urns are hit (B522: the owner's
+/// hit_mask 17/29 lines keep slot 21 badged); `None` outside 0..4 or when every non-trap urn is hit/gone.
+/// The trap slot (20+pick) is never returned. The pick is rolled once per battle and never re-picked
+/// (m202 worker1 e2, v3 latch).
 /// Kept as the model's documented rule (the Lua helper applies it; native reads the pick and the latches).
 #[allow(dead_code, clippy::cast_possible_truncation)]
 #[must_use]
@@ -84,13 +89,10 @@ pub fn right_slot_pick(pick: i32, hit_mask: u32, slots: &[u32]) -> Option<u32> {
     let alive_unhit = |slot: u32| {
         slots.contains(&slot) && slot != trap && (hit_mask & (1u32 << (slot - FIRST_URN_SLOT))) == 0
     };
-    if pick == 0 {
-        (FIRST_URN_SLOT + 1..FIRST_URN_SLOT + URN_COUNT as u32).find(|&s| alive_unhit(s))
-    } else if alive_unhit(FIRST_URN_SLOT) {
-        Some(FIRST_URN_SLOT)
-    } else {
-        None
+    if alive_unhit(FIRST_URN_SLOT) {
+        return Some(FIRST_URN_SLOT);
     }
+    (FIRST_URN_SLOT + 1..FIRST_URN_SLOT + URN_COUNT as u32).find(|&s| alive_unhit(s))
 }
 
 /// Legacy scene+pick rule (lowest copy on pick 0, assuming every urn alive and un-hit): slot 20 when the pick
@@ -301,8 +303,12 @@ mod tests {
         assert_eq!(right_slot_pick(0, 0, &[20, 22, 23, 24]), Some(22));
         // pick 0, slot 21 already hit: next un-hit copy.
         assert_eq!(right_slot_pick(0, 0b00010, &[20, 21, 22, 23, 24]), Some(22));
-        // pick != 0, real urn already hit: cleared (a second hit is always Wrong!).
-        assert_eq!(right_slot_pick(2, 0b00001, &[20, 21, 22, 23, 24]), None);
+        // pick != 0, real urn already hit: the best remaining un-hit copy (B522: copies pay Bingo! too).
+        assert_eq!(right_slot_pick(2, 0b00001, &[20, 21, 22, 23, 24]), Some(21));
+        // Owner lines: pick 4 with mask 17/29 -> slot 21; mask 31 -> nothing.
+        assert_eq!(right_slot_pick(4, 17, &[20, 21, 22, 23, 24]), Some(21));
+        assert_eq!(right_slot_pick(4, 29, &[20, 21, 22, 23, 24]), Some(21));
+        assert_eq!(right_slot_pick(4, 31, &[20, 21, 22, 23, 24]), None);
         // pick != 0, real urn un-hit: slot 20.
         assert_eq!(right_slot_pick(2, 0b11110, &[20, 21, 22, 23, 24]), Some(20));
         // Every non-trap urn hit: nothing. Trap is never badged.

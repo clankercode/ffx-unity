@@ -691,9 +691,14 @@ namespace FFXU.Modding
 
         private int _ntChecks, _ntHidden, _ntKept, _ntTriggerActor = -1, _ntTriggerCmd = -1, _ntLoggedDepth = -1;
         // B516 urn-hit mode: badge before/after one Attack on the badged urn (flag --urn-hit-attack)
+        // B522 extends it: attack the badged urn repeatedly (up to 4 hits), logging the RIGHT badge slot and
+        // the cursor's TARGET badge slot each pick, with a still per pick, until the badge clears or 4 hits land.
         private int _urnTarget = -1;
         private uint _urnSeenMask;
         private bool _urnAttacked, _urnLoggedMask;
+        private int _urnHits;
+        private readonly List<int> _urnHitSlots = new();
+        private int _urnLoggedTargeted = -2;
         private bool _ntLoggedTargetPick;
         private double _ntNextWait;
         private uint _ntLastNumUpdate;
@@ -836,6 +841,25 @@ namespace FFXU.Modding
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
             if (!mr.State.MagicUrnKnown) return; // pick may not be rolled yet; m202's first turn sets it
             var st = mr.State;
+            // Cursor proof (B522 item 3): log which urn the game's targeted flag is on, its head x/y, and which
+            // slots carry RIGHT / TARGET badges — once per change, so the log proves the marker tracks the cursor.
+            {
+                int targeted = -1; float tx = 0f, ty = 0f;
+                foreach (var b in st.Battlers)
+                    if (b.Targeted && b.Index >= 20 && b.Index <= 24) { targeted = b.Index; tx = b.X; ty = b.Y; }
+                int rightSlot = -1, targetSlot = -1;
+                for (int slot = 20; slot <= 24; slot++)
+                {
+                    if (mr.Host.Badges.Find("magic-urn-helper", slot, "urn") != null) rightSlot = slot;
+                    if (mr.Host.Badges.Find("magic-urn-helper", slot, "urn-target") != null) targetSlot = slot;
+                }
+                int key = targeted * 100 + (rightSlot + 1) * 10 + (targetSlot + 1);
+                if (key != _urnLoggedTargeted)
+                {
+                    _urnLoggedTargeted = key;
+                    Debug.Log($"ffx battle-info: urn-hit cursor targeted={targeted} x={tx:F3} y={ty:F3} rightBadge={rightSlot} targetBadge={targetSlot} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask}");
+                }
+            }
             if (!_urnLoggedMask && (st.MagicUrnHitMask != 0 || _phase >= 10))
             {
                 _urnLoggedMask = true;
@@ -861,8 +885,8 @@ namespace FFXU.Modding
                                 Finish(false, $"urn-hit: no badge after 15s (pick={st.MagicUrnPick} mask={st.MagicUrnHitMask})");
                             return;
                         }
-                        Debug.Log($"ffx battle-info: urn-hit target slot={_urnTarget} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask}");
-                        Shot("urn-hit-before", 6);
+                        Debug.Log($"ffx battle-info: urn-hit pick#{_urnHits + 1} target slot={_urnTarget} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask}");
+                        Shot(_urnHits == 0 ? "urn-hit-before" : $"urn-hit-pick{_urnHits + 1}", 6);
                         Go(11, now);
                         return;
                     }
@@ -906,8 +930,10 @@ namespace FFXU.Modding
                     if ((st.MagicUrnHitMask & (1u << (_urnTarget - 20))) != 0)
                     {
                         _urnSeenMask = st.MagicUrnHitMask;
-                        Debug.Log($"ffx battle-info: urn-hit landed target={_urnTarget} mask={st.MagicUrnHitMask} pick={st.MagicUrnPick}");
-                        Shot("urn-hit-after", 10);
+                        _urnHits++;
+                        _urnHitSlots.Add(_urnTarget);
+                        Debug.Log($"ffx battle-info: urn-hit landed #{_urnHits} target={_urnTarget} mask={st.MagicUrnHitMask} pick={st.MagicUrnPick}");
+                        Shot(_urnHits == 1 ? "urn-hit-after" : $"urn-hit-after{_urnHits}", 10);
                         Go(13, now);
                     }
                     break;
@@ -920,7 +946,23 @@ namespace FFXU.Modding
                         Debug.Log($"ffx battle-info: urn-hit after target={_urnTarget} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask} onTarget={onTarget} onTrap={onTrap}");
                         if (onTarget) { Finish(false, $"urn-hit: badge still on hit slot {_urnTarget} (mask=0x{st.MagicUrnHitMask:x})"); return; }
                         if (onTrap) { Finish(false, $"urn-hit: badge on trap slot {trap}"); return; }
-                        Finish(true, $"urn-hit PASS (target={_urnTarget} pick={st.MagicUrnPick} mask=0x{st.MagicUrnHitMask:x} cleared/moved)");
+                        // B522: keep attacking the newly badged urn through 4+ picks (or until the badge is gone).
+                        int nextBadge = -1;
+                        for (int slot = 20; slot <= 24; slot++)
+                            if (mr.Host.Badges.Find("magic-urn-helper", slot, "urn") != null) { nextBadge = slot; break; }
+                        if (_urnHits < 4 && nextBadge >= 0)
+                        {
+                            _urnTarget = -1; // phase 10 re-finds the (moved) badged urn and shots it
+                            _urnAttacked = false;
+                            Go(10, now);
+                            return;
+                        }
+                        if (_urnHits < 2)
+                        {
+                            Finish(false, $"urn-hit: only {_urnHits} hit(s) landed before the badge cleared (mask=0x{st.MagicUrnHitMask:x})");
+                            return;
+                        }
+                        Finish(true, $"urn-hit PASS (hits={_urnHits} slots={string.Join(",", _urnHitSlots)} pick={st.MagicUrnPick} mask=0x{st.MagicUrnHitMask:x} nextBadge={nextBadge})");
                     }
                     break;
             }

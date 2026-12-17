@@ -2227,13 +2227,18 @@ a mod that marks the right urn does no per-update work (0 B of GC a frame while 
 the table (`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stops it with `'magic_urn' is mod API 46
 (mod.toml says api = 45)`.
 
-The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies: the right urn is the real urn (slot 20)
-when `pick ~= 0`; when `pick == 0` the real urn is the trap, so the lowest living un-hit copy (21..24) is right.
-Once the right urn is hit it is spent: on `pick ~= 0` the badge clears (it does not move to a copy — only the real
-urn pays the rare prize table, so a copy is a strictly worse bet); on `pick == 0` it moves to the next un-hit copy.
-A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
-over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
-slot and outcome once per change.
+The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies (B522): the right urn is the best
+still-un-hit non-trap urn — the real urn (slot 20) first (it alone pays the rare prize table), then the lowest
+living un-hit copy (21..24). A first hit on any un-hit non-trap urn is 75% Bingo! (`m202` `e3` l31, `m255` `e3`
+l32: `Random16() % 4 == 0` is Wrong!, else a prize — rare for slot 20, common 0..7 for a copy), and a second hit
+on an already-hit urn is always Wrong!, so once the badged urn is hit the badge walks down that order to the next
+urn, until every non-trap urn has been hit (B522 owner lines: `pick 4, hit_mask 17` → slot 21; `hit_mask 29` →
+slot 21 still; `hit_mask 31` → nothing). `pick` is rolled once per battle (`m202` worker1 `e2`, `v3` latch) and
+never re-picked. A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The
+mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`) over that battler, which follows the drawn head
+smoothly at any speed, and logs the pick, trap slot, real slot, right slot and outcome once per change. It also
+registers a `TARGET` badge over the urn the target cursor is on, read from the battler's `targeted` flag (API 14;
+no event fires when the cursor moves, so the mod polls it on `update`).
 
 ## API version 47
 
