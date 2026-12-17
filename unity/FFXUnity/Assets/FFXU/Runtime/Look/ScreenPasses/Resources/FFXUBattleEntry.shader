@@ -17,17 +17,20 @@ Shader "Hidden/FFXU/BattleEntry"
         float _EntryWeight, _EntryAlpha, _EntrySoft, _EntryShare;
         float4 _EntryZoom, _EntrySize;
 
-        // A full-screen triangle (its vertex id) and the texcoord of a picture the same size as the target. Render
-        // targets: on platforms that start their UVs at the top, v = 0 is the top of the picture (as Core RP's
-        // GetFullScreenTriangleTexCoord has it).
+        // A full-screen triangle (its vertex id) and the texcoord of a picture the same size as the target, as Core
+        // RP's GetFullScreenTriangleVertexPosition and GetFullScreenTriangleTexCoord have them (its blits write the
+        // buffers sampled here). On the screen p runs 0..1: it is the texcoord (v turned over on platforms that start
+        // their UVs at the top, where v = 0 is the top of a picture). Nothing is to be taken off p: halving it took
+        // the picture's bottom-left quarter and stretched it over the target, so every step zoomed the trail into its
+        // own corner.
         void Screen(uint id, out float4 position, out float2 uv)
         {
             float2 p = float2((id << 1) & 2, id & 2);
             position = float4(p * 2.0 - 1.0, 0.0, 1.0);
             #if UNITY_UV_STARTS_AT_TOP
-                uv = float2(p.x * 0.5, 1.0 - p.y * 0.5);
+                uv = float2(p.x, 1.0 - p.y);
             #else
-                uv = p * 0.5;
+                uv = p;
             #endif
         }
 
