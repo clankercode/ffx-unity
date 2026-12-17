@@ -9,6 +9,7 @@ using FFXU.Runtime.UI.Battle;
 using FFXU.Tests.EditMode;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
@@ -443,9 +444,10 @@ namespace FFXU.Tests
         /// The seams the wiring test drives: F in a battle (the battle's keys taken, the game running), P (the
         /// battle paused, the input still held), the battle's end and a game over (both dropped, the input given
         /// back, Free's own hold let go) and leaving Free in the field (the hold let go, the input given back).
-        /// A bare component has no constructor-run fields, so the pause and the wiring host are set here; the
-        /// room colliders are a plain object whose Clear is safe unbuilt, and SeeThroughFade.Off only clears a
-        /// shader global.
+        /// The seams end in the transition Update itself makes (CameraModes.Draw), so what is checked is the
+        /// game's: the camera drawn, the hold and the input together. A bare component has no constructor-run
+        /// fields, so the pause and the wiring host are set here; the room colliders are a plain object whose Clear
+        /// is safe unbuilt, and SeeThroughFade.Off only clears a shader global.
         /// </summary>
         private static (CameraModes Modes, WiringHost Host) WiredModes()
         {
@@ -460,6 +462,10 @@ namespace FFXU.Tests
             return (modes, host);
         }
 
+        /// <summary>The seams ask for the pause key to be withheld while Free is drawn (GameInput's static ask): no ask
+        /// is left standing for the next test.</summary>
+        private static void Unwire() => GameInput.ClearPauseKeyWithholdForTest();
+
         [Test]
         public void FBattleAndItsEndDriveTheInputHoldAndThePauseTogether()
         {
@@ -469,8 +475,10 @@ namespace FFXU.Tests
             try
             {
                 var s = BattleSnapshot();
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "before F: the game's camera");
                 modes.StepBattleFreeForTest(host, s, fPressed: true); // F: the battle's camera is the player's, controls on
                 Assert.That(modes.BattleFree && modes.BattleControl, Is.True, "F: free with its controls on");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Free), "F: Free is drawn, as the frame's transition draws it");
                 Assert.That(host.HoldAll, Is.True, "F: the battle's input is the camera's (GameInput.HoldAll)");
                 Assert.That(host.Paused || modes.HoldsPause, Is.False, "F in a battle never pauses it");
 
@@ -480,16 +488,19 @@ namespace FFXU.Tests
 
                 modes.StepBattleFreeForTest(host, s, fPressed: true); // F again: the controls off, the camera stays drawn
                 Assert.That(modes.BattleFree && !modes.BattleControl, Is.True, "F again: the camera stays, its controls off");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Free), "F again: the camera stays drawn");
                 Assert.That(host.HoldAll, Is.False, "the controls off give the battle its menus back");
                 Assert.That(host.Blocks, Is.EqualTo(1), "what was still held stays from the battle until let go");
                 Assert.That(modes.HoldsPause && host.Paused, Is.True, "the controls off do not let P's pause go");
 
                 modes.StepBattleFreeForTest(host, BattleSnapshot(battleEnd: true), fPressed: false); // the results
                 Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "the battle's end drops the free camera");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "the battle's end draws the game's camera again");
                 Assert.That(host.HoldAll, Is.False, "the input is back with the game");
                 Assert.That(modes.HoldsPause || host.Paused, Is.False, "the battle's end lets Free's own hold go");
+                Assert.That(host.Blocks, Is.EqualTo(2), "the battle's end keeps what was still held from the battle until let go, as leaving Free does");
             }
-            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; Unwire(); }
         }
 
         [Test]
@@ -503,20 +514,105 @@ namespace FFXU.Tests
                 var s = BattleSnapshot();
                 modes.StepBattleFreeForTest(host, s, fPressed: true);
                 Assert.That(modes.BattleFree && modes.BattleControl && host.HoldAll, Is.True, "F: controls on, input held");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Free), "F: Free is drawn");
                 modes.StepBattleFreeForTest(host, s, fPressed: false, gameOver: true); // a game over, not the results
                 Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "a game over drops the free camera");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "a game over draws the game's camera again");
                 Assert.That(host.HoldAll, Is.False, "the input is back with the game");
+                Assert.That(host.Blocks, Is.EqualTo(1), "a game over keeps what was still held from the battle until let go");
 
                 // the field's Free: entering holds the game, leaving lets go of only its own hold
                 modes.LeaveForTest(host, CameraMode.Free); // enters Free (was Game): held, input held
                 Assert.That(modes.HoldsPause && host.Paused && host.HoldAll, Is.True, "field Free: held, input held");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Free), "field Free: Free is drawn");
                 modes.LeaveForTest(host, CameraMode.Game); // leaving Free
                 Assert.That(modes.HoldsPause || host.Paused, Is.False, "leaving Free lets its hold go");
                 Assert.That(host.HoldAll, Is.False, "leaving Free gives the input back");
-                Assert.That(host.Blocks, Is.EqualTo(1), "leaving Free blocks what was still held until let go (the battle drop above already gave its input back)");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "leaving Free: the game's camera is drawn");
+                Assert.That(host.Blocks, Is.EqualTo(2), "leaving Free blocks what was still held until let go (once for the battle drop, once here)");
             }
-            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; Unwire(); }
         }
+
+        // ---- review of lane B520 (item 2): the pause key's withhold through the real GameInput.Poll ----
+
+        private const int ScanPause = 0x19; // Key.P, the pause key as bound by default
+
+        /// <summary>
+        /// Review of lane B520 (item 2): the pause key through the real <see cref="GameInput.Poll"/>, a frame at a time,
+        /// with Free drawn from the first frame on when <paramref name="asked"/> (the cameras' Update asks after each
+        /// Poll, as in the game). Returns how many presses of P reached the game by the end of: the frame P went down;
+        /// the next frame (held); the frame it was let go; and a second press.
+        /// </summary>
+        private int[] PausePressesThroughPoll(bool asked)
+        {
+            var prevBg = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var keyboard = InputSystem.AddDevice<Keyboard>("FreeCamPauseKeyKb");
+            keyboard.MakeCurrent();
+            var game = new FFXU.Interop.FfxGame(false); // no native game: the poll routes the keys and counts the presses
+            var input = new GameInput();
+            try
+            {
+                GameInput.HoldAll = false;
+                GameInput.OwnModeDrawn = false;
+                GameInput.OwnModeKeys = false;
+                GameInput.Turn = GameInput.TurnIdentity;
+                GameInput.ResetBindings();
+                Array.Clear(GameInput.PressesSent, 0, GameInput.PressesSent.Length);
+                GameInput.ClearPauseKeyWithholdForTest();
+                long update = 100;
+                void Frame(KeyboardState? keys)
+                {
+                    if (keys is { } state) InputSystem.QueueStateEvent(keyboard, state);
+                    InputSystem.Update();
+                    input.Poll(game, focused: true, captured: false, update: update++);
+                    // the cameras' Update, after Poll: Free is drawn, so the pause key is FFXU's alone
+                    if (asked) GameInput.WithholdPauseKeyNow();
+                }
+                var sent = new int[4];
+                Frame(null); // Free is drawn
+                Frame(new KeyboardState(Key.P)); // P goes down
+                sent[0] = GameInput.PressesSent[ScanPause];
+                Assert.That(input.SentKeyForTest(ScanPause), Is.EqualTo(sent[0] == 1), "the press frame's own state");
+                Frame(new KeyboardState(Key.P)); // held
+                sent[1] = GameInput.PressesSent[ScanPause];
+                Frame(new KeyboardState()); // let go
+                sent[2] = GameInput.PressesSent[ScanPause];
+                Frame(new KeyboardState(Key.P)); // pressed again
+                sent[3] = GameInput.PressesSent[ScanPause];
+                return sent;
+            }
+            finally
+            {
+                input.ReleaseHeld(game);
+                input.Dispose();
+                game.Dispose();
+                if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
+                InputSystem.settings.backgroundBehavior = prevBg;
+                GameInput.ClearPauseKeyWithholdForTest();
+                GameInput.HoldAll = false;
+            }
+        }
+
+        /// <summary>
+        /// Review of lane B520 (item 2): the lane's own caveat had it that the game is blocked "only from the next
+        /// frame", so P's press frame would reach it. It does not: the ask stands from the frame before (it is made
+        /// every frame Free is drawn) and the next Poll takes it up before its key loop, so P pressed on that frame is
+        /// kept on its own press frame and a held P stays kept until let go. Only P pressed in the very frame Free is
+        /// first drawn has no ask yet.
+        /// </summary>
+        [Test]
+        public void WhileFreeIsDrawnAPausePressNeverReachesTheGameNotEvenItsPressFrame() =>
+            Assert.That(PausePressesThroughPoll(asked: true), Is.EqualTo(new[] { 0, 0, 0, 0 }),
+                "press frame, held, let go, pressed again: nothing of P reaches the game while Free is drawn");
+
+        /// <summary>The control for the test above: with no ask (Free not drawn) the same presses all reach the game,
+        /// so the zeros above are the withhold's doing and not a poll that never sends P.</summary>
+        [Test]
+        public void OutsideFreeThePauseKeyIsTheGames() =>
+            Assert.That(PausePressesThroughPoll(asked: false), Is.EqualTo(new[] { 1, 1, 1, 2 }),
+                "press frame, held, let go, pressed again: two presses reach the game");
 
         [Test]
         public void HeldInputBlocksTheHelpersThatReadTheKeys()
