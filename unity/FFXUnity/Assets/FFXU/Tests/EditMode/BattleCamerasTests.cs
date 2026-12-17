@@ -80,7 +80,7 @@ namespace FFXU.Tests
             Assert.That(free.Q<Label>("battle-cameras-free-label")?.text ?? "", Does.Contain("Free"), "the Free label child");
             Assert.That(free.Query<Label>().ToList().Any(l => l.name == "battle-cameras-free-key" && l.text == "F"),
                 Is.True, "the button shows the bound key");
-            Assert.That(free.focusable, Is.True, "the bar's keyboard/pad cursor reaches it");
+            Assert.That(free.focusable, Is.False, "the bar's buttons never take UI Toolkit's focus (the rule is pinned below)");
             Assert.That(bar.FreeText, Does.Contain("F"), "the lit label names the key");
 
             // a click toggles (no CameraModes host in EditMode: the toggle seam is the cameras' F step, checked
@@ -105,12 +105,54 @@ namespace FFXU.Tests
             byte[] record = Record();
             Assert.IsTrue(cams.Parse(record, record.Length));
             var lit = new BattleCameraBar(new VisualElement(), cams);
+            bool wasOn = UserSettings.Current.BattleCameras;
             UserSettings.Current.BattleCameras = true;
             try { lit.Render(snap, null, false); }
-            finally { UserSettings.Current.BattleCameras = false; }
+            finally { UserSettings.Current.BattleCameras = wasOn; }
             Assert.That(lit.Drawn, Is.True, "drawn with the controls on");
             var litFree = lit.Tool.Q<Button>("battle-cameras-free");
             Assert.That(litFree.ClassListContains("cam-on"), Is.False, "unlit while the game's camera is drawn");
+        }
+
+        /// <summary>
+        /// Review of lane B528: the Free button is one of the bar's buttons, and none of them take UI Toolkit's
+        /// focus (lane B52: the command window keeps its keys). A focusable one kept the focus after the mouse
+        /// click, and a focused button is clicked again by the submit of the confirm key and the pad: every confirm
+        /// in the battle's menu would have toggled the free camera. The bar has no cursor of its own: the key on
+        /// the button's cap is the keyboard's way, as the next button's is for stepping.
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonNeverTakesTheKeysFocus()
+        {
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var bar = new BattleCameraBar(host.Root, new BattleCameras());
+            host.LayoutAt(1280, 720, 1f);
+            var free = bar.FreeButton;
+            var focus = host.Root.panel.focusController;
+            Assert.That(focus, Is.Not.Null);
+
+            // nothing can give it the keyboard focus: not a Focus() (a pointer click on a focusable button did,
+            // in the player), so the submit of the confirm key and the pad, which goes to what has the focus,
+            // never reaches it as a click
+            free.Focus();
+            Assert.That(focus.focusedElement, Is.Not.SameAs(free), "nothing focuses the bar's Free button");
+            int clicks = bar.FreeClicks;
+            using (var submit = NavigationSubmitEvent.GetPooled())
+            {
+                submit.target = free;
+                free.SendEvent(submit);
+            }
+            Assert.That(bar.FreeClicks, Is.EqualTo(clicks), "a submit is not a click on the Free button");
+
+            // and a move (an arrow, the pad's stick or d-pad, Tab) lands the focus on nothing of the bar's
+            using (var move = NavigationMoveEvent.GetPooled(NavigationMoveEvent.Direction.Next, EventModifiers.None))
+            {
+                move.target = host.Root;
+                host.Root.SendEvent(move);
+            }
+            Assert.That(focus.focusedElement, Is.Not.SameAs(free), "no move of UI Toolkit's focus reaches the bar");
+            Assert.That(free.focusable, Is.False, "as the step buttons and Auto");
+            Assert.That(bar.Tool.Query<Button>().ToList().Any(b => b.focusable), Is.False, "no button of the bar is focusable");
         }
 
         /// <summary>
