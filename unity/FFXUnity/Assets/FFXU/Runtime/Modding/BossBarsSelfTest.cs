@@ -55,6 +55,8 @@ namespace FFXU.Modding
             for (int i = 0; i < values.Count; i++) shifted.Add(i + lag < values.Count ? values[i + lag] : -1);
             return shifted;
         }
+
+        public static string PlacedFrames(List<double> work, List<double> gap, List<double> bytes, int placedAt, int count) => "";
     }
 
     /// <summary>

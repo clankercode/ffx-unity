@@ -29,5 +29,19 @@ namespace FFXU.Tests.EditMode
             Assert.That(BossBarsHitchLine.ShiftedRows(unmeasured, -1), Is.SameAs(unmeasured));
             Assert.That(work, Is.EqualTo(new double[] { 5, 6, 67.5, 6, 7 }), "shifting copies; the capture keeps its rows");
         }
+
+        // The HUD places a watermark in LateUpdate and the capture samples its rows just before that, so the frame the
+        // word was placed on is the row before the first that shows it, and that frame's gap and its bytes are sampled
+        // in the row after its work: a frame's three numbers come from two rows.
+        [Test]
+        public void APlacedFramesGapAndBytesComeFromTheRowAfterItsWork()
+        {
+            var work = new List<double> { 5, 20.4, 6.4 };
+            var gap = new List<double> { 6, 6.2, 21.2, 6.3 };
+            var bytes = new List<double> { 1120, 1120, 143080, 1600 };
+            string line = BossBarsHitchLine.PlacedFrames(work, gap, bytes, placedAt: 1, count: 3);
+            Assert.That(line, Is.EqualTo("+0 work 20.4 gap 21.2 alloc 143080; +1 work 6.4 gap 6.3 alloc 1600; +2 work n/a gap n/a alloc n/a"));
+            Assert.That(BossBarsHitchLine.PlacedFrames(work, gap, bytes, placedAt: 0, count: 1), Is.EqualTo("+0 work 5 gap 6.2 alloc 1120"));
+        }
     }
 }

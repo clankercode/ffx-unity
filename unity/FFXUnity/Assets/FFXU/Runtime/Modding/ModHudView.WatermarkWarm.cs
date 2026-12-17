@@ -35,6 +35,15 @@ namespace FFXU.Modding
         /// <summary>Characters this view's warm-up added to watermark font assets since the view was made.</summary>
         public int WatermarkWarmAdded { get; private set; }
 
+        /// <summary>Labels made for watermarks (lane B494: tests that a prepared one is all a word needs).</summary>
+        public int WatermarkLabelsMade { get; private set; }
+
+        /// <summary>Rings of copies made on watermark labels.</summary>
+        public int WatermarkRingSetsMade { get; private set; }
+
+        /// <summary>Times a watermark was drawn once, unseen, to prepare its label.</summary>
+        public int WatermarkLabelsPrepared { get; private set; }
+
         // The font whose warm-up report is due on the next call (a line in the log once the warm-up has gone quiet).
         private string _warmReportFont;
 
