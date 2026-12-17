@@ -9,7 +9,9 @@
 --     m202's turn rolls pick = Random16() % 5 once per battle; the urn at slot 20 + pick is the guaranteed Wrong!
 --     trap (m255 e3 compares pick with its slot index; m202 e3 checks pick == 0).
 --   * so the right urn is the real urn (slot 20) unless pick == 0 (the real urn is then the trap), when copy slot 21
---     is right. A pick outside 0..4, or no targetable urn at the chosen slot, shows nothing: never guess.
+--     is right. A pick outside 0..4, or no living urn at the chosen slot, shows nothing: never guess. (The battler's
+--     `targetable` field is only true while a target pick is open, so the living m202/m255 of these scenes are the
+--     urns; both scenes are gated by the native read, so Evrae's never-targetable m255 never reaches here.)
 -- The pick is read live from game memory by FFXU (ffxu.state.magic_urn); it never moves within a battle, and may
 -- still hold the prior value until m202's first turn rolls it, which the game's own hit scripts also read.
 
@@ -45,7 +47,7 @@ local function snapshot()
   local urns = {}
   for _, e in ipairs(s.enemies) do
     local id = e.monster_id
-    if (id == M202 or id == M255) and e.targetable and not e.dead then
+    if (id == M202 or id == M255) and e.enemy and not e.dead then
       urns[e.index] = true
     end
   end

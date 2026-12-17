@@ -41,7 +41,9 @@ namespace FFXU.Modding
         /// <summary>For an enemy: Sensor or Scan has shown its HP (else its HP and MP read nil).</summary>
         public bool Revealed;
         public bool Dead, Haste, Slow;
-        /// <summary>Lane B92: the open command can aim at it (while picking a target; else alive and in the battle).</summary>
+        /// <summary>Lane B92: the open command can aim at it while picking a target; with no target pick open it is
+        /// only "alive and in the battle" while the battle is already active (never during the opening), so it is
+        /// not a general "can be aimed at" flag — the battle view's own flags carry that.</summary>
         public bool Targetable;
         /// <summary>Its turn now (its command window is open or its action plays).</summary>
         public bool Acting;

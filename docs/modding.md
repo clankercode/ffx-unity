@@ -296,7 +296,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
 | `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
 | `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
-| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive only once the battle is already active (false during the opening), so it is not a general aimable flag |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
@@ -2213,7 +2213,7 @@ the table (`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stop
 
 The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies: the right urn is the real urn (slot 20)
 when `pick ~= 0`; when `pick == 0` the real urn is the trap, so copy slot 21 is right. A pick outside `0..4`, or no
-targetable urn at the chosen slot, shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
+living urn at the chosen slot, shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
 over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
 slot and outcome once per change.
 

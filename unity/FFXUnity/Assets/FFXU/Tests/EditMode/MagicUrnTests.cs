@@ -132,9 +132,10 @@ namespace FFXU.Tests
             _state.MagicUrnScene = 0x01B40000u;
             _state.MagicUrnPick = 1;
             host.Fire(ModEvent.MagicUrn);
-            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "targetable m255 outside the urn formations: no marker");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "aimable m255 outside the urn formations: no marker");
 
-            // An urn scene with no targetable urn (e.g. a stale or odd state): no marker.
+            // An urn scene with no living urn (e.g. a stale or odd state): no marker. The live `targetable`
+            // field stays false until a target pick opens, so the helper must not gate on it (live x-boss run).
             UrnBattle(2);
             foreach (var b in _state.Battlers.ToArray())
             {
@@ -144,7 +145,14 @@ namespace FFXU.Tests
                 _state.Battlers.Add(hidden);
             }
             host.Fire(ModEvent.MagicUrn);
-            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "no targetable urn: no marker");
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null,
+                "targetable is aim-only: living urns are marked even with no target pick open");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(1));
+
+            UrnBattle(2);
+            _state.Battlers.Clear();
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "no living urn at the chosen slot: no marker");
 
             // An ordinary battle with the right scene but no urns at all.
             UrnBattle(2, real: false, copies: false);
