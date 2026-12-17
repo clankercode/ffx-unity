@@ -2931,11 +2931,13 @@ end)";
 
         // ---- Lane B521 (watermark-nits): the B494 review's follow-ups 1-6 -------------------------------------------
 
-        // Item 1: after the player's layers are rebuilt (Attach again), a word is prepared again before it next shows,
-        // on a label of the new layers. The player's Attach is split so a test can re-attach: FindHudRoot finds the
-        // live document's safe area, BuildLayers builds the view's layers on a root.
+        // Item 1, its review: the player's attach (Attach) on a root the test gives, in a real panel. While the view's
+        // layer is still in its panel nothing is built again; when the document goes (the layer leaves its panel) the
+        // next attach builds the layers again under the new root, under the game's UI, and the word is prepared again
+        // on a label of the new layers. The lookup of the live document (FindHudRoot) is the only part of Attach that
+        // needs a live Ui, and the only one this does not run.
         [Test]
-        public void AReattachedViewPreparesItsWatermarksAgain()
+        public void AReattachedViewBuildsItsLayersAgainAndPreparesItsWatermarksAgain()
         {
             ModFontRegistry.ClearCache();
             WriteMod("wm-warm", 14, WatermarkWarmMod);
@@ -2943,27 +2945,64 @@ end)";
             var host = CreateHost();
             Assert.That(host.Find("wm-warm").Running, Is.True, host.Find("wm-warm").Error);
             var view = new ModHudView(host);
-            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var firstRoot = new VisualElement();
+            view.AttachForTest(firstRoot, 1280f, 720f);
             var wm = host.HudTexts[0];
             wm.Opacity = 0f; // declared with the battle; shown later
             double t = 1.0;
             TickFrames(view, ref t, 60, 1280f, 720f);
             Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "prepared on the first layers");
-            int made = view.WatermarkLabelsMade;
-            Assert.That(made, Is.EqualTo(1));
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1));
 
-            // The player's layer is rebuilt (the UI document came back): the word's prepared label is gone with the old
-            // layers, so it is prepared again, on a label of the new ones.
-            Assert.That(view.ReattachForTest(), Is.True, "the re-attach builds the layers again");
-            TickFrames(view, ref t, 60, 1280f, 720f);
-            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(2), "prepared again after the re-attach");
-            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "on a label of the new layers");
+            using (var document = new FFXU.Tests.ModdingTests.ToastPanel())
+            using (var rebuilt = new FFXU.Tests.ModdingTests.ToastPanel())
+            {
+                var safeArea = new VisualElement { name = FFXU.Runtime.UI.SafeArea.Name };
+                document.Root.Add(safeArea); // the game's UI tier: above every mod layer
 
-            // Shown: its first draw takes that label and makes nothing.
-            wm.Opacity = 0.28f;
-            TickFrames(view, ref t, 1, 1280f, 720f);
-            Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.True, "the watermark is drawn");
-            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "no first draw made a label");
+                // Attached to the live document, as Tick is on each of its frames.
+                Assert.That(view.ReattachForTest(document.Root), Is.True, "attached");
+                var layer = view.RootLayerForTest;
+                Assert.That(layer.panel, Is.Not.Null, "the layer is in a panel, as in the player while its document lives");
+                Assert.That(document.Root.IndexOf(safeArea), Is.GreaterThan(document.Root.IndexOf(layer)),
+                    "under the game's UI, as Attach puts it");
+                Assert.That(firstRoot.childCount, Is.Zero, "the first layers went with their root");
+                TickFrames(view, ref t, 60, 1280f, 720f);
+                int prepared = view.WatermarkLabelsPrepared, made = view.WatermarkLabelsMade;
+                Assert.That(prepared, Is.EqualTo(2), "prepared again on the new layers");
+                Assert.That(made, Is.EqualTo(2), "on a label of them");
+
+                // Still attached: the next frame's attach builds nothing and moves nothing.
+                Assert.That(view.ReattachForTest(document.Root), Is.True, "still attached");
+                Assert.That(view.RootLayerForTest, Is.SameAs(layer), "the same layers");
+                Assert.That(document.Root.childCount, Is.EqualTo(2), "nothing was added to the document");
+                TickFrames(view, ref t, 10, 1280f, 720f);
+                Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(prepared), "and nothing was prepared again");
+
+                // The document is rebuilt: the layer's panel goes with the old one.
+                document.Root.Remove(layer);
+                Assert.That(layer.panel, Is.Null, "the layer is in no panel now");
+                var secondSafeArea = new VisualElement { name = FFXU.Runtime.UI.SafeArea.Name };
+                rebuilt.Root.Add(secondSafeArea);
+                Assert.That(view.ReattachForTest(rebuilt.Root), Is.True, "attached to the new document");
+                var second = view.RootLayerForTest;
+                Assert.That(second, Is.Not.SameAs(layer), "the layers are built again");
+                Assert.That(second.panel, Is.Not.Null, "in a panel again");
+                Assert.That(rebuilt.Root.IndexOf(secondSafeArea), Is.GreaterThan(rebuilt.Root.IndexOf(second)),
+                    "under the game's UI again");
+                Assert.That(document.Root.childCount, Is.EqualTo(1), "the old document keeps only its own child");
+                TickFrames(view, ref t, 60, 1280f, 720f);
+                Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(prepared + 1), "prepared again after the document was rebuilt");
+                Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "on a label of the new layers");
+
+                // Shown: its first draw takes that label, in the new layers, and makes nothing.
+                wm.Opacity = 0.28f;
+                TickFrames(view, ref t, 1, 1280f, 720f);
+                Assert.That(view.TryGetActiveLabelForTest("Final Form", true, out _, out _, out var box), Is.True, "the watermark is drawn");
+                Assert.That(Top(box), Is.SameAs(second), "on a label of the new layers");
+                Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "no first draw made a label");
+                view.Dispose();
+            }
             view.Dispose();
         }
 
@@ -3116,6 +3155,12 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
             TickFrames(view, ref t, 120, 1280f, 720f);
             Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "and then not again");
             view.Dispose();
+        }
+
+        private static VisualElement Top(VisualElement e)
+        {
+            while (e.parent != null) e = e.parent;
+            return e;
         }
 
         // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
