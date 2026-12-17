@@ -1584,9 +1584,9 @@ with what will be skipped and why, without building; `--full` runs every step. T
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
   nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`, `120`
-  for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
-  save 7 and Swordplay in battle 6 on x-left, the walk after a load (`--selftest-resume-control`) and the Esc menu's
-  open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
+  for `menu-open`), waited on by exact PID: on x-left (three hidden slots) the quick camera check
+  (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and Swordplay in battle 6; on x-boss the walk after a load
+  (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
   gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
@@ -1605,9 +1605,10 @@ with what will be skipped and why, without building; `--full` runs every step. T
   players on x-boss while a hold is active. Back on x-left, the late save on developer save 108
   (`--selftest-save-editor-attributes --devsave=108 --mods --language=en`, lane B490/B500: the bundled save-editor
   mod's whole slice-2 section — all eighteen characters' stats, the boot rebuild) is the sixth check to launch (4 s
-  apart): on x-left its slot frees when the smoke check ends (~16 s in release-228) instead of x-boss's walk slot
-  (~32 s), and the check took 22 s measured on x-boss headless (`--fresh`, release-checks-2), so x-left adds nothing
-  to the set's longest run. It needs `--mods`: an automated run loads mods only when asked
+  apart). It waits for a slot: the smoke check's frees first (16-19 s after its own start, in release-228 and 229),
+  while on x-boss the first free slot is the walk's, about 10-13 s later. The check took 22 s on x-boss headless
+  (`--fresh`; it has not been timed on x-left), so it ends within seconds of the set's end on either box, and a slot
+  wait is tmc's own, not counted against `--timeout`. It needs `--mods`: an automated run loads mods only when asked
   (`UserSettings.ModsForRun`). The release fails if any other check fails (or if `menu-open` crashes,
   times out, fails an idle heap/GC/UI gate, or fails twice on a quiet x-boss and again in its x-left confirm), or if a
   check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output

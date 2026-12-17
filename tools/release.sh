@@ -131,8 +131,8 @@ same_head() { [[ $(git rev-parse HEAD) == "$pinned" ]] || fail "HEAD moved durin
 native_dirty() { git status --porcelain --ignore-submodules=dirty -- native docs/upstream upstream/ffx-rust tools/native.sh tools/ffx-rust-source.sh; }
 # the smoke checks, run at once: name, host, the player's arguments
 checks=(
-    # x-left takes four hidden runs, x-boss two: four there, two here, all at once (save-editor starts when the first
-    # x-left slot frees, see its comment)
+    # x-left takes three hidden runs at once, x-boss two: the release sends four there (the fourth waits for a slot)
+    # and two here
     "cameras|x-left|--selftest-ops-cameras=quick --devsave=7 --assume-focus"
     "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
@@ -143,9 +143,11 @@ checks=(
     # quiet box the gate is confirmed once on x-left --exclusive (menu_open_verdict, lane B493) and a pass is a flake.
     "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
     # lane B490/B500: the late-save check on developer save 108 (all eighteen characters' stats; the boot rebuild).
-    # x-left: it is sixth to launch (4 s apart, so t=20), and x-left's smoke slot frees at ~16 s (release-228: smoke 16 s)
-    # while x-boss's walk frees at ~32 s (walk 20 s from t=12); measured 22 s on x-boss (release-checks-2, headless
-    # --fresh), so x-left starts ~12 s sooner and adds nothing to the set's longest check (overdrive ~32 s → ~42 s here).
+    # x-left: it is sixth to launch (4 s apart, so t=20), when all three x-left slots are taken. The smoke check's slot
+    # frees first (16-19 s after its own start at t=4: release-228 and 229); on x-boss the first free slot is the walk's
+    # (t=32-33). It took 22 s on x-boss headless --fresh (release-checks-2; not timed on x-left), so it ends near
+    # t=45, about where menu-open ends on x-boss (release-229: 33 s from t=16). A slot wait is tmc's own and doesn't
+    # count against --timeout (tm-ci-lease docs/lease-service-ops.md).
     "save-editor|x-left|--selftest-save-editor-attributes --devsave=108 --mods --language=en --assume-focus"
 )
 # FFXU_RELEASE_BOX=x-boss (or x-left) runs every check on that one box, e.g. when the other box's run slots are all
