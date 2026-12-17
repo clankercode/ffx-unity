@@ -90,6 +90,10 @@ namespace FFXU.Runtime
         private bool[]? _overhang; private int _screenW, _screenH; // the overhang mask, full-frame pixel space
         private bool[]? _glyphMask; // the glyph's own pixels from the brightest settle-scan frame (stored: the count stays at the glyph's position once the glow fades)
         private bool _discMask; // third mode: mask by the world-space disc at the glyph point (no bright phase to store a mask from)
+        private const float PoseTolerance = .25f; // units; the pose loop's own tolerance for "the camera is on the owner's eye"
+        private bool _pinnedPose; // third mode: each capture checks the drawn camera against the orbit the probe posed
+        private Vector3 _expectedPose; // where that orbit puts the camera for the frame about to render
+        private float _boomLength; // the orbit's radius at the run's zoom (CameraModes.Third: leader height x boom heights x zoom)
         /// <summary>The glyph disc's radius, world units (the diamond is ≈3.2×1.9 units at its wall).</summary>
         internal const float DiscRadius = 2f;
         /// <summary>The diamond's centre in the owner snapshot's frame, viewport units (bbox 632–823 ×
@@ -229,7 +233,7 @@ namespace FFXU.Runtime
             foreach (var kv in _acc) counted[kv.Key] = kv.Value.Frames;
             string? verdict = ShortClipVerdict(_expected, counted, _boom ? _boomRows : int.MaxValue, _expectedBoom)
                 ?? PinnedPoseVerdict(_posedFrames, _offPose)
-                ?? NoClipVerdict(_acc.Count);
+                ?? (_boom ? null : NoClipVerdict(_acc.Count)); // the boom clips are rows in booms.tsv, not clips in _acc
             if (verdict != null) { Fail(verdict); yield break; }
             FinishRows();
             File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString());
@@ -260,6 +264,7 @@ namespace FFXU.Runtime
                 // exception left the pin set, and an exception between the two TestHide lines left it set for good.
                 modes.PinOrbitForTest = false;
                 EffectDrawView.TestHide = false;
+                _pinnedPose = false;
                 _discMask = false;
                 modes.Ask(CameraMode.Game); // give the room back the game's view
             }
@@ -272,6 +277,7 @@ namespace FFXU.Runtime
             while (!Late() && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < until) yield return null;
             if (modes.Drawn != CameraMode.Third) { Fail("Third never drew"); yield break; }
             modes.Zoom = _zoom;
+            _zoom = modes.Zoom; // what the camera keeps of it (it clamps): the clips' poses are scaled from this
             var cam = Camera.main;
             if (cam == null) { Fail("no camera for the third clip"); yield break; }
             Directory.CreateDirectory(Path.Combine(_dir, "stills"));
@@ -304,6 +310,12 @@ namespace FFXU.Runtime
             for (int i = 0; i < 15 && !Late(); i++) yield return null;
             cam = Camera.main;
             if (cam == null) { Fail("no camera for the third clip"); yield break; }
+            // review 2026-12-17: the pose loop measures only the offset along the view dir. This is the whole distance,
+            // and a gate: every still frame below counts as "the owner's view" because this camera is the owner's eye.
+            float eyeOff = Vector3.Distance(cam.transform.position, _eye);
+            if (!(eyeOff <= PoseTolerance))
+            { Fail($"the pinned Third camera sits {eyeOff:F2} units off the owner's eye (pose lines above)"); yield break; }
+            _boomLength = Vector3.Distance(cam.transform.position, pivotVec); // the orbit's radius at the run's zoom
 
             // verify the glyph region is actually in the Third view. The glow has long faded by now (the
             // one-shot settle fade is over ~1 s after the warp, the boom needs longer), so the glyph's own
@@ -314,7 +326,7 @@ namespace FFXU.Runtime
             if (vx == null) { Fail("third verify grab failed"); yield break; }
             _screenW = vw; _screenH = vh;
             var vv = cam.WorldToViewportPoint(_glyphWorld);
-            if (vv.x < .05f || vv.x > .95f || vv.y < .05f || vv.y > .95f || vv.z <= 0)
+            if (!(vv.x >= .05f && vv.x <= .95f && vv.y >= .05f && vv.y <= .95f && vv.z > 0)) // a NaN fails too
             { Fail($"the glyph point projects outside the aimed Third view (viewport {vv.x:F2},{vv.y:F2}, dist {vv.z:F0}; stills/third-verify.jpg)"); yield break; }
             int vcx = Mathf.Clamp(Mathf.RoundToInt(vv.x * vw), CropHalf, vw - 1 - CropHalf);
             int vcy = Mathf.Clamp(Mathf.RoundToInt((SystemInfo.graphicsUVStartsAtTop ? 1f - vv.y : vv.y) * vh), CropHalf, vh - 1 - CropHalf);
@@ -374,8 +386,9 @@ namespace FFXU.Runtime
             }
 
             var rows = new StringBuilder();
-            rows.AppendLine("clip,frame,update,near,far,crop_px,glyph_px,over_px");
+            rows.AppendLine("clip,frame,update,near,far,crop_px,glyph_px,over_px,pose_err"); // pose_err: units off the posed orbit
             _discMask = true;
+            _pinnedPose = true; // from here every capture checks the drawn camera against the posed orbit
             // still-camera control (B503 lead): the owner-posed boom held for 240 frames — the
             // disc-masked count here is not camera motion, it is the glyph's own animation or a
             // depth fight flipping under a fixed view.
@@ -383,7 +396,7 @@ namespace FFXU.Runtime
             _hasPrev = false;
             for (int i = 0; i < 240 && !Late(); i++)
             {
-                modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+                PosePinned(modes, pivotVec, yaw0, pitch0, _zoom);
                 yield return new WaitForEndOfFrame();
                 CaptureOwner("thirdstill", i, cam, rows);
             }
@@ -396,7 +409,7 @@ namespace FFXU.Runtime
                 _hasPrev = false;
                 for (int i = 0; i < frames && !Late(); i++)
                 {
-                    modes.PlaceOrbitForTest(pivotVec, Mathf.Lerp(from, to, i / (float)(frames - 1)), pitch0);
+                    PosePinned(modes, pivotVec, Mathf.Lerp(from, to, i / (float)(frames - 1)), pitch0, _zoom);
                     yield return new WaitForEndOfFrame();
                     CaptureOwner("thirdpan", i, cam, rows);
                 }
@@ -410,8 +423,9 @@ namespace FFXU.Runtime
                 _hasPrev = false;
                 for (int i = 0; i < frames && !Late(); i++)
                 {
-                    modes.Zoom = Mathf.Lerp(from, to, i / (float)(frames - 1));
-                    modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+                    float zoom = Mathf.Lerp(from, to, i / (float)(frames - 1));
+                    modes.Zoom = zoom;
+                    PosePinned(modes, pivotVec, yaw0, pitch0, modes.Zoom); // the kept zoom: the camera clamps it
                     yield return new WaitForEndOfFrame();
                     CaptureOwner("thirddolly", i, cam, rows);
                 }
@@ -772,9 +786,27 @@ namespace FFXU.Runtime
         private static int RectDiff(Color32 a, Color32 b)
             => Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b)));
 
+        /// <summary>Third mode: pose the pinned orbit for the frame about to render, and remember where that puts the
+        /// camera — the same orbit <c>CameraModes.Third</c> draws — so the capture can tell a frame drawn from anywhere
+        /// else (a pin that let go, a sweep that never moved, another mode or camera).</summary>
+        private void PosePinned(CameraModes modes, Vector3 pivot, float yaw, float pitch, float zoom)
+        {
+            float kept = Mathf.Clamp(pitch, -10, 70); // what PlaceOrbitForTest keeps of the pitch
+            modes.PlaceOrbitForTest(pivot, yaw, kept);
+            _expectedPose = CameraMath.Orbit(pivot, yaw, kept, _boomLength * zoom / _zoom);
+        }
+
         private void CaptureOwner(string tag, int frame, Camera cam, StringBuilder rows)
         {
             if (cam == null || _tex == null || _current == null) return;
+            float poseErr = -1f;
+            if (_pinnedPose)
+            {
+                // the frame just rendered: Third the drawn mode, this the camera, and it on the posed orbit
+                _posedFrames++;
+                poseErr = Vector3.Distance(cam.transform.position, _expectedPose);
+                if (CameraModes.Instance is not { Drawn: CameraMode.Third } || Camera.main != cam || !(poseErr <= PoseTolerance)) _offPose++;
+            }
             var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
             var before = RenderTexture.active;
             ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
@@ -832,8 +864,10 @@ namespace FFXU.Runtime
             (_previous, _current) = (cur, _previous);
             _hasPrev = true;
             long update = _host?.View.Current?.Update is { } u ? u : -1;
-            rows.AppendLine(FormattableString.Invariant(
+            rows.Append(FormattableString.Invariant(
                 $"{tag},{frame},{update},{cam.nearClipPlane:F3},{cam.farClipPlane:F1},{cropDiff},{glyphDiff},{overDiff}"));
+            if (_pinnedPose) rows.Append(FormattableString.Invariant($",{poseErr:F2}"));
+            rows.AppendLine();
             File.WriteAllBytes(Path.Combine(_dir, "crops", $"{tag}-{frame:0000}.jpg"), _tex.EncodeToJPG(88));
             Summarize(tag, glyphDiff, cam.nearClipPlane);
         }
