@@ -125,21 +125,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             else if (st.Focus == ExtraMenusState.FocusAeonGrowth) BuildGrowth(st, t, hover);
             else if (st.Focus == ExtraMenusState.FocusAeonStats) BuildAttributes(st, t, hover);
-            string aeonKeys = Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
-                + Text.ButtonGlyphs.Label(Text.GameButton.R1);
+            // lane B509: a hint is a template (Ui.Hint names each token for the player's device and bindings)
+            const string aeonKeys = "[L1]/[R1]";
             if (RefusedAbilitiesView)
             {
-                Hint = "◀ ▶ tab · " + aeonKeys + " aeon · Back to roster";
+                Hint = "[◀] [▶] tab · " + aeonKeys + " aeon · Back to roster";
             }
             else
             {
                 Hint = st.Focus switch
                 {
                     ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats =>
-                        "▲ ▼ or click row · Confirm · ◀ ▶ tab · " + aeonKeys + " aeon · Back",
+                        "[▲] [▼] or click row · Confirm · [◀] [▶] tab · " + aeonKeys + " aeon · Back",
                     _ => TabCount > 1
-                        ? "▲ ▼ or " + aeonKeys + " aeon · ◀ ▶ tab · Back leaves"
-                        : "▲ ▼ or " + aeonKeys + " aeon · Back leaves",
+                        ? "[▲] [▼] or " + aeonKeys + " aeon · [◀] [▶] tab · Back leaves"
+                        : "[▲] [▼] or " + aeonKeys + " aeon · Back leaves",
                 };
             }
         }
@@ -157,7 +157,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         internal static string WithTutorial(string help, bool tutorial) =>
-            !tutorial ? help : help.Length == 0 ? TutorialPage.Hint : help + "\n" + TutorialPage.Hint;
+            !tutorial ? help : Text.HintLine.Joined(help, TutorialPage.Hint);
 
         internal static string LabelOf(ExtraMenusState st, IExtraMenusText t, int i, string fallback)
         {
@@ -397,8 +397,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             BuildPiece(st, t, st.Focus == ExtraMenusState.FocusCustomizeGear ? hover : -1, markStore);
             if (st.Focus == ExtraMenusState.FocusCustomizeList) BuildAbilities(st, t, hover);
             Hint = st.Focus == ExtraMenusState.FocusCustomizeList
-                ? "Click an ability or ▲ ▼ then Confirm · wheel scrolls · Back to the gear"
-                : "Click a piece or ▲ ▼ then Confirm · wheel scrolls · Back leaves";
+                ? "Click an ability or [▲] [▼] then Confirm · wheel scrolls · Back to the gear"
+                : "Click a piece or [▲] [▼] then Confirm · wheel scrolls · Back leaves";
         }
 
         public void Clear()

@@ -352,15 +352,14 @@ namespace FFXU.Runtime.UI.FieldMenu
                     ? (AltMode == 0 ? "Choose a weapon to equip." : "Choose armour to equip, or unequip.")
                     : "Choose Weapon or Armour to change equipment.";
 
-            string markKey = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.EquipMark));
+            // lane B509: a hint is a template (Ui.Hint names each key for the player's device and bindings)
             HintText = state.DialogOpen
-                ? "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel"
+                ? "[↑]/[↓] Select  ·  [Enter] Confirm  ·  [Esc] Cancel"
                 : ListOpen
-                    ? $"↑/↓ Browse  ·  {markKey} Mark (Sale/Fav)  ·  Hover Compare  ·  Click/Enter Equip  ·  Esc Back"
+                    ? "[↑]/[↓] Browse  ·  [Mark] Mark (Sale/Fav)  ·  Hover Compare  ·  Click/[Enter] Equip  ·  [Esc] Back"
                     : state.PlayerCount > 1
-                        ? "↑/↓ Slot  ·  Click/Enter Open  ·  " + Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
-                            + Text.ButtonGlyphs.Label(Text.GameButton.R1) + " Member  ·  Esc Back"
-                        : "↑/↓ Slot  ·  Click/Enter Open  ·  Esc Back";
+                        ? "[↑]/[↓] Slot  ·  Click/[Enter] Open  ·  [L1]/[R1] Member  ·  [Esc] Back"
+                        : "[↑]/[↓] Slot  ·  Click/[Enter] Open  ·  [Esc] Back";
 
             // HP/MP drop confirmation modal.
             DialogOpen = state.DialogOpen;
