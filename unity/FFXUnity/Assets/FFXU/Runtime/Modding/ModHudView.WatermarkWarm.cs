@@ -44,6 +44,12 @@ namespace FFXU.Modding
         /// </summary>
         public const double WatermarkWarmBudgetMs = 0.75;
 
+        /// <summary>Lane B494 (its review): the warm-up's clock for a test of its budget (<see cref="Stopwatch"/> ticks);
+        /// null, and so the real clock, in the player.</summary>
+        internal static Func<long>? WarmClockForTest;
+
+        private static long WarmNow() => WarmClockForTest != null ? WarmClockForTest() : Stopwatch.GetTimestamp();
+
         /// <summary>
         /// The opacity a watermark is prepared at: just above the HUD's cut-off for drawing a text at all (0.002), the
         /// opacity the first frame of a fade draws at. Nothing shows at it.
@@ -121,10 +127,10 @@ namespace FFXU.Modding
                             if (table.ContainsKey(c) || char.IsControl(c) || ModFontRegistry.WatermarkCharacterReady(t.Font, c)) continue;
                             if (!timed)
                             {
-                                budgetEnd = Stopwatch.GetTimestamp() + (long)(WatermarkWarmBudgetMs * Stopwatch.Frequency / 1000.0);
+                                budgetEnd = WarmNow() + (long)(WatermarkWarmBudgetMs * Stopwatch.Frequency / 1000.0);
                                 timed = true;
                             }
-                            else if (Stopwatch.GetTimestamp() > budgetEnd) { complete = false; break; } // the rest waits for the next frame
+                            else if (WarmNow() > budgetEnd) { complete = false; break; } // the rest waits for the next frame
                             if (ModFontRegistry.AddWatermarkCharacter(t.Font, c))
                             {
                                 WatermarkWarmAdded++;
@@ -424,6 +430,9 @@ namespace FFXU.Modding
             if (_noted < QuietFrames) _noted++;
             if (_waiting >= 0) _waiting++;
         }
+
+        /// <summary>Notes the length of the frame that just ended, and whether a label still waits at the gate.</summary>
+        public void Note(double frameMs, bool waiting) => Note(frameMs);
 
         /// <summary>A watermark is warm and its label is ready: it waits from this frame on if the frames are long.</summary>
         public void Arm()
