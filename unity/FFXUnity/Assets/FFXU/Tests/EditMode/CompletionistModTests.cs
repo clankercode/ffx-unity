@@ -258,7 +258,8 @@ namespace FFXU.Tests
         /// <summary>The checklist is capped (max_height), so at 1280x720 it scrolls: the wheel over the body scrolls it
         /// (UI Toolkit's own scroll view) and the pad's right stick does too, the way it scrolls a cards list. The pad
         /// path is shared code the lane changed (a capped window's body is the stick's target when the window has no
-        /// cards list), and no test covered it.</summary>
+        /// cards list), no test covered it, and over the Esc menu it was dead: the routine returned while FFXU's
+        /// overlays are "hidden", which the open Esc menu is, so only the wheel ever moved the checklist.</summary>
         [Test]
         public void CompletionistChecklistScrollsWithTheWheelAndThePad()
         {
@@ -275,13 +276,24 @@ namespace FFXU.Tests
             {
                 using (var panel = new ToastPanel())
                 {
+                    // the Esc menu's own layer, as the runtime makes one, the size of the 720p panel: the cap is
+                    // taken from the layer's height once it is laid out
+                    var pcLayer = new VisualElement();
+                    pcLayer.style.width = 1280;
+                    pcLayer.style.height = 720;
+                    panel.Root.Add(pcLayer);
                     var views = new ModWindows(host);
-                    views.AttachForTest(panel.Root);
+                    views.AttachForTest(panel.Root, pcLayer);
                     views.SetPcMenu(true, false);
                     var snap = new FFXU.Api.Snapshot();
-                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                    // FFXU's Esc menu is up (its overlays "hidden"): only there does a "pc_menu" window show
+                    views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.0, paused: false);
                     panel.Layout();
-                    var scroll = views.RootOfForTest(win).Query<ScrollView>().First();
+                    views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.1, paused: false);
+                    panel.Layout();
+                    var root = views.RootOfForTest(win);
+                    Assert.That(root.style.display.value, Is.EqualTo(DisplayStyle.Flex), "the checklist is up over the menu");
+                    var scroll = root.Query<ScrollView>().First();
                     Assert.That(scroll, Is.Not.Null, "the capped body is a scroll view");
                     float maxY = scroll.verticalScroller.highValue;
                     Assert.That(maxY, Is.GreaterThan(0f), "the opened group is taller than the cap");
