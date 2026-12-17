@@ -154,7 +154,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>A stopped mod's caches go with it.</summary>
-        private void StopApi44(Mod m)
+        private void StopApi49(Mod m)
         {
             m.ProgressBuffer = null;
             m.NavBuffer = null;
