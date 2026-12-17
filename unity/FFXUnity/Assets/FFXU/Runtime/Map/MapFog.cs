@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FFXU.Runtime.RoomMap
@@ -309,6 +310,85 @@ namespace FFXU.Runtime.RoomMap
             if (!active) return 1f;
             if (walkableTotal > 0) return Mathf.Clamp01((float)walkableRevealed / walkableTotal);
             return Mathf.Clamp01((float)revealedBits / TotalCells);
+        }
+
+        /// <summary>One vertical fog wall: bottom/top corners and the horizontal normal pointing from the
+        /// unrevealed cell toward the revealed one.</summary>
+        public readonly struct FogWall
+        {
+            public readonly Vector3 BottomA, BottomB, TopA, TopB, Normal;
+            public FogWall(Vector3 bottomA, Vector3 bottomB, Vector3 topA, Vector3 topB, Vector3 normal)
+            {
+                BottomA = bottomA; BottomB = bottomB; TopA = topA; TopB = topB; Normal = normal;
+            }
+        }
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): builds one vertical wall per edge where a revealed cell meets an unrevealed
+        /// one (the grid border counts as unrevealed), spanning <paramref name="bottomY"/>..<paramref name="topY"/> .
+        /// Clears and fills <paramref name="walls"/>; returns the wall count. Allocates nothing.
+        /// </summary>
+        public static int BuildVolumeWalls(byte[]? bitmap, float originX, float originZ, float cellSize, float bottomY, float topY, List<FogWall> walls)
+        {
+            if (walls == null) return 0;
+            walls.Clear();
+            if (bitmap == null || bitmap.Length < BitmapBytes || cellSize <= 0f || topY <= bottomY) return 0;
+            int n = 0;
+            for (int cz = 0; cz < GridSize; cz++)
+            {
+                float zHi = originZ - cz * cellSize; // the cell's larger z (iz grows as z decreases)
+                float zLo = zHi - cellSize;
+                for (int cx = 0; cx < GridSize; cx++)
+                {
+                    if (!IsCellRevealed(bitmap, cx, cz)) continue;
+                    float xLo = originX + cx * cellSize;
+                    float xHi = xLo + cellSize;
+                    if (!IsCellRevealed(bitmap, cx - 1, cz))
+                        AddWall(walls, xLo, zLo, xLo, zHi, -1f, 0f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx + 1, cz))
+                        AddWall(walls, xHi, zLo, xHi, zHi, 1f, 0f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx, cz - 1))
+                        AddWall(walls, xLo, zHi, xHi, zHi, 0f, 1f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx, cz + 1))
+                        AddWall(walls, xLo, zLo, xHi, zLo, 0f, -1f, bottomY, topY, ref n);
+                }
+            }
+            return n;
+        }
+
+        private static void AddWall(List<FogWall> list, float ax, float az, float bx, float bz, float nx, float nz, float bottomY, float topY, ref int count)
+        {
+            list.Add(new FogWall(new Vector3(ax, bottomY, az), new Vector3(bx, bottomY, bz),
+                new Vector3(ax, topY, az), new Vector3(bx, topY, bz), new Vector3(nx, 0f, nz)));
+            count++;
+        }
+
+        private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): the fog volume's height range — the smallest and largest y over the walk mesh
+        /// and room shell bounds. False when neither is finite or the range is empty.
+        /// </summary>
+        public static bool VolumeRange(Bounds? walk, Bounds? shell, out float bottomY, out float topY)
+        {
+            bottomY = float.PositiveInfinity;
+            topY = float.NegativeInfinity;
+            if (walk.HasValue && IsFinite(walk.Value.size))
+            {
+                bottomY = Mathf.Min(bottomY, walk.Value.min.y);
+                topY = Mathf.Max(topY, walk.Value.max.y);
+            }
+            if (shell.HasValue && IsFinite(shell.Value.size))
+            {
+                bottomY = Mathf.Min(bottomY, shell.Value.min.y);
+                topY = Mathf.Max(topY, shell.Value.max.y);
+            }
+            if (bottomY > topY || !float.IsFinite(bottomY) || !float.IsFinite(topY))
+            {
+                bottomY = topY = 0f;
+                return false;
+            }
+            return true;
         }
 
         private static void MarkPoint(ulong[] mask, float x, float z, float ox, float oz, float inv)

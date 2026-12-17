@@ -101,6 +101,14 @@ even when FFXU's minimap is hidden.
   speed up the fade; room loads, save loads, look switches and toggling the setting on snap immediately; zero per-frame
   work once settled). **Classic** uses a crisp point-filtered 64 x 64 mask updated instantly, matching the game's
   `rcbgGuideUpdateWalk` (`0x0091ecb0`), which renders the raw 1-bit bitmap with no reveal animation.
+- **Fog volume (lane B501, `MapFog.BuildVolumeWalls`, `MapFog.shader`):** the mask alone only tinted the floor, so at
+  steep map tilts unrevealed geometry peeked over its top. Now the renderer draws an actual mist volume: one masked top
+  quad at the room's top height, plus vertical walls down to the room's lowest point along every revealed/unrevealed
+  cell edge (grid border counts as unrevealed), built in C# from the bitmap on each reveal batch and drawn into the
+  scene + aux targets after the room layers (aux w = -1 marks fog). The composite pass no longer paints a flat screen
+  veil: ink is suppressed where the nearest surface is fog, and `MapWalk`'s floor/rim/gates are discarded where the fog
+  volume stands in front of them, so nothing ghosts through a wall. Both looks share the volume (Classic crisp cells,
+  Remastered the soft mask), and the reveal fade still animates it.
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
   party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
   people and creatures) stay hidden in unrevealed cells until walked near.

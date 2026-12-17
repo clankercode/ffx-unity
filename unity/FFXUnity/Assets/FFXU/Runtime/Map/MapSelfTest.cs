@@ -92,8 +92,11 @@ namespace FFXU.Runtime.RoomMap
             while (!Late() && !map.Showing) yield return null;
             if (Late())
             {
-                var w = host.View.Current?.World;
-                Finish(false, $"the minimap never showed: level {w?.Level}, map 0x{w?.Map:x}, control {w?.PlayerControl}, room ready {map.RoomReady}, shown level {StateView3D.Instance?.MapLevel}");
+                // the shared gate: name the first FieldAllows input that is stuck, not just "it never showed"
+                var s = host.View.Current;
+                Finish(false, $"the minimap never showed: level {s?.World.Level}, map 0x{s?.World.Map:x}, control {s?.World.PlayerControl}, room ready {map.RoomReady}, shown level {StateView3D.Instance?.MapLevel}"
+                    + $", menu {s?.Menus.EscMenu}, paused {s?.World.Paused}, map change {s?.World.MapChange}, scene loading {s?.World.SceneLoading}"
+                    + $", main mask {s?.Menus.MainMask:x}, save screen {UI.SaveLoadView.MachineShowsScreen(s?.Menus.SaveState ?? default)}, sphere grid {s?.SphereGrid.Open}, fog enabled {map.FogOfWarEnabled}");
                 yield break;
             }
             // the room's people and props load a moment after the room
