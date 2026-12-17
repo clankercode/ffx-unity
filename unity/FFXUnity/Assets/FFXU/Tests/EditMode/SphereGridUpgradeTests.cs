@@ -730,7 +730,37 @@ namespace FFXU.Tests
             Assert.That(plan.AllLights.Count, Is.EqualTo(1));
             Assert.That(plan.KeysUsed, Is.EqualTo(new[] { 0, 0, 1, 1, 0 }));
             b.Characters[0].SlvAvail = 2;
-            Assert.That(Auto(b).Stops, Is.Empty, "no speculative movement or keys");
+            var shortPlan = Auto(b);
+            Assert.That(shortPlan.Stops, Is.Empty, "no speculative movement or keys");
+            Assert.That(shortPlan.Stop, Is.EqualTo(AutoFillStop.Levels), "the keys are eligible; only levels are short");
+        }
+
+        [Test]
+        public void AutoFillDoesNotSplitATravelledLegBeforeItsBestStand()
+        {
+            var b = AutoBoard(1, 3, 0, KindEmpty, KindEmpty, KindStr4, KindStr4, KindStr4);
+            for (ushort i = 0; i < 4; i++) b.AddLink(i, (ushort)(i + 1), travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.AllLights.Count, Is.EqualTo(3));
+            Assert.That(plan.Target, Is.EqualTo(3));
+            Assert.That(plan.TotalSlv, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AutoFillStopWhilePausedBacksOutWithoutUsingTheSelectedSphere()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            for (int i = 0; i < 500 && m.Board.ClassifyMode(m.Panel) != SphereGridMode.ItemTarget; i++) m.TickOnce(driver);
+            Assert.That(m.Board.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.ItemTarget));
+            driver.TogglePause();
+            driver.StopAutoFill(m.Now);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(m.Board.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.Browse));
+            Assert.That(m.Board.Nodes[4].IsActivatedBy(0), Is.False);
         }
 
         [TestCase(1, 0)]
