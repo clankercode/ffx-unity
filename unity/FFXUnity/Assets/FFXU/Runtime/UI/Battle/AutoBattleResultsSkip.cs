@@ -65,6 +65,8 @@ namespace FFXU.Runtime.UI.Battle
         internal const uint SpoilsState = 0x1a;
         /// <summary>Lane B536: the first state of the equipment exchange, whose Select leaves without a swap.</summary>
         internal const uint ExchangeState = 0x1c;
+        /// <summary>B536 review: the exchange's list state (0x1c-0x1f slide in; the list itself is 0x20). Select leaves it too.</summary>
+        internal const uint ExchangeListState = 0x20;
         /// <summary>Lane B536: the scan <see cref="BattleEndView"/> sends for the game's Select (its exchange's Done).</summary>
         internal const int SelectScan = 0x31;
 
@@ -102,11 +104,14 @@ namespace FFXU.Runtime.UI.Battle
 
         /// <summary>
         /// Lane B536: whether auto battle sends the game's Select in an exchange state — only in the exchange's first
-        /// state with nothing picked, and only when every won piece is marked for sale. A piece already picked is the
-        /// player's swap to finish; Select there would abandon their pick, so it is never sent.
+        /// state or its list state (0x20), with nothing picked, and only when every won piece is marked for sale. A piece
+        /// already picked is the player's swap to finish; Select there would abandon their pick, so it is never sent.
+        /// B536 review: the entry states (0x1c-0x1f) are a slide-in the game can run between two decoded snapshots —
+        /// the live legs saw the exchange first at 0x20 — and Select is the list state's own Done there (trigger 0x100
+        /// leaves it), so the skip answers there too rather than never.
         /// </summary>
         internal static bool TapsExchange(uint state, bool gearFull, EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, bool picked = false)
-            => state == ExchangeState && gearFull && !picked && AllWonForSale(marks, autoMark, wonRecords, wonCount);
+            => (state == ExchangeState || state == ExchangeListState) && gearFull && !picked && AllWonForSale(marks, autoMark, wonRecords, wonCount);
 
         /// <summary>
         /// Lane B536: every won piece read from <paramref name="wonRecords"/> shows the sale mark the results screen

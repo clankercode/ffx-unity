@@ -154,8 +154,13 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutoBattleResultsSkip.Taps(0x1a, true, store, true, both, 2), Is.True);
             Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, both, 2, picked: false), Is.True,
                 "in the exchange's first state, nothing picked: Select leaves it");
-            Assert.That(AutoBattleResultsSkip.Taps(0x20, true, store, true, both, 2, picked: false), Is.False,
-                "past the exchange's first state: no Select is sent late");
+            Assert.That(AutoBattleResultsSkip.Taps(0x20, true, store, true, both, 2, picked: false), Is.True,
+                "B536 review: the entry states can pass between snapshots (the live legs first saw the list state): " +
+                "Select is the list state's own Done there too");
+            Assert.That(AutoBattleResultsSkip.Taps(0x21, true, store, true, both, 2, picked: false), Is.False,
+                "past the list state (the swap's own steps): no Select is sent late");
+            Assert.That(AutoBattleResultsSkip.Taps(0x20, true, store, true, both, 2, picked: true), Is.False,
+                "a piece already picked at the list: the swap is the player's to finish or leave");
             Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, both, 2, picked: true), Is.False,
                 "a piece already picked: the swap is the player's to finish or leave");
             Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, false, both, 2), Is.False, "auto-mark off: a remembered piece is not read as for sale");
