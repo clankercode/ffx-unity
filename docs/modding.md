@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 40; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 46; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -296,7 +296,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
 | `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
 | `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
-| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive only once the battle is already active (false during the opening), so it is not a general aimable flag |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
@@ -2189,10 +2189,49 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 46
+
+Lane B516 (magic-urn-helper): the Magic Urn battles' live pick and outcome, read from the game's own battle scripts'
+shared storage. API 46 is B516's (43–45 belong to other lanes on ffxu-dev). It is a mod API addition because the rule
+depends on a live per-battle value the game rolls at random: guessing it would be wrong four times in five, so FFXU
+reads the same memory the game's own hit scripts read.
+
+`ffxu.state.magic_urn` (read-only; absent, `nil`, below API 46): `{ known, scene, pick, outcome, hit_mask }`.
+
+- `known`: `true` only in a Magic Urn battle — the urn formations `nagi05_06` (scene `0x01AE0006`, 28180486) and
+  `nagi05_50` (scene `0x01AE0032`, 28180530) — once its shared storage was read. `false` in every other battle (Evrae's
+  airship fight `hiku15_00` and Evrae Altana `stbv00_*` included), in the field, and before the battle's storage is set
+  up. Nothing is read while no running mod asks for API 46, and only in battle in the urn formations.
+- `scene`: `MsGetBattleScene` (`field << 16 | formation`), 0 outside an urn battle.
+- `pick`: the battle's trap index, `0..4`. The urn at slot `20 + pick` (battle slots 20..24: slot 20 is `m202`, the
+  real Magic Urn; 21..24 are `m255` copies) is the guaranteed Wrong! trap on its first hit. `m202`'s handler `e2` rolls
+  `Random16() % 5` once per battle on the real urn's own turn (shared storage 1 at `+0x24`, `ATEL_WORKS + 0x24`), so
+  before that roll this may still hold the prior value; the game's own hit scripts read the same memory, so mirroring
+  it live is always right.
+- `outcome`: the transient outcome at shared storage 1 `+0x28`: 100 at rest, `0..7` a Bingo! prize, 8 Wrong!.
+- `hit_mask`: bits 0..4; bit `k` set means urn slot `20 + k` was already hit this battle. A second hit on an
+  already-hit urn is always Wrong! (m202 `e3` `l28` on latch `v4` = storage3 `+0x10`; m255 `e3` `l28` on latch
+  `v8` = storage3 `+0xc`), so a latched urn is spent. Read live per urn worker exactly as `AtelGetRealVarAdrs`
+  resolves storage 3; 0 outside an urn battle.
+
+The event `magic_urn` (`ffxu.on("magic_urn", fn)`) fires only when `known`, `scene`, `pick`, `outcome` or `hit_mask`
+changed, so
+a mod that marks the right urn does no per-update work (0 B of GC a frame while waiting). A mod below API 46 cannot see
+the table (`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stops it with `'magic_urn' is mod API 46
+(mod.toml says api = 45)`.
+
+The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies: the right urn is the real urn (slot 20)
+when `pick ~= 0`; when `pick == 0` the real urn is the trap, so the lowest living un-hit copy (21..24) is right.
+Once the right urn is hit it is spent: on `pick ~= 0` the badge clears (it does not move to a copy — only the real
+urn pays the rare prize table, so a copy is a strictly worse bet); on `pick == 0` it moves to the next un-hit copy.
+A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
+over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
+slot and outcome once per change.
+
 ## API version 47
 
-`api = 47` in `mod.toml` (lane B518, save-editor-5: the save editor's blitzball players). Everything in API 1 to 42
-stays; a mod at `api = 46` or lower sees none of the API 47 additions. (43 to 46 are lanes in flight.)
+`api = 47` in `mod.toml` (lane B518, save-editor-5: the save editor's blitzball players). Everything in API 1 to 46
+stays; a mod at `api = 46` or lower sees none of the API 47 additions.
 
 ### Blitzball players, read-only
 
