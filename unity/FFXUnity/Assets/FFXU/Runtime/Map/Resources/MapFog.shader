@@ -2,8 +2,10 @@
 // bounding box at its highest point (the mask fades the reveal, so the B397 animation and both looks work
 // unchanged), and MapFog.BuildVolumeWalls fills a mesh with vertical walls along every edge where a revealed
 // cell meets an unrevealed one, down to the room's lowest point — so a tilted or side-on map hides the whole
-// unrevealed column instead of showing cut-away geometry. Writes the fog to the aux target too (w = -1), so
-// the composite draws no ink through it and the walk layer knows fog stands in front.
+// unrevealed column instead of showing cut-away geometry. Writes the fog to the aux target too: w = NEGATIVE
+// mist strength (top: -(1-fogVis)·.85, walls: -1 = opaque), so the composite fades the ink by the mist, the
+// walk layer knows fog stands in front, and the census can tell "fog covers at more than half strength"
+// (w < -.5) from thin mist or nearer room geometry (w > -.5), which must not count as a hidden corridor.
 // Round 2: both the top and the walls mask by the pixel's point on the GROUND plane (NDC unprojected through
 // _MapFogClipToPlane, as the old B371/B397 screen veil did), never by the fragment's own world xz — the walls
 // span the room's full height, so from an oblique or top pose (omeg00, omeg01) their faces sit over revealed
@@ -59,7 +61,7 @@ Shader "Hidden/FFXU/Map/Fog"
                 float3 tone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise));
                 tone = lerp(tone, edge, 4 * fogVis * (1 - fogVis) * (.14 + .12 * noise));
                 o.colour = float4(tone, (1 - fogVis) * .85);
-                o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, -1);
+                o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, -(1 - fogVis) * .85);
                 return o;
             }
             // a wall: the same noisy fog shading, fading toward the bottom; gone wherever the ground beneath is
