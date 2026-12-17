@@ -34,7 +34,8 @@ namespace FFXU.Modding
     /// "blocked" while the stick is held and the leader moves under 15% of its free speed. <c>--walk-wall-max=DEG</c>
     /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip;
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
-    /// (0.3 walks, 1 runs) and <c>--walk-rest=S</c> stands S seconds after each direction (idle).</item>
+    /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
+    /// stands S seconds after each direction (idle).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
