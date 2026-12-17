@@ -334,6 +334,29 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheRoomPathPicksTheCactuarOnlyInBikaRoomsAndSameLevelWorksNothingTwice()
+        {
+            // Lane B526 review: the host feeds the level path each tick; only bika* rooms are desert, and a repeated
+            // path does no work (no string made per tick).
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            foreach (var (level, desert) in new[]
+            {
+                ("/map/bika/bika02/", true), ("/map/bika/bika02/", true), ("/map/kino/kino07/", false),
+                ("/map/bika/bika01/", true), (null, false), ("", false), ("/map/besa/besa01/", false),
+            })
+            {
+                indicator.SetLevel(level);
+                Assert.That(indicator.DesertForTest, Is.EqualTo(desert), $"level '{level}'");
+            }
+            Assert.That(AutosaveChocobo.IsDesertRoom("bikaXX"), Is.True);
+            Assert.That(AutosaveChocobo.IsDesertRoom("bkia01"), Is.False);
+            Assert.That(AutosaveChocobo.IsDesertRoom(null), Is.False);
+        }
+
+        [Test]
         public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline()
         {
             var pixels = AutosaveCactuarSprite.BuildPixels();

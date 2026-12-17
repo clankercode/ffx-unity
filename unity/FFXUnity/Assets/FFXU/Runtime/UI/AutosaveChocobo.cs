@@ -867,9 +867,30 @@ namespace FFXU.Runtime.UI
         private Texture2D? _desertSheet;
         private bool _desert;
         internal bool DesertForTest => _desert;
-        internal void SetRoomForTest(string roomKey) => SetDesert(roomKey != null && roomKey.StartsWith("bika", StringComparison.Ordinal));
-        internal void SetLevelForTest(string level) => SetRoomForTest(FFXU.Runtime.UI.PauseInfo.RoomKey(level));
-        private void SetDesert(bool desert) { if (desert == _desert) return; _desert = desert; _appliedFrame = -1; if (_sheet != null || _desertSheet != null) _quad.SetTexture(desert ? _desertSheet : _sheet); }
+        private Task<Color32[]>? _desertPixels;
+        private string? _lastLevel;
+        internal void SetRoomForTest(string roomKey) => SetDesert(IsDesertRoom(roomKey));
+        /// <summary>The room's level path ("/map/bika/bika02/"), fed each tick: the room's code is worked out only when
+        /// the path changes (no per-frame string work).</summary>
+        internal void SetLevel(string? level)
+        {
+            if (string.Equals(level, _lastLevel, StringComparison.Ordinal)) return;
+            _lastLevel = level;
+            SetDesert(IsDesertRoom(FFXU.Runtime.UI.PauseInfo.RoomKey(level)));
+        }
+        /// <summary>Sanubia desert rooms (<c>bika*</c>) get the cactuar.</summary>
+        internal static bool IsDesertRoom(string? roomKey) => roomKey != null && roomKey.StartsWith("bika", StringComparison.Ordinal);
+        private void SetDesert(bool desert)
+        {
+            if (desert == _desert) return;
+            _desert = desert;
+            _appliedFrame = -1;
+            // the cactuar's pixels are drawn on a worker the moment a desert room is entered, as the chocobo's are at
+            // start-up, so the first autosave there pays only the texture upload
+            if (desert && _desertSheet == null && _desertPixels == null && !_disposed)
+                _desertPixels = FrameWorkers.Run(() => AutosaveCactuarSprite.BuildPixels());
+            if (_sheet != null || _desertSheet != null) _quad.SetTexture(desert ? _desertSheet : _sheet);
+        }
         private AutosaveIndicatorClock _clock;
         private AutosaveIndicatorMode _appliedMode = (AutosaveIndicatorMode)(-1);
         private bool _appliedVisible;
@@ -1017,7 +1038,14 @@ namespace FFXU.Runtime.UI
             if ((_desert ? _desertSheet : _sheet) != null || _disposed) return;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             bool waited = _pixels is { IsCompleted: false };
-            if (_desert) { _desertSheet = AutosaveCactuarSprite.CreateTexture(AutosaveCactuarSprite.BuildPixels()); _quad.SetTexture(_desertSheet); return; }
+            if (_desert)
+            {
+                var drawn = _desertPixels?.Result ?? AutosaveCactuarSprite.BuildPixels();
+                _desertPixels = null;
+                _desertSheet = AutosaveCactuarSprite.CreateTexture(drawn);
+                _quad.SetTexture(_desertSheet);
+                return;
+            }
             var pixels = _pixels?.Result ?? AutosaveChocoboSprite.BuildPixels();
             _pixels = null;
             _sheet = AutosaveChocoboSprite.CreateTexture(pixels);
@@ -1034,6 +1062,7 @@ namespace FFXU.Runtime.UI
             if (_disposed) return;
             _disposed = true;
             _pixels = null; // a still-running worker finishes into nothing
+            _desertPixels = null;
             _quad.SetTexture(null);
             if (_sheet != null)
             {
