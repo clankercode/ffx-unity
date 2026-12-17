@@ -19,7 +19,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
     float _MaxDistance, _UseGreenMask;
 
     struct DetailAttributes { float3 p : POSITION; float4 c : COLOR; };
-    struct DetailVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 colour : TEXCOORD1; };
+    struct DetailVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 colour : TEXCOORD1; float nearKeep : TEXCOORD2; };
 
     float DetailGreenMask(float3 c)
     {
@@ -52,7 +52,8 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.30 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
-        fade *= FloraViewFade(b.position, 4.0 * b.scale); // lane B295: never fills the camera's view (stems <= 3.9 tall)
+        // Lane B531: no shrink near the camera; only a near-plane dither (placement keeps the path clear).
+        float nearKeep = FloraNearKeep(b.position, 4.0 * b.scale);
 
         float sc = b.scale * fade * alive;
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
@@ -102,6 +103,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         }
 
         o.world = world;
+        o.nearKeep = nearKeep;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
         if (sc <= 0) o.clip = float4(2, 2, 2, 1);
@@ -111,6 +113,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
     float4 DetailFrag(DetailVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float depth = -TransformWorldToView(i.world).z;
         float3 c = i.colour * FfxuMapShadow(i.colour, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
@@ -118,10 +121,11 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         return saturate(float4(OutputColour(c), 1));
     }
 
-    float4 DetailDepthFrag(DetailVaryings i) : SV_Target { RoomSceneryClip(i.clip); return 0; }
+    float4 DetailDepthFrag(DetailVaryings i) : SV_Target { RoomSceneryClip(i.clip); FloraNearDitherClip(i.nearKeep, i.clip); return 0; }
     float4 DetailDepthNormalsFrag(DetailVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
     }
     ENDHLSL

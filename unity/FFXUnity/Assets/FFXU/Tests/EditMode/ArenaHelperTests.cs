@@ -1,0 +1,633 @@
+// FFXU (lane B506, arena-helper): EditMode tests for the bundled arena-helper mod. The Arena window opens off
+// by default and only when its setting is on, shows the thirteen Area Conquest areas with the game's own
+// captured/total counts (the room's region first and marked), lists a picked area's fiends with their
+// captures, shows the Species Conquest fights (the arena list's area-101 rows, named by their fiends — the
+// species categories themselves are pictures in the game with no text name anywhere in its data), the
+// creations groups under structural English titles, and its [x] turns the setting off. The Region counter
+// shows the current region's name and count under the minimap (sized to its text) and hides outside
+// regions. Names are the keeper screens' own (synthetic stand-ins here); areas they do not name keep
+// structural labels. Slice 3: capture-helper's Region window moved here — the one-time migration (the
+// player's own choice wins, nothing moves without the old setting), and the window's [×] as a real click.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
+using FFXU.Api;
+using FFXU.Modding;
+using NUnit.Framework;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        private const string ArenaHelper = "arena-helper";
+
+        /// <summary>
+        /// The arena as the game counts it, with a known Kilika region: row 31 Ragora (species 1009) at 3 of
+        /// 10 and row 40 Killer Bee (species 1010) at 10, so area 3 is 2/2 caught; every other row belongs to
+        /// areas 4..13 with no captures and species 1001..1005. Keeper names for areas 2, 3 and 5.
+        /// </summary>
+        private static ModState ArenaHelperState()
+        {
+            var s = new ModState { Map = 62 };
+            s.ArenaKnown = true;
+            s.ArenaMonstersKnown = true;
+            for (int i = 0; i < s.ArenaMonsters.Length; i++)
+            {
+                s.ArenaMonsters[i] = 1000 + i;
+                s.ArenaAreas[i] = 4 + i % 10;
+                s.ArenaSpecies[i] = 1001 + i % 5;
+                s.ArenaNames[i] = "";
+            }
+            s.ArenaMonsters[31] = 123; s.ArenaAreas[31] = 3; s.ArenaSpecies[31] = 1009;
+            s.ArenaCaptures[31] = 3; s.ArenaNames[31] = "Ragora";
+            s.ArenaMonsters[40] = 124; s.ArenaAreas[40] = 3; s.ArenaSpecies[40] = 1010;
+            s.ArenaCaptures[40] = 10; s.ArenaNames[40] = "Killer Bee";
+            // the created fights (areas 100..102): the Species Conquest fights carry names and a win
+            // flag (a created fiend's capture byte is a 0/1 unlock). The stand-in names are this test's
+            // own strings; the game's text stays out of the repository.
+            int[] fights = { 112, 113, 114 };
+            string[] fightNames = { "Ragora", "Killer Bee", "Ragora" };
+            for (int i = 0; i < fights.Length; i++)
+            {
+                s.ArenaMonsters[fights[i]] = 123 + i;
+                s.ArenaAreas[fights[i]] = 101;
+                s.ArenaSpecies[fights[i]] = 1000;
+                s.ArenaCaptures[fights[i]] = i == 1 ? 1 : 0; // the middle fight won
+                s.ArenaNames[fights[i]] = fightNames[i];
+            }
+            s.ArenaMonsters[104] = 126; s.ArenaAreas[104] = 100; s.ArenaSpecies[104] = 1000; s.ArenaCaptures[104] = 0; s.ArenaNames[104] = "Killer Bee";
+            s.ArenaMonsters[120] = 127; s.ArenaAreas[120] = 102; s.ArenaSpecies[120] = 1000; s.ArenaCaptures[120] = 0; s.ArenaNames[120] = "Ragora";
+            s.ArenaAreaNames[2] = "Besaid";
+            s.ArenaAreaNames[3] = "Kilika";
+            s.ArenaAreaNames[5] = "Mid";
+            s.ArenaVersion++;
+            s.ArenaMonstersVersion++;
+            s.ArenaNamesVersion++;
+            s.ArenaAreaNamesVersion++;
+            s.ArenaRegionKnown = true;
+            s.ArenaRegionArea = 3;
+            s.ArenaRegionRows.Clear();
+            s.ArenaRegionNames.Clear();
+            s.ArenaRegionRows.Add(31);
+            s.ArenaRegionNames.Add("Ragora");
+            s.ArenaRegionRows.Add(40);
+            s.ArenaRegionNames.Add("Killer Bee");
+            s.ArenaRegionVersion++;
+            return s;
+        }
+
+        /// <summary>The bundled Arena helper as a user copy that runs, with its settings on or off.</summary>
+        private ModHost LoadArenaHelper(bool window, bool counter = false)
+        {
+            string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", ArenaHelper);
+            if (!File.Exists(Path.Combine(bundled, "window.lua"))) Assert.Ignore("arena-helper mod missing");
+            string dir = Path.Combine(_dir, ArenaHelper);
+            Directory.CreateDirectory(dir);
+            foreach (string file in Directory.GetFiles(bundled))
+                if (file.EndsWith(".lua", StringComparison.Ordinal)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
+            var settings = new System.Text.StringBuilder();
+            if (window) settings.Append("window = true\n");
+            if (counter) settings.Append("counter = true\n");
+            if (settings.Length > 0) File.WriteAllText(Path.Combine(dir, ModHost.SettingsFile), settings.ToString());
+            var host = new ModHost(_services, _state, id => true, () => 0);
+            host.LoadAll(_dir);
+            var mod = host.Find(ArenaHelper);
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            return host;
+        }
+
+        private static ModWindow ArenaWindow(ModHost.Mod m, string id)
+        {
+            foreach (var w in m.OpenWindows) if (w.Id == id) return w;
+            return null;
+        }
+
+        // Off by default: no windows until a setting is on; on, the window is field-only, dragged, remembered,
+        // closable and collapsible, and the mod has no update or frame handler (purely event-driven).
+        [Test]
+        public void ArenaHelperTheBundledWindowOpensOnlyWhenItsSettingIsOn()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(false);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find(ArenaHelper).OpenWindows, Is.Empty, "nothing is on until a setting is on");
+            Assert.That(host.Handles(ModEvent.Update) || host.Handles(ModEvent.Frame), Is.False,
+                "no per-frame work: the mod is event-driven");
+            host.UnloadAll();
+
+            host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win, Is.Not.Null, "the setting is on: the window is up");
+            Assert.That(win.Title, Is.EqualTo("Monster Arena"));
+            Assert.That(win.Draggable && win.Remember && win.Closable && win.Collapsible, Is.True, "like the other mod windows");
+            Assert.That(win.Show, Is.EqualTo(ModShow.Field), "in the field only");
+            host.UnloadAll();
+        }
+
+        // The Regions tab: thirteen area cards, the room's region first and marked, keeper names where the
+        // keeper screens have them and structural names where they do not, the game's own counts, the zero
+        // flag on an area with nothing caught, and neither flag on an area the list has no fiends for.
+        [Test]
+        public void ArenaHelperTheRegionsTabShowsTheThirteenAreasWithTheGamesCounts()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win.Items.Count, Is.EqualTo(2), "tabs and cards, nothing picked yet");
+            var tabs = win.Items[0];
+            Assert.That(tabs.Kind, Is.EqualTo(ModItemKind.Tabs));
+            Assert.That(tabs.Tabs.Count, Is.EqualTo(3));
+            Assert.That(tabs.Tabs[0].Id, Is.EqualTo("regions"));
+            Assert.That(tabs.Tabs[0].Active, Is.True, "the Regions tab is open first");
+            var cards = win.Items[1];
+            Assert.That(cards.Kind, Is.EqualTo(ModItemKind.Cards));
+            Assert.That(cards.Cards.Count, Is.EqualTo(13), "the thirteen Area Conquest areas");
+            Assert.That(cards.Selected, Is.EqualTo(0), "nothing picked yet");
+
+            // the room's region (Kilika, area 3) is first, marked, fully caught: 2/2 and dimmed
+            Assert.That(cards.Cards[0].Title, Is.EqualTo("Kilika"), "the room's region sorts first");
+            Assert.That(cards.Cards[0].Badge, Is.EqualTo("2/2"));
+            Assert.That(cards.Cards[0].Highlight, Is.True, "the room's region is marked");
+            Assert.That(cards.Cards[0].Muted, Is.True, "both of its fiends are caught");
+            // area 2 follows (the swap pushed it one place back), keeper name, but no fiends here: no flag
+            Assert.That(cards.Cards[1].Title, Is.EqualTo("Besaid"));
+            Assert.That(cards.Cards[1].Badge, Is.EqualTo("0/0"), "no list rows land in area 2 in this state");
+            Assert.That(cards.Cards[1].Mark, Is.Empty);
+            // an area with fiends and nothing caught: the game's total and the zero flag
+            Assert.That(cards.Cards[3].Title, Is.EqualTo("Mid"), "display order 3,2,4,5..: card 4 is area 5");
+            Assert.That(cards.Cards[4].Badge, Is.EqualTo("0/13"), "area 6 holds every tenth filler row (one moved to the creations)");
+            Assert.That(cards.Cards[4].Mark, Is.EqualTo("0"), "nothing caught there yet");
+            Assert.That(cards.Cards[4].Muted, Is.False);
+            // areas the keeper screens do not name keep structural names
+            Assert.That(cards.Cards[9].Title, Is.EqualTo("Area 11"), "display order 3,2,4..14: card 10 is area 11");
+            // an area the list has no fiends for: 0/0, no flag, not dimmed
+            Assert.That(cards.Cards[12].Title, Is.EqualTo("Area 14"));
+            Assert.That(cards.Cards[12].Badge, Is.EqualTo("0/0"));
+            Assert.That(cards.Cards[12].Mark, Is.Empty, "no fiends, so nothing to flag");
+            Assert.That(cards.Cards[12].Muted, Is.False);
+            host.UnloadAll();
+        }
+
+        // Picking an area lists its fiends with captures/arena-max, the full one dimmed; picking it again
+        // folds the list away.
+        [Test]
+        public void ArenaHelperPickingAnAreaListsItsFiendsWithTheirCaptures()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+
+            host.ClickCard(win, 1, 1); // the first card is the room's region (Kilika)
+            Assert.That(win.Items.Count, Is.EqualTo(5), "tabs, cards, a heading and two fiends");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the picked card stays marked");
+            Assert.That(win.Items[2].Kind, Is.EqualTo(ModItemKind.Text));
+            Assert.That(win.Items[2].Text, Does.Contain("Kilika"), "the heading names the area");
+            Assert.That(win.Items[3].Kind, Is.EqualTo(ModItemKind.Row));
+            Assert.That(win.Items[3].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[3].Value, Is.EqualTo("3/10"));
+            Assert.That(win.Items[3].Color, Is.EqualTo(0), "not full: no dimming");
+            Assert.That(win.Items[4].Text, Is.EqualTo("Killer Bee"));
+            Assert.That(win.Items[4].Value, Is.EqualTo("10/10"));
+            Assert.That(win.Items[4].Color, Is.Not.EqualTo(0), "full: dimmed");
+
+            host.ClickCard(win, 1, 1); // picking it again folds the list away
+            Assert.That(win.Count, Is.EqualTo(2), "back to tabs and cards (Count is the live length; Items keeps a stale tail)");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the pick stays marked");
+            host.UnloadAll();
+        }
+
+        // A fiend whose name has not been read yet falls back to its list row number.
+        [Test]
+        public void ArenaHelperAnUnreadNameFallsBackToItsRowNumber()
+        {
+            _state = ArenaHelperState();
+            _state.ArenaNames[31] = "";
+            _state.ArenaNamesVersion++;
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            host.ClickCard(win, 1, 1);
+            Assert.That(win.Items[3].Text, Is.EqualTo("row 32"), "the list row is 31, 1-based in Lua");
+            host.UnloadAll();
+        }
+
+        // The Species tab: the Species Conquest fights themselves (the arena list's area-101 rows), each
+        // titled by its fiend's monster name with its win flag as the badge — the species categories the
+        // game's own menu shows as pictures have no text name anywhere in its data, so the fights, the
+        // conquests the game itself names, are the rows shown. Fight cards are leaves: a pick marks,
+        // nothing unfolds.
+        [Test]
+        public void ArenaHelperTheSpeciesTabShowsTheConquestFightsWithTheGamesNames()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+
+            host.ClickTab(win, 0, "species");
+            var cards = win.Items[1];
+            Assert.That(win.Items[0].Tabs[1].Active, Is.True, "the Species tab is now active");
+            Assert.That(cards.Cards.Count, Is.EqualTo(3), "the state's three area-101 fight rows");
+            Assert.That(cards.Cards[0].Title, Is.EqualTo("Ragora"), "the fight's own fiend name, never 'Species N'");
+            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/1"), "not won yet");
+            Assert.That(cards.Cards[0].Mark, Is.EqualTo("0"), "the zero flag, gold like the regions");
+            Assert.That(cards.Cards[0].Muted, Is.False);
+            Assert.That(cards.Cards[1].Title, Is.EqualTo("Killer Bee"));
+            Assert.That(cards.Cards[1].Badge, Is.EqualTo("1/1"), "won: the capture byte's unlock flag");
+            Assert.That(cards.Cards[1].Muted, Is.True);
+            Assert.That(cards.Cards[1].Mark, Is.Empty);
+            Assert.That(cards.Cards[2].Title, Is.EqualTo("Ragora"));
+            Assert.That(cards.Cards[2].Badge, Is.EqualTo("0/1"));
+
+            host.ClickCard(win, 1, 1); // fight cards are leaves: the pick marks but opens nothing
+            Assert.That(win.Count, Is.EqualTo(2), "no fiend list under a fight card");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the pick stays marked");
+            host.UnloadAll();
+        }
+
+        // The Creations tab: the arena's own three groups under structural English titles mirroring the
+        // game's picture labels (the keeper screens do not name these; the game renders them as pictures),
+        // counted like Regions; picking one lists its fights with their win flags.
+        [Test]
+        public void ArenaHelperTheCreationsTabShowsTheArenasOwnGroups()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            host.ClickTab(win, 0, "creations");
+            var cards = win.Items[1];
+            Assert.That(win.Items[0].Tabs[2].Active, Is.True);
+            Assert.That(cards.Cards.Count, Is.EqualTo(3));
+            Assert.That(cards.Cards[0].Title, Is.EqualTo("Original Fiends"), "structural: the game's own label is a picture");
+            Assert.That(cards.Cards[0].Badge, Is.EqualTo("0/1"), "the one area-100 fight, not won");
+            Assert.That(cards.Cards[0].Highlight, Is.False, "the room's region never marks these");
+            Assert.That(cards.Cards[1].Title, Is.EqualTo("Species Conquest"));
+            Assert.That(cards.Cards[1].Badge, Is.EqualTo("1/3"), "the won fight among the three");
+            Assert.That(cards.Cards[2].Title, Is.EqualTo("Area Conquest"));
+            Assert.That(cards.Cards[2].Badge, Is.EqualTo("0/1"));
+
+            host.ClickCard(win, 1, 2); // the Species Conquest group lists its fights
+            Assert.That(win.Items.Count, Is.EqualTo(6), "tabs, cards, a heading and three fights");
+            Assert.That(win.Items[2].Text, Does.StartWith("Species Conquest"), "the heading names the group");
+            Assert.That(win.Items[3].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[3].Value, Is.EqualTo("—"), "not won yet");
+            Assert.That(win.Items[3].Color, Is.EqualTo(0));
+            Assert.That(win.Items[4].Text, Is.EqualTo("Killer Bee"));
+            Assert.That(win.Items[4].Value, Is.EqualTo("won"), "a won fight says so and dims");
+            Assert.That(win.Items[4].Color, Is.Not.EqualTo(0));
+            Assert.That(win.Items[5].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[5].Value, Is.EqualTo("—"));
+            host.UnloadAll();
+        }
+
+        // The census (the review's fix 1): across all three tabs no card title is a bare id or a
+        // "<Group> N" placeholder, and with names read no fiend row falls back to its row number.
+        [Test]
+        public void ArenaHelperNoTabShowsABareIdOrAPlaceholder()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+
+            foreach (string tab in new[] { "regions", "species", "creations" })
+            {
+                host.ClickTab(win, 0, tab);
+                var cards = win.Items[1];
+                Assert.That(cards.Cards.Count, Is.GreaterThan(0), tab + " shows cards");
+                foreach (var card in cards.Cards)
+                {
+                    Assert.That(Regex.IsMatch(card.Title, "^\\d+$"), Is.False,
+                        tab + " card title is a bare id: " + card.Title);
+                    Assert.That(Regex.IsMatch(card.Title, "^Species \\d+$"), Is.False,
+                        tab + " card title is a 'Species N' placeholder: " + card.Title);
+                    Assert.That(Regex.IsMatch(card.Title, "^Creations \\d+$"), Is.False,
+                        tab + " card title is a 'Creations N' placeholder: " + card.Title);
+                    Assert.That(card.Title.Trim().Length, Is.GreaterThan(0), tab + " card title is empty");
+                }
+            }
+
+            // the opened lists: every fiend row carries its name, not its row-number fallback
+            host.ClickTab(win, 0, "regions");
+            host.ClickCard(win, 1, 1); // the room's region (Kilika) is first
+            for (int i = 3; i < win.Count; i++)
+            {
+                Assert.That(win.Items[i].Text, Does.Not.Match("^row \\d+$"),
+                    "region fiend row fell back to its row number: " + win.Items[i].Text);
+                Assert.That(win.Items[i].Text.Trim().Length, Is.GreaterThan(0));
+            }
+            host.ClickTab(win, 0, "creations");
+            host.ClickCard(win, 1, 2); // the Species Conquest group
+            for (int i = 3; i < win.Count; i++)
+            {
+                Assert.That(win.Items[i].Text, Does.Not.Match("^row \\d+$"),
+                    "creation fight row fell back to its row number: " + win.Items[i].Text);
+                Assert.That(win.Items[i].Text.Trim().Length, Is.GreaterThan(0));
+            }
+            host.UnloadAll();
+        }
+
+        // The census (the review's fix 2): the counter chip sizes to its title text for every region —
+        // synthetic stand-in names here, the game's text stays out of the repository — and never wider
+        // than the screen it sits on.
+        [Test]
+        public void ArenaHelperTheCounterChipSizesToEveryRegionName()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(false, counter: true);
+            var mod = host.Find(ArenaHelper);
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                string[] names = { "A", "Short", "Midway Highroad", "The Longest Region Name In This Test" };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int area = 2 + i;
+                    _state.ArenaRegionArea = area;
+                    _state.ArenaAreaNames[area] = names[i];
+                    _state.ArenaRegionVersion++;
+                    _state.ArenaAreaNamesVersion++;
+                    host.Fire(ModEvent.ArenaRegionChanged);
+                    var snap = new Snapshot();
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0 + i, paused: false);
+                    panel.Layout(); // the editor panel only lays out on demand; without it layout reads are zeros
+                    ModWindow chip = ArenaWindow(mod, "arena-counter");
+                    Assert.That(chip, Is.Not.Null, "in a region the chip is up");
+                    Assert.That(chip.Title, Is.EqualTo(names[i]));
+                    var root = views.RootOfForTest(chip);
+                    var title = root?.Q<Label>(className: "ui-title");
+                    Assert.That(title, Is.Not.Null, "the chip has its title label");
+                    Assert.That(root.layout.width + 0.5f,
+                        Is.GreaterThanOrEqualTo(title.layout.width),
+                        $"the chip sizes to '{names[i]}', not a fixed width");
+                    Assert.That(root.layout.width, Is.LessThanOrEqualTo(panel.Root.layout.width + 0.5f),
+                        "the chip never gets wider than the screen");
+                }
+            }
+            host.UnloadAll();
+        }
+
+        // The minimum window fits three card rows (the review's fix 3): a below-minimum grip drag clamps
+        // to the grown minimum, and three full cards remain inside it.
+        [Test]
+        public void ArenaHelperTheMinimumStillFitsThreeCardRows()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout(); // real sizes before the grip: the resize steps from the laid-out window
+                Assert.That(win.MinHeight, Is.GreaterThanOrEqualTo(190), "the minimum grew past the old 140");
+                Assert.That(views.ResizeWindowForTest(win, 220, 120), Is.True, "the grip path resizes");
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+                panel.Layout(); // without a panel pass every worldBound is zero and no card counts
+                Assert.That(win.CurrentHeight, Is.EqualTo(win.MinHeight).Within(0.5f),
+                    "the below-minimum request clamps to the minimum");
+                Assert.That(views.VisibleCardRowsForTest(win, 1), Is.GreaterThanOrEqualTo(3),
+                    "three full card rows fit at the minimum");
+            }
+            host.UnloadAll();
+        }
+
+        // The counter chip: the region's name and count under the minimap while the room lies in a
+        // region (area 2+); it hides outside them, including a town whose room read still resolved
+        // (known with area 0).
+        [Test]
+        public void ArenaHelperTheCounterChipShowsTheRegionAndHidesOutside()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(false, counter: true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow chip = ArenaWindow(mod, "arena-counter");
+            Assert.That(chip, Is.Not.Null, "in a known region the chip is up");
+            Assert.That(chip.Title, Is.EqualTo("Kilika"), "the keeper screens' own name");
+            Assert.That(chip.Anchor, Is.EqualTo(ModAnchor.UnderMinimap));
+            Assert.That(chip.Draggable && chip.Remember, Is.True);
+            Assert.That(chip.Closable, Is.False, "no [x]: the setting turns it off");
+            Assert.That(chip.Items.Count, Is.EqualTo(1));
+            Assert.That(chip.Items[0].Kind, Is.EqualTo(ModItemKind.Text));
+            Assert.That(chip.Items[0].Text, Is.EqualTo("2/2"));
+
+            // a town whose room read still resolved: known with area 0, the chip hides
+            _state.ArenaRegionArea = 0;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(mod, "arena-counter"), Is.Null, "area 0 is outside the regions: the chip is gone");
+
+            // no region at all: the chip stays gone
+            _state.ArenaRegionKnown = false;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(mod, "arena-counter"), Is.Null, "outside regions the chip is gone");
+            host.UnloadAll();
+        }
+
+        // The Arena window's [x] turns its setting off, as close_setting asks, so it stays away until
+        // Settings > Mods turns it on again.
+        [Test]
+        public void ArenaHelperTheCrossTurnsItsSettingOff()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings"); // where Settings > Mods saves a change
+            var host = LoadArenaHelper(true);
+            host.SettingsFolder = settings;
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win.CloseSetting, Is.EqualTo("window"));
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
+            host.CloseByPlayer(win);
+            Assert.That(ArenaWindow(mod, "arena"), Is.Null, "the window went with the [x]");
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the setting the card shows");
+            Assert.That(File.ReadAllText(Path.Combine(settings, ArenaHelper + ".toml")),
+                Does.Contain("window = false"), "saved");
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(mod, "arena"), Is.Null, "and no event brings it back: the setting is off");
+            host.UnloadAll();
+        }
+
+        // ---- Slice 3 (B506): capture-helper's field Region window moved here -------------------------
+
+        // The Arena helper and the Capture helper as user copies that run, with the two mods' saved settings
+        // preseeded the way Settings › Mods saved them: what the migration reads at the next start.
+        private ModHost LoadArenaHelperWithCaptureHelper(string captureToml, string arenaToml)
+        {
+            string settings = Path.Combine(_dir, "mod-settings");
+            Directory.CreateDirectory(settings);
+            if (captureToml != null) File.WriteAllText(Path.Combine(settings, "capture-helper.toml"), captureToml);
+            if (arenaToml != null) File.WriteAllText(Path.Combine(settings, "arena-helper.toml"), arenaToml);
+            foreach (string id in new[] { ArenaHelper, "capture-helper" })
+            {
+                string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", id);
+                string dir = Path.Combine(_dir, id);
+                Directory.CreateDirectory(dir);
+                foreach (string file in Directory.GetFiles(bundled))
+                    if (file.EndsWith(".lua", StringComparison.Ordinal)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+                File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                    File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
+            }
+            var host = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            host.LoadAll(_dir);
+            return host;
+        }
+
+        // The migration: a player who had capture-helper's Region window on gets the Arena window on once, at
+        // the next start; capture-helper's dead key leaves its file, so the next start does not re-migrate.
+        [Test]
+        public void ArenaHelperARegionWindowPlayerGetsTheArenaWindowOnce()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("window = true\neffect = \"ring\"\n", null);
+            var arena = host.Find(ArenaHelper);
+            var capture = host.Find("capture-helper");
+            Assert.That(arena.Running, Is.True, arena.Error);
+            Assert.That(capture.Running, Is.True, capture.Error);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"),
+                "the Arena window is on where the Region window was");
+            Assert.That(File.ReadAllText(Path.Combine(settings, "arena-helper.toml")), Does.Contain("window = true"));
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Not.Contain("window"), "the dead key left capture-helper's file");
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Contain("effect = \"ring\""), "its own choices stay");
+
+            // the Arena window itself opens on the region event; capture-helper has no window at all any more
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(arena, "arena"), Is.Not.Null, "the Arena window is up");
+            Assert.That(capture.OpenWindows, Is.Empty, "capture-helper keeps only the battle effects");
+            host.UnloadAll();
+
+            // the next start: the player's own off choice stands — the migration ran at most once
+            File.WriteAllText(Path.Combine(settings, "arena-helper.toml"), "window = false\n");
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"));
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(again.Find(ArenaHelper).OpenWindows, Is.Empty, "no re-migration at the next start");
+            again.UnloadAll();
+        }
+
+        // The player's own arena-helper choice beats the migration; capture-helper's dead key still leaves.
+        [Test]
+        public void ArenaHelperThePlayersOwnChoiceBeatsTheMigration()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("window = true\n", "window = false\n");
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the player's own choice wins");
+            Assert.That(host.Find(ArenaHelper).OpenWindows, Is.Empty);
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Not.Contain("window"), "the dead key left all the same");
+            host.UnloadAll();
+        }
+
+        // Nothing moves without the old setting, and no arena-helper file appears.
+        [Test]
+        public void ArenaHelperNothingMigratesWithoutTheOldSetting()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("effect = \"net\"\n", null);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the Arena window stays off");
+            Assert.That(File.Exists(Path.Combine(settings, "arena-helper.toml")), Is.False,
+                "nothing was written to arena-helper's saved file");
+            host.UnloadAll();
+
+            // and with no capture-helper file at all either
+            File.Delete(Path.Combine(settings, "capture-helper.toml"));
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"));
+            again.UnloadAll();
+        }
+
+        // The Arena window's [×] in the real view: the click is a real one on the window's [×] (as B473 checked the
+        // region window before it moved here); the setting goes off, is saved, and stays away until Settings › Mods
+        // turns it on again.
+        [Test]
+        public void ArenaHelperTheCrossButtonTurnsItsSettingOff()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings"); // where Settings › Mods saves a change
+            var host = LoadArenaHelper(true);
+            host.SettingsFolder = settings;
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win.CloseSetting, Is.EqualTo("window"));
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                var cross = views.RootOfForTest(win)?.Q<Button>("mod-window-close");
+                Assert.That(cross, Is.Not.Null, "the Arena window has its [×]");
+                using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            }
+            Assert.That(ArenaWindow(mod, "arena"), Is.Null, "closed by the player");
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the setting the card shows");
+            Assert.That(File.ReadAllText(Path.Combine(settings, ArenaHelper + ".toml")), Does.Contain("window = false"), "saved");
+
+            // it stays away: a capture, the next region and an update bring nothing back
+            host.Fire(ModEvent.CapturesChanged);
+            _state.ArenaRegionKnown = false;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            _state.ArenaRegionKnown = true;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+            host.UnloadAll();
+
+            // the next start finds it off (no hand-written settings.toml over the saved value)
+            File.Delete(Path.Combine(_dir, ArenaHelper, ModHost.SettingsFile));
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            var reloaded = again.Find(ArenaHelper);
+            Assert.That(reloaded.Running, Is.True, reloaded.Error);
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(reloaded.OpenWindows, Is.Empty, "still off after a restart");
+
+            // Settings › Mods turns it on: the window is back with its tabs and cards
+            Assert.That(again.SetModSettingValue(ArenaHelper, "window", true), Is.True);
+            Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(reloaded.OpenWindows[0].Count, Is.EqualTo(2), "tabs and cards");
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
+            again.UnloadAll();
+        }
+    }
+}

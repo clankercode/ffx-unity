@@ -1,5 +1,40 @@
 
 
+## B522 urn-helper-2: LANDED ac98dcc3f (lane 2788ed01b)
+The Magic Urn helper lost the right urn after the first pick: the native `hit_mask` was read through the wrong worker
+of each urn (the latch lives in m202 worker1 / m255 worker0), so it started at 16 and one good urn was never badged.
+muse-ember lane; glm54-medium review: land with follow-ups, 3 fixes (hit_mask from the owning worker, red then green;
+`ffxu.off` frees a removed handler's slot in ModHost (B62 latent bug); the TARGET poll runs only in urn battles, was
+147 GC blocks per update in a fight). Native 1081/0/4, EditMode 395/395, x-boss urn-hit PASS; batch 194.
+Follow-ups: (1) a mod cursor event (`target_changed`) to make TARGET pure event (about 23 GC blocks per update in the
+fight today); (2) `ModHost.Handles` answers true for one dispatch after a cross-event `ffxu.off`; (3) owner's call: a
+`rolled` flag so the mod shows nothing before the urns are rolled; (4) urn-hit harness keeps its old target after a
+fight restart. Owner check 469.
+
+## B521 watermark-nits: LANDED 5154593a7 (lane daed27f9b)
+B494 watermark font prewarm review items 1-7: a re-attach after a mod reload rebuilds the layers, counts prepare their
+digits, the warm report logs only with `--watermark-probe`, suffix labels placed where drawn, warm-up patience capped
+(a word draws after 90 frames at any speed), warm flag drops when the font cache clears. glm54 lane; glm54-medium
+review: land with follow-ups, one fix commit per wrong item, red shown against the pre-lane runtime; batch 194.
+Follow-ups: `FindHudRoot` has no EditMode test; warm report/probe lines are live-only; the age>=90 gate keeps three
+frames at its cap; B494 review item 8 untouched; a count changing while hidden is re-prepared each change. No owner
+check (code only).
+
+## B499 save-editor-3: LANDED 9e9a31f53 (lane 72de90efe)
+The Save Editor's Equipment & Auto-Abilities page: each character's weapons and armour with their auto-abilities and
+slot counts; refuses an auto-ability the piece already holds and a slot count below the last filled slot (in native
+code); Close wins over a running redraw in all four Save Editor windows. Opus lane; Opus-high review: land with
+follow-ups, 8 fixes. Native 1093/0/4 clippy clean, EditMode 428/428, live gear self-test on devsave 108 PASS; batch
+192. Follow-ups in the lane's REVIEW.md (slot-count changes and clears live-only by tests; developer-save values before
+gear read as the bonus alone until the first in-game load). Owner check 468.
+
+## B488 underwater-ragdoll-cost: LANDED e71bf8a5f (lane 0e1115489)
+Underwater KO bodies: a settled body sleeps and is drawn swaying (hips root turns alone within its joint limits) instead
+of simulating each limb; falling 0.38 ms, lying 0.21 ms (was about 0.64), 0 B per frame on x-left. glm54 lane;
+muse-ember review: land with follow-ups, no fixes. 112/112; landed by hand after an OWNER-CHECKS conflict; batch 194.
+`--ragdoll-sway=sim` gives the old sway. Follow-ups: hips can still twist 5-9° past the joint limits (look decision).
+Owner check 467.
+
 ## B520 free-cam-nits: LANDED eacfc97e8 (lane 071960ccb)
 Follow-ups to B497 free-cam-keys: in Free, nothing pressed reaches the game, P included (P pauses/runs the game with the
 camera still yours, toast says so); the pause take-back lives in GameHost.HoldPause, and a source-scan guard found and

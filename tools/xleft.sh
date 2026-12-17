@@ -610,7 +610,7 @@ case $remote in */ffxu-runs/?*) ;; *) echo "Not a lane folder: $remote" >&2; exi
 [[ -d $remote ]] || { echo "Nothing on the box at $remote"; exit 0; }
 running=0
 for pid in $(pgrep -x FFXUnity.x86_64 2>/dev/null || true); do
-    if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$remote/player/FFXUnity.x86_64"; then running=1; break; fi
+    if { tr '\0' '\n' 2>/dev/null < "/proc/$pid/cmdline" || true; } | grep -qxF -- "$remote/player/FFXUnity.x86_64"; then running=1; break; fi
 done
 if (( running )); then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
 size=$(du -sh "$remote" | cut -f1)
