@@ -1,4 +1,4 @@
-// FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 45).
+// FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 50).
 // <c>--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
 // [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]</c>: isolates the mod (copied with
 // <c>enabled = true</c>), starts on developer save 82 (the save B289's arena checks use), and:

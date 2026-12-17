@@ -1,4 +1,4 @@
--- The Region counter (FFXU's Arena helper, API 45): in the field, a small draggable chip under the
+-- The Region counter (FFXU's Arena helper, API 50): in the field, a small draggable chip under the
 -- minimap that names the region the room lies in (its keeper-screen name, or FFXU's structural
 -- "Area N" where the keeper screens have none) with the game's own captured/total count. It hides
 -- outside Area Conquest regions (a town, the Monster Arena), and show = "field" keeps it out of

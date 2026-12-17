@@ -222,7 +222,7 @@ namespace FFXU.Modding
         public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
         public int ArenaMonstersVersion;
         /// <summary>
-        /// API 45 (lane B506): every arena list row's fiend name in the running language, by the list's row ("" while
+        /// API 50 (lane B506): every arena list row's fiend name in the running language, by the list's row ("" while
         /// that row has no monster or the names are not read yet). <see cref="ArenaNamesVersion"/> moves when the
         /// names changed (once the list is read, and on a language change).
         /// </summary>
@@ -231,7 +231,7 @@ namespace FFXU.Modding
         /// <summary>The highest Area Conquest area id the game gives (2..14; the arena's own groups start at 100).</summary>
         public const int ArenaAreaMax = 14;
         /// <summary>
-        /// API 45 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
+        /// API 50 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
         /// (2..14; "" where the keeper has no screen — the game's ids 11, 13 and 14 have none). The names come from
         /// the game's help project joined with the arena list's own areas. <see cref="ArenaAreaNamesVersion"/>
         /// moves when a name changed.
