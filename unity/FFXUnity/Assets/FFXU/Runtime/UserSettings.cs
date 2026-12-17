@@ -359,8 +359,13 @@ namespace FFXU.Runtime
         // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
         public bool SubtitleBackground;
 
-        // Interface › Subtitle speaker: Tinted (default), Badge, Gold, Legacy.
-        public int SubtitleNameStyle;
+        // Interface › Subtitle speaker: Tinted, Badge (default since lane B498), Gold, Legacy.
+        public int SubtitleNameStyle = UI.MessageView.SubtitleNameStyleDefault;
+        // 1 once Badge became the default (lane B498). A settings.json saved before holds 0 (Tinted, the old default,
+        // since JsonUtility writes every field), so a file from before that still holds it gets Badge once on load, like
+        // SubtitleScaleVersion; any other value was the player's pick and stays, and Tinted chosen after the move stays
+        // too (the file then says version 1).
+        public int SubtitleNameStyleVersion = 1;
 
         // lane B282 (subtitle-scale): Settings › Interface › "Subtitle size" (0.5..2.0; default 1.4 = 140% since lane
         // B322, the owner 2026-12-14; 1.0 = 100% before it). Multiplied on top of Interface scale for subtitle windows
@@ -413,6 +418,7 @@ namespace FFXU.Runtime
                     settings.MovieFrameGenVersion = 0;
                     settings.SphereGridStopBeforeSkipVersion = 0;
                     settings.SubtitleScaleVersion = 0;
+                    settings.SubtitleNameStyleVersion = 0;
                     settings.UnderwaterVersion = 0;
                     settings.ModDefaultsVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
@@ -435,6 +441,14 @@ namespace FFXU.Runtime
                         if (Math.Abs(settings.SubtitleScale - UI.SubtitleScale.Unscaled) <= 1e-4f)
                             settings.SubtitleScale = UI.SubtitleScale.Default;
                         settings.SubtitleScaleVersion = 1;
+                    }
+                    if (settings.SubtitleNameStyleVersion < 1)
+                    {
+                        // A file from before the default changed (lane B498): 0 (Tinted) was the old default, so a file
+                        // that still holds it gets the new default once. Any other value was the player's pick and stays.
+                        if (settings.SubtitleNameStyle == 0)
+                            settings.SubtitleNameStyle = UI.MessageView.SubtitleNameStyleDefault;
+                        settings.SubtitleNameStyleVersion = 1;
                     }
                     if (settings.UnderwaterVersion < 1)
                     {
