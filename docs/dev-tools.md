@@ -1987,7 +1987,7 @@ off (refused toast, unchanged) and on (one more), writes the first value back, a
 
 `--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
 [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
-[--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
+[--boss-bars-cost=S] [--boss-bars-phases]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
 and checks:
 - `boss` / `classic`: the Herald boss bar group and blade appear with live HP, `boss-bars` claims the boss battler and
   suppresses `encounters`'s floating HP bar, and no per-frame Lua handler is registered (`classic` switches to Classic look);
@@ -1998,6 +1998,25 @@ and checks:
   optionally captures S seconds of consecutive 60 fps frames (`TAG-clip/0000.jpg...`);
 - `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
   alloc, main-thread work minus waits, render thread, and GPU frame time.
+- `--boss-bars-phases` (lane B491; its line reads each frame's own numbers since B494): plays the fight at ×8 speed with
+  Supercharge until the boss's bar reaches its last stage, captures `TAG-p2.png` and `TAG-p3.png`, and logs one
+  `ffx selftest boss-bars: hitch phase N/M: ...` line per form change: the two slowest frames since the change (main
+  work = `CPU Main Thread Frame Time` minus `CPU Main Thread Present Wait Time`, then render thread and GPU, with the
+  gap between frames beside them); how many frames late the frame-time recorders report (the capture's first frame
+  holds the main thread for 60 ms once to measure it; the rows are read moved by it); `FINAL FORM watermark placed
+  +N`, the frame the HUD placed the word on; ten frames from that one, each `+k work <ms> gap <ms> alloc <B>` (a
+  frame's gap and bytes are sampled in the row after its work); `watermark glyphs added by draws since the capture
+  began N`, 0 when the HUD warmed the watermark's font first; then mean, p95, p99 and median of the settled 1x hold.
+  Whenever a mod declares a watermark, the HUD also logs `ffx mod-hud: frame N: watermark font warmed: ...` (the
+  characters and slices the warm-up took, their time, the font asset's time and bytes) and two probe lines:
+  `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first drawn after its
+  preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the main-thread recorder's
+  next 14 rows, the lengths of that frame and the eight after it, and the managed bytes allocated over those nine
+  frames. A preparation waits for three quiet frames (each at most 20 ms; 90 frames at most), because its frame is the
+  label's first blurred draw and a battle's first frames are long for the game's own reasons; its line ends
+  `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the preparations (the font
+  is still warmed), so that the two frames can be compared without them; the first line then reads
+  `watermark label not prepared (--no-watermark-prepare)`.
 - `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
   [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
   two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the
