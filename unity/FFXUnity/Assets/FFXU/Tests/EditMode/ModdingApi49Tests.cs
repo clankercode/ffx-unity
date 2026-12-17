@@ -153,7 +153,7 @@ namespace FFXU.Tests
                 -- celestials: Tidus full, Yuna half but not full
                 ffxu.log(string.format('%s %s %s', tostring(g(2).members[1].full), tostring(g(2).members[2].half),
                     tostring(g(2).members[2].full)))
-                -- Godhand's chest is behind the GODHAND password (Mushroom Rock), not in Bikanel
+                -- Rikku's weapon waits in the ravine an airship password opens (Mushroom Rock), not in Bikanel
                 ffxu.log('cel3 ' .. g(2).members[3].region)
                 -- jecht: spheres 1 and 3 held, 2 not
                 ffxu.log(string.format('%s %s %s', tostring(g(3).members[1].done), tostring(g(3).members[2].done),
@@ -183,7 +183,7 @@ namespace FFXU.Tests
             host.Fire(ModEvent.Update);
             Assert.That(Line(_services, "p49", "false kilika 2"), Is.Not.Empty, "primer IV is not missable, III rides the Kilika ferry");
             Assert.That(Line(_services, "p49", "true true false"), Is.Not.Empty, "Tidus full, Yuna half");
-            Assert.That(Line(_services, "p49", "cel3 mushroom"), Is.Not.Empty, "Godhand: the GODHAND password's ravine");
+            Assert.That(Line(_services, "p49", "cel3 mushroom"), Is.Not.Empty, "Rikku's weapon: the ravine an airship password opens");
             Assert.That(Line(_services, "p49", "true false baaj"), Is.Not.Empty, "spheres 1/3, the tenth on Baaj");
             Assert.That(Line(_services, "p49", "false false true true"), Is.Not.Empty, "no party flags: Anima and the Sisters by +0xc7b");
             Assert.That(Line(_services, "p49", "true false 8 false"), Is.Not.Empty, "no ninth member, Dark Valefor not beaten, Penance locked");
@@ -216,6 +216,7 @@ namespace FFXU.Tests
             };
             var rows = new List<string[]>();
             var missable = new List<bool>();
+            var copies = new List<bool>();
             foreach (Match e in Regex.Matches(guide,
                 @"\{\s*n\s*=\s*(\d+),\s*numeral\s*=\s*""\w+"",\s*region\s*=\s*""(\w+)""(?:,\s*place\s*=\s*\d+)?" +
                 @"(?:,\s*also\s*=\s*(\d+))?(?:,\s*missable\s*=\s*(true))?\s*\}"))
@@ -226,13 +227,16 @@ namespace FFXU.Tests
                 if (e.Groups[3].Success) found.Add("bikanel");
                 rows.Add(found.ToArray());
                 missable.Add(e.Groups[4].Success);
+                copies.Add(e.Groups[3].Success);
             }
             Assert.That(rows.Count, Is.EqualTo(26), "the guide names 26 primers");
             Assert.That(rows[0], Is.EqualTo(new[] { "bikanel" }), "Primer I: the salvage ship is gone, the desert's copy stays");
 
             Write("p49", @"
                 for n, m in ipairs(ffxu.progress.read().groups[1].members) do
-                    ffxu.log(string.format('primer %d %s %s', n, m.region, tostring(m.missable)))
+                    local also = {}
+                    if m.also then for _, other in ipairs(m.also) do also[#also + 1] = other end end
+                    ffxu.log(string.format('primer %d %s %s %s', n, m.region, tostring(m.missable), table.concat(also, ',')))
                 end
             ", Toml("p49", 49));
 
@@ -246,15 +250,86 @@ namespace FFXU.Tests
             for (int i = 0; i < logs.Count; i++)
             {
                 string[] parts = logs[i].Split(' ');
-                if (parts.Length != 4 || parts[0] != "primer") continue;
+                if (parts.Length != 5 || parts[0] != "primer") continue;
                 int n = int.Parse(parts[1]);
                 string[] spots = rows[n - 1];
                 Assert.That(spots, Does.Contain(parts[2]), "primer {0}: the guide's spots are reached from {1}", n,
                     spots.Length == 0 ? "nowhere (the ship is gone)" : string.Join(", ", spots));
                 Assert.That(bool.Parse(parts[3]), Is.EqualTo(missable[n - 1]), "primer {0}: missable", n);
+                Assert.That(parts[4], Is.EqualTo(copies[n - 1] ? "bikanel" : ""),
+                    "primer {0}: the desert's second copy is in also", n);
                 seen++;
             }
             Assert.That(seen, Is.EqualTo(26), "every primer member was logged");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api49CelestialPiecesAndDarkAeonsSitUnderTheRightRows()
+        {
+            // The lane's tables were written from memory: two celestial weapons sat under rows none of their pieces
+            // lies in, each weapon had one row only (a crest or sigil in another region was never listed there), and
+            // Dark Shiva and Anima were fought on Mt. Gagazet. The reviewed lists, pinned here: each weapon's own row,
+            // then the rows its crest and sigil lie in; and where each Dark Aeon is fought (the cavern and Remiem
+            // Temple are reached from the Calm Lands).
+            string[,] weapons =
+            {
+                { "tidus", "calm", "zanarkand" }, { "yuna", "calm", "besaid" }, { "rikku", "mushroom", "bikanel" },
+                { "kimahri", "gagazet", "bikanel" }, { "auron", "calm", "miihen" },
+                { "lulu", "baaj", "gagazet,thunder" }, { "wakka", "luca", "" },
+            };
+            string[,] dark =
+            {
+                { "valefor", "besaid" }, { "ifrit", "bikanel" }, { "ixion", "thunder" }, { "shiva", "calm" },
+                { "bahamut", "zanarkand" }, { "yojimbo", "calm" }, { "anima", "baaj" }, { "magus_sisters", "calm" },
+            };
+
+            Write("p49", @"
+                local st = ffxu.progress.read()
+                local function also_of(m)
+                  local out = {}
+                  if m.also then for _, other in ipairs(m.also) do out[#out + 1] = other end end
+                  return table.concat(out, ',')
+                end
+                for n, m in ipairs(st.groups[2].members) do
+                  ffxu.log(string.format('cel %d %s %s %s', n, m.id, m.region, also_of(m)))
+                end
+                for n, m in ipairs(st.groups[5].members) do
+                  ffxu.log(string.format('dark %d %s %s %s', n, m.id, m.region, also_of(m)))
+                end
+            ", Toml("p49", 49));
+
+            _services = Api49Record();
+            var host = Load();
+            var mod = host.Find("p49");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("p49");
+            int cel = 0, darkSeen = 0;
+            for (int i = 0; i < logs.Count; i++)
+            {
+                string[] parts = logs[i].Split(' ');
+                if (parts[0] == "cel")
+                {
+                    int n = int.Parse(parts[1]);
+                    Assert.That(n, Is.EqualTo(cel + 1), "the seven weapons in order");
+                    Assert.That(parts[2], Is.EqualTo(weapons[n - 1, 0]));
+                    Assert.That(parts[3], Is.EqualTo(weapons[n - 1, 1]), "{0}: the weapon's row", parts[2]);
+                    Assert.That(parts[4], Is.EqualTo(weapons[n - 1, 2]), "{0}: the crest's and sigil's rows", parts[2]);
+                    cel++;
+                }
+                else if (parts[0] == "dark")
+                {
+                    int n = int.Parse(parts[1]);
+                    Assert.That(n, Is.EqualTo(darkSeen + 1), "the eight Dark Aeons in order");
+                    Assert.That(parts[2], Is.EqualTo(dark[n - 1, 0]));
+                    Assert.That(parts[3], Is.EqualTo(dark[n - 1, 1]), "{0}: fought in", parts[2]);
+                    Assert.That(parts[4], Is.EqualTo(""), "{0}: a Dark Aeon has one row", parts[2]);
+                    darkSeen++;
+                }
+            }
+            Assert.That(cel, Is.EqualTo(7), "every celestial member was logged");
+            Assert.That(darkSeen, Is.EqualTo(8), "every Dark Aeon member was logged");
             host.UnloadAll();
         }
 

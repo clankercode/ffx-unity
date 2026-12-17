@@ -95,6 +95,13 @@ namespace FFXU.Modding
         /// Lane B400: the primers whose spot cannot be reached again (the guide's <c>missable</c>): XIX, XX and XXI in
         /// Al Bhed Home and XXII in Bevelle Temple. A test holds both tables to the guide's.
         /// </summary>
+        /// <summary>
+        /// Lane B400: the primers the game also puts in the Bikanel desert while they are still missing (the guide's
+        /// second pickups: the ships' rooms cannot be revisited). The desert's row lists them too, in <c>also</c>.
+        /// </summary>
+        private static readonly int[] PrimersCopiedToTheDesert = { 1, 3, 5, 14 };
+        private static readonly string[] TheDesert = { "bikanel" };
+
         private static readonly bool[] PrimerMissable =
         {
             false, false, false, false, false, false, false, false, false,
@@ -102,12 +109,28 @@ namespace FFXU.Modding
             true, true, true, true, false, false, false, false,
         };
 
-        // Each weapon's region is the NavMap row a player without it takes: Godhand's chest stands in the ravine the
-        // GODHAND password opens (destination 21, Mushroom Rock); its crest and sigil are the Bikanel ones.
-        private static readonly (string Id, string Region)[] Celestials =
+        /// <summary>
+        /// Lane B400: where each celestial weapon's pieces lie, as NavMap rows: the weapon's row first (it is the
+        /// member's <c>region</c>), then in <c>also</c> the rows its crest and sigil lie in when they differ. The
+        /// lane's table was written from memory (two weapons under rows none of their pieces lies in), so the NavMap
+        /// card sent players to rows with nothing of theirs.
+        /// </summary>
+        private static readonly (string Id, string[] Spots)[] Celestials =
         {
-            ("tidus", "zanarkand"), ("yuna", "kilika"), ("rikku", "mushroom"), ("kimahri", "gagazet"),
-            ("auron", "miihen"), ("lulu", "guadosalam"), ("wakka", "luca"),
+            // the weapon and the sigil: the gorge and the chocobo race; the crest: Zanarkand Dome
+            ("tidus", new[] { "calm", "zanarkand" }),
+            // the weapon: the gorge's floor; the crest and the sigil: Besaid's shore and falls
+            ("yuna", new[] { "calm", "besaid" }),
+            // the weapon: the ravine an airship password opens; the crest and the sigil: the desert
+            ("rikku", new[] { "mushroom", "bikanel" }),
+            // the weapon and the crest: the mountain; the sigil: the desert's cactuar game
+            ("kimahri", new[] { "gagazet", "bikanel" }),
+            // the weapon and the sigil: the Cavern of the Stolen Fayth; the crest: the old road
+            ("auron", new[] { "calm", "miihen" }),
+            // the weapon: the fayths' hall; the crest: the mountain cave; the sigil: the storm's bolts
+            ("lulu", new[] { "baaj", "gagazet", "thunder" }),
+            // the weapon, the crest and the sigil: the stadium and its league
+            ("wakka", new[] { "luca" }),
         };
 
         // The nine placed spheres in jecht_spheres.rs PLACED order, then the story tenth (Baaj).
@@ -123,10 +146,12 @@ namespace FFXU.Modding
             ("bahamut", "bevelle"), ("anima", "baaj"), ("yojimbo", "calm"), ("magus_sisters", "calm"),
         };
 
+        // Where each is fought. The cavern and Remiem Temple have no row of their own: the player flies to the Calm
+        // Lands for both. (The lane's table fought Shiva and Anima on Mt. Gagazet.)
         private static readonly (string Id, string Region)[] DarkAeons =
         {
-            ("valefor", "besaid"), ("ifrit", "bikanel"), ("ixion", "thunder"), ("shiva", "gagazet"),
-            ("bahamut", "zanarkand"), ("yojimbo", "calm"), ("anima", "gagazet"), ("magus_sisters", "calm"),
+            ("valefor", "besaid"), ("ifrit", "bikanel"), ("ixion", "thunder"), ("shiva", "calm"),
+            ("bahamut", "zanarkand"), ("yojimbo", "calm"), ("anima", "baaj"), ("magus_sisters", "calm"),
         };
 
         private static readonly (string Id, string Region)[] Cloisters =
@@ -276,6 +301,7 @@ namespace FFXU.Modding
                 bool ok = (primers & (1u << n)) != 0;
                 var row = NewMember(script, $"primer_{n + 1}", ok, PrimerRegions[n]);
                 row.Set("missable", DynValue.NewBoolean(PrimerMissable[n]));
+                if (Array.IndexOf(PrimersCopiedToTheDesert, n + 1) >= 0) row.Set("also", Regions(m, TheDesert, 0));
                 return (row, ok);
             }, 26, out int done);
             SetGroup(m, groups, ++g, Group(m, "primers", done, 26, members));
@@ -286,7 +312,9 @@ namespace FFXU.Modding
             members = Members(m, n =>
             {
                 bool ok = (acquired | half | full) & (1u << n) != 0;
-                var row = NewMember(script, Celestials[n].Id, ok, Celestials[n].Region);
+                var (id, spots) = Celestials[n];
+                var row = NewMember(script, id, ok, spots[0]);
+                if (spots.Length > 1) row.Set("also", Regions(m, spots, 1));
                 row.Set("half", DynValue.NewBoolean((half & (1u << n)) != 0));
                 row.Set("full", DynValue.NewBoolean((full & (1u << n)) != 0));
                 return (row, ok);
@@ -429,7 +457,16 @@ namespace FFXU.Modding
         /// <summary>An aeon's party-save slot says it is obtained: bit 0 (can be summoned) or bit 4 (ever was).</summary>
         private static bool AeonHeld(byte[] record, int slot) => (record[OffAeonFlags + slot] & 0x11) != 0;
 
-        /// <summary>A member row: <c>{ id, done, missable, region }</c> plus extras.</summary>
+        /// <summary>A member's <c>also</c>: the region keys whose NavMap rows list the member besides its own (a
+        /// primer's second copy, a celestial weapon's crest or sigil in another region), read-only like the rest.</summary>
+        private DynValue Regions(Mod m, string[] regions, int from)
+        {
+            var list = new Table(m.Script);
+            for (int i = from; i < regions.Length; i++) list.Set(i - from + 1, DynValue.NewString(regions[i]));
+            return ReadOnly(m, list, ProgressFn + ".member.also");
+        }
+
+        /// <summary>A member row: <c>{ id, done, missable, region }</c> plus extras (<c>also</c> on some).</summary>
         private static Table NewMember(Script script, string id, bool done, string region)
         {
             var row = new Table(script);

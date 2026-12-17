@@ -183,6 +183,7 @@ namespace FFXU.Tests
             // every thunder member done: the two thunder primers, the two primers' friends, Dark Ixion and the
             // lightning streak (the record already has a 210 best)
             svc.SetU32(16, 0x03ff_ffff); // primers: every one
+            for (int at = 22; at <= 24; at++) svc.SetByte(at, 0x7f); // celestial weapons: all seven held
             for (int at = 36; at < 44; at++) svc.SetByte(at, (byte)(svc.Record[at] | 0x80)); // dark aeons: all eight beaten
             svc.SetByte(26, 1); // Penance beaten
             svc.SetU16(32, 0x03ff); // jecht spheres: all ten placed
@@ -193,6 +194,33 @@ namespace FFXU.Tests
             svc.SetNav(3, 24, 9, 263);
             EnterNavMap(host);
             Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("Nothing left in this region."));
+        }
+
+        /// <summary>A member sits under its own row and under every other row its pieces lie in (the API's
+        /// <c>also</c>): the lane gave each celestial weapon one row, so a crest or sigil in another region was never
+        /// listed there.</summary>
+        [Test]
+        public void CompletionistNavWindowListsAMemberUnderEveryRowItsPiecesLieIn()
+        {
+            var host = LoadCompletionist(out var mod, out var svc);
+            svc.NavActive = true;
+            // Kimahri's weapon and crest are on Mt. Gagazet (list row 22), his sigil in the desert (row 18)
+            svc.SetNav(22, 24, 14, 278);
+            EnterNavMap(host);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the weapon's row");
+
+            svc.SetNav(18, 24, 11, 216);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Bikanel Island"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the sigil's row, through also");
+
+            // the Thunder Plains (row 15): none of Kimahri's pieces, but one of Lulu's
+            svc.SetNav(15, 24, 9, 263);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the sigil's row, through also");
         }
 
         /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's
