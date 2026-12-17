@@ -22,7 +22,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float _MaxDistance;
 
     struct CoverAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
-    struct CoverVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; };
+    struct CoverVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1; float3 colour : TEXCOORD2; float nearKeep : TEXCOORD3; };
 
     float CoverGreenMask(float3 c)
     {
@@ -50,7 +50,8 @@ Shader "Hidden/FFXU/Look/FloraCover"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
-        fade *= FloraViewFade(b.position, 5.0 * b.scale); // lane B295: never fills the camera's view (meshes <= 5.4 tall)
+        // Lane B531: no shrink near the camera; only a near-plane dither (placement keeps the path clear).
+        float nearKeep = FloraNearKeep(b.position, 5.0 * b.scale);
 
         float sc = b.scale * fade * alive;
         float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
@@ -73,6 +74,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
         rgb = FoliageShade(rgb, world, normalize(ln), weight, b.seed, 1, .52, .62);
 
         o.world = world;
+        o.nearKeep = nearKeep;
         o.uv = isTuft ? float2(-1, 0) : i.uv;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
@@ -83,6 +85,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float4 CoverFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float3 atlasCol = float3(1, 1, 1);
         if (i.uv.x >= 0)
         {
@@ -101,6 +104,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float4 CoverDepthFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uv.x >= 0)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
@@ -111,6 +115,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float4 CoverDepthNormalsFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.uv.x >= 0)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
