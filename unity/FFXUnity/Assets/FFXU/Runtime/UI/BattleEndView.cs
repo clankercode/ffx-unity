@@ -148,6 +148,9 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal EmptyResultsSkip SkipEmpty = BattleData.Shared.EmptySkip;
         private readonly Func<int, bool> _skipTap;
+        // Lane B536: the exchange skip's log namer, made once (a method group here would allocate every frame:
+        // the results' frames in battle and in the results allocate nothing)
+        private readonly Func<int, WonGearCard.Record, string?> _wonGearName;
         /// <summary>
         /// Lane B411 review: the tap the results' seam is given while a script page (a dialogue, a yes/no) is up: none.
         /// The game's message windows read Confirm themselves (a page turned, a choice taken), so neither skip's Confirm,
@@ -235,6 +238,8 @@ namespace FFXU.Runtime.UI
         private float _appliedNoGearH = -1f, _appliedNoGearO = -1f, _appliedHeldRowH = -1f;
         private float _appliedTrayH = -1f, _appliedTrayM = -1f, _appliedTrayO = -1f, _appliedGridScale = -1f, _lastGridMaxW;
         private float _appliedExchange = -1f, _appliedSpoilsH = -1f;
+        // Lane B536: the Stolen card's text as last painted, so its fade with the exchange columns repaints only on a change
+        private int _appliedStolenKey = -1;
         private float _appliedFullH = -1f, _appliedFullM = -1f, _appliedFullO = -1f, _appliedFullTextO = -1f;
         private float _appliedDoneO = -1f, _appliedBackO = -1f;
         private readonly bool[] _rowSeen = new bool[ResultsModel.MaxMembers];
@@ -288,6 +293,8 @@ namespace FFXU.Runtime.UI
         internal VisualElement ApSectionElement => _apSection;
         internal VisualElement SpoilsElement => _spoils;
         internal VisualElement GilSectionElement => _gilSection;
+        /// <summary>Lane B536 review: the gil+items columns the exchange cross-fade fades (the gil card rides this).</summary>
+        internal VisualElement NormalColumnsElement => _normalCols;
         internal VisualElement HeldColumnElement => _heldColumn;
         internal VisualElement ModelsTrayElement => _modelsTray;
         internal VisualElement HintElement => _hintRow;
@@ -595,6 +602,7 @@ namespace FFXU.Runtime.UI
         {
             // Lane B402: the skip's Confirm goes the way a click's does, and never under the Esc/Settings menu
             _skipTap = scan => Ui.Instance is not { Pause: { Blocking: true } } && SendTap(scan);
+            _wonGearName = WonGearName;
             CountFollow.Legacy = GameSettings.Flag("results-legacy");
             var safe = BattleLayout.Container(root);
             // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
@@ -663,6 +671,8 @@ namespace FFXU.Runtime.UI
             // the exchange replaces the gil and item pages, as the game's does (the AP rows stay)
             _heldColumn = Column(_leftPane, "Equipment held", out _heldTitle);
             _heldColumn.AddToClassList("br-col-held");
+            // Lane B536: Equipment held and Equipment won are the exchange's own cards (<see cref="ExchangeCards"/>)
+            _heldColumn.AddToClassList(ExchangeCards.InExchangeClass);
             _heldColumn.usageHints = UsageHints.DynamicTransform;
             _above = More(_heldColumn, -1);
             _heldListRow = Box(_heldColumn, "br-held-list-row");
@@ -695,6 +705,7 @@ namespace FFXU.Runtime.UI
 
             _gearColumn = Column(_spoils, "Equipment won", out _wonTitle);
             _gearColumn.AddToClassList(GearColumnClass);
+            _gearColumn.AddToClassList(ExchangeCards.InExchangeClass);
             _gearBox = Box(_gearColumn, "br-gear-box");
             _gear = ui.Menu(_gearBox, "spoils-gear");
             _gear.HoverSelects = false;
@@ -870,7 +881,18 @@ namespace FFXU.Runtime.UI
             _autoSkipInput.Sync(GameHost.Instance, AutoSkipHolds(autoSkip, gameOpen, Ui.Instance is { Pause: { Blocking: true } }));
             // Lane B402: fully empty results (most flees) stay hidden; the skip taps Confirm through the game's own waits
             var skipTap = page ? NoTap : _skipTap;
-            if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, view.StolenCount, skipTap, autoSkip)) open = false;
+            // Lane B536: with the gear full, the skip reads the won gear's marks (the same records the spoils page
+            // shows) so it can leave the exchange by Select when every won piece is for sale; refreshed here, ahead
+            // of this frame's Render, or the decision would lag a frame behind the state it answers
+            int wonCount = 0;
+            if (autoSkip && e.GearFull)
+            {
+                // B536 review: only this frame's fresh read judges the skip — a count remembered from an earlier
+                // read (the last results', say) over records it no longer holds would leave the exchange on stale gear
+                wonCount = GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0;
+            }
+            if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, view.StolenCount, skipTap, autoSkip,
+                    EquipmentMarksStore.Current, UserSettings.Current.AutoMarkGear, _gearRecords, wonCount, _wonGearName)) open = false;
             long openingStart = 0;
             if (open != _open)
             {
@@ -886,8 +908,14 @@ namespace FFXU.Runtime.UI
                 {
                     // Lane B411: one line per results that auto battle's skip went through, for the checks' logs
                     if (Staged == null && SkipEmpty.AutoTappedStates != 0)
+                    {
                         UnityEngine.Debug.Log("ffx results: auto battle tapped Confirm at " + TappedStatesText(SkipEmpty.AutoTappedStates)
                             + "; open for " + unchecked(s.Update - _openedUpdate) + " game updates");
+                        // Lane B536: one line when the exchange was left without a swap, naming the pieces left behind
+                        if (SkipEmpty.ExchangeSkipped)
+                            UnityEngine.Debug.Log("ffx results: auto battle left the gear exchange (every won piece for sale); left behind: "
+                                + (SkipEmpty.LeftBehindText ?? ""));
+                    }
                     _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
                     _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
                     _gearRecordCount = _heldRecordCount = 0;
@@ -1610,7 +1638,10 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _stolenLines.Count; i++) if (_stolenLines[i].Item == 0) _stolenOrder.Add(_stolenLines[i]);
             (_stolenLines, _stolenOrder) = (_stolenOrder, _stolenLines);
             _stolenTotal = _stolenLines.Count;
-            Ui.Show(_stolenBox, _stolenTotal > 0);
+            // Lane B536: the Stolen card is not part of the exchange (<see cref="ExchangeCards"/>): while the
+            // lists are swapped it hides like gil and items (display here, faded with them in ApplyAnimatedStyles),
+            // and it comes back when the page leaves the exchange
+            Ui.Show(_stolenBox, _stolenTotal > 0 && ExchangeCards.Shows(_exchange, _stolenBox));
         }
 
         /// <summary>
@@ -1980,6 +2011,21 @@ namespace FFXU.Runtime.UI
         internal EquipmentMark WonGearMarkAt(int row) => (uint)row < (uint)_gearMarks.Count ? _gearMarks[row] : EquipmentMark.None;
         internal ushort WonGearRowId(int row) => (uint)row < (uint)_gearIds.Count ? _gearIds[row] : (ushort)0;
         internal string WonGearRowName(int row) => (uint)row < (uint)_gearNames.Count ? _gearNames[row] : "";
+
+        /// <summary>Lane B536, for the skip's log line: the name of the won record <paramref name="index"/> ("" before the spoils page has named it).</summary>
+        private string WonGearName(int index, WonGearCard.Record record)
+        {
+            for (int row = 0; row < _gearIds.Count; row++)
+            {
+                if (_gearIds[row] == record.Id)
+                {
+                    string name = WonGearRowName(row);
+                    if (name.Length > 0) return name;
+                }
+            }
+            _ = index;
+            return "";
+        }
         internal int HeldRecordCount => _heldRecordCount;
         /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
         internal void HoverGearRowForTest(int row) { _hoverRow = row; SyncDetails(); }
@@ -2964,6 +3010,28 @@ namespace FFXU.Runtime.UI
                 _appliedExchange = exLayout;
                 StageHeldColumn(staged);
                 _leftPane.style.flexGrow = 2f - exLayout;
+                float fadeOut = Math.Clamp(exLayout * 2f, 0f, 1f);
+                // Lane B536: every spoils card the exchange does not use (<see cref="ExchangeCards"/>) goes out with
+                // gil and items: the Stolen card, a child of the spoils row, fades and slides with _normalCols, then
+                // hides; the swap itself stays animated, never a display snap
+                // B536 review: the fade rides the exchange column animation, so it must not re-show the card at
+                // opacity 1 when _exchange is up but no exchange columns were ever started (no held rows read):
+                // there is no cross-fade to ride, and the card hides with the other non-exchange cards, as
+                // RenderStolen already decided
+                bool stolenShows = _stolenTotal > 0 && !(_exchange && !_lastExchangeForAnim);
+                // an int key, not a string: formatting one here would allocate on every applied frame
+                int stolenKey = stolenShows ? _stolenTotal * 1001 + (int)(fadeOut * 1000f) : 0;
+                if (stolenKey != _appliedStolenKey)
+                {
+                    _appliedStolenKey = stolenKey;
+                    if (stolenShows)
+                    {
+                        Ui.Show(_stolenBox, true);
+                        _stolenBox.style.opacity = 1f - fadeOut;
+                        _stolenBox.style.translate = new StyleTranslate(new Translate(new Length(-10f * fadeOut), new Length(0f)));
+                    }
+                    else if (Shown(_stolenBox)) Ui.Show(_stolenBox, false);
+                }
                 if (exLayout < 0.5f)
                 {
                     float fade = exLayout * 2f;
@@ -2981,6 +3049,8 @@ namespace FFXU.Runtime.UI
                     Ui.Show(_heldColumn, true);
                     _heldColumn.style.opacity = fade;
                     _heldColumn.style.translate = new StyleTranslate(new Translate(new Length(10f * (1f - fade)), new Length(0f)));
+                    // past the half the Stolen card is gone with the columns it no longer stands with
+                    if (stolenShows && Shown(_stolenBox)) Ui.Show(_stolenBox, false);
                 }
             }
 
@@ -3221,8 +3291,9 @@ namespace FFXU.Runtime.UI
                 float gilColH = colChrome + titleH + 46f + 36f + (gilCounting ? CountedLineH + 4f : 0f);
                 want = Math.Max(gilColH, Math.Max(itemsColH, gearColH));
             }
-            // Lane B461: the stolen card asks for its rows too (as many as it lists), like the other columns
-            want = Math.Max(want, StolenCardHeight(Math.Min(_stolenTotal, MaxStolenRows)));
+            // Lane B461: the stolen card asks for its rows too (as many as it lists), like the other columns;
+            // Lane B536: in the exchange it is hidden (<see cref="ExchangeCards"/>), so it asks nothing
+            if (!exchangeCols) want = Math.Max(want, StolenCardHeight(Math.Min(_stolenTotal, MaxStolenRows)));
             return Math.Min(want, maxSpoils);
         }
 
@@ -3292,6 +3363,8 @@ namespace FFXU.Runtime.UI
             _appliedTrayH = _appliedTrayM = _appliedTrayO = _appliedGridScale = -1f;
             _lastGridMaxW = 0f;
             _appliedExchange = _appliedSpoilsH = -1f;
+            // Lane B536: pair the stolen fade's key with the exchange reset above, so a fresh open repaints it
+            _appliedStolenKey = -1;
             _appliedFullH = _appliedFullM = _appliedFullO = _appliedFullTextO = -1f;
             _stolenKey = -1;
             _stolenRowsShown = 0;
