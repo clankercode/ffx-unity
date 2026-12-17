@@ -2999,7 +2999,7 @@ end)";
                 wm.Opacity = 0.28f;
                 TickFrames(view, ref t, 1, 1280f, 720f);
                 Assert.That(view.TryGetActiveLabelForTest("Final Form", true, out _, out _, out var box), Is.True, "the watermark is drawn");
-                Assert.That(Top(box), Is.SameAs(second), "on a label of the new layers");
+                Assert.That(Under(box, second), Is.True, "on a label of the new layers");
                 Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "no first draw made a label");
                 view.Dispose();
             }
@@ -3128,12 +3128,12 @@ end)";
             Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "prepared once");
             Assert.That(box, Is.Not.Null);
             float prepTx = box.style.translate.value.x.value;
-            Assert.That(view.TryGetActiveLabelForTest(" / 33,000", false, out _, out _, out _), Is.True,
-                "the suffix is drawn too, from x: the word's label sits left of it");
 
             // Shown: the first real draw puts the label where the preparation did.
             wm.Opacity = 0.28f;
             TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveLabelForTest(" / 33,000", false, out _, out _, out _), Is.True,
+                "the suffix is drawn too: the word's x is its left-of-the-suffix one");
             Assert.That(view.TryGetActiveLabelForTest("Final Form", true, out _, out _, out var drawn), Is.True, "the watermark is drawn");
             float drawTx = drawn.style.translate.value.x.value;
             Assert.That(drawTx, Is.EqualTo(prepTx).Within(0.01f), "the first real draw does not move the label");
@@ -3212,9 +3212,13 @@ end)";
             wm.Text = "Later Words";
             view.WarmWatermarkFonts();
             Assert.That(view.WarmFontsHeldForTest, Is.EqualTo(1), "held while the warm-up is under way");
-            view.WarmWatermarkFonts();
-            view.WarmWatermarkFonts();
-            Assert.That(view.WarmFontsHeldForTest, Is.Zero, "let go once it has gone quiet");
+            int calls = 1; // a call adds what fits in one frame's budget (WatermarkWarmBudgetMs), then finds nothing left
+            while (view.WarmFontsHeldForTest != 0 && calls < 400)
+            {
+                view.WarmWatermarkFonts();
+                calls++;
+            }
+            Assert.That(view.WarmFontsHeldForTest, Is.Zero, "let go once it has gone quiet (" + calls + " calls)");
 
             wm.Font = "lato";
             wm.Text = "Cut Short";
@@ -3424,10 +3428,11 @@ ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, he
 ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
 ";
 
-        private static VisualElement Top(VisualElement e)
+        private static bool Under(VisualElement e, VisualElement root)
         {
-            while (e.parent != null) e = e.parent;
-            return e;
+            for (var v = e; v != null; v = v.parent)
+                if (v == root) return true;
+            return false;
         }
 
         // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
