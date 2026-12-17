@@ -228,6 +228,10 @@ namespace FFXU.Runtime.SelfTests
                 case "clip-pad":
                     yield return RunClipPad(host, ui, timeout);
                     break;
+                case "lists":
+                case "lists-steps":
+                    yield return RunLists(host, ui, timeout);
+                    break;
                 default:
                     Finish(false, $"unknown --selftest-shop mode '{_mode}'");
                     break;
@@ -700,6 +704,190 @@ namespace FFXU.Runtime.SelfTests
             bool ok = sounded == (moved ? 1 : 0);
             if (!ok) _csBad++;
             Debug.Log($"ffx selftest shop cursor-sound: press {name}: displayed {fromDisp}->{toDisp}, game {fromGame}->{toGame} ({Math.Abs(toGame - fromGame)} rows), taps {fed}, cursor sounds played {sounded} dropped {muted}: {(ok ? "ok" : "OFF")}");
+        }
+
+        /// <summary>
+        /// Lane B509: the Sell list's pages and the marked batch's time. Pages to both ends with the game's page keys
+        /// (the shop draws the game's own rows, so its pages are FFXU's), then sells marked rows one by one, timing
+        /// each row and telling the rows whose walk scrolled the window from the others. <c>lists-steps</c> walks the
+        /// old way (Up / Down only) for the before number. Developer saves only: it sells gear.
+        /// </summary>
+        private IEnumerator RunLists(GameHost host, Ui ui, double timeout)
+        {
+            bool steps = _mode == "lists-steps";
+            ShopDriver.PagesEnabled = !steps;
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+            var shop = ui.Shop;
+            shop.ClickTabForTest(1);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.InputReady, "lists SellList");
+            if (_done) yield break;
+            if (!shop.State.IsWeaponShop)
+            { Finish(false, "expected weapon shop, but opened item shop"); yield break; }
+            yield return WaitSeconds(0.3);
+
+            // 1. both ends with the game's own page keys
+            const int l2 = 0xc9, r2 = 0xd1;
+            int rows = shop.State.ListVisible;
+            int last = Math.Max(0, shop.State.ListCount - rows);
+            Debug.Log($"ffx selftest shop lists: Sell list {shop.State.ListCount} rows, {rows} drawn, first {shop.State.ListFirst}, cursor {shop.State.ListCursor}");
+            if (last > 0)
+            {
+                double began = Time.realtimeSinceStartupAsDouble;
+                int downs = 0;
+                while (downs < 60 && shop.State.ListFirst < last)
+                {
+                    int from = shop.State.ListFirst;
+                    yield return PageTap(shop, r2);
+                    if (_done) yield break;
+                    downs++;
+                    if (shop.State.ListFirst == from) break;
+                }
+                yield return WaitSeconds(0.2);
+                bool atBottom = downs > 0 && shop.State.ListFirst == last
+                    && shop.State.ListCursor >= last && shop.State.ListCursor < last + rows;
+                double downSeconds = Time.realtimeSinceStartupAsDouble - began;
+                Debug.Log($"ffx selftest shop lists: {(atBottom ? "PASS" : "FAIL")} page down: {downs} taps, {downSeconds:F2} s ({downSeconds / Math.Max(1, downs):F2} s a tap), first {shop.State.ListFirst} of {last}, cursor {shop.State.ListCursor}");
+                if (!atBottom)
+                { Finish(false, $"page down stopped at first {shop.State.ListFirst} of {last}, cursor {shop.State.ListCursor}"); yield break; }
+
+                began = Time.realtimeSinceStartupAsDouble;
+                int ups = 0;
+                while (ups < 60 && shop.State.ListFirst > 0)
+                {
+                    int from = shop.State.ListFirst;
+                    yield return PageTap(shop, l2);
+                    if (_done) yield break;
+                    ups++;
+                    if (shop.State.ListFirst == from) break;
+                }
+                yield return WaitSeconds(0.2);
+                bool atTop = ups > 0 && shop.State.ListFirst == 0 && shop.State.ListCursor >= 0 && shop.State.ListCursor < rows;
+                double upSeconds = Time.realtimeSinceStartupAsDouble - began;
+                Debug.Log($"ffx selftest shop lists: {(atTop ? "PASS" : "FAIL")} page up: {ups} taps, {upSeconds:F2} s ({upSeconds / Math.Max(1, ups):F2} s a tap), first {shop.State.ListFirst}, cursor {shop.State.ListCursor}");
+                if (!atTop)
+                { Finish(false, $"page up stopped at first {shop.State.ListFirst}, cursor {shop.State.ListCursor}"); yield break; }
+            }
+            else
+            {
+                Debug.Log("ffx selftest shop lists: PASS pages: the list fits one page");
+            }
+
+            // 2. a marked batch: every third sellable row from the twelfth, 37 rows, so each sale walks on and the
+            //    first walk is far (a smaller inventory: every second row, then each row)
+            var store = EquipmentMarksStore.Current;
+            store.ClearAll();
+            yield return WaitSeconds(0.1);
+            var sell = shop.State.Sell;
+            var gear = new List<int>();
+            for (int i = 0; i < sell.Count; i++)
+            {
+                var e = sell[i];
+                if (!e.IsEmpty && e.IsGear && e.Sellable && !e.Equipped) gear.Add(i);
+            }
+            int markFrom = Math.Min(11, gear.Count / 4), step = 3;
+            if (gear.Count - markFrom < step * 37) step = 2;
+            if (gear.Count - markFrom < step * 37) step = 1;
+            int planned = 0;
+            for (int k = markFrom; k < gear.Count && planned < 37; k += step, planned++)
+            {
+                var e = sell[gear[k]];
+                store.SetMark(GearIdentity.FromShopEntry(in e), EquipmentMark.ForSale);
+            }
+            Debug.Log($"ffx selftest shop lists: {sell.Count} rows, {gear.Count} sellable, {planned} marked for sale ({(step == 1 ? "each row" : step == 2 ? "every second row" : "every third row")} from row {markFrom + 1})");
+            if (planned < 10)
+            {
+                store.ClearAll();
+                Finish(false, $"only {planned} rows could be marked ({sell.Count} rows, {gear.Count} sellable): the check needs a batch");
+                yield break;
+            }
+            yield return WaitSeconds(0.15);
+            int gil0 = (int)shop.State.Gil;
+            int cursor0 = shop.State.ListCursor;
+            shop.ClickSellMarkedForTest();
+            yield return WaitSeconds(0.25);
+            double start = Time.realtimeSinceStartupAsDouble;
+            shop.ConfirmOwnModalForTest(true);
+            yield return WaitUntil(() => shop.Driver.SellingBatch, "lists: the batch started");
+            if (_done) yield break;
+
+            var scrolled = new List<double>();
+            var plain = new List<double>();
+            const int scanUp = 0xc8, scanDown = 0xd0;
+            int sold = 0, rowFirst = shop.State.ListFirst, pageRows = 0;
+            int rowCursor = shop.State.ListCursor, firstAtRow = shop.State.ListFirst;
+            bool rowScrolled = false;
+            int keysAtRow = (int)(GameInput.PressesSent[l2] + GameInput.PressesSent[r2]);
+            int stepsAtRow = (int)(GameInput.PressesSent[scanUp] + GameInput.PressesSent[scanDown]);
+            double lastSale = start, firstSale = -1;
+            double deadline = start + 150.0;
+            // the counters at the frame before a sale: the driver plans the next walk in the frame a sale lands, so
+            // that frame's counters already hold the next walk's first tap
+            int keysPrev = keysAtRow, stepsPrev = stepsAtRow;
+            while (shop.Driver.SellingBatch && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                yield return null;
+                if (shop.State.ListFirst != rowFirst)
+                {
+                    rowScrolled = true;
+                    rowFirst = shop.State.ListFirst;
+                }
+                int nowSold = shop.Driver.BatchSoldCount;
+                int keys = (int)(GameInput.PressesSent[l2] + GameInput.PressesSent[r2]);
+                int stepTaps = (int)(GameInput.PressesSent[scanUp] + GameInput.PressesSent[scanDown]);
+                if (nowSold == sold)
+                {
+                    keysPrev = keys;
+                    stepsPrev = stepTaps;
+                    continue;
+                }
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (keysPrev != keysAtRow) pageRows++;
+                // one line a row: its time, the taps of its walk, the window and the cursor before and after it
+                Debug.Log($"ffx selftest shop lists: row {sold + 1}: {now - lastSale:F3} s, {stepsPrev - stepsAtRow} steps,"
+                    + $" {keysPrev - keysAtRow} page keys, first {firstAtRow}->{shop.State.ListFirst}, cursor {rowCursor}->{shop.State.ListCursor}");
+                keysAtRow = keysPrev;
+                stepsAtRow = stepsPrev;
+                rowCursor = shop.State.ListCursor;
+                firstAtRow = shop.State.ListFirst;
+                keysPrev = keys;
+                stepsPrev = stepTaps;
+                (rowScrolled ? scrolled : plain).Add(now - lastSale);
+                if (firstSale < 0) firstSale = now - start;
+                sold = nowSold;
+                lastSale = now;
+                rowScrolled = false;
+            }
+
+            double total = lastSale - start;
+            bool done = !shop.Driver.SellingBatch && sold == planned && shop.State.Gil > gil0 && shop.State.Page == ShopPage.SellList
+                && scrolled.Count > 0;
+            if (done && planned < 37)
+                Debug.Log($"ffx selftest shop lists: WARN the batch is {planned} rows, not 37: the inventory has {gear.Count} sellable rows");
+            double Mean(List<double> xs)
+            {
+                double sum = 0;
+                foreach (double x in xs) sum += x;
+                return xs.Count == 0 ? 0 : sum / xs.Count;
+            }
+            string timing = $"{(steps ? "Up/Down steps" : "fewest taps")}: {sold} of {planned} rows in {total:F2} s"
+                + $" ({(sold > 0 ? total / sold : 0):F3} s a row), first sale after {firstSale:F2} s from cursor {cursor0};"
+                + $" rows whose walk scrolled the window {scrolled.Count} x {Mean(scrolled):F3} s, the others {plain.Count} x {Mean(plain):F3} s;"
+                + $" page keys on {pageRows} rows";
+            Debug.Log($"ffx selftest shop lists: {(done ? "PASS" : "FAIL")} batch {timing}; gil {gil0}->{shop.State.Gil}");
+            store.ClearAll();
+            if (!done)
+            { Finish(false, $"the batch sold {sold} of {planned} rows (page {shop.State.Page})"); yield break; }
+            yield return CloseShopViaCancel(host, ui);
+            if (_done) yield break;
+            Finish(true, timing);
+        }
+
+        /// <summary>One tap of the game's page key on the shop's list, then the time its scroll takes.</summary>
+        private IEnumerator PageTap(FFXU.Runtime.UI.Shop.ShopView shop, int scan)
+        {
+            shop.Driver.TapOnPage(scan, shop.State, Time.realtimeSinceStartupAsDouble);
+            yield return WaitSeconds(0.7);
         }
 
         private IEnumerator RunClipMouse(GameHost host, Ui ui, double timeout)

@@ -135,6 +135,14 @@ and config source files):
   ([bloc97/Anime4K](https://github.com/bloc97/Anime4K)),
   copyright (c) 2019-2021 bloc97, MIT License.
 
+## Ambient occlusion
+
+`StableSSAO.shader` includes Unity's `SSAO.hlsl` and `Random.hlsl` and uses
+passes from `ScreenSpaceAmbientOcclusion.shader` in the Universal and Core
+Render Pipeline packages, copyright © 2020 Unity Technologies ApS,
+[Unity Companion License](https://unity.com/legal/licenses/unity-companion-license).
+The package sources are not bundled in this repository.
+
 ## Anti-aliasing
 
 `unity/FFXUnity/Assets/FFXU/Runtime/Look/AntiAliasing/` integrates two

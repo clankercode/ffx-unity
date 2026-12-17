@@ -45,6 +45,10 @@ namespace FFXU.Runtime.RoomMap
             && (Instance._picture == null || (Instance._picture.style.display != DisplayStyle.None
                 && Instance._picture.resolvedStyle.display != DisplayStyle.None));
 
+        /// <summary>The player turned the minimap off in the settings (lane B526 review: a mod window under it must not keep
+        /// the place of a minimap that is not coming back). False while no map view exists.</summary>
+        internal static bool MinimapSettingOff => Instance != null && !Instance.Settings.Enabled;
+
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
         private const float NearLift = 9, FarLift = 34;
@@ -326,7 +330,8 @@ namespace FFXU.Runtime.RoomMap
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
             // (lane B444: nor in a scene the game holds through a hidden walker, a recorded sphere's playback)
-            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && FindPlayer(actors!);
+            bool hasPlayer = field && FindPlayer(actors!);
+            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && hasPlayer;
             _available = available;
             _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 
@@ -349,7 +354,10 @@ namespace FFXU.Runtime.RoomMap
             _wasActive = _state.Active;
             Hold(game, menu);
 
-            bool wanted = available && (settings.Enabled || _state.Active);
+            // Lane B526: the passive picture follows ShowsMinimap (field + player + setting), not control:
+            // a field event that takes control (talks, lightning strikes) keeps the minimap where it was.
+            // Opening/clicking the room map still goes through `available` above.
+            bool wanted = ShowsMinimap(s, menu, hasPlayer, settings.Enabled, SceneHold.Holds) || _state.Active && available;
             _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
             if (!available && !_state.Active) _snap = true;
             if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings, menu); return; }
@@ -449,6 +457,11 @@ namespace FFXU.Runtime.RoomMap
         /// sphere (Home's primer room, among others) the machine rests at 0x14, with no screen, until the next save or
         /// load, and the map stayed hidden in every room after it (lane B297).
         /// </summary>
+        /// <summary>Lane B526: whether the passive minimap picture shows this frame. Unlike opening the room
+        /// map, it needs no player control — only a field room, a player to centre on, and the setting.</summary>
+        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn, bool sceneHeld = false)
+            => FieldAllows(s, menu) && hasPlayer && settingsOn && !sceneHeld; // (review: a held scene hides the game's minimap on purpose)
+
         internal static bool FieldAllows(Snapshot s, bool menu)
         {
             var w = s.World;
@@ -1186,8 +1199,7 @@ namespace FFXU.Runtime.RoomMap
                     if (host != null)
                     {
                         host.HoldPause(PauseOwner, true, out refused);
-                        // a hold the game did not take is let go, so the map asks again next time it opens
-                        if (refused) host.HoldPause(PauseOwner, false);
+                        // lane B520 item 1: GameHost took a refused hold back itself, so the map asks again next time
                     }
                     if (refused && !_pauseRefused)
                     {

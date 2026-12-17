@@ -787,6 +787,23 @@ namespace FFXU.Modding
             if (dt <= 0.0) return body + slot.Offset;
             slot.LastTime = gameTime;
 
+            // Lane B533: a settled head far from the held offset is not the swing the envelope exists for
+            // (the first samples at battle entry come from the spawn pose, and the drift cap then crawls
+            // the plate back over seconds — seen at the top of the screen for the Ice Flan). A real
+            // rise/fall is at most ~the height; beyond twice it, start again on the raw head.
+            if ((offset - slot.Offset).magnitude > h * 2f)
+            {
+                slot.Offset = offset;
+                slot.Moving = false;
+                slot.Fast = false;
+                slot.Head = 0;
+                slot.Count = 1;
+                _ringOffset[battler * RingSize] = offset;
+                _ringTime[battler * RingSize] = gameTime;
+                slot.LastSample = gameTime;
+                return rawHead;
+            }
+
             int baseIndex = battler * RingSize;
             if (gameTime - slot.LastSample >= SampleSpacing)
             {

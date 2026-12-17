@@ -12,7 +12,7 @@ namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed partial class GameHost : MonoBehaviour
+    public sealed partial class GameHost : MonoBehaviour, Cameras.IFreeCamPauseHost
     {
         public static GameHost? Instance { get; private set; }
         public FfxGame? Game { get; private set; }
@@ -228,6 +228,8 @@ namespace FFXU.Runtime
                     foreach (var (name, value) in GameSettings.SpeedUpEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
+                    // --audio-log (diagnostics, lane B517): the native media command log (FFX_AUDIO_LOG=1); says each soundtrack bank switch
+                    if (GameSettings.Flag("audio-log")) Environment.SetEnvironmentVariable("FFX_AUDIO_LOG", "1");
                     // --selftest-input-speed / --selftest-hold-repeat / --input-trace (diagnostics, lane B333/B359): per-update pad trace
                     if (GameSettings.Flag("selftest-input-speed") || GameSettings.Flag("selftest-hold-repeat") || GameSettings.Flag("input-trace"))
                         Environment.SetEnvironmentVariable("FFXU_INPUT_TRACE", "1");
@@ -387,9 +389,8 @@ namespace FFXU.Runtime
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
-                    bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
-                        || (UI.Ui.Instance?.Pause?.Blocking ?? false)
-                        || RoomMap.MapView.Active || StateOverlay.FullOpen;
+                    bool inputBlocked = GameInput.NavigationBlocked(_focused, StartupPackPending, _captors.Count,
+                        UI.Ui.Instance?.Pause?.Blocking ?? false, RoomMap.MapView.Active, StateOverlay.FullOpen, GameInput.HoldAll);
                     UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
                     // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
                     bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
@@ -627,17 +628,27 @@ namespace FFXU.Runtime
         internal PauseHolds PauseHolds => _pausers;
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
-        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the set of
-        /// owners changed. Every view that pauses goes through this (lane B31: F12's "Pause updates" and the room map too);
-        /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
+        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the ask
+        /// changed the set of owners (true also for a hold the game refused: the host takes that back at once, so
+        /// nothing stays counted, and <paramref name="refused"/> says it was). Every view that pauses goes through this
+        /// (lane B31: F12's "Pause updates" and the room map too); only the self-tests and benchmarks, which run alone,
+        /// call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
+        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
+        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
+        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
+        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {
             refused = false;
             bool changed = _pausers.Set(owner, on, out bool flip);
             if (flip && Game != null && Started) refused = !Game.SetPaused(on);
+            // lane B520 item 1: a hold the game refused is taken back here, in this one place (the owner counted
+            // above while the game would not pause stays counted otherwise, and every holder used to let go itself)
+            if (on && refused) _pausers.Set(owner, false, out _);
             return changed;
         }
 

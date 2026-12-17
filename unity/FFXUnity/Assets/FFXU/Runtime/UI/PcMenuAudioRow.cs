@@ -17,7 +17,7 @@ namespace FFXU.Runtime.UI
         internal readonly VisualElement Root;
         private readonly Button _speaker;
         private readonly VisualElement _cone;
-        private readonly Slider _slider;
+        private readonly PcMenuSlider _slider;
         private readonly Label _value;
         private readonly Func<float> _read;
         private readonly Func<bool> _readMuted;
@@ -28,6 +28,8 @@ namespace FFXU.Runtime.UI
         internal float Level => _read();
         internal bool Muted => _readMuted() || _read() <= 0;
         internal string ValueText => _value.text;
+        /// <summary>The row's shared slider (tests and the live self-test).</summary>
+        internal PcMenuSlider Slider => _slider;
 
         /// <param name="write">Receives the level (0..1) and the mute state whenever either changes.</param>
         internal PcMenuAudioRow(VisualElement parent, string name, Func<float> read, Func<bool> muted, Action<float, bool> write)
@@ -49,16 +51,19 @@ namespace FFXU.Runtime.UI
             slash.AddToClassList("pc-speaker-slash");
             _speaker.Add(body); _speaker.Add(_cone); _speaker.Add(slash);
             Root.Add(_speaker);
-            _slider = new Slider(0, 1) { pageSize = 0.05f };
+            _slider = new PcMenuSlider();
             _slider.AddToClassList("pc-audio-slider");
-            _slider.RegisterValueChangedCallback(e => Set(e.newValue, false));
+            _slider.Dragged = pos => Set(pos, false); // applies live, like the old slider's change callback
+            _slider.ReadEntryText = EntryText;
+            _slider.CommitEntryText = CommitEntryText;
+            _slider.CancelledEntry = Refresh;
             Root.Add(_slider);
-            _value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+            _value = new Label { enableRichText = false };
             _value.AddToClassList("pc-audio-value");
             Root.Add(_value);
-            // Lane B182 (owner 2026-12-09): the wheel anywhere over the row (the slider, its name or its value) steps
-            // it like Left/Right, up = louder; the Settings page under it doesn't scroll.
-            Root.RegisterCallback<WheelEvent>(OnWheel);
+            _slider.BindValueLabel(_value); // a click on the value opens the entry field in its place
+            // Lane B526 (owner 2026-12-17): no wheel handler — the wheel scrolls the Settings page and never
+            // changes a slider (supersedes B182's wheel-steps-the-row).
             FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
             Refresh();
@@ -67,6 +72,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Disabled until its channel exists (keyboard and pad skip it); the reason shows as the value.</summary>
         internal void SetAvailable(bool available, string reason)
         {
+            if (_slider.Editing) _slider.CancelEntry(); // no entry open on a row that just went away
             _enabled = available;
             Root.SetEnabled(available);
             Root.EnableInClassList("ui-row-disabled", !available);
@@ -80,23 +86,6 @@ namespace FFXU.Runtime.UI
             float next = Mathf.Clamp01(Mathf.Round((_read() + direction * 0.05f) * 20) / 20);
             if (_readMuted() && direction > 0) next = Mathf.Max(next, 0.05f);
             Set(next, false);
-        }
-
-        /// <summary>The mouse wheel over the row: one 5 % step per notch, up = louder (the same step as Left/Right).
-        /// The event stops here so the page under it doesn't scroll too.</summary>
-        private void OnWheel(WheelEvent e)
-        {
-            if (Wheel(e.delta.y)) e.StopPropagation();
-        }
-
-        /// <summary>One wheel notch of <paramref name="deltaY"/>: a step, or nothing for a sideways scroll. True when it
-        /// was taken (a disabled row still takes it, so the page doesn't scroll from under the pointer).</summary>
-        internal bool Wheel(float deltaY)
-        {
-            int direction = WheelStep(deltaY);
-            if (direction == 0) return false;
-            Step(direction);
-            return true;
         }
 
         /// <summary>Wheel delta to a step: up (negative y in UI Toolkit) is +1, down is -1, none is 0.</summary>
@@ -120,11 +109,39 @@ namespace FFXU.Runtime.UI
             Refresh();
         }
 
+        /// <summary>The level as the value field shows it when it opens: whole percent, no sign.</summary>
+        private string EntryText() =>
+            Mathf.RoundToInt(Mathf.Clamp01(_read()) * 100f).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>Enter in the value field: the parsed level applies at once and unmutes (like any drag or step).
+        /// Text the row cannot parse leaves the value as it was.</summary>
+        internal void CommitEntryText(string text)
+        {
+            float? level = ParsePercent(text);
+            if (level == null) { Refresh(); return; }
+            Set(level.Value, false);
+        }
+
+        /// <summary>A typed level: a bare number of 1 or less is a fraction ("0.5"), anything larger (or with a
+        /// trailing %) a percent ("50", "50%"); clamped 0..1 and snapped to a whole percent, like the other rows'
+        /// typed values.</summary>
+        internal static float? ParsePercent(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string s = text.Trim();
+            bool percent = s.EndsWith("%", StringComparison.Ordinal);
+            if (percent) s = s.Substring(0, s.Length - 1).Trim();
+            if (!float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out float f) || float.IsNaN(f) || float.IsInfinity(f) || f < 0f) return null;
+            if (percent || f > 1f) f /= 100f;
+            return Mathf.Clamp01(Mathf.Round(f * 100f) / 100f);
+        }
+
         internal void Refresh()
         {
             float level = _read();
             bool muted = Muted;
-            _slider.SetValueWithoutNotify(level);
+            _slider.SetPosition(level);
             _slider.EnableInClassList("pc-audio-muted", muted);
             _speaker.EnableInClassList("pc-audio-speaker-muted", muted);
             if (_enabled) Ui.Text(_value, muted ? MutedText : Percent[Mathf.Clamp(Mathf.RoundToInt(level * 100), 0, 100)]);

@@ -308,6 +308,84 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void DesertRoomsShowACactuarElsewhereAChocobo()
+        {
+            // Lane B526 (owner 2026-12-17): in Sanubia (bika*) the autosave sprite is a little cactuar instead.
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            indicator.SetRoomForTest("bika02");
+            indicator.Tick(10.0, 13.0);
+            Assert.That(indicator.DesertForTest, Is.True, "bika02 is desert");
+            Assert.That(indicator.SheetForTest, Is.Not.Null);
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Cactuar"), "desert sheet is the cactuar");
+            var desertSheet = indicator.SheetForTest;
+            indicator.SetRoomForTest("azit03");
+            indicator.Tick(20.0, 23.0);
+            Assert.That(indicator.DesertForTest, Is.False);
+            Assert.That(indicator.SheetForTest, Is.Not.SameAs(desertSheet), "field sheet differs");
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Chocobo"));
+            // Text mode unchanged in the desert
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Text;
+            indicator.SetRoomForTest("bika01");
+            indicator.Tick(30.0, 33.0);
+            Assert.That(indicator.Root.Q("autosave-text").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [Test]
+        public void TheRoomPathPicksTheCactuarOnlyInBikaRoomsAndSameLevelWorksNothingTwice()
+        {
+            // Lane B526 review: the host feeds the level path each tick; only bika* rooms are desert, and a repeated
+            // path does no work (no string made per tick).
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            foreach (var (level, desert) in new[]
+            {
+                ("/map/bika/bika02/", true), ("/map/bika/bika02/", true), ("/map/kino/kino07/", false),
+                ("/map/bika/bika01/", true), (null, false), ("", false), ("/map/besa/besa01/", false),
+            })
+            {
+                indicator.SetLevel(level);
+                Assert.That(indicator.DesertForTest, Is.EqualTo(desert), $"level '{level}'");
+            }
+            Assert.That(AutosaveChocobo.IsDesertRoom("bikaXX"), Is.True);
+            Assert.That(AutosaveChocobo.IsDesertRoom("bkia01"), Is.False);
+            Assert.That(AutosaveChocobo.IsDesertRoom(null), Is.False);
+        }
+
+        [Test]
+        public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline()
+        {
+            var pixels = AutosaveCactuarSprite.BuildPixels();
+            Assert.That(pixels.Length, Is.EqualTo(AutosaveCactuarSprite.SheetWidth * AutosaveCactuarSprite.SheetHeight));
+            for (int f = 0; f < AutosaveCactuarSprite.FrameCount; f++)
+            {
+                int xOff = f * AutosaveCactuarSprite.FrameWidth, green = 0, dark = 0, opaque = 0, diff = 0;
+                for (int y = 0; y < AutosaveCactuarSprite.FrameHeight; y++)
+                for (int x = 0; x < AutosaveCactuarSprite.FrameWidth; x++)
+                {
+                    var c = pixels[y * AutosaveCactuarSprite.SheetWidth + xOff + x];
+                    if (c.a > 200) { opaque++; if (c.g > 100 && c.g > c.r + 20 && c.g > c.b + 20) green++; if (c.r < 70 && c.g < 70 && c.b < 50) dark++; }
+                    if (f > 0) { var p = pixels[y * AutosaveCactuarSprite.SheetWidth + (f - 1) * AutosaveCactuarSprite.FrameWidth + x]; if (Math.Abs(c.r - p.r) + Math.Abs(c.g - p.g) + Math.Abs(c.a - p.a) > 24) diff++; }
+                }
+                Assert.That(opaque, Is.GreaterThan(1500), $"frame {f} silhouette");
+                Assert.That(green, Is.GreaterThan(900), $"frame {f} green cactus");
+                Assert.That(dark, Is.GreaterThan(150), $"frame {f} outline");
+                if (f > 0) Assert.That(diff, Is.GreaterThan(120), $"frame {f} animates");
+            }
+            string preview = Environment.GetEnvironmentVariable("FFXU_CACTUAR_PREVIEW");
+            if (!string.IsNullOrEmpty(preview))
+            {
+                var tex = new Texture2D(AutosaveCactuarSprite.SheetWidth, AutosaveCactuarSprite.SheetHeight, TextureFormat.RGBA32, false);
+                try { tex.SetPixels32(pixels); tex.Apply(false, false); Directory.CreateDirectory(Path.GetDirectoryName(preview)); File.WriteAllBytes(preview, tex.EncodeToPNG()); }
+                finally { UnityEngine.Object.DestroyImmediate(tex); }
+            }
+        }
+
+        [Test]
         public void SpriteSheetHasOriginalAnimatedChibiFramesWithDarkOutlineAndWarmYellowFill()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();

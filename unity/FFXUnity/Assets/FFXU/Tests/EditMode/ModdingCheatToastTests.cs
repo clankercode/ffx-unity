@@ -599,6 +599,7 @@ namespace FFXU.Tests
             ["not while a save is written or loaded"] = "save in progress",
             ["not during a room change"] = "room is changing",
             ["not during a cutscene or while the menu is locked"] = "cutscene / menu locked",
+            ["not during a blitzball game"] = "blitzball running",
             // the game's jobs
             ["the front line must keep at least one member"] = "front line needs 1+",
             ["the game refused the party swap"] = "party swap refused",
@@ -623,6 +624,7 @@ namespace FFXU.Tests
                 || reason == "the scan failed: the saves folder cannot be read")
                 return mod == "Primer Helper";
             if (reason == "not during a cutscene or while the menu is locked"
+                || reason == "not during a blitzball game"
                 || reason == "the front line must keep at least one member"
                 || reason == "the game refused the party swap"
                 || reason == "the game refused moving to reserve"

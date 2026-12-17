@@ -326,6 +326,68 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [Test]
+        public void AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes()
+        {
+            // Owner report hiku05 (build 229): "the feathers on her back are still rotated wrongly and clipping through her
+            // here. We fixed it for her in other situations already". The menus hung every chain straight down; the field
+            // keeps a spray authored out and up in its authored shape (WeddingFeathersKeepTheirShapeAndStayOutOfTheArm).
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null);
+                Assert.IsNotNull(figure.Chains, "the spray is driven");
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Vector3 authored = (tip.position - spray.position).normalized;
+                figure.AfterPose(0f);
+                for (int f = 1; f <= 120; f++) figure.AfterPose(f / 60f);
+                Assert.Less(Vector3.Angle(authored, (tip.position - spray.position).normalized), 35f,
+                    "a menu figure keeps the spray's authored shape, as the field does");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void AWrappedIdleClockStepsTheSpraysAcrossTheSeam()
+        {
+            // Review B511: the chooser poses a member on its idle's clock taken modulo the loop's length, so at every
+            // turn of the loop the clock goes back. AfterPose took that for a cut and re-seeded the chains at their
+            // authored rest: a spray that had settled a few degrees under its own weight jumped back and swung out again,
+            // once per loop. A pose across the seam is one ordinary step, the same as the next frame's step from the same
+            // state; the same pose without the loop's length is a cut, and that is visible.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Transform root = b.Root.transform;
+                Vector3 Aim() => root.InverseTransformDirection(tip.position - spray.position).normalized;
+                const float dt = 1f / 60f;
+                // Nearly a second still (the chains settle on their rest), the pose clock at the loop's last frame.
+                void Settle()
+                {
+                    root.position = Vector3.zero;
+                    root.rotation = Quaternion.identity;
+                    figure.AfterPose(0f);
+                    for (int f = 1; f <= 59; f++) figure.AfterPose(f * dt);
+                }
+                Settle();
+                figure.AfterPose(1f); // an ordinary step on
+                Vector3 stepped = Aim();
+                Settle();
+                figure.AfterPose(0f, 1f); // the loop's first frame: across the seam
+                float seam = Vector3.Angle(stepped, Aim());
+                Assert.Less(seam, 0.05f, $"a step across the seam is the same step as any other (differs by {seam:F3})");
+                Settle();
+                figure.AfterPose(0f); // the same pose without the loop's length: a cut
+                float cut = Vector3.Angle(stepped, Aim());
+                Assert.Greater(cut, 0.5f, $"a cut re-seeds the spray at its rest, {cut:F2} degrees from where it had settled");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         /// <summary>The rig map the importer writes for c121: one chain per feather spray, rooted at the waist joint.</summary>
         private static (Body Body, RigMap Map) WeddingBothSprays()
         {
@@ -688,6 +750,159 @@ namespace FFXU.Tests.EditMode
             return b;
         }
 
+        /// <summary>Lane B514: the mean and largest swing of a panel's links from hanging straight down (degrees).</summary>
+        private static (float Mean, float Max) PanelSwing(Body b, int[] panel)
+        {
+            float sum = 0f, max = 0f;
+            for (int j = 0; j + 1 < panel.Length; j++)
+            {
+                float a = Vector3.Angle(Vector3.down, b.Bones[panel[j + 1]].position - b.Bones[panel[j]].position);
+                sum += a;
+                max = Mathf.Max(max, a);
+            }
+            return (sum / (panel.Length - 1), max);
+        }
+
+        /// <summary>
+        /// Lane B514: runs the dress panel for <paramref name="seconds"/> with both legs striding (a run on the spot)
+        /// while the root moves as <paramref name="rootAt"/> says. Returns the panel's mean swing from hanging, averaged
+        /// over the frames from <paramref name="from"/> seconds on, and the largest single link swing among them.
+        /// </summary>
+        private static (float Avg, float Max) RunPanel(float speed, float seconds, float from, System.Func<float, Vector3> rootAt)
+        {
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], lll = b.ByName[CanonicalRig.LeftLowerLeg];
+                Transform rul = b.ByName[CanonicalRig.RightUpperLeg], rll = b.ByName[CanonicalRig.RightLowerLeg];
+                float dt = speed / 60f;
+                b.Root.transform.position = rootAt(0f);
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float sum = 0f, max = 0f;
+                int n = 0;
+                for (float t = dt; t <= seconds; t += dt)
+                {
+                    float ph = 2f * Mathf.PI * t / 0.7f;
+                    lul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                    lll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    rul.localRotation = Quaternion.Euler(-32f * Mathf.Sin(ph), 0f, 0f);
+                    rll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph + 1.54f)), 0f, 0f);
+                    b.Root.transform.position = rootAt(t);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < from) continue;
+                    var (mean, linkMax) = PanelSwing(b, panel);
+                    sum += mean;
+                    max = Mathf.Max(max, linkMax);
+                    n++;
+                }
+                return (sum / Mathf.Max(1, n), max);
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>Lane B514: the same panel striding on the spot, for comparison (the legs alone swing it this much).</summary>
+        private static float OnTheSpot(float speed) => RunPanel(speed, 3f, 0.5f, t => Vector3.zero).Avg;
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelStaysDrapedWhileSheRuns(float speed)
+        {
+            // Owner report 1625_hiku20 (B514): the wedding dress's back streams out behind her in one long sheet. The
+            // cloth's damper braked each link against the air at its whole world speed: at her field run (30 units/s)
+            // that was seven times gravity, so the train flew out behind her (mean swing 52-54 deg against 26-28 deg for
+            // the same stride on the spot). Rule: a draped chain damps against the body it hangs from; running it swings
+            // no more than the same stride on the spot, give or take a trail.
+            float spot = OnTheSpot(speed);
+            var (avg, max) = RunPanel(speed, 3f, 0.5f, t => new Vector3(0f, 0f, -30f * t));
+            TestContext.WriteLine($"x{speed}: running mean swing {avg:F1} deg (on the spot {spot:F1}), largest link {max:F1}");
+            Assert.Less(avg, spot + 8f, $"x{speed}: the panel flies out behind her while she runs ({avg:F1} vs {spot:F1} deg)");
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelStaysDrapedRunningIntoAWall(float speed)
+        {
+            // Owner report 1625_hiku20 (B514): she runs into the cabin's side wall at an angle; the game stops her going
+            // in and slides her along it at part of her speed while the run keeps striding. Braked against the air, the
+            // sideways slide flung the train out (mean swing 37-44 deg against 26-28 on the spot). Rule: the cloth
+            // follows the body's real motion (the slide), so it swings no more than the stride on the spot.
+            float spot = OnTheSpot(speed);
+            var (avg, max) = RunPanel(speed, 3f, 1.25f, t =>
+                t < 1f ? new Vector3(0f, 0f, -30f * t) : new Vector3(20f * (t - 1f), 0f, -30f));
+            TestContext.WriteLine($"x{speed}: at the wall mean swing {avg:F1} deg (on the spot {spot:F1}), largest link {max:F1}");
+            Assert.Less(avg, spot + 6f, $"x{speed}: the panel swings out while she runs along a wall ({avg:F1} vs {spot:F1} deg)");
+        }
+
+        /// <summary>
+        /// Lane B514: the dress panel standing then running (root along -z at 30 units/s) over a flat walk floor at
+        /// <paramref name="floorY"/> when <paramref name="withFloor"/>. Returns the lowest joint seen after the first
+        /// frame and the floor contacts counted.
+        /// </summary>
+        private static (float Lowest, int Contacts) PanelOverFloor(bool withFloor, float floorY, float speed)
+        {
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            if (withFloor)
+            {
+                var tris = new[]
+                {
+                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, -400f), new Vector3(400f, floorY, 400f),
+                    new Vector3(-400f, floorY, -400f), new Vector3(400f, floorY, 400f), new Vector3(-400f, floorY, 400f),
+                };
+                FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
+            }
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], lll = b.ByName[CanonicalRig.LeftLowerLeg];
+                Transform rul = b.ByName[CanonicalRig.RightUpperLeg], rll = b.ByName[CanonicalRig.RightLowerLeg];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float lowest = float.PositiveInfinity;
+                int contacts = 0;
+                for (float t = dt; t <= 4f; t += dt)
+                {
+                    // two seconds standing, then two running
+                    float run = Mathf.Max(0f, t - 2f);
+                    float ph = 2f * Mathf.PI * run / 0.7f;
+                    float a = run > 0f ? 1f : 0f;
+                    lul.localRotation = Quaternion.Euler(a * 32f * Mathf.Sin(ph), 0f, 0f);
+                    lll.localRotation = Quaternion.Euler(-a * (55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    rul.localRotation = Quaternion.Euler(-a * 32f * Mathf.Sin(ph), 0f, 0f);
+                    rll.localRotation = Quaternion.Euler(-a * (55f + 55f * Mathf.Sin(ph + 1.54f)), 0f, 0f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -30f * run);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    contacts += cloth.LastFloorContacts;
+                    foreach (int j in panel) lowest = Mathf.Min(lowest, b.Bones[j].position.y);
+                }
+                return (lowest, contacts);
+            }
+            finally
+            {
+                Object.DestroyImmediate(b.Root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressHemRestsOnTheWalkFloorAndTrails(float speed)
+        {
+            // Owner report 1617_hiku02 (B514): in a painted 2D room the wedding dress hung below the floor (the room's
+            // floor is only its walk mesh, which cloth never met). Rule: a draped chain's joints stay on or above the
+            // walk floor under the character, standing and running; the hem lies on it (it trails) rather than
+            // stopping short. The same panel without the floor goes below it (this body's hem hangs to about y 0.9).
+            const float floorY = 1.4f;
+            var (bare, _) = PanelOverFloor(false, floorY, speed);
+            Assert.Less(bare, floorY - .2f, "the panel's hem must reach below this floor for the test to mean anything");
+            var (lowest, contacts) = PanelOverFloor(true, floorY, speed);
+            TestContext.WriteLine($"x{speed}: lowest joint {lowest:F3} over a floor at {floorY} (without it {bare:F3}), {contacts} contacts");
+            Assert.GreaterOrEqual(lowest, floorY - .02f, $"x{speed}: the hem went through the walk floor");
+            Assert.Greater(contacts, 0, $"x{speed}: the hem never touched the floor (it stopped short)");
+        }
+
         [Test]
         public void ADrapeFarAboveTheLegsRunsNoLegTests()
         {
@@ -877,5 +1092,24 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
+
+        [Test]
+        public void APoseOfAMenuFigureAllocatesNothing()
+        {
+            // Review B511: the chooser, the reserve portraits and the loading pool pose their figures several times a
+            // second, and a pose steps the figure's chains. Neither may allocate.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Assert.That(figure.Chains, Is.Not.Null, "the figure has chains, so its pose steps some");
+                float t = 0f;
+                const float dt = 1f / 60f;
+                FFXU.Tests.Allocations.None("a pose of a menu figure", () => { figure.AfterPose(t); t += dt; });
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
     }
 }

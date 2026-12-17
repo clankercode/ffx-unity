@@ -5,6 +5,7 @@ mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and t
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
+mod arena_names; // lane B506 (arena-helper): the keeper screens' area/group names from help/mon_boku
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
@@ -17,6 +18,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completionist; // lane B400 (completionist): read-only completion state for Lua API 44
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
@@ -64,6 +66,7 @@ mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
+mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original music switch
 mod map_jump; // lane B66 (room-warp)
 mod room_flags; // lane B445 (room-flags): save-byte flags that gate a room's doors, gates and lifts
 mod media;
@@ -72,6 +75,7 @@ mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
+mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles (m202/m255 shared storage)
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)

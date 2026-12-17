@@ -28,7 +28,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     float _FoliageGrassDebug; // global: 1 draws every clump, magenta (--foliage-grass-debug)
 
     struct GrassAttributes { float3 p:POSITION; };
-    struct GrassVaryings { float4 clip:SV_POSITION; float3 world:TEXCOORD0; float3 colour:TEXCOORD1; };
+    struct GrassVaryings { float4 clip:SV_POSITION; float3 world:TEXCOORD0; float3 colour:TEXCOORD1; float nearKeep:TEXCOORD2; };
 
     // 1 on green and yellow-green vegetation (hue 56-118 deg, soft ramp 46-56 & 118-128, sat > ~.18), 0 on dirt/sand/cyan.
     // Keep in step with FoliageGrass.GreenMask.
@@ -63,7 +63,8 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
         fade *= fade * (3 - 2 * fade);
-        fade *= FloraViewFade(b.position, 6.0); // lane B295: never fills the camera's view (clumps <= 7.3 tall)
+        // Lane B531: no shrink near the camera; only a near-plane dither (placement keeps the path clear).
+        float nearKeep = FloraNearKeep(b.position, 6.0);
 
         // the blade: 1.5-4.5 units tall (15-45 cm), taller along path edges and rocks (edge boost), 3-6 cm wide
         float edgeScale = 1 + saturate(b.edge) * .62;
@@ -88,6 +89,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         if (_FoliageGrassDebug > .5) rgb = float3(1, 0, 1);
 
         o.world = world;
+        o.nearKeep = nearKeep;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
         // a collapsed clump: outside the clip volume, so nothing rasterises
@@ -98,6 +100,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     float4 GrassFrag(GrassVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float depth = -TransformWorldToView(i.world).z;
         float3 c = i.colour * FfxuMapShadow(i.colour, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
@@ -105,10 +108,11 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         return saturate(float4(OutputColour(c), 1));
     }
 
-    float4 GrassDepthFrag(GrassVaryings i) : SV_Target { RoomSceneryClip(i.clip); return 0; }
+    float4 GrassDepthFrag(GrassVaryings i) : SV_Target { RoomSceneryClip(i.clip); FloraNearDitherClip(i.nearKeep, i.clip); return 0; }
     float4 GrassDepthNormalsFrag(GrassVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         return FfxuEncodeDepthNormal(i.world, float3(0, 1, 0));
     }
     ENDHLSL
