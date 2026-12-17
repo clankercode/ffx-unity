@@ -1,9 +1,9 @@
--- Save Editor (FFXU's own Lua mod, API 39; slices 1, 2 and 4):
+-- Save Editor (FFXU's own Lua mod, API 47; slices 1, 2, 4 and 5):
 -- Edits the running game's save block (g_SaveData, written by the next in-game save); never edits .dat files on disk.
 -- Sections are organized so later slices (attributes, gear, items/key items/primers, blitzball) add sections cleanly.
 -- Edit sections declare `cheats = true` so Esc › Mods keeps them collapsed and greyed while "Allow cheat mods" is off.
 -- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() / items() / key_items() / primers() / stats() /
--- abilities() only on load, map_loaded, edit callback, Refresh, or a click in the slice 2 or slice 4 window.
+-- abilities() / blitzball() only on load, map_loaded, edit callback, Refresh, or a click in the slice 2, 4 or 5 window.
 
 local DEFAULT_PARTY = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local RONSO_FIRST = 0x3068
@@ -960,6 +960,382 @@ ffxu.menu.row("attributes", "Attributes · Abilities · Overdrive", {
   description = "Edits the running game's save block (saved on your next in-game save).",
 })
 
+-- ---- Slice 5 (API 47, lane B518): blitzball players: levels, tech slots, learned and equipped techs ------------------
+-- A window over the game as slices 2 and 4: team tabs (Aurochs first, then the other five, then the free agents), the
+-- team's players, then the picked player's level, learned techs and five equipped slots. One edit at a time: each
+-- ffxu.cheats call is answered by the native side, which owns every rule (level 1..99, slot count from the level the
+-- game's way, only learned techs in slots inside the count) and refuses with a toast that says why. Names are the
+-- game's own text (ffxu.data.blitz_player_name / blitz_team_name / blitz_tech_name), cached until the next map loads.
+local BLITZ_WINDOW = "save-editor-blitzball"
+local BLITZ_AUROCHS, BLITZ_FREE, BLITZ_TEAMS = 5, 0xff, 6
+local BLITZ_TECH_FIRST, BLITZ_TECH_LAST, BLITZ_SLOTS = 1, 60, 5
+local BLITZ_LEVEL_MIN, BLITZ_LEVEL_MAX = 1, 99
+local BLITZ_TEAM_ORDER = { BLITZ_AUROCHS, 0, 1, 2, 3, 4, BLITZ_FREE }
+local blitz = { open = false, team = BLITZ_AUROCHS, player = nil, view = "learn", slot = 0, gen = 0, players = {}, data = nil }
+local blitz_busy = false -- one edit at a time: the next press waits for the edit's answer
+local blitz_player_names, blitz_team_names, blitz_tech_names = {}, {}, {}
+local blitz_edited -- set below refresh(): re-reads every section and draws the window
+local draw_blitz
+
+local function blitz_player_label(id)
+  local name = blitz_player_names[id]
+  if name == nil then
+    name = ffxu.data.blitz_player_name(id)
+    blitz_player_names[id] = name or false
+  end
+  return name or ("Player " .. tostring(id))
+end
+
+local function blitz_team_label(id)
+  local name = blitz_team_names[id]
+  if name == nil then
+    name = ffxu.data.blitz_team_name(id)
+    blitz_team_names[id] = name or false
+  end
+  return name or (id == BLITZ_FREE and "Free agents" or ("Team " .. tostring(id)))
+end
+
+local function blitz_tech_label(id)
+  local name = blitz_tech_names[id]
+  if name == nil then
+    name = ffxu.data.blitz_tech_name(id)
+    blitz_tech_names[id] = name or false
+  end
+  return name or ("Tech " .. tostring(id))
+end
+
+local function blitz_edit(fn)
+  if blitz_busy then return end
+  blitz_busy = true
+  if not fn() then
+    blitz_busy = false
+    draw_blitz()
+  end
+end
+
+local function blitz_answered(result)
+  blitz_busy = false
+  blitz_edited()
+end
+
+local function pick_blitz_team(team)
+  if blitz.team == team or blitz_busy then return end
+  blitz.team = team
+  blitz.player = nil
+  blitz.slot = 0
+  draw_blitz()
+end
+
+local function pick_blitz_player(id)
+  if blitz.player == id or blitz_busy then return end
+  blitz.player = id
+  blitz.slot = 0
+  draw_blitz()
+end
+
+-- Review B518: each handler gets the player (and slot) its cards were drawn for. A redraw is a task that starts next
+-- frame, so a click just after a player or slot pick lands on the old cards; it acts on what those cards showed.
+local function step_blitz_level(p, step)
+  if p == nil or blitz_busy then return end
+  local target
+  if step == "min" then target = BLITZ_LEVEL_MIN
+  elseif step == "max" then target = BLITZ_LEVEL_MAX
+  else target = clamp(p.level + tonumber(step), BLITZ_LEVEL_MIN, BLITZ_LEVEL_MAX) end
+  if target == p.level then return end
+  blitz_edit(function()
+    return ffxu.cheats.save_set_blitz_level(p.player, target, blitz_answered)
+  end)
+end
+
+local function toggle_blitz_tech(p, tech)
+  if p == nil or blitz_busy then return end
+  local learned = false
+  for _, t in ipairs(p.learned) do
+    if t == tech then learned = true end
+  end
+  blitz_edit(function()
+    return ffxu.cheats.save_set_blitz_tech_learned(p.player, tech, not learned, blitz_answered)
+  end)
+end
+
+local function equip_blitz_tech(p, slot, tech)
+  if p == nil or blitz_busy then return end
+  if p.equipped[slot + 1] == tech then return end
+  blitz_edit(function()
+    return ffxu.cheats.save_set_blitz_equipped(p.player, slot, tech, blitz_answered)
+  end)
+end
+
+local function clear_blitz_slot(p, slot)
+  if p == nil or blitz_busy then return end
+  if p.equipped[slot + 1] == 0 then return end
+  blitz_edit(function()
+    return ffxu.cheats.save_set_blitz_equipped(p.player, slot, 0, blitz_answered)
+  end)
+end
+
+draw_blitz = function()
+  if not blitz.open then return end
+  blitz.gen = blitz.gen + 1
+  local gen, team_id, view = blitz.gen, blitz.team, blitz.view
+  local slot = clamp(blitz.slot, 0, BLITZ_SLOTS - 1)
+  -- The draw is a task, a slice a frame (as slices 2 and 4): a newer draw supersedes an older one between slices.
+  local ok, reason = ffxu.task(function()
+    local data = ffxu.save.blitzball()
+    local by_id, team_lists = {}, {}
+    if data then
+      for _, t in ipairs(data.teams) do
+        local rows = {}
+        for _, p in ipairs(t.players) do
+          by_id[p.player] = p
+          rows[#rows + 1] = p
+        end
+        team_lists[t.team] = { team = t.team, size = t.size, players = rows }
+      end
+      local free = {}
+      for _, p in ipairs(data.free_agents) do
+        by_id[p.player] = p
+        free[#free + 1] = p
+      end
+      team_lists[BLITZ_FREE] = { team = BLITZ_FREE, size = #free, players = free }
+    end
+    blitz.players = by_id
+    blitz.data = data
+    ffxu.yield()
+    if blitz.gen ~= gen then return end
+
+    local items = {
+      { "text", "Blitzball players: levels, tech slots, learned and equipped techs. Edits reach the save block (saved on your next in-game save).", size = 14, color = "muted" },
+    }
+    if data == nil then
+      items[#items + 1] = { "text", "No game loaded yet: the Blitzball players appear while a save is running.", size = 14, color = "muted" }
+    else
+      local team_tabs = {}
+      for _, id in ipairs(BLITZ_TEAM_ORDER) do
+        team_tabs[#team_tabs + 1] = {
+          id = tostring(id),
+          label = blitz_team_label(id),
+          active = id == team_id,
+        }
+      end
+      items[#items + 1] = { "tabs", team_tabs, on_click = function(id)
+        pick_blitz_team(tonumber(id))
+      end }
+
+      local tl = team_lists[team_id]
+      local list = tl and tl.players or {}
+      local selected = 0
+      if #list > 0 then
+        local found = false
+        for i, p in ipairs(list) do
+          if p.player == blitz.player then found = true; selected = i end
+        end
+        if not found then
+          blitz.player = list[1].player
+          selected = 1
+        end
+      else
+        blitz.player = nil
+      end
+      local player = blitz.player ~= nil and by_id[blitz.player] or nil
+
+      local pcards = {}
+      for i, p in ipairs(list) do
+        local equipped_count = 0
+        for s = 1, BLITZ_SLOTS do
+          if p.equipped[s] ~= 0 then equipped_count = equipped_count + 1 end
+        end
+        pcards[#pcards + 1] = {
+          badge = "Lv " .. tostring(p.level),
+          badge_color = "accent",
+          title = blitz_player_label(p.player),
+          sub = string.format("slots %d/%d · %d learned · %d equipped", p.slots, p.max_slots, #p.learned, equipped_count),
+          highlight = i == selected,
+        }
+        if i % CHUNK == 0 then
+          ffxu.yield()
+          if blitz.gen ~= gen then return end
+        end
+      end
+      if #pcards > 0 then
+        items[#items + 1] = { "cards", pcards, id = "players", max_height = 140, selected = selected, on_select = function(row)
+          if list[row] then pick_blitz_player(list[row].player) end
+        end }
+      else
+        items[#items + 1] = { "text", "No players in this team.", size = 14, color = "muted" }
+      end
+
+      if player then
+        items[#items + 1] = { "text", string.format("%s · %s · %d players", blitz_player_label(player.player), blitz_team_label(team_id), #list), size = 15, color = "title" }
+        local equipped_names = {}
+        for s = 1, BLITZ_SLOTS do
+          local t = player.equipped[s]
+          equipped_names[#equipped_names + 1] = t ~= 0 and blitz_tech_label(t) or "-"
+        end
+        items[#items + 1] = { "row", "Level", string.format("%d (slots %d/%d)", player.level, player.slots, player.max_slots), id = "level", highlight = true }
+        items[#items + 1] = { "row", "Equipped", table.concat(equipped_names, " · "), id = "equipped" }
+        items[#items + 1] = { "text", "Level 1-99; the tech slot count follows the game's rule (0 below level 3, then 1 to 5 at levels 3, 7, 12, 20 and 30).", size = 14, color = "muted" }
+        items[#items + 1] = { "tabs", {
+          { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
+          { id = "+10", label = "+10" }, { id = "min", label = "Level 1" }, { id = "max", label = "Level 99" },
+        }, on_click = function(id) step_blitz_level(player, id) end }
+        items[#items + 1] = { "tabs", {
+          { id = "learn", label = "Learn / Forget", active = view == "learn" },
+          { id = "equipped", label = "Equipped", active = view == "equipped" },
+        }, on_click = function(id)
+          blitz.view = id
+          draw_blitz()
+        end }
+
+        if view == "learn" then
+          local equipped_at, learned = {}, {}
+          for s = 1, BLITZ_SLOTS do
+            local t = player.equipped[s]
+            if t ~= 0 then equipped_at[t] = s end
+          end
+          for _, t in ipairs(player.learned) do learned[t] = true end
+          local tcards = {}
+          for tech = BLITZ_TECH_FIRST, BLITZ_TECH_LAST do
+            local is_learned = learned[tech] == true
+            local at = equipped_at[tech]
+            local sub
+            if is_learned and at then
+              sub = "click to forget (clears equipped slot " .. at .. ")"
+            elseif is_learned then
+              sub = "click to forget"
+            else
+              sub = "click to learn"
+            end
+            tcards[#tcards + 1] = {
+              badge = is_learned and (at and ("Slot " .. at) or "Learned") or "-",
+              badge_color = is_learned and "accent" or nil,
+              title = blitz_tech_label(tech),
+              sub = sub,
+              muted = not is_learned,
+              highlight = is_learned,
+            }
+            if (tech - BLITZ_TECH_FIRST + 1) % CHUNK == 0 then
+              ffxu.yield()
+              if blitz.gen ~= gen then return end
+            end
+          end
+          items[#items + 1] = { "text", #player.learned == 0
+            and "No learned techs: click one below to learn it."
+            or string.format("%d learned. Click a tech to learn or forget it; forgetting one that is equipped clears its equipped slot.", #player.learned),
+            size = 14, color = "muted" }
+          items[#items + 1] = { "cards", tcards, id = "techs", max_height = 280, on_select = function(row)
+            toggle_blitz_tech(player, row) -- the card row is the tech id: cards are techs 1..60 in order
+          end }
+        else -- Equipped: the five slots, one at a time
+          local stabs = {}
+          for i = 0, BLITZ_SLOTS - 1 do
+            local t = player.equipped[i + 1]
+            stabs[#stabs + 1] = { id = "s" .. i, label = (i + 1) .. ": " .. (t ~= 0 and blitz_tech_label(t) or "-"), active = i == slot }
+          end
+          items[#items + 1] = { "tabs", stabs, on_click = function(id)
+            blitz.slot = tonumber(string.sub(id, 2))
+            draw_blitz()
+          end }
+          local current = player.equipped[slot + 1]
+          local past = slot >= player.slots
+          local note
+          if past then
+            note = string.format("Slot %d is past the slots in use (%d): raise the level to earn it (levels 3, 7, 12, 20, 30). A leftover tech can still be cleared.", slot + 1, player.slots)
+          elseif current ~= 0 then
+            note = string.format("Slot %d holds %s. Click another learned tech to swap it, or clear the slot.", slot + 1, blitz_tech_label(current))
+          else
+            note = string.format("Slot %d is empty. Click a learned tech to equip it.", slot + 1)
+          end
+          items[#items + 1] = { "text", note, size = 14, color = "muted" }
+          if current ~= 0 then
+            items[#items + 1] = { "button", "Clear Slot " .. (slot + 1), on_click = function() clear_blitz_slot(player, slot) end }
+          end
+          if not past then
+            local equipped_at = {}
+            for i = 0, BLITZ_SLOTS - 1 do
+              local t = player.equipped[i + 1]
+              if t ~= 0 then equipped_at[t] = i end
+            end
+            local equip_ids = player.learned
+            local ecards = {}
+            for i, tech in ipairs(equip_ids) do
+              local at = equipped_at[tech]
+              local sub
+              if at == slot then sub = "equipped here"
+              elseif at ~= nil then sub = "equipped in slot " .. (at + 1)
+              else sub = "click to equip in slot " .. (slot + 1) end
+              ecards[#ecards + 1] = {
+                badge = at == slot and "Here" or (at ~= nil and ("Slot " .. (at + 1)) or "-"),
+                badge_color = at == slot and "accent" or nil,
+                title = blitz_tech_label(tech),
+                sub = sub,
+                muted = at ~= nil,
+                highlight = at == slot,
+              }
+              if i % CHUNK == 0 then
+                ffxu.yield()
+                if blitz.gen ~= gen then return end
+              end
+            end
+            if #ecards == 0 then
+              items[#items + 1] = { "text", "No learned techs: learn one on the Learn / Forget tab first.", size = 14, color = "muted" }
+            else
+              items[#items + 1] = { "text", "Only learned techs can be equipped. Click one to put it in this slot.", size = 14, color = "muted" }
+              items[#items + 1] = { "cards", ecards, id = "equip", max_height = 240, on_select = function(row)
+                if equip_ids[row] then equip_blitz_tech(player, slot, equip_ids[row]) end
+              end }
+            end
+          end
+        end
+      end
+    end
+
+    ffxu.yield()
+    if blitz.gen ~= gen then return end
+    items[#items + 1] = { "button", "Close", on_click = function()
+      blitz.open = false
+      ffxu.ui.close(BLITZ_WINDOW)
+    end }
+    ffxu.ui.window(BLITZ_WINDOW, {
+      title = "Save Editor",
+      anchor = "center",
+      width = 460,
+      draggable = true,
+      collapsible = true,
+      show = "field",
+      items = items,
+    })
+  end)
+  if not ok then ffxu.log("Save Editor: could not start the blitzball draw: " .. tostring(reason)) end
+end
+
+local function open_blitz()
+  blitz.open = true
+  blitz.team = BLITZ_AUROCHS
+  blitz.player = nil
+  blitz.view = "learn"
+  blitz.slot = 0
+  draw_blitz()
+end
+
+ffxu.menu.section("blitzball", "Blitzball: Players & Techs", {
+  collapsed = false,
+  cheats = true,
+  description = "Every team's blitzball players, Aurochs first: levels (1-99), tech slots by the game's rule, learned techs and the five equipped slots, in a window.",
+})
+
+ffxu.menu.row("blitzball", "Blitzball · Players & Techs", {
+  {
+    id = "blitzball",
+    label = "Open",
+    fn = function() open_blitz() end,
+    description = "Each team's players (Aurochs first, then free agents): level, tech slots in use, equipped and learned techs. Raise a level, learn/forget a tech, equip slots (opens a window).",
+  },
+}, {
+  section = "blitzball",
+  description = "Edits the running game's save block (saved on your next in-game save); refused during a blitzball game.",
+})
+
 refresh = function()
   local party = ffxu.save.party()
   local ronso = ffxu.save.ronso()
@@ -974,6 +1350,7 @@ refresh = function()
   register_omega_rows(omega)
   if lists.open then draw_lists() end -- slice 4: an answered edit redraws its window
   if attr.open then draw_attr() end -- slice 2: the same for the attributes window
+  if blitz.open then draw_blitz() end -- slice 5: the same for the blitzball window
 end
 
 lists_edited = function()
@@ -984,11 +1361,16 @@ attr_edited = function()
   refresh()
 end
 
+blitz_edited = function()
+  refresh()
+end
+
 refresh()
 
 -- Refresh when a save loads, a room changes, a battle ends (e.g. Lancet), or Esc opens; no per-frame listener.
 ffxu.on("map_loaded", function()
   item_names, key_names = {}, {} -- the game's text can change with a load
+  blitz_player_names, blitz_team_names, blitz_tech_names = {}, {}, {}
   refresh()
 end)
 

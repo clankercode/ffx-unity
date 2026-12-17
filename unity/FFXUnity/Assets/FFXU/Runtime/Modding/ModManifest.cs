@@ -18,8 +18,10 @@ namespace FFXU.Modding
         // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map),
         // 38 B483 (walk-model-mod), 39 B484 (save-editor-2), 40 B487 (mod-authors), 41 B473 (mods-requests-2: the region's arena fiends),
         // 42 B485 (jecht-sphere-ten: the story's sphere, the list row), 43-45 other lanes (B400 completionist, B517
-        // soundtrack-toggle ...), 46 B516 (magic-urn-helper: the Magic Urn battles' live pick and outcome).
-        public const int CurrentApi = 47;
+        // soundtrack-toggle ...), 46 B516 (magic-urn-helper: the Magic Urn battles' live pick and outcome),
+        // 47 B518 (save-editor-5: the save editor's blitzball players: ffxu.save.blitzball, blitz names in ffxu.data and three save_set_blitz_* cheats),
+        // 48 B464 (autobattle-editor: the flow window item).
+        public const int CurrentApi = 48;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

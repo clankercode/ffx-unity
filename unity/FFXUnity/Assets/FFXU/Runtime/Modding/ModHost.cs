@@ -673,8 +673,8 @@ end";
             if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             if (m.Manifest.Api >= 37) Api37(m, ffxu); // lane B436 (33 B449's additions are in Api22 and the event gate)
             if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
-            // API 47 (lane B464): the "flow" window item needs nothing registered here; it is gated where a
-            // window's items are read (ModHost.Api47.cs), as the table item (API 35) is.
+            // API 48 (lane B464): the "flow" window item needs nothing registered here; it is gated where a
+            // window's items are read (ModHost.Api48.cs), as the table item (API 35) is.
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
