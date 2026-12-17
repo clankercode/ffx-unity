@@ -280,6 +280,7 @@ function show_nav(st, nav)
     end
   end
   if #rows == 0 then rows[1] = "Nothing left in this region." end
+  ffxu.log("nav " .. nav.region .. " rows " .. #rows .. ": " .. rows[1]) -- self-test/review evidence, once per region
   ffxu.ui.window(NAV, {
     title = "Left in " .. region_name(nav.region),
     show = "field",
