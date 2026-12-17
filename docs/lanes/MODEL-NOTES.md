@@ -20,3 +20,6 @@ at once. Rows note when a lane began on DeepSeek-Flash.
 
 | Lane | Size | Verdict | Fixes in review | Notes |
 |---|---|---|---|---|
+| B496 devboot-followups | small-medium (native + C#, 2 parts) | lead review: land with follow-ups | 0 | began on DeepSeek-Flash; red tests first for both parts (native + EditMode); live shadow 72919/72919; forgot `--mods` once and said so, kept both logs; clear report |
+| B500 release-checks-2 | small-medium (shell, release.sh) | glm54-medium review: land with follow-ups | 1 | began on DeepSeek-Flash; added a check the brief asked for, verified live on x-boss; a verdict regex that took `PASSING` as PASS (latent, reviewer fixed); one comment miscounted x-left slots |
+| B504 results-open-glass | medium (UI, BattleEndView) | lead review: land | 1 | began on DeepSeek-Flash; fail-first EditMode at two UI scales; live per-frame alpha clip both looks; missed that a close inside the fade-in jumped darker, fixed fail-first on request; thorough class audit of other panels |
