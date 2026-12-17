@@ -1,20 +1,25 @@
 // FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 45).
-// <c>--selftest-arena-helper=window|counter --devsave=108 --mods --assume-focus [--arena-shots=DIR]
+// <c>--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
 // [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]</c>: isolates the mod (copied with
-// <c>enabled = true</c>), starts on the airship NavMap (map 382, developer save 108) and:
+// <c>enabled = true</c>), starts on developer save 82 (the save B289's arena checks use), and:
 // <list type="bullet">
-// <item><c>window</c>: turns "Arena window" on, warps to Besaid village (map 17) and checks the
-// resizable window: drawn at its remembered place, resized through the host (460x420, then 220x160,
-// both over its 200x140 minimum), the Species and Creations tabs switching (each Active after its
-// click), and a Regions card opening the room's area's fiend list. Pictures <c>TAG-window-small</c>,
-// <c>-large</c>, <c>-small2</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
-// <item><c>counter</c>: turns "Region counter" on and checks it hidden on the NavMap (no region
-// there), drawn at Besaid, and its title changed after a warp to Mi'ihen Highroad (map 120). Pictures
-// <c>TAG-counter-hidden</c>, <c>-besaid</c>, <c>-mihen</c>.</item>
-// <item><c>--arena-cost=S</c> (either mode, after arriving at Besaid): S seconds each of the mode's
-// setting off, on, off, on — main-thread work minus waits, render thread and GPU (mean, p95, p99),
-// the mod's own frame time and allocations, and frame GC bytes. The A/B/A/B lines go to the log.</item>
+// <item><c>window</c>: turns "Arena window" on, warps to the Monster Arena (map 307 — the proven
+// hop of the <c>--selftest-arena</c> checks) and checks the resizable window: drawn at its
+// remembered place, resized through the host (460x420, then 220x160, both over its 200x140
+// minimum), the Species and Creations tabs switching (each Active after its click), and the first
+// Regions card opening a fiend list. Pictures <c>TAG-window-small</c>, <c>-large</c>,
+// <c>-small2</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
+// <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
+// room — hidden where the room lies outside the Area Conquest regions, else drawn with the
+// region's keeper-screen name: at the start room, at Mi'ihen Highroad (map 120, a region room),
+// and hidden again at the Monster Arena (map 307, outside the regions). Pictures
+// <c>TAG-counter-start</c>, <c>-region</c>, <c>-arena</c>.</item>
+// <item><c>--arena-cost=S</c> (either mode, after the first room's checks): S seconds each of the
+// mode's setting off, on, off, on — main-thread work minus waits, render thread and GPU (mean,
+// p95, p99), the mod's own frame time and allocations, and frame GC bytes. A/B/A/B lines to the log.</item>
 // </list>
+// Waits tap Confirm through open plain messages (arrival scenes' dialogs) and log where they are
+// every 5 s, so a room that holds the player past a scene says so instead of timing out blind.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -33,14 +38,14 @@ namespace FFXU.Modding
         private const string ModId = "arena-helper";
         private const string WindowId = "arena";
         private const string CounterId = "arena-counter";
-        private const int BesaidVillageMap = 17;   // bsvr0000 (RoomWarpSelfTest)
-        private const int MihenHighroadMap = 120;  // mihn07 (LookSwitchMeshSelfTest)
-        private const int NavMap = 382;            // the airship NavMap, devsave 108's room
+        private const int RegionMap = 120;  // mihn07 (Mi'ihen Highroad — the counter's first region room)
+        private const int ArenaMap = 307;   // nagi07 (the Monster Arena; B289's proven warp target)
 
         private string _mode = "";
         private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
         private int _costSeconds;
         private bool _forceClassic, _started, _finish;
+        private readonly SelfTestInput _input = new SelfTestInput();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -103,6 +108,8 @@ namespace FFXU.Modding
             StartCoroutine(Run(host));
         }
 
+        private void OnDestroy() => _input.Dispose();
+
         private string Tag => string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag;
 
         private static string Describe(ModRuntime mods)
@@ -138,30 +145,45 @@ namespace FFXU.Modding
             SelfTestExit.Quit(pass ? 0 : 1);
         }
 
-        /// <summary>Field control with the room loaded (optionally the map expected after a warp).</summary>
+        /// <summary>Field control with the room loaded (optionally the map expected after a warp).
+        /// Taps Confirm through open plain messages (arrival dialogs) and logs the state every 5 s.</summary>
         private IEnumerator WaitForField(ModRuntime mods, double deadline, int expectedMap)
         {
             double readySince = -1;
             uint lastUpdate = 0;
             double lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            double lastSay = 0, lastTap = 0;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, $"the field with player control never came: {Describe(mods)}"); yield break; }
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
-                if (GameHost.Instance?.View.Current is { } cur)
+                var fs = GameHost.Instance?.View.Current;
+                if (fs != null)
                 {
-                    if (cur.Update != lastUpdate) { lastUpdate = cur.Update; lastUpdateAt = now; }
+                    if (fs.Update != lastUpdate) { lastUpdate = fs.Update; lastUpdateAt = now; }
                     else if (now - lastUpdateAt > 5.0) { Finish(false, $"field wait stalled: no game update for 5 s (update {lastUpdate})"); yield break; }
                 }
-                if (GameHost.Instance?.View.Current is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                bool ready = fs != null && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
                     && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0
-                    && (expectedMap < 0 || fs.World.Map == expectedMap))
+                    && (expectedMap < 0 || fs.World.Map == expectedMap);
+                if (ready)
                 {
                     if (readySince < 0) readySince = now;
                     if (now - readySince > 1.2) yield break;
                 }
-                else readySince = -1;
+                else
+                {
+                    readySince = -1;
+                    if (fs != null && SelfTestProgress.HasOpenMessage(fs) && now - lastTap > 0.5)
+                    { lastTap = now; StartCoroutine(_input.Tap(UnityEngine.InputSystem.Key.Enter, 0.05)); }
+                    if (now - lastSay > 5.0)
+                    {
+                        lastSay = now;
+                        Debug.Log($"ffx selftest arena-helper: waiting for the field (map={fs?.World.Map ?? -1} "
+                            + $"control={fs?.World.PlayerControl} msgs={fs?.Messages.Count} battle={fs?.World.Battle} update={lastUpdate})");
+                    }
+                }
                 yield return null;
             }
         }
@@ -176,6 +198,48 @@ namespace FFXU.Modding
                 yield return null;
             }
             Finish(false, $"{windowId} never drew: {Describe(mods)}");
+        }
+
+        /// <summary>Waits until the room's region state has stopped moving (the version quiet for 1 s),
+        /// so the chip has had its arena_region_changed event by the time the check reads it.</summary>
+        private IEnumerator WaitForRegionSettled(ModRuntime mods)
+        {
+            int version = -1;
+            double changedAt = 0;
+            double until = Time.realtimeSinceStartupAsDouble + 15;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                int v = mods.State.ArenaRegionVersion;
+                if (v != version) { version = v; changedAt = Time.realtimeSinceStartupAsDouble; }
+                else if (Time.realtimeSinceStartupAsDouble - changedAt > 1.0) yield break;
+                yield return null;
+            }
+            Finish(false, $"the region state never settled: {Describe(mods)}");
+        }
+
+        /// <summary>The chip must match the C# truth at the current room: hidden where the room lies
+        /// outside the Area Conquest regions (or the arena list is unread), else drawn with the
+        /// region's keeper-screen name — the same rule counter.lua draws by.</summary>
+        private IEnumerator CheckCounter(ModRuntime mods, string where, string picture)
+        {
+            var st = mods.State;
+            string truth = st.ArenaKnown && st.ArenaRegionKnown && st.ArenaRegionArea >= 2
+                ? RegionName(st, st.ArenaRegionArea) : null;
+            string drawn = mods.DrawnTitle(ModId, CounterId);
+            if (truth == null && drawn != null)
+            { Finish(false, $"the counter drew '{drawn}' {where} where the state has no region: {Describe(mods)}"); yield break; }
+            if (truth != null && truth != drawn)
+            { Finish(false, $"the counter shows '{drawn}' {where}, the state says '{truth}': {Describe(mods)}"); yield break; }
+            Debug.Log($"ffx selftest arena-helper: counter {where}: {(drawn ?? "hidden")} "
+                + $"(area {st.ArenaRegionArea}, region known {st.ArenaRegionKnown}): {Describe(mods)}");
+            yield return Shot(picture);
+        }
+
+        /// <summary>The area's keeper-screen name, or the mod's structural "Area N" — counter.lua's rule.</summary>
+        private static string RegionName(ModState st, int area)
+        {
+            string? n = area >= 0 && area < st.ArenaAreaNames.Length ? st.ArenaAreaNames[area] : null;
+            return string.IsNullOrEmpty(n) ? $"Area {area}" : n;
         }
 
         private IEnumerator Run(GameHost host)
@@ -201,7 +265,8 @@ namespace FFXU.Modding
             yield return WaitForField(mods, deadline, -1);
             if (_finish) yield break;
             if (FFXU.Interop.FfxGame.MissingNative is { Length: > 0 } missing) { Finish(false, missing); yield break; }
-            Debug.Log($"ffx selftest arena-helper: start field ready (expect the NavMap, {Describe(mods)})");
+            int startMap = GameHost.Instance?.View.Current?.World.Map ?? -1;
+            Debug.Log($"ffx selftest arena-helper: start field ready (map {startMap}, {Describe(mods)})");
 
             // The choice is the player's setting: written as Settings › Mods writes it.
             string key = _mode == "window" ? "window" : "counter";
@@ -211,22 +276,24 @@ namespace FFXU.Modding
 
             if (_mode == "counter")
             {
-                // No Area Conquest region on the NavMap: the chip must stay hidden here.
-                for (int i = 0; i < 15; i++) yield return null;
-                string hiddenTitle = mods.DrawnTitle(ModId, CounterId);
-                if (hiddenTitle != null) { Finish(false, $"the counter drew at the NavMap ('{hiddenTitle}'): {Describe(mods)}"); yield break; }
-                Debug.Log("ffx selftest arena-helper: counter hidden at the NavMap as designed");
-                yield return Shot(Tag + "-counter-hidden");
+                // The chip must match the C# truth at the start room (hidden outside the regions).
+                yield return WaitForRegionSettled(mods);
                 if (_finish) yield break;
+                yield return CheckCounter(mods, "at the start room", Tag + "-counter-start");
+                if (_finish) yield break;
+                string startState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
 
-                yield return Warp(mods, host, deadline, BesaidVillageMap, "Besaid");
+                yield return Warp(mods, host, deadline, RegionMap, "Mi'ihen Highroad");
                 if (_finish) yield break;
-                yield return WaitForDrawn(mods, CounterId, 15);
+                yield return WaitForRegionSettled(mods);
                 if (_finish) yield break;
-                string atBesaid = mods.DrawnTitle(ModId, CounterId);
-                Debug.Log($"ffx selftest arena-helper: counter at Besaid '{atBesaid}': {Describe(mods)}");
-                yield return Shot(Tag + "-counter-besaid");
+                yield return CheckCounter(mods, "at Mi'ihen", Tag + "-counter-region");
                 if (_finish) yield break;
+                string atRegion = mods.DrawnTitle(ModId, CounterId) ?? "";
+                int regionArea = mods.State.ArenaRegionArea;
+                var (done, total) = mods.State.AreaProgress(regionArea);
+                if (string.Equals(atRegion, startState, StringComparison.Ordinal) && regionArea >= 2)
+                { Finish(false, $"the counter's title did not change across the warp ('{atRegion}' both): {Describe(mods)}"); yield break; }
 
                 if (_costSeconds > 0)
                 {
@@ -234,22 +301,21 @@ namespace FFXU.Modding
                     if (_finish) yield break;
                 }
 
-                yield return Warp(mods, host, deadline, MihenHighroadMap, "Mi'ihen Highroad");
+                yield return Warp(mods, host, deadline, ArenaMap, "the Monster Arena");
                 if (_finish) yield break;
-                yield return WaitForDrawn(mods, CounterId, 15);
+                yield return WaitForRegionSettled(mods);
                 if (_finish) yield break;
-                string atMihen = mods.DrawnTitle(ModId, CounterId);
-                if (string.Equals(atMihen, atBesaid, StringComparison.Ordinal))
-                { Finish(false, $"the counter's title did not change across the warp ('{atBesaid}' both): {Describe(mods)}"); yield break; }
-                Debug.Log($"ffx selftest arena-helper: counter at Mi'ihen '{atMihen}': {Describe(mods)}");
-                yield return Shot(Tag + "-counter-mihen");
+                yield return CheckCounter(mods, "at the Monster Arena", Tag + "-counter-arena");
                 if (_finish) yield break;
-                Finish(true, $"counter hidden at the NavMap, '{atBesaid}' at Besaid, '{atMihen}' at Mi'ihen (titles differ)");
+                string arenaState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
+                Finish(true, $"counter '{startState}' at the start (map {startMap}), '{atRegion}' (area {regionArea}, {done}/{total}) "
+                    + $"at Mi'ihen (map {RegionMap}), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
                 yield break;
             }
 
-            // Window mode: the Arena window over Besaid village (its region sorts first, marked).
-            yield return Warp(mods, host, deadline, BesaidVillageMap, "Besaid");
+            // Window mode: over the Monster Arena (the B289-proven hop; no room region is marked there,
+            // so the Regions cards sort plainly and row 1 is the first area's card).
+            yield return Warp(mods, host, deadline, ArenaMap, "the Monster Arena");
             if (_finish) yield break;
             yield return WaitForDrawn(mods, WindowId, 15);
             if (_finish) yield break;
@@ -295,7 +361,7 @@ namespace FFXU.Modding
             yield return Shot(Tag + "-window-creations");
             if (_finish) yield break;
 
-            // Back to Regions and open the room's own area's card (row 1, like the EditMode tests).
+            // Back to Regions and open the first area's card (row 1, like the EditMode tests).
             mods.Host.ClickTab(win, 0, "regions");
             yield return null;
             mods.Host.ClickCard(win, 1, 1);
@@ -304,11 +370,11 @@ namespace FFXU.Modding
             for (int i = 0; i < win.Count; i++)
                 if (win.Items[i].Id is { Length: > 0 } id && id.StartsWith("fiend", StringComparison.Ordinal)) fiends++;
             if (fiends == 0)
-            { Finish(false, $"the picked region's fiend list never opened ({win.Count} rows): " + Describe(mods)); yield break; }
+            { Finish(false, $"the first region card's fiend list never opened ({win.Count} rows): " + Describe(mods)); yield break; }
             Debug.Log($"ffx selftest arena-helper: region card opened, {fiends} fiend rows: {Describe(mods)}");
             yield return Shot(Tag + "-window-region");
             if (_finish) yield break;
-            Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → 220x160 at ({x0:F0},{y0:F0}), tabs species+creations active, region card {fiends} fiend rows, counter/region titles above");
+            Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → 220x160 at ({x0:F0},{y0:F0}), tabs species+creations active, first region card {fiends} fiend rows");
         }
 
         /// <summary>One host map jump, then field control again on the map it should land on.</summary>
