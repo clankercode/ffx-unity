@@ -193,9 +193,9 @@ namespace FFXU.Modding
             yield return Shot("04-strength-plus-one");
             Log($"Tidus Strength (before gear): {str0} -> {str1}; the window shows '{Row(win, "value")}'");
             if (str1 != str0 + 1) { Finish(false, $"Strength +1: got {str1}, expected {str0 + 1}"); yield break; }
-            // the edit moved Strength only: HP and the maximum are as they were (after the developers' loader at boot the
-            // sphere grid's totals are missing, so the record keeps the values it holds; the first live run of this check
-            // found a Strength edit bringing Tidus's HP down)
+            // the edit moved Strength only: HP and the maximum are as they were (a developer save at boot is the game's own
+            // record: lane B490 rebuilds the sphere grid's totals the frame the save is copied in; while they were missing,
+            // the first live run of this check found a Strength edit bringing Tidus's HP down)
             if (Hp(host) != hp0 || MaxHp(host) != hpMax0)
             { Finish(false, $"the Strength edit moved HP: {hp0}/{hpMax0} -> {Hp(host)}/{MaxHp(host)}"); yield break; }
             Log($"after Strength +1: HP {Hp(host)}/{MaxHp(host)} (was {hp0}/{hpMax0}), Strength as the game holds it {(int?)Stats(host, Chr)["strength"]}");
@@ -314,12 +314,14 @@ namespace FFXU.Modding
             yield return WaitFieldReady(host, deadline);
             if (_done) yield break;
             // The game's own record keeps its values before gear across the load (the bonus is what the edit wrote, and
-            // the load's MsSetSaveParamAll works the same out of it). A developer save read at boot is not the game's own
-            // record yet: the developers' loader copies the save block without the sphere grid's totals (g_BtlAbilityMap),
-            // so the window reads the bonus alone before gear (devsave 108: Strength 15, base max HP 620) where the game
-            // holds 55 and 4,520. The in-game load runs the menus' path, which rebuilds the totals: what was asked for is
-            // then on top of the grid's. So here what is checked is what the game holds, and that the value before gear
-            // is still at least what was left; section 10 edits the game's own record.
+            // the load's MsSetSaveParamAll works the same out of it). A developer save at boot is the game's own record
+            // too since lane B490: the frame the developers' loader copies the save block in, the menus' path's rebuild of
+            // the sphere grid's totals (g_BtlAbilityMap) runs, so the window reads Strength 55 and base max HP 4,420 on
+            // devsave 108 from the start, as an in-game load leaves them (before that lane 15 and 520, the bonus
+            // alone; the save file stores a maximum of 4,520, 100 over its bonus and grid, which the game's own
+            // load gives as 4,420 too). So here what is checked is what the game holds, and that the value before
+            // gear is still at least what was left (the check was written while the boot values were the bonus
+            // alone); section 10 edits the game's own record a second time.
             int strEnd = Held(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp"), maxEnd = MaxHp(host);
             bool? abEnd = Learned(host, forgetCmd);
             Log($"after save+reload: Strength {strEnd} as the game holds it (was {strHeld}; before gear {Base(host, "strength")}, was {str0}),"
@@ -344,9 +346,9 @@ namespace FFXU.Modding
             yield return WaitFrames(12);
             yield return Shot("11-after-reload");
 
-            // 10. The record is the game's own now (the load rebuilt the sphere grid's totals and ran the game's routine
-            // for everyone). An edit on it keeps exactly what was left across a second save and load: Strength +1 before
-            // gear, and everything as the game holds it.
+            // 10. The record is the game's own (the load rebuilt the sphere grid's totals and ran the game's routine for
+            // everyone, as the boot load already had since lane B490). An edit on it keeps exactly what was left across a
+            // second save and load: Strength +1 before gear, and everything as the game holds it.
             int strB = Base(host, "strength"), mhpB = Base(host, "max_hp");
             win = mods.Window(ModId, WindowId);
             if (win == null) { Finish(false, "the window did not stay open across the load"); yield break; }
