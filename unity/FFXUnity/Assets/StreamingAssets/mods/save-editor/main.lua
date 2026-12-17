@@ -1026,7 +1026,8 @@ draw_gear = function()
       if g then
         for i, row in ipairs(g.gear) do
           local ab = {}
-          for j = 1, row.used do ab[#ab + 1] = gear_ability_name(g, row.abilities[j]) end
+          -- Review (B499): a Clear empties its word in place, so the abilities need not be the first `used` words.
+          for j = 1, 4 do ab[#ab + 1] = gear_ability_name(g, row.abilities[j]) end
           local sub = #ab > 0 and table.concat(ab, " · ") or "no auto-abilities"
           if row.equipped_by ~= nil then
             sub = sub .. "  [worn by " .. (NAMES[row.equipped_by] or ("character " .. row.equipped_by)) .. "]"
