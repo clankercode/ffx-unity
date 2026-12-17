@@ -2506,6 +2506,10 @@ namespace FFXU.Modding
         internal bool DragWindowForTest(string modId, string windowId, float dx, float dy) =>
             _windows != null && Window(modId, windowId) is { } w && _windows.DragWindowForTest(w, dx, dy);
 
+        /// <summary>Live self-test helper: resizes an open API 45 resizable window like a grip drop (lane B506).</summary>
+        internal bool ResizeWindowForTest(string modId, string windowId, float tw, float th) =>
+            _windows != null && Window(modId, windowId) is { } w && _windows.ResizeWindowForTest(w, tw, th);
+
         // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
 
         private int _lastAirshipMask = int.MinValue;

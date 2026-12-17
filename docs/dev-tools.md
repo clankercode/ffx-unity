@@ -1929,6 +1929,16 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
   from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
+`--selftest-arena-helper=window|counter --devsave=108 --mods --assume-focus [--arena-shots=DIR]
+[--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
+(copied with `enabled = true`) and checks it from the airship NavMap. `window`: turns *Arena window* on, warps to Besaid
+village (map 17), and checks the resizable window drawn, the host resize path at 460x420 and 220x160 (over its 200x140
+minimum), the Species and Creations tabs switching, and a Regions card opening the room's area's fiend list (pictures
+`window-small/-large/-small2/-species/-creations/-region`). `counter`: turns *Region counter* on, checks it hidden on the
+NavMap, drawn at Besaid, and its title changed after a warp to Mi'ihen Highroad (map 120) (pictures
+`counter-hidden/-besaid/-mihen`). `--arena-cost=S` (either mode, at Besaid): S seconds each of the mode's setting off, on,
+off, on with the usual work/render/GPU stats. Both modes end with a PASS line naming the sizes and the counter's titles.
+
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
 3-enemy Calm Lands battle with Capture granted to Tidus and 5× Candle of Life granted to the inventory, drives Rikku to

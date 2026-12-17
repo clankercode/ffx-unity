@@ -1,0 +1,429 @@
+// FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 45).
+// <c>--selftest-arena-helper=window|counter --devsave=108 --mods --assume-focus [--arena-shots=DIR]
+// [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]</c>: isolates the mod (copied with
+// <c>enabled = true</c>), starts on the airship NavMap (map 382, developer save 108) and:
+// <list type="bullet">
+// <item><c>window</c>: turns "Arena window" on, warps to Besaid village (map 17) and checks the
+// resizable window: drawn at its remembered place, resized through the host (460x420, then 220x160,
+// both over its 200x140 minimum), the Species and Creations tabs switching (each Active after its
+// click), and a Regions card opening the room's area's fiend list. Pictures <c>TAG-window-small</c>,
+// <c>-large</c>, <c>-small2</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
+// <item><c>counter</c>: turns "Region counter" on and checks it hidden on the NavMap (no region
+// there), drawn at Besaid, and its title changed after a warp to Mi'ihen Highroad (map 120). Pictures
+// <c>TAG-counter-hidden</c>, <c>-besaid</c>, <c>-mihen</c>.</item>
+// <item><c>--arena-cost=S</c> (either mode, after arriving at Besaid): S seconds each of the mode's
+// setting off, on, off, on — main-thread work minus waits, render thread and GPU (mean, p95, p99),
+// the mod's own frame time and allocations, and frame GC bytes. The A/B/A/B lines go to the log.</item>
+// </list>
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using Unity.Profiling;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Modding
+{
+    internal sealed class ArenaHelperSelfTest : MonoBehaviour
+    {
+        private const string ModId = "arena-helper";
+        private const string WindowId = "arena";
+        private const string CounterId = "arena-counter";
+        private const int BesaidVillageMap = 17;   // bsvr0000 (RoomWarpSelfTest)
+        private const int MihenHighroadMap = 120;  // mihn07 (LookSwitchMeshSelfTest)
+        private const int NavMap = 382;            // the airship NavMap, devsave 108's room
+
+        private string _mode = "";
+        private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
+        private int _costSeconds;
+        private bool _forceClassic, _started, _finish;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Arg("selftest-arena-helper") is not { Length: > 0 } mode) return;
+            var test = new GameObject("Arena helper check").AddComponent<ArenaHelperSelfTest>();
+            DontDestroyOnLoad(test.gameObject);
+            test._mode = mode.Trim().ToLowerInvariant();
+            test._folder = Path.Combine(Paths.Data, "selftest-arena-mods");
+            test._bundled = Path.Combine(Paths.Data, "selftest-arena-bundled");
+            test._stores = Path.Combine(Paths.Data, "selftest-arena-stores");
+            string shotsArg = GameSettings.Arg("arena-shots");
+            test._shots = string.IsNullOrEmpty(shotsArg)
+                ? Path.Combine(Paths.Data, "arena-shots")
+                : Path.IsPathRooted(shotsArg) ? shotsArg : Path.Combine(Paths.Data, shotsArg);
+            test._shotTag = GameSettings.Arg("arena-shot-tag") ?? "";
+            test._costSeconds = GameSettings.Int("arena-cost", 0);
+            test._forceClassic = GameSettings.HasFlag(Environment.GetCommandLineArgs(), "arena-classic");
+            try { test.PrepareFolders(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                test.Finish(false, "preparing the arena-helper mod folder: " + e.Message);
+                return;
+            }
+            ModRuntime.FolderOverride = test._folder;
+            ModRuntime.BundledOverride = test._bundled;
+            ModRuntime.StoreOverride = test._stores;
+        }
+
+        private static void CopyDir(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var file in Directory.GetFiles(src))
+                if (!file.EndsWith(".meta", StringComparison.Ordinal))
+                    File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true);
+            foreach (var sub in Directory.GetDirectories(src))
+                CopyDir(sub, Path.Combine(dst, Path.GetFileName(sub)));
+        }
+
+        private void PrepareFolders()
+        {
+            foreach (var dir in new[] { _folder, _bundled, _stores })
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(_folder);
+            Directory.CreateDirectory(_shots);
+            string src = Path.Combine(Application.streamingAssetsPath, "mods", ModId);
+            if (!Directory.Exists(src)) throw new IOException($"missing bundled mod folder {src}");
+            CopyDir(src, Path.Combine(_bundled, ModId));
+            string toml = Path.Combine(_bundled, ModId, "mod.toml");
+            string text = File.ReadAllText(toml);
+            if (!text.Contains("enabled = false"))
+                throw new IOException($"the bundled {ModId}'s mod.toml lacks 'enabled = false'");
+            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+        }
+
+        private void Update()
+        {
+            if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(Run(host));
+        }
+
+        private string Tag => string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag;
+
+        private static string Describe(ModRuntime mods)
+        {
+            var w = mods.Window(ModId, WindowId);
+            var c = mods.Window(ModId, CounterId);
+            return $"map={GameHost.Instance?.View.Current?.World.Map ?? -1} arenaKnown={mods.State.ArenaKnown} "
+                + $"shown={mods.WindowsShown} win={(w == null ? "none" : $"{w.Width:F0}x{w.Height:F0} at {w.X:F0},{w.Y:F0}")} "
+                + $"counter={(mods.DrawnTitle(ModId, CounterId) ?? "hidden")}";
+        }
+
+        private IEnumerator Shot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            string file = Path.Combine(_shots, name + ".png");
+            ScreenCapture.CaptureScreenshot(file);
+            for (int i = 0; i < 6; i++) yield return null;
+            Debug.Log($"ffx selftest arena-helper: picture {name}: {file}");
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-arena-helper: {why})";
+            if (pass) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            SelfTestExit.Quit(pass ? 0 : 1);
+        }
+
+        /// <summary>Field control with the room loaded (optionally the map expected after a warp).</summary>
+        private IEnumerator WaitForField(ModRuntime mods, double deadline, int expectedMap)
+        {
+            double readySince = -1;
+            uint lastUpdate = 0;
+            double lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, $"the field with player control never came: {Describe(mods)}"); yield break; }
+                if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (GameHost.Instance?.View.Current is { } cur)
+                {
+                    if (cur.Update != lastUpdate) { lastUpdate = cur.Update; lastUpdateAt = now; }
+                    else if (now - lastUpdateAt > 5.0) { Finish(false, $"field wait stalled: no game update for 5 s (update {lastUpdate})"); yield break; }
+                }
+                if (GameHost.Instance?.View.Current is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                    && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0
+                    && (expectedMap < 0 || fs.World.Map == expectedMap))
+                {
+                    if (readySince < 0) readySince = now;
+                    if (now - readySince > 1.2) yield break;
+                }
+                else readySince = -1;
+                yield return null;
+            }
+        }
+
+        /// <summary>Waits for a mod window's drawn title (it appears on a later update after the region event).</summary>
+        private IEnumerator WaitForDrawn(ModRuntime mods, string windowId, double deadline)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + deadline;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (mods.DrawnTitle(ModId, windowId) is { Length: > 0 }) yield break;
+                yield return null;
+            }
+            Finish(false, $"{windowId} never drew: {Describe(mods)}");
+        }
+
+        private IEnumerator Run(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            if (_mode != "window" && _mode != "counter")
+            { Finish(false, $"unknown mode '{_mode}' (use window or counter)"); yield break; }
+            if (_forceClassic) FFXU.Runtime.Looks.LiveLook.Set(true, "selftest-arena-helper");
+
+            ModRuntime mods = null;
+            double modWait = Time.realtimeSinceStartupAsDouble;
+            while (mods == null || !mods.On || mods.Host.Find(ModId) == null)
+            {
+                if (Time.realtimeSinceStartupAsDouble - modWait > 15)
+                { Finish(false, $"arena-helper never loaded (loader on: {mods?.On})"); yield break; }
+                yield return null;
+                mods = ModRuntime.Instance;
+            }
+            var mod = mods.Host.Find(ModId);
+            if (!mod.Running) { Finish(false, "arena-helper failed: " + mod.Error); yield break; }
+            Debug.Log("ffx selftest arena-helper: mod loaded and running");
+
+            yield return WaitForField(mods, deadline, -1);
+            if (_finish) yield break;
+            if (FFXU.Interop.FfxGame.MissingNative is { Length: > 0 } missing) { Finish(false, missing); yield break; }
+            Debug.Log($"ffx selftest arena-helper: start field ready (expect the NavMap, {Describe(mods)})");
+
+            // The choice is the player's setting: written as Settings › Mods writes it.
+            string key = _mode == "window" ? "window" : "counter";
+            if (!mods.Host.SetModSettingValue(ModId, key, true))
+            { Finish(false, $"arena-helper has no '{key}' setting"); yield break; }
+            Debug.Log($"ffx selftest arena-helper: '{key}' set on ({mods.Host.FormatModSetting(ModId, key)})");
+
+            if (_mode == "counter")
+            {
+                // No Area Conquest region on the NavMap: the chip must stay hidden here.
+                for (int i = 0; i < 15; i++) yield return null;
+                string hiddenTitle = mods.DrawnTitle(ModId, CounterId);
+                if (hiddenTitle != null) { Finish(false, $"the counter drew at the NavMap ('{hiddenTitle}'): {Describe(mods)}"); yield break; }
+                Debug.Log("ffx selftest arena-helper: counter hidden at the NavMap as designed");
+                yield return Shot(Tag + "-counter-hidden");
+                if (_finish) yield break;
+
+                yield return Warp(mods, host, deadline, BesaidVillageMap, "Besaid");
+                if (_finish) yield break;
+                yield return WaitForDrawn(mods, CounterId, 15);
+                if (_finish) yield break;
+                string atBesaid = mods.DrawnTitle(ModId, CounterId);
+                Debug.Log($"ffx selftest arena-helper: counter at Besaid '{atBesaid}': {Describe(mods)}");
+                yield return Shot(Tag + "-counter-besaid");
+                if (_finish) yield break;
+
+                if (_costSeconds > 0)
+                {
+                    yield return MeasureCost(mods, Math.Max(2, _costSeconds), CounterId);
+                    if (_finish) yield break;
+                }
+
+                yield return Warp(mods, host, deadline, MihenHighroadMap, "Mi'ihen Highroad");
+                if (_finish) yield break;
+                yield return WaitForDrawn(mods, CounterId, 15);
+                if (_finish) yield break;
+                string atMihen = mods.DrawnTitle(ModId, CounterId);
+                if (string.Equals(atMihen, atBesaid, StringComparison.Ordinal))
+                { Finish(false, $"the counter's title did not change across the warp ('{atBesaid}' both): {Describe(mods)}"); yield break; }
+                Debug.Log($"ffx selftest arena-helper: counter at Mi'ihen '{atMihen}': {Describe(mods)}");
+                yield return Shot(Tag + "-counter-mihen");
+                if (_finish) yield break;
+                Finish(true, $"counter hidden at the NavMap, '{atBesaid}' at Besaid, '{atMihen}' at Mi'ihen (titles differ)");
+                yield break;
+            }
+
+            // Window mode: the Arena window over Besaid village (its region sorts first, marked).
+            yield return Warp(mods, host, deadline, BesaidVillageMap, "Besaid");
+            if (_finish) yield break;
+            yield return WaitForDrawn(mods, WindowId, 15);
+            if (_finish) yield break;
+            var win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window object is gone: " + Describe(mods)); yield break; }
+            float w0 = win.Width, h0 = win.Height, x0 = win.X, y0 = win.Y;
+            Debug.Log($"ffx selftest arena-helper: window drawn '{mods.DrawnTitle(ModId, WindowId)}' {w0:F0}x{h0:F0} at {x0:F0},{y0:F0} rows {win.Count}");
+            yield return Shot(Tag + "-window-small");
+            if (_finish) yield break;
+
+            if (_costSeconds > 0)
+            {
+                yield return MeasureCost(mods, Math.Max(2, _costSeconds), WindowId);
+                if (_finish) yield break;
+            }
+
+            // The host's own resize path (the grip's clamp + save), twice: big, then small.
+            yield return Resize(mods, 460, 420);
+            if (_finish) yield break;
+            yield return Shot(Tag + "-window-large");
+            if (_finish) yield break;
+            yield return Resize(mods, 220, 160);
+            if (_finish) yield break;
+            yield return Shot(Tag + "-window-small2");
+            if (_finish) yield break;
+
+            // Tab switches (host clicks, like Settings › Mods rows): Species, then Creations.
+            win = mods.Window(ModId, WindowId);
+            if (win == null || win.Count < 1 || win.Items[0].Kind != ModItemKind.Tabs)
+            { Finish(false, "the window has no tabs item first: " + Describe(mods)); yield break; }
+            mods.Host.ClickTab(win, 0, "species");
+            yield return null;
+            if (win.Items[0].Tabs[1].Id != "species" || !win.Items[0].Tabs[1].Active)
+            { Finish(false, "the Species tab is not active after its click: " + Describe(mods)); yield break; }
+            if (mods.ScreenPoint(win, 0, 1, out var at))
+                Debug.Log($"ffx selftest arena-helper: species tab at {at} picked '{mods.PickedAt(at)}'");
+            yield return Shot(Tag + "-window-species");
+            if (_finish) yield break;
+            mods.Host.ClickTab(win, 0, "creations");
+            yield return null;
+            if (!win.Items[0].Tabs[2].Active)
+            { Finish(false, "the Creations tab is not active after its click: " + Describe(mods)); yield break; }
+            yield return Shot(Tag + "-window-creations");
+            if (_finish) yield break;
+
+            // Back to Regions and open the room's own area's card (row 1, like the EditMode tests).
+            mods.Host.ClickTab(win, 0, "regions");
+            yield return null;
+            mods.Host.ClickCard(win, 1, 1);
+            yield return null;
+            int fiends = 0;
+            for (int i = 0; i < win.Count; i++)
+                if (win.Items[i].Id is { Length: > 0 } id && id.StartsWith("fiend", StringComparison.Ordinal)) fiends++;
+            if (fiends == 0)
+            { Finish(false, $"the picked region's fiend list never opened ({win.Count} rows): " + Describe(mods)); yield break; }
+            Debug.Log($"ffx selftest arena-helper: region card opened, {fiends} fiend rows: {Describe(mods)}");
+            yield return Shot(Tag + "-window-region");
+            if (_finish) yield break;
+            Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → 220x160 at ({x0:F0},{y0:F0}), tabs species+creations active, region card {fiends} fiend rows, counter/region titles above");
+        }
+
+        /// <summary>One host map jump, then field control again on the map it should land on.</summary>
+        private IEnumerator Warp(ModRuntime mods, GameHost host, double deadline, int map, string name)
+        {
+            if (!host.Game.RequestMapJump(map, 0))
+            { Finish(false, $"the warp to {name} (map {map}) was refused from map {GameHost.Instance?.View.Current?.World.Map}"); yield break; }
+            Debug.Log($"ffx selftest arena-helper: warping to {name} (map {map})");
+            yield return WaitForField(mods, deadline, map);
+        }
+
+        /// <summary>Resizes through the host's grip path and waits for the size to settle.</summary>
+        private IEnumerator Resize(ModRuntime mods, float tw, float th)
+        {
+            if (!mods.ResizeWindowForTest(ModId, WindowId, tw, th))
+            { Finish(false, $"ResizeWindowForTest({tw:F0}x{th:F0}) refused: {Describe(mods)}"); yield break; }
+            var win = mods.Window(ModId, WindowId);
+            double until = Time.realtimeSinceStartupAsDouble + 2;
+            float last = -1;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (win == null) { Finish(false, "the window object is gone during resize: " + Describe(mods)); yield break; }
+                if (Mathf.Abs(win.Width - last) < 0.5f) break;
+                last = win.Width;
+                yield return null;
+            }
+            if (Mathf.Abs(win.Width - tw) > 10 || Mathf.Abs(win.Height - th) > 10)
+            { Finish(false, $"resize landed at {win.Width:F0}x{win.Height:F0}, wanted {tw:F0}x{th:F0}: {Describe(mods)}"); yield break; }
+            Debug.Log($"ffx selftest arena-helper: resized to {win.Width:F0}x{win.Height:F0} at {win.X:F0},{win.Y:F0}");
+        }
+
+        private static ProfilerRecorder Recorder(string name)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        private static string Stat(List<double> values, string unit)
+        {
+            if (values.Count == 0) return "n/a";
+            values.Sort();
+            double sum = 0;
+            foreach (var v in values) sum += v;
+            double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * .95))];
+            double p99 = values[Math.Min(values.Count - 1, (int)(values.Count * .99))];
+            string f = unit == "ms" ? "F3" : "F0";
+            return $"mean {(sum / values.Count).ToString(f, CultureInfo.InvariantCulture)} {unit} / p95 {p95.ToString(f, CultureInfo.InvariantCulture)} / p99 {p99.ToString(f, CultureInfo.InvariantCulture)}";
+        }
+
+        /// <summary>A/B/A/B of the mode's own setting off/on: its drawn UI is the difference.</summary>
+        private IEnumerator MeasureCost(ModRuntime mods, int seconds, string windowId)
+        {
+            string key = _mode == "window" ? "window" : "counter";
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var main = Recorder("CPU Main Thread Frame Time");
+            var wait = Recorder("CPU Main Thread Present Wait Time");
+            var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
+            var render = Recorder("CPU Render Thread Frame Time");
+            var gpu = Recorder("GPU Frame Time");
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes();
+            try
+            {
+                // Only the setting goes off and on (the loader and the mod keep running): the difference is this UI's own.
+                foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
+                {
+                    mods.Host.SetModSettingValue(ModId, key, on);
+                    double warm = Time.realtimeSinceStartupAsDouble + 1.5;
+                    while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
+                    string drawn = mods.DrawnTitle(ModId, windowId);
+                    if (on && drawn == null) { Finish(false, $"cost {name}: {windowId} not drawn: {Describe(mods)}"); yield break; }
+                    if (!on && drawn != null) { Finish(false, $"cost {name}: {windowId} still drawn: {Describe(mods)}"); yield break; }
+                    var gap = new List<double>(8192); var work = new List<double>(8192); var renderMs = new List<double>(8192);
+                    var gpuMs = new List<double>(8192); var modMs = new List<double>(8192); var modBytes = new List<double>(8192);
+                    var gcBytes = new List<double>(8192);
+                    double end = Time.realtimeSinceStartupAsDouble + seconds;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        yield return null;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = Ms(main);
+                        if (m > 0) work.Add(Math.Max(0, m - Math.Max(Math.Max(Ms(wait), 0), Math.Max(Ms(gfxWait), 0))));
+                        double r = Ms(render);
+                        if (r > 0) renderMs.Add(r);
+                        double gg = Ms(gpu);
+                        if (gg > 0) gpuMs.Add(gg);
+                        modMs.Add(mods.LastFrameTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                        if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
+                        if (gcKnown)
+                        {
+                            long gcNow = AllocCounter.TotalBytes();
+                            if (gcNow >= gcLast) { gcBytes.Add(gcNow - gcLast); gcLast = gcNow; }
+                            else gcKnown = false;
+                        }
+                    }
+                    string line = $"{name} (frames {gap.Count}, drawn {drawn ?? "none"}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")}, "
+                        + (gcKnown ? $"frame GC alloc {Stat(gcBytes, "B")}" : AllocCounter.NotMeasurable)
+                        + $", mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} "
+                        + $"({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
+                    Debug.Log("ffx selftest arena-helper: cost " + line);
+                }
+            }
+            finally
+            {
+                mods.Host.SetModSettingValue(ModId, key, true);
+                if (main.Valid) main.Dispose();
+                if (wait.Valid) wait.Dispose();
+                if (gfxWait.Valid) gfxWait.Dispose();
+                if (render.Valid) render.Dispose();
+                if (gpu.Valid) gpu.Dispose();
+                Application.targetFrameRate = 60;
+            }
+        }
+    }
+}
