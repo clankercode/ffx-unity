@@ -847,6 +847,10 @@ namespace FFXU.Modding
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
             if (!mr.State.MagicUrnKnown) return; // pick may not be rolled yet; m202's first turn sets it
             var st = mr.State;
+            // The urns take turns between picks and their magic wipes an unboosted party (live run:
+            // "battle_end lost ... party down" after one hit). Supercharge (F2 = 0x3c, the mines-mode
+            // pattern) keeps them alive through the picks, as for Spectral Keeper.
+            if (!s.Boosters.Powerup && _phase >= 10) Tap(host, s, 0x3c, now, 0.5);
             // Cursor proof (B522 item 3): log which urn the game's targeted flag is on, its head x/y, and which
             // slots carry RIGHT / TARGET badges — once per change, so the log proves the marker tracks the cursor.
             {
