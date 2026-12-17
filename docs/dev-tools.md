@@ -1510,6 +1510,27 @@ for r in bsil/bsil00 bsil/bsil03 bsvr/bsvr00; do .build/cargo-target/release/ffx
 tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
 ```
 
+## Scene census (lane B404)
+
+`tools/scene-census.py --out .scratch/scene-census [room ...]` sorts every material of every 3D room (or the rooms
+named) into kinds of surface: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal,
+ice, wood, paving); wall, trunk, roots, canopy, crystal tree, crystal foliage, undergrowth, prop. It is the offline twin
+of `Runtime/Look/Flora/SceneClassifier.cs`: the same facts and thresholds in the same order (keep them in step). Per
+material it reads what the material draws as (water, additive, blended, scrolling, the game's ice shader, the runtime's
+sky test), its texture (`tools/foliage-census.py`'s measures), and where its geometry sits: height range, upright
+share, level area, welded islands, and its distance and height from the walk mesh (`ffx-import gamedata`). It writes
+`rooms/<key>.json`, `summary.json` and, with `--sheets`, a contact sheet per room with the textures grouped by kind.
+Battle maps (`/btlmap/`) are skipped: they have no walk mesh. After a rule change, `--reclassify` applies the rules to
+the saved facts in seconds and prints every material whose kind changed; `--table docs/scene-census.md` rewrites the
+census tables (numbers and names only). Everything else it writes comes from the game: keep it under `.scratch/`.
+
+```sh
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+tools/scene-census.py --out .scratch/scene-census --sheets          # every 3D room, about 15 minutes at 6 jobs
+tools/scene-census.py --out .scratch/scene-census --reclassify      # after a rule change
+tools/scene-census.py --out .scratch/scene-census --table docs/scene-census.md
+```
+
 ## Foliage check (lane R6)
 
 `--selftest-foliage=DIR --devsave=N` (dev builds, on the test box): in each room it reaches, the same held frame in
