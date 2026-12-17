@@ -25,6 +25,25 @@ namespace FFXU.Runtime.Looks.Flora
         internal const float WindowShare = .375f;
         internal const int MaxWindows = 6;
 
+        /// <summary>
+        /// Lane B532: the set's looks. Current: the pieces wear windows of the room's own textures (B404). Frost: the same
+        /// pieces in smooth frosted ice (the room's colour from root to a pale lit tip, a rim of light, no texture, so no
+        /// speckle or banding). Rooted: fewer, larger crystal clusters grown out of the ground in groups, no leaf carpet.
+        /// Accents: the room's own crystal kept, with only small flowers, small shards and motes added.
+        /// </summary>
+        internal enum CrystalLook { Current = 0, Frost = 1, Rooted = 2, Accents = 3 }
+
+        /// <summary>The look the runtime builds and draws (<c>--crystal-look=current|frost|rooted|accents</c>).</summary>
+        internal static CrystalLook Look = ParseLook(GameSettings.Arg("crystal-look"));
+
+        internal static CrystalLook ParseLook(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
+        {
+            "frost" => CrystalLook.Frost,
+            "rooted" => CrystalLook.Rooted,
+            "accents" => CrystalLook.Accents,
+            _ => CrystalLook.Current,
+        };
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct Item
         {
@@ -331,20 +350,26 @@ namespace FFXU.Runtime.Looks.Flora
         // per kind: pieces per m² at density 1 (high quality), and the most the density can reach (for thinning).
         // Fewer, larger pieces: a carpet of small ones is lost at the game camera's distance and fills the cap first.
         private static readonly float[] Rates = { .95f, .36f, .16f, .16f, .22f };
+        // lane B532: rooted grows no leaf carpet and fewer, larger clusters; accents only small pieces
+        private static readonly float[] RootedRates = { 0f, .14f, .06f, .10f, .12f };
+        private static readonly float[] AccentRates = { 0f, 0f, .10f, .05f, .12f };
+        /// <summary>Rooted shards gather in groups: the most the group noise raises their density.</summary>
+        private const float ClusterPeak = 2.2f;
         private const float ShardBand = 5f, WaterMoteRate = .45f;
         private static readonly float[] Peaks = { 1.6f, 1.6f, 3.2f, 1.6f + ShardBand, 1.6f };
 
-        private static float Rate(int kind, SceneKind anchor, Palette palette)
+        private static float Rate(int kind, SceneKind anchor, Palette palette, CrystalLook look)
         {
-            if (anchor == SceneKind.Water) return kind == Mote ? WaterMoteRate : 0f;
+            if (anchor == SceneKind.Water) return kind == Mote ? WaterMoteRate * (look >= CrystalLook.Rooted ? .5f : 1f) : 0f;
             if (kind <= Flower && !Leafy(anchor, palette)) return 0f;
-            return Rates[kind];
+            return look == CrystalLook.Rooted ? RootedRates[kind] : look == CrystalLook.Accents ? AccentRates[kind] : Rates[kind];
         }
 
-        private static float Peak(int kind, SceneKind anchor) => anchor == SceneKind.Water ? 1f : Peaks[kind];
+        private static float Peak(int kind, SceneKind anchor, CrystalLook look) =>
+            anchor == SceneKind.Water ? 1f : Peaks[kind] * (kind == Shard && look == CrystalLook.Rooted ? ClusterPeak : 1f);
 
         /// <summary>The density of one kind at a patch (0 .. its peak).</summary>
-        private static float DensityOf(int kind, in ScenePatch p, Vector3 at, SceneKind anchor)
+        private static float DensityOf(int kind, in ScenePatch p, Vector3 at, SceneKind anchor, CrystalLook look)
         {
             if (!InReach(p)) return 0f;
             float far = Far(p.FromWalk) * Below(p.AboveWalk);
@@ -361,7 +386,11 @@ namespace FFXU.Runtime.Looks.Flora
                 case Shard:
                 {
                     float band = p.Slope <= .7f ? ShardBand * EdgeBand(p.FromWalk) : 0f;
-                    return (ScenePatchRules.Density(p, .7f) + band) * far;
+                    // rooted: clusters in groups with open ground between them (a ~30 m noise)
+                    float group = look == CrystalLook.Rooted
+                        ? Mathf.Lerp(.08f, ClusterPeak, Smooth(.45f, .7f, FloraRng.PatchNoise(at.x, at.z, .02f, 91)))
+                        : 1f;
+                    return (ScenePatchRules.Density(p, .7f) + band) * far * group;
                 }
                 default: return ScenePatchRules.Density(p) * far;
             }
@@ -375,7 +404,8 @@ namespace FFXU.Runtime.Looks.Flora
         /// ground places (the runtime's water test); motes over water anchors are never refused by it.
         /// </summary>
         internal static BuiltData ComputeData(FloraSet set, IReadOnlyList<Anchor> anchors, Palette palette,
-            RoomMap.WalkGeometry? floor, float? waterLevel, bool high, Func<Vector3, bool>? accept = null)
+            RoomMap.WalkGeometry? floor, float? waterLevel, bool high, Func<Vector3, bool>? accept = null,
+            CrystalLook look = CrystalLook.Current)
         {
             var result = new BuiltData();
             if (set != FloraSet.Macalania || anchors == null || anchors.Count == 0 || palette == null || palette.IsEmpty
@@ -397,8 +427,8 @@ namespace FFXU.Runtime.Looks.Flora
                     var patch = PatchAt(floor, centre, n);
                     for (int k = 0; k < Kinds; k++)
                     {
-                        float rate = Rate(k, an.Kind, palette);
-                        if (rate > 0) expected += area * rate * quality * DensityOf(k, patch, centre, an.Kind);
+                        float rate = Rate(k, an.Kind, palette, look);
+                        if (rate > 0) expected += area * rate * quality * DensityOf(k, patch, centre, an.Kind, look);
                     }
                 }
             }
@@ -424,9 +454,9 @@ namespace FFXU.Runtime.Looks.Flora
                     uint state = FloraRng.SeedAt(centre, t * 31 + ai * 7919 + 404);
                     for (int k = 0; k < Kinds; k++)
                     {
-                        float rate = Rate(k, an.Kind, palette) * quality * scale;
+                        float rate = Rate(k, an.Kind, palette, look) * quality * scale;
                         if (rate <= 0) continue;
-                        float peak = Peak(k, an.Kind);
+                        float peak = Peak(k, an.Kind, look);
                         float want = area * rate * peak;
                         int count = (int)want;
                         if (FloraRng.Next(ref state) < want - count) count++;
@@ -437,7 +467,7 @@ namespace FFXU.Runtime.Looks.Flora
                             var pos = a * wa + b * wb + c * wc;
                             float keep = FloraRng.Next(ref state) * peak;
                             var patch = PatchAt(floor, pos, n);
-                            if (keep >= DensityOf(k, patch, pos, an.Kind)) continue;
+                            if (keep >= DensityOf(k, patch, pos, an.Kind, look)) continue;
                             if (!water && accept != null && !accept(pos)) continue;
                             if (water && waterLevel is { } wl && pos.y < wl - 4f) continue;
                             var light = Vector4.one;
@@ -447,7 +477,7 @@ namespace FFXU.Runtime.Looks.Flora
                                 var col = an.Colours![i0] * wa + an.Colours[i1] * wb + an.Colours[i2] * wc;
                                 light = new Vector4(col.r, col.g, col.b, 1f);
                             }
-                            lists[k].Add(MakeItem(k, pos, patch, palette, light, ref state, out int wears));
+                            lists[k].Add(MakeItem(k, pos, patch, palette, light, ref state, out int wears, look));
                             mats[k].Add(wears);
                             perMaterial[an.MaterialIndex] = perMaterial.TryGetValue(an.MaterialIndex, out int pm) ? pm + 1 : 1;
                         }
@@ -527,7 +557,7 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         private static Item MakeItem(int kind, Vector3 pos, in ScenePatch patch, Palette palette, Vector4 light, ref uint state,
-            out int material)
+            out int material, CrystalLook look = CrystalLook.Current)
         {
             var it = new Item { Position = pos, Seed = FloraRng.Next(ref state), Kind = kind, Light = light, Window = new Vector4(0, 0, 1, 1) };
             float u = FloraRng.Next(ref state), v = FloraRng.Next(ref state), w = FloraRng.Next(ref state);
@@ -554,7 +584,7 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     int i = PickIndex(leaves.Count, w);
                     skin = SkinAt(leafSkins, i);
-                    it.Scale = Mathf.Lerp(1.1f, 1.9f, u) * (1f + .45f * Smooth(5f, 26f, patch.FromWalk));
+                    it.Scale = Mathf.Lerp(1.1f, 1.9f, u) * (1f + .45f * Smooth(5f, 26f, patch.FromWalk)) * (look == CrystalLook.Rooted ? 1.2f : 1f);
                     it.Colour = Vary(leaves[i], Mathf.Lerp(.9f, 1.2f, v), Mathf.Lerp(.8f, 1.1f, FloraRng.Next(ref state)));
                     lift = .7f;
                     break;
@@ -574,7 +604,11 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     int i = PickIndex(grounds.Count, w);
                     skin = SkinAt(groundSkins, i);
-                    it.Scale = Mathf.Lerp(.9f, 2.0f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
+                    it.Scale = look == CrystalLook.Rooted ? Mathf.Lerp(1.3f, 2.6f, u) * (1f + .25f * EdgeBand(patch.FromWalk))
+                        : look == CrystalLook.Accents ? Mathf.Lerp(.45f, .85f, u)
+                        : Mathf.Lerp(.9f, 2.0f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
+                    // rooted: bedded deeper, so a cluster grows out of the ground rather than standing on it
+                    if (look == CrystalLook.Rooted) it.Position = pos + Vector3.down * (.9f * it.Scale);
                     // never lighter than the ground it breaks from (a lighter shard reads as added)
                     it.Colour = Vary(grounds[i], Mathf.Lerp(.8f, 1.1f, v), Mathf.Lerp(.75f, 1.0f, FloraRng.Next(ref state)));
                     // a shard is crystal too: a little of the light the room gives its crystal cards, mostly its
@@ -900,6 +934,7 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int SkinGlowId = Shader.PropertyToID("_SkinGlow");
         private static readonly int TexturedId = Shader.PropertyToID("_Textured");
         private static readonly int EmissivenessId = Shader.PropertyToID("_Emissiveness");
+        private static readonly int LookId = Shader.PropertyToID("_CrystalLook");
 
         private sealed class Draw
         {
@@ -994,9 +1029,12 @@ namespace FFXU.Runtime.Looks.Flora
                 block.SetVector(SkinGlowId, d.Glow);
                 var src = d.Source;
                 var tex = src != null && src.HasProperty(TexId) ? src.GetTexture(TexId) : null;
-                block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
-                block.SetFloat(TexturedId, tex != null ? 1f : 0f);
-                block.SetVector(MaterialColourId, src != null && src.HasProperty(MaterialColourId) ? src.GetVector(MaterialColourId) : Vector4.one);
+                // lane B532: the frosted looks wear no texture (their colour is the room's, already with its material colour)
+                bool windows = Look == CrystalLook.Current;
+                block.SetFloat(LookId, (float)Look);
+                block.SetTexture(TexId, tex != null && windows ? tex : Texture2D.whiteTexture);
+                block.SetFloat(TexturedId, tex != null && windows ? 1f : 0f);
+                block.SetVector(MaterialColourId, windows && src != null && src.HasProperty(MaterialColourId) ? src.GetVector(MaterialColourId) : Vector4.one);
                 block.SetVector(UvOffsetId, src != null && src.IsKeywordEnabled("FFX_UV_SCROLL") && src.HasProperty(UvOffsetId)
                     ? src.GetVector(UvOffsetId) : Vector4.zero);
                 block.SetVector(EmissivenessId, src != null && src.HasProperty(EmissivenessId) ? src.GetVector(EmissivenessId) : Vector4.zero);
