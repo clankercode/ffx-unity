@@ -12,7 +12,7 @@ namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed partial class GameHost : MonoBehaviour
+    public sealed partial class GameHost : MonoBehaviour, Cameras.IFreeCamPauseHost
     {
         public static GameHost? Instance { get; private set; }
         public FfxGame? Game { get; private set; }
@@ -632,6 +632,8 @@ namespace FFXU.Runtime
         /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
+        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on) => HoldPause(owner, on);
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {

@@ -46,7 +46,9 @@ namespace FFXU.Runtime.Cameras
         /// <summary>Why the asked mode is suspended ("" when it is not).</summary>
         public string Suspended { get; private set; } = "";
         /// <summary>The free camera holds the game.</summary>
-        internal bool HoldsPause => _holding;
+        internal bool HoldsPause => _pause.Holding;
+        /// <summary>Lane B497: how often Free asked the game to hold or let go (the live self-tests log it).</summary>
+        internal int PauseAsks => _pause.Asks;
         /// <summary>The leader followed (-1: none), its place and height in world units.</summary>
         internal int LeaderSlot { get; private set; } = -1;
         internal Vector3 LeaderPosition { get; private set; }
@@ -145,8 +147,9 @@ namespace FFXU.Runtime.Cameras
         private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
         /// <summary>The cursor is free for a click now (a choice or an offer is up, the lock off).</summary>
         internal bool CursorFreed { get; private set; }
-        private readonly object _pauseOwner = new object();
-        private bool _holding, _locked;
+        // lane B497: Free's own hold on the game (F in the field, P in both), behind a seam the tests drive
+        private readonly FreeCamPause _pause = new FreeCamPause();
+        private bool _locked;
         /// <summary>Lane B110: dev flag to keep the game's field-effect camera cull even in own cameras (A/B cost runs).</summary>
         private static readonly bool NoVfxCullBypass = GameSettings.Flag("no-vfx-cull-bypass");
         /// <summary>Lane B110: self-test toggle to isolate VFX cull bypass cost without changing character culling.</summary>
@@ -405,14 +408,12 @@ namespace FFXU.Runtime.Cameras
             : battleFree && battleControl ? ToastBattleControl : ToastNone;
         internal const int ToastNone = 0, ToastPaused = 1, ToastBattleControl = 2;
         /// <summary>The toast this frame (read by the UI's LateUpdate, after this component's Update).</summary>
-        internal int Toast => ToastFor(Drawn, _battleFree, _battleControl, _holding);
+        internal int Toast => ToastFor(Drawn, _battleFree, _battleControl, _pause.Holding);
 
         /// <summary>P: holds the game in Free, or lets it run on (the input stays held from it either way).</summary>
         private void PressPause(GameHost host)
         {
-            bool hold = !_holding;
-            host.HoldPause(_pauseOwner, hold);
-            _holding = hold;
+            bool hold = _pause.Toggle(host);
             Debug.Log($"ffx cameras: free camera {(hold ? "holds the game" : "lets the game run")} (pause key)");
         }
 
@@ -736,7 +737,7 @@ namespace FFXU.Runtime.Cameras
                     if (GameHost.Instance is { } host)
                     {
                         bool alreadyPaused = host.Game?.IsPaused == true;
-                        _holding = host.HoldPause(_pauseOwner, true) || _holding;
+                        _pause.Enter(host, battleFree: false);
                         // lane B110: if we just entered Free from Game (turning the cull bypass on), run one game
                         // update before parking so field effects outside the game camera populate the frozen capture.
                         if (!alreadyPaused && !wasVfxBypass && _vfxCullBypass) host.Game?.Step(1);
@@ -762,8 +763,7 @@ namespace FFXU.Runtime.Cameras
             if (_was == CameraMode.Free)
             {
                 // lane B497: leaving Free lets go of its own pause only (F's or P's); a game P let run stays running
-                if (_holding && GameHost.Instance is { } host) host.HoldPause(_pauseOwner, false);
-                _holding = false;
+                _pause.Leave(GameHost.Instance);
                 _enteredBattleFree = false;
                 GameInput.HoldAll = false;
                 // what the player still holds stays from the game until let go
