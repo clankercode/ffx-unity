@@ -85,6 +85,8 @@ function M.refresh_window(self, force)
       on_click = function() app:step_once() end },
     { "button", "Profile: " .. (app.profile_name or "default") .. " ▸",
       on_click = function() app:cycle_profile() end },
+    { "button", "Editor: Profiles, Rules & Flow", id = "editor", color = "good",
+      on_click = function() if app.editor then app.editor:open_manager() end end },
     { "text", "Quick rules (click or 1-9 to toggle):", size = 13, color = "muted" },
   }
 
@@ -186,6 +188,12 @@ function M.refresh_menu(self)
   }
   ffxu.menu.row("sab-prof-pick", "Active Profile", prof_btns, { section = "sab-profiles" })
   track("sab-prof-pick")
+  ffxu.menu.row("sab-prof-editor", "Editor", {
+    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end, description = "Create, copy, rename, delete, export and import profiles." },
+    { id = "rules", label = "Rule Editor", fn = function() if app.editor then app.editor:open_editor(app.profile_name) end, description = "Change a rule's character, condition, action, target and order." },
+    { id = "chart", label = "Rule Flow Chart", fn = function() if app.editor then app.editor:open_flow(app.profile_name) end, description = "The rules as a flowchart; a turn's route lights up." },
+  }, { section = "sab-profiles" })
+  track("sab-prof-editor")
 
   -- 3. Active Rules (editable in-game with keyboard/gamepad/mouse)
   ffxu.menu.section("sab-rules", "Rules (" .. #app.rules .. ")", { collapsed = false, description = "First matching rule wins; unmatched turns fall back to plain game auto-battle." })

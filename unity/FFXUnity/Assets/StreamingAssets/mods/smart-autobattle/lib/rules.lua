@@ -692,6 +692,14 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
   local given_up = M.chest_wait_exhausted(memo, chest)
   last_skipped = nil
   local d = decide_inner(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
+  -- lane B464: which rule decided (1-based), for the live rule-flow chart; the chest-guard
+  -- returns carry their rule's id with a ":..." suffix, the after-loop ones do not
+  local base = tostring(d.rule_id or ""):match("^[^:]+")
+  for i = 1, #rules do
+    if rules[i].id == base then d.rule_index = i break end
+  end
+  if d.rule_id == "chest_guard" or d.rule_id == "chest_avoid" then d.chest_guard = true end
+  if d.mode == "fallback" and not d.rule_index then d.fallback = true end
   d.skipped = last_skipped or {}
   if given_up then d.given_up = true end
   if memo then

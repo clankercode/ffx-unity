@@ -42,6 +42,8 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal readonly List<int> CardScrollVersions = new List<int>();
+            /// <summary>API 47 (lane B464): one flow renderer a flow item, kept beside the others (null elsewhere).</summary>
+            internal readonly List<FlowView> FlowViews = new List<FlowView>();
             internal bool Shown;
             internal bool FrameClassic;
             /// <summary>Lead review B422: the frame was last applied opaque (on the Esc menu's layer).</summary>
@@ -109,6 +111,21 @@ namespace FFXU.Modding
 
         /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
         public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
+
+        /// <summary>EditMode tests (API 47): how often a flow item's kept boxes were restyled for a new path.</summary>
+        public int FlowRedrawsForTest(ModWindow w)
+        {
+            if (!_views.TryGetValue(w, out var v)) return 0;
+            foreach (var f in v.FlowViews) if (f != null) return f.Redraws;
+            return 0;
+        }
+
+        /// <summary>EditMode tests and the live self-test (API 47): a click on one node of a flow item, as the player's pointer would make it.</summary>
+        public void ClickFlowNodeForTest(ModWindow w, int index, string nodeId)
+        {
+            if (!_views.TryGetValue(w, out var v) || index < 0 || index >= v.FlowViews.Count) return;
+            v.FlowViews[index]?.ClickNode(nodeId);
+        }
 
         private bool Attach()
         {
@@ -638,8 +655,8 @@ namespace FFXU.Modding
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
                 var e = Make(v, i, kind);
-                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; }
-                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); }
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; v.FlowViews[i] = null; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); v.FlowViews.Add(null); }
                 w.Items[i].Dirty = true;
                 w.Dirty = true;
             }
@@ -650,6 +667,7 @@ namespace FFXU.Modding
                 v.Items.RemoveAt(last);
                 v.Kinds.RemoveAt(last);
                 v.CardScrollVersions.RemoveAt(last);
+                v.FlowViews.RemoveAt(last);
             }
         }
 
@@ -775,6 +793,21 @@ namespace FFXU.Modding
                     scroll.mouseWheelScrollSize = 28f;
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
                     scroll.style.flexShrink = 0;
+                    return scroll;
+                }
+                case ModItemKind.Flow:
+                {
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-flow-scroll" };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 1;
+                    var w = v.Window;
+                    int idx = index;
+                    var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
+                    if (idx >= 0 && idx < v.FlowViews.Count) v.FlowViews[idx] = flow;
+                    else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
                     return scroll;
                 }
                 default: return TextLabel(15, TextColor);
@@ -979,6 +1012,19 @@ namespace FFXU.Modding
                     case ModItemKind.Section: RenderSection(e, item); break;
                     case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
                     case ModItemKind.Table: RenderTable(v, (ScrollView)e, item); break;
+                    case ModItemKind.Flow:
+                    {
+                        var scroll = (ScrollView)e;
+                        var flow = i < v.FlowViews.Count ? v.FlowViews[i] : null;
+                        if (item.MaxHeight > 0) scroll.style.maxHeight = item.MaxHeight; else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
+                        if (flow != null)
+                        {
+                            var canvas = flow.Element(item);
+                            if (canvas.parent != scroll.contentContainer) { scroll.contentContainer.Clear(); scroll.contentContainer.Add(canvas); }
+                            else if (canvas.parent.childCount > 1) { /* canvas only */ }
+                        }
+                        break;
+                    }
                 }
             }
         }

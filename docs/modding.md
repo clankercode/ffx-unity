@@ -2224,6 +2224,48 @@ A pick outside `0..4`, every non-trap urn already hit, or no living right urn sh
 over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
 slot and outcome once per change.
 
+## API version 47
+
+Lane B464 (autobattle-editor): a `flow` window item — a flowchart built from plain data, drawn by FFXU, that lights
+the route a decision took, and the Smarter Autobattle mod's own profile manager, rule editor and live chart on top of
+it. A window item at `{ 'flow', graph, id = 'chart' }`, where `graph` is:
+
+```lua
+{
+  width = 400, height = 0,           -- height 0 (or left out) takes what the layout needs
+  nodes = {                            -- at most 48
+    { id = 'start', label = 'Turn starts', shape = 'start', w = 104, h = 26 },
+    { id = 'r1?', label = 'When: flying?', shape = 'diamond', w = 190, h = 44, muted = false },
+    { id = 'r1a', label = 'Attack -> flyer', shape = 'box', w = 150, h = 30, color = '#84c8ba' },
+    { id = 'end', label = 'Fallback', shape = 'end', w = 130, h = 26 },
+  },
+  edges = {                            -- at most 64; both ends must name a node
+    { from = 'start', to = 'r1?', label = '', tone = 'plain' },   -- tone: plain | good | bad | gold
+    { from = 'r1?', to = 'r1a', label = 'yes', tone = 'good' },
+  },
+  path = { 'start', 'r1?', 'r1a' },    -- node ids of the taken route, lit on the chart (a step may skip a box)
+  on_click = function(id) end,         -- a click on a node, with its id
+}
+```
+
+The host lays the graph out top-down by itself (a node's row is its longest path from a root; children sit under
+their parents; the drawing is centred in its width) and scrolls it when the window's `max_height` caps it. Shapes:
+`start` and `end` (round ends), `box`, `diamond` (rounded corners — UI Toolkit has no true diamond; the pointed
+edges are drawn in attitude only). A node at most 400×80 px, a label one line of text. `ffxu.ui.set` with the item's
+id and a fresh graph table updates it in place. An identical graph and path change nothing: the canvas is built
+once per graph, a path change restyles the kept boxes (no layout, no new elements), and a frame where nothing
+changed does nothing at all — zero allocation while idle, measured by the view's redraw counter in EditMode. A flow
+item makes its window interactive; below API 47 it stops the mod (`'flow' is mod API 47`).
+
+The bundled **Smarter Autobattle** mod (now `api = 47`) uses it: the battle panel's [Editor] button (and Esc ›
+Mods › Smarter Autobattle › Profiles › Editor) opens a profile manager — click a profile to make it the battle
+profile; New/Copy/Rename/Delete (two presses)/Export/Import act on the window's selection, all through
+`ffxu.files` in the mod's sandbox (`profiles/*.txt`, `export/*.txt`); the editor cycles a rule's character, when,
+action and target, moves it up or down, toggles and deletes it, and adds a rule — saving the profile file on every
+change; and the flow chart draws the active profile's rules in order, lighting the last turn's route (a decision
+reports the 1-based index of the rule that won it; a click on a rule opens the editor on it). The chart sits in
+scroll because the default profile's chart is taller than a settings window.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

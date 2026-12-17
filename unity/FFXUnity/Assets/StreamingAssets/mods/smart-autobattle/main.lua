@@ -3,6 +3,7 @@
 local Rules = require("lib.rules")
 local Logger = require("lib.logger")
 local Ui = require("lib.ui")
+local Editor = require("lib.editor")
 
 local BUNDLED_PROFILES = { "default", "steal-first", "boss-safe", "plain" }
 
@@ -17,6 +18,8 @@ local app = {
   next_preview = nil,
   held_turn_seq = nil,
   held_actor = nil,
+  editor = nil,        -- lane B464: profile manager / rule editor / live flow (lib.editor)
+  flow_live = nil,     -- lane B464: the last decision's chart route { rule_index | fallback }
   battle_turn = 0,
   actor_turns = {},
   battle_logging = false,
@@ -24,6 +27,7 @@ local app = {
 
 app.logger = Logger.new(app.store)
 app.ui = Ui.new(app)
+app.editor = Editor.new(app)
 
 local function profile_path(name)
   return "profiles/" .. name .. ".txt"
@@ -246,6 +250,24 @@ local function skipped_short(d)
   return s
 end
 
+-- lane B464: the route a decision takes through the rule-flow chart (see lib.editor).
+local function note_flow(decision)
+  app.flow_live = {
+    rule_index = decision.rule_index,
+    fallback = decision.fallback == true,
+    chest_guard = decision.chest_guard == true,
+  }
+  if app.editor then app.editor:refresh_flow() end
+end
+
+-- lane B464 (test hook): pretend rule <key> (r<i>) just decided, so the chart lights its route.
+function sab_test_decide(key)
+  local idx = tostring(key or ""):match("^r(%d+)$")
+  if not idx then return end
+  app.flow_live = { rule_index = tonumber(idx) }
+  if app.editor then app.editor:refresh_flow() end
+end
+
 function app:execute_turn(turn_seq, actor)
   local ab = ffxu.autobattle.state()
   if not ab or not ab.in_battle or not ab.auto_battle or not ab.turn_ready or ab.turn_seq ~= turn_seq then
@@ -257,6 +279,7 @@ function app:execute_turn(turn_seq, actor)
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, self.battle_turn, self.chest_memo)
+  note_flow(decision)
   self.last_skipped = skipped_text(decision)
   self.last_skipped_short = skipped_short(decision)
   if self.last_skipped and self.last_skipped ~= self.last_skipped_logged then
@@ -277,7 +300,8 @@ function app:execute_turn(turn_seq, actor)
   })
   if not ok then
     ffxu.log("choose rejected (" .. tostring(why) .. "), using fallback")
-    decision = { mode = "fallback", rule_id = "fallback", label = "Fallback" }
+    decision = { mode = "fallback", rule_id = "fallback", label = "Fallback", fallback = true }
+    note_flow(decision)
     ok = ffxu.autobattle.choose(turn_seq, { mode = "fallback" })
   end
 
@@ -414,6 +438,7 @@ ffxu.on("autobattle_turn", function(turn_seq, actor)
     app.held_actor = actor
     local aturn = (app.actor_turns[actor] or 0) + 1
     local preview = Rules.decide(app.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, app.battle_turn + 1, preview_memo())
+    note_flow(preview)
     app.last_skipped = skipped_text(preview)
     app.next_preview = format_pick(actor, preview)
     app.ui:refresh_window(true)
@@ -423,6 +448,7 @@ ffxu.on("autobattle_turn", function(turn_seq, actor)
 end)
 
 ffxu.on("battle_start", function()
+  app.flow_live = nil
   app.battle_turn = 0
   app.actor_turns = {}
   app.held_turn_seq = nil
