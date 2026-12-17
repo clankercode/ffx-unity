@@ -380,6 +380,43 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             Assert.That(SabWindow("editor"), Is.Not.Null, "the click opened the editor on that rule");
         }
 
+        // B464 sent back: a row's value ran past the window's right edge (the Smarter Autobattle panel's Next
+        // line). A row value wraps inside its window instead of overflowing it.
+        [Test]
+        public void ModWindowRowValueWrapsInsideTheWindow()
+        {
+            Write("wraprow",
+                "ffxu.ui.window('panel', { title = 'Panel', anchor = 'top_right', width = 310, show = 'always', items = {\n" +
+                "  { 'row', 'Next', 'Paused — press Step [O]   [skipped: chest_swap: no reserve thief in the party]', id = 'next' },\n" +
+                "} })\n",
+                Toml("wraprow", 2));
+            var host = Load();
+            var mod = host.Find("wraprow");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var win = mod.OpenWindows[0];
+
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                for (int i = 0; i < 4; i++)
+                {
+                    views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.0 + i * 0.05, paused: false);
+                    panel.Layout();
+                }
+
+                var root = views.RootOfForTest(win);
+                var value = root.Query<Label>().Where(l => l.text != null && l.text.StartsWith("Paused", StringComparison.Ordinal)).First();
+                Assert.That(value, Is.Not.Null, "the Next value label");
+                Assert.That(value.style.whiteSpace.value, Is.EqualTo(WhiteSpace.Normal), "the value wraps");
+                Assert.That(value.style.flexShrink.value, Is.GreaterThanOrEqualTo(1f), "the value can shrink into the row");
+                Assert.That(value.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax - 13f),
+                    $"the wrapped value stays inside the window ({value.worldBound} in {root.worldBound})");
+                Assert.That(value.worldBound.height, Is.GreaterThan(20f), "the long value takes a second line instead of clipping");
+            }
+        }
+
         // A second window on an anchor that is already taken must not land on the first one. This is every mod
         // window, not a special case for the autobattle editor: none of these set avoid_hud. The first window
         // keeps the anchor; later ones step aside, and a step that would leave the layer is clamped back in.
@@ -387,9 +424,9 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
         public void ModWindowsSameAnchorCascadesInsteadOfStacking()
         {
             Write("cascade",
-                "ffxu.ui.window('a', { title = 'A', anchor = 'center', width = 220, show = 'always', items = { {'text', 'one'} } })\n" +
-                "ffxu.ui.window('b', { title = 'B', anchor = 'center', width = 220, show = 'always', items = { {'text', 'two'} } })\n" +
-                "ffxu.ui.window('c', { title = 'C', anchor = 'center', width = 220, show = 'always', items = { {'text', 'three'} } })\n" +
+                "ffxu.ui.window('a', { title = 'A', anchor = 'center', width = 220, show = 'always', closable = true, items = { {'text', 'one'} } })\n" +
+                "ffxu.ui.window('b', { title = 'B', anchor = 'center', width = 220, show = 'always', closable = true, items = { {'text', 'two'} } })\n" +
+                "ffxu.ui.window('c', { title = 'C', anchor = 'center', width = 220, show = 'always', closable = true, items = { {'text', 'three'} } })\n" +
                 "ffxu.ui.window('side', { title = 'Side', anchor = 'top_left', width = 160, show = 'always', items = { {'text', 'side'} } })\n" +
                 "ffxu.ui.window('br1', { title = 'BR', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge'} } })\n" +
                 "ffxu.ui.window('br2', { title = 'BR2', anchor = 'bottom_right', width = 400, show = 'always', items = { {'text', 'edge 2'} } })\n",
@@ -437,6 +474,25 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
                     + Mathf.Abs((p.y + p.height * 0.5f) - (q.y + q.height * 0.5f));
                 Assert.That(apart(ra, rb), Is.GreaterThan(16f),
                     $"a second center window must not land on the first (a={ra} b={rb})");
+                // B464 sent back: the step was ~22 px on screen, so a window behind showed neither its title
+                // nor its [×]. Each later window steps at least a title-bar height on both axes.
+                void TitleAndCloseStayClear(Rect behindRect, VisualElement behindRoot, Rect frontRect, string name)
+                {
+                    var title = behindRoot.Query<Label>().Where(l => l.text == "A" || l.text == "B" || l.text == "C").First();
+                    Assert.That(title, Is.Not.Null, $"{name}: title element");
+                    var titleRect = title.worldBound;
+                    Assert.That(titleRect.yMax, Is.LessThanOrEqualTo(frontRect.y + 0.5f),
+                        $"{name}: the title bar of the window behind stays above the front window ({titleRect} vs {frontRect})");
+                    var close = behindRoot.Q<Button>("mod-window-close");
+                    Assert.That(close, Is.Not.Null, $"{name}: close button");
+                    var closeRect = close.worldBound;
+                    Assert.That(closeRect.yMax, Is.LessThanOrEqualTo(frontRect.y + 0.5f),
+                        $"{name}: the [×] of the window behind stays above the front window ({closeRect} vs {frontRect})");
+                    Assert.That(closeRect.xMax, Is.LessThanOrEqualTo(frontRect.x + 0.5f),
+                        $"{name}: the [×] of the window behind stays left of the front window ({closeRect} vs {frontRect})");
+                }
+                TitleAndCloseStayClear(ra, views.RootOfForTest(a), rb, "b over a");
+                TitleAndCloseStayClear(rb, views.RootOfForTest(b), rc, "c over b");
                 Assert.That(apart(rb, rc), Is.GreaterThan(16f),
                     $"a third center window steps past the second (b={rb} c={rc})");
                 Assert.That(apart(ra, rc), Is.GreaterThan(16f), $"the third is not back on the first (a={ra} c={rc})");

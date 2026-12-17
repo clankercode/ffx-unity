@@ -211,16 +211,18 @@ ffxu.ui.window("counter", {
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
-                             -- a second window on an anchor that already has one open steps aside (28 px toward
-                             -- the free side of the screen, again for each further window) instead of covering
-                             -- the first; the step is clamped so the window stays on screen. A dragged window stays.
+                             -- a second window on an anchor that already has one open steps aside (36 px toward
+                             -- the free side of the screen, again for each further window) so the window behind
+                             -- still shows its title and its [×]; the step is clamped so the window stays on
+                             -- screen. A dragged window stays. A framed window is opaque in both looks, so a
+                             -- window behind one never shows through it (a bare window has no frame).
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
   on_fold = function(folded) end, -- (API 27) the player folded (true) or unfolded (false) it by its title
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
-    {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
+    {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right (a long value wraps inside the window)
     {"bar", 0.75, label = "HP", value = "390/520", color = "hp", height = 5},
     {"image", "icon.png", height = 32},                      -- a PNG in the mod's folder, 1 MiB and 1024 px at most
     {"button", "Reset", on_click = function() ... end},
