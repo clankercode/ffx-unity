@@ -379,13 +379,22 @@ namespace FFXU.Runtime
                     psum += d; pn++; if (d > 4) pmoves++;
                 }
                 // the whole-frame count is the probe's own control (review 2026-12-17): when the hide changed no pixel
-                // anywhere it is not shown to have reached the two frames compared, and the disc figure proves nothing
+                // anywhere it is not shown to have reached the two frames compared, and the disc figure proves nothing.
                 if (pn > 0)
+                {
+                    string control = anymoves == 0
+                        ? " - inconclusive: the hide changed no pixel anywhere, so it is not shown to have reached these frames"
+                        : " - the hide changed pixels elsewhere in the frame, so it did reach them";
+                    string atOne = atOneParts > 0
+                        ? FormattableString.Invariant(
+                            $" - {atOneParts} always-at-x1 parts draw outside the effect loop and are not held back")
+                        : "";
+                    // the numbers line goes through Invariant on its own: a concatenated expression is a string,
+                    // not a FormattableString
                     Log(FormattableString.Invariant(
-                        $"contrast decal-on vs decal-hidden: disc mean {psum / pn:F2}/255, {pmoves} px over 4 in disc, whole frame {anymoves} px over 4 (flicker threshold 8/255)"
-                        + (anymoves == 0 ? " - inconclusive: the hide changed no pixel anywhere, so it is not shown to have reached these frames"
-                            : " - the hide changed pixels elsewhere in the frame, so it did reach them")
-                        + (atOneParts > 0 ? $" - {atOneParts} always-at-x1 parts draw outside the effect loop and are not held back" : "")));
+                        $"contrast decal-on vs decal-hidden: disc mean {psum / pn:F2}/255, {pmoves} px over 4 in disc, whole frame {anymoves} px over 4 (flicker threshold 8/255)")
+                        + control + atOne);
+                }
             }
 
             var rows = new StringBuilder();
