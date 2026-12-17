@@ -64,8 +64,10 @@ namespace FFXU.Modding
             }
             _canvas.Clear();
             _canvas.style.position = Position.Relative;
+            bool cut = item.Flow != null && (item.Flow.CutNodes > 0 || item.Flow.CutEdges > 0);
             _canvas.style.width = item.FlowWidth;
-            _canvas.style.height = item.FlowHeight;
+            // a cut chart is a line taller: the notice sits under its last row, inside the scroll
+            _canvas.style.height = item.FlowHeight + (cut ? CutNoteHeight : 0);
             _canvas.MarkDirtyRepaint();
             _boxes.Clear();
             _drawnGraph = item.Flow;
@@ -101,9 +103,35 @@ namespace FFXU.Modding
                 _canvas.Add(box);
                 _boxes.Add(box);
             }
+            if (cut) _canvas.Add(CutNote(item.Flow));
             _drawnPath = Array.Empty<string>();
             Restyle(item);
             Redraws = 0;
+        }
+
+        /// <summary>Room under the last row for <see cref="CutNote"/>, whose text may wrap in a narrow chart.</summary>
+        private const int CutNoteHeight = 96;
+
+        /// <summary>
+        /// What a chart past the host's caps says at its end: how much of the mod's graph is not on it. Without it
+        /// a cut chart reads as the whole rule set.
+        /// </summary>
+        private static Label CutNote(FlowGraph graph)
+        {
+            string what = graph.CutNodes > 0 && graph.CutEdges > 0
+                ? graph.CutNodes + " more nodes and " + graph.CutEdges + " more edges"
+                : graph.CutNodes > 0 ? graph.CutNodes + " more nodes" : graph.CutEdges + " more edges";
+            var note = new Label { name = "mod-flow-cut", pickingMode = PickingMode.Ignore, text = "… " + what + " are not shown: a chart keeps its first " + ModHost.MaxFlowNodes + " of each." };
+            note.style.position = Position.Absolute;
+            note.style.left = 6;
+            note.style.right = 6;
+            note.style.top = graph.Height + 6;
+            note.style.fontSize = 11;
+            note.style.color = LabelColor;
+            note.style.unityFontStyleAndWeight = FontStyle.Italic;
+            note.style.whiteSpace = WhiteSpace.Normal;
+            note.style.unityTextAlign = TextAnchor.UpperCenter;
+            return note;
         }
 
         private void Restyle(ModItem item)
