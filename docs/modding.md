@@ -822,6 +822,12 @@ GPU mesh per frame, applies an optional 1/4-resolution URP frosted-glass backdro
 disabled in Classic and when idle), and pools SDF labels with named bundled fonts (`"cinzel"`, `"barlow"`,
 `"barlow-semibold"`, `"rubik"`, `"lato"`, `"lato-semibold"`, `"lato-bold"`).
 
+A text with `watermark = true` draws from a second, wide-padding asset of its font on a blurred label of its own. The
+HUD pays for that before the text first shows (lane B494): from the frame a mod declares the text it adds a few of the
+characters the text can draw to that asset per frame (as declared, then upper- and lower-case, then the digits of a
+count), and once they are in, it draws the label once, unseen, in its place and at its size. A mod needs to do nothing
+for this but declare the watermark before it shows, as the bundled `boss-bars` does from the battle's first frame.
+
 | Name | What it does |
 | --- | --- |
 | `ffxu.draw.group(id, spec)` | creates or updates a HUD group (screen-anchored via `anchor`, parented via `parent`, or head-anchored via `follow = battler_index`) with host-driven fade/hold (`fade`, `hold`, `ending`, `keep_for_floats`), smooth width/height slide (`slide`, `auto_width`, `min_width`, `max_width`), radial scrim (`scrim`), punch shake (`shake`), crowd/HUD avoidance (`avoid_hud`, `overlap`, `gap`, `is_boss_band`), and optional battler ownership (`owns`) |
