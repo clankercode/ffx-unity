@@ -106,7 +106,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private uint _aeonSeenUpdate;
         private bool _aeonSeen;
         /// <summary>A runner moving faster than this (game units a second) was put somewhere, not run there: no kick.</summary>
-        private const float WarpSpeed = 400f;
+        internal const float WarpSpeed = 400f;
         /// <summary>Lane B519: <c>--ragdoll-aeon=before</c>, the bodies at a summon as before B519 (a dev switch, not a setting).</summary>
         internal static bool BeforeKoBodyStays;
         // a hand-back just made: the bones as drawn on the frame before, measured against the next frame

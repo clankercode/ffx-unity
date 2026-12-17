@@ -846,6 +846,10 @@ namespace FFXU.Runtime
         // ---- lane B519 -----------------------------------------------------------------------------------------------
 
         private Vector3 _lastHips;
+        // each runner's nearest pass to the lying body's hips (ground distance, game units) at a run speed, by model
+        private readonly Dictionary<int, (Vector3 at, double time, uint update)> _runnerWas = new Dictionary<int, (Vector3, double, uint)>();
+        private readonly Dictionary<string, float> _nearestPass = new Dictionary<string, float>();
+        private float _bodyReach;
         private bool _aeonOut;
 
         private void Verdict(bool ok, string what)
@@ -908,7 +912,7 @@ namespace FFXU.Runtime
             var aeon = FindAeon(s);
             _aeonOut = aeon != null && GameStateView.Drawn(aeon);
             var director = RagdollDirector.Instance;
-            if (BodyOf(director, _victim)?.Rig is { } lying) _lastHips = lying.Hips(1);
+            if (BodyOf(director, _victim) is { Rig: { } lying } victimBody) { _lastHips = lying.Hips(1); _bodyReach = lying.Size * .6f; NearestPasses(s, victimBody.Slot); }
             if (_landBase >= 0 && !_landPushed && PushesOfAll() > _landBase) _landPushed = true;
             if (_hitBase >= 0 && !_hitPushed && PushesOfAll() > _hitBase) { _hitPushed = true; _hitAt = now; }
             if (_costOn) SampleCost();
@@ -930,6 +934,39 @@ namespace FFXU.Runtime
                     _firstFade = $"{body.Model.Name}#{body.Slot} at update {s.Update} (step {_bStep}): root shown {active}, opacity {alpha:F3}, "
                         + $"game alpha {a.Alpha:F2}, hidden 0x{a.Hidden:x}, drawn {GameStateView.Drawn(a)}";
             }
+        }
+
+        /// <summary>
+        /// How near each party member's path came to the lying body this update at a run speed (as the director's kick
+        /// reads it: its place last update and this, on the ground), kept per model for the report.
+        /// </summary>
+        private void NearestPasses(Snapshot s, ushort lyingSlot)
+        {
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 0 || a.Slot == lyingSlot) continue;
+                var to = GameStateView.FieldPoint(a.Position);
+                bool had = _runnerWas.TryGetValue(a.Slot, out var was);
+                _runnerWas[a.Slot] = (to, s.GameTime, s.Update);
+                if (!had || s.Update != was.update + 1 || !(s.GameTime > was.time) || !GameStateView.Drawn(a)) continue;
+                var from = was.at;
+                float speed = new Vector2(to.x - from.x, to.z - from.z).magnitude / (float)(s.GameTime - was.time);
+                if (speed < RagdollDirector.RunningSpeed || speed > RagdollDirector.WarpSpeed) continue;
+                var ab = new Vector2(to.x - from.x, to.z - from.z);
+                var ap = new Vector2(_lastHips.x - from.x, _lastHips.z - from.z);
+                float u = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(ap, ab) / ab.sqrMagnitude) : 0f;
+                float d = (ap - ab * u).magnitude;
+                string key = $"{a.Model}#{a.Slot}";
+                if (!_nearestPass.TryGetValue(key, out float best) || d < best) _nearestPass[key] = d;
+            }
+        }
+
+        private string NearestPassText()
+        {
+            if (_nearestPass.Count == 0) return "no party member ran while the body lay";
+            var sb = new StringBuilder();
+            foreach (var kv in _nearestPass) sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value.ToString("F1", CultureInfo.InvariantCulture));
+            return $"nearest run passes {sb} units (kick reach {_bodyReach.ToString("F1", CultureInfo.InvariantCulture)})";
         }
 
         /// <summary>
@@ -1005,7 +1042,7 @@ namespace FFXU.Runtime
             Verdict(_heldFrames > 0 && _goneFrames == 0 && _bFadedFrames == 0,
                 $"the lying body was drawn at full opacity on every frame from the summon to the revive: {_heldFrames} frame(s), {_goneFrames} hidden, "
                 + $"{_bFadedFrames} faded (least {_leastOpacity:F3}; first {Or(_firstFade)}); the game hid or faded the fighter on {_gameFadedFrames} of them");
-            Verdict(_kicks > 0, $"a runner kicked the body ({_kicks} kick(s): {Or(_firstKick)})");
+            Verdict(_kicks > 0, $"a runner kicked the body ({_kicks} kick(s): {Or(_firstKick)}; {NearestPassText()})");
             if (_clip != null)
             {
                 _clip.Close();
