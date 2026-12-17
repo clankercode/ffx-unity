@@ -1,7 +1,8 @@
 // FFXU (lane B473, mods-requests-2): mod API 41 tests: the region a room lies in (its random encounters, as the enemy
 // editor reads the game's battle fields), the arena list's monster per row, ffxu.state.arena_region and
-// ffxu.state.arena.monsters from Lua, the event's gate, the bundled Capture helper's region window, and a window's
-// close_setting (review B473: the window's [×] turns its setting off).
+// ffxu.state.arena.monsters from Lua, the event's gate, and a window's close_setting (review B473: the window's [×]
+// turns its setting off). The bundled Capture helper's region window moved to FFXU's arena-helper (B506): its tests
+// own the window and the migration now (ArenaHelperTests.cs).
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -83,20 +84,30 @@ namespace FFXU.Tests
 
         private sealed class Api41Reader : ArenaRegionTracker.IReader
         {
-            public Func<int, ArenaRegionRead> Answer = map => new ArenaRegionRead
+            public Func<int, string, ArenaRegionRead> Answer = (map, level) => new ArenaRegionRead
             {
                 Map = map, Ok = true, Monsters = new[] { 123, 240 },
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" },
             };
 
             /// <summary>Every map the reader was asked for, in order (lane B535: the jump map, never the event map).</summary>
-            public readonly List<int> Asked = new List<int>();
+            public readonly System.Collections.Generic.List<int> Asked = new System.Collections.Generic.List<int>();
 
-            public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language)
+            /// <summary>The level name the tracker passed to the last read (lane B506).</summary>
+            public string LastLevel = "";
+
+            public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language, bool keyedByJumpMap = false)
             {
                 Asked.Add(map);
-                return Answer(map);
+                LastLevel = level;
+                LastKeyed = keyedByJumpMap;
+                LastKey = map;
+                return Answer(map, level);
             }
+
+            /// <summary>Whether the last read was keyed by the jump map, and the map it was asked for (review B506).</summary>
+            public bool LastKeyed;
+            public int LastKey;
         }
 
         /// <summary>Stands in for the thread: each read waits until the test lets its answer arrive.</summary>
@@ -141,6 +152,33 @@ namespace FFXU.Tests
             Assert.That(ArenaRegion.FieldMonsters(Api41Field), Is.EqualTo(new[] { 121, 122, 123 }));
             Assert.That(ArenaRegion.FieldMonsters("{\"groups\": []}"), Is.Empty);
             Assert.That(ArenaRegion.FieldMonsters("not json"), Is.Empty);
+        }
+
+        [Test]
+        public void Api41ARoomsFieldsResolveByItsLevelName()
+        {
+            // btl.bin keys its rows by the PS2 field name (the level name's front), and its own map bytes are
+            // a different numbering than the game's room ids — Mi'ihen Highroad's, as dumped from the table
+            const string Rows = "{\"rows\": [" +
+                "{\"id\": 41, \"map\": 210, \"name\": \"mihn00\"}," +
+                "{\"id\": 42, \"map\": 217, \"name\": \"mihn04\"}]}";
+
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0000"), Is.EqualTo(new[] { 41 }));
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0400"), Is.EqualTo(new[] { 42 }));
+            Assert.That(ArenaRegion.LevelFields(Rows, "MIHN0400"), Is.EqualTo(new[] { 42 }), "the names are ascii");
+            Assert.That(ArenaRegion.LevelFields(Rows, "World/mihn0000"), Is.EqualTo(new[] { 41 }), "the name after any path");
+            Assert.That(ArenaRegion.LevelFields(Rows, "/map/mihn/mihn04/"), Is.EqualTo(new[] { 42 }), "trailing separators go before the split");
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, "kilika1000"), Is.EqualTo(new[] { 41 }), "kilika1's front matches, kilika2's does not");
+
+            // a level that names no row (a town) or is too short for a row's name: the map-byte read stands behind it
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, "luca0200"), Is.EqualTo(new[] { 41, 42 }), "no row names the town: the current_fields fall-back");
+            Assert.That(ArenaRegion.LevelFields(Rows, "luca0200"), Is.Empty, "no row and no current_fields: nothing");
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0"), Is.Empty, "a row's name longer than the level is no prefix of it");
+
+            // no level (the editor stub): the old read
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, null), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, " "), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.LevelFields("not json", "mihn0000"), Is.Empty);
         }
 
         [Test]
@@ -201,15 +239,17 @@ namespace FFXU.Tests
             var thread = new Api41Thread();
             var tracker = new ArenaRegionTracker(thread.Run);
             const string Game = "game", Mods = "mods", En = "en";
+            state.Level = "World/kilika1000";
 
             // the room's first read is asked for once, and the region waits for it
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.EqualTo(1));
             Assert.That(state.ArenaRegionKnown, Is.False);
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.EqualTo(1), "one read a room");
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            Assert.That(reader.LastLevel, Is.EqualTo("World/kilika1000"), "the read gets the room's level name");
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
@@ -219,53 +259,53 @@ namespace FFXU.Tests
 
             // nothing changed: no version, no event
             int version = state.ArenaRegionVersion;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionVersion, Is.EqualTo(version));
             Assert.That(tracker.TakePending(), Is.False);
 
             // the arena's list read after the room's (a save loaded in the room) completes it
             var late = Api41ArenaState();
             late.ArenaMonstersKnown = false;
-            tracker.Read(late, reader, Game, Mods, En, late.Map);
+            tracker.Read(late, reader, Game, Mods, En);
             thread.Answer();
-            tracker.Read(late, reader, Game, Mods, En, late.Map);
+            tracker.Read(late, reader, Game, Mods, En);
             Assert.That(late.ArenaRegionKnown, Is.False, "no region before the arena's list");
             late.ArenaMonstersKnown = true;
             late.ArenaMonstersVersion++;
-            tracker.Read(late, reader, Game, Mods, En, late.Map);
+            tracker.Read(late, reader, Game, Mods, En);
             Assert.That(late.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
             Assert.That(thread.Waiting, Is.Zero, "the room was read already");
 
             // another room of the region: unknown at once (the old list is not this room's), the same list after its read
             state.Map = 63;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.False);
             Assert.That(state.ArenaRegionRows, Is.Empty);
             Assert.That(tracker.TakePending(), Is.True, "a window on the old list goes now");
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
             Assert.That(tracker.TakePending(), Is.True);
 
             // the answer of a room left before it came is not the new room's
             state.Map = 64;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             state.Map = 62;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.EqualTo(2));
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.False);
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
 
             // a room outside such regions: known, and empty
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 240 } };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 240 } };
             state.Map = 65;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.Zero);
             Assert.That(state.ArenaRegionRows, Is.Empty);
@@ -273,18 +313,18 @@ namespace FFXU.Tests
 
             // a read that fails (no game folder): unknown, and not asked again in this room
             state.Map = 66;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(tracker.TakePending(), Is.True);
             thread.Fail();
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.False);
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.Zero, "no second read of the room whose read failed");
             Assert.That(tracker.TakePending(), Is.False);
 
             // no room (the title): nothing is asked
             state.Map = 0;
-            tracker.Read(state, reader, Game, Mods, En, state.Map);
+            tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.Zero);
             Assert.That(state.ArenaRegionKnown, Is.False);
 
@@ -292,73 +332,6 @@ namespace FFXU.Tests
             tracker.Reset(state);
             Assert.That(thread.Waiting, Is.Zero);
             Assert.That(state.ArenaRegionKnown, Is.False);
-        }
-
-        // Lane B535: the game's random encounters roll by its later map number (g_SaveData+4, the "jump map" the
-        // encounter lookup uses), not by the room's event map number (g_SaveData+0, ffxu.state.map). mcfr02's event
-        // map is 242 (no battle field at all) while its jump map is 312 (the mcfr02 field); mcfr04's event map is
-        // 221 (the kino01 field, a different area's fiends) while its jump map is 312 as well. The reader must be
-        // asked for the jump map, once the room's jump map is known.
-        [Test]
-        public void Api41TheRegionIsKeyedByTheJumpMapNotTheEventMap()
-        {
-            var state = Api41ArenaState();
-            state.Map = 242; // mcfr02's event map
-            state.ArenaMonsters[10] = 81; // a Macalania fiend among this room's encounters
-            state.ArenaAreas[10] = 8;
-            var reader = new Api41Reader
-            {
-                Answer = map => map == 312
-                    ? new ArenaRegionRead
-                    {
-                        Map = map, Ok = true, Monsters = new[] { 3, 26, 33, 81, 87, 217 },
-                        Names = new Dictionary<int, string> { [81] = "Lamashtu" },
-                    }
-                    : new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0] },
-            };
-            var thread = new Api41Thread();
-            var tracker = new ArenaRegionTracker(thread.Run);
-            const string Game = "game", Mods = "mods", En = "en";
-
-            tracker.Read(state, reader, Game, Mods, En, 312);
-            Assert.That(thread.Waiting, Is.EqualTo(1));
-            thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En, 312);
-            Assert.That(reader.Asked, Is.EqualTo(new[] { 312 }), "asked for the jump map, never the event map 242");
-            Assert.That(state.ArenaRegionKnown, Is.True);
-            Assert.That(state.ArenaRegionArea, Is.EqualTo(8));
-            Assert.That(state.ArenaRegionRows, Does.Contain(10));
-
-            // the jump map arriving after the room was entered: nothing is asked before it, one read after it
-            var late = Api41ArenaState();
-            late.Map = 242;
-            late.ArenaMonsters[10] = 81;
-            late.ArenaAreas[10] = 8;
-            var tracker2 = new ArenaRegionTracker(thread.Run);
-            tracker2.Read(late, reader, Game, Mods, En, 0);
-            tracker2.Read(late, reader, Game, Mods, En, 0);
-            Assert.That(thread.Waiting, Is.Zero, "no read while the room's jump map is not known yet");
-            Assert.That(late.ArenaRegionKnown, Is.False);
-            tracker2.Read(late, reader, Game, Mods, En, 312);
-            Assert.That(thread.Waiting, Is.EqualTo(1));
-            thread.Answer();
-            tracker2.Read(late, reader, Game, Mods, En, 312);
-            Assert.That(late.ArenaRegionArea, Is.EqualTo(8));
-            Assert.That(reader.Asked, Is.EqualTo(new[] { 312, 312 }));
-
-            // a room with no encounter field (a town, a boss room, the save sphere between encounter rooms): the
-            // runtime checked and found none, so the room settles known and empty, and the reader is never asked
-            var town = Api41ArenaState();
-            town.Map = 242;
-            var tracker3 = new ArenaRegionTracker(thread.Run);
-            tracker3.Read(town, reader, Game, Mods, En, 0, true);
-            Assert.That(thread.Waiting, Is.Zero);
-            Assert.That(town.ArenaRegionKnown, Is.True, "no field in this room, settled once checked");
-            Assert.That(town.ArenaRegionArea, Is.Zero);
-            Assert.That(town.ArenaRegionRows, Is.Empty);
-            tracker3.Read(town, reader, Game, Mods, En, 312, true);
-            Assert.That(thread.Waiting, Is.Zero, "a settled room is not re-read");
-            Assert.That(reader.Asked, Is.EqualTo(new[] { 312, 312 }), "the reader was never asked for this room");
         }
 
         // Lane B535: the census over the game's battle fields (btl.bin, read straight from the archive): every
@@ -433,7 +406,7 @@ namespace FFXU.Tests
             int random = 0;
             foreach (var (id, map) in fields)
             {
-                var read = reader.Read(map, gameDir!, modsDir, "en");
+                var read = reader.Read(map, "", gameDir!, modsDir, "en", keyedByJumpMap: true);
                 Assert.That(read.Ok, Is.True, $"field {id} (battle map {map}) read");
                 int[] direct = ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir!, modsDir, "en", id));
                 Assert.That(read.Monsters, Is.EqualTo(direct), $"field {id} (battle map {map}) by its battle map");
@@ -449,6 +422,66 @@ namespace FFXU.Tests
             }
             Assert.That(random, Is.GreaterThan(0), "the game has rooms with random encounters");
             TestContext.Out.WriteLine($"B535 census: {fields.Count} fields, {random} with random encounters, all resolve by battle map");
+        }
+
+        [Test]
+        public void Api41MapFieldsAreTheRowsOfOneMapNumber()
+        {
+            // rows carry their own map byte (the jump map's numbering); a room's field is every row with that map
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 62), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 7), Is.EqualTo(new[] { 9 }));
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 999), Is.Empty);
+            Assert.That(ArenaRegion.MapFields("not json", 62), Is.Empty);
+            Assert.That(ArenaRegion.MapFields(null, 62), Is.Empty);
+        }
+
+        [Test]
+        public void Api41TheRegionIsKeyedByTheJumpMapNotTheEventMap()
+        {
+            // Review B506 over lane B535: mcfr04's event map is 221 (which keys a woods field the game never
+            // rolls there) while its jump map is 312, the mcfr02 field it actually rolls. The read must be
+            // asked for by 312; the level-name stand-in (event map) settles first, then the jump map replaces it.
+            var state = Api41ArenaState();
+            state.Map = 221;
+            state.Level = "/map/mcfr/mcfr04/";
+            var reader = new Api41Reader();
+            var thread = new Api41Thread();
+            var tracker = new ArenaRegionTracker(thread.Run);
+            const string Game = "game", Mods = "mods", En = "en";
+
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 } };
+            tracker.Read(state, reader, Game, Mods, En, 0, false);
+            Assert.That(thread.Waiting, Is.EqualTo(1), "the stand-in read is asked before control");
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En, 0, false);
+            Assert.That(reader.LastKeyed, Is.False, "the stand-in read is not keyed");
+            Assert.That(reader.LastKey, Is.EqualTo(221), "the stand-in asks by the event map");
+            Assert.That(state.ArenaRegionKnown, Is.True);
+            Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
+
+            // the jump map arrives at control: the stand-in answer is dropped and only the keyed read counts.
+            // Fixture areas: rows 8, 15, 27 default to 12, 9, 11 (4 + i % 10), so the keyed leg's monsters
+            // (121, 122, 107) are set at rows 15, 8, 27 to area 2 — three votes for area 2, none else.
+            state.ArenaMonsters[15] = 122; state.ArenaAreas[15] = 2;
+            state.ArenaMonsters[8] = 121; state.ArenaAreas[8] = 2;
+            state.ArenaMonsters[27] = 107; state.ArenaAreas[27] = 2;
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 107, 121, 122 } };
+            tracker.Read(state, reader, Game, Mods, En, 312, true);
+            Assert.That(thread.Waiting, Is.EqualTo(1), "a keyed re-read is asked");
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En, 312, true);
+            Assert.That(reader.LastKeyed, Is.True, "the read is keyed by the jump map");
+            Assert.That(reader.LastKey, Is.EqualTo(312), "asked for the jump map, never the event map");
+            Assert.That(state.ArenaRegionArea, Is.EqualTo(2), "mcfr02's fiends, the ones the game rolls in mcfr04");
+            Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 8, 15, 27 }));
+
+            // asked and found no encounter field (a town): known and empty in this room, asked for nothing more
+            state.Map = 999;
+            tracker.Read(state, reader, Game, Mods, En, 0, true);
+            Assert.That(thread.Waiting, Is.Zero, "no read for a room with no encounter field");
+            Assert.That(state.ArenaRegionKnown, Is.True);
+            Assert.That(state.ArenaRegionArea, Is.Zero);
+            Assert.That(state.ArenaRegionRows, Is.Empty);
         }
 
         [Test]
@@ -477,7 +510,7 @@ namespace FFXU.Tests
             Assert.That(_services.Logs("old40"), Does.Contain("nil nil"), "a mod at API 40 has neither table");
             Assert.That(Own41("new41")[0], Is.EqualTo("true | 3 | 2 | 31=Ragora 3/10 | 40=Killer Bee 10/10 | m123,124 | false 3"),
                 "read-only: the area stays 3");
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(47), "47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50), "50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 48 B464 and 49 B400 are in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
             host.UnloadAll();
         }
 
@@ -519,149 +552,10 @@ namespace FFXU.Tests
             return own;
         }
 
-        /// <summary>The bundled Capture helper as a user copy that runs, with its region window on or off.</summary>
-        private ModHost LoadCaptureHelper41(bool window)
-        {
-            string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", "capture-helper");
-            if (!File.Exists(Path.Combine(bundled, "region.lua"))) Assert.Ignore("capture-helper mod missing");
-            string dir = Path.Combine(_dir, "capture-helper");
-            Directory.CreateDirectory(dir);
-            foreach (string file in Directory.GetFiles(bundled))
-                if (file.EndsWith(".lua", StringComparison.Ordinal)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
-            File.WriteAllText(Path.Combine(dir, "mod.toml"),
-                File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
-            if (window) File.WriteAllText(Path.Combine(dir, ModHost.SettingsFile), "window = true\n");
-            var host = new ModHost(_services, _state, id => true, () => 0);
-            host.LoadAll(_dir);
-            var mod = host.Find("capture-helper");
-            Assert.That(mod, Is.Not.Null);
-            Assert.That(mod.Running, Is.True, mod.Error);
-            return host;
-        }
-
-        [Test]
-        public void Api41TheBundledCaptureHelperShowsTheRegionsWindowWhenAsked()
-        {
-            _state = Api41ArenaState();
-            Api41Region(_state);
-            ModState s = _state;
-
-            // off by default
-            var host = LoadCaptureHelper41(false);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            host.Fire(ModEvent.CapturesChanged);
-            host.Fire(ModEvent.Update);
-            Assert.That(host.Find("capture-helper").OpenWindows, Is.Empty, "the window is off until its setting is on");
-            host.UnloadAll();
-
-            host = LoadCaptureHelper41(true);
-            var mod = host.Find("capture-helper");
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            ModWindow win = mod.OpenWindows[0];
-            Assert.That(win.Title, Is.EqualTo("Captures here"));
-            Assert.That(win.Draggable && win.Remember && win.Closable && win.Collapsible, Is.True, "dragged like the other mod windows");
-            Assert.That(win.Show, Is.EqualTo(ModShow.Field), "in the field: the battle has its badges");
-            host.Fire(ModEvent.Update); // main.lua's own one-shot first-update handler is gone with it
-            Assert.That(host.Handles(ModEvent.Update) || host.Handles(ModEvent.Frame), Is.False,
-                "the region window stays event-driven: its one draw as the mod loads, then events only");
-            Assert.That(ModColors.TryParse("muted", out uint muted), Is.True);
-            Assert.That(win.Items.Count, Is.EqualTo(2));
-            Assert.That((win.Items[0].Text, win.Items[0].Value), Is.EqualTo(("Ragora", "3/10")));
-            Assert.That(win.Items[0].Color, Is.Not.EqualTo(muted));
-            Assert.That((win.Items[1].Text, win.Items[1].Value), Is.EqualTo(("Killer Bee", "10/10")));
-            Assert.That(win.Items[1].Color, Is.EqualTo(muted), "done: dimmed");
-
-            // a capture: the count follows, and the row dims at the maximum
-            s.ArenaCaptures[31] = 10;
-            s.ArenaVersion++;
-            host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That((mod.OpenWindows[0].Items[0].Value, mod.OpenWindows[0].Items[0].Color), Is.EqualTo(("10/10", muted)));
-
-            // outside such regions the window goes, and it comes back with the next region
-            s.ArenaRegionKnown = true;
-            s.ArenaRegionArea = 0;
-            s.ArenaRegionRows.Clear();
-            s.ArenaRegionNames.Clear();
-            s.ArenaRegionVersion++;
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows, Is.Empty);
-            Api41Region(s);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(mod.OpenWindows[0].Items.Count, Is.EqualTo(2));
-            host.UnloadAll();
-        }
-
         private static ModWindow Window41(ModHost.Mod m, string id)
         {
             foreach (var w in m.OpenWindows) if (w.Id == id) return w;
             return null;
-        }
-
-        // Review B473: the region window's [×] turns its setting off, as the review asked ("the setting reflects that"),
-        // so the window stays away (a capture, the next room, the next start) until Settings › Mods turns it on again.
-        // The click is a real one, on the view's [×].
-        [Test]
-        public void Api41TheBundledCaptureHelpersCrossTurnsItsSettingOff()
-        {
-            _state = Api41ArenaState();
-            Api41Region(_state);
-            ModState s = _state;
-            string settings = Path.Combine(_dir, "mod-settings"); // where Settings › Mods saves a change
-
-            var host = LoadCaptureHelper41(true);
-            host.SettingsFolder = settings;
-            var mod = host.Find("capture-helper");
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            ModWindow win = mod.OpenWindows[0];
-            Assert.That(win.CloseSetting, Is.EqualTo("window"));
-            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
-            using (var panel = new ToastPanel())
-            {
-                var views = new ModWindows(host);
-                views.AttachForTest(panel.Root);
-                var snap = new Snapshot();
-                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
-                var cross = views.RootOfForTest(win)?.Q<Button>("mod-window-close");
-                Assert.That(cross, Is.Not.Null, "the region window has its [×]");
-                using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
-                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
-            }
-            Assert.That(mod.OpenWindows, Is.Empty, "closed by the player");
-            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("Off"), "the setting the card shows");
-            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")), Does.Contain("window = false"), "saved");
-
-            // it stays away: a capture, the next room and an update bring nothing back
-            s.ArenaCaptures[31] = 5;
-            s.ArenaVersion++;
-            host.Fire(ModEvent.CapturesChanged);
-            s.ArenaRegionKnown = false;
-            s.ArenaRegionVersion++;
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Api41Region(s);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            host.Fire(ModEvent.Update);
-            Assert.That(mod.OpenWindows, Is.Empty);
-            host.UnloadAll();
-
-            // the next start finds it off (no hand-written settings.toml over the saved value)
-            File.Delete(Path.Combine(_dir, "capture-helper", ModHost.SettingsFile));
-            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
-            again.LoadAll(_dir);
-            var reloaded = again.Find("capture-helper");
-            Assert.That(reloaded.Running, Is.True, reloaded.Error);
-            again.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(reloaded.OpenWindows, Is.Empty, "still off after a restart");
-
-            // Settings › Mods turns it on: the window is back with its rows
-            Assert.That(again.SetModSettingValue("capture-helper", "window", true), Is.True);
-            Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(reloaded.OpenWindows[0].Items.Count, Is.EqualTo(2));
-            Assert.That(again.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
-            again.UnloadAll();
         }
 
         // Review B473: close_setting takes a setting key and a window that has a [×]; a mod at API 40 does not get it;

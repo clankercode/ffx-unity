@@ -132,7 +132,9 @@ print_lock_holders() {
         owner=$shared/.scratch/${prefix}.${slot}.owner
         [[ -f $owner ]] && continue
         worktree=$(readlink -- "/proc/$pid/cwd" 2>/dev/null || printf '?')
-        command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
+        # 2>/dev/null before the < (bash applies redirects left to right, so a vanished
+        # holder's missing cmdline would otherwise print and, under set -e, kill the waiter).
+        command=$( { tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" || true; } | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
         command=${command:-?}
         command=${command//$'\n'/ }
         command=${command//$'\t'/ }

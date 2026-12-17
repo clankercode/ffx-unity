@@ -1,9 +1,9 @@
--- Save Editor (FFXU's own Lua mod, API 47; slices 1, 2, 4 and 5):
+-- Save Editor (FFXU's own Lua mod, API 47; slices 1, 2, 3, 4 and 5):
 -- Edits the running game's save block (g_SaveData, written by the next in-game save); never edits .dat files on disk.
--- Sections are organized so later slices (attributes, gear, items/key items/primers, blitzball) add sections cleanly.
+-- Sections are organized so later slices (blitzball) add sections cleanly.
 -- Edit sections declare `cheats = true` so Esc › Mods keeps them collapsed and greyed while "Allow cheat mods" is off.
 -- Zero per-frame work: reads ffxu.save.party() / ronso() / omega() / items() / key_items() / primers() / stats() /
--- abilities() / blitzball() only on load, map_loaded, edit callback, Refresh, or a click in the slice 2, 4 or 5 window.
+-- abilities() / gear() / blitzball() only on load, map_loaded, edit callback, Refresh, or a click in a slice window.
 
 local DEFAULT_PARTY = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local RONSO_FIRST = 0x3068
@@ -523,6 +523,7 @@ draw_lists = function()
     end
     items[#items + 1] = { "button", "Close", on_click = function()
       lists.open = false
+      lists.gen = lists.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(LISTS_WINDOW)
     end }
     ffxu.ui.window(LISTS_WINDOW, {
@@ -908,6 +909,7 @@ draw_attr = function()
     if attr.gen ~= gen then return end
     items[#items + 1] = { "button", "Close", on_click = function()
       attr.open = false
+      attr.gen = attr.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(ATTR_WINDOW)
     end }
     ffxu.ui.window(ATTR_WINDOW, {
@@ -957,6 +959,222 @@ ffxu.menu.row("attributes", "Attributes · Abilities · Overdrive", {
   },
 }, {
   section = "attributes",
+  description = "Edits the running game's save block (saved on your next in-game save).",
+})
+
+-- ---- Slice 3 (API 43): the save's equipment and its auto-abilities, in a window --------------------------------
+-- Every slot in use; the edit view works one piece at a time: ability-slot strips pick the word, cards offer the
+-- game's valid auto-abilities for the type (the customize list), a strip sets the slot count. Every edit is one
+-- queued ffxu.cheats call; the native side owns the rules (an empty slot, an ability the type does not take, a
+-- count below the abilities present) and refuses with a toast that says why. An edit to worn gear rebuilds the
+-- wearer's derived stats the game's way, so they change at once.
+local GEAR_WINDOW = "save-editor-gear"
+local gear = { open = false, view = "list", slot = nil, index = 1, gen = 0 }
+local gear_busy = false -- one edit at a time: the next press waits for the edit's answer
+local gear_edited -- set below refresh(): re-reads every section and draws the window
+local draw_gear
+
+local function open_gear(slot, index)
+  gear.open = true
+  if slot == nil then
+    gear.view = "list"
+    gear.slot = nil
+  else
+    -- Review (B499): a new piece starts at its first ability slot; the slot picked on another piece may be one
+    -- this piece does not have.
+    if index then gear.index = index elseif gear.slot ~= slot then gear.index = 1 end
+    gear.view = "edit"
+    gear.slot = slot
+  end
+  draw_gear()
+end
+
+-- Auto-ability ids are 0x8000-based kernel text ids, which ffxu.data.item_name does not take (it covers items only,
+-- 0x2000..0x206f); the host resolves their names into ffxu.save.gear()'s ability_names map instead.
+local function gear_ability_name(g, id)
+  if not id or id == 0 or id == 0x00ff then return nil end
+  local name = g and g.ability_names and g.ability_names[id]
+  if name and name ~= "" then return name end
+  return string.format("0x%04x", id)
+end
+
+local function gear_answered(result)
+  gear_busy = false
+  gear_edited()
+end
+
+local function gear_edit(fn)
+  if gear_busy then return end
+  gear_busy = true
+  if not fn() then
+    gear_busy = false
+    draw_gear()
+  end
+end
+
+draw_gear = function()
+  if not gear.open then return end
+  gear.gen = gear.gen + 1
+  local gen, view, slot, index = gear.gen, gear.view, gear.slot, gear.index
+  -- The draw is a task, a slice a frame (as slice 4's): a newer draw supersedes an older one between slices.
+  local ok, reason = ffxu.task(function()
+    local g = ffxu.save.gear()
+    ffxu.yield()
+    if gear.gen ~= gen then return end
+    local items = {
+      { "text", g and ("Equipment  [in use " .. (g.used or 0) .. " of " .. (g.capacity or 200) .. "]") or "  [No game loaded]",
+        size = 15, color = "title" },
+    }
+    if view == "list" then
+      local cards = {}
+      if g then
+        for i, row in ipairs(g.gear) do
+          local ab = {}
+          -- Review (B499): a Clear empties its word in place, so the abilities need not be the first `used` words.
+          for j = 1, 4 do ab[#ab + 1] = gear_ability_name(g, row.abilities[j]) end
+          local sub = #ab > 0 and table.concat(ab, " · ") or "no auto-abilities"
+          if row.equipped_by ~= nil then
+            sub = sub .. "  [worn by " .. (NAMES[row.equipped_by] or ("character " .. row.equipped_by)) .. "]"
+          end
+          cards[#cards + 1] = {
+            badge = row.armor and "Armour" or "Weapon",
+            badge_color = row.armor and nil or "accent",
+            title = row.name or ("equipment " .. row.slot),
+            sub = sub .. "  [" .. row.used .. "/" .. row.slots .. "]",
+          }
+          if i % CHUNK == 0 then
+            ffxu.yield()
+            if gear.gen ~= gen then return end
+          end
+        end
+      end
+      items[#items + 1] = { "text", g and "Click a piece to edit its auto-abilities and slot count." or "No gear list.",
+        size = 14, color = "muted" }
+      if #cards > 0 then
+        items[#items + 1] = { "cards", cards, id = "gear", max_height = 400, on_select = function(r)
+          local row = g and g.gear[r]
+          if row then open_gear(row.slot) end
+        end }
+      end
+    else -- edit view: one piece
+      local row = nil
+      if g then
+        for _, r in ipairs(g.gear) do
+          if r.slot == slot then row = r end
+        end
+      end
+      if row == nil then
+        items[#items + 1] = { "text", "That equipment slot is empty (the piece is gone).", size = 14, color = "muted" }
+        items[#items + 1] = { "button", "Back to the list", on_click = function() open_gear() end }
+      else
+        items[#items + 1] = { "text", (row.name or ("equipment " .. slot)) .. (row.armor and "  [Armour]" or "  [Weapon]"),
+          size = 15, color = "title" }
+        -- Review B518: each handler takes the ability slot its widgets were drawn for. A redraw is a task that
+        -- starts next frame, so a click just after a slot pick lands on the old cards; it acts on what those
+        -- cards showed, which is `index` as this draw captured it, not the live gear.index.
+        -- Review (B499): a fewer slot count (or another piece) can leave the drawn slot past the piece's count;
+        -- draw (and act on) its last slot instead.
+        if index > row.slots then
+          index = math.max(1, row.slots)
+          gear.index = index
+        end
+        local tabs = {}
+        for i = 1, row.slots do
+          tabs[#tabs + 1] = { id = tostring(i), label = "Slot " .. i, active = i == index }
+        end
+        items[#items + 1] = { "tabs", tabs, on_click = function(id)
+          gear.index = tonumber(id)
+          draw_gear()
+        end }
+        local now = gear_ability_name(g, row.abilities[index]) or "empty"
+        items[#items + 1] = { "row", "Ability slot " .. index, now, highlight = true }
+        items[#items + 1] = { "button", "Clear this slot", on_click = function()
+          gear_edit(function() return ffxu.cheats.save_clear_gear_ability(slot, index, gear_answered) end)
+        end }
+        items[#items + 1] = { "text", "Click a valid auto-ability below to put it in slot " .. index
+          .. ". The game's customize list decides what this type takes.", size = 14, color = "muted" }
+        local kind = row.armor and "armor" or "weapon"
+        local valid = g and g.valid_ability_ids and g.valid_ability_ids[kind] or {}
+        local cards = {}
+        for i, id in ipairs(valid) do
+          local in_slot = row.abilities[index] == id
+          local elsewhere = nil -- review B499: the game's list marks an ability the piece already holds as taken
+          for j = 1, 4 do
+            if j ~= index and row.abilities[j] == id then elsewhere = j end
+          end
+          cards[#cards + 1] = {
+            badge = in_slot and "In slot" or (elsewhere and ("Slot " .. elsewhere)) or "-",
+            badge_color = in_slot and "accent" or nil,
+            title = gear_ability_name(g, id) or ("0x%04x" .. ""),
+            sub = in_slot and "in this slot" or (elsewhere and ("already in slot " .. elsewhere)) or "click to set",
+            muted = in_slot or elsewhere ~= nil,
+            highlight = in_slot,
+          }
+          if i % CHUNK == 0 then
+            ffxu.yield()
+            if gear.gen ~= gen then return end
+          end
+        end
+        if #cards > 0 then
+          items[#items + 1] = { "cards", cards, id = "gear-abilities", max_height = 300, on_select = function(r)
+            local id = valid[r]
+            if id then
+              gear_edit(function() return ffxu.cheats.save_set_gear_ability(slot, index, id, gear_answered) end)
+            end
+          end }
+        end
+        local counts = {}
+        for i = 1, 4 do counts[#counts + 1] = { id = tostring(i), label = tostring(i), active = i == row.slots } end
+        items[#items + 1] = { "tabs", counts, on_click = function(id)
+          local n = tonumber(id)
+          if n and n ~= row.slots then
+            gear_edit(function() return ffxu.cheats.save_set_gear_slots(slot, n, gear_answered) end)
+          end
+        end }
+        local least = 1 -- review B499: the native rule is the last filled ability slot, which a Clear can leave high
+        for j = 1, 4 do
+          if gear_ability_name(g, row.abilities[j]) then least = j end
+        end
+        items[#items + 1] = { "text", "Slot count: never fewer than the last ability slot in use (" .. least .. " here).",
+          size = 14, color = "muted" }
+        items[#items + 1] = { "button", "Back to the list", on_click = function() open_gear() end }
+      end
+    end
+    ffxu.yield()
+    if gear.gen ~= gen then return end
+    items[#items + 1] = { "button", "Close", on_click = function()
+      gear.open = false
+      gear.gen = gear.gen + 1 -- review B499: a draw already under way must not reopen the window
+      ffxu.ui.close(GEAR_WINDOW)
+    end }
+    ffxu.ui.window(GEAR_WINDOW, {
+      title = "Save Editor",
+      anchor = "center",
+      width = 440,
+      draggable = true,
+      collapsible = true,
+      show = "field",
+      items = items,
+    })
+  end)
+  if not ok then ffxu.log("Save Editor: could not start the gear draw: " .. tostring(reason)) end
+end
+
+ffxu.menu.section("gear", "Equipment & Auto-Abilities", {
+  collapsed = false,
+  cheats = true,
+  description = "Every piece of equipment in the save with its auto-abilities and slot count, in a window over the game; an edit to worn gear updates the wearer's stats at once.",
+})
+
+ffxu.menu.row("gear", "Equipment", {
+  {
+    id = "gear",
+    label = "Gear",
+    fn = function() open_gear() end,
+    description = "Every equipment slot in use with its auto-abilities and slot count; click one to edit (opens a window over the game).",
+  },
+}, {
+  section = "gear",
   description = "Edits the running game's save block (saved on your next in-game save).",
 })
 
@@ -1294,6 +1512,7 @@ draw_blitz = function()
     if blitz.gen ~= gen then return end
     items[#items + 1] = { "button", "Close", on_click = function()
       blitz.open = false
+      blitz.gen = blitz.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(BLITZ_WINDOW)
     end }
     ffxu.ui.window(BLITZ_WINDOW, {
@@ -1350,6 +1569,7 @@ refresh = function()
   register_omega_rows(omega)
   if lists.open then draw_lists() end -- slice 4: an answered edit redraws its window
   if attr.open then draw_attr() end -- slice 2: the same for the attributes window
+  if gear.open then draw_gear() end -- slice 3: the same for the gear window
   if blitz.open then draw_blitz() end -- slice 5: the same for the blitzball window
 end
 
@@ -1358,6 +1578,10 @@ lists_edited = function()
 end
 
 attr_edited = function()
+  refresh()
+end
+
+gear_edited = function()
   refresh()
 end
 

@@ -9,7 +9,7 @@ namespace FFXU.Runtime.UI
 {
     /// <summary>
     /// One line: the name, a slider over <see cref="InterfaceScale.ToPosition(float)"/> (log scale from the window's
-    /// floor to its top), the value and a "100%" reset button. Left/Right, the pad and the wheel step one stop of
+    /// floor to its top), the value and a "100%" reset button. Left/Right and the pad step one stop of
     /// <see cref="InterfaceScale.Step(float, int)"/>, applied at once. A drag snaps to the stops (lane B280, B273
     /// follow-up 2, lane B395): the knob and the value follow each stop as it is reached, and the size itself applies
     /// only when the drag ends. A click anywhere on the track sets the value there and starts a drag; Ctrl+click (or a
@@ -70,17 +70,13 @@ namespace FFXU.Runtime.UI
             _reset = new Button(Reset) { text = "100%", tooltip = "Reset to 100%", focusable = false };
             _reset.AddToClassList("pc-scale-reset");
             Root.Add(_reset);
-            Root.RegisterCallback<WheelEvent>(e =>
-            {
-                int d = PcMenuAudioRow.WheelStep(e.delta.y);
-                if (d != 0) { Step(d); e.StopPropagation(); }
-            });
+            // Lane B526: no wheel handler — the wheel scrolls the page, never the slider.
             FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
             Refresh();
         }
 
-        /// <summary>Left/Right on the keyboard or pad (and the wheel): the next stop, applied at once.</summary>
+        /// <summary>Left/Right on the keyboard or pad: the next stop, applied at once.</summary>
         internal void Step(int direction)
         {
             if (direction == 0) return;
