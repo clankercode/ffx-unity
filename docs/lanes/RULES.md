@@ -102,6 +102,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   assets during a check or build (`Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset`: shader prefilter
   flags, URP upgrade fields). Those diffs aren't yours: `git checkout --` them before you commit, unless your brief
   is about render or project settings (2026-12-05: B30's worktree showed four such files).
+- **Probe with lua.sh (lane B530)** before writing a mod folder for a one-off question: `tools/lua.sh start --devsave 7`
+  boots a hidden session player once; each `tools/lua.sh 'code'` (or `-f probe.lua`, stdin; `--session NAME` keeps one
+  plain table in memory) runs once at a frame boundary in a throwaway env and prints one JSON object. Examples:
+  `return ffxu.state.party[1].hp`; `return ffxu.dev.u32(ADDR)` / `ffxu.dev.dump(ADDR, 64)`; press-wait-read in one call:
+  `ffxu.dev.tap("enter"); ffxu.dev.wait(30); return ffxu.state.room`
+  (mods are off in a session unless `start` gets `-- --mods`). `tools/lua.sh stop` ends it (idle timeout and the
+  recorded PID bound it too). Dev builds only; see docs/dev-tools.md "Lua eval".
 - **Lanes started before worktrees** still work in the main tree on `ffxu-dev`: never switch,
   create or rename branches, rebase, reset or stash there (others' uncommitted work is in it);
   commit your own paths only (`git add <paths>` then `git commit -- <paths>`, never `git add -A`);
