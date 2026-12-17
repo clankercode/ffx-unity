@@ -1222,7 +1222,7 @@ namespace FFXU.Runtime.UI
         /// <summary>The page to open on: the one shown last, or the first when that page no longer exists (the
         /// Developer page in a release build, a settings file from a build with more pages).</summary>
         internal static int RememberedPage(int saved, int pages) => saved >= 0 && saved < pages ? saved : 0;
-        internal void Hide() { _open = false; Move(_stack, false); _binding = null; FlushSave(); }
+        internal void Hide() { CancelEntry(); _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
             Move(_stack, true);
@@ -1304,6 +1304,38 @@ namespace FFXU.Runtime.UI
         internal PcMenuScaleRow ScaleRowForTest => _scale;
         /// <summary>Lane B282: the Subtitle size row, for tests.</summary>
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
+        /// <summary>Lane B505: a named audio row, for tests and the live self-test; null when there is no such row.</summary>
+        internal PcMenuAudioRow AudioRowForTest(string name)
+        {
+            for (int i = 0; i < _audio.Count; i++)
+                if (string.Equals(_audio[i].Name, name, StringComparison.Ordinal)) return _audio[i];
+            return null;
+        }
+        /// <summary>A slider value field is open (lane B505): Enter applies it, Esc or pad B cancels it, and no other
+        /// key of the menu's own acts while it is open.</summary>
+        internal bool EntryEditing
+        {
+            get
+            {
+                for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) return true;
+                return (_scale != null && _scale.Slider.Editing)
+                    || (_subtitleScale != null && _subtitleScale.Slider.Editing);
+            }
+        }
+        /// <summary>Enter in the open value field: the row parses, clamps, snaps and applies the typed text.</summary>
+        internal void CommitEntry()
+        {
+            for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CommitEntry(); return; }
+            if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CommitEntry(); return; }
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CommitEntry();
+        }
+        /// <summary>Esc (or pad B) in the open value field: closes it and leaves the value as it was.</summary>
+        internal void CancelEntry()
+        {
+            for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CancelEntry(); return; }
+            if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CancelEntry(); return; }
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CancelEntry();
+        }
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
         /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
@@ -2634,6 +2666,7 @@ namespace FFXU.Runtime.UI
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280, B395: held drag applies on release only
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
             if (open) _subtitleScale?.Tick(); // lane B282
+            else if (EntryEditing) CancelEntry(); // lane B505: a menu closed mid-entry leaves the value as it was
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }
