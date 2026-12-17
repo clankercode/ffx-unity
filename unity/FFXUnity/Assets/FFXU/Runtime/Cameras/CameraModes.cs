@@ -19,11 +19,13 @@ namespace FFXU.Runtime.Cameras
     /// other than Game puts its own pose and projection on the same camera.
     /// <list type="bullet">
     /// <item><b>Game</b> (the default): the game's camera, as before; this component then only reads the mode.</item>
-    /// <item><b>Free</b>: entering it in the field holds the game (<see cref="GameHost.HoldPause"/>) and the player's
-    /// input from it (<see cref="GameInput.HoldAll"/>); in a battle nothing is held on entry — the game and the input
-    /// go on — until P toggles the hold, in the field too. WASD moves, Q/E go down and up, the mouse looks, Shift is
-    /// faster; on a pad the left stick moves, the right stick looks, the triggers go down and up. Leaving it lets go of
-    /// this camera's hold only, and the game goes on from the update it was held at, with its own camera.</item>
+    /// <item><b>Free</b>: entering it in the field holds the game (<see cref="GameHost.HoldPause"/>) and takes the
+    /// player's input (<see cref="GameInput.HoldAll"/>). In a battle (its free camera on) the game runs on until P
+    /// holds it, and the player's input is the camera's only while the camera's controls are on (the key again gives
+    /// the battle its menus back). P toggles the hold in the field too, and while Free is drawn it is FFXU's alone,
+    /// kept from the game. WASD moves, Q/E go down and up, the mouse looks, Shift is faster; on a pad the left stick
+    /// moves, the right stick looks, the triggers go down and up. Leaving it lets go of this camera's hold only, and
+    /// the game goes on from the update it was held at, with its own camera.</item>
     /// <item><b>Third person</b>: behind and above the party leader, following with smoothing, its boom pulled in at
     /// the room's walls (the walk mesh's floor field: the walls stand at the floor's edge). The mouse or the right stick
     /// orbits, the wheel zooms.</item>
