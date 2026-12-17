@@ -182,10 +182,11 @@ fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to 
 Split out of the decal-flicker lane (reverts 3d44f9ebe/2ac8a1b4b/47ed0e24a/208134747, tests 17eba0ca4): NearFor
 (own modes draw with the scene's near, 32b4e0535) and CoplanarBias (ranked coplanar layers keep the game's draw
 order via ClassicSurface.hlsl, 2cca9c568 + 7fadbe40a + 4c3110d9b) live on that branch, local only — class-proven
-(census: 180 rooms, 25,832 ranked clusters, fail-first tests + ordered-drawing fix) but **live-neutral**: round 6
-measured under the owner's exact conditions (Third camera pinned at their pose, OpenGLCore, ×2) and the
-still-camera glyph-mask flicker is ~0 in every column (before-glcore near 0.5: 0.01/3 px/frame; after-glcore near
-1.0: 0.00/0; after-vulkan: 0.01/1; owner-glcore: 0.00/0). The omeg00 glyph is drawn by the merged map mesh's own
-surface (TestHide leaves the frame pixel-identical), so there is no coplanar draw pair at it for CoplanarBias to
-order. Revive this branch if a real coplanar z-fight ever reproduces; the glcore depth-step numbers (near 0.5 vs
+(census: 180 rooms, 25,832 ranked clusters, fail-first tests + ordered-drawing fix; the census
+scripts and outputs are in the lane's ignored scratch, kept under `.scratch/landed/decal-flicker/`, not tracked) but **live-neutral so far**: round 6
+measured with the Third camera pinned at the owner's pose (OpenGLCore, ×2; the glyph's glow off, unlike the
+owner's frame) and the still-camera disc flicker is ~0 in every column (before-glcore near 0.5: 0.01/3 px/frame; after-glcore near
+1.0: 0.00/0; after-vulkan: 0.01/1; owner-glcore: 0.00/0). What draws the omeg00 glyph is not settled: hiding every effect draw changed no pixel in the
+probe's frames, but that probe read its hidden frame before it rendered (review 2026-12-17), and the census finds
+12,188 coplanar pairs in omeg00. Revive this branch if a real coplanar z-fight ever reproduces; the glcore depth-step numbers (near 0.5 vs
 1.0 at far 65536) are in `.scratch/decal-flicker/REPORT.md` (B503 round 6).
