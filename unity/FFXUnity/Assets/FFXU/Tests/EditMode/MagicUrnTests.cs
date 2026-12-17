@@ -42,6 +42,7 @@ namespace FFXU.Tests
             _state.MagicUrnScene = scene;
             _state.MagicUrnPick = pick;
             _state.MagicUrnOutcome = 100;
+            _state.MagicUrnHitMask = 0;
         }
 
         [Test]
@@ -81,11 +82,32 @@ namespace FFXU.Tests
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Null, "slot 20 is the trap with pick 0");
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Not.Null, "copy slot 21 becomes right");
 
+            // pick 0 with slot 21 gone: the lowest surviving copy (22) is right.
+            _state.Battlers.RemoveAll(b => b.Index == 21);
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 22, "urn"), Is.Not.Null, "pick 0, slot 21 gone: lowest surviving copy is right");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(1));
+
+            // pick 4: back to slot 20 (trap 24).
+
             // pick 4: back to slot 20 (trap 24).
             _state.MagicUrnPick = 4;
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null);
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Null);
+
+            // The right urn already hit this battle: a second hit is always Wrong!, so the badge
+            // clears (it does not move to a copy: only the real urn pays the rare prize table).
+            _state.MagicUrnHitMask = 1;
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Null, "slot 20 already hit: badge cleared, no second-hit invite");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0));
+
+            // A copy already hit on pick 0: the next un-hit copy is right.
+            _state.MagicUrnPick = 0;
+            _state.MagicUrnHitMask = 0b010;
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 22, "urn"), Is.Not.Null, "pick 0, slot 21 already hit: slot 22 is right");
 
             // an out-of-range pick: nothing (never guess).
             _state.MagicUrnPick = 9;
@@ -96,6 +118,12 @@ namespace FFXU.Tests
             UrnBattle(3, SceneNagi05_50);
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "nagi05_50 is an urn formation too");
+
+            // Pick 1 (trap 21) with every non-trap urn already hit (20,22,23,24): nothing.
+            _state.MagicUrnPick = 1;
+            _state.MagicUrnHitMask = 0b11101;
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "every non-trap urn hit: no marker");
 
             // battle end clears the marker.
             _state.Battle = false;
@@ -175,7 +203,7 @@ namespace FFXU.Tests
                 local function show(tag)
                   local u = ffxu.state.magic_urn
                   if u == nil then ffxu.log(tag .. ' nil') return end
-                  ffxu.log(tag .. ' ' .. tostring(u.known) .. ' ' .. string.format('%.0f %.0f %.0f', u.scene, u.pick, u.outcome))
+                  ffxu.log(tag .. ' ' .. tostring(u.known) .. ' ' .. string.format('%.0f %.0f %.0f %.0f', u.scene, u.pick, u.outcome, u.hit_mask))
                 end
                 ffxu.on('battle_start', function() show('start') end)
                 ffxu.on('magic_urn', function() show('change') end)
@@ -199,12 +227,17 @@ namespace FFXU.Tests
             UrnBattle(0);
             host.Fire(ModEvent.BattleStart);
             logs = _services.Logs("urn46");
-            Assert.That(logs[logs.Count - 1], Is.EqualTo("start true 28180486 0 100"), "the live read reaches the mod");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("start true 28180486 0 100 0"), "the live read reaches the mod");
 
             _state.MagicUrnPick = 3;
             host.Fire(ModEvent.MagicUrn);
             logs = _services.Logs("urn46");
-            Assert.That(logs[logs.Count - 1], Is.EqualTo("change true 28180486 3 100"), "and changes on magic_urn");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("change true 28180486 3 100 0"), "and changes on magic_urn");
+
+            _state.MagicUrnHitMask = 5;
+            host.Fire(ModEvent.MagicUrn);
+            logs = _services.Logs("urn46");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("change true 28180486 3 100 5"), "a hit-mask change fires magic_urn too");
 
             var oldLogs = _services.Logs("urn45");
             Assert.That(oldLogs[0], Is.EqualTo("state nil"), "API 45 has no ffxu.state.magic_urn");
