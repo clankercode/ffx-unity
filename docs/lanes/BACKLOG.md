@@ -1,6 +1,37 @@
 
 
 
+## B501 map-fog-walls: LANDED 67d506155 (lane 8bc81b369)
+Owner reports (builds 219+): the map's fog was a flat slab that hid the walked corridor at an angle. Root cause after six
+rounds: the fog volume's ground lookup took the pixel's NDC from the vertex shader (raw projection) while the rasterizer
+used the GPU-flipped one, so walls sampled the mirrored pixel's ground; the fragment now reads SV_POSITION through one
+formula shared by shader, census and tests. Opus-high review: land with follow-ups, 7 fixes (fog state ring recorded on
+every draw in normal play → census only; no alloc/log per wall rebuild; one named wall-clear constant; NDC source pin
+ignores layout; QuitCodes failing on a raw Application.Quit). 132/133 (1 skip); census 0/0 omeg00 + sins02 on Vulkan
+and OpenGL (first OpenGL run); fog +0.03-0.07 ms GPU at 1080p and 4K, main flat, 0 B. Six game-frame PNGs the lane
+committed were purged from its history before landing (backup ref refs/ffxu-backup/map-fog-walls-prepurge, local only,
+delete after build 243). Follow-ups: omeg01 Classic pitch-88 6-texel sliver; the booster-tap change is a self-test
+timing workaround; devsave 105 sometimes loads the wrong room; one D3D census on a Windows build. Owner check 483.
+
+## B530 lua-eval: LANDED a02e205f5 (lane 3600a484d)
+Owner request 2026-12-18: run a throwaway Lua script in a running player with one command (`--lua-eval` dev builds
+only; compiled out of release builds; a normal mod never sees `ffxu.dev`). glm54-high review: land with follow-ups,
+fixes: a wait no longer holds the game's frame, a short memory read is an error (never zeros), a timeout names only its
+own wait's error, screenshots 0600. 396/396; native 1103/0/4; live x-boss: 20 round trips (median 2.5 ms), waits,
+pause/step, reads/writes, every refused script refused. Follow-ups: a real x-left run of the client's ssh path; shot
+pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops at ~65 ms; session copies truncate
+arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
+
+## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
+Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the
+game's opus_encount5 records (lines from the middle to the ring end, fade on the texture coordinate only, kinds 1-3),
+EntryPass is a zoom blur with a memory stepped per game update. muse-ember-high review: land with follow-ups, 2 fixes
+(decoded line floats bound-checked, red test first; a per-update blur trace print guarded). 86/86; x-boss probes PASS
+both looks + ×2 (white stage 35 updates at ×1 and ×2); sweep 3/3 exact; GPU +0.26 ms while playing, 0 when idle.
+Follow-ups: the game's radial line shader and HD blur shaders (flat colours now); the trail keeps moving through a load
+stall while the lines hold; ×4 live pace; native capture under --no-battle-entry still costs one call per update; a
+native test for swirl() record offsets. Owner check 482.
+
 ## B536 exchange-stolen-autosale: LANDED 186499f80 (lane 873fc0843)
 Owner reports 2026-12-18 02:59/03:02 (bika03): the Stolen card stayed in the gear exchange, and auto battle results
 stopped at the exchange even with every won piece for sale. One rule (ExchangeCards.Shows) fades Stolen with gil/items;
