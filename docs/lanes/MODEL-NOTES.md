@@ -42,3 +42,8 @@ The owner (12-17 22:5x): up to 4 muse-wonder lanes; assess them. Running: B464, 
 (wonder-full, method only; design goes to Opus). Early observation, before any lane finished: they often end a turn
 mid-step on a line ending in ":" ("Fixing and restarting the build:", "Checking execution orders:") without the tool
 call, and need a nudge to go on (B527 twice, B463a once, all 12-17 23:1x). B463a's METHOD.md was careful and complete.
+
+| Lane | Size | Review | Rounds | Notes |
+|---|---|---|---|---|
+| B515 sphere-grid-stats (wonder) | medium (C# UI + grid model) | muse-ember review: land with follow-ups | 2 | pure model on the board's own kind table, lock counting shared with B508, honest "at most" label, pooled rows, tests first incl. a real layout test, merged ffxu-dev itself; reused AutoFillPlan.Stamp as the stats change gate without reading what it hashes (per-frame recompute), wheel zoomed the grid under the panel, English strings |
+| B529 autofill-sweep-legs (ember) | medium (C# grid planner) | muse-ember review: land with follow-ups | 1 | red-first test, census helper and live self-test mode, kept B508's greedy and key rules, honest "not verified" list (keys=0); missed the double S.Lv charge on multi-segment legs, never tested the case its fallback was for (dead code in practice), quoted a 29.6 ms plan time with no baseline |

@@ -2213,7 +2213,6 @@ namespace FFXU.Modding
             host.HoldPause(token, true, out bool refused);
             if (refused)
             {
-                host.HoldPause(token, false);
                 _pauseOwners.Remove(owner);
                 return host.Game?.LastError is { Length: > 0 } why ? why : "the game refused";
             }

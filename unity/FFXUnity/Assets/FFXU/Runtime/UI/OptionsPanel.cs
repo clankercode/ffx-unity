@@ -515,7 +515,8 @@ namespace FFXU.Runtime.UI
                 () => (FFXU.Runtime.Cameras.CameraModes.ForcedBattleFree ?? _prefs.BattleFreeCamera) ? 1 : 0,
                 i => _prefs.BattleFreeCamera = i != 0, overrideArg: "battle-free-camera",
                 enabledWhen: () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras,
-                description: "With battle camera controls on, F in battle moves the camera by mouse and WASD; F again gives the menus back.");
+                description: BattleFreeCameraDescription(),
+                descriptionWhen: () => BattleFreeCameraDescription());
             // lane B425 (ko-body): read every frame by the battle view, so it takes effect at once
             ChoiceRow(GamePage, "Keep KO'd fighters in view", OffOnLabels, () => FFXU.Runtime.Cameras.KoFraming.Enabled ? 1 : 0,
                 i => _prefs.KoFraming = i != 0, overrideArg: "ko-framing",
@@ -1039,7 +1040,9 @@ namespace FFXU.Runtime.UI
             foreach (var info in FfxuKeys.Table)
                 Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
             ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
-            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free; F also in a battle with its free camera on.").AddToClassList("pc-binding-note");
+            // lane B520: the note names the Free camera key as bound, and Refresh keeps it following a rebind
+            _bindingNoteLabel = Ui.Label(ffxu, "ui-copy", BindingNoteText());
+            _bindingNoteLabel.AddToClassList("pc-binding-note");
             // lane B91: the keys Lua mods bound (ffxu.keys.bind), under each mod's name
             _modKeys = new VisualElement { pickingMode = PickingMode.Ignore };
             ffxu.Add(_modKeys);
@@ -1554,6 +1557,30 @@ namespace FFXU.Runtime.UI
                 }
             description = null; label = null; return false;
         }
+
+        /// <summary>Lane B520 item 3: the Battle free camera row's description, naming the Free camera key as bound.</summary>
+        private string BattleFreeCameraDescription()
+        {
+            string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(_prefs, FfxuAction.FreeCamera));
+            return $"With battle camera controls on, {key} in battle moves the camera by mouse and WASD; {key} again gives the menus back.";
+        }
+
+        /// <summary>Lane B520 item 3: the Controls page note, naming the Free camera key as bound.</summary>
+        private string BindingNoteText()
+        {
+            string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(_prefs, FfxuAction.FreeCamera));
+            return $"Grey keys are fixed. Camera keys count only in Third, First person or Free; {key} also in a battle with its free camera on.";
+        }
+
+        /// <summary>Lane B520 item 3: the Controls page note that names the Free camera key as bound; Refresh keeps it following.</summary>
+        private Label _bindingNoteLabel;
+
+        /// <summary>Lane B520: the Controls page note that follows a bound key (its label), for the bound-key strings test.</summary>
+        internal bool TryBindingNoteForTest(out Label label)
+        {
+            label = _bindingNoteLabel;
+            return label != null;
+        }
         /// <summary>What a row is (lane B406): the Settings-descriptions test describes the settings alone.</summary>
         internal enum RowKind { Setting, Binding, ModCard, ModSetting, Developer }
 
@@ -1678,6 +1705,12 @@ namespace FFXU.Runtime.UI
                         : row.Enabled ? $"{row.Name}{row.Override}    ‹  {value}  ›" : $"{row.Name}    {value}";
                 }
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
+            }
+            // lane B520: the Controls note that names a bound key follows it (once per Refresh of its page, when changed)
+            if (page == ControlsPage && _bindingNoteLabel != null)
+            {
+                string note = BindingNoteText();
+                if (note != _bindingNoteLabel.text) _bindingNoteLabel.text = note;
             }
             if (page == ModsPageIndex) RefreshModNotes(); // lane B62
             if (page == _page)
