@@ -948,18 +948,47 @@ namespace FFXU.Runtime
                 var to = GameStateView.FieldPoint(a.Position);
                 bool had = _runnerWas.TryGetValue(a.Slot, out var was);
                 _runnerWas[a.Slot] = (to, s.GameTime, s.Update);
-                if (!had || s.Update != was.update + 1 || !(s.GameTime > was.time) || !GameStateView.Drawn(a)) continue;
-                var from = was.at;
-                float speed = new Vector2(to.x - from.x, to.z - from.z).magnitude / (float)(s.GameTime - was.time);
-                if (speed < RagdollDirector.RunningSpeed || speed > RagdollDirector.WarpSpeed) continue;
-                var ab = new Vector2(to.x - from.x, to.z - from.z);
-                var ap = new Vector2(_lastHips.x - from.x, _lastHips.z - from.z);
-                float u = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(ap, ab) / ab.sqrMagnitude) : 0f;
-                float d = (ap - ab * u).magnitude;
                 string key = $"{a.Model}#{a.Slot}";
-                if (!_nearestPass.TryGetValue(key, out float best) || d < best) _nearestPass[key] = d;
+                bool running = false;
+                float speed = 0f, d = float.MaxValue;
+                if (had && s.Update == was.update + 1 && s.GameTime > was.time && GameStateView.Drawn(a))
+                {
+                    var from = was.at;
+                    speed = new Vector2(to.x - from.x, to.z - from.z).magnitude / (float)(s.GameTime - was.time);
+                    running = speed >= RagdollDirector.RunningSpeed && speed <= RagdollDirector.WarpSpeed;
+                    if (running)
+                    {
+                        var ab = new Vector2(to.x - from.x, to.z - from.z);
+                        var ap = new Vector2(_lastHips.x - from.x, _lastHips.z - from.z);
+                        float u = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(ap, ab) / ab.sqrMagnitude) : 0f;
+                        d = (ap - ab * u).magnitude;
+                    }
+                }
+                // the run's path in the log (where it starts, its nearest pass, where it ends), to place a body on it
+                bool wasRunning = _runningNow.Contains(a.Slot);
+                if (running && !wasRunning)
+                {
+                    _runningNow.Add(a.Slot);
+                    Debug.Log($"ffx selftest aeon-ko: body: {key} runs from {Flat3(was.at)} at update {s.Update} ({speed:F0} units/s); body hips {Flat3(_lastHips)}");
+                }
+                else if (!running && wasRunning)
+                {
+                    _runningNow.Remove(a.Slot);
+                    Debug.Log($"ffx selftest aeon-ko: body: {key} stops running at {Flat3(to)} at update {s.Update}");
+                }
+                if (!running) continue;
+                if (!_nearestPass.TryGetValue(key, out float best) || d < best)
+                {
+                    _nearestPass[key] = d;
+                    Debug.Log($"ffx selftest aeon-ko: body: {key} nearest pass {d:F1} at {Flat3(to)} (update {s.Update})");
+                }
             }
         }
+
+        private readonly HashSet<int> _runningNow = new HashSet<int>();
+
+        private static string Flat3(Vector3 v) =>
+            $"({v.x.ToString("F1", CultureInfo.InvariantCulture)}, {v.z.ToString("F1", CultureInfo.InvariantCulture)})";
 
         private string NearestPassText()
         {
