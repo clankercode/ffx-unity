@@ -15,7 +15,8 @@ namespace FFXU.Runtime
     /// stays the lanes' check). A separate entry: it shares none of the full check's stages.
     /// <list type="number">
     /// <item>The operations menu: a tap of <c>\</c> opens it, a second tap closes it.</item>
-    /// <item>Free: the camera moves (W held) while the game is held; leaving it, the game runs on.</item>
+    /// <item>Free by F (lane B497): the paused toast is up and the camera moves (W held) while the game is held; P lets
+    /// the update counter run on (no toast), P again holds it; F again goes back to Game and the game runs on.</item>
     /// <item>Third and First person: drawn, the leader walks with the forward key, and back in Game; First person hides
     /// the leader's model and Game shows it again.</item>
     /// </list>
@@ -119,10 +120,15 @@ namespace FFXU.Runtime
             if (_finish) yield break;
             yield return Seconds(.3, "after closing the menu");
 
-            // ---- Free: the camera moves, the game is held, and runs on after ----
-            modes.Ask(CameraMode.Free);
-            yield return _input.WaitUntil(() => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
-                () => Progress("waiting for Free camera and game pause"));
+            // ---- Free by F (lane B497): the camera moves, the game is held (the paused toast up), P lets it run ----
+            yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
+                onFrame: () => Progress("F: waiting for Free camera and game pause"));
+            Verdict(modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, $"F asked for Free and held the game ({modes.Drawn})");
+            if (_finish) yield break;
+            yield return Seconds(.2, "Free: the toast settles");
+            Verdict(UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastPaused,
+                $"the paused toast is up: \"{UI.Ui.Instance?.FreeCamToast.Text}\"");
+            if (_finish) yield break;
             long held = State!.Update;
             var cam = StateView3D.ClassicCamera!;
             var from = cam.transform.position;
@@ -135,9 +141,40 @@ namespace FFXU.Runtime
             Verdict(modes.Drawn == CameraMode.Free && flown > 10 && still - held <= 1,
                 $"Free is drawn and moved {flown:F0} units while the game stayed at update {held} (now {still})");
             if (_finish) yield break;
-            modes.Ask(CameraMode.Game);
+            yield return _input.TapAndWait(Key.P, () => !modes.HoldsPause, StallSeconds,
+                onFrame: () => Progress("P: letting the game run in Free"));
+            yield return Seconds(1, "Free, the game let run");
+            long ran = State!.Update;
+            Verdict(modes.Drawn == CameraMode.Free && ran > still + 10 && UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastNone,
+                $"P let the game run on in Free, the toast gone (update {still} to {ran})");
+            if (_finish) yield break;
+            yield return _input.TapAndWait(Key.P, () => modes.HoldsPause && Host.Game!.IsPaused, StallSeconds,
+                onFrame: () => Progress("P: holding the game again"));
+            yield return Seconds(.5, "Free, held again");
+            long heldAgain = State!.Update;
+            yield return Seconds(.5, "Free, held again (a second look)");
+            Verdict(State!.Update - heldAgain <= 1 && UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastPaused,
+                $"P again held the game (update {heldAgain} to {State.Update}), the toast back");
+            if (_finish) yield break;
+            still = State!.Update;
+            yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Game, StallSeconds,
+                onFrame: () => Progress("F: back to Game"));
             yield return Seconds(1, "back to Game from Free");
-            Verdict(State!.Update > still + 10 && !Host.Game!.IsPaused, $"leaving Free, the game runs on (update {still} to {State.Update})");
+            Verdict(modes.Drawn == CameraMode.Game && State!.Update > still + 10 && !Host.Game!.IsPaused
+                && UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastNone,
+                $"F again: back in Game, the game runs on (update {still} to {State!.Update})");
+            if (_finish) yield break;
+            // the owner's rule (2026-12-17): F off resumes only F's own pause; after P let the game run, it stays running
+            yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
+                onFrame: () => Progress("F: Free again, paused"));
+            yield return _input.TapAndWait(Key.P, () => !modes.HoldsPause && !Host.Game!.IsPaused, StallSeconds,
+                onFrame: () => Progress("P: running in Free"));
+            yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Game, StallSeconds,
+                onFrame: () => Progress("F: back to Game after P"));
+            long before = State!.Update;
+            yield return Seconds(1, "back in Game after P");
+            Verdict(modes.Drawn == CameraMode.Game && !Host.Game!.IsPaused && State!.Update > before + 10,
+                $"F, P, F: the game was running and stays running (update {before} to {State!.Update})");
             if (_finish) yield break;
 
             // ---- Third and First person: drawn, walk, leave ----
