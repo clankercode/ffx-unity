@@ -84,6 +84,18 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
+Owner report: fine diagonal stripes on faces in Remastered. Cause: URP SSAO's InterleavedGradientNoise per-tap phase
+aliases to a 9.69 px diagonal (predicted 0.09025/-0.05010 cycles/px, measured 0.0905/-0.0500); shadow bias,
+resolution and directional shadows ruled out. Fix: `Look/AmbientOcclusion/StableSSAO.shader` (URP's SSAO with only
+the tap phase replaced by a stratified 4x+7y mod 16 pattern, fixed per frame), set as the URP global settings' SSAO
+shader; every receiver, not just faces. Guard test checks the real material, compile and pass order by index;
+`tools/check-ao-stripes.py` picture probe. Cheek amplitude .2134 -> .0617 (limit .12); cost flat; 5801/0/41,
+sweep 3/3. gpt-6.3-astra lane, lead review: land with follow-ups, no fixes. Batch 122b POSTLAND OK 55/55.
+Owner check 452. Follow-ups:
+1. Owner to recheck the exact cinematic (the lane used devsave 106 + model-detail camera).
+2. On URP upgrades, recheck the noise call in `PickSamplePoint` (the test catches pass order, not the call site).
+
 ## B504 results-open-glass: LANDED 11f6d9e75 (lane 4e625eff1)
 Owner report (build 227): the battle-results panel was mostly see-through until the S.Lv rows filled in (the root
 was held at opacity 0 for up to 0.6 s, then the whole panel faded). BattleEndView now draws the root at 1 from the

@@ -3167,6 +3167,12 @@ Build: the first build with B504. Win a battle (Remastered, then Classic): the r
 are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
 auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
 
+### 452. B513 face-shadow-stripes: no diagonal stripes on faces in Remastered
+Build: the first build with B513. Remastered, ambient occlusion on (the default). Replay the cutscene you reported
+(close-ups of faces) and look at cheeks and foreheads: the fine diagonal stripes that moved with the camera are gone.
+Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
+exact shot.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
