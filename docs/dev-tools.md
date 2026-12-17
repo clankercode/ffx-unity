@@ -1194,6 +1194,21 @@ tools/test-box.sh (not published) run --timeout 280 -- --devsave=7 --language=en
   --selftest-timeout=240
 ```
 
+### Soundtrack toggle self-test (`--selftest-soundtrack-toggle`, lane B517)
+
+`--selftest-soundtrack-toggle --devsave=N [--battle=F,G,N]` (`Runtime/SelfTests/SoundtrackToggleTest.cs`) checks the
+Settings › Audio "Soundtrack: Arranged / Original" row and its native switch. The value is the save's
+`g_SaveData + 0x5ec` `soundtrack_type` (0 Arranged, 1 Original); a change writes that exact byte and calls the game's
+own `iMusicRefreshBgmType` (`0x008cc170`) once on the game thread at the frame boundary, the config menu's way
+(`MenuConfig_SetBgmType`). Calling it switches the music playing now: the game's switch (`MUSIC_SWITCH_BGM`, FMOD
+command `0x2e`) selects the other bank and restarts the track. Refused (row greyed, reason in its description) with
+no game, on the title screen, while loading, or during a movie; allowed in the field, in battle and in the Esc menu.
+The native audio log (`FFX_AUDIO_LOG=1`, or `--audio-log` for that run) adds a `ffx-unity: soundtrack bank arranged|original (type N)` line for each
+bank switch, and `ffxu_soundtrack_bank` returns it (`FfxGame.SoundtrackBank()`). The self-test waits for field control
+(or asks for the `--battle` and waits for the battle), switches to the other value and back, logging the save value
+and music bank before and after (`ffx soundtrack-toggle:` lines), then with the game held in the Esc menu on
+Settings › Audio checks that the row reads the save, steps it, and both the save and the bank follow.
+
 ## In the background (lanes B61, B69, B81)
 
 Settings › Display has three rows for background behaviour:
