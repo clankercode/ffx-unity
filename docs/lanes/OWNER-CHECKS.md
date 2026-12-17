@@ -3324,6 +3324,28 @@ and resize it, it stays on screen in the field. The counter names the room's reg
 mcfr01, mcfr02 and mcfr04, hides in mcfr03 (no random encounters there) and in the agency, and hides at the Monster
 Arena itself. If you had Capture Helper's old "Region window" on, it moves to the Arena window once on first start.
 
+### 474. B400 completionist: a Completionist checklist and the airship's "what's left" card
+Build: the first build with B400. Esc › Mods › Completionist: the checklist groups (Aeons, Airship, Primers,
+Celestial weapons, Dark Aeons, Jecht Spheres, Arena) with their counts and notes; scroll with the mouse wheel and the
+right stick. On the airship destination screen, the card lists what is left at each place. Aeons should read 8/8 on
+a save with every aeon. Tell us any row that is wrong for your save.
+
+### 475. B527 sin-water-load-flash: Sin's water shows from the first frame after a load
+Build: the first build with B527. In Remastered, load a save in sins00 (on Sin): the water shows from the first
+visible frame, with no flat or missing water first. Also try a room change into and out of sins00, mtgz03 and
+znkd12, a battle return there, and F7.
+
+### 476. B528 battle-free-cam: F and a Free button for the free camera in battle
+Build: the first build with B528. In a battle with Controls on, press F, or click Free on the camera bar: the free
+camera turns on and off. Confirming a command does not toggle it. With Controls off the refusal names the setting. A
+rebind of the key updates the bar's label. The bar sits clear of the turn-order tags.
+`--battle-free-camera=off` names itself in the message.
+
+### 477. B533 fiend-plate-entry: fiend name plates start at the fiend
+Build: the first build with B533. In the Macalania battle (Snow Wolf, Ice Flan, Mafdet) with Boss Bars on, each plate
+sits just above its fiend from the first frame, with no slide in from elsewhere. Also try a flying fiend (Evil Eye)
+and an ordinary battle.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -1,5 +1,35 @@
 
 
+## B400 completionist: LANDED e4f17d38f (lane a3937489b)
+A bundled Completionist mod (API 49): an Esc › Mods checklist of seven groups (aeons, airship destinations, primers,
+celestial weapons, Dark Aeons, Jecht Spheres, arena captures) and a "what's left here" card on the airship
+destination screen, from a native reader per group. Began on DeepSeek-Flash, moved to glm-5.3-flash; glm54-high
+review: land with follow-ups, 20 fixes (aeons from the party save flags, airship ids from API 17, primers from B399's
+guide, a half-powered celestial counts as held, Jecht Spheres from B485, arena slots from B506, no save reads in
+plain play, stale notes, pad scroll); 418/418, live PASS; batch 197. Follow-ups: census the celestial and Dark Aeon
+rows from the event scripts (they come from ff33 notes now). Owner check 474.
+
+## B527 sin-water-load-flash: LANDED 751aeab50 (lane 18023776f)
+Sin's water (sins00) no longer flashes flat or missing on a load: its animated FXDR sequence landed an update late;
+it is now prefetched and decoded in step, with a reveal gate. muse-wonder lane; muse-ember-high review: land with
+follow-ups, 1 fix acbc06209 (shared 12 ms budget, the Update/LateUpdate gate lag, bounded families); 223/223;
+pendingTextures 31 → 0; batch 197. Follow-ups: F7 has no reveal hold; no live battle-return or plain room-change run;
+the gate hold logged 0 times on the sins00 warp, so its 8 s cap is code-checked only. Owner check 475.
+
+## B528 battle-free-cam: LANDED c388b3d1c (lane 7bff7d83d)
+F toggles the free camera in battle and the camera bar gets a Free button; a command confirm never toggles it;
+Controls off names the setting; the bar's label follows a rebind and clears the turn-order tags. muse-ember lane;
+glm54-medium review: land with follow-ups, 5 fixes (focus-less button, behaviour tests); 126/126, live PASS;
+batch 197. Follow-ups: no pad or keyboard-only path to Free; the setting dropped on some path (REVIEW.md); B497's
+indicator disagrees with the bar; no live shot of the refused toast. Owner check 476.
+
+## B533 fiend-plate-entry: LANDED 34bbe3d3a (lane cedefb481)
+Fiend plates (Boss Bars and badges) start above their fiend from the first frame: the spawn pose had poisoned the
+follow envelope in StepWorld, and plates off screen at entry are now held until placed. Fixed in the host, so every
+follow group gains. muse-ember lane; muse-ember-high review: land with follow-ups, no code fixes; 96/96, red 4/5,
+live 3 battles PASS; batch 197. Follow-up: the Flan shatter still swings the plate for about 4 frames.
+Owner check 477.
+
 ## B506 arena-helper: LANDED ee13e1130 (lane 74dbacec9)
 A bundled Arena Helper mod: a draggable, resizable window that does the arena keeper's job (regions, species,
 creations, fiends with capture counts) and a field counter naming the room's region and its captures (API 45-50).
