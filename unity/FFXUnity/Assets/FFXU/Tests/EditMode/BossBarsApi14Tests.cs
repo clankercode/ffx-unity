@@ -1910,9 +1910,10 @@ end)
                 var rl = ringCopies[ri];
                 Assert.That(rl.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(rl.style.textShadow.value.blurRadius, Is.EqualTo(expectedBlur).Within(0.05f));
+                float pad = HudHeraldStyle.WatermarkBoxPad(expectedSize); // lane B491: the copies sit a pad in from the box
                 HudHeraldStyle.WatermarkRingCopy(ri, expectedSize, out float ex, out float ey, out float eSh);
-                Assert.That(rl.style.left.value.value, Is.EqualTo(ex).Within(0.05f));
-                Assert.That(rl.style.top.value.value, Is.EqualTo(ey).Within(0.05f));
+                Assert.That(rl.style.left.value.value, Is.EqualTo(pad + ex).Within(0.05f));
+                Assert.That(rl.style.top.value.value, Is.EqualTo(pad + ey).Within(0.05f));
                 Assert.That(rl.style.textShadow.value.color.a, Is.EqualTo(eSh).Within(0.02f));
                 Assert.That(rl.style.color.value.a, Is.EqualTo(eSh * HudHeraldStyle.WatermarkFaceAlphaRatio).Within(0.02f));
                 maxRingDist = Mathf.Max(maxRingDist, Mathf.Sqrt(ex * ex + ey * ey));
@@ -2245,6 +2246,135 @@ end)";
             view.Dispose();
         }
 
+        // ---- 12b. Lane B491: the watermark's box is padded by its outer ring and shadow ---------------------------------
+
+        // review B429 follow-up 2: the filtered element was sized to the word, and UI Toolkit's blur draws only what lies
+        // inside its element, so the outer ring copies (7.5 px at 54 px text) and the 0.22 em shadow were trimmed at its
+        // edge. The element is now the word's box grown by the ring and the shadow (one function, the computed rect).
+        [Test]
+        public void WatermarkBoxHoldsEveryRingCopyAndItsShadowAtEverySize()
+        {
+            const float at54 = HudHeraldStyle.WatermarkSize;
+            foreach (float size in new[] { 20f, 30f, 36f, at54, 81f, 108f })
+            {
+                string at = $"{size:0} px text";
+                float ring = HudHeraldStyle.WatermarkOuterRing * size / at54, blur = HudHeraldStyle.WatermarkBlurRadius(size);
+                float pad = HudHeraldStyle.WatermarkBoxPad(size);
+                Assert.That(pad, Is.GreaterThanOrEqualTo(ring + blur), at + ": the pad covers the outer ring and the shadow");
+
+                // A word 300 x 54 px: the box is the word's, grown by the pad on every side, its corner up-left of the word's
+                HudHeraldStyle.WatermarkBox(300f, 54f, 0f, size, out float p, out float x, out float y, out float w, out float h);
+                Assert.That(p, Is.EqualTo(pad));
+                Assert.That((x, y), Is.EqualTo((-pad, -pad)), at + ": the box starts the pad up and left of the word");
+                Assert.That((w, h), Is.EqualTo((300f + 2f * pad, 54f + 2f * pad)), at + ": the word's box plus the pad each way");
+                Assert.That(x + w, Is.EqualTo(300f + pad).Within(1e-3f), at + ": the word's right edge is the pad in from the box's");
+
+                // Fractional sizes round up to whole pixels, as before
+                HudHeraldStyle.WatermarkBox(301.3f, 69.12f, 0f, size, out _, out _, out _, out float fw, out float fh);
+                Assert.That((fw, fh), Is.EqualTo((Mathf.Ceil(301.3f) + 2f * pad, Mathf.Ceil(69.12f) + 2f * pad)), at + ": whole pixels");
+
+                // A max width cuts the word, not the pad; nothing (an empty measure) is still a box
+                HudHeraldStyle.WatermarkBox(400f, 54f, 100f, size, out _, out float cx, out _, out float cw, out _);
+                Assert.That((cx, cw), Is.EqualTo((-pad, 100f + 2f * pad)), at + ": cut at the max width");
+                HudHeraldStyle.WatermarkBox(0f, 0f, 0f, size, out _, out _, out _, out float ew, out float eh);
+                Assert.That((ew, eh), Is.EqualTo((1f + 2f * pad, 1f + 2f * pad)), at + ": a word with no measure");
+
+                // Every one of the nine copies, with its shadow, is inside the box: wide and narrow words, all four canvas
+                // scales (720, 810, 1080 and 1620 px) and twice that
+                foreach (float wordW in new[] { 12f, 120.5f, 300f, 720f })
+                    foreach (float wordH in new[] { size * 1.28f, size })
+                    {
+                        Assert.That(HudHeraldStyle.WatermarkBoxHolds(wordW, wordH, 0f, size), Is.True,
+                            $"{at}: a {wordW:0.#} x {wordH:0.#} px word's copies and shadows lie inside the box");
+                        Assert.That(HudHeraldStyle.WatermarkBoxHolds(wordW, wordH, 80f, size), Is.True,
+                            $"{at}: ... with the word cut at a max width");
+                    }
+            }
+        }
+
+        // The same rect on the live view: the container that carries the blur filter is the word's box plus the pad, its
+        // copies sit the pad in from its corner, the word itself is drawn where it was, and a pooled label that stops
+        // being a watermark (an OVERKILL letter) has no pad left on it.
+        [Test]
+        public void WatermarkBoxOnTheViewIsPaddedAndTheWordStaysWhereItWas()
+        {
+            const string lua = @"
+local mode = 0
+ffxu.on('update', function()
+  mode = mode + 1
+  if mode == 1 then
+    ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 100, width = 600, height = 100, visible = true, fade = 0 })
+    ffxu.draw.text('wm', { group = 'g', text = 'FINAL FORM', font = 'cinzel', size = 30, letter_spacing = 2, align = 'center', x = 0, y = 40, color = 0xE0304E, watermark = true, opacity = 0.28, visible = true })
+    ffxu.draw.text('plain', { group = 'g', text = 'FINAL FORM', font = 'cinzel', size = 30, letter_spacing = 2, align = 'center', x = 0, y = 40, color = 0xE0304E, opacity = 0.28, visible = true })
+  elseif mode == 2 then
+    ffxu.draw.update('wm', { visible = false })
+    ffxu.draw.float('g', { value = 9999, kind = 'overkill', overkill_style = 0, scale = 1.0 })
+  end
+end)";
+            WriteMod("wm-box", 14, lua);
+            foreach (float h in new[] { 720f, 1080f })
+            {
+                float s = h / 1080f, w = h * 16f / 9f;
+                string at = $" (canvas {w:0}x{h:0})";
+                var host = CreateHost();
+                Assert.That(host.Find("wm-box").Running, Is.True, host.Find("wm-box").Error);
+                SetBattleState(0u);
+                var view = new ModHudView(host);
+                var root = new VisualElement();
+                view.AttachForTest(root, w, h);
+                double t = 1.0;
+                host.Fire(ModEvent.Update);
+                // the tick that syncs the new models places nothing: the next ones lay the words out
+                for (int f = 0; f < 3; f++) { t += 1.0 / 60.0; view.TickDrawForTest(t, w, h); }
+
+                Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out var stroke, out _, out var box), Is.True, at);
+                Assert.That(view.TryGetActiveWatermarkCopiesForTest("FINAL FORM", out var ringCopies), Is.True, at);
+                float size = stroke.style.fontSize.value.value;
+                Assert.That(size, Is.EqualTo(30f * s).Within(0.05f), at + ": the drawn size");
+                float estW = HudGeom.EstimateTextWidth("FINAL FORM", size, 2f * s, true);
+                float lineH = size * 1.28f;
+                HudHeraldStyle.WatermarkBox(estW, lineH, 0f, size, out float pad, out float bx, out _, out float bw, out float bh);
+
+                Assert.That(HudHeraldStyle.WatermarkBoxHolds(estW, lineH, 0f, size), Is.True, at);
+                Assert.That(box.style.width.value.value, Is.EqualTo(bw).Within(0.01f), at + ": the filtered box is the word's width plus the pad each way");
+                Assert.That(box.style.height.value.value, Is.EqualTo(bh).Within(0.01f), at + ": the filtered box is the line's height plus the pad each way");
+
+                // The copies sit the pad in from the box's corner
+                Assert.That(stroke.style.left.value.value, Is.EqualTo(pad).Within(0.01f), at + ": the centre copy");
+                Assert.That(stroke.style.top.value.value, Is.EqualTo(pad).Within(0.01f), at + ": the centre copy");
+                for (int ri = 0; ri < ringCopies.Length; ri++)
+                {
+                    HudHeraldStyle.WatermarkRingCopy(ri, size, out float ox, out float oy, out _);
+                    Assert.That(ringCopies[ri].style.left.value.value, Is.EqualTo(pad + ox).Within(0.05f), at + $": ring copy {ri}");
+                    Assert.That(ringCopies[ri].style.top.value.value, Is.EqualTo(pad + oy).Within(0.05f), at + $": ring copy {ri}");
+                }
+
+                // The word is drawn where it was: the box is moved up-left by the pad, so the word (a copy plus its inset)
+                // starts exactly where the same word as an ordinary label does, and the box holds all the ink
+                Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: false, out _, out _, out var plainBox), Is.True, at + ": the same word as an ordinary label");
+                Assert.That(plainBox.style.width.keyword, Is.EqualTo(StyleKeyword.Null), at + ": an ordinary label's box is auto");
+                Assert.That(box.style.translate.value.x.value + pad, Is.EqualTo(plainBox.style.translate.value.x.value).Within(0.05f),
+                    at + ": the word still starts where it did");
+                Assert.That(box.style.translate.value.y.value + pad, Is.EqualTo(plainBox.style.translate.value.y.value).Within(0.05f),
+                    at + ": and at the same height");
+                Assert.That(box.style.translate.value.x.value, Is.EqualTo(plainBox.style.translate.value.x.value + bx).Within(0.05f),
+                    at + ": the box is the pad left of the word");
+                Assert.That(box.style.translate.value.x.value + box.style.width.value.value,
+                    Is.EqualTo(plainBox.style.translate.value.x.value + Mathf.Ceil(estW) + pad).Within(0.06f),
+                    at + ": and the pad follows the word's right edge (the box is whole pixels wide)");
+
+                // Step 2: the pooled label is reused for an OVERKILL letter: no pad left on it, the letter where it was
+                host.Fire(ModEvent.Update);
+                view.TickDrawForTest(t, w, h);
+                AdvanceDraw(view, ref t, 1.0, w, h);
+                Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var ovStroke, out var ovFill, out var ovBox), Is.True, at);
+                Assert.That(ovStroke.style.left.keyword, Is.EqualTo(StyleKeyword.Null).Or.EqualTo(StyleKeyword.Auto).Or.EqualTo(StyleKeyword.Undefined), at + ": no inset left on a reused label");
+                Assert.That(ovStroke.style.top.keyword, Is.EqualTo(StyleKeyword.Null).Or.EqualTo(StyleKeyword.Auto).Or.EqualTo(StyleKeyword.Undefined), at + ": no inset left on a reused label");
+                AssertWatermarkFilter(ovBox, 30f * s, false, "OVERKILL letter on a reused watermark label" + at);
+                view.Dispose();
+            }
+        }
+
         // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
 
         // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge, and its
@@ -2471,6 +2601,82 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
             // A width that is not a number is not squeezed
             Fit(float.NaN, 40f, out sx, out sy);
             Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "a NaN width is not squeezed");
+        }
+
+        // ---- 14. Lane B491: the plate name path allocates nothing per update ---------------------------------------------
+
+        // review B429 follow-up 9: no test watched the plate name path for allocations. The path is the fit (the name's
+        // width against its room beside the HP number, and the plate's grown width for a fiend it follows) and the draw
+        // (the name's label and its gradient slices): 0 B per update after the first, on every plate kind, with a short
+        // name, a long one that only squeezes and a very long one that squeezes past the floor and shrinks, and the width a
+        // plate grows to for a long name on a fiend it follows (that fit is called directly: a following plate is laid
+        // out from a head point the live runtime supplies, so this harness places none).
+        [Test]
+        public void PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst()
+        {
+            WriteMod("plate-alloc", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 1100, height = 180, visible = true, fade = 0 })
+ffxu.draw.plate('ink_short', { group = 'g', style = 'ink', x = 0, y = 0, width = 200, height = 26, name = 'Dingo', hp = 170, max_hp = 170, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_squeeze', { group = 'g', style = 'ink', x = 0, y = 40, width = 200, height = 26, name = 'Black Element', hp = 7600, max_hp = 7600, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_shrink', { group = 'g', style = 'ink', x = 0, y = 80, width = 200, height = 26, name = 'Sinspawn Geneaux Tentacle West Guardian King', hp = 36000, max_hp = 36000, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_short', { group = 'g', style = 'tile', x = 260, y = 0, width = 200, height = 26, name = 'Water Flan', hp = 171, max_hp = 171, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_shrink', { group = 'g', style = 'tile', x = 260, y = 40, width = 200, height = 26, name = 'Master Tonberry Guardian King', hp = 5400, max_hp = 5400, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('co_short', { group = 'g', style = 'co_boss', x = 520, y = 0, width = 400, height = 50, name = 'Bomb', hp = 173, max_hp = 173, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, width = 400, height = 50, name = 'Sinspawn Echuilles Geneaux Flux Guardian King', hp = 2000, max_hp = 2000, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+");
+            SetBattleState(0u);
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            const string longUpper = "SINSPAWN GENEAUX TENTACLE WEST GUARDIAN KING";
+            const string coLong = "SINSPAWN ECHUILLES GENEAUX FLUX GUARDIAN KING"; // too wide for a 400 px plate at every scale
+
+            foreach (float h in new[] { 720f, 1080f })
+            {
+                float s = h / 1080f, w = h * 16f / 9f;
+                string at = $" (canvas {w:0}x{h:0})";
+                var host = CreateHost();
+                Assert.That(host.Find("plate-alloc").Running, Is.True, host.Find("plate-alloc").Error);
+                var view = new ModHudView(host);
+                view.AttachForTest(new VisualElement(), w, h);
+                var follow = Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f);
+                double t = 1.0;
+
+                // The first updates make the labels and their gradient slices
+                for (int f = 0; f < 12; f++) { t += 1.0 / 60.0; view.TickDrawForTest(t, w, h); }
+
+                // What is on screen: every name whole and clear of its HP number, the squeezed and the shrunk among them
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "DINGO", "170", null, s, "ink, Dingo" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "BLACK ELEMENT", "7,600", null, s, "ink, Black Element" + at, h < 1000f); // squeezed only where its size bottoms out at 10 px
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), longUpper, "36,000", null, s, "ink, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "WATER FLAN", "171", null, s, "tile, Water Flan" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "MASTER TONBERRY GUARDIAN KING", "5,400", null, s, "tile, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", " / 173", s, "co-boss, Bomb" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), coLong, "2,000", " / 2,000", s, "co-boss, very long name" + at, true);
+                Assert.That(view.TryGetActiveLabelForTest(longUpper, false, out _, out _, out var shrunkBox), Is.True, at);
+                Assert.That(shrunkBox.style.scale.value.value.y, Is.LessThan(1f - 1e-3f), "a name past the squeeze floor shrinks" + at);
+                Assert.That(view.TryGetActiveLabelForTest(coLong, false, out var coStroke, out var coFill, out var coBox), Is.True, at);
+                Assert.That(coBox.style.scale.value.value.x, Is.LessThan(1f - 1e-3f), "a long name squeezes" + at);
+                Assert.That(coFill.style.fontSize.value.value, Is.EqualTo(coStroke.style.fontSize.value.value).Within(0.01f), at);
+
+                // The measurement: 120 updates of the seven plates' names (fit + draw) and of the width a following plate
+                // grows to for its long name
+                float grown = 0f;
+                long alloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++)
+                    {
+                        t += 1.0 / 60.0;
+                        view.TickDrawForTest(t, w, h);
+                        grown += ModHudView.FollowPlateWidth(follow, longUpper, "36,000", 200f * s, s);
+                    }
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(grown, Is.GreaterThan(0f).And.Not.NaN, at);
+                Assert.That(alloc, Is.EqualTo(0),
+                    $"120 updates of seven plates' names (fit + draw) and a following plate's grown width must allocate 0 bytes (allocated {alloc} B)" + at);
+                Assert.That(view.TryGetActiveLabelForTest(longUpper, false, out _, out _, out _), Is.True, at);
+                view.Dispose();
+            }
         }
     }
 }
