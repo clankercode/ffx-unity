@@ -336,7 +336,7 @@ namespace FFXU.Tests
         public void BundledAttributesSectionStaysLockedWhileCheatModsAreOff()
         {
             var mod = LoadBundled();
-            Assert.That(mod.Sections, Has.Count.EqualTo(8));
+            Assert.That(mod.Sections, Has.Count.EqualTo(9));
             _uiHost = new GameObject("SaveEditorStatsViewTest");
             var ui = _uiHost.AddComponent<Ui>();
             _pauseView = new PauseView(new VisualElement(), ui);
