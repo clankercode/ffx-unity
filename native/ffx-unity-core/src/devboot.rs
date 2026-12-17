@@ -7,8 +7,9 @@
 //! `0x400` nodes of a kind and a bit per character), and ends with `MsSetSaveParamAll()`, which works all
 //! eighteen records out again from bonus, grid and gear (`MsSetSaveParam`). Without it the totals
 //! (`g_BtlAbilityMap`) are whatever was there before, empty at boot, and every value before gear reads as the
-//! record's own bonus alone until the first in-game load (developer save 108: Strength 15 where the game holds
-//! 55, max HP 520 where it holds 4,520).
+//! record's own bonus alone until the first in-game load (developer save 108: Strength 15 where the game's own
+//! load gives 55, max HP 520 where it gives 4,420, the file's stored maximum being 100 over its bonus and
+//! grid).
 //!
 //! So the frame a developer save is copied in, [`observe`] runs that routine: the request is served at the
 //! frame boundary (`FFXApplication_animate`'s entry) and [`observe`] is the first of the observers in
@@ -52,8 +53,9 @@ pub(crate) fn loaded(n: u32) {
     WAITED.store(0, Ordering::Release);
 }
 
-/// Each frame, straight after its boundary: serves the rebuild that waits (see the module doc). Its line is
-/// printed here and returned for the request results.
+/// Each frame, straight after its boundary: serves the rebuild that waits (see the module doc); its line for
+/// the log and the request results, `None` when nothing happened. Runs on the game's main thread, as the
+/// request's reply does, a moment earlier in the same frame.
 pub(crate) fn observe(exec: &mut Exec) -> Option<String> {
     let save = PENDING.load(Ordering::Acquire);
     if save == 0 {
@@ -66,7 +68,7 @@ pub(crate) fn observe(exec: &mut Exec) -> Option<String> {
     let line = state.serve(exec);
     WAITED.store(state.waited, Ordering::Release);
     PENDING.store(state.save, Ordering::Release);
-    line.inspect(|line| eprintln!("ffx: {line}"))
+    line
 }
 
 /// What waits for the frame's end: the developer save's number (0: nothing) and how many frames it has waited.
@@ -89,12 +91,14 @@ impl State {
                 return None;
             }
             let save = std::mem::take(&mut self.save);
+            self.waited = 0;
             return Some(format!(
                 "developer save {save}: the sphere grid's totals were not rebuilt: a battle was still running \
                  {MAX_WAIT} frames later"
             ));
         }
         let save = std::mem::take(&mut self.save);
+        self.waited = 0;
         let before = party(game);
         match rebuild(game) {
             Ok(()) => {
@@ -126,8 +130,7 @@ fn party(game: &impl Game) -> [[i32; 10]; 7] {
 
 /// The menus' load path's rebuild, the one call: `eiAbmParaGet()` ends with `MsSetSaveParamAll()`.
 fn rebuild(game: &mut impl Game) -> Result<(), String> {
-    let _ = game;
-    Ok(())
+    game.call(EI_ABM_PARA_GET, &[]).map(|_| ())
 }
 
 /// What [`State::serve`] needs of the game. `Exec` is the game; the tests have a fixture.
@@ -192,13 +195,14 @@ mod tests {
     const LIMIT_COUNT: u32 = 0x60; // 20 × u16
 
     /// The node kinds of the fixture's grid: (a bit per stat a node gives, its amount, the command it teaches).
-    /// HP comes in units of 50.
+    /// HP comes in units of 50; the stat bits are the record's order (Strength, Defense, Magic, Magic Defense,
+    /// Agility, Luck, Evasion, Accuracy).
     const KINDS: [(u16, u8, u16); 5] = [
         (0, 0, 0),
         (1 << 0, 5, 0),                     // Strength +5
-        (1 << 8, 20, 0),                    // 20 HP nodes' worth (1,000 HP)
+        (1 << 8, 1, 0),                     // one HP node (50 HP)
         (0, 0, 0x300a),                     // teaches 0x300a
-        ((1 << 0) | (1 << 3), 3, 0),        // Strength +3 and Magic +3
+        ((1 << 0) | (1 << 2), 3, 0),        // Strength +3 and Magic +3
     ];
 
     /// The game's memory with the routines `eiAbmParaGet` calls behind its calls (ffx-rust's ports).
@@ -285,7 +289,7 @@ mod tests {
     }
 
     /// A game with a save in it: Tidus as developer save 108 has him (Strength 15 of his own over the grid's
-    /// 40, max HP 520 over the grid's 4,000, a weapon with Strength +10%), Yuna with six Strength and six
+    /// 40, max HP 520 over the grid's 3,900, a weapon with Strength +10%), Yuna with six Strength and six
     /// Magic from her nodes, and the tables the routines read.
     fn game() -> Fixture {
         let mut f = Fixture {
@@ -338,7 +342,7 @@ mod tests {
         // the save's grid: (kind, a bit per character that activated the node)
         let mut nodes = vec![[0u8; 2]; menus::SAVE_NODES as usize];
         let mut next = nodes.iter_mut();
-        for (kind, n, bits) in [(1u8, 8u8, 1u8), (2, 4, 1), (3, 1, 1), (4, 2, 1 << 1)] {
+        for (kind, n, bits) in [(1u8, 8u8, 1u8), (2, 78, 1), (3, 1, 1), (4, 2, 1 << 1)] {
             for _ in 0..n {
                 let node = next.next().unwrap();
                 *node = [kind, bits];
@@ -388,11 +392,11 @@ mod tests {
     fn the_menus_load(f: &mut Fixture) {
         let g = TOTALS.sym;
         let m = &mut f.mem;
-        m.write(g, 80i32);
+        m.write(g, 78i32);
         m.write(g + 8, 40u8);
         m.write(g + 0x10, 1u16 << 10);
         m.write(g + 0x1c + 8, 6u8);
-        m.write(g + 0x1c + 8 + 3, 6u8);
+        m.write(g + 0x1c + 8 + 2, 6u8);
         ENCOUNT_ON.set(m, 1);
         for chr in 0..0x12u32 {
             ms_set_save_param(m, chr);
@@ -453,7 +457,7 @@ mod tests {
         m.write_bytes(g, &[0u8; 0xe0]);
         m.write(g, 7i32);
         m.write(g + 8, 9u8);
-        m.write(g + 0x1c + 8 + 3, 30u8);
+        m.write(g + 0x1c + 8 + 2, 30u8);
         for chr in 0..0x12u32 {
             ms_set_save_param(m, chr);
         }
@@ -464,13 +468,13 @@ mod tests {
         (f.before_gear(0)[0], f.mem.read::<u8>(ply(0) + STAT), f.before_gear(0)[8])
     }
 
-    /// Where two memories first differ, so a failed comparison prints one address and not the fixture's
-    /// twenty megabytes.
-    fn first_diff(a: &[u8], b: &[u8]) -> Option<usize> {
-        a.iter().zip(b).position(|(x, y)| x != y)
+    /// Where two memories first differ (the byte from each), so a failed comparison prints one address and
+    /// not the fixture's twenty megabytes.
+    fn first_diff(a: &[u8], b: &[u8]) -> Option<(usize, u8, u8)> {
+        a.iter().zip(b).position(|(x, y)| x != y).map(|i| (i, a[i], b[i]))
     }
 
-    const TIDUS_LINE: &str = "Tidus Strength 15 -> 55, max HP 520 -> 4520";
+    const TIDUS_LINE: &str = "Tidus Strength 15 -> 55, max HP 520 -> 4420";
     const OTHERS: &str = "Yuna Strength 5 -> 11, max HP 100 -> 100; Auron Strength 5 -> 5, max HP 100 -> 100; \
                           Kimahri Strength 5 -> 5, max HP 100 -> 100; Wakka Strength 5 -> 5, max HP 100 -> 100; \
                           Lulu Strength 5 -> 5, max HP 100 -> 100; Rikku Strength 5 -> 5, max HP 100 -> 100";
@@ -490,23 +494,25 @@ mod tests {
         // Strength is the bonus, the grid's and the gear's: 15 + 40 before gear, a tenth more with the weapon
         assert_eq!(
             tidus_reads(&f),
-            (55, 60, 4520),
+            (55, 60, 4420),
             "a character's Strength after a dev boot is base + sphere grid + gear, not the bonus alone"
         );
         let [strength, base, grid, max_hp, base_max_hp, grid_hp] = tidus(&f);
-        assert_eq!((base, grid, strength, base_max_hp, grid_hp, max_hp), (55, 40, 60, 4520, 4000, 4520));
+        assert_eq!((base, grid, strength, base_max_hp, grid_hp, max_hp), (55, 40, 60, 4420, 3900, 4420));
         assert_eq!(line, Some(format!("{REBUILT}{TIDUS_LINE}; {OTHERS}")));
         // the totals are the grid's again: Tidus's Strength and HP nodes, the node that teaches 0x300a
         let g = TOTALS.sym;
         assert_eq!(
             (f.mem.read::<i32>(g), f.mem.read::<u8>(g + 8), f.mem.read::<u16>(g + 0x10)),
-            (80, 40, 1 << 10)
+            (78, 40, 1 << 10)
         );
         assert_eq!(f.mem.read::<u16>(ply(0) + 0x3e) & (1 << 10), 1 << 10);
-        // Yuna, and the aeons from her
+        // Yuna, and the aeons from her: Valefor's Magic is hers, his maximum HP half of hers (the fixture's
+        // ply_rom), both without a bonus of his own
         let yuna = stats(&f, 1);
         assert_eq!((yuna["base_strength"].clone(), yuna["base_magic"].clone()), (json!(11), json!(17)));
-        assert_eq!(f.before_gear(8)[2], 17, "Valefor's Magic before gear is Yuna's");
+        let valefor = stats(&f, 8);
+        assert_eq!((valefor["magic"].clone(), valefor["max_hp"].clone()), (json!(17), json!(50)));
         // the menus' load path, whole: eiAbmParaGet() alone, and in it MsSetSaveParam for all eighteen
         assert_eq!(&f.asked[..2], &[(EI_ABM_PARA_GET, vec![]), (menus::INIT_CHR_ABILITY_MAP, vec![])]);
         let all = f.asked.iter().position(|c| *c == (menus::SET_SAVE_PARAM_ALL, vec![])).expect("MsSetSaveParamAll");
@@ -534,11 +540,11 @@ mod tests {
         // The block is the file's, so the game's own values are held again; before gear reads the other grid
         assert_eq!(tidus_reads(&f), (24, 60, 870));
         let line = State { save: 108, waited: 0 }.serve(&mut f);
-        assert_eq!(tidus_reads(&f), (55, 60, 4520));
+        assert_eq!(tidus_reads(&f), (55, 60, 4420));
         assert_eq!(
             line,
             Some(format!(
-                "{REBUILT}Tidus Strength 24 -> 55, max HP 870 -> 4520; {OTHERS}"
+                "{REBUILT}Tidus Strength 24 -> 55, max HP 870 -> 4420; {OTHERS}"
             ))
         );
         assert_eq!(first_diff(&f.mem.bytes, &loaded), None);
@@ -562,7 +568,7 @@ mod tests {
             // the battle over: the rebuild runs
             f.mem.write(flag, 0u8);
             assert_eq!(state.serve(&mut f), Some(format!("{REBUILT}{TIDUS_LINE}; {OTHERS}")));
-            assert_eq!(tidus_reads(&f), (55, 60, 4520));
+            assert_eq!(tidus_reads(&f), (55, 60, 4420));
             assert_eq!(state, State::default());
             // a battle that never ends: dropped, once, with a line
             f.asked.clear();
@@ -583,6 +589,7 @@ mod tests {
             assert_eq!((state, f.asked.as_slice()), (State::default(), [].as_slice()));
             assert_eq!(first_diff(&f.mem.bytes, &held), None);
             assert_eq!(state.serve(&mut f), None);
+            f.mem.write(flag, 0u8);
         }
     }
 
