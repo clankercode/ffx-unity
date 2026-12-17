@@ -161,6 +161,9 @@ namespace FFXU.Modding
         /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
         public int VisibleCardRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
+        /// <summary>How many drawn rows of an item sit fully inside a shown window (review B535: the unfolded fiends must be on screen, not below the fold).</summary>
+        public int VisibleRows(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleRowsForTest(w, itemIndex) : 0;
         /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
         public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
         /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
