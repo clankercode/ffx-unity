@@ -347,7 +347,7 @@ function M:refresh_editor()
   ffxu.ui.window("editor", {
     title = "Edit Profile: " .. tostring(app.profile_name),
     anchor = "center", area = "safe", x = 0, y = 0, width = 460,
-    show = "always", max_height = 640, closable = true,
+    show = "always", max_height = 760, closable = true,
     on_close = function() self.editor_open = false end,
     items = items,
   })
@@ -414,12 +414,12 @@ function M:refresh_flow()
   ffxu.ui.window("flow", {
     title = "Rule Flow: " .. tostring(app.profile_name),
     anchor = "center", area = "safe", x = 0, y = 0, width = 480,
-    show = "always", max_height = 640, closable = true,
+    show = "always", max_height = 760, closable = true,
     on_close = function() self.flow_open = false end,
     items = {
       { "text", "A turn walks the rules top to bottom; the first match is the move. "
         .. "Click a rule to edit it.", size = 12, color = "muted" },
-      { "flow", graph, id = "chart", max_height = 560 },
+      { "flow", graph, id = "chart", max_height = 640 },
     },
   })
 end
