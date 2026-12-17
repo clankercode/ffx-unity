@@ -170,7 +170,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B494: draws the first watermark of a group just drawn that is declared, warm and not drawn this frame,
-        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame.
+        /// once and unseen, so that its first real draw finds its label made and laid out. At most one a frame; never
+        /// one that counts (use_count), which draws a number, not its text.
         /// </summary>
         private void PrepareWatermarkLabel(GroupState gs)
         {
@@ -180,6 +181,8 @@ namespace FFXU.Modding
             {
                 var t = texts[i];
                 if (t == null || !t.Watermark || string.IsNullOrEmpty(t.Text) || !_texts.TryGetValue(t, out var ts)) continue;
+                // Lane B494 (its review): a count draws its number, never its text, so no label is prepared for the text
+                if (t.UseCount) continue;
                 if (ts.WmPlacedTick == _warmTick) continue; // drawn this frame
                 if (ts.PreparedUpper == t.Uppercase && string.Equals(ts.PreparedSrc, t.Text, StringComparison.Ordinal)
                     && string.Equals(ts.PreparedFont, t.Font, StringComparison.Ordinal))
