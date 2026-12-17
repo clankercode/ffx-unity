@@ -31,6 +31,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool Anchored;
         /// <summary>Lane B425: how often it was woken asleep off the floor since its fall (<see cref="RagdollDirector.Wake"/>).</summary>
         public int Wakes;
+        /// <summary>
+        /// Lane B519: kept in view and opaque whatever the game does with the fighter's drawing (<see cref="KoBodyDraw.Held"/>):
+        /// on the field, or while an aeon is out. A member the game takes off the field with no aeon (Change) is the game's.
+        /// </summary>
+        public bool Held = true;
+        /// <summary>Lane B519: the game time (s) a runner last kicked it (<see cref="KoBodyDraw.Kick"/>); none yet: -infinity.</summary>
+        public double KickedAt = double.NegativeInfinity;
+        /// <summary>Lane B519: how often runners kicked it since its fall.</summary>
+        public int Kicks;
 
         // ---- the way back ----
         public bool Returning;
