@@ -51,7 +51,7 @@ namespace FFXU.Runtime
         private enum BodyStep { Field, Menu, KnockOut, Settled, Heal, Summon, Aeon, Dismiss, Return, Done }
         private BodyStep _bStep;
         private int _victim = -1, _hits, _dismissPresses;
-        private double _bSince, _bNextLog, _bNextTap, _bAimedAt;
+        private double _bSince, _bNextLog, _bNextTap, _bAimedAt, _bHealDiag;
         private string _bSig = "", _bMenuSeen = "", _bDismissSeen = "";
         private uint _bShots;
         private bool _bKoShot, _bAeonShot, _bBackShot;
@@ -539,10 +539,26 @@ namespace FFXU.Runtime
                         if (now - _bAimedAt > 1.5 && BattleData.Shared.PickTarget is { } pick) { pick(1, true); _bAimedAt = now; }
                         break;
                     }
+                    if (now - _bHealDiag > 2.0)
+                    {
+                        _bHealDiag = now;
+                        var text = BattleData.Shared.Text;
+                        var labels = new System.Text.StringBuilder();
+                        for (int i = 0; i < m.BattleIds.Length / 2 && i < 6; i++)
+                        {
+                            int id = m.BattleIds[2 * i] | (m.BattleIds[2 * i + 1] << 8);
+                            if (id == 0xffff) continue;
+                            labels.Append(' ').Append(text?.Kernel(id) ?? $"0x{id:x}");
+                        }
+                        Debug.Log($"ffx selftest aeon-ko: body: heal wait: window {m.BattleWindow:x} depth {m.BattleDepth} cursor {m.BattleCursor} "
+                            + $"target {m.BattleTarget.Open} panel {Ui.Instance?.Battle.PanelOpen} acting {BattleData.Shared.View.ActingActor} "
+                            + $"msgs {s.Messages.Count} hp {yuna.Hp}/{yuna.MaxHp} rows({m.BattleIds.Length / 2}):{labels}");
+                    }
                     if (Ui.Instance is not { } ui || !ui.Battle.PanelOpen || m.BattleWindow == 0
                         || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
                     if (now < _bNextTap) break;
                     int wanted = Row(m, m.BattleDepth == 0 ? "Magic" : "Cure");
+                    if (wanted < 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 8) wanted = 1; // no label hit: Attack=0, Magic=1
                     if (wanted < 0 && m.BattleDepth > 0) wanted = 0; // the spell list: Cure is the first white spell
                     if (wanted < 0) { _bNextTap = now + 0.5; break; }
                     int press = m.BattleCursor == wanted ? Confirm : m.BattleCursor < wanted ? Down : Up;
