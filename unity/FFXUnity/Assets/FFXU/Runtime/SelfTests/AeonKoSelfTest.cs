@@ -27,7 +27,9 @@ namespace FFXU.Runtime
     /// then Yuna summons an aeon, the aeon is dismissed and the party comes back. It logs the KO'd member's actor and
     /// ragdoll state whenever either changes (KO, summon, aeon on field, dismiss, party back) and verifies the KO'd
     /// body is still there and lying on the floor once the party is back. <c>--aeon-ko-body-victim=N</c> picks the
-    /// party battler to KO (default: the first one that is not Yuna).
+    /// party battler to KO (default: the first one that is not Yuna). <c>--aeon-ko-body-two</c> (lane B519) KOs a second
+    /// member that is not Yuna too, before the summon: both bodies must stay drawn and opaque through the aeon, both lie
+    /// with their actors when the party is back, and the second still lies after the first is revived.
     /// </para>
     /// <para>
     /// Lane B519 (ko-body-stays) extends the body mode: from the summon until the party is back the KO'd body is drawn
@@ -66,6 +68,8 @@ namespace FFXU.Runtime
         private enum BodyStep { Field, Menu, KnockOut, Settled, Heal, Summon, Aeon, Attack, Dismiss, Return, Revive, Done }
         private BodyStep _bStep;
         private int _victim = -1, _hits, _dismissPresses;
+        // lane B519: --aeon-ko-body-two, a second member KO'd before the summon (-1: none; -2: wanted, not picked yet)
+        private int _second = -1;
         private double _bSince, _bNextLog, _bNextTap, _bAimedAt, _bHealDiag;
         private string _bSig = "", _bMenuSeen = "", _bDismissSeen = "";
         private uint _bShots;
@@ -118,6 +122,7 @@ namespace FFXU.Runtime
             _expectFail = GameSettings.Flag("no-vfx-actors");
             _body = string.Equals(GameSettings.Arg("selftest-aeon-ko"), "body", StringComparison.OrdinalIgnoreCase);
             _victim = GameSettings.Int("aeon-ko-body-victim", -1);
+            if (GameSettings.Flag("aeon-ko-body-two")) _second = -2;
             // lane B519: where to carry the KO'd body before the summon (X,Z on the ground: on Yuna's summon run)
             if (GameSettings.Arg("aeon-ko-body-place") is { } place && place.Split(',') is { Length: 2 } xz
                 && float.TryParse(xz[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float px)
@@ -559,7 +564,13 @@ namespace FFXU.Runtime
                             if (index != 1 && BattlerOf(s, index) is { Dead: false }) { _victim = index; break; }
                         if (_victim < 0) { Finish(false, $"no party member other than Yuna to KO (party {PartyLine(s)})"); return; }
                     }
-                    Debug.Log($"ffx selftest aeon-ko: body: battle menu at update {s.Update}, party {PartyLine(s)}; KO target battler {_victim}");
+                    if (_second == -2)
+                    {
+                        foreach (int index in BodyParty(s))
+                            if (index != 1 && index != _victim && BattlerOf(s, index) is { Dead: false }) { _second = index; break; }
+                        if (_second < 0) { Finish(false, $"no second party member other than Yuna to KO (party {PartyLine(s)})"); return; }
+                    }
+                    Debug.Log($"ffx selftest aeon-ko: body: battle menu at update {s.Update}, party {PartyLine(s)}; KO target battler {_victim}{(_second >= 0 ? $", then battler {_second}" : "")}");
                     BodyLog(s, world, director, "menu");
                     _bStep = BodyStep.KnockOut; _bSince = now; _bMenuSeen = "";
                     break;
@@ -567,14 +578,15 @@ namespace FFXU.Runtime
                 case BodyStep.KnockOut:
                 {
                     if (s.World.Battle && m.BattleEnd.Open) { Finish(false, "the battle ended before the party member was KO'd"); return; }
-                    if (BattlerOf(s, _victim) is { Dead: true } || !s.World.Battle)
+                    int want = KoTarget(s);
+                    if (want < 0 || !s.World.Battle)
                     {
-                        Debug.Log($"ffx selftest aeon-ko: body: battler {_victim} is KO'd at update {s.Update}: {PartyLine(s)}");
+                        Debug.Log($"ffx selftest aeon-ko: body: battler {_victim}{(_second >= 0 ? $" and battler {_second}" : "")} KO'd at update {s.Update}: {PartyLine(s)}");
                         BodyLog(s, world, director, "ko");
                         _bStep = BodyStep.Settled; _bSince = now;
                         break;
                     }
-                    if (now - _bSince > 90) { Finish(false, $"the KO'd member was not KO'd within 90 s ({PartyLine(s)}, {_hits} hit(s), menu {_bMenuSeen}, "
+                    if (now - _bSince > (_second >= 0 ? 180 : 90)) { Finish(false, $"the KO'd member(s) were not KO'd within {(_second >= 0 ? 180 : 90)} s ({PartyLine(s)}, {_hits} hit(s), menu {_bMenuSeen}, "
                         + $"window {m.BattleWindow:x} depth {m.BattleDepth} cursor {m.BattleCursor} target {m.BattleTarget.Open} panel {Ui.Instance?.Battle.PanelOpen} acting {BattleData.Shared.View.ActingActor})"); return; }
                     if (Ui.Instance is not { } ui) break;
                     if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 2); _bNextTap = now + 0.45; } break; } // deliberate-retap: Confirm clears whatever dialogue is up
@@ -582,7 +594,7 @@ namespace FFXU.Runtime
                     {
                         if (now - _bAimedAt > 1.5)
                         {
-                            int target = m.BattleCharacter == _victim ? FirstLivingMonster(s) : _victim;
+                            int target = m.BattleCharacter == want ? FirstLivingMonster(s) : want;
                             if (target >= 0) { BattleData.Shared.PickTarget?.Invoke(target, true); _bAimedAt = now; _hits++; }
                         }
                         break;
@@ -608,6 +620,11 @@ namespace FFXU.Runtime
                         break;
                     }
                     if (now - _bSince < 2.5 || body.LastMotion > 3f) break;
+                    if (_second >= 0 && BodyOf(director, _second)?.Rig == null)
+                    {
+                        if (now - _bSince > 10) { Finish(false, $"no ragdoll was made for the second KO'd member (battler {_second}) in 10 s ({PartyLine(s)})"); return; }
+                        break;
+                    }
                     if (_placeAt is { } placeAt && !_placed)
                     {
                         // lane B519: no stage's formation puts a KO'd body on Yuna's summon run (each falls at its own slot,
@@ -825,6 +842,7 @@ namespace FFXU.Runtime
                     float sinceDismiss = Flat(hips - _hipsAtDismiss);
                     Verdict(sinceDismiss <= 20f, $"the body still lies where the aeon fight left it: {sinceDismiss:F1} from its place at the dismissal "
                         + $"(that place {Flat(_hipsAtDismiss - _bRest):F1} from where it first rested; the fall's root {Flat(hips - _fallRoot):F1} away now)");
+                    if (_second >= 0) SecondWithItsActor(s, world, director, "after the aeon");
                     _rootAtBack = root != null ? root.position : hips;
                     _reviveBase = director.LastReviveUpdate;
                     _bStep = BodyStep.Revive; _bSince = now; _bItemSeen = ""; _bMenuSeen = "";
@@ -847,6 +865,7 @@ namespace FFXU.Runtime
                     {
                         if (now - _revivedAt < 4.0) break;
                         BodyShot("aeon-ko-body-9-up", s);
+                        if (_second >= 0) SecondWithItsActor(s, world, director, "after the first's revive");
                         _clipOn = false;
                         _bStep = BodyStep.Done;
                         StartCoroutine(FinishBody());
@@ -877,6 +896,31 @@ namespace FFXU.Runtime
         }
 
         private static string Or(string s) => s.Length == 0 ? "none" : s;
+
+        /// <summary>Lane B519 (<c>--aeon-ko-body-two</c>): who the KO step aims at next (the first, then the second; -1: all down).</summary>
+        private int KoTarget(Snapshot s)
+        {
+            if (BattlerOf(s, _victim) is not { Dead: true }) return _victim;
+            if (_second >= 0 && BattlerOf(s, _second) is not { Dead: true }) return _second;
+            return -1;
+        }
+
+        /// <summary>Lane B519 (<c>--aeon-ko-body-two</c>): the second KO'd member's body still lies, held, with its actor.</summary>
+        private void SecondWithItsActor(Snapshot s, StateView3D world, RagdollDirector? director, string when)
+        {
+            var body = BodyOf(director, _second);
+            var a = BattleHudView.ActorOf(s, _second);
+            var root = a != null ? world.ActorRoot(a.Slot) : null;
+            if (body?.Rig is not { } rig || a == null || root == null)
+            {
+                Verdict(false, $"{when} the second KO'd member's body (battler {_second}) is gone (body {(body?.Rig != null ? "lying" : "none")}, actor {(a != null ? "present" : "absent")})");
+                return;
+            }
+            float fromRoot = Flat(rig.Hips(1) - root.position);
+            Verdict(fromRoot <= 2f && !body.Returning && body.Held && root.gameObject.activeInHierarchy,
+                $"{when} the second KO'd member's body (battler {_second}) still lies, held, with its actor: hips {fromRoot:F2} from its root, "
+                + $"held {body.Held}, root shown {root.gameObject.activeInHierarchy}, returning {body.Returning}");
+        }
 
         private Vector3 LyingHips(RagdollDirector? director) => BodyOf(director, _victim)?.Rig is { } rig ? rig.Hips(1) : _lastHips;
 
