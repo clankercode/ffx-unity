@@ -6,9 +6,13 @@
 // top-right windows.
 using System;
 using System.IO;
+using System.Reflection;
 using FFXU.Modding;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -60,7 +64,7 @@ namespace FFXU.Tests
             Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
             var win = mod.OpenWindows[0];
             Assert.That(win.Id, Is.EqualTo("completionist"));
-            Assert.That(win.Title, Is.EqualTo("Completionist 26/83"), "the synthetic save's whole-checklist count");
+            Assert.That(win.Title, Is.EqualTo("Completionist 25/83"), "the synthetic save's whole-checklist count");
             Assert.That(win.Show.HasFlag(ModShow.PcMenu), Is.True, "over the Esc menu");
             Assert.That(win.Closable, Is.True);
             Assert.That(win.Items[0].Id, Is.EqualTo("groups"));
@@ -126,11 +130,11 @@ namespace FFXU.Tests
             Assert.That(rows, Does.Not.Contain("✓ "), "only what is left");
             Assert.That(rows, Does.Not.Contain("Dark Valefor"), "not this region");
 
-            // the cursor moves within the Besaid block: the title follows the block offset (Island -> Ruins 1)
+            // the cursor moves within the Besaid block: every row is named by its own destination id (Island -> Ruins 1)
             svc.SetNav(2, 24, 2, 19);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Island"));
-            svc.SetNav(3, 24, 2, 19);
+            svc.SetNav(3, 24, 19, 21);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Besaid Ruins 1"));
             svc.SetNav(20, 24, 13, 223);
@@ -139,6 +143,23 @@ namespace FFXU.Tests
             rows = Texts(mod.OpenWindows[0]);
             Assert.That(rows, Does.Contain("· Dark Yojimbo"), "the Calm Lands' undone member");
             Assert.That(rows, Does.Not.Contain("Dark Ixion"));
+
+            // up into another block: Highbridge (id 18, the Bevelle rows) entered from the Calm Lands is itself,
+            // not the first row of its block (the lane's row-offset scheme titled it "Sin")
+            svc.SetNav(19, 24, 18, 208);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Highbridge"));
+
+            // the Djose row (id 6) lists the Djose primer alone: id 6 is Djose Highroad, not Mushroom Rock
+            svc.SetNav(12, 24, 6, 131);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Djose Highroad"));
+            Assert.That(mod.OpenWindows[0].Items[0].Rows, Has.Count.EqualTo(1), "only Primer XII is left in Djose");
+
+            // an id the name table does not know keeps a title and the region's members
+            svc.SetNav(12, 24, 99, 0);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Does.StartWith("Left in "));
 
             // off the NavMap: the window shuts (a region with nothing left is the next test)
             svc.NavActive = false;
@@ -158,13 +179,97 @@ namespace FFXU.Tests
             for (int at = 36; at < 44; at++) svc.SetByte(at, (byte)(svc.Record[at] | 0x80)); // dark aeons: all eight beaten
             svc.SetByte(26, 1); // Penance beaten
             svc.SetU16(32, 0x03ff); // jecht spheres: all ten placed
-            svc.SetU16(32, 0x03ff); // jecht spheres: all ten placed
+            svc.SetByte(26, 0); // Penance: its unlock is not a Thunder Plains member
             svc.SetByte(62, 10);
             svc.SetByte(63, 10); // arena: both capture slots maxed
             svc.NavActive = true;
             svc.SetNav(3, 24, 9, 263);
             EnterNavMap(host);
             Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("Nothing left in this region."));
+        }
+
+        /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's
+        /// unlock (a ninth member read the unlock as a win, 9/9 before the fight), and the arena's Creations are
+        /// their own member (a Creation's slot never passes 1, so "every slot at ten" could not be reached).</summary>
+        [Test]
+        public void CompletionistNotesCarryWhatTheMembersCannot()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            int groups = FindItemById(win, "groups");
+            Assert.That(win.Items[groups].Rows[4], Is.EqualTo("▸ Dark Aeons (0/8)"), "eight Dark Aeons, no Penance");
+            Assert.That(win.Items[groups].Rows[9], Is.EqualTo("▸ Monster Arena (1/3)"));
+            host.Click(win, groups, 5);
+            host.Click(mod.OpenWindows[0], groups, 10);
+            win = mod.OpenWindows[0];
+            string texts = Texts(win);
+            Assert.That(FindItemById(win, "penance-note"), Is.GreaterThanOrEqualTo(0), "Penance has a note row");
+            Assert.That(texts, Does.Contain("Penance is locked until all eight are beaten"));
+            Assert.That(texts, Does.Not.Contain("· Penance"), "the unlock byte is not a win");
+            Assert.That(texts, Does.Contain("Captured 2 of 104, at ten 1; Creations beaten 0 of 35"));
+            Assert.That(texts, Does.Contain("· Every Arena Creation beaten"), "the Creations are their own member");
+        }
+
+        /// <summary>The checklist is capped (max_height), so at 1280x720 it scrolls: the wheel over the body scrolls it
+        /// (UI Toolkit's own scroll view) and the pad's right stick does too, the way it scrolls a cards list. The pad
+        /// path is shared code the lane changed (a capped window's body is the stick's target when the window has no
+        /// cards list), and no test covered it.</summary>
+        [Test]
+        public void CompletionistChecklistScrollsWithTheWheelAndThePad()
+        {
+            var host = LoadCompletionist(out var mod, out _);
+            host.RunAction("completionist", "checklist");
+            var win = mod.OpenWindows[0];
+            host.Click(win, FindItemById(win, "groups"), 1); // the primers: 26 member rows under the eleven groups
+            Assert.That(win.MaxHeight, Is.GreaterThan(0f), "the checklist is capped, so it scrolls");
+            var prevBg = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var pad = InputSystem.AddDevice<Gamepad>("CompletionistScrollTestPad");
+            pad.MakeCurrent();
+            try
+            {
+                using (var panel = new ToastPanel())
+                {
+                    var views = new ModWindows(host);
+                    views.AttachForTest(panel.Root);
+                    views.SetPcMenu(true, false);
+                    var snap = new FFXU.Api.Snapshot();
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                    panel.Layout();
+                    var scroll = views.RootOfForTest(win).Query<ScrollView>().First();
+                    Assert.That(scroll, Is.Not.Null, "the capped body is a scroll view");
+                    float maxY = scroll.verticalScroller.highValue;
+                    Assert.That(maxY, Is.GreaterThan(0f), "the opened group is taller than the cap");
+
+                    // the wheel over the body moves it from where it was
+                    scroll.scrollOffset = new Vector2(0f, maxY / 2f);
+                    Vector2 at = scroll.contentViewport.worldBound.center;
+                    using (var wheel = WheelEvent.GetPooled(new Event
+                    {
+                        type = EventType.ScrollWheel, mousePosition = at, delta = new Vector2(0f, 3f),
+                    }))
+                    {
+                        wheel.target = scroll.contentContainer;
+                        scroll.contentContainer.SendEvent(wheel);
+                    }
+                    Assert.That(scroll.scrollOffset.y, Is.Not.EqualTo(maxY / 2f).Within(0.01f), "the wheel scrolled the body");
+
+                    // the pad's right stick down: the body scrolls on, as a cards list would
+                    ModWindows.PadScrollFrameForTest = 1f / 60f;
+                    float before = scroll.scrollOffset.y;
+                    InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = new Vector2(0f, -1f) });
+                    InputSystem.Update();
+                    typeof(ModWindows).GetMethod("GamepadScroll", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(views, null);
+                    Assert.That(scroll.scrollOffset.y, Is.GreaterThan(before), "the stick scrolled the body further down");
+                }
+            }
+            finally
+            {
+                ModWindows.PadScrollFrameForTest = null;
+                if (pad.added) InputSystem.RemoveDevice(pad);
+                InputSystem.settings.backgroundBehavior = prevBg;
+            }
         }
 
         /// <summary>The three helpers together on the NavMap: the completionist sits bottom right; the other two
