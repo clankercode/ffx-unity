@@ -150,15 +150,18 @@ namespace FFXU.Tests
                 refused = true;
                 Last = owner;
                 Calls.Add(on);
-                return on ? _holders.Add(owner) : _holders.Remove(owner);
+                bool changed = on ? _holders.Add(owner) : _holders.Remove(owner);
+                // lane B520 item 1: the host takes a refused hold back itself, inside the one call
+                if (on && refused) _holders.Remove(owner);
+                return changed;
             }
         }
 
         /// <summary>
-        /// Review of lane B497: GameHost.HoldPause returns whether the set of owners changed, not whether the game is
-        /// held, and says in <c>refused</c> when the game would not change its native pause. Every other holder takes
-        /// such a hold back at once; Free must do the same from Enter and from Toggle, and not claim it (the toast
-        /// would say "paused" of a game that runs).
+        /// Review of lane B497, lane B520 item 1: GameHost.HoldPause takes a refused hold back itself, so Free asks
+        /// once and claims nothing when the game would not pause (the RefusingHost plays the whole host, take-back
+        /// included, as PauseHoldTakeBackGuardTests guards in the real code). The toast would otherwise say
+        /// "paused" of a game that runs.
         /// </summary>
         [Test]
         public void ARefusedHoldIsTakenBackAndNotClaimed()
@@ -166,7 +169,7 @@ namespace FFXU.Tests
             var host = new RefusingHost();
             var pause = new FreeCamPause();
             pause.Enter(host, battleFree: false);
-            Assert.That(host.Calls, Is.EqualTo(new[] { true, false }), "Enter: the refused hold is taken back at once");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true }), "Enter: one ask (the host takes a refused hold back itself)");
             Assert.That(pause.Holding, Is.False, "Enter claims no hold the game refused");
             Assert.That(host.Paused, Is.False, "nothing of Free's is left among the owners");
             Assert.That(pause.Asks, Is.EqualTo(1), "one ask: the take-back is the game's answer, not another ask");
@@ -175,10 +178,10 @@ namespace FFXU.Tests
 
             Assert.That(pause.Toggle(host), Is.False, "P: the game would not hold, so it is not held");
             Assert.That(pause.Holding, Is.False, "Toggle claims no hold the game refused");
-            Assert.That(host.Calls, Is.EqualTo(new[] { true, false, true, false }), "P's refused hold is taken back too");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, true }), "P: one ask, taken back by the host");
             Assert.That(host.Paused, Is.False);
             pause.Leave(host);
-            Assert.That(host.Calls.Count, Is.EqualTo(4), "nothing held: leaving asks nothing");
+            Assert.That(host.Calls.Count, Is.EqualTo(2), "nothing held: leaving asks nothing");
         }
 
         [Test]

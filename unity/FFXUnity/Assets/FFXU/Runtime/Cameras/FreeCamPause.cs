@@ -65,9 +65,9 @@ namespace FFXU.Runtime.Cameras
         /// <summary>
         /// One ask, the same from Enter, from the pause key and from leaving (lane B497's review): the hold is claimed
         /// only when the game took it. <see cref="IFreeCamPauseHost.HoldPause"/> says in <c>refused</c> when the game
-        /// would not change its native pause (it is not running) and still counts the owner, so as every other holder
-        /// does the hold is taken back at once: Free never has the game "held" while it runs, and never shows the
-        /// paused toast of a running game.
+        /// would not change its native pause (it is not running); the host takes such a hold back itself (lane B520
+        /// item 1), so Free asks once and never has the game "held" while it runs, nor shows the paused toast of a
+        /// running game.
         /// </summary>
         private void Hold(IFreeCamPauseHost host, bool on)
         {
@@ -75,7 +75,6 @@ namespace FFXU.Runtime.Cameras
             host.HoldPause(_owner, on, out bool refused);
             Refused = refused;
             Holding = on && !refused;
-            if (on && refused) host.HoldPause(_owner, false, out _);
         }
     }
 }

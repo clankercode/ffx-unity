@@ -1018,7 +1018,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 host.HoldPause(_revealPauseOwner, true, out bool refused);
                 if (refused)
                 {
-                    host.HoldPause(_revealPauseOwner, false);
+                    // lane B520 item 1: GameHost already took the refused hold back
                     _revealHost = null;
                     _revealHold.ForceRelease(now);
                     _holdBlack = false;
