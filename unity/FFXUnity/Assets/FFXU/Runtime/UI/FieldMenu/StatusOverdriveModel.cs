@@ -317,7 +317,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 }
                 ActionLabel = SubPage < 4 ? "Next Page ›" : "Main Status ›";
                 BackLabel = "Back to Status";
-                Hint = "Enter / Confirm: Next ability page   ·   Esc / Back: Return to Status";
+                Hint = "[Enter] / Confirm: Next ability page   ·   [Esc] / Back: Return to Status";
             }
             else
             {
@@ -325,8 +325,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 ActionLabel = IsAeon ? "" : "Abilities ›";
                 BackLabel = "Back";
                 Hint = s.MemberCount > 1
-                    ? "L1 / R1 or click strip: Switch member   ·   R: Rename   ·   Enter: Learned abilities   ·   Esc: Back"
-                    : "R: Rename   ·   Enter: Learned abilities   ·   Esc: Back";
+                    ? "[L1] / [R1] or click strip: Switch member   ·   [R]: Rename   ·   [Enter]: Learned abilities   ·   [Esc]: Back"
+                    : "[R]: Rename   ·   [Enter]: Learned abilities   ·   [Esc]: Back";
             }
         }
 
@@ -668,9 +668,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             BackLabel = Focus is OverdriveFocus.ModesList or OverdriveFocus.OverdrivesList ? "Back to Tabs" : "Back";
             Hint = Focus switch
             {
-                OverdriveFocus.ModesList => "Click a learned mode or press Enter to equip   ·   L1 / R1: Member   ·   Esc: Tabs",
-                OverdriveFocus.OverdrivesList => "Arrow keys: Browse Overdrives   ·   L1 / R1: Member   ·   Esc: Tabs",
-                _ => "Click Overdrive Modes or any learned mode to equip   ·   L1 / R1: Member   ·   Esc: Close",
+                OverdriveFocus.ModesList => "Click a learned mode or press [Enter] to equip   ·   [L1] / [R1]: Member   ·   [Esc]: Tabs",
+                OverdriveFocus.OverdrivesList => "[Arrows]: Browse Overdrives   ·   [L1] / [R1]: Member   ·   [Esc]: Tabs",
+                _ => "Click Overdrive Modes or any learned mode to equip   ·   [L1] / [R1]: Member   ·   [Esc]: Close",
             };
         }
 

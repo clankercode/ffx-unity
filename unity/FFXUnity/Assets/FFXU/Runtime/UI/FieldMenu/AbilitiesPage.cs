@@ -54,7 +54,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _actionBuiltArmed, _actionBuiltCheatsOff;
         private string? _actionBuiltNote, _actionBuiltModelHint;
         private Key _actionBuiltKey = Key.None, _actionKeyFor = Key.None;
-        private string _actionKeyName = "", _actionText = "", _actionHint = "";
+        private string _actionText = "", _actionHint = "";
         /// <summary>A first press arms the action; a second within this many seconds runs it.</summary>
         internal const double ActionConfirmSeconds = 4.0;
 
@@ -580,7 +580,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         internal Button ActionButtonForTest => _action;
         internal bool ActionArmedForTest => _actionArmed;
-        internal string HintTextForTest => _hint.text;
+        /// <summary>The hint as shown (lane B509: the text a hint with badges names its keys in).</summary>
+        internal string HintTextForTest => FFXU.Runtime.UI.Text.KeyRunLabel.ActiveForTest(_hint, out string source)
+            ? source : _hint.text;
         internal void PressActionForTest() => PressAction();
         internal void SyncActionForTest(double now) => SyncAction(now);
 
@@ -612,13 +614,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 if (_actionShown) { Ui.Show(_action, false); _actionShown = false; }
                 _actionArmed = false;
-                if (_hint.text != _model.Hint) Ui.Text(_hint, _model.Hint);
+                Ui.Hint(_hint, _model.Hint);
                 return;
             }
             bool cheatsOff = a!.Cheats && !AbilityPageActions.CheatsAllowed;
             _actionEnabled = _actionSel.Allowed && !cheatsOff;
             Key bound = FfxuKeys.KeyOf(FfxuAction.AbilityAction);
-            if (bound != _actionKeyFor) { _actionKeyFor = bound; _actionKeyName = FfxuKeys.KeyName(bound); }
+            if (bound != _actionKeyFor) _actionKeyFor = bound;
             // _actionSelStamp covers the action, member, row and Version (a new selection); the rest is read here
             if (_actionBuiltStamp != _actionSelStamp || _actionBuiltArmed != _actionArmed
                 || _actionBuiltCheatsOff != cheatsOff || _actionBuiltNote != _actionNote
@@ -627,19 +629,18 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _actionBuiltStamp = _actionSelStamp; _actionBuiltArmed = _actionArmed; _actionBuiltCheatsOff = cheatsOff;
                 _actionBuiltNote = _actionNote; _actionBuiltModelHint = _model.Hint; _actionBuiltKey = bound;
                 string name = _actionSel.Name.Length > 0 ? _actionSel.Name : "ability";
-                string key = _actionKeyName;
                 _actionText = _actionArmed ? $"Confirm: {a.Label} {name}?" : $"{a.Label} {name}";
                 _actionHint = _actionNote.Length > 0 ? _actionNote
-                    : _actionArmed ? $"{key} again (or click) to {a.Label.ToLowerInvariant()} {name}; Back keeps it"
+                    : _actionArmed ? $"[ModAction] again (or click) to {a.Label.ToLowerInvariant()} {name}; Back keeps it"
                     : cheatsOff ? $"{a.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)"
                     : !_actionSel.Allowed ? $"{a.Label} {name}: {_actionSel.Refused}"
-                    : _model.Hint + " · " + key + " " + a.Label.ToLowerInvariant();
+                    : _model.Hint + " · [ModAction] " + a.Label.ToLowerInvariant();
             }
             if (!ReferenceEquals(_action.text, _actionText) && _action.text != _actionText) _action.text = _actionText;
             _action.SetEnabled(_actionEnabled);
             _action.EnableInClassList("abilities-action-armed", _actionArmed);
             if (!_actionShown) { Ui.Show(_action, true); _actionShown = true; }
-            if (!ReferenceEquals(_hint.text, _actionHint) && _hint.text != _actionHint) Ui.Text(_hint, _actionHint);
+            Ui.Hint(_hint, _actionHint);
         }
 
         /// <summary>The action's press (button, key or pad): the first arms it, the second within the confirm window runs it.</summary>
