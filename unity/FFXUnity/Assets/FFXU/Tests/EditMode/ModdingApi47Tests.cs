@@ -271,7 +271,8 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             Assert.That(manager.Items[listIdx].Rows, Does.Contain("default"));
             Assert.That(manager.Items[listIdx].Rows, Does.Contain("plain"));
 
-            // create: a fresh profile with one fallback rule, and it becomes the active one
+            // create: a fresh profile with one fallback rule; the manager's selection moves to it (the battle
+            // profile stays what it was until a name is clicked)
             host.Click(manager, ItemIndex(manager, "new"));
             Assert.That(File.Exists(ProfileFile("profile-1")), Is.True, "create wrote profile-1.txt");
             Assert.That(File.ReadAllText(ProfileFile("profile-1")), Does.Contain("fallback_rule"));
@@ -293,16 +294,24 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             host.Click(SabWindow("manager"), ItemIndex(SabWindow("manager"), "delete"));
             Assert.That(File.Exists(ProfileFile("profile-1-renamed")), Is.False, "the second Delete deletes");
 
-            // export + import through the sandbox's own files
+            // export + import through the sandbox's own files. Import opens a window that lists the export
+            // folder's profile files; a click imports that file (under the next free name: profile-1 is taken)
             manager = SabWindow("manager");
             host.Click(manager, ItemIndex(manager, "export"));
             string exported = Path.Combine(_sabData, "smart-autobattle", "export", "profile-1.txt");
             Assert.That(File.Exists(exported), Is.True, "export copied the profile out");
             File.WriteAllText(exported, "# imported profile\nalways_rule\non imported_rule | any | always | fallback | default\n");
             host.Click(SabWindow("manager"), ItemIndex(SabWindow("manager"), "import"));
-            string imported = ProfileFile("profile-1-imported");
+            var picker = SabWindow("import");
+            Assert.That(picker, Is.Not.Null, "Import lists what is in the export folder; errors: " + string.Join("; ", _services.Errors));
+            var filesIdx = ItemIndex(picker, "import-files");
+            Assert.That(filesIdx, Is.GreaterThanOrEqualTo(0));
+            Assert.That(picker.Items[filesIdx].Rows, Is.EqualTo(new[] { "profile-1" }), "the export folder's one profile file");
+            host.Click(picker, filesIdx, 1);
+            string imported = ProfileFile("profile-1-2");
             Assert.That(File.Exists(imported), Is.True, "import brought the file in");
             Assert.That(File.ReadAllText(imported), Does.Contain("imported_rule"));
+            Assert.That(SabWindow("import"), Is.Null, "the list closes on the import");
         }
 
         [Test]
@@ -336,12 +345,16 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             string[] linesAfter = File.ReadAllText(ProfileFile("default")).Split('\n');
             Assert.That(linesAfter, Is.Not.EqualTo(linesBefore), "the move rewrote the profile");
 
-            // add a preset rule, then delete it again
+            // add a preset rule, then delete it again (the rule lists are drawn a slice a frame after a change:
+            // review of B464; the file is written in the click)
             host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "add"));
+            Assert.That(File.ReadAllText(ProfileFile("default")), Does.Contain("new_rule"), "added to the file at once");
+            SabSettle(host);
             editor = SabWindow("editor");
             Assert.That(editor.Items[ItemIndex(editor, "rules")].Rows.Count, Is.EqualTo(rowsBefore + 1));
             host.Click(editor, ItemIndex(editor, "rules"), editor.Items[ItemIndex(editor, "rules")].Rows.Count);
             host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "r-del"));
+            SabSettle(host);
             editor = SabWindow("editor");
             Assert.That(editor.Items[ItemIndex(editor, "rules")].Rows.Count, Is.EqualTo(rowsBefore), "the added rule is deleted again");
             Assert.That(File.ReadAllText(ProfileFile("default")), Does.Contain("on "), "the profile still parses as rules");
@@ -356,6 +369,7 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             host.Click(panel, ItemIndex(panel, "editor"));
             var manager = SabWindow("manager");
             host.Click(manager, ItemIndex(manager, "flow"));
+            SabSettle(host); // the chart's graph is built a slice a frame (review of B464)
             var flow = SabWindow("flow");
             Assert.That(flow, Is.Not.Null, "the flow window opened");
             var flowIdx = ItemIndex(flow, "chart");
