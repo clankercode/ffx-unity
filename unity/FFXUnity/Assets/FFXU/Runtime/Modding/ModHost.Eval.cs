@@ -531,10 +531,12 @@ namespace FFXU.Modding
             string.IsNullOrEmpty(e.DecoratedMessage) ? e.Message : e.DecoratedMessage;
 
         /// <summary>
-        /// An error with its Lua position and the call stack it was raised on, as debug.traceback
-        /// prints it (the interpreter hands both over with the exception: a script's error and a
-        /// budget stop alike; a chunk that does not compile has neither). Bounded:
-        /// <see cref="MaxTraceFrames"/> frames, then how many more.
+        /// An error with the call stack it was raised on, as debug.traceback prints it: one line a frame,
+        /// innermost first. The interpreter hands the position over with the exception (a script's error and
+        /// a budget stop alike; a chunk that does not compile has neither) and keeps one for a lower frame
+        /// only sometimes (its source ref of the instruction after the call): a frame without one is named,
+        /// not placed, and nothing is made up for it. Bounded: <see cref="MaxTraceFrames"/> frames, then
+        /// how many more.
         /// </summary>
         internal static string Trace(Script script, InterpreterException e)
         {
@@ -550,13 +552,35 @@ namespace FFXU.Modding
                     sb.Append("\n\t... (").Append(stack.Count - shown).Append(" more)");
                     break;
                 }
-                string name = frame.Name ?? (frame.RetAddress < 0 ? "main chunk" : "?");
-                if (name != "main chunk" && name != "?") name = "function '" + name + "'";
-                string where = frame.Location != null && script != null ? frame.Location.FormatLocation(script) : "[unknown]";
-                sb.Append("\n\t").Append(where).Append(": in ").Append(name);
+                string name = frame.RetAddress < 0 ? "main chunk" : frame.Address < 0 ? HostName(frame.Name)
+                    : frame.Name == null ? "function (anonymous)" : "function '" + EvalJson.Cut(frame.Name, 256) + "'";
+                string where = Where(script, frame.Location);
+                sb.Append("\n\t");
+                if (where.Length != 0) sb.Append(where).Append(": ");
+                sb.Append("in ").Append(name);
                 shown++;
             }
             return EvalJson.Cut(sb.ToString(), MaxTraceChars);
+        }
+
+        /// <summary>
+        /// A host function's frame: its Lua name when it has one, never the name the C# compiler gave a
+        /// callback that was not named.
+        /// </summary>
+        private static string HostName(string name) =>
+            name == null || (name.Length > 3 && name[0] == '<' && name.Contains(">b__"))
+                ? "function (host)"
+                : "function '" + EvalJson.Cut(name, 256) + "'";
+
+        /// <summary>
+        /// A frame's position in the script's terms: nothing when the interpreter kept none (or the source
+        /// is one the script does not list), which is the frame's answer, not a lost reply.
+        /// </summary>
+        private static string Where(Script script, SourceRef location)
+        {
+            if (location == null || script == null) return "";
+            if (location.SourceIdx < 0 || location.SourceIdx >= script.SourceCodeCount) return "";
+            return location.FormatLocation(script);
         }
 
         /// <summary>Frames of a Lua call stack a traceback shows; the most an error, and a traceback, may be long.</summary>
