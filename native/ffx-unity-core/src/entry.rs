@@ -492,7 +492,7 @@ pub fn observe(shared: &Arc<Shared>) {
                     p.ops.iter().map(|(op, _)| *op).collect::<Vec<_>>()
                 );
             }
-            if let Some(b) = &p.blur {
+            if trace_on() && let Some(b) = &p.blur {
                 eprintln!(
                     "ffxu entry trace: blur at update {}: time {:.4} weights {:.4} {:.4} zoom a {:.5} {:.5} b {:.5} {:.5}",
                     snap.update,
