@@ -15,6 +15,10 @@ namespace FFXU.Runtime.RoomMap
         public const int GridSize = 64;
         public const int TotalCells = GridSize * GridSize;
         public const int BitmapBytes = TotalCells / 8;
+        /// <summary>Lane B501 review: a fog wall fragment is dropped where its ground is at least this visible (the
+        /// reveal's half-way point: Classic is a hard 0/1 step there, Remastered's soft edge crosses it once), and
+        /// the census counts a burial by the same number. HLSL twin: MAP_FOG_WALL_CLEAR in MapCommon.hlsl.</summary>
+        public const float WallClearVisibility = .5f;
         public const float DefaultCellSize = 40f;
         /// <summary>Resolution of the smoothed Remastered fog mask texture (2x the 64x64 native grid).</summary>
         public const int SmoothSize = 128;
