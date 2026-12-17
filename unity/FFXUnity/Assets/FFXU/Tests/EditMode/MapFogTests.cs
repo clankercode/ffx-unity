@@ -939,6 +939,23 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FogCensusBurialNeedsRevealedGroundUnderThePixel()
+        {
+            // Lane B501 round 2 (omeg00/omeg01 masks + frame, per the lead's picture-over-count rule): after
+            // the strength encoding, rem@24 still counted 100% of revealed pixels hidden while the FRAME
+            // showed the corridor drawn with cloudy fog — the counted pixels were revealed trench-wall faces
+            // that a fog wall legitimately stands in front of (the wall's own ground xz is unrevealed). The
+            // census now unprojects each hidden pixel to its own ground and only counts a burial when that
+            // ground is revealed; CensusBuried is the verdict per pixel.
+            Assert.That(MapSelfTest.CensusBuried(-1f, 1f), Is.True, "an opaque fog wall over revealed ground: the corridor is buried");
+            Assert.That(MapSelfTest.CensusBuried(-.9f, .51f), Is.True, "fog beyond half strength over revealed ground: buried");
+            Assert.That(MapSelfTest.CensusBuried(-1f, .5f), Is.False, "fog over ground at exactly half reveal: the fog's own edge, legitimate");
+            Assert.That(MapSelfTest.CensusBuried(-1f, 0f), Is.False, "a fog wall over unrevealed ground hiding the geometry behind it: the fog doing its job");
+            Assert.That(MapSelfTest.CensusBuried(-.3f, 1f), Is.False, "thin mist over revealed ground: the reveal's own soft edge, shown");
+            Assert.That(MapSelfTest.CensusBuried(0f, 1f), Is.False, "nearer room geometry over revealed ground: depth, not fog");
+        }
+
+        [Test]
         public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
         {
             var bmp = new byte[MapFog.BitmapBytes];

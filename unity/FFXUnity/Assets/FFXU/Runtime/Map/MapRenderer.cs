@@ -280,6 +280,7 @@ namespace FFXU.Runtime.RoomMap
         // position of the geometry that leaked (MapSelfTest.FogCensus logs it when a room fails)
         private Matrix4x4 _censusView, _censusProjection;
         private Rect _censusViewport;
+        private float _censusGroundY;
         private bool _censusCameraValid;
 
         /// <summary>The camera (view/projection, viewport in RT pixels) and fog rect of the last census draw, if any.</summary>
@@ -288,6 +289,11 @@ namespace FFXU.Runtime.RoomMap
             view = _censusView; projection = _censusProjection; viewport = _censusViewport; fogRect = _fogRect;
             return _censusCameraValid;
         }
+
+        /// <summary>Lane B501 census: the ground-plane height the fog volume stood on in the last census draw
+        /// (the shader's <c>_MapFogClipToPlane</c> maps exactly this plane), so a hidden census pixel can be
+        /// unprojected to its own ground xz and judged by the same reveal the fog shader used.</summary>
+        internal float FogGroundYForChecks => _censusGroundY;
 
         // lane B501: the census leak diagnostic names the geometry that leaked — the fog volume's height range,
         // and the room's own parts (solid and layered) whose bounds contain the leaked point
@@ -1163,6 +1169,7 @@ namespace FFXU.Runtime.RoomMap
                 // the GPU projection is what the shaders actually applied (TransformWorldToHClip via the globals),
                 // so census readback unprojection must invert this, not the CPU-side projection
                 _censusView = view; _censusProjection = GL.GetGPUProjectionMatrix(projection, true); _censusViewport = viewport;
+                _censusGroundY = f.Pose.Target.y; // the fog volume's ground plane, what the shader's _MapFogClipToPlane maps
                 _censusCameraValid = true;
             }
             float tan = Mathf.Tan(f.Pose.Fov * .5f * Mathf.Deg2Rad) * f.Overscan;
@@ -1269,8 +1276,9 @@ namespace FFXU.Runtime.RoomMap
             t.HasBase = true;
         }
 
-        /// <summary>The ground plane (x, z, 1) at height <paramref name="h"/> to clip x, y, w.</summary>
-        private static Matrix4x4 PlaneToClip(Matrix4x4 vp, float h)
+        /// <summary>The ground plane (x, z, 1) at height <paramref name="h"/> to clip x, y, w
+        /// (internal: the census self-test builds the same matrix on the CPU to unproject a hidden pixel).</summary>
+        internal static Matrix4x4 PlaneToClip(Matrix4x4 vp, float h)
         {
             Vector4 a = vp.GetColumn(0), b = vp.GetColumn(2), c = vp.GetColumn(1) * h + vp.GetColumn(3);
             var m = Matrix4x4.identity;
