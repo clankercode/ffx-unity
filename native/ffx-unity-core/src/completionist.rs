@@ -4,7 +4,9 @@
 //! Every read below is one of the saves' own bytes or the running event's own variable table; nothing is written to
 //! the game. The save offsets are all relative to `g_SaveData` (`0x0112_ca90`); ATEL storage 0 starts `+0x1ec` later
 //! (`g_SaveData + 0xc7c` = storage-0 `0xa90`, and so on). A field whose source is not verified in the research is
-//! not read: it is left out of the groups the mod shows and named in the lane's report.
+//! not read: it is left out of the groups the mod shows and named in the lane's report. The aeons are the one
+//! group outside `g_SaveData`: the party save (`g_PlySave`, `0x0113_205c`) keeps a slot each, and its flag byte
+//! says whether the aeon can be summoned and ever did.
 //!
 //! `ffxu_completion_read` hands the caller one [`Record`] (see `native/include/ffx_unity_completion.h`). The record
 //! carries a 64-bit fingerprint (FNV-1a over every byte read): a caller that sees the same fingerprint again needs
@@ -16,6 +18,7 @@
 //! reads them (`AtelGetVarAdrs`), the same helper [`crate::lightning`] uses for the Thunder Plains' counters.
 
 use crate::battle::Source;
+use crate::save_editor::{AEON_COUNT, AEON_FIRST, PLY_FLAGS, PLY_FLAG_JOIN, PLY_FLAG_JOINED, PLY_SAVE, PLY_SAVE_SIZE};
 use ffx_script::vm::{block, ctrl, header, var};
 
 /// `g_SaveData`.
@@ -70,6 +73,13 @@ pub const JECHT_TENTH_STORY: u16 = crate::jecht_spheres::TENTH_STORY;
 /// Blitzball league wins: `u16` at `+0x1752`.
 pub const BLITZ_LEAGUE_WINS: u32 = 0x1752;
 
+/// The aeons' own bytes: `g_PlySave` (`0x0113_205c`, `0x94` a slot) slots `8..=17` are Valefor, Ifrit, Ixion,
+/// Shiva, Bahamut, Anima, Yojimbo and the three Magus Sisters; a slot's flags at `+0x2c` say whether the aeon can
+/// be summoned (bit 0, `MsGetSavePlyJoin`) and ever did (bit 4, `MsGetSavePlyJoined`): the two bits
+/// `MsDebugFullSummon` sets, the bytes `save_editor.rs` reads for `ffxu.save.party().aeons`. The block is not
+/// part of the developer save files, so a file-backed source reads every aeon as not obtained.
+const AEON_HELD: u8 = PLY_FLAG_JOIN | PLY_FLAG_JOINED;
+
 /// Dark aeon names in [`Record::dark_aeons`] order.
 #[allow(dead_code)] // The C# side carries its own table; the tests pin the order here.
 pub const DARK_AEON_IDS: [&str; 8] = [
@@ -111,6 +121,8 @@ pub struct Record {
     pub key_items: [u16; 8],
     pub story: u16,
     pub blitz_league_wins: u16,
+    /// `g_PlySave` `+0x2c` of slots 8..=17 (the aeons): bit 0 can be summoned, bit 4 ever was; 0 when unreadable.
+    pub aeon_flags: [u8; AEON_COUNT as usize],
 }
 
 impl Default for Record {
@@ -140,6 +152,7 @@ impl Default for Record {
             key_items: [0; 8],
             story: 0,
             blitz_league_wins: 0,
+            aeon_flags: [0; AEON_COUNT as usize],
         }
     }
 }
@@ -214,6 +227,15 @@ impl Record {
     pub fn airship_count(&self) -> u8 {
         u8::try_from((self.airship_found & 0x07f5).count_ones()).unwrap_or(0)
     }
+
+    /// How many of the eight aeons are obtained: one a slot for the first seven, the Magus Sisters once for
+    /// their three.
+    #[must_use]
+    pub fn aeon_count(&self) -> u8 {
+        let held = |slot: usize| self.aeon_flags[slot] & AEON_HELD != 0;
+        let six = self.aeon_flags[..7].iter().filter(|f| **f & AEON_HELD != 0).count();
+        u8::try_from(six + usize::from(held(7) || held(8) || held(9))).unwrap_or(0)
+    }
 }
 
 /// FNV-1a 64 offset basis and prime.
@@ -226,6 +248,7 @@ struct Reader<'a, S: Source> {
 }
 
 impl<S: Source> Reader<'_, S> {
+
     fn bytes(&mut self, at: u32, out: &mut [u8]) -> bool {
         if at == 0 || !self.src.read(at, out) {
             return false;
@@ -284,6 +307,10 @@ pub fn read<S: Source>(src: &S) -> Record {
     }
     rec.story = r.u16(base + STORY).unwrap_or(0);
     rec.blitz_league_wins = r.u16(base + BLITZ_LEAGUE_WINS).unwrap_or(0);
+    for (i, flags) in rec.aeon_flags.iter_mut().enumerate() {
+        let slot = u32::from(AEON_FIRST) + u32::try_from(i).unwrap_or(u32::MAX);
+        *flags = r.u8(PLY_SAVE + PLY_SAVE_SIZE * slot + PLY_FLAGS).unwrap_or(0);
+    }
     rec.jecht_taken = rec.jecht_count(); // after story: the tenth counts only once story >= 1450
     rec.fingerprint = r.hash;
     rec
@@ -302,8 +329,9 @@ const ROW_VAR: u32 = 7;
 const LAST_VAR: u32 = 16;
 const LIST_VAR: u32 = 18;
 
-/// Destination id -> the map worker 9's dispatch (`l255`) changes to for it. 0 where the destination's map is chosen
-/// at run time (destination 12 is not in the list).
+/// Destination id -> the map worker 9's dispatch (`l255`) changes to for it. 0 only for id 12: the event's script
+/// never lists it (its list order is 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18,
+/// 13, 17, 14, 15).
 pub const DEST_MAP: [u16; 27] = [
     0, 49, 19, 98, 123, 171, 131, 235, 243, 263, 215, 129, 0, 223, 259, 313, 255, 258, 208, 21, 21, 92, 22, 58, 254, 137,
     392,
@@ -446,7 +474,8 @@ pub fn region_of_dest(dest_id: i32) -> &'static str {
         3 => "kilika",
         4 => "luca",
         5 | 23 => "miihen",
-        6 | 21 | 24 => "mushroom",
+        6 => "djose",
+        21 | 24 => "mushroom",
         7 => "moonflow",
         8 => "guadosalam",
         9 => "thunder",
@@ -605,6 +634,25 @@ mod tests {
     }
 
     #[test]
+    fn aeons_come_from_the_party_save_flags() {
+        // the fake maps the save block only: the party save outside it reads as "no aeon", not as invalid
+        let plain = read(&save());
+        assert_eq!(plain.valid, 1);
+        assert_eq!(plain.aeon_count(), 0);
+        let mut f = save();
+        // Valefor summoned once (bit 4 only), Anima summonable (bit 0 only), the three Magus Sisters on both bits
+        f.put(PLY_SAVE + PLY_SAVE_SIZE * 8 + PLY_FLAGS, &[PLY_FLAG_JOINED]);
+        f.put(PLY_SAVE + PLY_SAVE_SIZE * 13 + PLY_FLAGS, &[PLY_FLAG_JOIN]);
+        for slot in 15..=17u32 {
+            f.put(PLY_SAVE + PLY_SAVE_SIZE * slot + PLY_FLAGS, &[AEON_HELD]);
+        }
+        let r = read(&f);
+        assert_eq!(r.aeon_flags, [0x10, 0, 0, 0, 0, 0x01, 0, 0x11, 0x11, 0x11]);
+        assert_eq!(r.aeon_count(), 3, "Valefor, Anima and the Sisters once");
+        assert_ne!(r.fingerprint, plain.fingerprint, "the flags are part of the fingerprint");
+    }
+
+    #[test]
     fn unmapped_save_is_invalid() {
         let r = read(&Fake::new());
         assert_eq!(r.valid, 0);
@@ -614,7 +662,7 @@ mod tests {
     // ModHost.Api44.cs (C#) reads the record by byte offset; keep the layout in step (B400).
     #[test]
     fn record_layout_matches_the_c_side_offsets() {
-        assert_eq!(std::mem::size_of::<Record>(), 224);
+        assert_eq!(std::mem::size_of::<Record>(), 232);
         assert_eq!(std::mem::offset_of!(Record, valid), 0);
         assert_eq!(std::mem::offset_of!(Record, fingerprint), 8);
         assert_eq!(std::mem::offset_of!(Record, primers_mask), 16);
@@ -639,6 +687,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Record, key_items), 202);
         assert_eq!(std::mem::offset_of!(Record, story), 218);
         assert_eq!(std::mem::offset_of!(Record, blitz_league_wins), 220);
+        assert_eq!(std::mem::offset_of!(Record, aeon_flags), 222);
         assert_eq!(std::mem::size_of::<NavMap>(), 20);
         assert_eq!(std::mem::offset_of!(NavMap, active), 0);
         assert_eq!(std::mem::offset_of!(NavMap, row), 4);
@@ -715,6 +764,162 @@ mod tests {
             assert_eq!(DEST_MAP[id], map, "destination {id}");
             assert!(!region_of_dest(id as i32).is_empty(), "destination {id} has a region");
         }
-        assert_eq!(DEST_MAP[12], 0, "destination 12 is not in the list");
+        assert_eq!(DEST_MAP[12], 0, "destination 12 is never listed, so it has no map");
+    }
+
+    #[test]
+    fn navmap_regions_follow_the_lists_order() {
+        // The ids the NavMap event's script fills its list with, in order; 12 is never listed. Every listed id
+        // names a region, and the two the lane crossed keep their own: 6 is Djose Highroad (room 131, ff33's
+        // live-read table agrees), 21 the Mushroom Rock password destination.
+        let listed = [26u16, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15];
+        for id in listed {
+            assert!(!region_of_dest(i32::from(id)).is_empty(), "destination {id} is listed and needs a region");
+        }
+        assert_eq!(region_of_dest(6), "djose");
+        assert_eq!(region_of_dest(21), "mushroom");
+        assert_eq!(region_of_dest(26), "besaid");
+        assert!(region_of_dest(12).is_empty() && region_of_dest(0).is_empty() && region_of_dest(27).is_empty());
+    }
+
+    // A save file as a `Source`: one of the game's own developer saves
+    // (`ffx_data/gamedata/ps3data/savesforviewer/N`, a 0x40-byte header and then the `g_SaveData` block), read at
+    // its `g_SaveData` addresses.
+    struct SaveFile<'a>(&'a [u8]);
+
+    impl Source for SaveFile<'_> {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            let Some(at) = addr.checked_sub(SAVE_DATA) else { return false };
+            let at = at as usize + 0x40;
+            let Some(end) = at.checked_add(out.len()) else { return false };
+            let Some(s) = self.0.get(at..end) else { return false };
+            out.copy_from_slice(s);
+            true
+        }
+    }
+
+    /// The reader on the game's own developer saves: a structural invariant a group, so that a field read at the
+    /// wrong offset or width shows up where a hand-built fake cannot. Shapes only, never a save's values; gated on
+    /// the game folder (`tools/native.sh` sets `FFX_GAME_DIR`). Every broken invariant is reported in one message.
+    /// The developer saves (the game's own `savesforviewer` 1..=110) are the ground truth: every rule the readers
+    /// and the Lua view count on must hold on each. Where a rule fails there, the save is right and the rule was
+    /// wrong: the held bit of a celestial weapon can lag its half bit (five saves keep a half-powered Spirit Lance
+    /// whose held bit is clear), bit 3 of the optional-aeon byte rides with Yojimbo's, Dark Yojimbo's low bits are
+    /// the cavern's own visit state, 0x40 of the cloister byte is the statues-lit flag, and bits 1 and 3 of the
+    /// destination word are the story destinations.
+    #[test]
+    fn every_group_keeps_its_invariants_on_the_developer_saves() {
+        let Some(game_dir) = crate::test_support::game_dir("completionist::developer_saves") else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let (mut saves, mut broken) = (0usize, 0usize);
+        let mut report: Vec<String> = Vec::new();
+        let mut note = |what: String| {
+            broken += 1;
+            if report.len() < 60 {
+                report.push(what);
+            }
+        };
+        for n in 1..=110u16 {
+            let Ok(bytes) = importer.read(&format!("ffx_data/gamedata/ps3data/savesforviewer/{n}")) else { continue };
+            let r = read(&SaveFile(&bytes));
+            assert_eq!(r.valid, 1, "save {n}: the record is invalid");
+            saves += 1;
+            // primers: 26 bits, and the game's own count is the mask's population
+            if r.primers_mask >> 26 != 0 {
+                note(format!("save {n}: primer bits above the 26th: {:#010x}", r.primers_mask));
+            }
+            let primers = r.primers_mask.count_ones();
+            if u32::from(r.primers_count) != primers {
+                note(format!("save {n}: primers_count {} but the mask holds {primers} bits", r.primers_count));
+            }
+            // celestials: seven bits a field, and no weapon is powered past the step before it. Held is read as
+            // held | half | full (ff33's rule): the held bit alone may stay clear after the half step.
+            for (what, b) in [
+                ("held", r.celestial_acquired),
+                ("half-powered", r.celestial_half),
+                ("fully-powered", r.celestial_full),
+            ] {
+                if b >> 7 != 0 {
+                    note(format!("save {n}: a {what} celestial bit above the seventh: {b:#04x}"));
+                }
+            }
+            let ghost = r.celestial_full & !r.celestial_half;
+            if ghost != 0 {
+                note(format!("save {n}: fully-powered weapons that are not half-powered: {ghost:#04x}"));
+            }
+            // optional aeons: three bits (Anima, Yojimbo, the Sisters); nothing above the fourth
+            if r.optional_aeons >> 4 != 0 {
+                note(format!("save {n}: optional-aeon bits above the fourth: {:#04x}", r.optional_aeons));
+            }
+            // jecht: nine placed bits and the story tenth make the taken count
+            let placed = (r.jecht_flags & 0x01ff).count_ones();
+            let tenth = u32::from(r.story >= JECHT_TENTH_STORY);
+            if u32::from(r.jecht_taken) != placed + tenth {
+                note(format!("save {n}: taken {} but {placed} placed bits and tenth {tenth}", r.jecht_taken));
+            }
+            // dark aeons: bit 7 of a byte is the win. Dark Yojimbo's low bits are the cavern's own visit state
+            // (0x01 before any win), so the other seven carry nothing under bit 7.
+            for (i, b) in r.dark_aeons.iter().enumerate() {
+                if i != 5 && b & 0x7f != 0 {
+                    note(format!("save {n}: dark aeon {i} has bits under the seventh: {b:#04x}"));
+                }
+            }
+            // Penance: a flag, unlocked by the eighth Dark Aeon, and the NavMap's own bit for it
+            let dark_done = r.dark_aeons.iter().filter(|b| *b & 0x80 != 0).count();
+            if r.penance > 1 {
+                note(format!("save {n}: the Penance byte is {}", r.penance));
+            }
+            if r.penance == 1 && dark_done != 8 {
+                note(format!("save {n}: Penance unlocked with {dark_done} of 8 Dark Aeons beaten"));
+            }
+            if (r.airship_found & 0x0800 != 0) != (r.penance == 1) {
+                note(format!(
+                    "save {n}: NavMap Penance bit {} but the unlock byte {}",
+                    r.airship_found & 0x0800 != 0,
+                    r.penance
+                ));
+            }
+            // cloister: six treasures and the statues-lit flag (0x40)
+            if r.cloister_chests >> 7 != 0 {
+                note(format!("save {n}: cloister bits above the seventh: {:#04x}", r.cloister_chests));
+            }
+            // destinations: the nine, Penance (bit 11) and the two story destinations (bits 1 and 3)
+            let stray = r.airship_found & !0x0fff;
+            if stray != 0 {
+                note(format!("save {n}: destination bits above the twelfth: {stray:#06x}"));
+            }
+            // arena: 104 capturable fiends at 0..10, then 35 Arena Creations at 0 or 1
+            for (i, c) in r.captures.iter().enumerate() {
+                if (i < 104 && *c > 10) || (i >= 104 && *c > 1) {
+                    note(format!("save {n}: capture slot {i} holds {c}"));
+                }
+            }
+            // lightning: the best streak never passes the dodged count
+            if r.lightning[2] > r.lightning[1] {
+                note(format!("save {n}: best streak {} over {} dodged", r.lightning[2], r.lightning[1]));
+            }
+            // chocobo: a course's clear bit and its kept record agree, except that the Catcher's bit can be set
+            // with no record kept (the game sets it before the record write); never a record without the bit
+            let record = |course: usize| {
+                let k = course * 3;
+                u32::from(r.chocobo_records[k]) * 600
+                    + u32::from(r.chocobo_records[k + 1]) * 10
+                    + u32::from(r.chocobo_records[k + 2])
+                    != 0
+            };
+            for (course, bit) in [1u32, 3, 4, 5].into_iter().enumerate() {
+                let cleared = u32::from(r.chocobo_clears) >> bit & 1;
+                let kept = u32::from(record(course));
+                if (course < 3 && cleared != kept) || (course == 3 && cleared == 0 && kept == 1) {
+                    note(format!("save {n}: course {course}: clear bit {cleared}, record kept {kept}"));
+                }
+            }
+            // the party save is not in the files: nothing may be invented for the aeons
+            if r.aeon_flags.iter().any(|f| *f != 0) {
+                note(format!("save {n}: aeon flags {:02x?} read from a file without the party save", r.aeon_flags));
+            }
+        }
+        assert!(saves >= 100, "read {saves} developer saves");
+        assert!(broken == 0, "{broken} broken invariants over {saves} developer saves:\n{}", report.join("\n"));
     }
 }
