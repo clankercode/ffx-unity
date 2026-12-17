@@ -1046,6 +1046,19 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
+        /// The fog census verdict, on one census-marked pixel, testable: hidden when the normal render's nearest
+        /// surface is the fog volume itself (<paramref name="fogAlpha"/> is the fog volume's aux w, -1 when it won),
+        /// or when something revealed is nearer than the census fragment's depth; a leak only when the unrevealed
+        /// fragment itself still drew at its own depth — faded but uncovered. "Nothing drew" (the map's dark
+        /// background shows, aux holding a clear/far value past every fragment) is not a leak.
+        /// </summary>
+        internal static bool CensusLeaks(float fogAlpha, float depth, float censusDepth)
+        {
+            float tol = Mathf.Max(.5f, censusDepth * .003f);
+            return !(fogAlpha < -.5f || depth < censusDepth - tol) && depth <= censusDepth + tol;
+        }
+
+        /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)
         /// gives the visible unrevealed-geometry pixels and their depths; the normal render must then show something
         /// nearer at every one of those pixels (the fog volume, or geometry in front of it). Both passes read the same
@@ -1076,6 +1089,7 @@ namespace FFXU.Runtime.RoomMap
                 var a0 = auxBase.GetPixels();
                 var a1 = auxNow.GetPixels();
                 Color32[]? mask = result.SaveMask != null ? new Color32[px.Length] : null;
+                List<int>? leakIdx = null; // only on the first leak, so the passing path allocates nothing
                 int baseline = 0, leaks = 0;
                 for (int i = 0; i < px.Length; i++)
                 {
@@ -1083,10 +1097,54 @@ namespace FFXU.Runtime.RoomMap
                     if (c.r < 200 || c.g > 60 || c.b < 200) continue;
                     baseline++;
                     float d0 = a0[i].b; // the aux z (view depth) in the Colour's blue, the aux w in its alpha
-                    bool hidden = a1[i].a < -.5f // the nearest surface is the fog volume itself
-                        || a1[i].b < d0 - Mathf.Max(.5f, d0 * .003f); // something revealed is nearer
-                    if (!hidden) { leaks++; if (mask != null) mask[i] = new Color32(255, 0, 0, 255); }
+                    if (CensusLeaks(a1[i].a, a1[i].b, d0))
+                    {
+                        leaks++;
+                        if (leaks <= 64) (leakIdx ??= new List<int>()).Add(i);
+                        if (mask != null) mask[i] = new Color32(255, 0, 0, 255);
+                    }
                     else if (mask != null) mask[i] = new Color32(0, 0, 0, 255);
+                }
+                // lane B501: name where the leaks are — unproject each leaked pixel through the census camera
+                // at its census depth, so a failing room reports the world position of the geometry that leaked
+                static Vector3 CensusOctDecode(Color32 px) // port of MapCommon.hlsl's MapOctDecode
+                {
+                    float ex = px.r * 2f / 255f - 1f, ey = px.g * 2f / 255f - 1f;
+                    var n = new Vector3(ex, 1f - Mathf.Abs(ex) - Mathf.Abs(ey), ey);
+                    if (n.y < 0)
+                    {
+                        float nx = (1f - Mathf.Abs(n.z)) * (n.x >= 0 ? 1f : -1f); // simultaneous swizzle, as in HLSL
+                        n.z = (1f - Mathf.Abs(n.x)) * (n.z >= 0 ? 1f : -1f);
+                        n.x = nx;
+                    }
+                    return n.normalized;
+                }
+                if (leaks > 0 && leakIdx != null && renderer.TryGetCensusCamera(out var cView, out var cProj, out var cViewport, out var cRect))
+                {
+                    var invView = cView.inverse;
+                    var fogRange = renderer.FogRangeForChecks;
+                    var names = new StringBuilder();
+                    for (int k = 0; k < leakIdx.Count; k++)
+                    {
+                        int i = leakIdx[k];
+                        int x = i % scene.width, y = i / scene.width; // GetPixels rows run bottom-up, like the viewport rect
+                        float vx = (x + .5f - cViewport.x) / cViewport.width, vy = (y + .5f - cViewport.y) / cViewport.height;
+                        float d0 = a0[i].b, w0 = Mathf.Max(d0, 1e-3f);
+                        // two sign conventions: the stored CPU projection and its z-negated GPU form — the one that
+                        // lands inside the room is the truth (they mirror the point through the camera's eye)
+                        var pos = new Vector4((2f * vx - 1f) * w0 / cProj.m00, (2f * vy - 1f) * w0 / cProj.m11, w0, 1f);
+                        var wp = invView * pos;
+                        var wpAlt = invView * new Vector4(-pos.x, -pos.y, -w0, 1f);
+                        // the census fragment's own normal (oct-encoded in the aux rg), for surface orientation
+                        var nrm = CensusOctDecode(a0[i]);
+                        names.Append($"\n  leak px=({x},{y}) depth={d0:F1} world=({wp.x:F1},{wp.y:F1},{wp.z:F1})"
+                            + $" alt=({wpAlt.x:F1},{wpAlt.y:F1},{wpAlt.z:F1}) n=({nrm.x:F2},{nrm.y:F2},{nrm.z:F2})"
+                            + $" fogY=[{fogRange.Bottom:F1},{fogRange.Top:F1}]"
+                            + $" part={renderer.CensusPartAt(wp) ?? renderer.CensusPartAt(wpAlt) ?? "none"}"
+                            + $" near={renderer.CensusNearestPart(wp) ?? renderer.CensusNearestPart(wpAlt) ?? "none"}"
+                            + $" fogRect=({cRect.x:F1},{cRect.y:F1})");
+                    }
+                    Debug.Log($"ffx map fog census: {leaks} leak(s) at:{names}\n  bounds: {renderer.CensusBoundsReport()}");
                 }
                 result.Baseline = baseline;
                 result.Leaks = leaks;

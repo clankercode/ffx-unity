@@ -843,6 +843,66 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FarClassWaterDrawsButDoesNotStretchShellOrFogRange()
+        {
+            // Lane B501: a far-class (DobjKind == 1) renderer that still maps a water material must keep drawing
+            // into the room's room pass, but neither stretch RoomShell nor the fog volume's height range —
+            // both follow the walk bounds and the non-far-class shell only. That is safe: an unrevealed
+            // fragment past the volume self-discards (fogVis < .01), so far-class geometry hides without the
+            // volume reaching it; the volume's vertical extent only governs where fog draws over revealed area.
+            var waterShader = Shader.Find("FFXU/Classic/Water") ?? throw new InvalidOperationException("FFXU/Classic/Water shader missing");
+            var seaMat = new Material(waterShader);
+            var seaGo = new GameObject("map-fog far sea");
+            var seaMesh = new Mesh();
+            seaMesh.SetVertices(new[] { new Vector3(-8000f, 5000f, -8000f), new Vector3(8000f, 5000f, 0f), new Vector3(0f, 5000f, 8000f) });
+            seaMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            seaMesh.RecalculateBounds();
+            try
+            {
+                Assert.That(MapSurfaces.IsWater(seaMat), Is.True);
+                seaGo.AddComponent<MeshFilter>().sharedMesh = seaMesh;
+                var seaRenderer = seaGo.AddComponent<MeshRenderer>();
+                seaRenderer.sharedMaterial = seaMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { seaRenderer }, new long?[] { 1 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(1), "far-class water still maps a material and draws");
+                Assert.That(renderer.RoomShell is not { } shell || shell.size.x < 100f,
+                    "far-class bounds must not stretch RoomShell (it may be absent with only far-class parts)");
+
+                var before = new byte[MapFog.BitmapBytes];
+                RevealDiamond(before, 10, 10);
+                renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0);
+                var range = renderer.FogRangeForChecks;
+                Assert.That(range.Top, Is.LessThan(100f),
+                    "the fog range follows walk/shell only; the far-class part hides by self-discard, not volume reach");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(seaGo);
+                UnityEngine.Object.DestroyImmediate(seaMesh);
+                UnityEngine.Object.DestroyImmediate(seaMat);
+            }
+        }
+
+        [Test]
+        public void FogCensusLeaksOnlyUnrevealedGeometryThePlayerCanSee()
+        {
+            // Lane B501 (sins04, 2 px at remastered pitch 88): the strict census counted a pixel as a leak when
+            // neither the mist nor nearer revealed geometry covered it — but the normal render showed nothing at
+            // all there (the unrevealed fragment self-discards at fogVis < .01, and the mist's grown footprint
+            // ends ~9 units short). The map's dark background showing is not unrevealed geometry: the census may
+            // only leak when the unrevealed fragment itself still drew at its own depth (faded but uncovered).
+            float tol(float d) => Mathf.Max(.5f, d * .003f);
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusLeaks(0f, d0 + .4f, d0), Is.True, "the unrevealed fragment drew faded at its own depth, uncovered: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0f, d0 + 1f, d0), Is.True, "faded unrevealed geometry at its own depth, no mist: a leak");
+            Assert.That(MapSelfTest.CensusLeaks(-1f, d0 - 200f, d0), Is.False, "the mist volume is nearest: hidden");
+            Assert.That(MapSelfTest.CensusLeaks(0f, d0 - tol(d0) - 1f, d0), Is.False, "revealed geometry is nearer: hidden");
+            Assert.That(MapSelfTest.CensusLeaks(0f, 99999f, d0), Is.False, "nothing drew (the map's background shows): not a leak");
+        }
+
+        [Test]
         public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
         {
             var bmp = new byte[MapFog.BitmapBytes];
