@@ -1445,11 +1445,12 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (_autoFill == null) return true;
             if (mode == SphereGridMode.ConfirmMove)
             {
-                // The game previews the destination in the character record before Yes.
-                // Require exactly that position and compare all other state to the origin.
+                // At Yes/No the game has already moved and marked the path travelled.
+                // Only the S.Lv charge is pending. Check the entire proposed result before Yes.
                 return _sweepSubIsMove && _moveWalkConfirmed && board.CurrentChr == _moveChr
                     && board.Characters[_moveChr].Node == _moveTarget
-                    && AutoFillPlan.Stamp(board, _moveChr, _moveFromNode) == _autoFill.Checkpoints[_sweepOpIndex];
+                    && board.PendingSlv == _moveExpectedSlv && board.Characters[_moveChr].SlvAvail >= _moveExpectedSlv
+                    && AutoFillPlan.Stamp(board, _moveChr, board.PendingSlv) == _autoFill.Checkpoints[_sweepOpIndex + 1];
             }
             return MatchesCheckpoint(board, _sweepOpIndex)
                 && (mode != SphereGridMode.ItemTarget || (!_sweepSubIsMove && board.SelectedSphereItem == _useItemId));
