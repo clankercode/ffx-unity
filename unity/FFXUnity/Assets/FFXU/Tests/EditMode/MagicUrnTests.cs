@@ -3,6 +3,7 @@
 // the copies are slots 21..24 (m255). The helper marks the right urn over its head, only in an urn battle with a
 // targetable urn, and never in Evrae's fights or the field. Also mod API 46: the live read of the pick (ffxu.state.magic_urn)
 // and the magic_urn event, behind the mod's API level.
+using System;
 using System.IO;
 using FFXU.Modding;
 using NUnit.Framework;
@@ -45,12 +46,25 @@ namespace FFXU.Tests
             _state.MagicUrnHitMask = 0;
         }
 
+        /// Puts the game's target cursor on battler <paramref name="slot"/> (none when -1).
+        private void Aim(int slot)
+        {
+            foreach (var b in _state.Battlers.ToArray())
+            {
+                var x = b;
+                x.Targeted = x.Index == slot;
+                _state.Battlers.Remove(b);
+                _state.Battlers.Add(x);
+            }
+        }
+
         [Test]
         public void BundledMagicUrnHelperIsACheatOffByDefault()
         {
             var host = LoadMagicUrnHelper(run: false);
             var mod = host.Find("magic-urn-helper");
             Assert.That(mod.Manifest.Api, Is.EqualTo(46));
+            Assert.That(mod.Manifest.Api, Is.LessThanOrEqualTo(ModManifest.CurrentApi), "this FFXU runs the API the helper asks for");
             Assert.That(mod.Manifest.Cheats, Is.True, "a helper that reveals hidden information is a cheat mod");
             Assert.That(mod.Manifest.Enabled, Is.False, "off by default");
             Assert.That(mod.Enabled, Is.False);
@@ -61,10 +75,6 @@ namespace FFXU.Tests
         public void BundledMagicUrnHelperMarksTheRightUrnAndMovesItWhenThePickChanges()
         {
             var host = LoadMagicUrnHelper();
-            Assert.That(host.Handles(ModEvent.Update), Is.True, "update polls the cursor's targeted flag (B522 item 3); it does nothing while no urn is targeted");
-            Assert.That(host.Handles(ModEvent.Frame), Is.False, "no per-frame work: badges follow the head anchor themselves");
-            Assert.That(host.Handles(ModEvent.MagicUrn), Is.True);
-
             // pick 2: slot 20 (real m202) is right; trap is 22. Marker over 20 only.
             UrnBattle(2);
             host.Fire(ModEvent.MagicUrn);
@@ -125,13 +135,30 @@ namespace FFXU.Tests
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "every non-trap urn hit: no marker");
 
-            // Owner log lines (2026-12-17_2213): pick 4, hit_mask 29 (slots 20,22,23,24 hit; slot 24 is
-            // the trap) -> slot 21 is the last un-hit non-trap urn and must stay badged; hit_mask 31
-            // (everything hit) -> nothing. Replay the sequence through the mod.
-            UrnBattle(4);
-            _state.MagicUrnHitMask = 0b10000; // 16: slot 24 latched by the game's own rolls
+            // The walk reaches the last copies (B522 review). Before the native fix every live battle began with
+            // bit 4 of hit_mask set: the latch was read from a worker that owns no private data, whose slice pointer
+            // is the end of the storage area. So slot 24 counted as hit from the start and, on 4 picks in 5 (the
+            // trap is not 24), the helper said "no right urn" one urn early.
+            UrnBattle(3);
+            _state.MagicUrnHitMask = 0b00111; // 20, 21, 22 hit; 23 is the trap
             host.Fire(ModEvent.MagicUrn);
-            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "owner line: pick 4 mask 16 -> slot 20");
+            Assert.That(host.Badges.Find("magic-urn-helper", 24, "urn"), Is.Not.Null, "pick 3, 20/21/22 hit: the last copy is right");
+
+            UrnBattle(4);
+            _state.MagicUrnHitMask = 0b00111; // 20, 21, 22 hit; 24 is the trap
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn"), Is.Not.Null, "pick 4, 20/21/22 hit: copy 23 is right");
+
+            // A battle that starts clean (the latches live in storage the game clears at battle set-up): pick 4
+            // (trap 24), nothing hit -> slot 20. The trap hit first (hit_mask 16) changes nothing: slot 20 is
+            // still right.
+            UrnBattle(4);
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "nothing hit: slot 20");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(1), "one badge: slot 24 is a good urn when the trap is elsewhere");
+            _state.MagicUrnHitMask = 0b10000; // the trap (24) was hit first
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "the trap hit first: slot 20 still");
             _state.MagicUrnHitMask = 17; // slot 20 just hit
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Not.Null, "owner line: pick 4 mask 17 -> slot 21");
@@ -142,10 +169,20 @@ namespace FFXU.Tests
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "owner line: pick 4 mask 31 -> nothing left");
 
-            // battle end clears the marker.
+            // Which events the mod asks for: the RIGHT badge is event-driven (magic_urn); the TARGET badge polls
+            // the cursor's targeted flag on update, but only while an urn battle runs (B522 review: it used to
+            // poll on every game update, on the field and in every battle). (Checked last, so on a regression
+            // this test fails on a badge, not on this list.) No per-frame work: badges follow the head anchor.
+            Assert.That(host.Handles(ModEvent.MagicUrn), Is.True);
+            Assert.That(host.Handles(ModEvent.Update), Is.True, "an urn battle: update polls the cursor's targeted flag");
+            Assert.That(host.Handles(ModEvent.Frame), Is.False, "no per-frame work");
+
+            // battle end clears the marker and the poll (the host drops the emptied slot on its next update).
             _state.Battle = false;
             host.Fire(ModEvent.BattleEnd, 12.0, "won");
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0));
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the fight is over: no update handler");
         }
 
         [Test]
@@ -166,6 +203,10 @@ namespace FFXU.Tests
             host.Fire(ModEvent.MagicUrn);
             host.Fire(ModEvent.BattleStart);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "Evrae's airship fight: no marker");
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "Evrae's airship fight: no update handler");
+            Aim(22);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "Evrae's airship fight: no TARGET marker on its m255");
 
             // Evrae Altana (stbv00_*): targetable m255 copies but no m202 and another scene.
             _state.BattleScene = 0x01B40000u;
@@ -178,6 +219,12 @@ namespace FFXU.Tests
             _state.MagicUrnPick = 1;
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "aimable m255 outside the urn formations: no marker");
+            // The cursor on one of those aimable copies: no TARGET marker either (B522 review: the poll is gated
+            // on the urn scenes, not on "an m255 is targeted"), and there is no poll here at all.
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "aimable m255 outside the urn formations: no update handler");
+            Aim(22);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "aimable m255 outside the urn formations: no TARGET marker");
 
             // An urn scene with no living urn (e.g. a stale or odd state): no marker. The live `targetable`
             // field stays false until a target pick opens, so the helper must not gate on it (live local-box run).
@@ -205,30 +252,27 @@ namespace FFXU.Tests
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "no urns: no marker");
 
-            // The field: no marker.
+            // The field: no marker, and no poll.
             UrnBattle(2);
             _state.Battle = false;
             _state.BattleScene = 0;
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "field: no marker");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "field: no update handler");
         }
 
         [Test]
         public void BundledMagicUrnHelperMarksTheUrnTheCursorIsOn()
         {
             var host = LoadMagicUrnHelper();
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "on the field: no update handler");
             UrnBattle(2);
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "RIGHT badge on slot 20 first");
 
             // Cursor on slot 23 (targeted): a TARGET marker follows it on update.
-            foreach (var b in _state.Battlers.ToArray())
-            {
-                var x = b;
-                x.Targeted = x.Index == 23;
-                _state.Battlers.Remove(b);
-                _state.Battlers.Add(x);
-            }
+            Aim(23);
             host.Fire(ModEvent.Update);
             var tgt = host.Badges.Find("magic-urn-helper", 23, "urn-target");
             Assert.That(tgt, Is.Not.Null, "the targeted urn gets the TARGET badge");
@@ -236,32 +280,112 @@ namespace FFXU.Tests
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "RIGHT badge stays");
 
             // Cursor moves to slot 21: marker moves, old one clears.
-            foreach (var b in _state.Battlers.ToArray())
-            {
-                var x = b;
-                x.Targeted = x.Index == 21;
-                _state.Battlers.Remove(b);
-                _state.Battlers.Add(x);
-            }
+            Aim(21);
             host.Fire(ModEvent.Update);
             Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Null, "old target marker cleared");
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn-target"), Is.Not.Null, "marker follows the cursor");
 
             // No urn targeted: marker clears.
-            foreach (var b in _state.Battlers.ToArray())
-            {
-                var x = b;
-                x.Targeted = false;
-                _state.Battlers.Remove(b);
-                _state.Battlers.Add(x);
-            }
+            Aim(-1);
             host.Fire(ModEvent.Update);
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn-target"), Is.Null, "no targeted urn: marker cleared");
 
-            // Battle end clears both badges.
+            // Battle end clears both badges while the game's flag is still up on an urn, and nothing comes back
+            // on later updates: the poll is gone (the host drops the emptied slot on its next update).
+            Aim(23);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Not.Null);
             _state.Battle = false;
             host.Fire(ModEvent.BattleEnd, 12.0, "won");
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0));
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "the fight is over: no stale TARGET badge");
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the fight is over: no update handler");
+        }
+
+        /// <summary>
+        /// B522 review: the mod switched on (or reloaded) in the middle of a fight shows its badges at once. The host
+        /// pushes the state before the mod's chunk runs, so the chunk reads it; before, both badges waited for the
+        /// next event, which in this fight may be m202's first turn.
+        /// </summary>
+        [Test]
+        public void BundledMagicUrnHelperSwitchedOnMidFightDrawsBothBadgesAtOnce()
+        {
+            UrnBattle(4);
+            Aim(23);
+            var host = LoadMagicUrnHelper();
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "RIGHT badge from the load on (no event needed)");
+            Assert.That(host.Handles(ModEvent.Update), Is.True, "an urn battle at load: the poll is on");
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Null, "the cursor is read on update, not at load");
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Not.Null, "TARGET badge on the first update");
+        }
+
+        /// <summary>
+        /// B522 review: the TARGET poll used to run on every game update while the mod was on, on the field and in
+        /// every battle, and cost about 140 GC blocks per update in a fight and 17 elsewhere. Now it exists only
+        /// inside an urn battle and is five fixed reads there, about 23 GC blocks per update (the lane's scan
+        /// of the enemy list cost 68). A Lua table read makes a few GC blocks in this host, so the poll cannot be free; what it must
+        /// not do is run where there is no urn battle. The in-fight numbers are read over an empty `update`
+        /// handler: what the host itself spends on a call is not the mod's.
+        /// </summary>
+        [Test]
+        public void BundledMagicUrnHelperTargetPollOnlyRunsInAnUrnBattleAndStaysSmall()
+        {
+            Write("idle-update", "ffxu.on('update', function() end)", Toml("idle-update", 46));
+            var idleHost = Load();
+            void Ten(ModHost h)
+            {
+                for (int i = 0; i < 10; i++) h.Fire(ModEvent.Update);
+            }
+            Ten(idleHost);
+            int baseline = Allocations.Least(() => Ten(idleHost));
+
+            var host = LoadMagicUrnHelper();
+            var mod = host.Find("magic-urn-helper");
+            // On the field there is no handler to call: nothing to allocate.
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "field: no update handler");
+            Ten(host);
+            int field = Allocations.Least(() => Ten(host));
+
+            // Another battle with an aimable urn copy (Evrae Altana's m255): still none.
+            _state.Battle = true;
+            _state.BattleScene = 0x01B40000u;
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "Magic Urn", Enemy = true, MonsterId = UrnM255, Targetable = true, Targeted = true, OnScreen = true });
+            host.Fire(ModEvent.BattleStart);
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "another battle: no update handler");
+            Ten(host);
+            int other = Allocations.Least(() => Ten(host));
+
+            // An urn battle: the poll runs. No urn aimed at: the common update (five row reads, no badge call).
+            UrnBattle(2);
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Handles(ModEvent.Update), Is.True, "an urn battle: the poll is on");
+            Ten(host);
+            int idle = Allocations.Least(() => Ten(host));
+            // The cursor on an urn whose badge is already up: the scan finds it and changes nothing.
+            Aim(23);
+            Ten(host);
+            int aimed = Allocations.Least(() => Ten(host));
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Not.Null);
+
+            // The fight ends: the handler is gone again (the host drops the emptied slot on its next update).
+            host.Fire(ModEvent.BattleEnd, 12.0, "won");
+            Ten(host);
+            int after = Allocations.Least(() => Ten(host));
+
+            TestContext.WriteLine("magic-urn-helper: GC blocks of 10 updates: empty handler " + baseline + ", field " + field
+                + ", other battle " + other + ", urn battle idle " + idle + ", aimed " + aimed + ", after the fight " + after);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "after the fight: no update handler");
+            Assert.That(field, Is.EqualTo(0), "10 updates on the field");
+            Assert.That(other, Is.EqualTo(0), "10 updates in another battle");
+            Assert.That(after, Is.EqualTo(0), "10 updates after the fight");
+            // Five row reads and the battle flag: under 30 GC blocks of its own per update (measured 23; the
+            // enemy-list scan measured 68).
+            Assert.That(idle, Is.LessThanOrEqualTo(baseline + 250), "10 updates in an urn battle, no urn targeted");
+            Assert.That(aimed, Is.LessThanOrEqualTo(baseline + 250), "10 updates in an urn battle, cursor on an urn");
         }
 
         [Test]
