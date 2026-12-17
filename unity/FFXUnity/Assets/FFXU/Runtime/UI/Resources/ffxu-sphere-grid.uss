@@ -974,7 +974,8 @@
 }
 
 .sg-stats-toggle:hover { background-color: rgba(28, 62, 76, 0.94); border-color: #f0c97a; color: #ffe6b3; }
-.sg-stats-body { flex-direction: column; margin-top: 6px; overflow: hidden; }
+.sg-stats-body { flex-direction: column; margin-top: 6px; overflow: hidden; flex-shrink: 1; flex-grow: 1; }
+.sg-stats-body .unity-scroll-view__content-container { flex-direction: column; }
 .sg-stats-summary { margin: 0 0 5px 2px; padding: 0; font-size: 12px; color: #fff0ce; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* One fixed-column grid for every row (B515 send-back): arrow | label (widest label) | bar | count | +N left.
    Every cell is always present, so bars start/end and counts/extras right-align on one edge in every row. */

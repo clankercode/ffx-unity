@@ -1664,7 +1664,8 @@ namespace FFXU.Tests
                         $"{ctx}: panel card is see-through over the grid (alpha={panel.resolvedStyle.backgroundColor.a:0.00})");
 
                     var rows = new List<VisualElement>();
-                    foreach (var child in body.Children())
+                    // B515 review: body is a ScrollView, rows are descendants of its content container.
+                    foreach (var child in body.Query<VisualElement>().ToList())
                         if (child.resolvedStyle.display != DisplayStyle.None &&
                             (child.ClassListContains("sg-stats-row") || child.ClassListContains("sg-stats-subrow")))
                             rows.Add(child);

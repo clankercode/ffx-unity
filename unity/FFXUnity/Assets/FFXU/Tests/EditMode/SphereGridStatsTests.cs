@@ -1,3 +1,4 @@
+using System.Reflection;
 using FFXU.Runtime.UI.SphereGrid;
 using NUnit.Framework;
 
@@ -134,6 +135,64 @@ namespace FFXU.Tests
             Assert.That(s.FindType("White Magic").Activated, Is.EqualTo(1));
             Assert.That(s.FindType("Black Magic").Total, Is.EqualTo(1));
             Assert.That(s.FindType("Abilities").Total, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ZeroAmountStatKindsFormNoBucket()
+        {
+            var b = Board();
+            b.SetKind(1, 0x0001, 0, 0, 0x02); // Strength bit, amount 0: grants nothing
+            b.AddNode(0, 0, 1, actMask: 0x00);
+            var s = SphereGridStats.Compute(b, 0);
+            var str = s.FindType("Strength");
+            Assert.That(str, Is.Not.Null);
+            Assert.That(str.Amounts.Count, Is.EqualTo(0), "amount-0 kind must not show a '+0' sub-row");
+            Assert.That(str.Total, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void StatsKeyIgnoresCursorAndLinkTravelledButSeesActivationAndCharacter()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            var board = (SphereGridBoard)typeof(FFXU.Runtime.UI.SphereGridView)
+                .GetField("_board", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, 0x0001, 4, 0, 0x02);
+            board.AddNode(0, 0, 1, actMask: 0x00);
+            board.AddNode(40, 0, 1, actMask: 0x00);
+            board.AddLink(0, 1);
+            board.SetCharacter(0, 0, 5);
+            board.SetCharacter(1, 1, 5);
+
+            ulong k0 = view.ComputeStatsKey(0);
+            board.CursorNode = 1;                 // cursor move: model unchanged
+            board.Links[0].Travelled = 0x03;      // link travelled: model unchanged
+            Assert.That(view.ComputeStatsKey(0), Is.EqualTo(k0),
+                "stats key must not change when only cursor/link state moves (no recompute mid-sweep)");
+            Assert.That(view.ComputeStatsKey(1), Is.Not.EqualTo(k0), "character switch must re-key");
+
+            long before = System.GC.GetAllocatedBytesForCurrentThread();
+            ulong k1 = view.ComputeStatsKey(0);
+            long settled = System.GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(k1, Is.EqualTo(k0));
+            Assert.That(settled, Is.EqualTo(0L), "stats key must allocate 0 bytes per call");
+
+            board.Nodes[0].ActMask = 0x01;        // node lit: model changes
+            Assert.That(view.ComputeStatsKey(0), Is.Not.EqualTo(k0), "activation must re-key");
+        }
+
+        [Test]
+        public void PooledRowsStartWithArrowGlyphsAndBodyIsScrollable()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new FFXU.Runtime.UI.SphereGridView(root);
+            view.StatsTypeRowForTest("HP"); // seeds pooled rows
+            var body = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.ScrollView>(root, "sphere-stats-body");
+            Assert.That(body, Is.Not.Null, "stats body must be a ScrollView so clipped rows are reachable");
+            var toggle = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, className: "sg-stats-arrow");
+            Assert.That(toggle, Is.Not.Null);
+            Assert.That(toggle!.text, Is.EqualTo("▸"), "pooled row arrow must show ▸ before any toggle");
         }
     }
 }

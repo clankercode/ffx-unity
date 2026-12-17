@@ -175,7 +175,7 @@ namespace FFXU.Runtime.UI
         // B508 preview and the right game panel). Pooled rows; recomputed only on board/character change.
         private readonly VisualElement _statsPanelBox;
         private readonly Button _statsToggle;
-        private readonly VisualElement _statsBody;
+        private readonly ScrollView _statsBody;
         private readonly Label _statsSummary;
         private readonly Label _statsLocks;
         private readonly Label _statsNote;
@@ -737,8 +737,12 @@ namespace FFXU.Runtime.UI
             _statsToggle.AddToClassList("sg-stats-toggle");
             _statsToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             _statsPanelBox.Add(_statsToggle);
-            _statsBody = new VisualElement { name = "sphere-stats-body", pickingMode = PickingMode.Ignore };
+            // B515 review: the body scrolls (wheel over the panel scrolls it, never the grid zoom);
+            // rows beyond the panel's max-height were clipped unreachable with no scroll affordance.
+            _statsBody = new ScrollView(ScrollViewMode.Vertical) { name = "sphere-stats-body", pickingMode = PickingMode.Position, focusable = false };
             _statsBody.AddToClassList("sg-stats-body");
+            _statsBody.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+            _statsBody.RegisterCallback<WheelEvent>(e => e.StopPropagation());
             _statsSummary = Ui.Label(_statsBody, "sg-stats-summary");
             for (int i = 0; i < MaxStatsRows; i++)
                 _statsRows[i] = new StatsTypeRow(_statsBody, i, ToggleStatsType);
