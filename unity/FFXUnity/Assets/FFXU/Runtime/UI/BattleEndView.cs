@@ -57,8 +57,6 @@ namespace FFXU.Runtime.UI
         /// then the held column comes in over <see cref="ExchangeIn"/>: nothing of the panel moves once it is visible.
         /// </summary>
         private const float ExchangeOut = 0.30f, ExchangeIn = 0.15f, ExchangeHoldMax = 1.0f;
-        /// <summary>Lane B461 review: how long the panel's fade-in waits, at most, for whatever still changes its height.</summary>
-        private const float OpenHoldMax = 0.6f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
@@ -199,7 +197,7 @@ namespace FFXU.Runtime.UI
         // staged out of the row, unseen, meanwhile); 0 no cross-fade, 1 the old columns go, 2 the panel settles, 3 the held column comes
         private bool _exchangeStartPending, _heldStaged;
         private int _exchangePhase;
-        private float _exchangeHoldT, _appliedStagedMinH = -1f, _openHoldT;
+        private float _exchangeHoldT, _appliedStagedMinH = -1f;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
@@ -1483,20 +1481,6 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B461 review: while the panel fades in, its fade waits for whatever still changes its height (for at most
-        /// <see cref="OpenHoldMax"/>): the panel is whole on screen only once its height is final. Before, rows that joined
-        /// after the first frame grew it by 91 px over 0.4 s, 0.17 s of which it was already whole (live, 2026-12-17).
-        /// True when the fade was held this frame.
-        /// </summary>
-        private bool OpeningHolds(float dt)
-        {
-            if (!_appearAnim.Active) return false;
-            if (!PanelHeightMoving) { _openHoldT = 0f; return false; }
-            _openHoldT += dt;
-            return _openHoldT < OpenHoldMax;
-        }
-
-        /// <summary>
         /// Lane B504 (owner report build 227): the opening fades the panel's content — its text and rows — while the
         /// panel's glass, background and the backdrop behind it are fully there from the panel's first frame. The
         /// brief: a short fade of the whole panel together would also be fine, but the glass must never be clearer
@@ -2680,11 +2664,13 @@ namespace FFXU.Runtime.UI
                     _root.style.opacity = PcMenuBackdrop.Ease(_fadeOut);
                 }
             }
-            else if (OpeningHolds(stepDt) || _appearAnim.Step(stepDt))
+            else if (_appearAnim.Step(stepDt))
             {
                 float e = _appearAnim.Value;
                 _appliedAppear = e;
-                _root.style.opacity = e;
+                // Lane B504: the content fades in from the panel's first frame; the panel's glass and the gradient
+                // (or backdrop) behind it never wait, and the glass is never clearer than the text it holds.
+                ApplyContentOpacity(e);
                 _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f * (1f - e))));
             }
 
@@ -3292,7 +3278,7 @@ namespace FFXU.Runtime.UI
             _heldMeasuring = _heldMeasureWanted = _heldTwoLine = false;
             _heldHave = _heldWidthSeen = float.NaN; // lane B461: the column's width the held rows were read at
             _detailReserveH = float.NaN; _detailReserveWanted = false; _detailProbePending = false;
-            _exchangeStartPending = false; _exchangePhase = 0; _exchangeHoldT = 0f; _openHoldT = 0f; _frameIndex = 0;
+            _exchangeStartPending = false; _exchangePhase = 0; _exchangeHoldT = 0f; _frameIndex = 0;
             if (_heldColumn != null)
             {
                 _heldStaged = false;
@@ -3322,7 +3308,11 @@ namespace FFXU.Runtime.UI
             _card.Hide();
             _heldDetail.Hide();
             _wonDetail.Hide();
-            _root.style.opacity = 0f;
+            // Lane B504: the panel's glass and the gradient behind it are drawn at full strength from the panel's
+            // first frame; only the content fades in (the close fade still fades this root out over the backdrop)
+            _root.style.opacity = 1f;
+            _appliedContentO = -1f;
+            ApplyContentOpacity(0f);
             _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f)));
             _apRows.style.height = StyleKeyword.Null;
             _apRows.style.opacity = 1f;
