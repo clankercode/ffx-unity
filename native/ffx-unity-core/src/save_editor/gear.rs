@@ -474,8 +474,8 @@ pub(super) fn apply_clear_gear_ability(save: &mut impl SaveBackend, slot: u8, in
     }))
 }
 
-/// Sets the slot count (`1..=4`) of `slot`, refusing fewer slots than the abilities present; rebuilds the wearer's
-/// derived stats when someone wears it.
+/// Sets the slot count (`1..=4`) of `slot`, refusing fewer slots than the abilities present or than its last filled
+/// ability slot; rebuilds the wearer's derived stats when someone wears it.
 pub(super) fn apply_set_gear_slots(save: &mut impl SaveBackend, slot: u8, slots: u8) -> Result<Value, String> {
     if slot >= EQUIPMENT_SLOTS as u8 {
         return Err(format!("slot {slot} out of range (0..=199)"));
@@ -490,6 +490,14 @@ pub(super) fn apply_set_gear_slots(save: &mut impl SaveBackend, slot: u8, slots:
             "the gear has {used} auto-abilit{}; its slot count cannot be fewer",
             if used == 1 { "y" } else { "ies" }
         ));
+    }
+    // A Clear leaves its word empty in place, so abilities can sit past an empty word; the count must still cover
+    // the last one (the game applies all four words, so one past the count would stay active but out of sight).
+    if let Some(last) = abilities.iter().rposition(|&a| !is_empty_ability(a)) {
+        let highest = last as u8 + 1;
+        if slots < highest {
+            return Err(format!("ability slot {highest} holds an auto-ability; its slot count cannot be fewer"));
+        }
     }
     let before = save.read_byte(base + RECORD_SLOTS);
     if before != slots {
@@ -957,6 +965,23 @@ mod tests {
         // the same ability in its own slot is a no-op, not a duplicate
         let r = set_ability(&mut b, 3, 1, 0x8001).expect("same slot, same ability");
         assert_eq!(r["changed"], false);
+    }
+
+    #[test]
+    fn set_gear_slots_refuses_a_count_that_leaves_an_ability_past_it() {
+        // Review (B499): a clear leaves a hole, so "fewer than the abilities present" is not enough: [empty, X] with
+        // 2 slots must not go to 1, or X sits past the count where the game's customize screen cannot reach it while
+        // `MsSetSaveParam` (which reads all four words) still applies it.
+        let mut b = GearBackend::new();
+        clear_ability(&mut b, 0, 1).expect("empty ability slot 1 of Tidus's weapon");
+        set_ability(&mut b, 0, 2, 0x8001).expect("ability slot 2 holds HP +20%");
+        b.calls.clear();
+        let before = b.whole();
+        let e = set_slots(&mut b, 0, 1).expect_err("ability slot 2 holds an ability");
+        assert!(e.contains("ability slot 2 holds an auto-ability"), "{e}");
+        assert!(e.contains("cannot be fewer"), "{e}");
+        assert_eq!(diff(&before, &b.whole()), vec![]);
+        assert_eq!(b.calls, []);
     }
 
     #[test]

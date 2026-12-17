@@ -248,6 +248,11 @@ namespace FFXU.Tests
             host.PollCheats();
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t =>
                 t.Mod == "refused" && t.Error && t.Text.Contains("already on the piece")));
+            Assert.That(host.RunAction("refused", "set"), Is.Null);
+            _services.Answers[5] = "{\"ok\":false,\"op\":\"set_gear_slots\",\"error\":\"ability slot 3 holds an auto-ability; its slot count cannot be fewer\"}";
+            host.PollCheats();
+            Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t =>
+                t.Mod == "refused" && t.Error && t.Text.Contains("ability past that count")));
         }
 
         [Test]
