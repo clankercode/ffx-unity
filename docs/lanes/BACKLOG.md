@@ -91,6 +91,41 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B505 slider-control: LANDED 53f5f8c71 (lane b471dd4b6)
+Owner report (build 227): sliders were hard to grab and ugly; wanted click-anywhere, a bigger knob, a bar half the
+knob's height, and typed values (click the value or Ctrl+click). One shared `PcMenuSlider` now drives every Settings
+slider (Audio, Interface scale, Subtitle size); no other value slider exists in Runtime/UI or the Lua mod UI. Interface
+scale keeps its log positions, stops and apply-on-release. 26 failing-first tests + live self-test on x-boss at
+1280x720 and 2974x1338 (Ctrl press synthesized, labelled). DeepSeek-Flash then glm-5.3-flash lane; Opus-medium review:
+land with follow-ups, 2 fixes (36cb30694: Space/C typed into the field applied it, since Confirm includes them; two
+value fields could be open at once). 436/437 (1 skip). Owner check 454. Follow-ups:
+1. Rerun `--selftest-slider-control` on x-boss with the next build (the review fix changed key routing, not re-run live).
+2. Clear the static `_openEntry` on detach (harmless stale reference today).
+
+## B502 aeon-ko-body: LANDED 0498037d3 (lane 532bde146)
+Owner report: a KO'd member's body vanished when an aeon was summoned. Cause: the game itself hides the whole party at
+a summon (hidden flag 0x12, alpha 0); StateView3D's KeepShown still applied ActorFader alpha, so the body fades out
+with the party and comes back with it, which matches the game. The lane's Retain/rebind change in RagdollDirector was
+reverted by the Opus-high review (1c0c354e9): Hold binds only weapons so Retain/Rebind ping-ponged every frame, it
+reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs logged 0 kept/rebound lines. What lands:
+`AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
+review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
+1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
+2. Owner's call: keep the body visible through the aeon fight (not what the game does)?
+3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
+
+## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
+Owner report: fine diagonal stripes on faces in Remastered. Cause: URP SSAO's InterleavedGradientNoise per-tap phase
+aliases to a 9.69 px diagonal (predicted 0.09025/-0.05010 cycles/px, measured 0.0905/-0.0500); shadow bias,
+resolution and directional shadows ruled out. Fix: `Look/AmbientOcclusion/StableSSAO.shader` (URP's SSAO with only
+the tap phase replaced by a stratified 4x+7y mod 16 pattern, fixed per frame), set as the URP global settings' SSAO
+shader; every receiver, not just faces. Guard test checks the real material, compile and pass order by index;
+`tools/check-ao-stripes.py` picture probe. Cheek amplitude .2134 -> .0617 (limit .12); cost flat; 5801/0/41,
+sweep 3/3. gpt-6.3-astra lane, lead review: land with follow-ups, no fixes. Batch 122b POSTLAND OK 55/55.
+Owner check 452. Follow-ups:
+1. Owner to recheck the exact cinematic (the lane used devsave 106 + model-detail camera).
+2. On URP upgrades, recheck the noise call in `PickSamplePoint` (the test catches pass order, not the call site).
+
 ## B504 results-open-glass: LANDED 11f6d9e75 (lane 4e625eff1)
 Owner report (build 227): the battle-results panel was mostly see-through until the S.Lv rows filled in (the root
 was held at opacity 0 for up to 0.6 s, then the whole panel faded). BattleEndView now draws the root at 1 from the
