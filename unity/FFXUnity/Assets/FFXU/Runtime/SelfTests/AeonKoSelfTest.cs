@@ -586,6 +586,18 @@ namespace FFXU.Runtime
                         _bStep = BodyStep.Aeon; _bSince = now; _bDismissSeen = ""; _bMenuSeen = ""; _dismissPresses = 0;
                         break;
                     }
+                    if (!s.World.Battle || m.BattleEnd.Open)
+                    { Finish(false, $"the battle ended before the aeon was summoned ({PartyLine(s)}, end {m.BattleEnd.Open}, aeon {aeon?.Model ?? "-"})"); return; }
+                    if (now - _bHealDiag > 2.0)
+                    {
+                        _bHealDiag = now;
+                        var aeons = new System.Text.StringBuilder();
+                        foreach (var b in s.Battlers)
+                            if (b.Index >= 8 && b.Index < BattlerInfo.FirstMonster)
+                                aeons.Append(' ').Append(b.Index).Append(":hp").Append(b.Hp).Append(b.Dead ? "/KO" : "");
+                        Debug.Log($"ffx selftest aeon-ko: body: summon wait: window {m.BattleWindow:x} depth {m.BattleDepth} cursor {m.BattleCursor} "
+                            + $"target {m.BattleTarget.Open} acting {BattleData.Shared.View.ActingActor} msgs {s.Messages.Count} aeons:{aeons} party {PartyLine(s)}");
+                    }
                     if (now - _bSince > 90) { Finish(false, $"no aeon was summoned within 90 s ({PartyLine(s)})"); return; }
                     if (s.Messages.Count > 0) { if (now >= _nextTap) { host.TapUpdates(Confirm, 1); _nextTap = now + 0.45; } break; } // deliberate-retap: Confirm clears whatever dialogue is up
                     if (m.BattleWindow == 0 && now >= _nextTap && now - _bSince > 1.5 && SelfTestInput.TapIfIdle(host, Confirm, 1))
