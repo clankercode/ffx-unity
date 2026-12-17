@@ -226,6 +226,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AStandingModelOutOfReachOfItsCapsulesDoesNotKeepABodyAwake()
+        {
+            // a battle's neighbours: a standing model nearer to a floating body than their two sizes added (as the party
+            // stands in its formation, or a fiend a little way off), with none of its capsules near the body's
+            using var a = new Afloat(6);
+            var (pusher, bones, _) = GuardRig(a.Scene, true);
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            a.Pushers.Add(pusher);
+            float hips = .8f * (pusher.Size + a.Rig.Size);
+            bones[0].parent.position = new Vector3(hips, 0, 0);
+            pusher.Follow(true, 1);
+            Assert.That(a.Sleeps(15), Is.True, $"a body floats calmly and sleeps with a standing model {hips:F0} units off, out of reach of its capsules");
+        }
+
+        [Test]
         public void APusherThatComesToABodyWakesItBeforeItTouchesIt()
         {
             using var a = new Afloat(6);
