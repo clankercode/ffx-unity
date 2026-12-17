@@ -457,8 +457,9 @@ namespace FFXU.Modding
             if (path.Length < 2 || path[0] != "start")
             { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
             yield return CapturePng("editor_flow_rem.png");
-            // all three are open here: the stack still, after the cascade has stepped them apart
-            yield return CapturePng("editor_stack_rem.png");
+            // all three are open here: the stack still, after the cascade has stepped them apart. The name
+            // marks the screen size, so the 1920x1080 and 1280x720 runs keep both stills.
+            yield return CapturePng(Screen.width > 1280 ? "editor_stack_rem.png" : "editor_stack_rem_720.png");
 
             // Close every editor window so the battle still shows the fight, then reopen the
             // manager and step manager, rules, then flow for the Classic stills.
