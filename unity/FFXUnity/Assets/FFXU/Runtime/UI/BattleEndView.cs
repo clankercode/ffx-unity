@@ -189,8 +189,9 @@ namespace FFXU.Runtime.UI
         private float _detailReserveH = float.NaN, _appliedHeldSlotH = -1f, _appliedWonSlotH = -1f;
         private bool _detailReserveWanted, _detailProbePending;
         private const string StagedClass = "br-staged";
-        // Lane B461 review: the last frames' panel height, the results' opacity, the held column's opacity and the
-        // cross-fade's phase, for the live self-test's reading of the panel's motion: a fixed ring, nothing allocated
+        // Lane B461 review, B492: the last frames' panel height, the results' opacity, the held column's opacity and the
+        // cross-fade's phase, for the live self-test's reading of the panel's motion: a fixed ring, nothing allocated,
+        // and written only while <see cref="LogFrames"/> is on (a check turns it on; a game's results never do)
         private const int FrameLog = 2048;
         private readonly float[] _frameLog = new float[FrameLog * 4];
         private int _frameIndex;
@@ -308,7 +309,7 @@ namespace FFXU.Runtime.UI
         internal float PanelHeightForTest => _panel.layout.height;
         /// <summary>
         /// Lane B461 review, for the live self-test: how many frames since the screen opened <see cref="Tick"/> logged
-        /// (the newest last, the oldest gone after <see cref="FrameLog"/>).
+        /// (the newest last, the oldest gone after <see cref="FrameLog"/>): only while <see cref="LogFrames"/> is on.
         /// </summary>
         internal int LoggedFrames => Math.Min(_frameIndex, FrameLog);
         /// <summary>
@@ -321,6 +322,12 @@ namespace FFXU.Runtime.UI
             int at = ((Math.Max(0, _frameIndex - FrameLog) + fromOldest) & (FrameLog - 1)) * 4;
             return (_frameLog[at], _frameLog[at + 1], _frameLog[at + 2], _frameLog[at + 3]);
         }
+        /// <summary>
+        /// Lane B492 (B461's follow-up 7): the checks' switch for the frame ring (<see cref="LoggedFrames"/>). Off, a
+        /// results frame does nothing for it: only <see cref="GearExchangeSelfTest"/> reads the ring, so only it turns
+        /// this on, and a game's results (every battle's) pay no stores. Static, like <see cref="CountAllocations"/>.
+        /// </summary>
+        internal static bool LogFrames { get; set; }
         internal float CurveMaxStepForTest(float dt) => _lastFrameCurveStep;
 
         /// <summary>
@@ -2581,6 +2588,23 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// Lane B461 review, B492: this frame's line in the ring (<see cref="LoggedFrame"/>): the panel's height, the
+        /// results' opacity, the held column's opacity and the cross-fade's phase (0 no exchange; 1 it starts, the old
+        /// columns go; 2 the panel settles; 3 the held column comes; 4 it stands). Called only while
+        /// <see cref="LogFrames"/> is on: until lane B492 its four stores were every battle's, for one live check.
+        /// </summary>
+        private void LogFrame()
+        {
+            int logAt = (_frameIndex & (FrameLog - 1)) * 4;
+            _frameLog[logAt] = _panel.layout.height;
+            _frameLog[logAt + 1] = _root.resolvedStyle.opacity;
+            _frameLog[logAt + 2] = _heldColumn.resolvedStyle.display == DisplayStyle.None ? 0f : _heldColumn.resolvedStyle.opacity;
+            _frameLog[logAt + 3] = !_exchange ? 0f : _exchangePhase == 2 ? 2f : _exchangePhase == 3 ? 3f
+                : _exchangePhase == 0 && !_exchangeStartPending ? 4f : 1f;
+            _frameIndex++;
+        }
+
         private void TickOpen(float dt)
         {
             if (_exchange && PlayerActedThisFrame())
@@ -2596,15 +2620,9 @@ namespace FFXU.Runtime.UI
             // Snapshot the active curve bound BEFORE stepping so a frame on which an animator finishes still reports
             // the legitimate curve step it took on this frame (with zero EndOfFrame dt skew).
             _lastFrameAnimating = AnyAnimatorActive;
-            // Lane B461 review: this frame's line in the ring (0 no exchange; 1 it starts, the old columns go; 2 the panel
-            // settles; 3 the held column comes; 4 it stands)
-            int logAt = (_frameIndex & (FrameLog - 1)) * 4;
-            _frameLog[logAt] = _panel.layout.height;
-            _frameLog[logAt + 1] = _root.resolvedStyle.opacity;
-            _frameLog[logAt + 2] = _heldColumn.resolvedStyle.display == DisplayStyle.None ? 0f : _heldColumn.resolvedStyle.opacity;
-            _frameLog[logAt + 3] = !_exchange ? 0f : _exchangePhase == 2 ? 2f : _exchangePhase == 3 ? 3f
-                : _exchangePhase == 0 && !_exchangeStartPending ? 4f : 1f;
-            _frameIndex++;
+            // Lane B492 (B461's follow-up 7): the ring is written only while a check reads it (LogFrames), so every
+            // other battle's results pay one predicted branch here and no stores
+            if (LogFrames) LogFrame();
             _lastFrameCurveStep = ComputeFrameCurveBound(stepDt);
 
             // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
