@@ -51,12 +51,37 @@ namespace FFXU.Modding
         // — the list text is baked into the game's 2D art, so the pictures are the only source) — never the mod's
         // own model of a region name, which got five destinations wrong (Salvage Ship vs Baaj Temple, Bevelle vs
         // Sin, Sanubia Desert vs Bikanel Island/Sanubia Sands, Macalania vs Lake Macalania,
-        // Cavern of the Stolen Fayth vs Mt. Gagazet). FirstRow is devsave 108's checklist state per region.
+        // Cavern of the Stolen Fayth vs Mt. Gagazet). Dest is the row's destination id as the NavMap event's script
+        // fills its list (26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15;
+        // devsave 108 lists all but Penance), read live from the API and checked here. FirstRow is devsave 108's
+        // checklist state per region where a run has recorded it (null: the row count and the model line are checked).
         private static string? _lastNavTitle;
-        private static readonly Dictionary<int, (string Title, string FirstRow)> NavExpectations = new()
+        private static readonly Dictionary<int, (int Dest, string Title, string? FirstRow)> NavExpectations = new()
         {
-            { 1, ("Left in Baaj Temple", "Nothing left in this region.") },
-            { 6, ("Left in Kilika Port", "· Sphere 6") },
+            { 0, (16, "Left in Sin", null) },
+            { 1, (1, "Left in Baaj Temple", "Nothing left in this region.") },
+            { 2, (2, "Left in Besaid Island", null) },
+            { 3, (19, "Left in Besaid Ruins 1", null) },
+            { 4, (20, "Left in Besaid Ruins 2", null) },
+            { 5, (22, "Left in Besaid Falls", null) },
+            { 6, (3, "Left in Kilika Port", "· Sphere 6") },
+            { 7, (4, "Left in Luca", null) },
+            { 8, (5, "Left in Mi'ihen Highroad", null) },
+            { 9, (23, "Left in Mi'ihen Ruins", null) },
+            { 10, (21, "Left in Mushroom Rock", null) },
+            { 11, (24, "Left in Battle Site", null) },
+            { 12, (6, "Left in Djose Highroad", null) },
+            { 13, (7, "Left in Moonflow", null) },
+            { 14, (8, "Left in Guadosalam", null) },
+            { 15, (9, "Left in Thunder Plains", null) },
+            { 16, (10, "Left in Lake Macalania", null) },
+            { 17, (11, "Left in Bikanel Island", null) },
+            { 18, (25, "Left in Sanubia Sands", null) },
+            { 19, (18, "Left in Highbridge", null) },
+            { 20, (13, "Left in Calm Lands", null) },
+            { 21, (17, "Left in Omega Ruins", null) },
+            { 22, (14, "Left in Mt. Gagazet", null) },
+            { 23, (15, "Left in Zanarkand Ruins", null) },
         };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -97,17 +122,21 @@ namespace FFXU.Modding
             string model = null;
             foreach (var line in rt.Logs) if (line.StartsWith("completionist: nav ", StringComparison.Ordinal)) model = line;
             var m = model != null
-                ? System.Text.RegularExpressions.Regex.Match(model, @"nav (\S+) rows (\d+): (.*)$")
+                ? System.Text.RegularExpressions.Regex.Match(model, @"nav row (\d+) dest (\d+) map (\d+) (\S*) rows (\d+): (.*)$")
                 : System.Text.RegularExpressions.Regex.Match("", "$^");
             if (!m.Success)
                 return $"no completionist nav model line in the mod's logs (drawn '{title}' [{string.Join(" | ", drawn)}])";
+            // the row's destination id, read live from the event's own list variable
+            if (m.Groups[1].Value != row.ToString() || m.Groups[2].Value != want.Dest.ToString())
+                return $"cursor row {row} must sit on destination {want.Dest} (the list's order); the API reports row " +
+                    $"{m.Groups[1].Value} destination {m.Groups[2].Value} region '{m.Groups[4].Value}' (model '{model}')";
             string first = drawn.Count > 0 ? drawn[0] : "(no rows)";
-            bool countOk = int.TryParse(m.Groups[2].Value, out int n) && drawn.Count == n;
+            bool countOk = int.TryParse(m.Groups[5].Value, out int n) && drawn.Count == n;
             if (title != want.Title)
                 return $"completionist nav title at row {row} must be the game's list label '{want.Title}'; drawn '{title}'";
-            if (!countOk || first != m.Groups[3].Value)
+            if (!countOk || first != m.Groups[6].Value)
                 return $"drawn window disagrees with the model at row {row}: drawn '{title}' [{string.Join(" | ", drawn)}] vs model '{model}'";
-            if (first != want.FirstRow)
+            if (want.FirstRow != null && first != want.FirstRow)
                 return $"row {row} should list '{want.FirstRow}'; drawn '{first}' (model '{model}')";
             Debug.Log($"ffx selftest airship-lang: completionist nav row {row}: '{title}' rows=[{string.Join(" | ", drawn)}] = model '{model}'");
             return null;
@@ -161,6 +190,8 @@ namespace FFXU.Modding
             if (!mods.IsWindowShown(ModId, ModId)) { Finish(false, "the checklist window did not open"); yield break; }
             yield return WaitSeconds(0.7);
             Log($"checklist folded: title '{mods.DrawnTitle(ModId, ModId)}'");
+            var folded = mods.DrawnRows(ModId, ModId); // the eleven group counts, logged for a reviewer reading the log
+            if (folded != null) Log($"checklist rows: {string.Join(" | ", folded)}");
             yield return Shot("01-checklist-folded");
 
             // 2b. The drawn-window check (the lead's rule): read what the UI tree draws, not what the mod logged.

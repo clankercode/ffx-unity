@@ -7,9 +7,11 @@
 -- Event-driven: the windows are asked for again only when a count, the cursor's region or the language changed.
 -- The polls themselves are host work and allocate nothing while nothing changes (API 49's cache).
 -- Names are the game's own where FFXU can read them: the primers' key-item names (ffxu.data.key_item_name), the
--- party's and the aeons' names (ffxu.save.party), region labels from place names (ffxu.places.name). What the game
--- does not expose a read for (the dark aeons' "Dark …" titles, the chocobo courses' names, the unnamed airship
--- password and search destinations, the group titles) is FFXU's own words.
+-- party's and the aeons' names (ffxu.save.party), the nine discoverable airship destinations (API 17's
+-- ffxu.airship.destinations), region labels from place names (ffxu.places.name). FFXU's own words: the group
+-- titles, the dark aeons' "Dark ..." titles, the chocobo courses, and the NavMap list's row names (that list is
+-- drawn art, so the card keeps a table of them, keyed by the API's destination id).
+-- Penance is not counted anywhere: the save holds its unlock (the group's `penance_unlocked`), never a win.
 
 local WINDOW = "completionist" -- the checklist over the Esc menu
 local NAV = "completionist-nav" -- the "Left in <region>" window on the NavMap
@@ -37,9 +39,7 @@ local GROUPS = {
 local ROMAN = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV",
   "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI" }
 local CHOCOBO = { "Wobbly", "Dodger", "Hyper Dodger", "Catcher" }
-local ARENA = { "First capture", "Every fiend at ten" }
-local AIRSHIP = { "Baaj", "Besaid Falls", "Password destination 1", "Password destination 2",
-  "Password destination 3", "Omega Ruins", "Search 4", "Search 5", "Search 6" }
+local ARENA = { "First capture", "Every fiend at ten", "Every Arena Creation beaten" }
 
 -- Region keys the API gives members, with the game's place index that names them (Primer Helper's guide's table;
 -- zanarkand has no verified place index, so its members fall back to the key).
@@ -62,7 +62,7 @@ local last_stamp = nil -- the language stamp the labels were built from
 local labels = nil -- labels[g][n] -> the member's line
 local nav_shown = false -- the NavMap window is up
 local nav_region = nil -- the region the NavMap window lists now
-local nav_row = nil -- the cursor row it was drawn for (the title names the row's destination, not just the region)
+local nav_dest = nil -- the destination id it was drawn for (the title names the row by its id)
 local done_total = 0 -- the last seen whole-checklist count (the Esc › Mods row says it)
 local show, sync_action -- forward: the list's on_select and the window's on_close call them
 
@@ -96,33 +96,37 @@ local function region_name(key)
   return (string.gsub(key, "_", " "):gsub("^%l", string.upper))
 end
 
--- The NavMap list's own row labels, per region in the game's order. The list text is baked into the game's 2D
--- art (no message table holds it), so these are transcribed from the cursor census pictures (round 3,
--- .scratch/testbox/navdump/census-row0..23, devsave 108, all 24 rows shot and read). Keyed (region, offset from
--- the block's first row) so a list that is shorter before unlocks still names its first row right; the title
--- must be the highlighted destination's own name as the game's list shows it, never the region place name
--- (which names five wrong places here: Bevelle/Sin, Salvage Ship/Baaj Temple, Sanubia Desert/Bikanel Island,
--- Cavern of the Stolen Fayth/Mt. Gagazet, Macalania/Lake Macalania).
-local DEST_LABELS = {
-  baaj = { "Baaj Temple" },
-  besaid = { "Besaid Island", "Besaid Ruins 1", "Besaid Ruins 2", "Besaid Falls" },
-  kilika = { "Kilika Port" },
-  luca = { "Luca" },
-  miihen = { "Mi'ihen Highroad", "Mi'ihen Ruins" },
-  mushroom = { "Mushroom Rock", "Battle Site" },
-  djose = { "Djose Highroad" },
-  moonflow = { "Moonflow" },
-  guadosalam = { "Guadosalam" },
-  thunder = { "Thunder Plains" },
-  macalania = { "Lake Macalania" },
-  bikanel = { "Bikanel Island", "Sanubia Sands" },
-  bevelle = { "Sin", "Highbridge" },
-  calm = { "Calm Lands" },
-  omega = { "Omega Ruins" },
-  gagazet = { "Mt. Gagazet" },
-  zanarkand = { "Zanarkand Ruins" },
+-- The NavMap list's row names by the API's destination id, in the game's order. The list text is drawn art (no
+-- message table holds it), so the names are transcribed from the cursor census pictures (round 3,
+-- .scratch/testbox/navdump/census-row0..23, devsave 108, all 24 rows shot and read), and the ids are the order the
+-- NavMap event's script fills its list with (26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11,
+-- 25, 18, 13, 17, 14, 15; id 12 is never listed): a row's id is what names it. Keyed by id, never by the cursor's
+-- offset inside a region's block: the lane's offset scheme named a row by its distance from the first row seen in
+-- that region, so it titled a row right only when the cursor came down from the block's top (row 19 Highbridge,
+-- entered from row 20, read as "Sin").
+local DEST_NAME = {
+  [1] = "Baaj Temple", [2] = "Besaid Island", [3] = "Kilika Port", [4] = "Luca", [5] = "Mi'ihen Highroad",
+  [6] = "Djose Highroad", [7] = "Moonflow", [8] = "Guadosalam", [9] = "Thunder Plains", [10] = "Lake Macalania",
+  [11] = "Bikanel Island", [13] = "Calm Lands", [14] = "Mt. Gagazet", [15] = "Zanarkand Ruins", [16] = "Sin",
+  [17] = "Omega Ruins", [18] = "Highbridge", [19] = "Besaid Ruins 1", [20] = "Besaid Ruins 2",
+  [21] = "Mushroom Rock", [22] = "Besaid Falls", [23] = "Mi'ihen Ruins", [24] = "Battle Site",
+  [25] = "Sanubia Sands", [26] = "Penance",
 }
-local nav_label_base = nil -- the cursor row where the current region's block starts (for DEST_LABELS offsets)
+
+-- The nine discoverable destinations' names, from the game's own text (API 17; the host caches the list until the
+-- save's mask or the language changes, so the join is rebuilt only when the list itself changes).
+local dest_list, dest_names = nil, nil
+local function destination_name(bit)
+  local ok, list = pcall(function() return ffxu.airship.destinations() end)
+  if not ok or type(list) ~= "table" then return nil end
+  if list ~= dest_list then
+    dest_list, dest_names = list, {}
+    for _, d in ipairs(list) do
+      if type(d.bit) == "number" and type(d.name) == "string" and d.name ~= "" then dest_names[d.bit] = d.name end
+    end
+  end
+  return dest_names[bit]
+end
 
 -- The party's names, once a language: nil when the save has none (or the mod runs without them).
 local party_for, party = nil, nil
@@ -155,8 +159,7 @@ local function label_for(gi, n, m)
     local row = p and p.aeons and p.aeons[PARTY_OF_AEON[n]]
     if row and type(row.name) == "string" and row.name ~= "" then return row.name end
     return (m.id:gsub("_", " "):gsub("^%l", string.upper))
-  elseif key == "dark_aeons" then
-    if n == 9 then return "Penance" end
+  elseif key == "dark_aeons" then -- the eight Dark Aeons; Penance is the group's note row, not a member
     local p = party_names()
     local slot = PARTY_OF_DARK[n]
     local row = slot > 0 and p and p.aeons and p.aeons[slot]
@@ -173,7 +176,7 @@ local function label_for(gi, n, m)
   elseif key == "arena" then
     return ARENA[n]
   elseif key == "airship" then
-    return AIRSHIP[n]
+    return destination_name(m.bit) or region_name(m.region)
   end
   return m.id
 end
@@ -239,12 +242,16 @@ local function window_items(st)
           }
         end
       end
+      -- The groups whose state is more than their members say it in one note row.
       if GROUPS[gi].id == "lightning" then
-        items[#items + 1] = { "text", string.format("Best streak: %d (of %d)", g.best, g.dodged),
+        items[#items + 1] = { "text", string.format("Best streak %d; %d dodges in total", g.best, g.dodged),
           id = "lightning-note", size = 12, color = "muted" }
       elseif GROUPS[gi].id == "arena" then
-        items[#items + 1] = { "text", string.format("Seen %d, at ten %d", g.seen, g.maxed),
-          id = "arena-note", size = 12, color = "muted" }
+        items[#items + 1] = { "text", string.format("Captured %d of 104, at ten %d; Creations beaten %d of 35",
+          g.seen or 0, g.maxed or 0, g.creations or 0), id = "arena-note", size = 12, color = "muted" }
+      elseif GROUPS[gi].id == "dark_aeons" then
+        items[#items + 1] = { "text", g.penance_unlocked and "Penance is unlocked (the fight is not counted)"
+          or "Penance is locked until all eight are beaten", id = "penance-note", size = 12, color = "muted" }
       end
     end
   end
@@ -315,16 +322,11 @@ end
 -- off-screen with x = 12, y = 120).
 function show_nav(st, nav)
   fresh_labels()
-  -- The window title names the highlighted destination the way the game's list does (DEST_LABELS), not the
-  -- region place name: the player reads the list row, and for five destinations those differ.
-  local block_labels = DEST_LABELS[nav.region]
-  local label = nil
-  local region_changed = nav.region ~= nav_region
-  if block_labels then
-    if region_changed then nav_label_base = nav.row end -- a new block: its first row is offset 0
-    label = block_labels[nav.row - (nav_label_base or nav.row) + 1]
-  end
-  if not label then label = region_name(nav.region) end -- unseen state: fall back to the region place name
+  -- The window title names the highlighted row the way the game's list does (DEST_NAME, by the API's destination
+  -- id), never the region place name: the player reads the list row, and for most rows those differ. An id this
+  -- table does not name falls back to the region's place name.
+  local label = DEST_NAME[nav.destination] or region_name(nav.region)
+  if label == "" then label = "the highlighted destination" end
   local rows = {}
   for gi, g in ipairs(st.groups) do
     for n = 1, g.total do
@@ -335,9 +337,10 @@ function show_nav(st, nav)
     end
   end
   if #rows == 0 then rows[1] = "Nothing left in this region." end
-  if region_changed then
-    ffxu.log("nav " .. nav.region .. " rows " .. #rows .. ": " .. rows[1]) -- self-test/review evidence, once per region
-  end
+  -- Self-test/review evidence, once per cursor move: the row, its destination id, map and region key, the row
+  -- count and the first row (the self-test checks the title and this line against its own table).
+  ffxu.log(string.format("nav row %d dest %d map %d %s rows %d: %s", nav.row, nav.destination, nav.map,
+    nav.region, #rows, rows[1]))
   ffxu.ui.window(NAV, {
     title = "Left in " .. label,
     show = "field",
@@ -351,6 +354,7 @@ function show_nav(st, nav)
   nav_shown = true
   nav_region = nav.region
   nav_row = nav.row
+  nav_dest = nav.destination
 end
 
 local function close_nav()
@@ -359,6 +363,7 @@ local function close_nav()
     nav_shown = false
     nav_region = nil
     nav_row = nil
+    nav_dest = nil
   end
 end
 
@@ -380,7 +385,9 @@ ffxu.on("update", function()
   if on_nav and not ffxu.state.compilation_sphere then
     local nav = ffxu.progress.navmap()
     if nav == nil then close_nav() return end
-    if not nav_shown or nav.region ~= nav_region or nav.row ~= nav_row then show_nav(st, nav) end
+    if not nav_shown or nav.region ~= nav_region or nav.row ~= nav_row or nav.destination ~= nav_dest then
+      show_nav(st, nav)
+    end
   elseif nav_shown then
     close_nav()
   end
