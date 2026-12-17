@@ -903,6 +903,21 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FogCensusRevealEdgeBlendIsNotALeak()
+        {
+            // Lane B501 (sins04, the same 2 px at remastered pitch 88, fogA 0.471/0.487): the strict census
+            // counted a pixel as a leak when the unrevealed fragment drew at its own depth — but the drawn
+            // alpha was below half strength. The census marks a fragment magenta when fogVis < .5, and the
+            // normal look legitimately draws exactly that fragment at fogVis (0.01..0.5) — the reveal's soft
+            // edge, the same blend every fogged room shows at its boundary. The aux alpha IS the pixel's
+            // surface visibility ((1-fade) * fogVis, the colour is lerp(fogBack, col, fogVis) faded by the
+            // same fade), so a drawn alpha below .5 is the census's own magenta band, not hidden geometry.
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusLeaks(0.471f, d0, d0), Is.False, "the reveal's soft edge drew at 47% strength: the census's own magenta band, not a leak");
+            Assert.That(MapSelfTest.CensusLeaks(0.487f, d0, d0), Is.False, "the reveal's soft edge drew at 49% strength: the census's own magenta band, not a leak");
+        }
+
+        [Test]
         public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
         {
             var bmp = new byte[MapFog.BitmapBytes];
