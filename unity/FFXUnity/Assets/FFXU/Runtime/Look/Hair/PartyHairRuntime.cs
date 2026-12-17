@@ -294,7 +294,7 @@ namespace FFXU.Runtime.Looks.Hair
                             var strands = strandsOn && st.Strands != null ? st.Strands[di] : null;
                             if (strands != null && draw.Strands != null && SkinNodes(draw.Strands, st.StrandBones![di]!, strands))
                             {
-                                HairStrandSolver.Step(strands, authoredDown, colliders, floorY, gameDt, snapActor);
+                                HairStrandSolver.Step(strands, authoredDown, colliders, floorY, gameDt, snapActor, worldScale);
                                 if (probe && ProbeRecord != null) Record(ProbeRecord, di, strands, authoredDown, colliders, floorY, gameDt, snapActor);
                                 HairStrandSolver.WriteRows(strands);
                                 strandCount += strands.Count;
