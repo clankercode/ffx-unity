@@ -1652,6 +1652,34 @@ lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it 
   language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
   headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
 
+## Test filter check (lane B492)
+
+`tools/check-test-filter.py "FILTER"` lists every C# test class that gained lines on this branch since `--base`
+(default `ffxu-dev`): a new file (staged or not yet added), or an existing test file that grew. Given a filter, it
+says of each whether `tools/unity.sh test EditMode "FILTER"` runs it, and **fails when the filter leaves any of them
+out**. Lane B461's filter named its other new classes and left out one of its own test files, so four of its five new
+tests never ran while the run was green.
+
+- **Run it before the lane's EditMode check**, with the same filter:
+  `python3 -I tools/check-test-filter.py "A|B|C" || { echo STEP FAIL; exit 1; }`. Exit 0: every changed test class
+  is selected. Exit 1: some are left out, each on a `MISSED` line with the tests it leaves out. Exit 2: a filter Unity
+  could not read (a broken regular expression), an unknown `--base`, or git failing. Without a filter it only lists.
+- **How it reads a filter**, as Unity's Test Framework does (checked in the editor): the whole string is one value
+  (Unity splits values on `;`, never on `|`). A value `^name$` of plain characters is one exact full name; anything
+  else (a dot counts) is a regular expression that has to be contained in a name, so `MessagePages` runs
+  `FFXU.Tests.MessagePagesTests`. Every test is asked on its own: an inclusion reaches it by its own full name or by
+  the full name of a class it is nested in, and `!` in front drops it by its own full name only
+  (`^Ns.Class$;!OneTest` runs the class without that test; `Class|!^Ns.Class$` still runs every test of it).
+- **What counts as a test class**: a `class` with `[Test]`, `[UnityTest]`, `[TestCase]` or `[TestCaseSource]` methods
+  of its own whose lines (its attributes included) gained one. Strings and comments that look like test code do not
+  count. A class that only takes its tests from a base class is listed only when the base changed (known limit).
+- **Its own test**: `python3 -I tools/tests/test_check_test_filter.py` (16 tests on a scratch git repo with
+  synthetic C#, about a second; it never reads the game's own files).
+- **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
+  where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
+  destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
+  (`ffx cached-draws: OWNER: ... built again`). The battle avatars and the loading screen's showcase use it.
+
 ## An IL2CPP player (lane B78, a trial)
 
 `FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds that one Linux player with IL2CPP (Release C++, Minimal
