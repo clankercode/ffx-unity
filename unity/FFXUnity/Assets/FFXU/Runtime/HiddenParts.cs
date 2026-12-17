@@ -83,6 +83,15 @@ namespace FFXU.Runtime
             return mask;
         }
 
+        /// <summary>
+        /// Lane B511: the models the game hides on a character it allocates for its menus (<c>TkCh_Allocate</c>'s fix-ups,
+        /// <c>tk_ch_allocated</c>): Auron (key 3) hides model 1 and shows model 2 (his arm stays in his coat), Rikku (key 7)
+        /// shows model 1. A menu figure of a character whose actor is not in the room
+        /// (<see cref="StateView3D.LiveHiddenMask"/>) is shown with these.
+        /// </summary>
+        internal static ulong MenuDefault(string gameModel) =>
+            string.Equals(gameModel, "c003", StringComparison.OrdinalIgnoreCase) ? 1UL << 1 : 0UL;
+
         /// <summary>For the checks: the hidden models of a mask as a list ("2 5").</summary>
         internal static string Describe(ulong mask)
         {
