@@ -35,6 +35,9 @@ namespace FFXU.Runtime.AirshipMap
         private bool _open;
         private int _active = -1;
         private int _hover = -1;
+        /// <summary>Last frame's pointer (screen px, y down); null until the first frame open, so the pointer's
+        /// resting place counts as a move once and hovers what is under it.</summary>
+        private Vector2? _lastPointer;
         private int _selected = -1;
         private int _framesOpen;
 
@@ -97,6 +100,7 @@ namespace FFXU.Runtime.AirshipMap
             _framesOpen = 0;
             _selected = -1;
             _hover = -1;
+            _lastPointer = null;
             _active = FirstFound();
             SyncStates();
             FocusActive(snap: true);
@@ -272,7 +276,9 @@ namespace FFXU.Runtime.AirshipMap
                 Vector2 pointer = mouse.position.ReadValue();
                 pointer.y = Screen.height - pointer.y;
                 int near = AirshipMapMath.PickNearest(pointer, _screenPts, null, 60f);
-                if (near != _hover) { _hover = near; SyncStates(); }
+                int hover = AirshipMapMath.PointerHover(pointer, _lastPointer, _hover, near);
+                _lastPointer = pointer;
+                if (hover != _hover) { _hover = hover; SyncStates(); }
                 if (mouse.leftButton.wasPressedThisFrame && near >= 0 && _world != null && _world.Places[near].Found)
                 {
                     SetActive(near);

@@ -15,6 +15,7 @@ using System.IO;
 using FFXU.Interop;
 using Unity.Profiling;
 using UnityEngine;
+using Overdrive = FFXU.Runtime.UI.Battle.Overdrive;
 
 namespace FFXU.Runtime.AirshipMap
 {
@@ -126,6 +127,24 @@ namespace FFXU.Runtime.AirshipMap
                 if (!_stepOk) yield break;
                 Say($"unlock-all: mask 0x{before:x3} -> 0x{game.AirshipDestinations():x3}");
             }
+            // --airship-map-mask=0xNNN: exactly these discoverable places found (the developer clear, then the unlock),
+            // in this run's memory only, for the some-found still from a save that has all of them (developer save 108).
+            else if (ParseMask(GameSettings.Arg("airship-map-mask")) is uint want)
+            {
+                var game = GameHost.Instance!.Game!;
+                int before = game.AirshipDestinations();
+                if (game.DevClearAirshipDestinations() <= 0) { Finish(false, "mask: the developer clear was refused"); yield break; }
+                yield return WaitUntil(() => game.AirshipDestinations() == 0, "the developer clear");
+                if (!_stepOk) yield break;
+                if (want != 0)
+                {
+                    long ticket = game.UnlockAirshipDestinations(want);
+                    if (ticket <= 0) { Finish(false, "mask: unlock refused: " + game.LastError); yield break; }
+                    yield return WaitUntil(() => game.AirshipDestinations() == (int)want, "the mask's unlock ticket");
+                    if (!_stepOk) yield break;
+                }
+                Say($"mask: 0x{before:x3} -> 0x{game.AirshipDestinations():x3}");
+            }
 
             // Open with the offline test world when asked (--airship-map-offline), else the live read.
             bool offline = GameSettings.Flag("airship-map-offline");
@@ -207,6 +226,52 @@ namespace FFXU.Runtime.AirshipMap
             }
             Say($"overlap census: unresolved={unresolved} found={foundCount}");
             if (unresolved > 0) { Finish(false, unresolved + " unresolved label overlaps"); yield break; }
+
+            // --airship-map-clip=S (with --airship-map-shots): S seconds (at most 20) of 60 fps frames in <shots>/clip/
+            // while the active place steps to the next found one each second, so the eased camera and labels can be
+            // watched (ffmpeg -framerate 60 -i clip/%04d.jpg; frames.csv's first line says whether to flip). Recorder:
+            // the runtime's shared FrameClip, asked for each frame right after the end of frame (lane B455's rule).
+            int clipSeconds = Math.Min(GameSettings.Int("airship-map-clip", 0), 20);
+            if (clipSeconds > 0 && shots != null)
+            {
+                string clipDir = Path.Combine(shots, "clip");
+                var clip = new Overdrive.FrameClip(clipDir, clipSeconds * 60 + 60);
+                int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                var gaps = new List<double>(clipSeconds * 60 + 60);
+                var end = new WaitForEndOfFrame();
+                int step = view.ActiveIndex;
+                double start = Now, nextStep = Now + 1.0;
+                while (Now - start < clipSeconds)
+                {
+                    if (Now >= nextStep)
+                    {
+                        nextStep = Now + 1.0;
+                        for (int k = 0; k < world.Places.Length; k++)
+                        {
+                            step = (step + 1) % world.Places.Length;
+                            if (world.Places[step].Found) { view.SetActive(step); break; }
+                        }
+                    }
+                    yield return end;
+                    clip.Frame((uint)Time.frameCount);
+                    gaps.Add(Time.unscaledDeltaTime * 1000.0);
+                }
+                double drainEnd = Now + 25.0;
+                while (clip.Pending > 0 && Now < drainEnd) yield return null;
+                clip.Close();
+                Application.targetFrameRate = wasRate;
+                QualitySettings.vSyncCount = wasVsync;
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "clip {0} frames={1} skipped={2} refused={3} pending={4} gap median={5:F1}ms p95={6:F1}ms",
+                    clipDir, clip.Frames, clip.Skipped, clip.Refused, clip.Pending, Pct(gaps, 0.5), Pct(gaps, 0.95)));
+                if (clip.Frames == 0 || clip.Refused > 0)
+                {
+                    Finish(false, $"the clip took {clip.Frames} frames and refused {clip.Refused}");
+                    yield break;
+                }
+            }
 
             // Confirm the active place: Selected state + the event the lock-step will consume.
             int expect = view.ActiveIndex;
@@ -309,6 +374,17 @@ namespace FFXU.Runtime.AirshipMap
             var copy = new List<double>(v);
             copy.Sort();
             return copy[Mathf.Clamp((int)Math.Ceiling(copy.Count * p) - 1, 0, copy.Count - 1)];
+        }
+
+        /// <summary>--airship-map-mask: hex with or without 0x, kept to the discoverable bits; null when absent or
+        /// unreadable (then the run keeps the save's own mask).</summary>
+        internal static uint? ParseMask(string? arg)
+        {
+            if (string.IsNullOrWhiteSpace(arg)) return null;
+            string s = arg!.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            if (!uint.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint m)) return null;
+            return m & FfxGame.AirshipDiscoverableMask;
         }
 
         private static bool Ready() =>

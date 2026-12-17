@@ -114,11 +114,14 @@ namespace FFXU.Runtime.AirshipMap
             // Only the NavMap room draws Spira; any other room's meshes would make a "map" of that room.
             int room = GameHost.Instance is { Started: true } h && h.View.Current is { } s ? s.World.Map : -1;
             var parts = room == NavMapRoom ? StateView3D.Instance?.MapParts : null;
+            int used = 0, points = 0;
             if (parts != null && parts.Count > 0)
             {
-                var points = new List<Vector3>(8192);
-                CollectPartPoints(parts, points);
-                if (AirshipMapWorld.SampleHeightfield(points, GridN, SeaFrac, out float[] sampled, out float sampledSea))
+                var list = new List<Vector3>(8192);
+                used = CollectPartPoints(parts, list);
+                points = list.Count;
+                // The board square, not the points' own range: the places are laid out on it (FieldToUv).
+                if (AirshipMapWorld.SampleBoard(list, GridN, SeaFrac, out float[] sampled, out float sampledSea))
                 {
                     heights = sampled;
                     sea = sampledSea;
@@ -136,17 +139,41 @@ namespace FFXU.Runtime.AirshipMap
                 world.SeaLevel = SeaFrac;
                 world.FromGame = false;
             }
+            int onLand = SearchPlacesOnLand(world, out int searched);
             Debug.Log("ffx airship-map: terrain source=" + (world.FromGame ? "game" : "procedural-fallback")
-                + " room=" + room + " parts=" + (parts?.Count ?? 0)
+                + " room=" + room + " parts=" + (parts?.Count ?? 0) + " terrain-parts=" + used + " points=" + points
+                + " frame=board x 0..80 z -80..0 search-places-on-land=" + onLand + "/" + searched
                 + " places=" + places.Length + " mask=0x" + mask.ToString("x3"));
             return world;
         }
 
-        /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage,
-        /// neither the sky dome/skirts nor the small ship/arrow pieces.</summary>
-        internal static void CollectPartPoints(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into)
+        /// <summary>
+        /// How many of the Search places (the ones with a measured position; the password rows have stand-ins) sit
+        /// above the sea on this world's heights. On the game's terrain it shows that places and land share a frame:
+        /// a mirrored or shifted frame drops them into the sea.
+        /// </summary>
+        internal static int SearchPlacesOnLand(AirshipMapWorld world, out int searched)
+        {
+            searched = 0;
+            int onLand = 0;
+            var places = world.Places;
+            for (int i = 0; i < Destinations.Length && places != null && i < places.Length; i++)
+            {
+                if (Destinations[i].IsPassword) continue;
+                searched++;
+                Vector2 uv = places[i].Uv;
+                if (world.HeightAt(uv.x, uv.y) > world.SeaLevel) onLand++;
+            }
+            return onLand;
+        }
+
+        /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage, with relief
+        /// (<see cref="AirshipMapWorld.IsTerrainPart"/>: not the flat board or sea planes), neither the sky dome/skirts
+        /// nor the small ship/arrow pieces. Returns how many parts gave points.</summary>
+        internal static int CollectPartPoints(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into)
         {
             var verts = new List<Vector3>(1024);
+            int used = 0;
             for (int i = 0; i < parts.Count; i++)
             {
                 ClassicLibrary.Part part = parts[i];
@@ -156,14 +183,17 @@ namespace FFXU.Runtime.AirshipMap
                 Bounds b = r.bounds;
                 float extent = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (!float.IsFinite(extent) || extent < MinPartExtent || extent > MaxPartExtent) continue;
+                if (!AirshipMapWorld.IsTerrainPart(b)) continue;
                 verts.Clear();
                 part.Mesh.GetVertices(verts);
                 if (verts.Count == 0) continue;
                 var m = r.transform.localToWorldMatrix;
-                int step = Mathf.Max(1, verts.Count / 4096);
+                int step = Mathf.Max(1, verts.Count / 32768);
                 for (int v = 0; v < verts.Count; v += step)
                     into.Add(m.MultiplyPoint3x4(verts[v]));
+                used++;
             }
+            return used;
         }
 
         /// <summary>Step-2 probe: one log line per stage part (number, readable, enabled, vertex count, world bounds),

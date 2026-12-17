@@ -70,28 +70,67 @@ namespace FFXU.Runtime.AirshipMap
         {
             heights = new float[0];
             seaLevel = seaFrac;
-            if (points == null || points.Count == 0 || gridN < 4) return false;
-            float minX = float.MaxValue, maxX = float.MinValue;
-            float minY = float.MaxValue, maxY = float.MinValue;
-            float minZ = float.MaxValue, maxZ = float.MinValue;
-            int usable = 0;
+            if (!PointsRange(points, out Rect range)) return false;
+            return SampleHeightfield(points, range, gridN, seaFrac, out heights, out seaLevel);
+        }
+
+        /// <summary>
+        /// The live read: Spira's land sampled on the game's 80-square board, the frame the places are laid out in
+        /// (<see cref="AirshipMapMath.SearchToUv"/>). Framing on the points' own range instead put the land in one corner
+        /// and the labels over the sea (B463a live run 382, before this fix).
+        /// </summary>
+        public static bool SampleBoard(IReadOnlyList<Vector3> points, int gridN, float seaFrac,
+            out float[] heights, out float seaLevel)
+            => SampleHeightfield(points, AirshipMapMath.BoardFrame, gridN, seaFrac, out heights, out seaLevel);
+
+        /// <summary>The x/z range of the finite points (Rect x = field x, Rect y = field z); false with none.</summary>
+        public static bool PointsRange(IReadOnlyList<Vector3>? points, out Rect range)
+        {
+            range = default;
+            if (points == null) return false;
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
             for (int i = 0; i < points.Count; i++)
             {
                 Vector3 p = points[i];
                 if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) continue;
-                usable++;
                 minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
-                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
                 minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z);
             }
-            float spanX = maxX - minX, spanY = maxY - minY, spanZ = maxZ - minZ;
-            if (usable < 8 || spanX < 1e-3f || spanZ < 1e-3f || spanY < 1e-3f) return false;
+            if (minX > maxX) return false;
+            range = Rect.MinMaxRect(minX, minZ, maxX, maxZ);
+            return true;
+        }
+
+        /// <summary>
+        /// As above, over a fixed field-space frame (x → u from <c>frame.xMin</c>, z → v from <c>frame.yMin</c>) instead
+        /// of the points' own range, so the heights share the frame the places are laid out in (the game's 80-square
+        /// board, <see cref="AirshipMapMath.FieldToUv"/>). Points outside the frame are left out.
+        /// </summary>
+        public static bool SampleHeightfield(IReadOnlyList<Vector3> points, Rect frame, int gridN, float seaFrac,
+            out float[] heights, out float seaLevel)
+        {
+            heights = new float[0];
+            seaLevel = seaFrac;
+            if (points == null || points.Count == 0 || gridN < 4) return false;
+            float minX = frame.xMin, minZ = frame.yMin, spanX = frame.width, spanZ = frame.height;
+            if (!(spanX >= 1e-3f) || !(spanZ >= 1e-3f)) return false;
+            float minY = float.MaxValue, maxY = float.MinValue;
+            int usable = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                Vector3 p = points[i];
+                if (!InFrame(p, frame)) continue;
+                usable++;
+                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+            }
+            float spanY = maxY - minY;
+            if (usable < 8 || spanY < 1e-3f) return false;
             var grid = new float[gridN * gridN];
             var seen = new bool[gridN * gridN];
             for (int i = 0; i < points.Count; i++)
             {
                 Vector3 p = points[i];
-                if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) continue;
+                if (!InFrame(p, frame)) continue;
                 int cx = Mathf.Clamp((int)((p.x - minX) / spanX * gridN), 0, gridN - 1);
                 int cy = Mathf.Clamp((int)((p.z - minZ) / spanZ * gridN), 0, gridN - 1);
                 int cell = cy * gridN + cx;
@@ -104,6 +143,26 @@ namespace FFXU.Runtime.AirshipMap
             heights = grid;
             return true;
         }
+
+        private static bool InFrame(Vector3 p, Rect frame)
+            => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z)
+               && p.x >= frame.xMin && p.x <= frame.xMax && p.z >= frame.yMin && p.z <= frame.yMax;
+
+        /// <summary>
+        /// True for a part with relief (Spira's land), false for a flat plane: under map 382 the game draws the land
+        /// over two planes, the 80-square board and a wider sea at y = -2 (B463a probe: y extent 2 / 0 / 0). A plane
+        /// sampled as terrain would read as land at a fixed height, and the wider one would stretch the frame.
+        /// </summary>
+        public static bool IsTerrainPart(Bounds b)
+        {
+            Vector3 s = b.size;
+            if (!float.IsFinite(s.x) || !float.IsFinite(s.y) || !float.IsFinite(s.z)) return false;
+            float wide = Mathf.Max(s.x, s.z);
+            return wide > 0f && s.y >= FlatFrac * wide;
+        }
+
+        /// <summary>A part whose height is under this share of its width is a plane, not terrain.</summary>
+        public const float FlatFrac = 0.01f;
 
         /// <summary>
         /// Sparse vertices leave empty cells inside the land (a pit at every gap). Each pass fills an empty cell
@@ -396,9 +455,30 @@ namespace FFXU.Runtime.AirshipMap
         public static Vector2 WorldToUv(Vector3 p, float mapSize)
             => new Vector2(p.x / mapSize + 0.5f, p.z / mapSize + 0.5f);
 
-        /// <summary>Search display coordinate → unit-square uv. The game's display square is 0..80 on both axes
-        /// (measured bound used by the Search triggers; see METHOD.md open points).</summary>
-        public static Vector2 SearchToUv(int x, int y) => new Vector2(Mathf.Clamp01(x / 80f), Mathf.Clamp01(y / 80f));
+        /// <summary>Side of the game's world-map board under map 382, in field units: x 0..80, z -80..0
+        /// (B463a probe: the board plane's bounds; the Search display shows X = |x|, Y = |z|).</summary>
+        public const float BoardSize = 80f;
+
+        /// <summary>The board square in field x/z (Rect x = field x, Rect y = field z), the frame of every uv.</summary>
+        public static Rect BoardFrame => new Rect(0f, -BoardSize, BoardSize, BoardSize);
+
+        /// <summary>Field x/z on the board → unit-square uv: u east with x, v north with z (the heightfield's frame).</summary>
+        public static Vector2 FieldToUv(float x, float z)
+            => new Vector2(Mathf.Clamp01(x / BoardSize), Mathf.Clamp01((z + BoardSize) / BoardSize));
+
+        /// <summary>Search display coordinate → unit-square uv, in the same frame as the terrain: the display
+        /// shows X = |x| and Y = |z| of a board point (z is negative on the board), so Y grows southwards.</summary>
+        public static Vector2 SearchToUv(int x, int y) => FieldToUv(x, -y);
+
+        /// <summary>
+        /// Mouse hover: the place under the pointer, but only when the pointer has moved since the last frame. A
+        /// resting pointer keeps the hover the keys, the pad or a test gave, instead of snapping it back every frame.
+        /// </summary>
+        public static int PointerHover(Vector2 pointer, Vector2? lastPointer, int current, int underPointer)
+        {
+            if (lastPointer.HasValue && (pointer - lastPointer.Value).sqrMagnitude < 0.25f) return current;
+            return underPointer;
+        }
     }
 
     /// <summary>One label's eased runtime state (values approach their per-state targets, never pop).</summary>
