@@ -293,6 +293,14 @@ namespace FFXU.Runtime.RoomMap
         // and the room's own parts (solid and layered) whose bounds contain the leaked point
         internal (float Bottom, float Top) FogRangeForChecks => (_fogBottomY, _fogTopY);
 
+        /// <summary>
+        /// Lane B501: the reveal mask the shader's lookup samples (smooth 128² remastered, classic 64² classic)
+        /// plus its rect, so the census leak diagnostic can CPU-sample the same reveal the GPU saw at a leaked
+        /// fragment. Bytes are null before the first mask build; the smooth bytes hold the settled reveal.
+        /// </summary>
+        internal (byte[]? Smooth, byte[]? Classic, Vector4 Rect, bool ClassicLook) FogMaskForChecks
+            => (_fogSmoothBytes, _fogClassicBytes, _fogRect, _fogClassicLook);
+
         internal string? CensusPartAt(Vector3 world)
         {
             string? names = null;

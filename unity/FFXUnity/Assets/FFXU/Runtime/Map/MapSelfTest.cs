@@ -1123,7 +1123,28 @@ namespace FFXU.Runtime.RoomMap
                 {
                     var invView = cView.inverse;
                     var fogRange = renderer.FogRangeForChecks;
+                    var (smoothMask, classicMask, maskRect, classicLook) = renderer.FogMaskForChecks;
                     var names = new StringBuilder();
+                    // CPU-side twin of MapCommon.hlsl's MapFogReveal: the same saturate + clamp sample the GPU
+                    // does, so a leaked fragment's reveal can be compared against what its lookup returned
+                    static float CensusRevealSample(byte[]? mask, int n, bool bilinear, Vector4 rect, float wx, float wz)
+                    {
+                        if (mask == null || n <= 0) return -1f;
+                        float u = Mathf.Clamp01((wx - rect.x) * rect.z), v = Mathf.Clamp01((rect.y - wz) * rect.z);
+                        if (!bilinear)
+                            return mask[Mathf.Clamp((int)(v * n), 0, n - 1) * n + Mathf.Clamp((int)(u * n), 0, n - 1)] / 255f;
+                        float fx = Mathf.Clamp(u * n - .5f, 0f, n - 1f), fy = Mathf.Clamp(v * n - .5f, 0f, n - 1f);
+                        int x0 = (int)fx, y0 = (int)fy, x1 = Mathf.Min(x0 + 1, n - 1), y1 = Mathf.Min(y0 + 1, n - 1);
+                        float tx = fx - x0, ty = fy - y0;
+                        return (Mathf.Lerp(mask[y0 * n + x0], mask[y0 * n + x1], tx) * (1f - ty)
+                            + Mathf.Lerp(mask[y1 * n + x0], mask[y1 * n + x1], tx) * ty) / 255f;
+                    }
+                    byte[]? revealMask = classicLook ? classicMask : smoothMask;
+                    int revealN = classicLook ? MapFog.GridSize : MapFog.SmoothSize;
+                    // which unprojection candidate is in front of the census camera: the mirror ambiguity makes
+                    // both land on the pixel, but only one can have been rasterised
+                    var camEye = new Vector3(invView.m03, invView.m13, invView.m23);
+                    var camFwd = -new Vector3(invView.m02, invView.m12, invView.m22);
                     for (int k = 0; k < leakIdx.Count; k++)
                     {
                         int i = leakIdx[k];
@@ -1142,7 +1163,11 @@ namespace FFXU.Runtime.RoomMap
                             + $" fogY=[{fogRange.Bottom:F1},{fogRange.Top:F1}]"
                             + $" part={renderer.CensusPartAt(wp) ?? renderer.CensusPartAt(wpAlt) ?? "none"}"
                             + $" near={renderer.CensusNearestPart(wp) ?? renderer.CensusNearestPart(wpAlt) ?? "none"}"
-                            + $" fogRect=({cRect.x:F1},{cRect.y:F1})");
+                            + $" fogRect=({cRect.x:F1},{cRect.y:F1})"
+                            + $" fogA={a1[i].a:F3} curd={a1[i].b:F1}"
+                            + $" front={(Vector3.Dot((Vector3)wp - camEye, camFwd) > 0f ? "W" : "-")}{(Vector3.Dot((Vector3)wpAlt - camEye, camFwd) > 0f ? "A" : "-")}"
+                            + $" rev=({CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wp.x, wp.z):F3}"
+                            + $"/{CensusRevealSample(revealMask, revealN, !classicLook, maskRect, wpAlt.x, wpAlt.z):F3})");
                     }
                     Debug.Log($"ffx map fog census: {leaks} leak(s) at:{names}\n  bounds: {renderer.CensusBoundsReport()}");
                 }
