@@ -126,6 +126,45 @@ else if (refused) SetStatus(why);
             Assert.That(holds.HeldBy(other), Is.True, "the other owner's hold stands");
         }
 
+        /// <summary>
+        /// Review of lane B520: the take-back through the real <see cref="FFXU.Runtime.GameHost.HoldPause(object, bool, out
+        /// bool)"/>, not a re-play of it. The host is a bare component whose game is not running (no native game: every
+        /// pause is refused). Before the lane the refused owner stayed counted until its holder let go by itself, so a
+        /// holder that forgot left FFXU believing the game was held; now the host drops it in the same call, the answer
+        /// still says refused, and a hold taken again is asked of the game again.
+        /// </summary>
+        [Test]
+        public void TheHostDropsARefusedHoldInTheSameCall()
+        {
+            var game = new FFXU.Interop.FfxGame(false);
+            try
+            {
+                var host = FrameCall.Bare<FFXU.Runtime.GameHost>();
+                FrameCall.Set(host, "_pausers", new FFXU.Runtime.PauseHolds());
+                FrameCall.Set(host, "<Game>k__BackingField", game);
+                FrameCall.Set(host, "<Started>k__BackingField", true);
+                var owner = new object();
+
+                Assert.That(game.SetPaused(true), Is.False, "the control: a game that is not running refuses to pause");
+                bool changed = host.HoldPause(owner, true, out bool refused);
+                Assert.That(refused, Is.True, "the game refused the hold");
+                Assert.That(changed, Is.True, "the ask is answered as a change (the take-back is the host's own doing)");
+                Assert.That(host.PauseHolds.HeldBy(owner), Is.False, "the refused owner is not left counted");
+                Assert.That(host.PauseHolds.Held, Is.False, "nothing is held");
+                Assert.That(host.PauseHolds.Others(null), Is.Empty, "the status line would name nobody");
+
+                // asked again (P once more): a fresh ask of the game, refused and dropped the same way
+                Assert.That(host.HoldPause(owner, true, out refused), Is.True, "a second ask is a change again");
+                Assert.That(refused, Is.True, "and refused again");
+                Assert.That(host.PauseHolds.Held, Is.False, "and not counted");
+
+                // letting go of what is not held changes nothing and is no error
+                Assert.That(host.HoldPause(owner, false, out refused), Is.False, "nothing to let go");
+                Assert.That(refused, Is.False, "the game is not asked");
+            }
+            finally { game.Dispose(); }
+        }
+
         /// <summary>The code of a C# file: comments, strings and character literals blanked, line for line the same
         /// (the braces of an interpolated string's holes are code and stay). Copied from FloatSortGuardTests.</summary>
         private static string CodeOnly(string source) => new Lexer(source).Run();

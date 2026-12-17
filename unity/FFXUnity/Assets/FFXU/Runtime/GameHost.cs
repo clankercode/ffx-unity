@@ -628,9 +628,11 @@ namespace FFXU.Runtime
         internal PauseHolds PauseHolds => _pausers;
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
-        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the set of
-        /// owners changed. Every view that pauses goes through this (lane B31: F12's "Pause updates" and the room map too);
-        /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
+        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the ask
+        /// changed the set of owners (true also for a hold the game refused: the host takes that back at once, so
+        /// nothing stays counted, and <paramref name="refused"/> says it was). Every view that pauses goes through this
+        /// (lane B31: F12's "Pause updates" and the room map too); only the self-tests and benchmarks, which run alone,
+        /// call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
         // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
