@@ -2039,6 +2039,35 @@ namespace FFXU.Modding
             return n;
         }
 
+        /// <summary>Review B535: how many of the top-level drawn rows of item <paramref name="itemIndex"/>
+        /// (the item's direct children — its labels, not row buttons) sit fully inside the shown window's
+        /// bounds, 0 when it isn't drawn. An item below the window's fold counts nothing — the unfolded
+        /// fiends of lane B535 rendered below the fold of the default-height window while their item list
+        /// said "unfolded".</summary>
+        public int VisibleRowsForTest(ModWindow w, int itemIndex)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || itemIndex < 0 || itemIndex >= v.Items.Count) return 0;
+            var root = v.Root.worldBound;
+            VisualElement host = v.Items[itemIndex];
+            // a leaf item (a Text heading draws as the label itself) has no children to count: test the
+            // element itself; a row item's direct children are its labels (descendants would count each
+            // label's own inner text element too, inflating one row to many)
+            int n = 0;
+            if (host.childCount == 0)
+            {
+                var b = host.worldBound;
+                if (b.width >= 1f && b.height >= 1f && b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+                return n;
+            }
+            for (int i = 0; i < host.childCount; i++)
+            {
+                var b = host[i].worldBound;
+                if (b.width < 1f || b.height < 1f) continue;
+                if (b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+            }
+            return n;
+        }
+
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
         /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
