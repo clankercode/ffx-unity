@@ -2034,14 +2034,24 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
-- Mode `region` (lane B473, mod API 41; no `--battle`): `--selftest-capture-helper=region --devsave=N --mods --assume-focus` writes the mod's
-  *Region window* setting on as Settings › Mods writes it; in the field the window **Captures here** must list the room's region's arena fiends
-  with captured/needed counts (the log line names them; picture `TAG.png`, default `region.png`), go with the setting off and come back with the
-  same rows, and the mod must hold no update or frame handler.
+- `capture-helper`'s `Region window` (lane B473, mod API 41) moved to FFXU's bundled `arena-helper` as its *Arena window* (lane B506, mod API 45):
+  the host turns the Arena window on once for a player who had the Region window on, and takes the dead key out of capture-helper's saved settings.
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
   `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
   from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
+
+`--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
+[--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
+(copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
+dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the Species and Creations tabs switching, and the
+first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
+Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
+Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
+first room's checks): S seconds each of the mode's setting off, on, off, on with the usual work/render/GPU stats. Both
+modes end with a PASS line naming the sizes and the counter's titles.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
@@ -2258,6 +2268,15 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 - `--picker-closeup=MODEL` (lane B247), with `--selftest-party-picker --picker-shots=DIR`: in the pictures that member's
   cell is drawn close on the hips (a garment and the legs it hangs over) instead of the whole body; the rest of the
   picker as the player sees it.
+  That close-up is 2.4x the whole body and crops the head and shoulders, so it shows a garment, not how the member
+  is sized beside the others.
+- `--picker-yaw=DEG` (review B511), with `--selftest-party-picker --picker-shots=DIR`: every member's cell camera is turned DEG
+  degrees more about its figure in the pictures (180: from behind, where a dress's train hangs). The player's picker has no
+  such turn: the stage draws every figure from the front.
+- The chooser's figures are on one frame (review B511, the owner's report of 12-18 02:35): one camera distance for every
+  member and one floor line for their feet, so a short character is drawn shorter than a tall one, not as tall.
+  `--picker-models` checks it with a `frame` line (`ffx picker models: <step>: frame N figures, ...`): every figure on
+  that distance, none over 1.3x the median height, none with its feet or head outside its cell; the run fails otherwise.
 - `--picker-hurt` (optional `--picker-battle=F,G,N`, lane B285), with `--selftest-party-picker`: runs a quick battle at 4×
   to hurt one ally below 50% HP (`picker-hp-low`) and one at or below 25% HP (`picker-hp-critical`), returns via the game's
   win, opens the Status picker, captures both looks, and verifies the live HP classes on the cards.

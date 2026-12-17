@@ -3278,6 +3278,20 @@ swaying and turning; the hips' root turns alone and stops where its joints hold 
 of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
 simulated sway, to compare. On land nothing changes.
 
+### 468. B499 save-editor-3: the Save Editor's gear page (weapons, armour, auto-abilities)
+Build: the first build with B499. Esc › Mods › Save Editor › Equipment & Auto-Abilities: pick an equipped weapon with
+free ability slots and open an empty slot. An ability the piece already has shows as "Slot N", greyed, and pressing it
+says "already on the piece". Pick another ability, save in game and reload that save: the ability is still there and
+the wearer's stats look right. Clear slot 1 on a piece with two abilities: the list still names the second; the
+slot-count tabs refuse a count below that slot. Close each Save Editor window once: it closes on the first press.
+
+### 469. B522 urn-helper-2: the Magic Urn helper keeps the right urn after the first pick
+Build: the first build with B522. Settings › Mods: turn on "Allow cheat mods", then Magic Urn helper (1.1.0). In the
+Cavern of the Stolen Fayth urn fight a gold RIGHT badge sits over the urn to hit next and a light-blue TARGET badge
+over the urn under your cursor. Hit the badged urn: RIGHT moves to the next un-hit urn (the real urn first, then the
+lowest copy) and goes once only the trap is left. Leave the fight: nothing stays. In any other fight (Evrae's too) and
+on the field there is no badge from this mod. Switching the mod on mid-fight shows both badges at once.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
