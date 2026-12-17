@@ -57,8 +57,8 @@ namespace FFXU.Modding
         public const int MaxTableColumns = 8, MaxTableRows = 64;
 
         private readonly ModPartyProgress[] _party = new ModPartyProgress[ModPartyProgress.Members];
-        private readonly Dictionary<(string Mod, string Id), (float X, float Y)> _remembered =
-            new Dictionary<(string Mod, string Id), (float X, float Y)>();
+        private readonly Dictionary<(string Mod, string Id), (float X, float Y, float W, float H)> _remembered =
+            new Dictionary<(string Mod, string Id), (float X, float Y, float W, float H)>();
         private readonly List<(string Mod, string Id)> _forgotten = new List<(string Mod, string Id)>();
         private bool _partyLoaded;
         private ulong _partyStamp;
@@ -374,8 +374,13 @@ namespace FFXU.Modding
         private void RememberPlace(string modId, string id, float x, float y)
         {
             var key = (modId, id);
-            if (_remembered.TryGetValue(key, out var was) && Math.Abs(was.X - x) < 0.01f && Math.Abs(was.Y - y) < 0.01f) return;
-            _remembered[key] = (x, y);
+            if (_remembered.TryGetValue(key, out var was))
+            {
+                if (Math.Abs(was.X - x) < 0.01f && Math.Abs(was.Y - y) < 0.01f) return;
+                _remembered[key] = (x, y, was.W, was.H); // the size stays; only the place moved (lane B506)
+                return;
+            }
+            _remembered[key] = (x, y, 0f, 0f);
         }
 
         private bool RememberedPlace(string modId, string id, out float x, out float y)
@@ -383,6 +388,32 @@ namespace FFXU.Modding
             if (_remembered.TryGetValue((modId, id), out var place)) { x = place.X; y = place.Y; return true; }
             x = 0f;
             y = 0f;
+            return false;
+        }
+
+        /// <summary>Lane B506 (API 45): a resizable window's remembered size, beside its remembered place.</summary>
+        private void RememberSize(string modId, string id, float w, float h)
+        {
+            var key = (modId, id);
+            if (_remembered.TryGetValue(key, out var was))
+            {
+                if (Math.Abs(was.W - w) < 0.01f && Math.Abs(was.H - h) < 0.01f) return;
+                _remembered[key] = (was.X, was.Y, w, h); // the place stays; only the size moved
+                return;
+            }
+            _remembered[key] = (0f, 0f, w, h);
+        }
+
+        private bool RememberedSize(string modId, string id, out float w, out float h)
+        {
+            if (_remembered.TryGetValue((modId, id), out var place) && place.W > 0f && place.H > 0f)
+            {
+                w = place.W;
+                h = place.H;
+                return true;
+            }
+            w = 0f;
+            h = 0f;
             return false;
         }
 

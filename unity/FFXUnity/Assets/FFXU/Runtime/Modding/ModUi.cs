@@ -185,8 +185,22 @@ namespace FFXU.Modding
         public float DragX, DragY;
         internal bool HasDragPosAsked;
         internal float DragPosAskedX, DragPosAskedY;
-        /// <summary>API 28: optional maximum window height (clamped to viewport).</summary>
+        /// <summary>API 28: optional maximum window height (clamped to viewport). API 45: a resizable window's
+        /// maximum height too (the grip stops there), so the one field keeps one meaning.</summary>
         public float MaxHeight;
+        /// <summary>
+        /// API 45 (lane B506): a grip at the lower right corner resizes the window by drag (a mouse tool; keyboard and
+        /// pad players keep the spec's size). Needs a title, a window that is not bare and one that does not follow a
+        /// battler. Its minimum and maximum are <see cref="MinWidth"/>/<see cref="MinHeight"/> and
+        /// <see cref="MaxWidth"/>/<see cref="MaxHeight"/>.
+        /// </summary>
+        public bool Resizable;
+        public float MinWidth, MinHeight, MaxWidth;
+        /// <summary>API 45: the player has resized the window; its size in layer-local UI pixels is here.</summary>
+        public bool HasSize;
+        public float SizeW, SizeH;
+        internal bool HasSizeAsked;
+        internal float SizeAskedW, SizeAskedH;
         internal DynValue OnMove;
         /// <summary>API 35 (lane B422): an [×] at the right end of the title bar closes the window (as <c>ffxu.ui.close</c>
         /// does) and then calls <see cref="OnClose"/>. Needs a title; never on a bare window.</summary>

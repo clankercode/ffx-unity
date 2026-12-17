@@ -172,6 +172,10 @@ namespace FFXU.Modding
         private bool _roomKnown, _tried, _pending;
         private int[] _monsters = new int[0];
         private IDictionary<int, string>? _names;
+        // Lane B506: the name table last pushed into state.ArenaNames (its reference changes when a read brings
+        // another language's table), with the list version it was pushed under — so names fill once, not per frame.
+        private IDictionary<int, string>? _namesUsed;
+        private int _namesVersion;
 
         /// <param name="run">Runs one read and gives its task (the thread pool; the tests hold the answers back).</param>
         public ArenaRegionTracker(Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>>? run = null)
@@ -200,6 +204,7 @@ namespace FFXU.Modding
                 _tried = false;
                 _monsters = new int[0];
                 _names = null;
+                _namesUsed = null;
             }
             if (map > 0 && !_roomKnown && !_tried && _task == null)
             {
@@ -215,9 +220,64 @@ namespace FFXU.Modding
                     _roomKnown = true;
                     _monsters = read.Monsters ?? new int[0];
                     _names = read.Names;
+                    if (_names == null) _namesUsed = null; // a "no names this time" answer must not leave a stale pushed-table claim
                 }
             }
             Resolve(state);
+            FillNames(state);
+        }
+
+        /// <summary>
+        /// API 45 (lane B506): every arena list row's fiend name into <see cref="ModState.ArenaNames"/>, from the
+        /// reader's whole-language name table and the list's own monsters — once per table and per list read, not per
+        /// frame. A table the list's version moved for (or a read bringing a new table — the reader keeps the old one
+        /// when a room's read fails, so the reference alone does not say) refreshes the region's names too, even when
+        /// the list rows did not change: their fallbacks (<c>m123</c>) must follow. Any change makes one
+        /// <c>arena_region_changed</c> due, in a region or out of one — the region window's lists rebuild on it.
+        /// </summary>
+        private void FillNames(ModState state)
+        {
+            if (_names == null || (_namesUsed == _names && _namesVersion == state.ArenaMonstersVersion)) return;
+            _namesUsed = _names;
+            _namesVersion = state.ArenaMonstersVersion;
+            var names = state.ArenaNames;
+            bool changed = false;
+            for (int row = 0; row < names.Length; row++)
+            {
+                string name = NameOf(state, row, "");
+                if (names[row] == name) continue;
+                names[row] = name;
+                changed = true;
+            }
+            if (changed)
+            {
+                state.ArenaNamesVersion++;
+                _pending = true;
+            }
+            if (!state.ArenaRegionKnown) return;
+            var regionNames = state.ArenaRegionNames;
+            var rows = state.ArenaRegionRows;
+            bool regionChanged = false;
+            for (int i = 0; i < rows.Count && i < regionNames.Count; i++)
+            {
+                string name = NameOf(state, rows[i], "m" + (rows[i] < state.ArenaMonsters.Length ? state.ArenaMonsters[rows[i]] : 0));
+                if (regionNames[i] == name) continue;
+                regionNames[i] = name;
+                regionChanged = true;
+            }
+            if (regionChanged)
+            {
+                state.ArenaRegionVersion++;
+                _pending = true;
+            }
+        }
+
+        /// <summary>The name of the list row <paramref name="row"/> from the name table, or <paramref name="fallback"/>.</summary>
+        private string NameOf(ModState state, int row, string fallback)
+        {
+            int id = row >= 0 && row < state.ArenaMonsters.Length ? state.ArenaMonsters[row] : 0;
+            if (id <= 0) return fallback;
+            return _names != null && _names.TryGetValue(id, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : fallback;
         }
 
         /// <summary>Forgets the room and makes the region unknown (mods off, or no mod asks for API 41).</summary>
@@ -230,6 +290,7 @@ namespace FFXU.Modding
             _tried = false;
             _monsters = new int[0];
             _names = null;
+            _namesUsed = null;
             state.ArenaRegionKnown = false;
             state.ArenaRegionArea = 0;
             state.ArenaRegionRows.Clear();
@@ -296,7 +357,8 @@ namespace FFXU.Modding
                 var found = new int[monsters.Count];
                 monsters.CopyTo(found);
                 read.Monsters = found;
-                if (found.Length > 0) read.Names = Names(gameDir, modsDir, language);
+                // Lane B506: always, not only when this room has fiends — the whole list's names fill ffxu.state.arena.names
+                read.Names = Names(gameDir, modsDir, language);
                 read.Ok = true;
             }
             catch (Exception)
