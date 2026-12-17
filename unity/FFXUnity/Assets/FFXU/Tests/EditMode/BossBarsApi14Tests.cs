@@ -2721,7 +2721,7 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
 
                 // A character the font cannot take: asked for once, then never again.
                 wm.Text = "中Form";
-                for (int f = 0; f < 4; f++) view.WarmWatermarkFonts(); // the first asks for it; the last logs the report
+                for (int f = 0; f < 4; f++) view.WarmWatermarkFonts(); // the first asks for it; the last finds nothing to do
                 Assert.That(ModFontRegistry.WatermarkCharacterReady("cinzel", '中'), Is.True, "nothing to warm for it now");
                 if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
                 long alloc = Allocations.LeastBytes(() =>
@@ -3141,14 +3141,49 @@ end)";
             view.Dispose();
         }
 
-        // Item 3: the probes and the per-watermark log lines are diagnostics; off by default, behind --watermark-probe.
+        // Item 3: the probes and the watermark's log lines are diagnostics, behind --watermark-probe: off by default,
+        // on with the flag, read from the player's command line as --no-watermark-prepare is. Without it a watermark's
+        // warm-up, preparation and first draw write nothing to the log. (The recorders themselves start in play mode
+        // only: that half is the player's, shown by a run with the flag.)
         [Test]
-        public void TheWatermarkProbesExistOnlyWhenAskedFor()
+        public void TheWatermarkDiagnosticsComeOnlyWithTheProbeFlag()
         {
             Assert.That(ModHudView.WatermarkProbeFlag, Is.EqualTo("watermark-probe"));
-            Assert.That(ModHudView.WatermarkProbeEnabled, Is.False, "off by default: no recorders, no log lines in the player");
-            Assert.That(ModHudView.WatermarkProbeEnabledForTest(true), Is.True, "on with the flag");
-            Assert.That(ModHudView.WatermarkProbeEnabledForTest(false), Is.False, "off without it");
+            Assert.That(FFXU.Runtime.GameSettings.HasFlag(new[] { "FFXU", "--watermark-probe", "--mods" }, ModHudView.WatermarkProbeFlag), Is.True,
+                "--watermark-probe on the command line turns the diagnostics on");
+            Assert.That(FFXU.Runtime.GameSettings.HasFlag(new[] { "FFXU", "--watermark-probes", "--no-watermark-prepare" }, ModHudView.WatermarkProbeFlag),
+                Is.False, "another flag does not");
+            Assert.That(ModHudView.WatermarkProbeEnabled, Is.False, "off by default: no such flag on the editor's command line");
+
+            var lines = new List<string>();
+            Application.LogCallback take = (message, trace, type) => lines.Add(message);
+            ModHudView view = null;
+            Application.logMessageReceived += take;
+            try
+            {
+                ModFontRegistry.ClearCache();
+                WriteMod("wm-quiet", 14, WatermarkWarmMod);
+                SetBattleState(0u);
+                var host = CreateHost();
+                Assert.That(host.Find("wm-quiet").Running, Is.True, host.Find("wm-quiet").Error);
+                view = new ModHudView(host);
+                view.AttachForTest(new VisualElement(), 1280f, 720f);
+                var wm = host.HudTexts[0];
+                wm.Opacity = 0f;
+                double t = 1.0;
+                TickFrames(view, ref t, 60, 1280f, 720f); // the warm-up, then the preparation
+                Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "the warm-up and the preparation ran");
+                wm.Opacity = 0.28f;
+                TickFrames(view, ref t, 40, 1280f, 720f); // the first real draw, and the frames a probe would report on
+                Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.True, "the watermark is drawn");
+            }
+            finally
+            {
+                Application.logMessageReceived -= take;
+                view?.Dispose();
+            }
+            Assert.That(lines.FindAll(l => l != null && l.Contains("ffx mod-hud")), Is.Empty,
+                "no warm-up report and no probe line without the flag (got: " + string.Join(" | ", lines) + ")");
         }
 
         // Item 5: the gate's patience is bounded by frames since a word first asked, even if it asks on and off in a

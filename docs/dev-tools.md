@@ -2056,16 +2056,18 @@ and checks:
   +N`, the frame the HUD placed the word on; ten frames from that one, each `+k work <ms> gap <ms> alloc <B>` (a
   frame's gap and bytes are sampled in the row after its work); `watermark glyphs added by draws since the capture
   began N`, 0 when the HUD warmed the watermark's font first; then mean, p95, p99 and median of the settled 1x hold.
-  Whenever a mod declares a watermark, the HUD also logs `ffx mod-hud: frame N: watermark font warmed: ...` (the
-  characters and slices the warm-up took, their time, the font asset's time and bytes) and two probe lines:
-  `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first drawn after its
-  preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the main-thread recorder's
-  next 14 rows, the lengths of that frame and the eight after it, and the managed bytes allocated over those nine
-  frames. A preparation waits for three quiet frames (each at most 20 ms; 90 frames at most), because its frame is the
-  label's first blurred draw and a battle's first frames are long for the game's own reasons; its line ends
-  `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the preparations (the font
-  is still warmed), so that the two frames can be compared without them; the first line then reads
-  `watermark label not prepared (--no-watermark-prepare)`.
+  With `--watermark-probe` on the command line (lane B521: off by default, then no recorder is started and none of
+  these lines is written), whenever a mod declares a watermark the HUD also logs `ffx mod-hud: frame N: watermark
+  font warmed: ...` (the characters and slices the warm-up took, their time, the font asset's time and bytes) and two
+  probe lines: `watermark label prepared: ...` for the frame that drew the label unseen and `watermark label first
+  drawn after its preparation: ...` for its first real draw, each with the HUD's own code time and bytes, the
+  main-thread recorder's next 14 rows, the lengths of that frame and the eight after it, and the managed bytes
+  allocated over those nine frames. A preparation waits for three quiet frames (each at most 20 ms), because its
+  frame is the label's first blurred draw and a battle's first frames are long for the game's own reasons; it waits
+  90 rendered frames at most, counted from the frame the word first asked whether or not it asks on each of them, and
+  its line ends `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the
+  preparations (the font is still warmed), so that the two frames can be compared without them; the first line then
+  reads `watermark label not prepared (--no-watermark-prepare)`.
 - `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
   [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
   two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the

@@ -25,18 +25,20 @@ namespace FFXU.Modding
         // - Every frame from the declaration it adds a few of the characters the watermark can draw to its font asset:
         //   the text as declared, then its upper- and lower-case forms (a mod may switch `uppercase`), then the digits
         //   and thousands comma of a count. Each character is tried once: the asset keeps it, or it is remembered as
-        //   one the asset cannot take (a fallback font draws it). So a warm text costs its characters' table lookups
-        //   per frame and allocates nothing. A draw that still finds a character missing (the watermark showed before
+        //   one the asset cannot take (a fallback font draws it). So a text is scanned, one table lookup per character, on each
+        //   frame until every character is ready; from then on its per-text flag ends the scan (lane B521), and nothing in it
+        //   allocates. A draw that still finds a character missing (the watermark showed before
         //   its warm-up ended) adds the text's missing characters at once, as before, and the boss-bars self-test
         //   prints how many (ModFontRegistry.WatermarkCharactersAddedOnDraw).
         // - Once the font is warm, it draws the watermark once, unseen (WatermarkPrepareOpacity), in the place and at
         //   the size it will have, on a quiet frame (WatermarkPrepareGate: the battle's first frames are long for the
         //   game's own reasons, and this frame is the label's first blurred draw). That frame makes the label, lays its nine texts out and draws the blur filter for the
         //   first time. The first real draw then takes that same label (PlaceLabel prefers the one prepared for the
-        //   word) and changes only its opacity. Once per font and text; a watermark that is drawn is never prepared.
-        // When a warm-up has gone quiet the view logs what it took, and the frame of a preparation and the frame of the
-        // label's first real draw are each timed for their own line (--no-watermark-prepare skips the preparations, to
-        // compare).
+        //   word) and changes only its opacity. Once per font, text and count; a watermark that is drawn is never prepared.
+        // - Diagnostics are off unless the player asks for them with --watermark-probe (lane B521). With it a warm-up
+        //   that has gone quiet logs what it took, and the frame of a preparation and the frame of the label's first real
+        //   draw are each timed for their own line. Without it no recorder is started and no line is written.
+        //   (--no-watermark-prepare skips the preparations, to compare.)
 
         /// <summary>
         /// Main-thread time one frame's warm-up may take after its first character; a frame with a character to add
@@ -80,10 +82,10 @@ namespace FFXU.Modding
         // (it was drawn for real, or is gone) does not leave its wait behind for the next word
         private bool _gateAsked;
 
-        /// <summary>Lane B521 (item 3): --watermark-probe turns the preparation/first-draw probes and their log lines on.</summary>
+        /// <summary>Lane B521 (item 3): --watermark-probe turns the preparation/first-draw probes and the watermark
+        /// log lines on; without it they are off, and nothing of them runs.</summary>
         public const string WatermarkProbeFlag = "watermark-probe";
         public static bool WatermarkProbeEnabled { get; } = GameSettings.Flag(WatermarkProbeFlag);
-        public static bool WatermarkProbeEnabledForTest(bool asked) => asked;
 
         /// <summary>The command-line switch that leaves every watermark's label to its first real draw.</summary>
         public const string NoWatermarkPrepareFlag = "no-watermark-prepare";
