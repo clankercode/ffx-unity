@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
@@ -511,7 +512,7 @@ namespace FFXU.Modding
                 }
                 call.WaitLeft = call.Wait.Frames;
             }
-            catch (InterpreterException e) { Fail(call, Message(e), e.DecoratedMessage ?? e.Message); }
+            catch (InterpreterException e) { Fail(call, Message(e), Trace(call.Mod?.Script, e)); }
             catch (Exception e) { Fail(call, e.GetType().Name + ": " + e.Message, e.ToString()); }
         }
 
@@ -529,11 +530,43 @@ namespace FFXU.Modding
         private static string Message(InterpreterException e) =>
             string.IsNullOrEmpty(e.DecoratedMessage) ? e.Message : e.DecoratedMessage;
 
+        /// <summary>
+        /// An error with its Lua position and the call stack it was raised on, as debug.traceback
+        /// prints it (the interpreter hands the stack over with the exception; a compile error or a
+        /// budget stop has none). Bounded: <see cref="MaxTraceFrames"/> frames, then how many more.
+        /// </summary>
+        internal static string Trace(Script script, InterpreterException e)
+        {
+            string head = EvalJson.Cut(Message(e), MaxErrorChars);
+            var stack = e.CallStack;
+            if (stack == null || stack.Count == 0) return head;
+            var sb = new StringBuilder(head).Append("\nstack traceback:");
+            int shown = 0;
+            foreach (var frame in stack)
+            {
+                if (shown == MaxTraceFrames)
+                {
+                    sb.Append("\n\t... (").Append(stack.Count - shown).Append(" more)");
+                    break;
+                }
+                string name = frame.Name ?? (frame.RetAddress < 0 ? "main chunk" : "?");
+                if (name != "main chunk" && name != "?") name = "function '" + name + "'";
+                string where = frame.Location != null && script != null ? frame.Location.FormatLocation(script) : "[unknown]";
+                sb.Append("\n\t").Append(where).Append(": in ").Append(name);
+                shown++;
+            }
+            return EvalJson.Cut(sb.ToString(), MaxTraceChars);
+        }
+
+        /// <summary>Frames of a Lua call stack a traceback shows; the most an error, and a traceback, may be long.</summary>
+        internal const int MaxTraceFrames = 64, MaxErrorChars = EvalJson.MaxString, MaxTraceChars = 4 * EvalJson.MaxString;
+
         private void Fail(EvalCall call, string error, string traceback)
         {
             call.Result.Ok = false;
-            call.Result.Error = error;
-            call.Result.Traceback = string.IsNullOrEmpty(traceback) ? error : traceback;
+            // Bounded like a reply's strings: the message is the script's own, the stack can be deep.
+            call.Result.Error = EvalJson.Cut(error, MaxErrorChars);
+            call.Result.Traceback = EvalJson.Cut(string.IsNullOrEmpty(traceback) ? error : traceback, MaxTraceChars);
             Finish(call);
         }
 

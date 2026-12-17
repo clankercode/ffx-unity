@@ -318,8 +318,11 @@ namespace FFXU.Modding
             }
         }
 
-        private static string truncate(string s) =>
-            s != null && s.Length > MaxString ? s.Substring(0, MaxString) + "...(truncated)" : s ?? "";
+        private static string truncate(string s) => Cut(s, MaxString);
+
+        /// <summary>A string no longer than <paramref name="max"/> characters; a longer one says it was cut.</summary>
+        internal static string Cut(string s, int max) =>
+            s != null && s.Length > max ? s.Substring(0, max) + "...(truncated)" : s ?? "";
 
         public static string NumberJson(double d)
         {

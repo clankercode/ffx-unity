@@ -163,10 +163,15 @@ namespace FFXU.Modding
             }
         }
 
-        /// <summary>Removes <paramref name="path"/> if it is there; a file that cannot be removed is left alone.</summary>
+        /// <summary>
+        /// Removes <paramref name="path"/> if it is there: a file, or a link itself, whole or dangling (a
+        /// stale one under a reply's temporary name would otherwise turn that reply away for good).
+        /// One that cannot be removed is left alone.
+        /// </summary>
         internal static void TryDelete(string path)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
+            try { File.Delete(path); } // nothing there is fine; a directory is never removed (refused, caught)
+            catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
 
@@ -325,7 +330,12 @@ namespace FFXU.Modding
             if (json == null) return;
             _lastActivity = now;
             var req = LuaEvalFiles.Parse(json);
-            if (req == null) return;
+            if (req == null)
+            {
+                // Nothing to answer: its id is not known to be right, so no reply is named after it.
+                Debug.LogWarning("ffx lua-eval: a request that did not parse was dropped");
+                return;
+            }
             if (req.Cmd.Length != 0)
             {
                 HandleCommand(req);
@@ -352,8 +362,10 @@ namespace FFXU.Modding
         {
             if (req.Cmd != "quit")
             {
+                // The reply is bounded like any other: the command's name is the request's own text.
                 if (LuaEvalFiles.ValidId(req.Id))
-                    WriteAtomic(RespPath(req.Id), EvalJson.WrapError("eval: unknown cmd '" + req.Cmd + "'", "eval: unknown cmd", new List<string>(), 0, 0));
+                    WriteAtomic(RespPath(req.Id), EvalJson.WrapError("eval: unknown cmd '" + EvalJson.Cut(req.Cmd, 256) + "'",
+                        "eval: unknown cmd", new List<string>(), 0, 0));
                 return;
             }
             // A call that is still waiting ends now with the reason; the player then quits.
@@ -478,10 +490,16 @@ namespace FFXU.Modding
             }
             catch (Exception e)
             {
+                // Not the script's doing (the host's): its message and stack go back whole up to the caps.
                 _active = null;
-                WriteAtomic(path, EvalJson.WrapError(e.GetType().Name + ": " + e.Message, e.ToString(), new List<string>(), 0, 0));
+                WriteAtomic(path, HostError(e, new List<string>(), 0, 0));
             }
         }
+
+        /// <summary>An unexpected host exception as a reply: bounded like a script's error and traceback.</summary>
+        private static string HostError(Exception e, IReadOnlyList<string> log, int frames, double ms) =>
+            EvalJson.WrapError(EvalJson.Cut(e.GetType().Name + ": " + e.Message, EvalSession.MaxErrorChars),
+                EvalJson.Cut(e.ToString(), EvalSession.MaxTraceChars), log, frames, ms);
 
         /// <summary>
         /// One slice of the call in flight. Before each later slice the host state is read again,
@@ -504,8 +522,7 @@ namespace FFXU.Modding
             {
                 // Not expected (Step catches its own): the call is over whatever it was doing.
                 _session?.Abort(call, e.GetType().Name + ": " + e.Message);
-                WriteAtomic(RespPath(call.Id), EvalJson.WrapError(e.GetType().Name + ": " + e.Message, e.ToString(),
-                    call.Result.Log, call.Frames, call.Result.Ms));
+                WriteAtomic(RespPath(call.Id), HostError(e, call.Result.Log, call.Frames, call.Result.Ms));
             }
             finally { if (call.Done) _active = null; }
         }

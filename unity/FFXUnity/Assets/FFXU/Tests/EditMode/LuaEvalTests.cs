@@ -183,6 +183,34 @@ namespace FFXU.Tests
             StringAssert.Contains("no events", task.Error);
         }
 
+        [Test]
+        public void ANormalModNeverGetsTheDevTable()
+        {
+            // The same host and loader a player has: what a mod's sandbox holds is checked in the mod's own
+            // script, before and after an eval call that has ffxu.dev (it is set on the eval Mod alone, and
+            // that Mod is never on the host's list).
+            string folder = Path.Combine(_dir, "plain-mod");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "mod.toml"),
+                "id = \"plain-mod\"\nname = \"Plain\"\nversion = \"1\"\napi = " + ModManifest.CurrentApi + "\n");
+            File.WriteAllText(Path.Combine(folder, "main.lua"), "return 1");
+            var host = Host();
+            host.LoadAll(_dir);
+            var mod = host.Find("plain-mod");
+            Assert.That(mod, Is.Not.Null, "the mod loaded through the normal loader");
+            Assert.That(mod.Script.DoString("return type(ffxu.state)").String, Is.EqualTo("table"), "its sandbox is the mod sandbox");
+
+            Assert.That(mod.Script.DoString("return type(ffxu.dev)").String, Is.EqualTo("nil"), "no ffxu.dev for a mod");
+            var session = NoMemory(host);
+            var r = session.Run("return type(ffxu.dev) .. ':' .. type(ffxu.dev.wait)", 200, 1000);
+            Assert.That(r.Ok, Is.True, r.Error);
+            Assert.That(r.ValueJson, Is.EqualTo("\"table:function\""), "the eval call has it");
+            Assert.That(host.Find(ModHost.EvalModId), Is.Null, "and is still not a mod on the host");
+            Assert.That(host.Mods.Count, Is.EqualTo(1));
+            Assert.That(mod.Script.DoString("return type(ffxu.dev)").String, Is.EqualTo("nil"), "nor after the call");
+            Assert.That(_services.Errors, Is.Empty);
+        }
+
         // ---- review (B530): one slice a frame -------------------------------------------------------------------
 
         private static EvalSession NoMemory(ModHost host) =>
@@ -337,6 +365,27 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AStaleHalfWrittenFileGoesEvenWhenItIsADanglingLink()
+        {
+            if (!EvalChannelFiles.Available) Assert.Ignore("the hardened channel calls need libc (Linux)");
+            string link = Path.Combine(_dir, "resp-probe.json.tmp");
+            Assert.That(MakeSymlink(Path.Combine(_dir, "not-there"), link), Is.EqualTo(0), "symlink(2) failed");
+            Assert.That(File.Exists(link), Is.False, "a dangling link is invisible to File.Exists");
+            LuaEvalFiles.TryDelete(link);
+            Assert.That(SymlinkThere(link), Is.False, "the link itself goes: under a reply's temporary name it would turn that reply away for good");
+
+            string whole = Path.Combine(_dir, "resp-probe.json");
+            File.WriteAllText(whole, "{}");
+            Assert.That(MakeSymlink(whole, link), Is.EqualTo(0), "symlink(2) failed");
+            LuaEvalFiles.TryDelete(link);
+            Assert.That(SymlinkThere(link), Is.False, "a link to a real file goes too");
+            Assert.That(File.ReadAllText(whole), Is.EqualTo("{}"), "what it points at stays");
+            LuaEvalFiles.TryDelete(whole);
+            Assert.That(File.Exists(whole), Is.False, "a stale file");
+            Assert.DoesNotThrow(() => LuaEvalFiles.TryDelete(whole), "nothing there is fine");
+        }
+
+        [Test]
         public void ReleaseBuildCompilesTheChannelOutAndTheServerNeverWaits()
         {
             string server = Source("FFXU/Runtime/Modding/LuaEvalServer.cs");
@@ -356,6 +405,11 @@ namespace FFXU.Tests
             Assert.That(server + eval, Does.Not.Contain("RequestResults("), "the eval takes no answer from the request queue (lane B456's rule)");
             Assert.That(server, Does.Not.Contain("Thread.Sleep"), "a waiting script never holds a frame");
             Assert.That(server, Does.Not.Contain(".Step(1)"), "a wait never advances a paused game: ffxu.dev.step(n) does, on request");
+            // One slice a frame: LateUpdate pumps the call once and gives the frame back while it is
+            // unfinished (the lane's first wait looped, and slept, inside the frame).
+            string flat = server.Replace("\r\n", "\n");
+            StringAssert.Contains("Pump(now);\n                if (_active != null) return;", flat);
+            Assert.That(Regex.Matches(flat, @"\bPump\(now\)").Count, Is.EqualTo(2), "from LateUpdate, and once for a request's first frame");
         }
 
         [Test]
@@ -366,7 +420,6 @@ namespace FFXU.Tests
             Assert.That(boom.Ok, Is.False);
             StringAssert.Contains("eval:(1,", boom.Error);
             StringAssert.Contains("probe-boom", boom.Error);
-            Assert.That(boom.Traceback, Is.Not.Empty);
             Assert.That(boom.ValueJson, Is.EqualTo("null"));
             var syntax = session.Run("return 1 +", 200, 1000);
             Assert.That(syntax.Ok, Is.False);
@@ -374,6 +427,28 @@ namespace FFXU.Tests
             string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms);
             StringAssert.StartsWith("{\"ok\":false,\"error\":", json);
             StringAssert.Contains("\"traceback\":", json);
+
+            // The traceback is the Lua call stack the error was raised on (as debug.traceback prints
+            // it), not the message twice: one line a frame, the chunk included.
+            var nested = session.Run("local function inner() error('nested-boom') end\nlocal function outer() inner() end\nouter()", 2000, 5000);
+            Assert.That(nested.Ok, Is.False);
+            Assert.That(nested.Error, Does.StartWith("eval:(1,"), "the error says where it was raised");
+            Assert.That(nested.Traceback, Does.StartWith(nested.Error), "the traceback starts with the error itself");
+            StringAssert.Contains("stack traceback:", nested.Traceback);
+            StringAssert.Contains("main chunk", nested.Traceback, "the chunk is a frame");
+            Assert.That(Regex.Matches(nested.Traceback, @"eval:\(1,\d+\): in ").Count, Is.GreaterThanOrEqualTo(3),
+                "inner, outer and the chunk: one line a frame");
+
+            // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
+            var longError = session.Run("error(string.rep('x', 20000))", 2000, 5000);
+            Assert.That(longError.Ok, Is.False);
+            Assert.That(longError.Error.Length, Is.LessThanOrEqualTo(EvalSession.MaxErrorChars + 32));
+            StringAssert.EndsWith("...(truncated)", longError.Error);
+            var deep = session.Run("local function f(n) if n == 0 then error('deep-boom') end return f(n - 1) end\nreturn f(200)", 2000, 5000);
+            Assert.That(deep.Ok, Is.False);
+            Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(EvalSession.MaxTraceChars + 32));
+            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(EvalSession.MaxTraceFrames), "exactly the cap's frames");
+            StringAssert.Contains("more)", deep.Traceback, "the frames past the cap are counted, not listed");
         }
 
         [Test]
