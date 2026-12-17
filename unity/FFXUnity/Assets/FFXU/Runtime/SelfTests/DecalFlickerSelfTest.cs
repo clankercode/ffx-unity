@@ -96,10 +96,13 @@ namespace FFXU.Runtime
         private float _boomLength; // the orbit's radius at the run's zoom (CameraModes.Third: leader height x boom heights x zoom)
         /// <summary>The glyph disc's radius, world units (the diamond is ≈3.2×1.9 units at its wall).</summary>
         internal const float DiscRadius = 2f;
-        /// <summary>The diamond's centre in the owner snapshot's frame, viewport units (bbox 632–823 ×
-        /// 700–811 of 1861×1024), its distance along the owner camera's ray (measured 31 units), and the
-        /// world point that yields (round 5, both trees).</summary>
-        internal const float GlyphVpX = 0.391f, GlyphVpY = 0.263f, GlyphDist = 31f;
+        /// <summary>Round 5, owner mode (the game camera at the owner's eye, vertical fov 31°): the glyph's bbox in the
+        /// probe's own capture was x 632–823, y 700–811 of 1861×1024. The capture's rows count from the bottom, so its
+        /// centre is viewport (0.391, 0.738); the 0.263 this line used to carry is the top-down reading. The 31 units
+        /// along the ray are the fallback OwnerMode takes where no collider answers, not a measured distance. Kept for
+        /// the record: nothing reads these; third mode masks with the world point set in ThirdClipPinned, which is on
+        /// that ray (review 2026-12-17 checked it against the pose).</summary>
+        internal const float GlyphVpX = 0.391f, GlyphVpY = 0.738f, GlyphDist = 31f;
         private double _deadline;
         private bool _done;
         private readonly StringBuilder _rows = new(), _summary = new(), _booms = new();
