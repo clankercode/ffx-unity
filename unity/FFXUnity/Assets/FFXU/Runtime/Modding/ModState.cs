@@ -207,6 +207,13 @@ namespace FFXU.Modding
         public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
         public int ArenaMonstersVersion;
         /// <summary>
+        /// API 45 (lane B506): every arena list row's fiend name in the running language, by the list's row ("" while
+        /// that row has no monster or the names are not read yet). <see cref="ArenaNamesVersion"/> moves when the
+        /// names changed (once the list is read, and on a language change).
+        /// </summary>
+        public readonly string[] ArenaNames = new string[FFXU.Interop.FfxGame.CaptureRows];
+        public int ArenaNamesVersion;
+        /// <summary>
         /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
         /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest
         /// area (2..14; 0 outside regions with arena fiends). <see cref="ArenaRegionKnown"/> once the room's

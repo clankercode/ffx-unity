@@ -31,10 +31,17 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal VisualElement Root, Body;
+            /// <summary>Lane B506 (API 45): whether the body was swapped to a scroll view (a resizable window's
+            /// one). The body element itself is then the scroll's content container — a plain VisualElement — so
+            /// the type cannot be tested again; the swap state lives here.</summary>
+            internal bool BodyIsScroll;
             internal Label Title;
             /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
             internal FoldMark.Mark FoldMark;
             internal WindowDrag.Controller Drag;
+            /// <summary>Lane B506 (API 45): the resize grip of a resizable window and its controller.</summary>
+            internal VisualElement Grip;
+            internal WindowResize.Controller Resize;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
             internal Button Close;
             /// <summary>Lane B422: a table built this frame measures its text once more the next frame (styles resolve with the first layout).</summary>
@@ -244,7 +251,7 @@ namespace FFXU.Modding
                 }
                 if (want)
                 {
-                    if (w.HasDragPos || w.MaxHeight > 0f) ClampDraggedOrHeight(v);
+                    if (w.HasDragPos || w.MaxHeight > 0f || w.HasSize) ClampDraggedOrHeight(v);
                     if (w.AvoidHud && !w.HasDragPos)
                     {
                         AvoidAnchored(v, battle);
@@ -425,6 +432,7 @@ namespace FFXU.Modding
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
                 if (_draggingView != null && _draggingView.Window == w) { _draggingView = null; SyncHover(); }
                 _views[w].Drag?.Dispose();
+                _views[w].Resize?.Dispose();
                 _views[w].Root.RemoveFromHierarchy();
                 _views[w].Pin?.RemoveFromHierarchy();
                 _views.Remove(w);
@@ -487,6 +495,7 @@ namespace FFXU.Modding
                             ApplyFold(v);
                         });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
+                    v.BodyIsScroll = false;
                     v.Root.Add(v.Body);
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
@@ -598,14 +607,31 @@ namespace FFXU.Modding
             v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
             ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, v.FrameOpaque);
             v.FrameClassic = _classic;
-            st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
-            if (w.MaxHeight > 0f)
+            if (w.HasSize)
             {
-                float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
-                st.maxHeight = cap;
+                // Lane B506 (API 45): the player's size, with the window's minimum and maximum and the layer's room
+                // re-checked here (the remembered size itself stays: a bigger screen brings it back whole)
+                float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, layer != null && layer.layout.width > 40f ? layer.layout.width - 24f : 1600f);
+                float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, layer != null && layer.layout.height > 40f ? layer.layout.height - 24f : 1200f);
+                st.width = w.SizeW;
+                st.height = w.SizeH;
+                st.maxWidth = Math.Max(capW, w.MinWidth);
+                st.maxHeight = Math.Max(capH, w.MinHeight);
                 v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
             }
-            else st.maxHeight = new StyleLength(StyleKeyword.None);
+            else
+            {
+                // back to the spec's size (the frame applied it above; a size the grip dropped returns here too)
+                st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
+                st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
+                if (w.MaxHeight > 0f)
+                {
+                    float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
+                    st.maxHeight = cap;
+                    v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
+                }
+                else st.maxHeight = new StyleLength(StyleKeyword.None);
+            }
             st.overflow = Overflow.Hidden;
             if (w.Style == ModWindowStyle.Blitz)
             {
@@ -630,8 +656,17 @@ namespace FFXU.Modding
                 if (v.Close.parent != v.Root) v.Root.Add(v.Close);
             }
             else if (v.Close != null) v.Close.RemoveFromHierarchy();
-            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable ? PickingMode.Position : PickingMode.Ignore;
+            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable || w.Resizable ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
+            // Lane B506 (API 45): a resizable window's body is a scroll view, so its content lays out to the size a
+            // player drags it to (a list scrolls when it does not fit); the plain flow for the windows that were.
+            if (v.BodyIsScroll != w.Resizable) SwapBody(v, w.Resizable);
+            if (w.Resizable)
+            {
+                if (v.Grip == null) MakeGrip(v);
+                if (v.Grip.parent != v.Root) v.Root.Add(v.Grip);
+            }
+            else if (v.Grip != null && v.Grip.parent != null) v.Grip.RemoveFromHierarchy();
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
             {
@@ -817,6 +852,110 @@ namespace FFXU.Modding
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
+        // ---- resize (lane B506, API 45) --------------------------------------------------------------------------------
+
+        /// <summary>The grip's faint corner mark, so a mouse player sees where to grab.</summary>
+        private static readonly Color GripEdge = new Color32(177, 220, 204, 90);
+
+        /// <summary>The body of a resizable window is a vertical scroll view; the others keep the plain flow.</summary>
+        private static ScrollView MakeScroll()
+        {
+            var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-body-scroll" };
+            scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            scroll.mouseWheelScrollSize = 28f;
+            scroll.style.flexGrow = 1;
+            scroll.style.flexShrink = 1;
+            scroll.style.minHeight = 0;
+            scroll.contentContainer.style.paddingLeft = 0;
+            scroll.contentContainer.style.paddingRight = 0;
+            scroll.contentContainer.style.paddingTop = 0;
+            scroll.contentContainer.style.paddingBottom = 0;
+            return scroll;
+        }
+
+        /// <summary>Swaps the body container, keeping every element in its order (a resize is mouse-only, so a swap
+        /// happens at most once a spec change; the items come with it).</summary>
+        private void SwapBody(View v, bool scroll)
+        {
+            var old = v.Body;
+            // the element that sits in the root: a scroll body's container lives under the scroll's viewport, so the
+            // holder is the body's ancestor in the root, not the body itself
+            var oldHolder = old;
+            while (oldHolder.parent != null && oldHolder.parent != v.Root) oldHolder = oldHolder.parent;
+            int at = v.Root.IndexOf(oldHolder);
+            VisualElement next = scroll ? MakeScroll() : new VisualElement { pickingMode = PickingMode.Ignore };
+            if (oldHolder.parent == v.Root) v.Root.Remove(oldHolder);
+            if (at < 0) v.Root.Add(next); else v.Root.Insert(at, next);
+            v.Body = scroll ? ((ScrollView)next).contentContainer : next;
+            v.BodyIsScroll = scroll;
+            for (int i = 0; i < v.Items.Count; i++) v.Body.Add(v.Items[i]);
+            if (v.Window != null) v.Window.Dirty = true;
+        }
+
+        /// <summary>The grip at the window's lower right corner; its drag is the title's, with sizes in place of positions.</summary>
+        private void MakeGrip(View v)
+        {
+            var grip = new VisualElement { name = "mod-window-resize", pickingMode = PickingMode.Position };
+            grip.style.position = Position.Absolute;
+            grip.style.right = 2;
+            grip.style.bottom = 2;
+            grip.style.width = 14;
+            grip.style.height = 14;
+            grip.style.borderTopWidth = 7;
+            grip.style.borderLeftWidth = 7;
+            grip.style.borderTopColor = GripEdge;
+            grip.style.borderLeftColor = GripEdge;
+            v.Grip = grip;
+            v.Resize = WindowResize.Attach(
+                grip,
+                v.Root,
+                () => v.Window != null ? LayerFor(v.Window) : null,
+                () => v.Window != null && v.Window.Resizable,
+                () => { var w = v.Window; return w != null ? new Vector2(w.MinWidth, w.MinHeight) : new Vector2(96f, 64f); },
+                () =>
+                {
+                    var w = v.Window;
+                    return w != null
+                        ? new Vector2(w.MaxWidth > 0f ? w.MaxWidth : 1600f, w.MaxHeight > 0f ? w.MaxHeight : 1200f)
+                        : new Vector2(1600f, 1200f);
+                },
+                () => ResizeAvail(v),
+                size => ApplyResized(v, size),
+                size =>
+                {
+                    ApplyResized(v, size);
+                    if (v.Window != null) _host.WindowResized(v.Window, size.x, size.y);
+                });
+        }
+
+        /// <summary>Applies a size from the grip (or a test) to the window and its element; the caps are re-checked by
+        /// <see cref="Layout"/> and <see cref="ClampDraggedOrHeight"/> (the remembered size itself keeps, so a bigger
+        /// screen brings the window back whole).</summary>
+        private static void ApplyResized(View v, Vector2 size)
+        {
+            var w = v.Window;
+            if (w == null) return;
+            w.HasSize = true;
+            w.SizeW = size.x;
+            w.SizeH = size.y;
+            v.Root.style.width = size.x;
+            v.Root.style.height = size.y;
+        }
+
+        /// <summary>The room the window still has in its layer: the layer minus its top-left corner and the margin.</summary>
+        private Vector2 ResizeAvail(View v)
+        {
+            var layer = LayerFor(v.Window);
+            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+            var wb = v.Root.worldBound;
+            if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && wb.width > 1f)
+                return WindowResize.Available(layerSize, layer.WorldToLocal(new Vector2(wb.x, wb.y)), 8f);
+            var w = v.Window;
+            if (w != null && w.HasDragPos) return WindowResize.Available(layerSize, new Vector2(w.DragX, w.DragY), 8f);
+            return WindowResize.Available(layerSize, Vector2.zero, 8f);
+        }
+
         private void ClampDraggedOrHeight(View v)
         {
             var w = v.Window;
@@ -830,6 +969,15 @@ namespace FFXU.Modding
             if (!layerChanged && !winChanged) return;
             v.ClampedLayerSize = layerSize;
             if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
+            if (layerChanged && w.HasSize)
+            {
+                // Lane B506: the screen shrank under a resized window — the styles re-clamp so it stays whole; the
+                // remembered size itself keeps, so a bigger screen brings it back
+                float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, Math.Max(80f, layerSize.x - 24f));
+                float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, Math.Max(80f, layerSize.y - 24f));
+                if (Mathf.Abs(v.Root.style.maxWidth.value.value - Math.Max(capW, w.MinWidth)) > 0.5f) v.Root.style.maxWidth = Math.Max(capW, w.MinWidth);
+                if (Mathf.Abs(v.Root.style.maxHeight.value.value - Math.Max(capH, w.MinHeight)) > 0.5f) v.Root.style.maxHeight = Math.Max(capH, w.MinHeight);
+            }
             if (layerChanged && w.MaxHeight > 0f)
             {
                 float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
@@ -874,6 +1022,26 @@ namespace FFXU.Modding
             w.DragY = next.y;
             WindowDrag.ApplyTopLeft(v.Root, next);
             _host.WindowMoved(w, next.x, next.y);
+            return true;
+        }
+
+        /// <summary>EditMode &amp; live self-tests (lane B506): resizes <paramref name="w"/> to <paramref name="tw"/> × <paramref name="th"/>
+        /// through <see cref="WindowResize"/> clamping (min/max/layer), like a grip drag. Saves the size when the
+        /// window remembers, as a grip drop does.</summary>
+        public bool ResizeWindowForTest(ModWindow w, float tw, float th)
+        {
+            if (w == null || !w.Resizable || !_views.TryGetValue(w, out var v)) return false;
+            var min = new Vector2(Mathf.Max(16f, w.MinWidth), Mathf.Max(16f, w.MinHeight));
+            var max = new Vector2(
+                Mathf.Max(min.x, w.MaxWidth > 0f ? w.MaxWidth : WindowResize.DefaultMaxWidth),
+                Mathf.Max(min.y, w.MaxHeight > 0f ? w.MaxHeight : WindowResize.DefaultMaxHeight));
+            var avail = ResizeAvail(v);
+            Vector2 cur = new Vector2(
+                v.Root.layout.width > 1f ? v.Root.layout.width : w.Width,
+                v.Root.layout.height > 1f ? v.Root.layout.height : (w.Height > 0f ? w.Height : min.y));
+            Vector2 next = WindowResize.Step(cur, Vector2.zero, new Vector2(tw - cur.x, th - cur.y), min, max, avail);
+            ApplyResized(v, next);
+            _host.WindowResized(w, next.x, next.y);
             return true;
         }
 

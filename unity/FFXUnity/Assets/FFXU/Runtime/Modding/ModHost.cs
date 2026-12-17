@@ -624,6 +624,8 @@ end";
             if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
             // API 41 (lane B473): the arena list's monsters and the room's region, set into ffxu.state before it is wrapped
             if (m.Manifest.Api >= 41) Api41Tables(m);
+            // API 45 (lane B506): every list row's fiend name, set into ffxu.state.arena before it is wrapped
+            if (m.Manifest.Api >= 45) Api45Tables(m);
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -1110,6 +1112,7 @@ end";
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
             StopApi41(m); // lane B473
+            StopApi45(m); // lane B506
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1205,6 +1208,7 @@ end";
             if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 31) PushState31(m, all);
             if (m.Manifest.Api >= 41) PushState41(m, all); // lane B473 (39 is another lane's)
+            if (m.Manifest.Api >= 45) PushState45(m, all); // lane B506
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

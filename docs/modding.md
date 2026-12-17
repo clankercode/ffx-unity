@@ -2185,6 +2185,60 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 45
+
+`api = 45` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 44 stays; a mod at `api = 44` or lower sees
+none of the API 45 additions. (API 41 is lane B473's, mods-requests-2; 42 is lane B485's, jecht-sphere-ten.)
+
+### Resizable mod windows (`ffxu.ui.window`)
+
+`resizable = true` in the window's table lets the player drag the window's lower right corner to set its size. A window
+that asks for it needs a title, and to be neither a `bare` window nor a battler follower (`follow`) — the same shape the
+`[×]` needs; anything else is refused when the window is made. The resize is mouse-only: keyboard and pad sizing stays
+with the game's own menus.
+
+| Spec field | What it does |
+| --- | --- |
+| `resizable = true` | the grip at the window's lower right corner (a faint 14×14 mark) drags the size; the body becomes a scroll view, so the content lays out to the dragged size and a list that no longer fits scrolls |
+| `min_width` / `min_height` | the smallest size, in UI pixels (96×64 at least, whatever the spec says; the numbers must be numbers and `min` must not be over `max`) |
+| `max_width` / `max_height` | the largest size (1600×1200 at most; `max_height = 0` stays API 28's "no cap") |
+
+The size is saved with the position (`remember = true`) and comes back when the window reopens, and a changed ask
+(`size_w` / `size_h`, like `drag_x` / `drag_y`) wins over the remembered one. The clamping is the same at every step:
+never smaller than `min`, never bigger than `max` or the screen, at the current UI scale; a screen that shrunk under a
+resized window keeps the whole window in view (its styles re-clamp) while the remembered size itself stays, so a bigger
+screen brings it back whole. Re-asking the window without `resizable` drops the player's size and returns it to its
+spec's.
+
+```lua
+-- a fiend list the player can widen, at least 200 wide
+ffxu.ui.window('fiends', {
+  title = 'Fiends', anchor = 'top_left', width = 240, height = 200, draggable = true, remember = true,
+  resizable = true, min_width = 200, min_height = 120, max_width = 600,
+  items = { { 'list', rows = {}, max_height = 160 } },
+})
+```
+
+### `ffxu.state.arena.names`: every list row's fiend name
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.names[1..139]` | read-only: the kernel's name of the arena list row's own fiend, in the player's text language ("Ragora"), `""` for a row without a fiend or before the list was read; writing is refused. A row's `m123` fallback (API 41's `arena_region`) is only when the name table could not be read. |
+
+The names come with API 41's one-per-room read: the reader loads the whole language's monster-name table (the enemy
+editor's own read, kept from room to room) and every list row's name fills from it, so the names are there from the
+first room read on. A language change or a list read refreshes them, and the region's fiends (`ffxu.state.arena_region`
+'s `fiends`) follow. When the names fill or change, the `arena_region_changed` event (API 41) fires once more, so a
+window's lists rebuild.
+
+```lua
+-- every fiend of the region, named, with its captures
+local r, names, arena = ffxu.state.arena_region, ffxu.state.arena.names, ffxu.state.arena
+for _, f in ipairs(r.fiends) do
+  print(names[f.row + 1] .. " " .. (arena.captures[f.row + 1] or 0) .. "/" .. arena.max)
+end
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
