@@ -2314,12 +2314,19 @@ if not state then ffxu.log(why) end
 `state` is read-only: `valid`, `mirror` (the Celestial Mirror is upgraded), `primers_count`, `story`, `league_wins`,
 and `groups` — one group per checklist set, each `{ id, done, total, members }` (plus extras noted below), each member
 `{ id, done, missable, region }` with a region key from the NavMap destination list. The groups: `primers` (26, four
-missable), `celestials` (7, with `half`/`full` power bits), `jecht` (10), `aeons` (8 — the five story summons carry
-`known=false`: their save bytes are not read, they are story steps, not gaps), `dark_aeons` (9, Penance included),
-`cloister` (6, Bevelle missable), `lightning` (1, `dodged`/`best` on the group), `chocobo` (4, `min`/`sec`/`tenths`),
-`cactuar` (1), `arena` (2 summary members, `seen`/`maxed` on the group), `airship` (9 found bits). `nil, why` without
-a game or a save. Native: `ffxu_completion_read` (`native/include/ffx_unity_completion.h`); the record's layout is
-asserted by both sides.
+missable), `celestials` (7: done is held, read as held | half | full because the game's held bit can stay clear after
+the half step; `half`/`full` are on the member), `jecht` (10; the tenth is done from story 1450 on, the Spring scene
+that hands it over), `aeons` (8: done is obtained, from the party save's own flags, bit 0 can be summoned and bit 4
+ever was, the two bits `MsDebugFullSummon` sets, or the save's `+0xc7b` bit for Anima, Yojimbo and the Magus Sisters,
+who count once for their three slots), `dark_aeons` (8, with `penance_unlocked` on the group: the save
+holds Penance's unlock only, set by the last Dark Aeon's exit scene — the fight leaves no flag, so Penance is never a
+member), `cloister` (6, Bevelle missable), `lightning` (1, `dodged`/`best` on the group), `chocobo` (4,
+`min`/`sec`/`tenths`), `cactuar` (1), `arena` (3: a first capture, every capturable fiend at ten, every Arena
+Creation beaten; `seen`/`maxed`/`creations` on the group), `airship` (9, API 17's catalog: the same `id` and `bit`
+as `ffxu.airship.destinations()`, so a mod joins them for the game's own names). `nil, why` without a game or a save.
+Native: `ffxu_completion_read` (`native/include/ffx_unity_completion.h`); the record's layout is asserted by both
+sides, and one native test reads the game's own 110 developer saves and checks each group's structural rules on
+every one of them (where the saves break a rule, the rule was wrong: the test documents those five cases).
 
 ### `ffxu.progress.navmap()`: the NavMap's selected destination
 
@@ -2329,8 +2336,10 @@ if nav then ffxu.log(nav.destination .. " " .. nav.region) end
 ```
 
 While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
-`map` (the room the script changes to), and `region` (a region key, "" for the two unknown destinations). Cached the
-same way; `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
+`map` (the room the script changes to), and `region` (a region key; "" for an id the list never shows — the script
+lists 25 ids, 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, and never
+12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Cached the same way;
+`nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
 ## Live reload
 
