@@ -114,12 +114,15 @@ namespace FFXU.Runtime.UI
         private VisualElement _noticeLayer, _saveNoticeBox;
         private Image _saveNoticePicture;
         private LookToast _lookToast;
+        private FreeCamToast _freeCamToast; // lane B497
         private IntroSkipHintView _introSkipHint;
         internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
         /// <summary>Lane B86: F7 look status toast (for checks).</summary>
         internal bool LookToastShown => _lookToast != null && _lookToast.Shown;
         internal string LookToastText => _lookToast != null ? _lookToast.Text : "";
         internal Rect LookToastBounds => _lookToast != null ? _lookToast.Bounds : default;
+        /// <summary>Lane B497: the free camera's toast (game paused, battle controls), for the checks.</summary>
+        internal FreeCamToast FreeCamToast => _freeCamToast;
         /// <summary>Lane B323: bottom-right intro / FMV skip hint (for self-tests and checks).</summary>
         internal IntroSkipHintView IntroSkipHint => _introSkipHint;
 
@@ -374,6 +377,7 @@ namespace FFXU.Runtime.UI
             _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
             _lookToast = new LookToast(_noticeLayer);
+            _freeCamToast = new FreeCamToast(_noticeLayer); // lane B497: under the look toast, while it holds
             _introSkipHint = new IntroSkipHintView(root);
             if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
@@ -563,6 +567,7 @@ namespace FFXU.Runtime.UI
             ApplyScale(); // review of lane B273: a resized window may fit more or less
             double uiNow = Time.realtimeSinceStartupAsDouble;
             _lookToast?.Tick(uiNow);
+            _freeCamToast?.Tick(FFXU.Runtime.Cameras.CameraModes.Instance is { } camModes ? camModes.Toast : FFXU.Runtime.Cameras.CameraModes.ToastNone);
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page
@@ -1577,6 +1582,27 @@ namespace FFXU.Runtime.UI
         {
             if (FFXU.Runtime.UI.Text.KeyRunLabel.Show(label, text)) return;
             if (label.text != text) label.text = text;
+        }
+
+        /// <summary>
+        /// Lane B509: the same for a text of FFXU's own whose keys are placed (<see cref="FFXU.Runtime.UI.Text.KeyedText"/>,
+        /// a hint: <see cref="Hint"/>), drawn as badges; one with no key is a plain label.
+        /// </summary>
+        internal static void Text(Label label, string text, int[] keySpans)
+        {
+            if (FFXU.Runtime.UI.Text.KeyRunLabel.Show(label, text, keySpans)) return;
+            if (label.text != text) label.text = text;
+        }
+
+        /// <summary>
+        /// Lane B509: a hint line of FFXU's own, written as a template (<see cref="FFXU.Runtime.UI.Text.HintLine"/>: each
+        /// key a bracketed token, <c>"[Enter] confirm  ·  [Esc] back"</c>). Its keys are named for the player's device and
+        /// bindings and drawn as badges. A text with no token is shown as it is.
+        /// </summary>
+        internal static void Hint(Label label, string template)
+        {
+            var text = FFXU.Runtime.UI.Text.HintLine.Of(template);
+            Text(label, text.Plain, text.Spans);
         }
 
         /// <summary>Lane B273: draws the game UI at the Interface scale <paramref name="setting"/> (1 = "100%"); the panel

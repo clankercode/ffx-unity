@@ -6,6 +6,7 @@ mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
+mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original soundtrack switch ABI
 mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
@@ -43,6 +44,7 @@ mod minigame; // lane B163 (small-fixes)
 mod mix; // lane B421 (mix-tracker)
 pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
+mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)
