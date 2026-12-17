@@ -746,6 +746,28 @@ namespace FFXU.Tests
             Assert.That(plan.TotalSlv, Is.EqualTo(1));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AutoFillDeclinesAnUnexpectedPriceOrRouteBeforeYes(bool wrongPrice)
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var b = m.Board;
+            for (int i = 0; i < b.LinkCount; i++) b.Links[i].Travelled = 1;
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(b)), Is.True);
+            for (int i = 0; i < 500 && b.ClassifyMode(m.Panel) != SphereGridMode.ConfirmMove; i++) m.TickOnce(driver);
+            Assert.That(b.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.ConfirmMove));
+            if (wrongPrice) b.PendingSlv++;
+            else b.Links[0].Travelled = 0;
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNotice, Does.Contain("Grid changed"));
+            Assert.That(b.ClassifyMode(m.Panel), Is.EqualTo(SphereGridMode.Browse));
+            Assert.That(b.Characters[0].Node, Is.Zero);
+            Assert.That(b.Characters[0].SlvAvail, Is.EqualTo(30));
+        }
+
         [Test]
         public void AutoFillStopWhilePausedBacksOutWithoutUsingTheSelectedSphere()
         {
