@@ -243,5 +243,25 @@ namespace FFXU.Tests.MenuModels
             }
             finally { TearDown(stage, root, mesh); }
         }
+
+        [Test]
+        public void ThePartsRuleAllocatesNothing()
+        {
+            // Review B511: the chooser, the reserve portraits and the loading pool apply the parts rule at every pose,
+            // because a member's hidden parts can change while the menu is open. It may not allocate.
+            const ulong Low = 1UL << 0 | 1UL << 4;
+            ulong lowBody = FFXU.Runtime.UI.MenuFigure.PartsMask(Low, "c001", "c101", false);
+            var masks = new ulong[5];
+            FFXU.Tests.Allocations.None("the parts rule", () =>
+            {
+                masks[0] = FFXU.Runtime.UI.MenuFigure.PartsMask(null, "c003", "c003", false);
+                masks[1] = FFXU.Runtime.UI.MenuFigure.PartsMask(1UL << 2, "c003", "c003", false);
+                masks[2] = FFXU.Runtime.UI.MenuFigure.PartsMask(1UL << 1, "c002", "c121", false);
+                masks[3] = FFXU.Runtime.UI.MenuFigure.PartsMask(0UL, "c007", "x2_c026", true);
+                masks[4] = FFXU.Runtime.UI.MenuFigure.PartsMask(Low, "c001", "c101", false);
+            });
+            Assert.That(masks, Is.EqualTo(new[] { 1UL << 1, 1UL << 2, 0UL, 0UL, lowBody }), "the rule still answers");
+        }
+
     }
 }

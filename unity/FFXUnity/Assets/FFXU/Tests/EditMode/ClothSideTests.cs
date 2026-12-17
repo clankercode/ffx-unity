@@ -1092,5 +1092,24 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
+
+        [Test]
+        public void APoseOfAMenuFigureAllocatesNothing()
+        {
+            // Review B511: the chooser, the reserve portraits and the loading pool pose their figures several times a
+            // second, and a pose steps the figure's chains. Neither may allocate.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Assert.That(figure.Chains, Is.Not.Null, "the figure has chains, so its pose steps some");
+                float t = 0f;
+                const float dt = 1f / 60f;
+                FFXU.Tests.Allocations.None("a pose of a menu figure", () => { figure.AfterPose(t); t += dt; });
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
     }
 }
