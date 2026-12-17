@@ -1230,6 +1230,25 @@ namespace FFXU.Runtime.RoomMap
                             + $" maskAt=({argX},{argY}@({argWx:F0},{argWz:F0})) maskmax={maskMaxAll:F3}");
                     }
                     Debug.Log($"ffx map fog census: {leaks} leak(s) at:{names}\n  bounds: {renderer.CensusBoundsReport()}");
+                    // the fog state each mask build and each scene render used, oldest first, plus the
+                    // current smooth bytes' hash — separates "the two passes sampled different mask
+                    // states" from "one pass sampled a mask the CPU twin cannot explain"
+                    var hist = MapRenderer.FogStateHistoryForChecks;
+                    var next = MapRenderer.FogStateNextForChecks;
+                    uint nowHash = 0;
+                    if (smoothMask != null)
+                    {
+                        nowHash = 2166136261;
+                        for (int b = 0; b < smoothMask.Length; b++) nowHash = (nowHash ^ smoothMask[b]) * 16777619;
+                    }
+                    var st = new StringBuilder();
+                    for (int h = 0; h < hist.Length; h++)
+                    {
+                        var e = hist[(next + h) % hist.Length];
+                        if (e.Version == 0 && e.Hash == 0) continue;
+                        st.Append($"\n  fog[{h}] {e.Kind} rect=({e.Rect.x:F1},{e.Rect.y:F1},{e.Rect.z:F6}) classic={e.Classic} on={e.Active} v={e.Version} hash={e.Hash:X8}");
+                    }
+                    Debug.Log($"ffx map fog census state:{st}\n  current smooth hash={nowHash:X8}");
                 }
                 result.Baseline = baseline;
                 result.Leaks = leaks;
