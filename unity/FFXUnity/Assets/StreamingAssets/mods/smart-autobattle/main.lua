@@ -34,6 +34,7 @@ local app = {
   flow_version = -1,
   dirty = {},          -- the parts asked for and not built yet
   redrawing = false,   -- the redraw task is running or queued
+  panel_pending = false, -- a panel refresh asked for in a click; done in a task (lane B523)
   load_seq = 0,        -- up by one with every profile read started: one begun before is not adopted
   loading = nil,       -- the name of the profile being read, while one is
   load_kind = nil,     -- "pick", or "replace" when the profile in use no longer exists (see rules_changed)
@@ -558,6 +559,8 @@ function app:release_turn(turn_seq, actor, sliced)
   -- A cut walk (or a slow last slice) ends this resume here: the submit, the log line and the panel
   -- refresh are the next resume's own work, so no resume carries the walk and the tail together (lane
   -- B523: on a loaded machine the tail alone took a task over its 4 ms budget and stopped the mod).
+  -- pause() yields, so on the next resume this task re-runs release_turn from the top and re-decides:
+  -- cheap, because the walk reuses the compiled terms and the gathered facts are the same turn's.
   if sliced and (cut or os.clock() - t0 >= DECIDE_SECONDS) and not pause() then return done() end
   -- Held: paused, and no Step pressed for this turn. Asked again after the walk, so a Pause pressed while a long
   -- profile was being walked holds the turn too.
@@ -628,7 +631,9 @@ function app:release_turn(turn_seq, actor, sliced)
         is_steal = is_steal,
       })
     end
-    self.ui:refresh_window(false)
+    -- The panel repaint is its own task (refresh_panel_later): this resume has already carried the walk;
+    -- a full window rebuild on top of it is what took a task over its budget on a loaded machine (B523).
+    self:refresh_panel_later()
   end
   -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
   done()
@@ -659,8 +664,24 @@ end
 function app:set_auto_revive(v)
   self.auto_revive = v == true
   ffxu.settings.auto_revive = self.auto_revive
-  self.ui:refresh_window(true)
+  self:refresh_panel_later()
   if self.auto_revive and self.held_turn_seq ~= nil and not self.paused then self:release_later() end
+end
+
+-- Ask for the battle panel to be redrawn in a task, never in the click that changed it (lane B523): the
+-- refresh builds all the panel's items and calls ffxu.ui.window, a whole window rebuild under the click's
+-- event budget; on a loaded machine it alone took the call over 4 ms, the host stopped the mod and its
+-- windows went with it. One task, coalesced: further asks while it runs are already covered by its draw.
+function app:refresh_panel_later()
+  if self.panel_pending then return end
+  self.panel_pending = true
+  local function draw()
+    self.panel_pending = false
+    self.ui:refresh_window(true)
+  end
+  if ffxu.task(draw) == true then return end
+  self.panel_pending = false
+  draw()
 end
 
 function app:toggle_pause()
@@ -668,7 +689,7 @@ function app:toggle_pause()
   sync_hold()
   self:redraw("menu")
   if not self.paused then self:release_later() end
-  self.ui:refresh_window(true)
+  self:refresh_panel_later()
 end
 
 -- One turn while paused: the turn that is open now is decided and taken (by a task, app:release_later); the
@@ -679,7 +700,7 @@ function app:step_once()
   sync_hold()
   self:redraw("menu")
   self:release_later()
-  self.ui:refresh_window(true)
+  self:refresh_panel_later()
 end
 
 local function sync_takeover()
@@ -702,7 +723,7 @@ ffxu.ui.settings({
     on_change = function(_, v)
       app.override_enabled = v == true
       sync_takeover()
-      app.ui:refresh_window(true)
+      app:refresh_panel_later()
     end,
   },
   {
