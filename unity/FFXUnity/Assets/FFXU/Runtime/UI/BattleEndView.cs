@@ -885,8 +885,9 @@ namespace FFXU.Runtime.UI
             int wonCount = 0;
             if (autoSkip && e.GearFull)
             {
+                // B536 review: only this frame's fresh read judges the skip — a count remembered from an earlier
+                // read (the last results', say) over records it no longer holds would leave the exchange on stale gear
                 wonCount = GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0;
-                if (wonCount <= 0) wonCount = _gearRecordCount;
             }
             if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, view.StolenCount, skipTap, autoSkip,
                     EquipmentMarksStore.Current, UserSettings.Current.AutoMarkGear, _gearRecords, wonCount, _wonGearName)) open = false;
@@ -3011,7 +3012,11 @@ namespace FFXU.Runtime.UI
                 // Lane B536: every spoils card the exchange does not use (<see cref="ExchangeCards"/>) goes out with
                 // gil and items: the Stolen card, a child of the spoils row, fades and slides with _normalCols, then
                 // hides; the swap itself stays animated, never a display snap
-                bool stolenShows = _stolenTotal > 0;
+                // B536 review: the fade rides the exchange column animation, so it must not re-show the card at
+                // opacity 1 when _exchange is up but no exchange columns were ever started (no held rows read):
+                // there is no cross-fade to ride, and the card hides with the other non-exchange cards, as
+                // RenderStolen already decided
+                bool stolenShows = _stolenTotal > 0 && !(_exchange && !_lastExchangeForAnim);
                 // an int key, not a string: formatting one here would allocate on every applied frame
                 int stolenKey = stolenShows ? _stolenTotal * 1001 + (int)(fadeOut * 1000f) : 0;
                 if (stolenKey != _appliedStolenKey)

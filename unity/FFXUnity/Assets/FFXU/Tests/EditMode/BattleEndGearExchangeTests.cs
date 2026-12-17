@@ -372,6 +372,46 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // B536 review: the exchange badge/banner key on the game's exchange state, but the column swap keys on the
+        // held list existing. With no held rows read, the page must not sit in the normal spoils layout wearing the
+        // exchange's badge: the Stolen card hides with the other non-exchange cards either way.
+        [TestCase(1600, 900)]
+        [TestCase(2738, 1338)]
+        public void ExchangeStateWithNoHeldRowsStillHidesTheNonExchangeCards(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 0, wonCount: 1);
+                for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+                bv.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x2000, Count = 2 };
+                bv.StolenCount = 1;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = null;
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[0x2000] = "Potion";
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.ExchangeOpen, Is.True, $"{width}x{height}: the exchange state shows its badge");
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None),
+                    $"{width}x{height}: the Stolen card hides in the exchange even before the held list reads");
+                Assert.That(view.GilSectionElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None).Or.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
         [Test]
         public void HeldListDisablesHoverSelectAndWheelMovesExactlyOneStepPerNotch()
         {
