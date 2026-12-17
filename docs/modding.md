@@ -797,11 +797,10 @@ soft ring closing in, or a net drawing shut, by its setting *Captured effect*). 
 6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed`, `captures_changed` and `battle_end`, and does no
 per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
 one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
-Mods turns it on. Since [API version 41](#api-version-41) (`api = 41`, version 1.4.0) it has a second setting,
-*Region window* (off): in the field, a small draggable window **Captures here** lists this region's arena fiends with
-captured/needed counts (`Ragora 3/10`), fiends at 10 dimmed. It hides outside regions with arena fiends. Its `[×]`
-turns *Region window* off, and Settings › Mods turns the window on again (`close_setting`). It draws on
-`arena_region_changed` and `captures_changed` only (`region.lua`).
+Mods turns it on. Its field *Region window* (API 41, version 1.4.0) moved into FFXU's arena-helper, whose Arena
+window ([API version 45](#api-version-45)) covers it: a player who had *Region window* on gets arena-helper's
+*Arena window* turned on once at the next start (the host migrates the setting; see the Arena helper below), and
+capture-helper keeps only the battle effects (version 1.5.0).
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -2102,7 +2101,8 @@ kernel's, in the player's text language (`m123` without them). The arena list's 
 once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
 
 Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
-Capture helper's *Region window* is a window on this.
+arena-helper's Arena window ([API version 45](#api-version-45)) is a window on this; its Region counter names the
+region under the minimap.
 
 ```lua
 -- name the first fiend of the region the arena does not hold 10 of
@@ -2257,6 +2257,21 @@ for area = 2, 14 do
 end
 ```
 
+### The bundled mod: Arena helper
+
+`StreamingAssets/mods/arena-helper` is FFXU's Arena window and Region counter (off by default; Settings › Mods turns
+each part on). With *Arena window* on, a resizable draggable window in the field lists the monster arena by tab:
+Regions, the thirteen Area Conquest areas with the game's own captured/total counts (`ffxu.area_progress`), the
+region the room lies in first and marked, each area's fiends with their captures once you pick one; Species, the
+Species Conquest groups the same way; Creations, the arena's own three groups. With *Region counter* on, a small
+chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 45); areas
+the keeper screens do not name (11, 13, 14) and the creations keep structural FFXU labels. Both are event-driven
+(`arena_region_changed`, `captures_changed`) plus one draw as the mod loads: no update or frame handler. The
+window's `[×]` turns its setting off (`close_setting`); its size is saved with its place (API 45's resizable +
+`remember`). A player who had capture-helper's *Region window* on gets *Arena window* turned on once at the next
+start (the host migrates the setting; the player's own arena-helper choice wins, and capture-helper's dead
+`window` key is dropped from its file so the migration runs at most once).
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2300,10 +2315,18 @@ end)
 - EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
   JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
-  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
-  capture, it hides outside such regions, its `[×]` turns the setting off and it stays away until the setting is on
-  again); `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
+  gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
+- EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 45, lane B506, arena-helper): the bundled Arena helper — the
+  Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
+  update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
+  the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
+  and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
+  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to row numbers;
+  the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
+  chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
+  Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old
+  setting, the dead key leaves capture-helper's file).
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the

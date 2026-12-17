@@ -293,6 +293,7 @@ end";
                 }
             }
             ids.Sort(StringComparer.Ordinal);
+            MigrateRegionWindow(ids);
             foreach (var id in ids) Load(id);
             Version++;
         }

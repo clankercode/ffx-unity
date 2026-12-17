@@ -14,7 +14,9 @@
 # number, the way API 41's region list already did.
 #
 # Event-driven (arena_region_changed, captures_changed) plus one draw as the mod loads: no update or
-# frame handler, no per-update work. Edit main.lua while the game runs.
+# frame handler, no per-update work. A player who had capture-helper's Region window (API 41) on gets
+# "Arena window" turned on once, at the next start (the host migrates the setting). Edit main.lua while
+# the game runs.
 id = "arena-helper"
 name = "Arena helper"
 version = "1.0.0"

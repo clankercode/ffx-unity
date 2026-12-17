@@ -1,7 +1,8 @@
 // FFXU (lane B473, mods-requests-2): mod API 41 tests: the region a room lies in (its random encounters, as the enemy
 // editor reads the game's battle fields), the arena list's monster per row, ffxu.state.arena_region and
-// ffxu.state.arena.monsters from Lua, the event's gate, the bundled Capture helper's region window, and a window's
-// close_setting (review B473: the window's [×] turns its setting off).
+// ffxu.state.arena.monsters from Lua, the event's gate, and a window's close_setting (review B473: the window's [×]
+// turns its setting off). The bundled Capture helper's region window moved to FFXU's arena-helper (B506): its tests
+// own the window and the migration now (ArenaHelperTests.cs).
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -353,149 +354,10 @@ namespace FFXU.Tests
             return own;
         }
 
-        /// <summary>The bundled Capture helper as a user copy that runs, with its region window on or off.</summary>
-        private ModHost LoadCaptureHelper41(bool window)
-        {
-            string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", "capture-helper");
-            if (!File.Exists(Path.Combine(bundled, "region.lua"))) Assert.Ignore("capture-helper mod missing");
-            string dir = Path.Combine(_dir, "capture-helper");
-            Directory.CreateDirectory(dir);
-            foreach (string file in Directory.GetFiles(bundled))
-                if (file.EndsWith(".lua", StringComparison.Ordinal)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
-            File.WriteAllText(Path.Combine(dir, "mod.toml"),
-                File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
-            if (window) File.WriteAllText(Path.Combine(dir, ModHost.SettingsFile), "window = true\n");
-            var host = new ModHost(_services, _state, id => true, () => 0);
-            host.LoadAll(_dir);
-            var mod = host.Find("capture-helper");
-            Assert.That(mod, Is.Not.Null);
-            Assert.That(mod.Running, Is.True, mod.Error);
-            return host;
-        }
-
-        [Test]
-        public void Api41TheBundledCaptureHelperShowsTheRegionsWindowWhenAsked()
-        {
-            _state = Api41ArenaState();
-            Api41Region(_state);
-            ModState s = _state;
-
-            // off by default
-            var host = LoadCaptureHelper41(false);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            host.Fire(ModEvent.CapturesChanged);
-            host.Fire(ModEvent.Update);
-            Assert.That(host.Find("capture-helper").OpenWindows, Is.Empty, "the window is off until its setting is on");
-            host.UnloadAll();
-
-            host = LoadCaptureHelper41(true);
-            var mod = host.Find("capture-helper");
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            ModWindow win = mod.OpenWindows[0];
-            Assert.That(win.Title, Is.EqualTo("Captures here"));
-            Assert.That(win.Draggable && win.Remember && win.Closable && win.Collapsible, Is.True, "dragged like the other mod windows");
-            Assert.That(win.Show, Is.EqualTo(ModShow.Field), "in the field: the battle has its badges");
-            host.Fire(ModEvent.Update); // main.lua's own one-shot first-update handler is gone with it
-            Assert.That(host.Handles(ModEvent.Update) || host.Handles(ModEvent.Frame), Is.False,
-                "the region window stays event-driven: its one draw as the mod loads, then events only");
-            Assert.That(ModColors.TryParse("muted", out uint muted), Is.True);
-            Assert.That(win.Items.Count, Is.EqualTo(2));
-            Assert.That((win.Items[0].Text, win.Items[0].Value), Is.EqualTo(("Ragora", "3/10")));
-            Assert.That(win.Items[0].Color, Is.Not.EqualTo(muted));
-            Assert.That((win.Items[1].Text, win.Items[1].Value), Is.EqualTo(("Killer Bee", "10/10")));
-            Assert.That(win.Items[1].Color, Is.EqualTo(muted), "done: dimmed");
-
-            // a capture: the count follows, and the row dims at the maximum
-            s.ArenaCaptures[31] = 10;
-            s.ArenaVersion++;
-            host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That((mod.OpenWindows[0].Items[0].Value, mod.OpenWindows[0].Items[0].Color), Is.EqualTo(("10/10", muted)));
-
-            // outside such regions the window goes, and it comes back with the next region
-            s.ArenaRegionKnown = true;
-            s.ArenaRegionArea = 0;
-            s.ArenaRegionRows.Clear();
-            s.ArenaRegionNames.Clear();
-            s.ArenaRegionVersion++;
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows, Is.Empty);
-            Api41Region(s);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(mod.OpenWindows[0].Items.Count, Is.EqualTo(2));
-            host.UnloadAll();
-        }
-
         private static ModWindow Window41(ModHost.Mod m, string id)
         {
             foreach (var w in m.OpenWindows) if (w.Id == id) return w;
             return null;
-        }
-
-        // Review B473: the region window's [×] turns its setting off, as the review asked ("the setting reflects that"),
-        // so the window stays away (a capture, the next room, the next start) until Settings › Mods turns it on again.
-        // The click is a real one, on the view's [×].
-        [Test]
-        public void Api41TheBundledCaptureHelpersCrossTurnsItsSettingOff()
-        {
-            _state = Api41ArenaState();
-            Api41Region(_state);
-            ModState s = _state;
-            string settings = Path.Combine(_dir, "mod-settings"); // where Settings › Mods saves a change
-
-            var host = LoadCaptureHelper41(true);
-            host.SettingsFolder = settings;
-            var mod = host.Find("capture-helper");
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            ModWindow win = mod.OpenWindows[0];
-            Assert.That(win.CloseSetting, Is.EqualTo("window"));
-            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
-            using (var panel = new ToastPanel())
-            {
-                var views = new ModWindows(host);
-                views.AttachForTest(panel.Root);
-                var snap = new Snapshot();
-                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
-                var cross = views.RootOfForTest(win)?.Q<Button>("mod-window-close");
-                Assert.That(cross, Is.Not.Null, "the region window has its [×]");
-                using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
-                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
-            }
-            Assert.That(mod.OpenWindows, Is.Empty, "closed by the player");
-            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("Off"), "the setting the card shows");
-            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")), Does.Contain("window = false"), "saved");
-
-            // it stays away: a capture, the next room and an update bring nothing back
-            s.ArenaCaptures[31] = 5;
-            s.ArenaVersion++;
-            host.Fire(ModEvent.CapturesChanged);
-            s.ArenaRegionKnown = false;
-            s.ArenaRegionVersion++;
-            host.Fire(ModEvent.ArenaRegionChanged);
-            Api41Region(s);
-            host.Fire(ModEvent.ArenaRegionChanged);
-            host.Fire(ModEvent.Update);
-            Assert.That(mod.OpenWindows, Is.Empty);
-            host.UnloadAll();
-
-            // the next start finds it off (no hand-written settings.toml over the saved value)
-            File.Delete(Path.Combine(_dir, "capture-helper", ModHost.SettingsFile));
-            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
-            again.LoadAll(_dir);
-            var reloaded = again.Find("capture-helper");
-            Assert.That(reloaded.Running, Is.True, reloaded.Error);
-            again.Fire(ModEvent.ArenaRegionChanged);
-            Assert.That(reloaded.OpenWindows, Is.Empty, "still off after a restart");
-
-            // Settings › Mods turns it on: the window is back with its rows
-            Assert.That(again.SetModSettingValue("capture-helper", "window", true), Is.True);
-            Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(reloaded.OpenWindows[0].Items.Count, Is.EqualTo(2));
-            Assert.That(again.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
-            again.UnloadAll();
         }
 
         // Review B473: close_setting takes a setting key and a window that has a [×]; a mod at API 40 does not get it;

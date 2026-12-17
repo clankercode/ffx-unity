@@ -146,7 +146,6 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "mod.toml"),
                 File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
             File.WriteAllText(Path.Combine(dir, "main.lua"), File.ReadAllText(Path.Combine(bundled, "main.lua")) + "\n" + tail);
-            File.Copy(Path.Combine(bundled, "region.lua"), Path.Combine(dir, "region.lua"), true); // lane B473: main.lua requires it
             return CreateHost();
         }
 
