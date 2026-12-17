@@ -211,11 +211,16 @@ namespace FFXU.Tests
             Assert.That(a.Woke, Is.True, "it woke in a step of its own");
             Assert.That((a.WokeAt - drawn).magnitude, Is.LessThan(1e-3f), "where it was drawn: no jump as it wakes");
             Assert.That(a.Rig.Broken, Is.Null);
-            // the front passes and moves it, as it moves a floating body that never slept
-            for (int i = 0; i < 60 * 4; i++) a.Step();
-            Debug.Log($"B488 a wave woke the body {left:F2} s before its front; 4 s on it is {Flat(a.Hips - drawn):F1} from where it was");
+            // the front passes and moves it, as it moves a floating body that never slept. A woken body needs a calm
+            // second to sleep again, longer than the pulse: it is simulated while the wave passes
+            Assert.That(RagdollSway.CalmSeconds, Is.GreaterThan(RagdollWaves.PulseSeconds), "a body woken for a wave outlives the wave's pulse");
+            int since = 0;
+            for (; since < 60 * RagdollSway.CalmSeconds - 6; since++) a.Step();
+            Assert.That(a.Rig.Asleep, Is.False, "awake while the wave passes");
+            for (; since < 60 * 4; since++) a.Step();
+            Debug.Log($"B488 a wave woke the body {left:F2} s before its front; 4 s on it is {Flat(a.Hips - drawn):F1} from where it was, "
+                + $"and it is {(a.Rig.Asleep ? "asleep and swaying again" : "still simulated")}");
             Assert.That(Flat(a.Hips - drawn), Is.GreaterThan(2f), "the wave moved it");
-            Assert.That(a.Rig.Asleep, Is.False, "it is awake through the wave");
             // left alone, it sleeps again
             Assert.That(a.Sleeps(15), Is.True, "once it has floated calmly again and the wave is gone");
         }
@@ -386,13 +391,46 @@ namespace FFXU.Tests
                 Assert.That((a.Rig.Parts[b].Body.linearVelocity - motion[b]).magnitude, Is.LessThan(1e-3f), $"body {b} moves as the sway moved");
                 Assert.That((a.Rig.Parts[b].Body.angularVelocity - sway.Spin).magnitude, Is.LessThan(1e-3f), $"body {b} spins as the sway span");
             }
-            // the kick is a change of speed the next step gives every body, on top of that motion (less a step's drag)
+            // the kick is a change of speed the next step gives every body, on top of that motion (less a step's drag) ...
+            float spin = SpinAboutUp(a.Rig), hips = InertiaAboutUp(a.Rig.Parts[0].Body);
             Physics.Simulate(RagdollClock.Step);
             Debug.Log($"B488 a blast's kick on a body asleep and swaying: its bodies moved at {motion[0].magnitude:F2} and spun at {sway.Spin.magnitude:F2} rad/s; "
                 + $"a step after the kick the hips move at {a.Rig.Parts[0].Body.linearVelocity.magnitude:F2} (the kick alone {kick.magnitude:F2})");
             for (int b = 0; b < motion.Length; b++)
                 Assert.That((a.Rig.Parts[b].Body.linearVelocity - (motion[b] + kick)).magnitude, Is.LessThan(kick.magnitude * .1f), $"body {b} takes the kick");
-            Assert.That(Vector3.Dot(a.Rig.Parts[0].Body.angularVelocity, sway.Spin + Vector3.up), Is.GreaterThan(.3f), "the hips turn as the sway and the tumble turn them");
+            // ... and the tumble (1 rad/s of the hips about up here) a change of spin: about that axis the rig's angular
+            // momentum grows by what the hips' inertia gives 1 rad/s, less a step's drag (the joints only hand it between
+            // the bodies, so the hips' own spin is not the measure of it)
+            float turn = SpinAboutUp(a.Rig) - spin;
+            Debug.Log($"B488 a blast's tumble on a body asleep and swaying: about up the rig's angular momentum grew by {turn / hips:F2} of the hips' 1 rad/s");
+            Assert.That(Mathf.Abs(turn - hips), Is.LessThan(.2f * hips), "the blast's tumble is given to the body");
+        }
+
+        /// <summary>Lane B488: a body's inertia about the world's up axis: its tensor, diagonal about its principal axes, turned as the body is.</summary>
+        private static float InertiaAboutUp(Rigidbody body)
+        {
+            var up = Quaternion.Inverse(body.rotation * body.inertiaTensorRotation) * Vector3.up;
+            return Vector3.Dot(Vector3.Scale(body.inertiaTensor, up), up);
+        }
+
+        /// <summary>
+        /// Lane B488: a rig's angular momentum about the world's up axis, about its centre of mass. The joints only hand
+        /// momentum between the bodies: what changes it is a torque from outside (a blast's tumble), the drag, the water.
+        /// </summary>
+        private static float SpinAboutUp(RagdollRig rig)
+        {
+            var centre = Vector3.zero; var speed = Vector3.zero; float mass = 0;
+            foreach (var part in rig.Parts) { centre += part.Body.position * part.Body.mass; speed += part.Body.linearVelocity * part.Body.mass; mass += part.Body.mass; }
+            centre /= mass; speed /= mass;
+            float spin = 0;
+            foreach (var part in rig.Parts)
+            {
+                var body = part.Body;
+                spin += body.mass * Vector3.Cross(body.position - centre, body.linearVelocity - speed).y;
+                var toAxes = Quaternion.Inverse(body.rotation * body.inertiaTensorRotation);
+                spin += Vector3.Dot(Vector3.Scale(body.inertiaTensor, toAxes * Vector3.up), toAxes * body.angularVelocity);
+            }
+            return spin;
         }
 
         [Test]
