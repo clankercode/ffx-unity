@@ -84,6 +84,17 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B505 slider-control: LANDED 53f5f8c71 (lane b471dd4b6)
+Owner report (build 227): sliders were hard to grab and ugly; wanted click-anywhere, a bigger knob, a bar half the
+knob's height, and typed values (click the value or Ctrl+click). One shared `PcMenuSlider` now drives every Settings
+slider (Audio, Interface scale, Subtitle size); no other value slider exists in Runtime/UI or the Lua mod UI. Interface
+scale keeps its log positions, stops and apply-on-release. 26 failing-first tests + live self-test on x-boss at
+1280x720 and 2974x1338 (Ctrl press synthesized, labelled). DeepSeek-Flash then glm-5.3-flash lane; Opus-medium review:
+land with follow-ups, 2 fixes (36cb30694: Space/C typed into the field applied it, since Confirm includes them; two
+value fields could be open at once). 436/437 (1 skip). Owner check 454. Follow-ups:
+1. Rerun `--selftest-slider-control` on x-boss with the next build (the review fix changed key routing, not re-run live).
+2. Clear the static `_openEntry` on detach (harmless stale reference today).
+
 ## B502 aeon-ko-body: LANDED 0498037d3 (lane 532bde146)
 Owner report: a KO'd member's body vanished when an aeon was summoned. Cause: the game itself hides the whole party at
 a summon (hidden flag 0x12, alpha 0); StateView3D's KeepShown still applied ActorFader alpha, so the body fades out

@@ -3179,6 +3179,13 @@ the body fades out with the rest of the party (the game hides the party too) and
 leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
 through the whole aeon fight (a design choice, not what the game does).
 
+### 454. B505 slider-control: every Settings slider is easier to use
+Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
+and the value jumps there, then drag; the knob is bigger and easier to grab, the bar is half its height with the
+filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
+(clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
+type into the field, not apply it.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
