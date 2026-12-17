@@ -20,3 +20,4 @@ at once. Rows note when a lane began on DeepSeek-Flash.
 
 | Lane | Size | Verdict | Fixes in review | Notes |
 |---|---|---|---|---|
+| B496 devboot-followups | small-medium (native + C#, 2 parts) | lead review: land with follow-ups | 0 | began on DeepSeek-Flash; red tests first for both parts (native + EditMode); live shadow 72919/72919; forgot `--mods` once and said so, kept both logs; clear report |
