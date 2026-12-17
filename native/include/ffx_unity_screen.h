@@ -36,4 +36,21 @@ int32_t ffxu_dream_filter(ffxu_game *g, int64_t update, ffxu_buf *out);
  * next call of this function. */
 int32_t ffxu_battle_shatter(ffxu_game *g, int64_t update, ffxu_buf *out);
 
+/* The story battles' entry effect (lane B512): the "swirl" `opu_encount`'s ops 12/13 draw
+ * (opus_encount5_draw 0x007f8e80), as the game drew it in an update. LE32 words: "BENL" and
+ * twenty-six: the update, the battle status byte, the entry part that started in the update (0 the
+ * random entry, 1-3 the story one, 255 none) and its effect id, the swirl draws in the update,
+ * the hold flag (the lines do not advance), the lines' colour (obj +0xc8..+0xca, signed bytes),
+ * the radial line effect's colour (r, r, g over 255; a over 128), its depths (far, near over
+ * 128), the lines' centre on the screen (2 f32), g_BtlReadHold, and the HD blur effect
+ * (BlurEffect_update 0x006c3d40) as its last update left it: on (0 or 1), its time, its two
+ * weights, its two zooms (2 f32 each). When the update drew the swirl, the 108 bytes are
+ * followed by each of the 0x740 lines' nine words (f32 bits): its start (x, y), its end (x, y)
+ * in the game's screen units (1.0 wide, 0.8125 high), the head, the head's step, the fade, the
+ * fade's step and the fade byte. An update without a swirl draw ends after the twenty-six words
+ * (0 draws). The last four updates are kept, answered as ffxu_dream_filter's.
+ * Returns 1, or 0 with an empty buffer before the first update or when out is NULL. The result
+ * stays valid until the next call of this function. */
+int32_t ffxu_battle_entry(ffxu_game *g, int64_t update, ffxu_buf *out);
+
 #endif
