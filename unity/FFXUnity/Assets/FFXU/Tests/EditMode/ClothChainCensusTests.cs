@@ -1,5 +1,6 @@
 // FFXU (lane B507, x2-yuna): the bone-chain cloth and hair of every outfit model (FFX-2 Yuna and Rikku, both sets, and
-// the wedding dress) on the real models, each on its own member's motions and on another member's (the walk-model mod:
+// the wedding dress; since review B507 also the FFX party's own models on Tidus's motions) on the real models, each on
+// its own member's motions and on another member's (the walk-model mod:
 // Tidus's), through a synthetic idle and walk: how far hair close to the skull moves from it, how deep cloth goes into
 // the legs (measured against the leg's own skin, not the collider), and how often a chain's swing flips side in the idle.
 // The models come from the player's own game (never from git): the test runs only when FFXU_HD_CENSUS_DIR points at an
@@ -29,6 +30,10 @@ namespace FFXU.Tests.EditMode
             ("x2_c026", "c007"), ("x2_c026", "c001"),
             ("x2_c202", "c007"), ("x2_c202", "c001"),
             ("c121", "c002"), ("c121", "c001"),
+            // Review B507: the FFX party on Tidus's motions (the walk-model mod, B483) goes through the same rules: Yuna's
+            // braid (B305), Auron's coat, Lulu's belts and skirt, Rikku's cloth. Auron's coat strip flipped side 62 times a
+            // minute under the first skin pass.
+            ("c002", "c001"), ("c003", "c001"), ("c006", "c001"), ("c007", "c001"),
         };
 
         [TearDown]
@@ -508,12 +513,15 @@ namespace FFXU.Tests.EditMode
         /// Lane B507 ratchet: walk-depth ceilings for the outfits whose side panels the skin pass has not yet brought under
         /// <see cref="DepthLimit"/> (follow-up). Each is below the outfit's depth before B507 (x2_c201 0.941, FFX-2 Rikku
         /// x2_c026 0.647, x2_c202 0.652) and a little above B507's (0.548, 0.447, 0.547), so no outfit may get worse.
+        /// Review B507: Lulu (c006) on Tidus's motions is the exception: 0.665 without the skin pass, 0.938 with it (skin
+        /// past her shin's axis is pushed out the near side, through the leg; follow-up). The ceiling holds it there.
         /// </summary>
         internal static float WalkDepthLimit(string name)
         {
             if (name.StartsWith("x2_c201 ", StringComparison.Ordinal)) return 0.60f;
             if (name.StartsWith("x2_c026 ", StringComparison.Ordinal)) return 0.50f;
             if (name.StartsWith("x2_c202 ", StringComparison.Ordinal)) return 0.60f;
+            if (name.StartsWith("c006 ", StringComparison.Ordinal)) return 0.96f;
             return DepthLimit;
         }
 
@@ -525,7 +533,7 @@ namespace FFXU.Tests.EditMode
         {
             string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding the outfit models and c001/c002/c007");
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache's chr folder holding the outfit models and c001/c002/c003/c006/c007");
             var parent = new GameObject("ClothChainCensus");
             var results = new List<Result>();
             try

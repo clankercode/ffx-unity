@@ -386,5 +386,72 @@ namespace FFXU.Tests.EditMode
             Assert.Greater(without, 0.25f, $"without the skin pass the hem goes into the shin ({without:F2} of its radius)");
             Assert.Less(with, 0.25f, $"the hem between the panels stays out of the shin ({with:F2} of its radius; {without:F2} without)");
         }
+
+        [Test]
+        public void SkinNearAChainsPivotDoesNotSwingTheWholeChain()
+        {
+            // Review B507: Auron's (c003) unmapped coat strip [29 30 31] on Tidus's walk: 29 and 30 share a place, so
+            // link 0 has no length and the skin of 30 lies at its pivot. The thigh walked into that skin, and the pass
+            // turned link 0, 30-123 degrees a pass, to move skin a tenth of the chain's reach from the pivot: the
+            // whole strip swung with it (tip jumps 0.15 -> 1.58 a frame, 62 side flips a minute). A link only pushes
+            // skin it has leverage on.
+            (List<Vector3> Tip, int Pushes) Walk(bool skinLegs)
+            {
+                var b = Build(body =>
+                {
+                    var hips = body.ByName[CanonicalRig.Hips];
+                    var k0 = Node(body, "strip0", hips, new Vector3(-0.66f, -0.2f, -0.95f));
+                    var k1 = Node(body, "strip1", k0, Vector3.zero);
+                    var k2 = Node(body, "strip2", k1, new Vector3(0f, -2.4f, 0f));
+                    Node(body, "strip3", k2, new Vector3(0f, -2.4f, 0f));
+                });
+                bool was = ClothChainDriver.SkinLegs;
+                try
+                {
+                    ClothChainDriver.SkinLegs = skinLegs;
+                    // The strip's top: skin on 30 (strip1), just below its pivot, between the strip and the thigh.
+                    var cloth = new List<(Vector3 P, string A, float WA, string B)>();
+                    Vector3 top = b.ByName["strip1"].position;
+                    for (int k = 0; k < 5; k++)
+                        for (int h = 0; h < 3; h++)
+                            cloth.Add((top + new Vector3(-0.4f + 0.2f * k, -0.1f - 0.2f * h, 0.3f), "strip1", 1f, "strip2"));
+                    Skin(b, cloth);
+                    var map = Map(b, Chain(b, "Cloth.0", "strip0", "strip1", "strip2", "strip3"));
+                    var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: false);
+                    Assert.That(specs.Count, Is.EqualTo(1));
+                    var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                    Assert.Greater(drv.SkinSampleCount, 0, "the strip's top is sampled");
+                    var thigh = b.ByName[CanonicalRig.LeftUpperLeg];
+                    var tipBone = b.ByName["strip3"];
+                    Quaternion thighRest = thigh.localRotation;
+                    var tip = new List<Vector3>();
+                    int pushes = 0;
+                    Run(drv, b, 240, f =>
+                    {
+                        // The walk's forward swing brings the thigh's front into the strip's top.
+                        float s = Mathf.Sin(f / 60f * Mathf.PI * 1.8f);
+                        thigh.localRotation = Quaternion.AngleAxis(-35f * s, Vector3.right) * thighRest;
+                    }, after: f =>
+                    {
+                        tip.Add(tipBone.position);
+                        pushes += drv.LastSkinPushes;
+                    });
+                    return (tip, pushes);
+                }
+                finally
+                {
+                    ClothChainDriver.SkinLegs = was;
+                    Object.DestroyImmediate(b.Root);
+                }
+            }
+            var off = Walk(false);
+            var on = Walk(true);
+            // The same walk with and without the skin pass: the strip's tip may move a little, not swing round its top.
+            float worst = 0f;
+            for (int f = 0; f < off.Tip.Count; f++) worst = Mathf.Max(worst, (on.Tip[f] - off.Tip[f]).magnitude);
+            Debug.Log($"b507 pivot skin: tip strays {worst:F3} (reach 4.8), {on.Pushes} link turns");
+            Assert.Less(worst, 0.5f,
+                $"the strip's tip strays {worst:F2} from its path without the skin pass ({on.Pushes} link turns)");
+        }
     }
 }
