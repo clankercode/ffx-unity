@@ -2063,8 +2063,9 @@ Tests: EditMode `SaveEditorStatsTests` (the API 39 gate, read-only tables, the t
 refusal toasts, the bundled mod's 8 sections) and `SaveEditorTests`; native rule tests in `save_editor/stats.rs`
 (exact bytes for every write, the game's limits and floors, its refusals, the game's own routines on the developers'
 saves). Live: `--selftest-save-editor-attributes --devsave=108 --mods` opens the window from Esc › Mods, steps a
-stat, HP and a maximum, forgets an ability and learns it again, saves in game, reloads and checks that every edit
-stayed.
+stat, HP and a maximum, teaches an ability, forgets it and teaches it again (a developer save at boot is the game's
+own record since lane B490, so nothing the sphere grid teaches can be forgotten: the check teaches its own first),
+saves in game, reloads and checks that every edit stayed.
 
 ## API version 40
 

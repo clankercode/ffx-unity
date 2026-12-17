@@ -7,7 +7,10 @@
 //! Strength before gear is the bonus on top of the grid's from then on, where
 //! it read as the bonus alone before the lane (15 where the game's own load
 //! gives 55, max HP 520 where it gives 4,420: the file's stored maximum is 100
-//! over its bonus and grid), and the line is among the request results. Skipped without `FFX_GAME_DIR`. Its own test binary: the host
+//! over its bonus and grid), and the line is among the request results. The
+//! save editor's Abilities pages agree with the grid: an ability it teaches is
+//! learned and stays (before the lane every grid-taught ability looked
+//! forgettable at a developer save's boot). Skipped without `FFX_GAME_DIR`. Its own test binary: the host
 //! boots once per process, and this run ends the game.
 
 use std::ffi::{CStr, CString, c_char};
@@ -68,6 +71,16 @@ fn stats(g: *mut Game, chr: u8) -> Value {
     let mut bytes = vec![0; 65536];
     let len = unsafe { ffxu_save_editor_state(g, section.as_ptr(), bytes.as_mut_ptr(), 65536) };
     assert!(len > 0, "the save editor read stats:{chr}: {len}");
+    assert!((len as usize) < 65536);
+    serde_json::from_slice(unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_bytes()).unwrap()
+}
+
+/// The save editor's Abilities page of party member `chr` (`abilities:0` Tidus).
+fn abilities(g: *mut Game, chr: u8) -> Value {
+    let section = CString::new(format!("abilities:{chr}")).unwrap();
+    let mut bytes = vec![0; 65536];
+    let len = unsafe { ffxu_save_editor_state(g, section.as_ptr(), bytes.as_mut_ptr(), 65536) };
+    assert!(len > 0, "the save editor read abilities:{chr}: {len}");
     assert!((len as usize) < 65536);
     serde_json::from_slice(unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_bytes()).unwrap()
 }
@@ -149,6 +162,13 @@ fn a_developer_saves_boot_reads_the_grid_in_the_stats() {
         ),
         "{line}"
     );
+    // The save block is the save's from that frame on. The page reads wait for the field of its map: the jump the
+    // request queued names the map at once, drops the current map while the room loads, and the save editor
+    // answers "no game" until the map is in (the event frame is reset in the update that answers the request).
+    wait_for(g, 90, "developer save 108's map", || {
+        let s = state(g);
+        s["map"].as_u64() == Some(322) && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+    });
 
     // The save editor's page, as the window reads it: Strength what an in-game load leaves (lane B484's run:
     // 55 before gear and as held). The maximum is the bonus on top of the grid's, 4,420, where the file
@@ -167,6 +187,47 @@ fn a_developer_saves_boot_reads_the_grid_in_the_stats() {
         (Some(55), Some(55), Some(4420), Some(4420), Some(4420)),
         "{page}"
     );
+
+    // The Abilities page reads the same rebuilt records. An ability the grid teaches is learned and stays (the
+    // page refuses to forget it: it would come back after a load), where the empty records before the lane had the
+    // grid teach nothing, so each one looked forgettable at a developer save's boot, and lane B484's live check
+    // forgot one of Tidus's that way. On this save nothing learned is left to forget, as after an in-game load.
+    for chr in 0..7u8 {
+        let page = abilities(g, chr);
+        let rows: Vec<&Value> = page["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|tab| tab["abilities"].as_array().into_iter().flatten())
+            .collect();
+        assert!(!rows.is_empty(), "abilities:{chr}: {page}");
+        let learned = rows.iter().filter(|a| a["learned"] == true).count();
+        let grid = rows.iter().filter(|a| a["grid"] == true).count();
+        let forgettable = rows
+            .iter()
+            .filter(|a| a["learned"] == true && a["can_forget"] == true)
+            .count();
+        let to_teach = rows
+            .iter()
+            .filter(|a| a["learned"] == false && a["starting"] == false && a["grid"] == false)
+            .count();
+        eprintln!(
+            "devboot abilities:{chr} '{}': {} abilities, {learned} learned ({grid} the grid teaches), \
+             {forgettable} can be forgotten, {to_teach} to teach",
+            page["name"].as_str().unwrap_or("?"),
+            rows.len()
+        );
+        let stray: Vec<String> = rows
+            .iter()
+            .filter(|a| a["grid"] == true && (a["learned"] != true || a["can_forget"] == true))
+            .map(|a| format!("0x{:x}", a["cmd"].as_u64().unwrap_or(0)))
+            .collect();
+        assert!(
+            stray.is_empty(),
+            "abilities:{chr}: an ability the grid teaches is learned and stays: {}",
+            stray.join(" ")
+        );
+    }
 
     // It ran once: nothing waits and nothing more comes of it.
     let settled = unsafe { ffxu_snapshot_update(g) } + 60;
