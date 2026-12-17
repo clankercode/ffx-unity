@@ -559,7 +559,7 @@ namespace FFXU.Runtime
                     host.HoldPause(_loadHoldPauseOwner, true, out bool refused);
                     if (refused)
                     {
-                        host.HoldPause(_loadHoldPauseOwner, false);
+                        // lane B520 item 1: GameHost already took the refused hold back
                         _loadHold.ForceRelease(now);
                         Debug.LogWarning($"ffx: room load hold for {w.Level} refused: {host.Game?.LastError}");
                         return;
