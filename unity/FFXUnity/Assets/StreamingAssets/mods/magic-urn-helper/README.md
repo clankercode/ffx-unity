@@ -36,5 +36,12 @@ storage 1: **pick** at `+0x24`, **outcome** at `+0x28`.
   `TARGET` badge only while an urn is targeted.
 
 The mod uses mod API 46: `ffxu.state.magic_urn` (`known`, `scene`, `pick`, `outcome`, `hit_mask`, read-only) and the
-`magic_urn` event, which fires only when the read changes (see `docs/modding.md`). The RIGHT badge is event-driven;
-the TARGET badge polls `targeted` on `update` (cheap enemy-list scan, acts only on change) — no `frame` handler.
+`magic_urn` event, which fires only when the read changes (see `docs/modding.md`). The RIGHT badge is event-driven.
+The TARGET badge's poll on `update` is registered only while an urn battle runs and removed when it ends: on the
+field and in every other battle the mod runs no Lua per update. Inside the fight it is five fixed row reads, no
+loop and no call, and a badge call only when the cursor moves — about 23 small GC blocks per update in this
+host (every Lua value a table read makes is a heap object), where the enemy-list scan it replaced cost 140. No `frame`
+handler. Both badges are drawn from the load on when the mod is switched on mid-fight.
+
+`hit_mask` is FFXU's native read of each urn's hit latch, taken from the one worker of the urn that owns it, so an
+urn reads as hit only when it was hit itself (see `docs/modding.md`, API 46).

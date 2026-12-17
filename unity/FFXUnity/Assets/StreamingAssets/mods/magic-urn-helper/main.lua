@@ -2,8 +2,14 @@
 -- over-head badge row above the right urn, following its head (the shared badge row anchors to the drawn head
 -- itself, smoothly at any speed), plus a TARGET badge above the urn the target cursor is on (the game's own
 -- `targeted` flag, API 14) so the player can tell which urn they are aiming at. The RIGHT badge is event-driven
--- (magic_urn, battle_start, enemies_changed, battle_end, room_enter); the TARGET badge follows the cursor on
--- `update` (no event fires when the cursor moves), scanning only the enemy list for the one targeted urn.
+-- (magic_urn, battle_start, enemies_changed, battle_end, room_enter). The TARGET badge has no event (nothing
+-- fires when the cursor moves), so the mod polls `targeted` on `update` -- but only while an urn battle runs:
+-- the handler is registered when the mod first sees the fight and removed when it ends, so the field and every
+-- other battle run no Lua of this mod per update (B522 review: a permanent poll was a Lua call and GC blocks on
+-- every game update of the whole game). Inside the fight the poll is five fixed reads, one per urn row: no loop,
+-- no call, and a badge call only when the cursor moved. (It still makes about 23 small GC blocks per update: in
+-- this host every Lua value a table read produces is a heap object. Zero needs an event for the cursor, which
+-- the mod API does not have.)
 --
 -- The rule comes from the game's own battle scripts (m202 and m255, formations nagi05_06 and nagi05_50):
 --   * slots 20..24 hold five urns: slot 20 is m202 (the real Magic Urn), slots 21..24 are m255 copies.
@@ -34,8 +40,18 @@ local M255 = 0x1000 + 255
 local BADGE_ID = "urn"
 local TARGET_ID = "urn-target"
 
+-- The same read-only views for the mod's life: the host fills them in before every handler runs.
+local state = ffxu.state
+local enemies = state.enemies
+
 local shown = nil -- the battler index currently badged RIGHT, or nil
 local targeted_shown = nil -- the battler index currently badged TARGET, or nil
+local polling = false -- whether the update handler is registered
+-- The poll's rows: this fight's urns as views of the enemy list, at most five (slots 20..24), or `none` where the
+-- fight has no urn. refresh() re-reads them on every event that can change the enemy list; the poll then only
+-- reads their flags.
+local none = {}
+local r1, r2, r3, r4, r5 = none, none, none, none, none
 local logged = nil
 
 local function is_urn_scene(scene)
@@ -47,7 +63,8 @@ end
 -- hit_mask bit (slot - 20) set means that urn was already hit this battle: a second hit is always Wrong!.
 local function is_hit(snapshot, slot)
   local mask = snapshot.hit_mask
-  return type(mask) == "number" and mask ~= math.floor(mask) == false and (math.floor(mask) % (2 ^ (slot - FIRST_SLOT + 1))) >= (2 ^ (slot - FIRST_SLOT))
+  if type(mask) ~= "number" or mask ~= math.floor(mask) or mask < 0 then return false end
+  return math.floor(mask) % (2 ^ (slot - FIRST_SLOT + 1)) >= (2 ^ (slot - FIRST_SLOT))
 end
 
 local function right_slot(snapshot)
@@ -69,17 +86,16 @@ local function right_slot(snapshot)
 end
 
 local function snapshot()
-  local s = ffxu.state
-  local u = s.magic_urn
+  local u = state.magic_urn
   local urns = {}
-  for _, e in ipairs(s.enemies) do
+  for _, e in ipairs(enemies) do
     local id = e.monster_id
     if (id == M202 or id == M255) and e.enemy and not e.dead then
       urns[e.index] = true
     end
   end
   return {
-    battle = s.battle == true,
+    battle = state.battle == true,
     known = u ~= nil and u.known == true,
     scene = u ~= nil and u.scene or 0,
     pick = u ~= nil and u.pick or -1,
@@ -103,19 +119,33 @@ local function clear_target()
   end
 end
 
--- The urn the target cursor is on, read from the game's own `targeted` flag
--- (API 14, the same flag the boss bars expand on). Only urn-fight urns count.
-local function targeted_slot()
-  local s = ffxu.state
-  if s.battle ~= true then return nil end
-  local u = s.magic_urn
-  if u == nil or u.known ~= true or not is_urn_scene(u.scene) then return nil end
-  for _, e in ipairs(s.enemies) do
-    if e.targeted == true and (e.monster_id == M202 or e.monster_id == M255) then
-      return e.index
-    end
+-- The TARGET badge's poll: the urn under the target cursor, from the game's own `targeted` flag (API 14, the
+-- flag boss bars expand on). It runs only while an urn battle runs (refresh registers and removes it). Five
+-- fixed reads in slot order, no loop (a Lua loop costs more than the reads here) and no call; a badge call only
+-- when the cursor moved. The battle flag is read first, so a fight that ends without its battle_end event still
+-- drops the badge.
+local function on_update()
+  local slot = nil
+  if state.battle ~= true then slot = nil
+  elseif r1.targeted == true then slot = r1.index
+  elseif r2.targeted == true then slot = r2.index
+  elseif r3.targeted == true then slot = r3.index
+  elseif r4.targeted == true then slot = r4.index
+  elseif r5.targeted == true then slot = r5.index end
+  if slot == targeted_shown then return end
+  clear_target()
+  if slot ~= nil then
+    targeted_shown = slot
+    ffxu.badges.set(slot, TARGET_ID, { text = "TARGET", priority = 100, color = "#66ccff", show = "battle" })
   end
-  return nil
+end
+
+local function stop_polling()
+  if polling then
+    ffxu.off("update", on_update)
+    polling = false
+  end
+  r1, r2, r3, r4, r5 = none, none, none, none, none
 end
 
 local function log_once(key, text)
@@ -140,33 +170,54 @@ local function refresh()
     clear_badge()
     if snap.battle and snap.known then
       log_once("none " .. snap.scene .. " " .. snap.pick .. " " .. snap.hit_mask,
-        string.format("magic-urn-helper: scene %d pick %d hit_mask %d: no right urn", snap.scene, snap.pick, snap.hit_mask))
+        string.format("magic-urn-helper: scene %d pick %d hit_mask %d: no right urn", snap.scene, snap.pick,
+          snap.hit_mask))
     elseif snap.battle and is_urn_scene(snap.scene) then
       log_once("wait " .. snap.scene,
         string.format("magic-urn-helper: scene %d pick not read yet", snap.scene))
     end
+  end
+  -- TARGET: poll the cursor only inside an urn battle this build can read (the RIGHT badge's gate without the
+  -- pick). Anywhere else -- the field, other battles -- the handler is gone, so nothing of this mod runs per update.
+  if snap.battle and snap.known and is_urn_scene(snap.scene) then
+    -- The poll's rows: this fight's urns from the enemy list (a copy per event, so a row re-bound to another
+    -- battler is picked up here, where the list is current).
+    local n = 0
+    r1, r2, r3, r4, r5 = none, none, none, none, none
+    for _, e in ipairs(enemies) do
+      local id = e.monster_id
+      if (id == M202 or id == M255) and not e.dead and n < 5 then
+        n = n + 1
+        if n == 1 then r1 = e
+        elseif n == 2 then r2 = e
+        elseif n == 3 then r3 = e
+        elseif n == 4 then r4 = e
+        else r5 = e end
+      end
+    end
+    if not polling then
+      polling = true
+      ffxu.on("update", on_update)
+    end
+  else
+    stop_polling()
+    clear_target()
   end
 end
 
 local function ended()
   clear_badge()
   clear_target()
+  stop_polling()
   logged = nil
 end
 
-local function on_update()
-  local slot = targeted_slot()
-  if slot == targeted_shown then return end
-  clear_target()
-  if slot ~= nil then
-    targeted_shown = slot
-    ffxu.badges.set(slot, TARGET_ID, { text = "TARGET", priority = 100, color = "#66ccff", show = "battle" })
-  end
-end
+-- The host pushes the state before this chunk runs, so a mod switched on mid-fight (or reloaded there) draws its
+-- badges at once; the handlers below keep them current.
+refresh()
 
 ffxu.on("magic_urn", refresh)
 ffxu.on("battle_start", refresh)
 ffxu.on("enemies_changed", refresh)
 ffxu.on("battle_end", ended)
 ffxu.on("room_enter", refresh)
-ffxu.on("update", on_update)
