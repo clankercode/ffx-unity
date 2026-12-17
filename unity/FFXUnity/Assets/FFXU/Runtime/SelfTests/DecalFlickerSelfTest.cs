@@ -22,7 +22,8 @@
 // every 20th crop as a jpg. DIR/summary.tsv: per clip the frames counted, the mean and peak flickering pixels, and
 // the near planes seen. boom instead writes DIR/booms.tsv (per frame the camera's distance to the leader's chest and
 // to the nearest scenery ray hit, and whether either sits inside the near plane) and full frames to DIR/shots. It
-// passes when every clip finished (exit code 0); the numbers are the finding.
+// passes only when every clip counted the frames it asked for — a clip the deadline or a camera-mode wait cut
+// short is a FAIL, never a PASS over 1-frame numbers (B503: the omeg00 runs ate a 240 s deadline and still said PASS).
 #nullable enable
 using System;
 using System.Collections;
@@ -152,6 +153,11 @@ namespace FFXU.Runtime
             else if (_closeup) yield return CloseUpClips();
             else yield return ThirdClip();
             _tex = null;
+            // the verdict gate: a clip short of its asked-for frames is a FAIL (deadline-eaten or mode-wait cut)
+            var counted = new Dictionary<string, int>();
+            foreach (var kv in _acc) counted[kv.Key] = kv.Value.Frames;
+            string? short_ = ShortClipVerdict(_expected, counted, _boom ? _boomRows : int.MaxValue, _expectedBoom);
+            if (short_ != null) { Fail(short_); yield break; }
             FinishRows();
             File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString());
             File.WriteAllText(Path.Combine(_dir, "summary.tsv"), _summary.ToString());
@@ -174,6 +180,7 @@ namespace FFXU.Runtime
             var cam = Camera.main;
             float yaw0 = cam != null ? cam.transform.eulerAngles.y : 0f;
             const float span = 25f;
+            _expected["third"] = 2 * Mathf.CeilToInt(_seconds * 60f);
             for (int pass = 0; pass < 2 && !Late(); pass++)
             {
                 int frames = Mathf.CeilToInt(_seconds * 60f);
@@ -200,6 +207,7 @@ namespace FFXU.Runtime
             foreach (float d in _dists)
             {
                 const float span = 20f;
+                _expected[$"closeup{d:0}"] = 2 * Mathf.CeilToInt(_seconds * 60f);
                 for (int pass = 0; pass < 2 && !Late(); pass++)
                 {
                     int frames = Mathf.CeilToInt(_seconds * 60f);
@@ -241,6 +249,7 @@ namespace FFXU.Runtime
             if (modes.Drawn != mode) { Fail($"{mode} never drew"); yield break; }
             if (mode == CameraMode.Third) modes.Zoom = Cameras.ThirdPersonView.MinZoom; // the tightest boom: the wall-closing case
             for (int i = 0; i < 45 && !Late(); i++) yield return null; // the boom and pivot settle
+            _expectedBoom += 2 * Mathf.CeilToInt(_seconds * 60f);
             var cam = Camera.main;
             float yaw0 = cam != null ? cam.transform.eulerAngles.y : 0f;
             const float span = 25f;
@@ -280,6 +289,7 @@ namespace FFXU.Runtime
             float chest = Vector3.Distance(origin, modes.LeaderPosition + Vector3.up * (modes.LeaderHeight * .6f));
             float wall = float.IsFinite(minWall) ? minWall : -1f;
             int wallCut = cam.nearClipPlane >= minWall ? 1 : 0, chestCut = cam.nearClipPlane >= chest ? 1 : 0;
+            _boomRows++;
             _booms.AppendLine(FormattableString.Invariant(
                 $"{tag},{frame},{cam.nearClipPlane:F3},{cam.farClipPlane:F1},{chest:F2},{wall:F2},{wallCut},{chestCut}"));
             if (frame % 45 != 0) return;
@@ -339,6 +349,25 @@ namespace FFXU.Runtime
         }
 
         private readonly Dictionary<string, (int Frames, double Sum, int Peak, float NearMin, float NearMax)> _acc = new();
+        private readonly Dictionary<string, int> _expected = new(); // flicker clip -> the frame count it asked for
+        private int _expectedBoom; // minimum rows across both boom sweeps
+        private int _boomRows;
+
+        /// <summary>The probe's verdict rule, shared with its EditMode tests: null when every expected clip counted at
+        /// least the frames it asked for, otherwise the first FAIL reason. A clip cut short by the deadline or a
+        /// camera-mode wait must never come back as a PASS over 1-frame numbers (B503: the omeg00 before-run did).
+        /// <paramref name="countedBoom"/> of <see cref="int.MaxValue"/> means the run took no boom clip.</summary>
+        internal static string? ShortClipVerdict(IReadOnlyDictionary<string, int> expected,
+            IReadOnlyDictionary<string, int> counted, int countedBoom, int expectedBoom)
+        {
+            foreach (var kv in expected)
+            {
+                counted.TryGetValue(kv.Key, out int n);
+                if (n < kv.Value) return $"clip {kv.Key} counted {n} of {kv.Value} frames";
+            }
+            if (countedBoom < expectedBoom) return $"boom recorded {countedBoom} of {expectedBoom} frames";
+            return null;
+        }
 
         private void Summarize(string tag, int diff, float near)
         {
