@@ -653,15 +653,23 @@ namespace FFXU.Runtime
                         Finish(false, $"after the aeon the KO'd member's body is gone (ragdolls on: {director?.On}, bodies {director?.Bodies.Count ?? 0}; {PartyLine(s)})");
                         return;
                     }
-                    float lowest = rig.Lowest() - body.Floor;
                     var hips = rig.Hips(1);
-                    if (Mathf.Abs(lowest) > 2.5f || body.Returning)
+                    // Round 10: the 9,1,0 stage is water — the game's ragdoll floats there (hover 0.95) and rides the
+                    // dismissal formation walk, so "lying on the floor" is stage-specific. What holds on both logged
+                    // stages (round 4 Omega dry: hips 0.2 from the root; round 10 water: 0.14) is that the kept body is
+                    // still with its actor. The vanished-body bug releases the rig; a flung body leaves the root.
+                    var root = world.ActorRoot(a.Slot);
+                    float fromRoot = root != null ? Flat(hips - root.position) : -1f;
+                    float lowest = rig.Lowest() - body.Floor;
+                    if (fromRoot < 0 || fromRoot > 2f || body.Returning)
                     {
-                        Finish(false, $"after the aeon the body is not lying on the floor (lowest {lowest:F2}, returning {body.Returning}, {PartyLine(s)})");
+                        Finish(false, $"after the aeon the KO'd member's body is not with its actor (hips {fromRoot:F2} from its root, "
+                            + $"lowest {lowest:F2}, returning {body.Returning}, {PartyLine(s)})");
                         return;
                     }
-                    Finish(true, $"the KO'd member's body stayed through the aeon and lies on the floor after it: lowest {lowest:F2}, "
-                        + $"hips {hips:F1} ({Flat(hips - _bRest):F1} from where it rested), {director!.Bodies.Count} body(ies), {PartyLine(s)}");
+                    Finish(true, $"the KO'd member's body stayed through the aeon and is back with its actor: hips {fromRoot:F2} from its root, "
+                        + $"lowest {lowest:F2} above floor {body.Floor:F0}, motion {body.LastMotion:F1}, "
+                        + $"{Flat(hips - _bRest):F1} from where it rested, {director!.Bodies.Count} body(ies), {PartyLine(s)}");
                     break;
                 }
             }
