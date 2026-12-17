@@ -21,7 +21,7 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// The party picker's self-check (lane B150):
-    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]]</c>
+    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]] [--picker-models]</c>
     /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it;
     /// <c>--picker-closeup=MODEL</c> with <c>--picker-shots</c>: that member's cell drawn close on the hips).
     /// <para>

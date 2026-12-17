@@ -335,10 +335,9 @@ namespace FFXU.Tests.EditMode
             var (b, map) = WeddingBody();
             try
             {
-                var all = new Dictionary<int, Transform>();
-                for (int i = 0; i < b.Bones.Count; i++) all[b.Driver.Descs[i].Element] = b.Bones[i];
-                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver, null,
-                    b.Rig, map, all, System.Array.Empty<Transform[]>());
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null);
+                Assert.IsNotNull(figure.Chains, "the spray is driven");
                 Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
                 Vector3 authored = (tip.position - spray.position).normalized;
                 figure.AfterPose(0f);
