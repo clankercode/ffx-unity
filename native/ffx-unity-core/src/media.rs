@@ -37,7 +37,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use ffx_bridge::Mem as _;
 use ffx_host::exec::Exec;
@@ -392,6 +392,26 @@ fn setting(e: &Exec, off: u32) -> u32 {
 }
 
 /// The music volume command and the settings' offset of its value.
+/// The music bank the game's last `MUSIC_SWITCH_BGM` (0x2e) asked for: 0 arranged, 1 original, -1 none yet.
+static MUSIC_BANK: AtomicI32 = AtomicI32::new(-1);
+
+/// The music bank from the game's last soundtrack switch (-1 none yet, 0 arranged, 1 original).
+#[must_use]
+pub fn music_bank() -> i32 {
+    MUSIC_BANK.load(Ordering::Relaxed)
+}
+
+/// The name of a `MUSIC_SWITCH_BGM` bank type for logs.
+#[must_use]
+pub fn bank_name(bank: i32) -> &'static str {
+    match bank {
+        0 => "arranged",
+        1 => "original",
+        _ => "unknown",
+    }
+}
+
+/// The music volume command and the settings' offset of its value.
 const MUSIC_VOLUME: (u32, u32) = (0x43, 0x1c);
 const VOICE_VOLUME: (u32, u32) = (0x44, 0x18);
 
@@ -471,6 +491,12 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
                     [0; 3],
                     replaced,
                 ));
+            }
+            // lane B517 (soundtrack-toggle): iMuiscSetBgmType -> MUSIC_SWITCH_BGM: 0 arranged, 1 original
+            0x2e => {
+                if a <= 1 {
+                    MUSIC_BANK.store(a as i32, Ordering::Relaxed);
+                }
             }
             0x2f => {
                 event = Some(ev(
@@ -600,6 +626,12 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
         }
     }
     if log_commands() {
+        if cmd == 0x2e {
+            ffx_host::log::note(&format!(
+                "ffx-unity: soundtrack bank {} (type {a})",
+                bank_name(a as i32)
+            ));
+        }
         ffx_host::log::note(&format!(
             "ffx-unity: audio command {cmd:#04x} ({a:#x}, {b:#x}, {c:#x}, {:#x}){}",
             w(4),
