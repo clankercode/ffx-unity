@@ -12,7 +12,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <summary>
     /// Lane B52 (<c>BattleCameras.md</c>): the battle camera toolbar. With "Battle camera controls" on
     /// (<see cref="Enabled"/>), a small indicator hangs from the top middle of a battle: the camera's number of the
-    /// list, or "auto". Hovering it, or clicking it, opens a slim bar with previous, next, the camera's name, Free and Auto;
+    /// list, or "auto". Hovering it, or clicking it, opens a slim bar with previous, next, the camera's name, Free (lane
+    /// B528: what F does, key-capped) and Auto;
     /// the pointer's leaving closes it again unless a click pinned it. The key ("." by default, on Settings ›
     /// Controls, shown on the next button as a key cap) and the pad's L3 step forward, round the list and back to
     /// auto; the bar's first button steps back.
@@ -175,16 +176,17 @@ namespace FFXU.Runtime.UI.Battle
             // the key and the pad's L3 step forward too (as Settings › Controls lists them), each as a key cap
             _keyCap = Cap(_next, "battle-cameras-key");
             _padCap = Cap(_next, "battle-cameras-pad");
-            // Lane B528 item 3: the Free button, doing exactly what F does in a battle. Focusable, unlike the
-            // step buttons, so the bar's keyboard/pad cursor reaches it; lit while the battle's free camera is on.
-            _free = new Button { focusable = true, usageHints = UsageHints.DynamicColor, name = "battle-cameras-free" };
+            // Lane B528 item 3: the Free button, doing exactly what F does; lit while the battle's free camera is on.
+            // Not focusable, like the bar's other buttons: the bar never takes UI Toolkit's focus (the command window
+            // keeps its keys, and a focused button is clicked again by the confirm key's submit). Its keyboard and pad
+            // way is the key on its cap, as the next button's is for stepping.
+            _free = new Button { focusable = false, usageHints = UsageHints.DynamicColor, name = "battle-cameras-free" };
             _free.AddToClassList("cam-button");
             _free.AddToClassList("cam-free");
             // Fix (lead 2): a label child beside the cap, like ArrowButton's glyph beside the next button's
             // caps. Button.text would lay the cap over the built-in text ("F[F]e" at 1280x720).
             _freeLabel = new Label { pickingMode = PickingMode.Ignore, name = "battle-cameras-free-label", text = "Free" };
             _free.Add(_freeLabel);
-            _free.tabIndex = 0;
             _freeKeyCap = Cap(_free, "battle-cameras-free-key");
             _shownFreeKey = FfxuKeys.KeyOf(FfxuAction.FreeCamera);
             Ui.Text(_freeKeyCap, FfxuKeys.KeyName(_shownFreeKey));

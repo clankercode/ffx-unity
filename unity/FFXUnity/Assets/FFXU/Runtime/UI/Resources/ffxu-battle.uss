@@ -508,8 +508,6 @@ Button.cam-button:active { background-color: #2f6b58; }
 .cam-name { margin: 0 6px; padding: 0; min-width: 104px; font-size: 15px; color: #ffe1aa; white-space: nowrap; -unity-text-align: middle-center; }
 .cam-auto { font-size: 14px; }
 .cam-free { flex-shrink: 0; }
-Button.cam-free:focus { border-color: #ffe1aa; }
-.cam-classic Button.cam-free:focus { border-color: #fff27a; }
 Button.cam-on { color: #14272a; background-color: #84c8ba; border-color: #b1dccc; -unity-font-style: bold; }
 Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #d5f3ec; }
 /* the classic look: the game's plainer navy windows, square corners, white for the one chosen */

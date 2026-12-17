@@ -16,7 +16,8 @@ namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// <c>--selftest-battle-free-camera --devsave=7 --battle=6,0,0 --assume-focus</c> (the flag turns the battle camera
-    /// controls and the battle free camera on for the run). Once the battle waits for a command:
+    /// controls on for the run; since lane B528 that is all the free camera in a battle needs). Once the battle waits
+    /// for a command:
     /// <list type="number">
     /// <item>with <c>--free-camera-cost=SECONDS</c>: the main thread's work with the option off, on (controls off) and
     /// off again, the same battle waiting;</item>
@@ -253,9 +254,10 @@ namespace FFXU.Runtime.UI.Battle
             yield return new WaitForSecondsRealtime(0.4f);
             yield return null;
             var freeBtn = bar.Tool.Q<Button>("battle-cameras-free");
-            Verdict(freeBtn != null && freeBtn.focusable && !freeBtn.ClassListContains("cam-on")
+            // (the bar's buttons never take UI Toolkit's focus: a focused one is clicked again by the confirm key)
+            Verdict(freeBtn != null && !freeBtn.focusable && !freeBtn.ClassListContains("cam-on")
                 && modes.Drawn == CameraMode.Game && bar.Indicator != BattleCameraBar.FreeIndicator,
-                $"the bar: Free button present ({freeBtn != null}), focusable ({freeBtn?.focusable}), unlit ({freeBtn != null && !freeBtn.ClassListContains("cam-on")})");
+                $"the bar: Free button present ({freeBtn != null}), takes no focus ({freeBtn is { focusable: false }}), unlit ({freeBtn != null && !freeBtn.ClassListContains("cam-on")})");
             if (_finish) yield break;
             Shot("bar-free-unlit");
             yield return null;
