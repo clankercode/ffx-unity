@@ -30,6 +30,7 @@ mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file ov
 #[cfg(test)]
 mod test_support; // lane B138: game-gated tests print a SKIP line tools/native.sh counts
 mod shatter; // lane B23 (screen-passes)
+mod entry; // lane B512 (battle-entry-effect): the story battles' entry effect
 mod encounters;
 mod esc;
 mod flash;
