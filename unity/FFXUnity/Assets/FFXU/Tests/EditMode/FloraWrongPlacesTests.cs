@@ -1,5 +1,6 @@
-// Lane B295 (flora-wrong-places): no Remastered greenery on desert sand or in roofed stone tunnels, and generated
-// flora never fills the camera's view. One test per rule; each fails without its change.
+// Lane B295 (flora-wrong-places): no Remastered greenery on desert sand or in roofed stone tunnels. One test per
+// rule; each fails without its change. (The B295 camera-view shrink was removed by lane B531: no flora layer may
+// visibly scale down as the camera approaches — see NearShrinkBelow.)
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.Looks.Flora;
@@ -84,13 +85,71 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(FloraBiomeRules.AllowsSeaFlora(.48f, .84f, false), "windy open room with no sky box");
         }
 
+        // Lane B531 (flora-near-shrink): no flora layer may visibly scale down as the camera approaches. The shader
+        // maths mirrored here: drawnScale = baseScale * farFade(far), where farFade is 1 well inside _MaxDistance —
+        // constant across every near distance. The only near-camera effect is FloraNearKeep feeding a screen-door
+        // dither in the fragment shaders at the near plane; it never touches scale.
+        private static float FarFade(float far, float maxD)
+        {
+            float fade = Mathf.Clamp01((maxD - far) / (.28f * maxD));
+            return fade * fade * (3.0f - 2.0f * fade);
+        }
+
+        private static float NearKeep(float far, float size, float near)
+        {
+            float depth = Mathf.Max(far - size, 0.0f);
+            return Mathf.Clamp01((depth - near * 1.4f) / (near * 3.0f));
+        }
+
         [Test]
-        public void EveryFloraShaderFadesItemsThatFillTheView()
+        public void DrawnScaleIsConstantAsTheCameraApproaches()
+        {
+            // representative pieces: (size fed to the near keep, base scale, _MaxDistance) per layer
+            var pieces = new[]
+            {
+                (size: 23.0f, scale: 2.3f, maxD: 720f),  // Macalania spray seedling (kind 1: 10 * scale)
+                (size: 10.4f, scale: 2.3f, maxD: 720f),  // Macalania leaf rosette (kind 0: 4.5 * scale)
+                (size: 1.8f, scale: 1.3f, maxD: 260f),   // crystal mote (1.4 * scale)
+                (size: 6.0f, scale: 1.0f, maxD: 400f),   // grass clump
+                (size: 5.0f, scale: 1.0f, maxD: 300f),   // ground cover (5 * scale)
+                (size: 4.0f, scale: 1.0f, maxD: 175f),   // detail stem (4 * scale)
+                (size: 1.2f, scale: 1.0f, maxD: 240f),   // joint plant (1.2 * scale)
+                (size: 8.0f, scale: 1.0f, maxD: 420f),   // bush (scale.y)
+                (size: 12.0f, scale: 1.0f, maxD: 460f),  // underwater kelp (scale.y)
+            };
+            float[] distances = { 4f, 6f, 8f, 12f, 20f, 30f, 50f, 80f, 120f };
+            foreach (var p in pieces)
+            {
+                float at20m = p.scale * FarFade(20f, p.maxD);
+                foreach (float far in distances)
+                {
+                    Assert.That(p.scale * FarFade(far, p.maxD), Is.EqualTo(at20m).Within(1e-5f),
+                        $"size {p.size} at {far} m: drawn scale must not change as the camera nears");
+                    // beyond the near band the piece is fully kept; inside it the dither only discards fragments —
+                    // drawn scale (asserted above) never changes either way
+                    if (far - p.size > 4.5f)
+                        Assert.That(NearKeep(far, p.size, .5f), Is.EqualTo(1f),
+                            $"size {p.size} at {far} m is past the near band: fully kept, no dither");
+                }
+            }
+            // the near band itself: only within ~2 near-plane depths of the lens, and dither only (scale untouched)
+            Assert.That(NearKeep(3.0f, 1.8f, .5f), Is.InRange(.3f, .7f), "a mote 1.2 m deep is part-dithered");
+            Assert.That(NearKeep(1.0f, 1.8f, .5f), Is.EqualTo(0f), "a piece on the lens is fully dithered out");
+            Assert.That(NearKeep(24.0f, 23.0f, .5f), Is.EqualTo(0.2f).Within(1e-5f), "a huge piece 1 m clear of the lens is mostly dithered out");
+            Assert.That(NearKeep(23.5f, 23.0f, .5f), Is.EqualTo(0f), "a huge piece whose near point is at the lens dithers out");
+            Assert.That(NearKeep(28.0f, 23.0f, .5f), Is.GreaterThan(.9f), "the same piece 5 m out is almost fully kept");
+        }
+
+        [Test]
+        public void NoFloraShaderShrinksNearTheCamera()
         {
             string root = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look");
             string hlsl = File.ReadAllText(Path.Combine(root, "Foliage", "Foliage.hlsl"));
-            StringAssert.Contains("float FloraViewFade(", hlsl);
-            StringAssert.Contains("UNITY_MATRIX_P[1][1]", hlsl, "the fade follows the drawing camera's lens");
+            StringAssert.Contains("float FloraNearKeep(", hlsl);
+            StringAssert.Contains("void FloraNearDitherClip(", hlsl);
+            StringAssert.Contains("_ProjectionParams.y", hlsl, "the keep band follows the drawing camera's near plane");
+            StringAssert.DoesNotContain("FloraViewFade(", hlsl, "the B295 view-share shrink is gone (lane B531)");
+            StringAssert.DoesNotContain("FloraViewShare(", hlsl, "no screen-share shrink remains");
             string[] shaders =
             {
                 Path.Combine("Foliage", "Resources", "FoliageGrass.shader"),
@@ -99,9 +158,58 @@ namespace FFXU.Tests.EditMode
                 Path.Combine("Flora", "Resources", "FloraDetail.shader"),
                 Path.Combine("Flora", "Resources", "FloraJointPlant.shader"),
                 Path.Combine("Flora", "Resources", "FloraUnderwater.shader"),
+                Path.Combine("Flora", "Resources", "FloraCrystal.shader"),
             };
             foreach (string s in shaders)
-                StringAssert.Contains("FloraViewFade(", File.ReadAllText(Path.Combine(root, s)), s);
+            {
+                string text = File.ReadAllText(Path.Combine(root, s));
+                StringAssert.DoesNotContain("FloraViewFade(", text, s + ": no scale shrink on approach");
+                StringAssert.DoesNotContain("FloraViewShare(", text, s + ": no screen-share shrink on approach");
+                Assert.That(text.Split("FloraNearKeep(").Length - 1, Is.GreaterThanOrEqualTo(1), s + ": near keep computed");
+                Assert.That(text.Split("FloraNearDitherClip(").Length - 1, Is.EqualTo(3),
+                    s + ": the dither rides every pass (forward, depth, depth-normals) so shadows match the picture");
+                Assert.That(text.Split("o.nearKeep = nearKeep;").Length - 1, Is.EqualTo(1), s + ": near keep carried to the fragments");
+            }
+            // the vine's restyled strands use the same near-plane dither as every other layer (all three passes)
+            string vine = File.ReadAllText(Path.Combine(root, "Flora", "Resources", "FloraVine.shader"));
+            StringAssert.DoesNotContain("FloraViewFade(", vine, "the vine never shrinks near the camera either");
+            Assert.That(vine.Split("FloraNearDitherClip(").Length - 1, Is.EqualTo(3),
+                "the vine dithers at the near plane in forward, depth and depth-normals");
+            StringAssert.Contains("o.nearKeep = nearKeep;", vine, "the vine's near keep is carried to the fragments");
+            // the underwater near smoothsteps that scaled motes and kelp down are gone too
+            string sea = File.ReadAllText(Path.Combine(root, "Flora", "Resources", "FloraUnderwater.shader"));
+            StringAssert.DoesNotContain("smoothstep(6.0, 22.0, far)", sea, "motes keep their size near the camera");
+            StringAssert.DoesNotContain("smoothstep(8.0, 22.0, far)", sea, "kelp keeps its size near the camera");
+        }
+
+        [Test]
+        public void FloraPiecesCarryNoColliders()
+        {
+            // Lane B531, brief item 4 (owner visual-only rule): the Macalania additions (and every flora layer)
+            // are GPU-instanced draws (DrawMeshInstancedProcedural from structured buffers), never GameObjects
+            // with colliders. Nothing may collide, block a walk, change the walk mesh or camera collision, or
+            // sit on a physics layer click-to-move / the third-person boom raycasts (RoomColliders.Layer=30,
+            // built only from the room's own MapParts in Cameras/RoomColliders.cs — not from flora).
+            string flora = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora");
+            string foliage = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage");
+            int files = 0;
+            foreach (string dir in new[] { flora, foliage })
+            {
+                foreach (string file in Directory.GetFiles(dir, "*.cs", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(file);
+                    if (name.Contains("SelfTest") || name == "FoliageViews.cs") continue;
+                    files++;
+                    string text = File.ReadAllText(file);
+                    StringAssert.DoesNotContain("Collider", text, name + ": flora must never create a collider");
+                    StringAssert.DoesNotContain("AddComponent<Mesh", text, name + ": no per-piece mesh objects");
+                }
+            }
+            Assert.That(files, Is.GreaterThan(10), "the scan covered the flora and foliage sources");
+            string batch = File.ReadAllText(Path.Combine(flora, "FloraBatch.cs"));
+            StringAssert.Contains("DrawMeshInstancedProcedural", batch, "flora draws are GPU-instanced, not collidable objects");
+            string grass = File.ReadAllText(Path.Combine(foliage, "FoliageGrass.cs"));
+            StringAssert.Contains("DrawMeshInstancedProcedural", grass, "grass draws are GPU-instanced, not collidable objects");
         }
 
         [Test]

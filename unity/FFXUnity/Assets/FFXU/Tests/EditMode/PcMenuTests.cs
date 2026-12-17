@@ -376,27 +376,45 @@ namespace FFXU.Tests
             Assert.That(muted, NUnit.Framework.Is.False, "a step up unmutes");
         }
 
-        /// <summary>Lane B182 (owner 2026-12-09): the wheel over an audio slider steps it like Left/Right, up = louder,
-        /// one 5 % step per notch, and it unmutes on a step up like the arrow key.</summary>
+        /// <summary>Lane B526 (owner 2026-12-17): the wheel over a slider scrolls the Settings page; it must never
+        /// change the slider. All three slider rows (audio, interface scale, subtitle size) let the event through
+        /// unconsumed, while Left/Right and the pad still step the value.</summary>
         [Test]
-        public void TheWheelOverAnAudioSliderStepsItLikeTheArrows()
+        public void TheWheelOverASliderScrollsTheListAndNeverChangesTheValue()
         {
-            var parent = new VisualElement();
+            var page = new VisualElement();
+
             float level = 0.5f; bool muted = false;
-            var row = new PcMenuAudioRow(parent, "Music", () => level, () => muted, (v, m) => { level = v; muted = m; });
-            Assert.That(PcMenuAudioRow.WheelStep(-1f), Is.EqualTo(1), "wheel up (negative y) is louder");
-            Assert.That(PcMenuAudioRow.WheelStep(3f), Is.EqualTo(-1));
-            Assert.That(PcMenuAudioRow.WheelStep(0f), Is.EqualTo(0));
-            Assert.That(row.Wheel(-1f), Is.True);
-            Assert.That(level, Is.EqualTo(0.55f).Within(1e-4f));
-            Assert.That(row.Wheel(1f), Is.True); Assert.That(row.Wheel(1f), Is.True);
-            Assert.That(level, Is.EqualTo(0.45f).Within(1e-4f), "the same 5 % step as the arrow keys");
-            Assert.That(row.Wheel(0f), Is.False, "a sideways scroll is not a step");
-            row.ToggleMute();
-            Assert.That(muted, Is.True);
-            row.Wheel(-1f);
-            Assert.That(muted, Is.False, "wheel up unmutes, as Right does");
-            Assert.That(Allocations.Least(() => { row.Wheel(-1f); row.Wheel(1f); }), Is.EqualTo(0));
+            var audio = new PcMenuAudioRow(page, "Music", () => level, () => muted, (v, m) => { level = v; muted = m; });
+            Assert.That(SendWheel(audio.Root), Is.False, "the wheel is not consumed by the audio slider (it goes on to the page)");
+            Assert.That(level, Is.EqualTo(0.5f).Within(1e-6f), "wheel up must not raise the level");
+            Assert.That(muted, Is.False, "wheel must not unmute");
+
+            float uiScale = 1f;
+            var scale = new PcMenuScaleRow(page, "Interface scale", () => uiScale, v => uiScale = v);
+            Assert.That(SendWheel(scale.Root), Is.False, "the wheel is not consumed by the scale slider");
+            Assert.That(uiScale, Is.EqualTo(1f).Within(1e-6f), "wheel must not change the interface scale");
+
+            float subtitle = SubtitleScale.Default;
+            var subs = new PcMenuSubtitleScaleRow(page, "Subtitle size", () => subtitle, () => 1f, v => subtitle = v, pinned: false);
+            Assert.That(SendWheel(subs.Root), Is.False, "the wheel is not consumed by the subtitle slider");
+            Assert.That(subtitle, Is.EqualTo(SubtitleScale.Default).Within(1e-6f), "wheel must not change the subtitle size");
+
+            // the keys and pad still step every slider
+            audio.Step(1);
+            Assert.That(level, Is.EqualTo(0.55f).Within(1e-4f), "Right still steps the audio level");
+            scale.Step(1);
+            Assert.That(uiScale, Is.Not.EqualTo(1f).Within(1e-6f), "Right still steps the interface scale");
+            subs.Step(1);
+            Assert.That(subtitle, Is.Not.EqualTo(SubtitleScale.Default).Within(1e-6f), "Right still steps the subtitle size");
+        }
+
+        private static bool SendWheel(VisualElement target)
+        {
+            using var wheel = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, -3f) });
+            wheel.target = target;
+            target.SendEvent(wheel);
+            return wheel.isPropagationStopped;
         }
 
         /// <summary>Lane B182 (owner 2026-12-09): Settings opens on the page shown last (the Esc menu and the title share

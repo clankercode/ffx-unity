@@ -326,6 +326,68 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [Test]
+        public void AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes()
+        {
+            // Owner report hiku05 (build 229): "the feathers on her back are still rotated wrongly and clipping through her
+            // here. We fixed it for her in other situations already". The menus hung every chain straight down; the field
+            // keeps a spray authored out and up in its authored shape (WeddingFeathersKeepTheirShapeAndStayOutOfTheArm).
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null);
+                Assert.IsNotNull(figure.Chains, "the spray is driven");
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Vector3 authored = (tip.position - spray.position).normalized;
+                figure.AfterPose(0f);
+                for (int f = 1; f <= 120; f++) figure.AfterPose(f / 60f);
+                Assert.Less(Vector3.Angle(authored, (tip.position - spray.position).normalized), 35f,
+                    "a menu figure keeps the spray's authored shape, as the field does");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void AWrappedIdleClockStepsTheSpraysAcrossTheSeam()
+        {
+            // Review B511: the chooser poses a member on its idle's clock taken modulo the loop's length, so at every
+            // turn of the loop the clock goes back. AfterPose took that for a cut and re-seeded the chains at their
+            // authored rest: a spray that had settled a few degrees under its own weight jumped back and swung out again,
+            // once per loop. A pose across the seam is one ordinary step, the same as the next frame's step from the same
+            // state; the same pose without the loop's length is a cut, and that is visible.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Transform root = b.Root.transform;
+                Vector3 Aim() => root.InverseTransformDirection(tip.position - spray.position).normalized;
+                const float dt = 1f / 60f;
+                // Nearly a second still (the chains settle on their rest), the pose clock at the loop's last frame.
+                void Settle()
+                {
+                    root.position = Vector3.zero;
+                    root.rotation = Quaternion.identity;
+                    figure.AfterPose(0f);
+                    for (int f = 1; f <= 59; f++) figure.AfterPose(f * dt);
+                }
+                Settle();
+                figure.AfterPose(1f); // an ordinary step on
+                Vector3 stepped = Aim();
+                Settle();
+                figure.AfterPose(0f, 1f); // the loop's first frame: across the seam
+                float seam = Vector3.Angle(stepped, Aim());
+                Assert.Less(seam, 0.05f, $"a step across the seam is the same step as any other (differs by {seam:F3})");
+                Settle();
+                figure.AfterPose(0f); // the same pose without the loop's length: a cut
+                float cut = Vector3.Angle(stepped, Aim());
+                Assert.Greater(cut, 0.5f, $"a cut re-seeds the spray at its rest, {cut:F2} degrees from where it had settled");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         /// <summary>The rig map the importer writes for c121: one chain per feather spray, rooted at the waist joint.</summary>
         private static (Body Body, RigMap Map) WeddingBothSprays()
         {
@@ -1030,5 +1092,24 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
+
+        [Test]
+        public void APoseOfAMenuFigureAllocatesNothing()
+        {
+            // Review B511: the chooser, the reserve portraits and the loading pool pose their figures several times a
+            // second, and a pose steps the figure's chains. Neither may allocate.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Assert.That(figure.Chains, Is.Not.Null, "the figure has chains, so its pose steps some");
+                float t = 0f;
+                const float dt = 1f / 60f;
+                FFXU.Tests.Allocations.None("a pose of a menu figure", () => { figure.AfterPose(t); t += dt; });
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
     }
 }
