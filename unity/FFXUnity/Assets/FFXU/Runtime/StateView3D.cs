@@ -2323,6 +2323,8 @@ namespace FFXU.Runtime
                 }
             }
             posed += _poseBatch.Execute();
+            // lane B514: the walking model moves as its own character (after the batch, before sockets and cloth)
+            if (_walkSlot >= 0) posed += PoseWalkerOwnMove(view);
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
             if (_collapseHolders.Count > 0) CollapseHiddenParts(_collapseHolders);
