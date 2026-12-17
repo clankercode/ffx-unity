@@ -11,15 +11,14 @@
 -- them). Nothing here allocates beyond the decision it returns.
 local M = {}
 
--- The first usable command named <want> (case-insensitive) in <commands>, or nil. A usable command the game
--- lists with no uses left (count 0 on an item) is not usable: the host marks it unusable already, count is
--- only a belt.
+-- The first usable command named <want> (case-insensitive) in <commands>, or nil. The host marks a command
+-- with no uses left unusable, so `usable` is the whole test.
 local function find(commands, want)
   if not commands then return nil end
   local wl = want:lower()
   for i = 1, #commands do
     local c = commands[i]
-    if c.usable and (c.count == nil or c.count > 0) and c.name and c.name:lower() == wl then
+    if c.usable and c.name and c.name:lower() == wl then
       return c
     end
   end

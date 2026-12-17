@@ -434,7 +434,12 @@ local function rule_terms(r)
   local terms = {}
   if src ~= nil and trim(src) ~= "" then
     for term in (trim(src) .. "+"):gmatch("([^+]*)%+") do
-      terms[#terms + 1] = compile_term(term)
+      -- `enemy:<name>+N` carries its own plus: a digit-only fragment right after an enemy: term is its count.
+      if trim(term):match("^%d+$") and #terms > 0 and trim(terms[#terms].text):lower():sub(1, 6) == "enemy:" then
+        terms[#terms] = compile_term(trim(terms[#terms].text) .. "+" .. trim(term))
+      else
+        terms[#terms + 1] = compile_term(term)
+      end
     end
   end
   r._terms, r._terms_src = terms, src

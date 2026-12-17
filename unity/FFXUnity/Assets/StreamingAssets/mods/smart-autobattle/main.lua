@@ -468,8 +468,9 @@ local function preview_memo()
   local m = app.chest_memo
   if not m then return nil end
   -- knows is shared, not copied: what a member was seen to have is a fact (learned from its own catalog),
-  -- not a turn count a preview must not commit (lane B523).
-  return { chest_index = m.chest_index, chest_wait = m.chest_wait, knows = m.knows or {} }
+  -- not a turn count a preview must not commit (lane B523). decide_inner writes memo.knows, so seed it here.
+  if m.knows == nil then m.knows = {} end
+  return { chest_index = m.chest_index, chest_wait = m.chest_wait, knows = m.knows }
 end
 
 local function skipped_text(d)
