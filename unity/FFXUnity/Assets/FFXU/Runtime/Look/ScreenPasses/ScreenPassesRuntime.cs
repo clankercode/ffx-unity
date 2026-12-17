@@ -3,13 +3,15 @@ using System;
 using System.Threading.Tasks;
 using FFXU.Interop;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace FFXU.Runtime.Looks.ScreenPasses
 {
     /// <summary>
     /// The game's full-screen passes FFXU draws from its state (lane B23): the battle-entry transition
-    /// (<see cref="BattleShatter"/>, <see cref="ShatterPass"/>) and the flashback ("dream") filter. Each update it
+    /// (<see cref="BattleShatter"/>, <see cref="ShatterPass"/>), the story battles' entry swirl (lane B512:
+    /// <see cref="BattleEntry"/>, <see cref="EntryPass"/>) and the flashback ("dream") filter. Each update it
     /// reads what the game drew (<see cref="DreamFilter"/>) and, while the game draws the filter, adds a pass on the
     /// world camera: under the Classic look the game's own quads with its own <c>Noise.dds</c>,
     /// <c>Vignette.dds</c> and dirt textures read from the player's install; under the Remastered look FFXU's sepia
@@ -24,6 +26,25 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public readonly DreamFilter Dream = new DreamFilter();
         /// <summary>The battle-entry transition the game drew in the update drawn.</summary>
         public readonly BattleShatter Shatter = new BattleShatter();
+        /// <summary>The story battles' entry effect (the swirl) the game drew in the update drawn (lane B512).</summary>
+        public readonly BattleEntry Entry = new BattleEntry();
+        /// <summary>Frames the entry pass was enqueued in, and updates the game drew the swirl in (for the checks).</summary>
+        public int EntryFramesDrawn { get; internal set; }
+        public int EntryUpdatesDrawn { get; private set; }
+        /// <summary>
+        /// The entry's start is the field's last copy: one made within <see cref="FreshUpdates"/> updates before the
+        /// effect's first (<see cref="EntryPass"/>); else it starts on the battle's picture.
+        /// </summary>
+        internal bool EntryGlassFresh { get; private set; }
+        internal RTHandle? EntryGlass => _shatterPass?.Glass;
+        /// <summary>The game's updates a rendered frame, as an average (the entry's trail takes its pace from it).</summary>
+        internal float EntryRate { get; private set; }
+        /// <summary>The entry pass's last frame, with the self-test's probe on (<c>--entry-probe</c>).</summary>
+        internal string EntryLast => _entryPass?.Last ?? "";
+        /// <summary>The entry pass's last composite (with the probe on), for the self-test's own pictures.</summary>
+        internal RTHandle? EntryShot => _entryPass?.Shot;
+        /// <summary>The entry pass itself (for the self-test's probe).</summary>
+        internal EntryPass? EntryRenderer => _entryPass;
         /// <summary>Frames the transition pass was enqueued in (for the checks).</summary>
         public int ShatterFramesDrawn { get; internal set; }
         /// <summary>When the glass is copied (<c>--shatter-copy</c>), and whether this frame copies it.</summary>
@@ -63,7 +84,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         private readonly Task<TextureResult?>?[] _loads = new Task<TextureResult?>?[6];
         private readonly int[] _attempts = new int[6];
-        private byte[] _bytes = new byte[256], _shatterBytes = new byte[4096];
+        private byte[] _bytes = new byte[256], _shatterBytes = new byte[4096], _entryBytes = new byte[4096];
+        private uint _lastEntryUpdate, _rateUpdate;
+        private int _rateFrames;
+        private bool _entryWasOn;
+        private EntryPass? _entryPass;
+        private bool _entryAdded;
         private long _decoded = -1;
         private uint _lastDrawnUpdate;
         private DreamPass? _pass;
@@ -82,6 +108,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             Instance = this;
             _pass = DreamPass.Create();
             _shatterPass = ShatterPass.Create();
+            _entryPass = EntryPass.Create();
+            EntrySelfTest.Install(this);
             DreamSelfTest.Install(this);
             ShatterSelfTest.Install(this);
             ScreenBench.Install(this);
@@ -112,6 +140,32 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 if (Dream.Drawn && Dream.Update != _lastDrawnUpdate) { _lastDrawnUpdate = Dream.Update; UpdatesDrawn++; }
                 int m = host.Game.BattleShatterInto(s.Update, ref _shatterBytes);
                 if (m <= 0 || !Shatter.Decode(_shatterBytes.AsSpan(0, m))) Shatter.Clear();
+                int q = host.Game.BattleEntryInto(s.Update, ref _entryBytes);
+                if (q <= 0 || !Entry.Decode(_entryBytes.AsSpan(0, q))) Entry.Clear();
+            }
+            // the game's updates a frame, as an average over the frames of each update (the entry's trail takes its
+            // pace from it); a hitch leaves it as it was
+            if (s.Update == _rateUpdate) _rateFrames++;
+            else
+            {
+                EntryRate = BattleEntry.Rate(EntryRate, unchecked(s.Update - _rateUpdate), _rateFrames, out _rateFrames);
+                _rateUpdate = s.Update;
+            }
+            if (Entry.Update != _lastEntryUpdate)
+            {
+                _lastEntryUpdate = Entry.Update;
+                bool on = Entry.Drawn || Entry.BlurActive;
+                if (on)
+                {
+                    EntryUpdatesDrawn++;
+                    if (!_entryWasOn)
+                    {
+                        // the effect's first update: its start is the field's last copy, as the shatter's glass is
+                        uint age = unchecked(Entry.Update - CopiedUpdate);
+                        EntryGlassFresh = CopiedUpdate != 0 && age <= FreshUpdates;
+                    }
+                }
+                _entryWasOn = on;
             }
             if (DreamOverride != null && !Dream.Decode(DreamOverride)) Dream.Clear();
             // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
@@ -139,6 +193,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             bool show = Dream.Drawn && Dream.Strength > 0 && _pass != null;
             if (show && Classic) Load(StateView3D.Instance?.TextureRequests);
             Show(show && (!Classic || TexturesReady));
+            ShowEntry(_entryPass != null && (Entry.Drawn || Entry.BlurActive) && !GameSettings.Flag("no-battle-entry"));
         }
 
         private void Show(bool on)
@@ -153,6 +208,13 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             if (_shatterPass == null || on == _shatterAdded) return;
             if (on) LookPasses.Add(_shatterPass); else LookPasses.Remove(_shatterPass);
             _shatterAdded = on;
+        }
+
+        private void ShowEntry(bool on)
+        {
+            if (_entryPass == null || on == _entryAdded) return;
+            if (on) LookPasses.Add(_entryPass); else LookPasses.Remove(_entryPass);
+            _entryAdded = on;
         }
 
         /// <summary>Reads the game's dream textures from the player's install (once; never copied into the project).</summary>
@@ -194,8 +256,10 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         {
             Show(false);
             ShowShatter(false);
+            ShowEntry(false);
             _pass?.Dispose();
             _shatterPass?.Dispose();
+            _entryPass?.Dispose();
             foreach (var t in Textures) if (t != null) Destroy(t);
             if (Instance == this) Instance = null;
         }
