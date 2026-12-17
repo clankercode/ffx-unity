@@ -763,7 +763,9 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     skipped = {},
     chest_given_up = M.chest_wait_exhausted(memo, stealable_chest),
   }
-  if memo then memo.knows = ctx.knows end
+  -- ctx.knows is memo.knows itself when the memo carries one (preview_memo shares it): learning is a fact
+  -- about the party, not a turn count, so it is kept either way. Only a memo with none gets the new table.
+  if memo and memo.knows == nil then memo.knows = ctx.knows end
   Std.learn(ctx, actor, commands)
 
   -- The Auto-revive checkbox (lane B523): when on, the standard revive routine runs before the profile's
