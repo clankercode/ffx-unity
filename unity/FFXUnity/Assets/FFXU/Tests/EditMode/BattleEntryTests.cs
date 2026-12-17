@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools.Utils;
@@ -236,6 +237,22 @@ namespace FFXU.Tests
                 new[] { 0.5f, 0.40625f, 0.5f, 0.40625f, 0f, 0f, 0f, 0f, 128f }, new[] { 0.5f, 0.40625f, 1f, 0f, 0f, 0f, 1f, 0f, 128f } }));
             Assert.That(BattleEntry.LineQuads(e, 1920, 1080, false, pos, uv, col), Is.EqualTo(2), "a line with no length is skipped; one at the end of its fade is as long as any");
             Assert.That(pos.Count, Is.EqualTo(8));
+        }
+
+        [Test]
+        public void NonFiniteLinesTakeNoQuad()
+        {
+            // a line whose end is NaN, infinite or absurd sits at the window's middle: no length, no quad.
+            // An infinite or absurd end passed the length check and was handed to the mesh as an enormous quad.
+            var e = new BattleEntry();
+            var pos = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color32>();
+            e.Decode(Encode(38, 4, 1, 0xa00, 1, false, -128, -128, -128, 0.5f, 0.5f, 0.5f, 1f, 1f, 1f, 0, 0, 90, null, true,
+                new[] { new[] { 0.5f, 0.40625f, float.NaN, 0f, 0f, 0f, 0f, 0f, 128f },
+                        new[] { 0.5f, 0.40625f, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 128f },
+                        new[] { 0.5f, 0.40625f, 1e6f, 0f, 0f, 0f, 0f, 0f, 128f },
+                        new[] { 0.5f, 0.40625f, -1e6f, 0f, 0f, 0f, 0f, 0f, 128f } }));
+            Assert.That(BattleEntry.LineQuads(e, 1920, 1080, false, pos, uv, col), Is.EqualTo(0), "a non-finite or absurd end takes no quad");
+            Assert.That(pos.All(v => float.IsFinite(v.x) && float.IsFinite(v.y)), Is.True, "nothing non-finite reaches the mesh");
         }
 
         [Test]
