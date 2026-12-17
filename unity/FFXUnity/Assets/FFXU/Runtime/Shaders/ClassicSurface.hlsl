@@ -34,6 +34,9 @@ float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own
 // texture holds the eye depth of the nearest opaque fragment of the same actor at each pixel (far where it drew
 // nothing); the forward pass reads it at the pixel's centre while _FaderDepthOn is 1.
 TEXTURE2D(_FaderDepth); SAMPLER(sampler_FaderDepth); float _FaderDepthOn;
+// lane B514 (walk-model-yuna): the eye depth of a painted 2D room's invisible walk floor (RoomUnderFloor), far where there
+// is none; a character's or cloth's fragment behind it is under the floor and not drawn, while _FfxuUnderFloorOn is 1.
+TEXTURE2D(_FfxuUnderFloor); float _FfxuUnderFloorOn;
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
 // z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
 float4 _WaterClarity;
@@ -260,6 +263,20 @@ float4 Frag(Varyings i):SV_Target {
     SeeThroughClip(i.world,i.normal,i.clip);
 #endif
     float depth=-TransformWorldToView(i.world).z;
+#if (FFX_CHARACTER || FFX_CLOTH) && !FFXU_SHADOW_CASTER && !FFXU_TARGET_ID
+    // lane B514: under a painted 2D room's walk floor, as a real floor would hide it (the dress's train in hiku02); every
+    // pass the camera draws the same, so depth, SSAO and the outline agree. Shadows still see the whole body.
+    // The test is in height, not depth: the floor point on this pixel's ray (at the floor's eye depth) more than a sole's
+    // thickness above the fragment hides it, whatever the camera's angle, so feet on the walk mesh always stay.
+    if (_FfxuUnderFloorOn > .5) {
+        float floorEye = LOAD_TEXTURE2D(_FfxuUnderFloor, int2(i.clip.xy)).r;
+        if (floorEye < depth) {
+            float3 cam = GetCameraPositionWS();
+            float floorY = cam.y + (i.world.y - cam.y) * (floorEye / max(depth, 1e-4));
+            clip(.4 - (floorY - i.world.y));
+        }
+    }
+#endif
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
     uv+=Scroll(_Scroll.xy);

@@ -83,6 +83,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private ulong _lastChangeKey;
         private int _hoveredGameIndex = -1;
         private int _scrollOffset = -1;
+        // lane B509: the page the page key last showed (the window is held on it; ListPager.PageShown)
+        private ListPager.PageShown _page;
         private short _lastGameCursor = -1;
         private byte _lastAltMode;
         private byte _lastPlayer = 0xff;
@@ -461,9 +463,18 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _lastAltMode = _state.AltMode;
                 _lastPlayer = _state.CurrentPlayer;
                 _lastListOpen = _state.ListOpen;
-                _scrollOffset = -1;
+                if (!_driver.Paging)
+                {
+                    _scrollOffset = -1; // lane B509: a page walk keeps the page it shows; any other move gives it back
+                    _page = default;
+                }
                 _hoveredGameIndex = -1;
             }
+
+            // lane B509: a page gives its window back when the walk to its row ends short of it (the player moved
+            // the cursor, a click, a timeout), or the window's rows change (a UI scale or aspect change): what it
+            // showed is no longer a page with the cursor on it
+            if (!_page.Kept(_model.ListWindow.VisibleLines, _driver.Paging, _state.ListCursor)) _scrollOffset = -1;
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("equip-classic", classic);
@@ -492,6 +503,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _state.CopyFrom(state);
             _hoveredGameIndex = hoveredIndex;
             _scrollOffset = scrollOffset;
+            _page = default; // lane B509: a staged render shows the window it is given
             _stagedText = text;
             _model.Build(_state, text, hoveredIndex, scrollOffset);
             if (!_model.Visible)
@@ -526,7 +538,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
             if (menuOpen && !effectiveBlocked) TickPreview();
             else if (_open) _preview.Pause();
-            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
+            // lane B509: the page key is read first: one the list takes (kept from the game, on to its own walk) is
+            // not the player acting against FFXU's walk, as an arrow key is
+            bool pageTaken = menuOpen && !effectiveBlocked && (!_driver.Busy || _driver.Paging) && PageKey(now);
+            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0)
+                && PlayerActedThisFrame(withoutPageKeys: pageTaken);
             if (!menuOpen || effectiveBlocked)
                 ClearOwnedTaps(host, TapMaskAll);
             else if (playerActed)
@@ -537,6 +553,41 @@ namespace FFXU.Runtime.UI.FieldMenu
                 RecordOwnedTap(host, scan);
                 host.TapUpdates(scan, 2, quiet);
             }
+        }
+
+        /// <summary>
+        /// Lane B509: the player's page key pages FFXU's list window (<see cref="ListPager"/>): the window shows the
+        /// next full page at once and the driver walks the game's cursor to the row it keeps in it. The key is kept
+        /// from the game, whose own page moves by the game's window: with fewer rows drawn that left rows 2-9 where
+        /// 1-8 were meant, and at an end did nothing. True when the key was pressed and the list took it (also a
+        /// press that has nowhere to page: it is still not the game's).
+        /// </summary>
+        private bool PageKey(double now)
+        {
+            if (_state.DialogOpen || !_state.ListOpen || _state.ListCursor < 0) return false;
+            var win = _model.ListWindow;
+            if (!win.CanScroll || _state.ListFirst < 0 || _state.ListVisible <= 0) return false;
+            // read, and kept from the game, whenever the list pages here: in a walk too (a second press pages on
+            // from the row the first is walking to) and while the list still scrolls (the game's own page would
+            // move its window under FFXU's)
+            int page = GameInput.ReadPagePress(withhold: true);
+            if (page == 0) return false;
+            if (_state.ListScrolling) return true;
+            // on a walk the page shows the row the cursor is walking to, so that row is where the next page is from
+            int cursor = _driver.PageTarget >= 0 ? _driver.PageTarget : _state.ListCursor;
+            int first = _scrollOffset >= 0 ? _scrollOffset : win.FirstLine;
+            // the page shown from now; the next move of the cursor by other input gives the window back (as a wheel
+            // scroll's)
+            var move = ListPager.Page(page, cursor, first, win.TotalLines, win.VisibleLines);
+            if (move == null) return true;
+            if (!_driver.Page(move.Value.Target, _state, now)) return false;
+            _page.Show(win.VisibleLines, move.Value.Target);
+            if (move.Value.First != win.FirstLine)
+            {
+                _scrollOffset = move.Value.First;
+                _hasChangeKey = false;
+            }
+            return true;
         }
 
         private void RecordOwnedTap(GameHost host, int scan)
@@ -563,7 +614,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>A key or button the player pressed this frame (lane B211's pages share it).</summary>
-        internal static bool PlayerActedThisFrame()
+        internal static bool PlayerActedThisFrame(bool withoutPageKeys = false)
         {
             var kb = Keyboard.current;
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
@@ -571,7 +622,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
                 || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame
                 || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
-                || kb.pageUpKey.wasPressedThisFrame || kb.pageDownKey.wasPressedThisFrame
+                || (!withoutPageKeys
+                    && (kb.pageUpKey.wasPressedThisFrame || kb.pageDownKey.wasPressedThisFrame))
                 || kb.escapeKey.wasPressedThisFrame))
                 return true;
             var pad = Gamepad.current;
@@ -579,7 +631,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
                 || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
                 || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
-                || pad.leftTrigger.wasPressedThisFrame || pad.rightTrigger.wasPressedThisFrame
+                || (!withoutPageKeys && (pad.leftTrigger.wasPressedThisFrame || pad.rightTrigger.wasPressedThisFrame))
                 || Math.Abs(pad.leftStick.y.ReadValue()) > StickDeadzone))
                 return true;
             return false;
@@ -591,6 +643,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hasChangeKey = false;
             _hoveredGameIndex = -1;
             _scrollOffset = -1;
+            _page = default; // lane B509
             _lastGameCursor = -1;
             ClearOwnedTaps(_lastHost, TapMaskAll);
             _driver.Reset();
@@ -651,6 +704,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             int next = ListWindow.Step(cur, deltaRows, win.TotalLines, win.VisibleLines);
             if (next == _scrollOffset) return;
             _scrollOffset = next;
+            _page = default; // lane B509: the player scrolls: the window is theirs until the page key again
             RefreshFromCurrentState();
         }
 
@@ -660,6 +714,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _scrollOffset) return;
             _scrollOffset = clamped;
+            _page = default; // lane B509: the player seeks: the window is theirs until the page key again
             RefreshFromCurrentState();
         }
 
@@ -887,7 +942,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             // Footer.
             Ui.Text(_help, _model.HelpText);
-            Ui.Text(_hint, _model.HintText);
+            Ui.Hint(_hint, _model.HintText);
 
             // Confirmation modal.
             Ui.Show(_modalScrim, _model.DialogOpen);

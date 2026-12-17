@@ -169,19 +169,19 @@ namespace FFXU.Runtime.UI.Formation
             if (PendingPickRow >= 0)
             {
                 Prompt = $"Swap {pickedName} with…";
-                Hint = "Click another member to swap  ·  ↑↓ Move  ·  Enter Swap  ·  Esc Cancel";
+                Hint = "Click another member to swap  ·  [↑][↓] Move  ·  [Enter] Swap  ·  [Esc] Cancel";
                 BackLabel = "Cancel Pick";
             }
             else if (count <= 1)
             {
                 Prompt = "Only one party member";
-                Hint = "Esc Back";
+                Hint = "[Esc] Back";
                 BackLabel = "Back";
             }
             else
             {
                 Prompt = "Select a member to swap";
-                Hint = "Click a member to pick  ·  ↑↓ Move  ·  Enter Confirm  ·  Esc Back";
+                Hint = "Click a member to pick  ·  [↑][↓] Move  ·  [Enter] Confirm  ·  [Esc] Back";
                 BackLabel = "Back";
             }
 
