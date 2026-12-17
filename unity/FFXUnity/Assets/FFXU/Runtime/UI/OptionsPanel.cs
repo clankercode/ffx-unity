@@ -75,6 +75,8 @@ namespace FFXU.Runtime.UI
         private SoundtrackToggle.State _soundtrackState = SoundtrackToggle.State.Unavailable("the game is not running");
         private string _soundtrackDescription = SoundtrackToggle.Describe(SoundtrackToggle.State.Unavailable("the game is not running"));
         private long _soundtrackTicket;
+        private bool _soundtrackPending; // lane B517: a step made while a switch was running, applied when it answers
+        private int _soundtrackPendingIndex;
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
         private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
@@ -1290,7 +1292,16 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B517: the Soundtrack row's write: 0 Arranged, 1 Original. Queues the game-thread switch now.</summary>
         private void ChangeSoundtrack(int index)
         {
-            if (_soundtrackTicket > 0) return;
+            if (_soundtrackTicket > 0)
+            {
+                if (_soundtrackPending) return; // one queued step at a time
+                // Lane B517: a second step while the first switch is still running. The row has already advanced its
+                // marked button from the optimistic value, so queue this choice: TickSoundtrack applies it as soon as
+                // the first ticket answers (the save and bank settle on the last choice, as a rapid double-step means).
+                _soundtrackPending = true;
+                _soundtrackPendingIndex = index;
+                return;
+            }
             index = index == 0 ? 0 : 1;
             if (SoundtrackToggle.ProbeSetForTest)
             {
@@ -1324,6 +1335,11 @@ namespace FFXU.Runtime.UI
                 if (ok) _soundtrackState.Value = saveByte == 1 ? 1 : 0;
             }
             RefreshSoundtrackRow(); // lane B517 (see SetCategory: no whole-page re-read)
+            if (_soundtrackPending) // lane B517: a step made while the switch above ran, applied once it settles
+            {
+                _soundtrackPending = false;
+                if (ok && _soundtrackState.Value != _soundtrackPendingIndex) ChangeSoundtrack(_soundtrackPendingIndex);
+            }
         }
 
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
