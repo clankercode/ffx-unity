@@ -28,6 +28,11 @@ namespace FFXU.Modding
     /// <item><c>cutscene</c> (a save that opens on a scene, e.g. 71 in Bevelle; 6 and 15 give control at once): with
     /// Auron chosen the leader must never be drawn as Auron while the player has had no control, and the choice must
     /// come once control does (pictures <c>cutscene-*.png</c>).</item>
+    /// <item><c>wall</c> (lane B514; a save with control, e.g. 67 on the airship, and <c>--walk-jump=375,1</c>, the
+    /// cabin): Yuna in her wedding dress (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each
+    /// frame logs how far the leader really moved and how far the dress's draped chains swing from hanging; a run is
+    /// "blocked" while the stick is held and the leader moves under 15% of its free speed. <c>--walk-wall-max=DEG</c>
+    /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip.</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -97,12 +102,12 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
-            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : Unknown());
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : Unknown());
         }
 
         private IEnumerator Unknown()
         {
-            Finish(false, $"unknown mode '{_mode}' (use walk or cutscene)");
+            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene or wall)");
             yield break;
         }
 
@@ -311,6 +316,110 @@ namespace FFXU.Modding
             yield return Shot("mod-off");
             _lines.Add("Story and mod off: Tidus back");
             Finish(true, string.Join("; ", _lines));
+        }
+
+        // ---- wall (lane B514) ----
+
+        private IEnumerator Wall(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            LiveLook.Set(false, "selftest-walk-model");
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 } && host.View.Current!.World.Map != _jumpMap)
+            {
+                if (!host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused"); yield break; }
+                yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
+                if (!_waitOk) yield break;
+            }
+            if (!Choose("yuna-wedding")) { Finish(false, "cannot choose yuna-wedding"); yield break; }
+            string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
+            yield return Until(() => DrawnAs(want), 15, $"yuna-wedding drawn as {want}");
+            if (!_waitOk) yield break;
+            for (double settle = Time.realtimeSinceStartupAsDouble + 1.5; Time.realtimeSinceStartupAsDouble < settle;) yield return null;
+            Debug.Log("ffx selftest walk-model: wall: " + Describe() + "; cloth:" + ClothSources());
+
+            float max = GameSettings.Float("walk-wall-max", 0f);
+            string clipDir = GameSettings.Arg("walk-clip") ?? "";
+            Runtime.UI.Battle.Overdrive.FrameClip? clip = null;
+            int prevCap = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+            if (clipDir.Length > 0)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                clip = new Runtime.UI.Battle.Overdrive.FrameClip(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), 2400);
+            }
+            var world = StateView3D.Instance!;
+            var dirs = new[] { ("up", new Vector2(0, 1)), ("right", new Vector2(1, 0)), ("down", new Vector2(0, -1)), ("left", new Vector2(-1, 0)) };
+            float worstBlocked = 0f;
+            try
+            {
+                foreach (var (name, stick) in dirs)
+                {
+                    var free = new List<float>(256); var blocked = new List<float>(256);
+                    float freeSpeed = 0f, travelled = 0f;
+                    Vector3 last = Leader()?.Position ?? Vector3.zero;
+                    double end = Time.realtimeSinceStartupAsDouble + 2.5;
+                    GameInput.SyntheticStick = stick;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
+                        else yield return null;
+                        float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+                        Vector3 now = Leader()?.Position ?? last;
+                        Vector3 step = now - last; step.y = 0f;
+                        last = now;
+                        float speed = step.magnitude / dt;
+                        travelled += step.magnitude;
+                        freeSpeed = Mathf.Max(freeSpeed, speed);
+                        float angle = world.WalkerDrapeAngleDeg();
+                        if (angle < 0f) continue;
+                        if (freeSpeed > 0f && speed < freeSpeed * 0.15f) blocked.Add(angle); else free.Add(angle);
+                    }
+                    GameInput.SyntheticStick = Vector2.zero;
+                    for (double rest = Time.realtimeSinceStartupAsDouble + 0.8; Time.realtimeSinceStartupAsDouble < rest;)
+                    {
+                        if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
+                        else yield return null;
+                    }
+                    float worst = blocked.Count > 0 ? Max(blocked) : 0f;
+                    worstBlocked = Mathf.Max(worstBlocked, worst);
+                    string line = string.Format(CultureInfo.InvariantCulture,
+                        "wall {0}: travelled {1:0.0} units (top speed {2:0.0}/s); drape swing from hanging free frames {3} max {4:0.0} deg, "
+                        + "blocked frames {5} max {6:0.0} deg", name, travelled, freeSpeed, free.Count, free.Count > 0 ? Max(free) : 0f,
+                        blocked.Count, worst);
+                    _lines.Add(line);
+                    Debug.Log("ffx selftest walk-model: " + line);
+                }
+            }
+            finally
+            {
+                GameInput.SyntheticStick = Vector2.zero;
+                if (clip != null)
+                {
+                    clip.Close();
+                    Application.targetFrameRate = prevCap;
+                    QualitySettings.vSyncCount = prevVsync;
+                }
+            }
+            if (clip != null)
+            {
+                double drain = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
+                Debug.Log($"ffx selftest walk-model: wall clip {clip.Frames} frames ({clip.Skipped} skipped) in {clipDir}");
+            }
+            yield return Shot("wall-end");
+            if (max > 0f && worstBlocked > max)
+            { Finish(false, string.Join("; ", _lines) + $": a blocked frame swung {worstBlocked:0.0} deg (limit {max:0.0})"); yield break; }
+            Finish(true, string.Join("; ", _lines));
+        }
+
+        private static float Max(List<float> values)
+        {
+            float m = 0f;
+            foreach (var v in values) if (v > m) m = v;
+            return m;
         }
 
         // ---- cutscene ----

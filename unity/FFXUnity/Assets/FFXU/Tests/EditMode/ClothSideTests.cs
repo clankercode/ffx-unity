@@ -688,6 +688,90 @@ namespace FFXU.Tests.EditMode
             return b;
         }
 
+        /// <summary>Lane B514: the mean and largest swing of a panel's links from hanging straight down (degrees).</summary>
+        private static (float Mean, float Max) PanelSwing(Body b, int[] panel)
+        {
+            float sum = 0f, max = 0f;
+            for (int j = 0; j + 1 < panel.Length; j++)
+            {
+                float a = Vector3.Angle(Vector3.down, b.Bones[panel[j + 1]].position - b.Bones[panel[j]].position);
+                sum += a;
+                max = Mathf.Max(max, a);
+            }
+            return (sum / (panel.Length - 1), max);
+        }
+
+        /// <summary>
+        /// Lane B514: runs the dress panel for <paramref name="seconds"/> with both legs striding (a run on the spot)
+        /// while the root moves as <paramref name="rootAt"/> says. Returns the panel's mean swing from hanging, averaged
+        /// over the frames from <paramref name="from"/> seconds on, and the largest single link swing among them.
+        /// </summary>
+        private static (float Avg, float Max) RunPanel(float speed, float seconds, float from, System.Func<float, Vector3> rootAt)
+        {
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform lul = b.ByName[CanonicalRig.LeftUpperLeg], lll = b.ByName[CanonicalRig.LeftLowerLeg];
+                Transform rul = b.ByName[CanonicalRig.RightUpperLeg], rll = b.ByName[CanonicalRig.RightLowerLeg];
+                float dt = speed / 60f;
+                b.Root.transform.position = rootAt(0f);
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                float sum = 0f, max = 0f;
+                int n = 0;
+                for (float t = dt; t <= seconds; t += dt)
+                {
+                    float ph = 2f * Mathf.PI * t / 0.7f;
+                    lul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                    lll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    rul.localRotation = Quaternion.Euler(-32f * Mathf.Sin(ph), 0f, 0f);
+                    rll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph + 1.54f)), 0f, 0f);
+                    b.Root.transform.position = rootAt(t);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (t < from) continue;
+                    var (mean, linkMax) = PanelSwing(b, panel);
+                    sum += mean;
+                    max = Mathf.Max(max, linkMax);
+                    n++;
+                }
+                return (sum / Mathf.Max(1, n), max);
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        /// <summary>Lane B514: the same panel striding on the spot, for comparison (the legs alone swing it this much).</summary>
+        private static float OnTheSpot(float speed) => RunPanel(speed, 3f, 0.5f, t => Vector3.zero).Avg;
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelStaysDrapedWhileSheRuns(float speed)
+        {
+            // Owner report 1625_hiku20 (B514): the wedding dress's back streams out behind her in one long sheet. The
+            // cloth's damper braked each link against the air at its whole world speed: at her field run (30 units/s)
+            // that was seven times gravity, so the train flew out behind her (mean swing 52-54 deg against 26-28 deg for
+            // the same stride on the spot). Rule: a draped chain damps against the body it hangs from; running it swings
+            // no more than the same stride on the spot, give or take a trail.
+            float spot = OnTheSpot(speed);
+            var (avg, max) = RunPanel(speed, 3f, 0.5f, t => new Vector3(0f, 0f, -30f * t));
+            TestContext.WriteLine($"x{speed}: running mean swing {avg:F1} deg (on the spot {spot:F1}), largest link {max:F1}");
+            Assert.Less(avg, spot + 8f, $"x{speed}: the panel flies out behind her while she runs ({avg:F1} vs {spot:F1} deg)");
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void ADressPanelStaysDrapedRunningIntoAWall(float speed)
+        {
+            // Owner report 1625_hiku20 (B514): she runs into the cabin's side wall at an angle; the game stops her going
+            // in and slides her along it at part of her speed while the run keeps striding. Braked against the air, the
+            // sideways slide flung the train out (mean swing 37-44 deg against 26-28 on the spot). Rule: the cloth
+            // follows the body's real motion (the slide), so it swings no more than the stride on the spot.
+            float spot = OnTheSpot(speed);
+            var (avg, max) = RunPanel(speed, 3f, 1.25f, t =>
+                t < 1f ? new Vector3(0f, 0f, -30f * t) : new Vector3(20f * (t - 1f), 0f, -30f));
+            TestContext.WriteLine($"x{speed}: at the wall mean swing {avg:F1} deg (on the spot {spot:F1}), largest link {max:F1}");
+            Assert.Less(avg, spot + 6f, $"x{speed}: the panel swings out while she runs along a wall ({avg:F1} vs {spot:F1} deg)");
+        }
+
         [Test]
         public void ADrapeFarAboveTheLegsRunsNoLegTests()
         {
