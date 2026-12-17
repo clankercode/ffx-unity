@@ -49,12 +49,18 @@ local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, s
 
 -- Parses a profile. Returns the rules and, second, the lines that were dropped and why
 -- ("line 12 unknown action \"xyz\""): a typo must be told, never silently ignored.
-function M.parse_profile(text)
+-- <pause> (optional, and only from inside a task) is called every LINES_A_SLICE lines: it yields, and by
+-- returning false ends the parse with the rules read so far (B464 review: a long profile is read a slice a
+-- frame, see app.load_profile in main.lua).
+M.LINES_A_SLICE = 8
+
+function M.parse_profile(text, pause)
   local rules, problems = {}, {}
   if type(text) ~= "string" then return rules, problems end
   local lineno = 0
   for raw in (text .. "\n"):gmatch("([^\r\n]*)\r?\n") do
     lineno = lineno + 1
+    if pause and lineno % M.LINES_A_SLICE == 0 and not pause() then return rules, problems end
     local line = trim(raw)
     if #line > 0 and line:sub(1, 1) ~= "#" then
       local state, rest = line:match("^(on)%s+(.+)$")
@@ -102,6 +108,17 @@ function M.parse_profile(text)
   return rules, problems
 end
 
+local SPACES = string.rep(" ", 40)
+
+-- <v> followed by spaces up to <n> characters (as string.format's "%-<n>s"; never shorter than <v>).
+local function pad(v, n)
+  v = tostring(v)
+  if #v < n then return v .. SPACES:sub(1, n - #v) end
+  return v
+end
+
+-- The same text as string.format gave, line for line: string.format is a slow call here (a 35 us row against
+-- 5 us for joining, B464 review), and every edit saves the whole profile.
 function M.serialize_profile(name, rules)
   local out = {
     "# Smarter Autobattle profile: " .. tostring(name or "custom"),
@@ -109,15 +126,27 @@ function M.serialize_profile(name, rules)
   }
   for i = 1, #rules do
     local r = rules[i]
-    out[#out + 1] = string.format("%s %-15s | %-5s | %-35s | %-11s | %s",
-      r.enabled and "on" or "off",
-      r.id or ("rule_" .. i),
-      r.character or "any",
-      r.when or "always",
-      r.action or "fallback",
-      r.target or "default")
+    out[#out + 1] = (r.enabled and "on " or "off ")
+      .. pad(r.id or ("rule_" .. i), 15) .. " | "
+      .. pad(r.character or "any", 5) .. " | "
+      .. pad(r.when or "always", 35) .. " | "
+      .. pad(r.action or "fallback", 11) .. " | "
+      .. tostring(r.target or "default")
   end
   return table.concat(out, "\n") .. "\n"
+end
+
+-- One rule as one row of the battle panel's list, and of the rule editor's. Both lists are built by
+-- app:redraw (main.lua), a slice a frame, not in the click that changed the rules.
+function M.panel_row(r)
+  local who = (r.character == "any" or not r.character or r.character == "") and "Any"
+    or (r.character:sub(1, 1):upper() .. r.character:sub(2))
+  return (r.enabled and "[ON] " or "[OFF] ") .. who .. ": " .. r.action .. " (" .. r.id .. ")"
+end
+
+function M.editor_row(i, r)
+  return i .. " " .. (r.enabled and "[on]" or "[off]") .. " " .. (r.character or "any") .. ": " .. (r.when or "always")
+    .. "\n-> " .. (r.action or "fallback") .. " [" .. (r.target or "default") .. "]"
 end
 
 function M.matches_character(rule_char, actor_idx)

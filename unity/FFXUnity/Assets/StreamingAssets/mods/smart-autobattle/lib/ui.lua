@@ -13,12 +13,6 @@ local RULE_PRESETS = {
   { id = "heal_cure",     character = "yuna",  when = "ally_hp_below:45 + cmd_available:Cure",   action = "cmd:Cure",   target = "ally_lowest_hp", label = "Yuna: Cure <45%" },
 }
 
-local function format_rule_row(r)
-  local tag = r.enabled and "[ON] " or "[OFF] "
-  local who = (r.character == "any" or r.character == "") and "Any" or (r.character:sub(1, 1):upper() .. r.character:sub(2))
-  return tag .. who .. ": " .. r.action .. " (" .. r.id .. ")"
-end
-
 function M.new(app)
   return setmetatable({
     app = app,
@@ -52,13 +46,10 @@ function M.refresh_window(self, force)
     return
   end
 
-  local rule_rows = {}
-  local enabled_count = 0
-  for i = 1, #app.rules do
-    local r = app.rules[i]
-    if r.enabled then enabled_count = enabled_count + 1 end
-    rule_rows[i] = format_rule_row(r)
-  end
+  -- the rule rows are the app's (Rules.panel_row), built by app:redraw from the rules as they are now
+  if not app:ensure("rows") then return end
+  local rule_rows = app.panel_rows
+  local enabled_count = app.rules_enabled
 
   local state_text = app.paused and "Paused (Step ready)" or (enabled_count == 0 and "Running (Vanilla fallback)" or "Running")
   local state_color = app.paused and "gold" or "good"
@@ -141,8 +132,14 @@ function M.refresh_window(self, force)
   self.window_open = true
 end
 
--- Rebuild Esc › Mods › Smarter Autobattle (controls, profiles, rule editor, battle stats, suggestions).
+-- Esc › Mods › Smarter Autobattle is rebuilt by the app's redraw task (app:redraw "menu"), a frame or so
+-- after the change that asked for it, not in the click.
 function M.refresh_menu(self)
+  self.app:redraw("menu")
+end
+
+-- Builds Esc › Mods › Smarter Autobattle (controls, profiles, rule editor, battle stats, suggestions).
+function M.build_menu(self)
   local app = self.app
   for i = 1, #self.menu_ids do
     ffxu.menu.remove(self.menu_ids[i])
@@ -189,7 +186,7 @@ function M.refresh_menu(self)
   ffxu.menu.row("sab-prof-pick", "Active Profile", prof_btns, { section = "sab-profiles" })
   track("sab-prof-pick")
   ffxu.menu.row("sab-prof-editor", "Editor", {
-    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end end, description = "Create, copy, rename, delete, export and import profiles." },
+    { id = "manager", label = "Profile Manager", fn = function() if app.editor then app.editor:open_manager() end end, description = "Create, copy, rename, delete, export and import profiles (Import lists the .txt files in the mod's export folder)." },
     { id = "rules", label = "Rule Editor", fn = function() if app.editor then app.editor:open_editor(app.profile_name) end end, description = "Change a rule's character, condition, action, target and order." },
     { id = "chart", label = "Rule Flow Chart", fn = function() if app.editor then app.editor:open_flow(app.profile_name) end end, description = "The rules as a flowchart; a turn's route lights up." },
   }, { section = "sab-profiles" })
@@ -203,7 +200,7 @@ function M.refresh_menu(self)
     local r = app.rules[i]
     local idx = i
     local row_id = "sab-rule-" .. i
-    ffxu.menu.row(row_id, string.format("%d. %s (%s)", i, r.id, r.character), {
+    ffxu.menu.row(row_id, i .. ". " .. r.id .. " (" .. r.character .. ")", {
       { id = "tog", label = r.enabled and "ON" or "OFF", fn = function() app:toggle_rule(idx) end, description = r.when .. " -> " .. r.action .. " [" .. r.target .. "]" },
       { id = "up", label = "Up", fn = function() app:move_rule(idx, -1) end, description = "Move rule higher priority." },
       { id = "dn", label = "Down", fn = function() app:move_rule(idx, 1) end, description = "Move rule lower priority." },
