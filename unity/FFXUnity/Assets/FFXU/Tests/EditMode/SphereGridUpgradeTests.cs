@@ -1657,6 +1657,7 @@ namespace FFXU.Tests
                 else if (scan == SphereGridDriver.ScanConfirm)
                 {
                     int chr = Board.CurrentChr;
+                    Board.Characters[chr].Node = _moveOrigin;
                     if (Panel.Cursor == 0)
                     {
                         int home = Board.Characters[chr].Node;
@@ -1756,8 +1757,13 @@ namespace FFXU.Tests
                 Board.StateRva = SphereGridBoard.RvaHelp;
             }
 
+            private ushort _moveOrigin;
             private void OpenConfirmMove()
             {
+                // During the real Yes/No prompt the character already stands at the proposed
+                // destination. Only Yes commits the cost and links; No restores the origin.
+                _moveOrigin = Board.Characters[Board.CurrentChr].Node;
+                Board.Characters[Board.CurrentChr].Node = Board.CursorNode;
                 Panel.Open = true;
                 Panel.Shown = true;
                 Panel.Panel = SphereGridPanel.ConfirmPanel;
