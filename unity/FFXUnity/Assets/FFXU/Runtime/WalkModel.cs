@@ -479,10 +479,11 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// When the choice may be drawn. On while the player controls the leader; once control is lost (a talk, a chest, a
-        /// cutscene), the first camera cut in the same room puts the story's Tidus back, so story scenes play with the
-        /// game's own leader and the change is hidden by the cut. A room change keeps the state (the walk goes on in
-        /// the next room). Never in battle (the battle draws the game's own party).
+        /// When the choice may be drawn. On while the player controls the leader; when control is lost (a talk, a chest,
+        /// a lift ride) the walker stays (the game hides the leader at those beats). Only a scripted scene in the same
+        /// room (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a present leader hand-animated by its script with
+        /// a window open) puts the story's Tidus back. A room change keeps the state. Never in battle (the battle draws
+        /// the game's own party), nor in a mini-game (<see cref="IsMinigame"/>).
         /// </summary>
         public sealed class Gate
         {

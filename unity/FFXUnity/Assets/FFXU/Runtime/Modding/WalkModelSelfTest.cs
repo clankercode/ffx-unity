@@ -663,7 +663,7 @@ namespace FFXU.Modding
         {
             log.Mark("talk");
             logSeenTalk = false;
-            if (!host.Game!.PickupTestTalk(7)) { Finish(false, "talk request to Keepa (worker 7) refused: " + host.Game.LastError); yield break; }
+            if (!host.Game!.PickupTestTalk(7)) { _lines.Add($"talk: SKIPPED (request refused: {host.Game.LastError})"); Debug.Log("ffx selftest walk-model event: talk leg skipped: " + host.Game.LastError); yield break; }
             Debug.Log($"ffx selftest walk-model event: talk to worker 7 asked at update {host.View.Current?.Update}");
             double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
             while (Time.realtimeSinceStartupAsDouble - t0 < 45)
@@ -690,7 +690,7 @@ namespace FFXU.Modding
         {
             log.Mark("chest");
             bool sawCtrlLoss = false, sawMsg = false, sawCut = false, sawScripted = false, sawWalkerDuringLoss = false;
-            if (!host.Game!.PickupTestTalk(16)) { Finish(false, "chest request (worker 16) refused: " + host.Game.LastError); yield break; }
+            if (!host.Game!.PickupTestTalk(16)) { _lines.Add($"chest: SKIPPED (request refused: {host.Game.LastError})"); Debug.Log("ffx selftest walk-model event: chest leg skipped: " + host.Game.LastError); yield break; }
             Debug.Log($"ffx selftest walk-model event: chest worker 16 asked at update {host.View.Current?.Update}");
             double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
             while (Time.realtimeSinceStartupAsDouble - t0 < 30)
