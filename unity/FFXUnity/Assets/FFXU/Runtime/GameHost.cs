@@ -644,6 +644,9 @@ namespace FFXU.Runtime
             refused = false;
             bool changed = _pausers.Set(owner, on, out bool flip);
             if (flip && Game != null && Started) refused = !Game.SetPaused(on);
+            // lane B520 item 1: a hold the game refused is taken back here, in this one place (the owner counted
+            // above while the game would not pause stays counted otherwise, and every holder used to let go itself)
+            if (on && refused) _pausers.Set(owner, false, out _);
             return changed;
         }
 
