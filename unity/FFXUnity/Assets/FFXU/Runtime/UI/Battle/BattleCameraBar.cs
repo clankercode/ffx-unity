@@ -41,7 +41,8 @@ namespace FFXU.Runtime.UI.Battle
         /// counts. Command line only: the player's settings.json is never written by it.
         /// </summary>
         internal static readonly bool? Forced = ForcedSetting(GameSettings.Arg("battle-cameras"),
-            GameSettings.Arg("selftest-battle-cameras") != null || GameSettings.Flag("selftest-battle-cameras"));
+            GameSettings.Arg("selftest-battle-cameras") != null || GameSettings.Flag("selftest-battle-cameras")
+            || GameSettings.Flag("selftest-battle-free-camera")); // lane B497: its check needs the bar too
 
         /// <summary>
         /// Whether the toolbar is on: this run's override, else the saved setting. Read every update, so a change on
@@ -180,6 +181,9 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_tool, false);
         }
 
+        /// <summary>Lane B497: what the indicator and the bar's name say while the battle's camera is the player's.</summary>
+        internal const string FreeIndicator = "Camera · free", FreeName = "Free camera   ·   pick a camera or Auto to go back";
+
         /// <summary>The bar's tool (indicator and bar), for the checks.</summary>
         internal VisualElement Tool => _tool;
         internal bool Drawn => _drawn;
@@ -250,7 +254,9 @@ namespace FFXU.Runtime.UI.Battle
             // until it has gone four seconds without a reader)
             if (!enabled && _wasEnabled && c.Pick >= 0) c.PickShot(game, Auto);
             _wasEnabled = enabled;
-            bool show = Shown(enabled, s, c.HasList, c.Showing, c.Pick, c.Pending, statusLine);
+            // lane B497: the battle's free camera counts as a pick (the bar is the way back to the battle's cameras)
+            bool free = Cameras.CameraModes.BattleFreeNow;
+            bool show = Shown(enabled, s, c.HasList, c.Showing, c.Pick, c.Pending || free, statusLine);
             _drawn = show;
             if (!show)
             {
@@ -266,15 +272,16 @@ namespace FFXU.Runtime.UI.Battle
             int pick = _asked ?? c.Pick;
             int n = c.Shots.Count;
             // what is drawn: the ask (so a second step in the same update starts from it), the wait, the game's shot
-            long shown = (((long)(uint)c.Serial * 17 + (pick + 2)) * 2 + (c.Pending ? 1 : 0)) * (n + 1) + Math.Min(Math.Max(c.GameShot, 0), n);
+            long shown = ((((long)(uint)c.Serial * 17 + (pick + 2)) * 2 + (c.Pending ? 1 : 0)) * (n + 1) + Math.Min(Math.Max(c.GameShot, 0), n)) * 2
+                + (free ? 1 : 0);
             if (shown != _shown)
             {
                 _shown = shown;
                 string count = (pick + 1).ToString(CultureInfo.InvariantCulture) + " / " + n.ToString(CultureInfo.InvariantCulture);
-                Ui.Text(_indicator, pick >= 0 ? "Camera " + count + (c.Pending ? " …" : "") : "Camera · auto");
-                Ui.Text(_name, pick >= 0 && pick < n ? count + "   " + c.Shots[pick].Name
+                Ui.Text(_indicator, free ? FreeIndicator : pick >= 0 ? "Camera " + count + (c.Pending ? " …" : "") : "Camera · auto");
+                Ui.Text(_name, free ? FreeName : pick >= 0 && pick < n ? count + "   " + c.Shots[pick].Name
                     : "Auto   ·   " + c.Shots[Math.Min(Math.Max(c.GameShot, 0), n - 1)].Name);
-                _tool.EnableInClassList("cam-pick", pick >= 0);
+                _tool.EnableInClassList("cam-pick", pick >= 0 || free);
                 _tool.EnableInClassList("cam-wait", c.Pending);
                 _auto.EnableInClassList("cam-on", pick < 0);
             }
@@ -300,6 +307,13 @@ namespace FFXU.Runtime.UI.Battle
         {
             var c = _cameras;
             if (!c.HasList) return;
+            // lane B497: a camera of the battle's (or Auto) after the free camera: back to the battle's cameras, at the
+            // pick asked (the step key starts from the pick the free camera left)
+            if (Cameras.CameraModes.BattleFreeNow)
+            {
+                Cameras.CameraModes.DropBattleFree();
+                _shown = long.MinValue;
+            }
             int now = _asked ?? c.Pick;
             int next = d == 0 ? Auto : Stepped(now, c.Shots.Count, d);
             if (next == now && c.Pick == next) return;
