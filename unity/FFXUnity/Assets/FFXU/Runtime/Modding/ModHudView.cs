@@ -3383,7 +3383,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>Lane B494 (its review): EditMode count of the under layer's labels placed this frame for a word.</summary>
-        internal int ActiveWatermarkLabelCountForTest(string text)
+        public int ActiveWatermarkLabelCountForTest(string text)
         {
             int n = 0;
             for (int i = 0; i < _underLabels.Count; i++)

@@ -2655,7 +2655,7 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
                     perFrame.Add(added - last);
                 }
                 Assert.That(added, Is.InRange(15, 17), "the word's letters in both cases, and at most its space, are warm");
-                Assert.That(perFrame, Is.All.EqualTo(1).Or.EqualTo(0), "never a second character in a frame");
+                Assert.That(perFrame.TrueForAll(v => v == 0 || v == 1), Is.True, "never a second character in a frame");
                 Assert.That(perFrame.FindAll(v => v == 1).Count, Is.EqualTo(added),
                     "one character in each of the frames that added one, while the clock outpaces the budget");
 
