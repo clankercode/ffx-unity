@@ -311,12 +311,11 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             Prompt = TargetOpen ? (s.TargetSingle ? "Select a target" : "Confirm to cast")
                 : s.RowCount == 0 ? "" : "Choose an ability";
-            string memberKeys = Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
-                + Text.ButtonGlyphs.Label(Text.GameButton.R1);
+            // lane B509: a hint is a template (Ui.Hint names each key for the player's device and bindings)
             Hint = TargetOpen
-                ? "↑/↓ choose · Confirm casts · Back returns to the list"
-                : CanSwitchMember ? "Arrows move · Confirm uses · " + memberKeys + " member · Back"
-                : "Arrows move · Confirm uses · Back";
+                ? "[↑]/[↓] choose · Confirm casts · Back returns to the list"
+                : CanSwitchMember ? "[Arrows] move · Confirm uses · [L1]/[R1] member · Back"
+                : "[Arrows] move · Confirm uses · Back";
             BackLabel = TargetOpen ? "Cancel" : "Back";
         }
 
