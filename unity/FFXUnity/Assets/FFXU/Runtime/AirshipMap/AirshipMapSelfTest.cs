@@ -28,7 +28,28 @@ namespace FFXU.Runtime.AirshipMap
                 new GameObject("Airship map self-test").AddComponent<AirshipMapSelfTest>();
         }
 
-        private void Start() => StartCoroutine(Run());
+        private void Start()
+        {
+            Application.logMessageReceived += OnLog;
+            StartCoroutine(Run());
+        }
+
+        private void OnDestroy() => Application.logMessageReceived -= OnLog;
+
+        // A throw inside Run() ends the coroutine without a verdict, so the run would hang to its time limit: the
+        // log callback only notes an AirshipMap exception and the next Update fails the run (no quit inside a callback).
+        private string? _exception;
+
+        private void OnLog(string message, string stack, LogType type)
+        {
+            if (_finished || _exception != null || type != LogType.Exception) return;
+            if (stack.Contains("AirshipMap") || message.Contains("AirshipMap")) _exception = message;
+        }
+
+        private void Update()
+        {
+            if (_exception != null && !_finished) Finish(false, "exception: " + _exception);
+        }
 
         private static void Say(string what) => Debug.Log("ffx selftest airship-map: " + what);
 
