@@ -125,11 +125,56 @@ namespace FFXU.Tests
             public readonly System.Collections.Generic.List<bool> Calls = new();
             private readonly System.Collections.Generic.HashSet<object> _holders = new();
             public bool Paused => _holders.Count > 0;
-            public bool HoldPause(object owner, bool on)
+            public bool HoldPause(object owner, bool on, out bool refused)
             {
+                refused = false;
                 Calls.Add(on);
                 return on ? _holders.Add(owner) : _holders.Remove(owner);
             }
+        }
+
+        /// <summary>The game is not running (FfxGame.SetPaused fails then): every ask is refused, as GameHost.HoldPause
+        /// reports it, and the owner is still added to or removed from the set.</summary>
+        private sealed class RefusingHost : IFreeCamPauseHost
+        {
+            public readonly System.Collections.Generic.List<bool> Calls = new();
+            public object? Last;
+            private readonly System.Collections.Generic.HashSet<object> _holders = new();
+            public bool Paused => _holders.Count > 0;
+            public bool HoldPause(object owner, bool on, out bool refused)
+            {
+                refused = true;
+                Last = owner;
+                Calls.Add(on);
+                return on ? _holders.Add(owner) : _holders.Remove(owner);
+            }
+        }
+
+        /// <summary>
+        /// Review of lane B497: GameHost.HoldPause returns whether the set of owners changed, not whether the game is
+        /// held, and says in <c>refused</c> when the game would not change its native pause. Every other holder takes
+        /// such a hold back at once; Free must do the same from Enter and from Toggle, and not claim it (the toast
+        /// would say "paused" of a game that runs).
+        /// </summary>
+        [Test]
+        public void ARefusedHoldIsTakenBackAndNotClaimed()
+        {
+            var host = new RefusingHost();
+            var pause = new FreeCamPause();
+            pause.Enter(host, battleFree: false);
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, false }), "Enter: the refused hold is taken back at once");
+            Assert.That(pause.Holding, Is.False, "Enter claims no hold the game refused");
+            Assert.That(host.Paused, Is.False, "nothing of Free's is left among the owners");
+            Assert.That(pause.Asks, Is.EqualTo(1), "one ask: the take-back is the game's answer, not another ask");
+            Assert.That(host.Last, Is.InstanceOf<FFXU.Runtime.PauseHolds.Owner>(), "the owner is named, for F12's line and a bug report");
+            Assert.That(((FFXU.Runtime.PauseHolds.Owner)host.Last!).Name, Is.EqualTo("the free camera"));
+
+            Assert.That(pause.Toggle(host), Is.False, "P: the game would not hold, so it is not held");
+            Assert.That(pause.Holding, Is.False, "Toggle claims no hold the game refused");
+            Assert.That(host.Calls, Is.EqualTo(new[] { true, false, true, false }), "P's refused hold is taken back too");
+            Assert.That(host.Paused, Is.False);
+            pause.Leave(host);
+            Assert.That(host.Calls.Count, Is.EqualTo(4), "nothing held: leaving asks nothing");
         }
 
         [Test]
@@ -186,7 +231,7 @@ namespace FFXU.Tests
         {
             var host = new RecordingHost();
             var esc = new object();
-            host.HoldPause(esc, true);
+            host.HoldPause(esc, true, out _);
             var pause = new FreeCamPause();
             pause.Enter(host, battleFree: false);
             pause.Leave(host);
@@ -317,6 +362,16 @@ namespace FFXU.Tests
             Assert.That(BattleCameraBar.FreeName, Does.Contain("Auto"));
             Assert.That(CameraModes.BattleFreeNow, Is.False, "no camera modes: nothing is free");
             Assert.That(CameraModes.BattleInputTaken, Is.False);
+        }
+
+        /// <summary>Review of lane B497: with the pick on Auto the bar lit its Auto button while the camera was the
+        /// player's ("Camera · free"): free is not Auto.</summary>
+        [Test]
+        public void TheBarsAutoIsNotLitWhileTheCameraIsFree()
+        {
+            Assert.That(BattleCameraBar.AutoOn(free: true, pick: BattleCameraBar.Auto), Is.False, "'Camera · free' is not Auto");
+            Assert.That(BattleCameraBar.AutoOn(free: false, pick: BattleCameraBar.Auto), Is.True, "Auto picked: lit");
+            Assert.That(BattleCameraBar.AutoOn(free: false, pick: 0), Is.False, "a camera picked: Auto not lit");
         }
     }
 }

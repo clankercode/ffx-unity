@@ -7,8 +7,9 @@ namespace FFXU.Runtime.Cameras
     /// (<see cref="GameHost.HoldPause(object, bool)"/> in the game; a recording fake in the tests).</summary>
     internal interface IFreeCamPauseHost
     {
-        /// <summary>True when this owner's hold changed.</summary>
-        bool HoldPause(object owner, bool on);
+        /// <summary>True when this owner's hold changed; <paramref name="refused"/>: the game refused to change its
+        /// native pause (it is not running), as <see cref="GameHost.HoldPause(object, bool, out bool)"/> says.</summary>
+        bool HoldPause(object owner, bool on, out bool refused);
     }
 
     /// <summary>
@@ -32,7 +33,7 @@ namespace FFXU.Runtime.Cameras
         {
             if (!CameraModes.EnterHolds(battleFree) || host == null) return;
             Asks++;
-            Holding = host.HoldPause(_owner, true) || Holding;
+            Holding = host.HoldPause(_owner, true, out _) || Holding;
         }
 
         /// <summary>P: hold the game, or let it run; returns the new state.</summary>
@@ -40,7 +41,7 @@ namespace FFXU.Runtime.Cameras
         {
             bool hold = !Holding;
             Asks++;
-            host.HoldPause(_owner, hold);
+            host.HoldPause(_owner, hold, out _);
             Holding = hold;
             return hold;
         }
@@ -48,7 +49,7 @@ namespace FFXU.Runtime.Cameras
         /// <summary>Free turned off: lets go of this hold if it is still in force, else asks nothing.</summary>
         internal void Leave(IFreeCamPauseHost? host)
         {
-            if (Holding && host != null) { Asks++; host.HoldPause(_owner, false); }
+            if (Holding && host != null) { Asks++; host.HoldPause(_owner, false, out _); }
             Holding = false;
         }
     }
