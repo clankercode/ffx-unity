@@ -10,6 +10,14 @@ namespace FFXU.Runtime.Cameras
         /// <summary>True when this owner's hold changed (not: the game is held); <paramref name="refused"/>: the game
         /// refused to change its native pause (it is not running).</summary>
         bool HoldPause(object owner, bool on, out bool refused);
+
+        /// <summary>Lane B520 item 5: the player's input is the camera's (GameInput.HoldAll in the game; a field in
+        /// a test) — the wiring StepBattleFree and Leave drive together with the hold.</summary>
+        bool HoldAll { get; set; }
+
+        /// <summary>Lane B520 item 5: what the player still holds stays until let go (GameInput.BlockHeldInput in
+        /// the game; a counter in a test).</summary>
+        void BlockHeldInput();
     }
 
     /// <summary>

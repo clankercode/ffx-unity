@@ -635,6 +635,9 @@ namespace FFXU.Runtime
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
         // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
         bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
+        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
+        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
+        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {
