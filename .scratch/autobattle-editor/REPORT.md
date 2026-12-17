@@ -1,4 +1,4 @@
-ready 6462cc33b
+not ready — stills retaken; waiting on land lane/save-editor-5, then API 48
 
 # Lane B464 autobattle-editor
 
@@ -21,7 +21,13 @@ Unity was not re-run after merging `ffxu-dev`. The only file both sides changed 
 - 1280x720, run `20261217-222751-3111364`: `ffx selftest smart-autobattle [editor]: PASS — manager+editor+flow ok; stepped route lit: start>r2?>r2a`
 - 2974x1338 (`InitializeOrResetSwapChain 2974x1338`), run `20261217-222839-3144817`: the same PASS line.
 
-The self-test opens the manager from the panel's [Editor] button, opens the editor, clicks the character cycle, opens the flow window, and writes `editor_manager_*.png`, `editor_rules_*.png`, `editor_flow_*.png` for Remastered and Classic. Those stills were looked at in this lane before the required clean. Earlier 720 stills clipped rule 7 and "Fallback (vanilla)"; the cited runs are after the taller window and the scrolling chart. The run folders were then removed, so the pictures are not on disk now.
+The first stills were deleted with the run folders. Retaken once at 1280x720, both looks, run `20261217-224211-3733206` (synced from `089bd0451`, same args, PASS `start>r2?>r2a`, log-scan ok). Copied to `.scratch/autobattle-editor/shots/` (not committed; they are game pictures). Looked at each file:
+
+- `editor_manager_rem.png` — manager alone: boss-safe, default, plain, steal-first; New / Copy default / Rename / Delete / Export / Import; Edit Rules and Rule Flow. Fits.
+- `editor_rules_rem.png` — editor over the manager. Seven two-line rules, On/Off through Add Rule all visible. Manager title and New Profile / Rename show through behind it.
+- `editor_flow_rem.png` — chart lit on `When: chest_needs_thief (Any)` and `swap:thief -> default`. `Fallback (vanilla)` is on screen. The editor window is still open behind the chart (its rule list shows on both sides). Action boxes overlap the next diamond's label (the squeeze keeps them inside the window; they are not readable where they overlap).
+- `editor_stack_rem.png` — a copy of `editor_flow_rem.png`. That is the frame with all three windows open. The flow window covers the centre; the editor peeks out on both sides; the manager is hidden under both. They all anchor `center`.
+- `editor_flow_cla.png`, `editor_rules_cla.png`, `editor_manager_cla.png` — the self-test does not close the flow window before the Classic captures, so all three are the same stacked frame as the Remastered flow shot, in Classic. They are not a clear Classic view of the manager or the editor alone.
 
 **Cost** (shared hidden x-boss, 1280x720 remastered, `--devsave=7 --battle=8,0,4 --bench=battle --bench-seconds=12 --bench-auto-battle`). `--exclusive` was refused ("for a GPU (windowed) run"), so both runs are shared. This is the game's own auto-battle: the chart was not open.
 - with `--mods`, run `20261217-223005-3204826`: work 3.50/6.13/9.26 ms, render 0.62/0.96/1.86, gpu 1.15/1.64/1.90 (mean/p95/p99); 348 draws, 11.2 KB GC a frame.
@@ -30,4 +36,6 @@ Delta: main-thread work +0.46 ms mean / +2.58 ms p99, GC 3.7 → 11.2 KB/frame, 
 
 **Merge.** `ffxu-dev` merged at `6462cc33b`. 0 behind after that. Both boxes' run folders cleaned.
 
-**Follow-ups.** Node-graph editor (item 4). A text field for rule conditions, if the window API grows one. The three windows stack. A bench with the chart open, if the chart's own cost is wanted (the idle path is already asserted in EditMode). The reload flake above.
+**Held.** B518 save-editor-5 also takes API 47 and lands first. This lane stays on 47 until `git log ffxu-dev` shows `land lane/save-editor-5`, then moves to API 48 and re-runs compile plus the filter on the merged tree.
+
+**Follow-ups.** Node-graph editor (item 4). A text field for rule conditions, if the window API grows one. The three windows stack (see `editor_stack_rem.png`). Chart boxes overlap the next diamond's label on a full profile. Classic manager and rules stills are the stacked frame, not each window alone. A bench with the chart open, if the chart's own cost is wanted. The reload flake above.
