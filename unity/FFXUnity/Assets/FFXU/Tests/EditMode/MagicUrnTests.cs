@@ -88,10 +88,8 @@ namespace FFXU.Tests
             Assert.That(host.Badges.Find("magic-urn-helper", 22, "urn"), Is.Not.Null, "pick 0, slot 21 gone: lowest surviving copy is right");
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(1));
 
-            // pick 4: back to slot 20 (trap 24).
-
-            // pick 4: back to slot 20 (trap 24).
-            _state.MagicUrnPick = 4;
+            // pick 4: back to slot 20 (trap 24). Restore the full roster first (slot 21 was removed above).
+            UrnBattle(4);
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null);
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Null);
