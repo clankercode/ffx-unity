@@ -90,6 +90,15 @@ namespace FFXU.Tests
             Assert.That(r.Ok, Is.False);
             StringAssert.Contains("budget", r.Error.ToLowerInvariant());
             Assert.That(_services.Errors.Count, Is.EqualTo(0), "an eval error stops no mod and raises no toast");
+
+            // The stop says where the loop is and the stack it was stopped on, like any other error.
+            var stopped = session.Run("local function spin() while true do end end\nspin()", 50, 1000);
+            Assert.That(stopped.Ok, Is.False);
+            StringAssert.StartsWith("eval:(1,", stopped.Error, "the position of the loop");
+            StringAssert.Contains("budget", stopped.Error);
+            StringAssert.Contains("stack traceback:", stopped.Traceback);
+            Assert.That(Regex.Matches(stopped.Traceback, @"eval:\(1,\d+(?:-\d+)?\): in ").Count, Is.GreaterThanOrEqualTo(2),
+                "spin and the chunk: one line a frame");
         }
 
         // ---- multi-frame scripts ------------------------------------------------------------------------------------
@@ -436,7 +445,8 @@ namespace FFXU.Tests
             Assert.That(nested.Traceback, Does.StartWith(nested.Error), "the traceback starts with the error itself");
             StringAssert.Contains("stack traceback:", nested.Traceback);
             StringAssert.Contains("main chunk", nested.Traceback, "the chunk is a frame");
-            Assert.That(Regex.Matches(nested.Traceback, @"eval:\(1,\d+\): in ").Count, Is.GreaterThanOrEqualTo(3),
+            // (a location is "eval:(line,col)" or "eval:(line,col-col)" for an instruction that spans text)
+            Assert.That(Regex.Matches(nested.Traceback, @"eval:\(1,\d+(?:-\d+)?\): in ").Count, Is.GreaterThanOrEqualTo(3),
                 "inner, outer and the chunk: one line a frame");
 
             // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
