@@ -1,0 +1,5 @@
+== red step 1: chk-7-cla-720 at 1280x720, old Lua (commit 56ab75541), new drawn checks ==
+ffx selftest completionist: FAIL: the checklist covers the Esc menu's × close button: window (x:1283.75, y:16.25, width:300.00, height:331.25) x close (x:1311.25, y:195.00, width:35.00, height:35.00)
+
+== red step 2: nav-remastered-1280, old Lua, new drawn check ==
+ffx selftest airship-lang: FAIL: completionist nav window drawn off the screen: bound (x:1316.25, y:921.25, width:280.00, height:82.50) at 1280x720

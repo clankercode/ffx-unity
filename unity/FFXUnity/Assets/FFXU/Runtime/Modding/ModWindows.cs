@@ -60,6 +60,8 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
+            /// <summary>Lane B400: warned once about drawing wholly off-screen (until it is back on-screen).</summary>
+            internal bool OffScreenWarned;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -248,11 +250,13 @@ namespace FFXU.Modding
                     if (w.AvoidHud && !w.HasDragPos)
                     {
                         AvoidAnchored(v, battle);
+                        WarnOffScreen(v);
                     }
                     else
                     {
                         var wb = v.Root.worldBound;
                         if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
+                        WarnOffScreen(v);
                     }
                     shown++;
                 }
@@ -404,6 +408,30 @@ namespace FFXU.Modding
             v.AvoidPlaced = true;
             v.PlacedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
             _placedAnchored.Add(layer.LocalToWorld(v.PlacedLocal));
+        }
+
+        /// <summary>
+        /// Lane B400: an anchored window that ends wholly off-screen is silent for the player and puzzling for the
+        /// mod author (a positive x/y on a right/bottom anchor translates away from the screen — the offsets are a
+        /// plain translate, positive is right/down for every anchor, so a right or bottom anchor needs a negative
+        /// offset to move inward; docs/modding.md says so). One warning per showing; the flag clears as soon as the
+        /// window is back on-screen, so a window that moves on and off warns again each time it goes away.
+        /// </summary>
+        private void WarnOffScreen(View v)
+        {
+            var w = v.Window;
+            var wb = v.Root.worldBound;
+            if (wb.width <= 1f || wb.height <= 1f) return;
+            // worldBound lives in the panel's coordinate space, which maps onto the screen with a scale factor
+            // (ScreenPoint does the same conversion the other way); "off-screen" therefore means wholly outside
+            // the panel's own visible rect, not outside Screen.width/height.
+            if (v.Root.panel?.visualTree.worldBound is not { } vis || vis.width <= 1f || vis.height <= 1f) return;
+            bool off = wb.xMax <= vis.xMin || wb.xMin >= vis.xMax || wb.yMax <= vis.yMin || wb.yMin >= vis.yMax;
+            if (off == v.OffScreenWarned) return;
+            v.OffScreenWarned = off;
+            if (off)
+                Debug.Log($"mod windows: '{w.Id}' (mod '{w.ModId}') drew wholly off-screen at {Screen.width}x{Screen.height} "
+                    + $"(anchor {w.Anchor}, x {w.X:F0}, y {w.Y:F0} — right/bottom anchors need a negative offset to move inward)");
         }
 
         /// <summary>
@@ -1730,6 +1758,32 @@ namespace FFXU.Modding
 
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+        /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
+        /// WorldBoundOf (NOT screen pixels — the panel maps onto the screen with a scale factor; the self-test's
+        /// off-screen checks compare a drawn bound against this, never against Screen.width/height).</summary>
+        internal Rect? VisibleBoundOf(ModWindow w) =>
+            _views.TryGetValue(w, out var v) && v.Shown && v.Root.panel?.visualTree.worldBound is { } r && r.width > 1f && r.height > 1f
+                ? r : (Rect?)null;
+
+        /// <summary>The row texts a shown window draws now, in draw order: a list item contributes each row button's
+        /// text (a fold mark draws separately, so a folded group row reads "Al Bhed Primers (0/26)" without its
+        /// chevron), the other items their labels; null when the window isn't drawn. The self-test's drawn-window
+        /// check reads this, not the mod's log line — the lead's rule: the screen, not what the mod says it drew.</summary>
+        internal List<string> DrawnRows(ModWindow w)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown) return null;
+            var rows = new List<string>();
+            for (int i = 0; i < v.Items.Count; i++)
+            {
+                if (v.Kinds[i] == ModItemKind.List)
+                    for (int r = 0; r < v.Items[i].childCount; r++)
+                        if (v.Items[i][r] is Button { } b) rows.Add(b.text);
+                else
+                    foreach (var t in v.Items[i].Query<TextElement>().ToList())
+                        rows.Add(t.text);
+            }
+            return rows;
+        }
 
         /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
         public bool PointerOverForTest => PointerOver;

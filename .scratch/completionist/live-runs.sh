@@ -84,7 +84,7 @@ for sz in 1280x720 1680x720; do
     run "$tag" "navmap main ready map=382" \
       --headless --size "$sz" --timeout 300 -- \
       --devsave=108 --mods --assume-focus --mute --language=en --look="$look" \
-      --selftest-airship-lang --airship-skip-orbit --airship-rows=1,6 --airship-shots="$SHOTS_REL/$tag" --airship-prefix="$tag" \
+      --selftest-airship-lang --airship-skip-orbit --airship-rows=1,6 --airship-completionist --airship-shots="$SHOTS_REL/$tag" --airship-prefix="$tag" \
       || fail=1
   done
 done

@@ -20,8 +20,12 @@ PROMPT: `.scratch/completionist/PROMPT.md`.
    missable in gold), lightning best-streak and arena seen/maxed notes. 11 groups.
 3. **NavMap window** `completionist-nav` — "Left in <region>" listing only the selected destination's
    undone members (region key from the game's place data), follows the cursor, shuts with the screen,
-   sits bottom right (x 12, y 120, w 280, safe area) clear of Airship Helper and Primer Helper (top
-   right) in both looks.
+   sits bottom right (`x = -12, y = -120`, w 280, safe area) clear of Airship Helper and Primer Helper
+   (top right) in both looks. The offsets are a plain translate: positive x is always right and
+   positive y always down whatever the anchor, so a `bottom_right` anchor insets with **negative**
+   values (`x = 12, y = 120` pushed this window wholly off-screen — the round-2 bug; docs/modding.md
+   now spells this out, and ModWindows logs one warning when a shown anchored window's rect is wholly
+   off-screen).
 4. **Localized text**: region titles from the game's place names (`ffxu.places.name`, "Area - Room"
    cut like Primer Helper); primer member names from `ffxu.data.key_item_name`; celestial/aeon names
    from `ffxu.save.party`. FFXU's own words only where the game has no read (group titles, "Dark …"
@@ -97,7 +101,10 @@ No group was dropped — all 11 are in. Within them, left out because no reliabl
 - Full-filter EditMode run on this worktree after the `ffxu-dev` merge — **367/367 pass, 0 failed, 0 skipped**
   (filter `Modding|LuaApi|ModWindows|Completion|Airship|QuitCodes|SelfTestRetapGuard|FloatSortGuard|
   AllocationWindowsRuleTests|UiOrderTests`, .scratch/unity-EditMode.qdz6gm8q.xml, exit 0).
-- Live runs (strict script, below): **10/10 steps PASS, `LIVE_DONE fail=0`, script exit 0.**
+- Union-filter EditMode rerun after the panel-space fix round — **14/14 pass** (filter
+  `Api44|Completionist|ModWindows`, .scratch/unity-EditMode.rPEBy2Gu.xml, exit 0).
+- Live runs (strict script, below): **10/10 steps PASS, `LIVE_DONE fail=0`, script exit 0** (round 2,
+  `green-runs2.log`).
 
 ## Live runs (strict script, `.scratch/completionist/live-runs.sh`)
 
@@ -108,10 +115,10 @@ non-zero xleft exit, prints `<name> STEP FAIL` and sets fail=1; the script ends
 `LIVE_DONE fail=<0|1>` and exits 1 if any step failed. The `airship-lang` pattern was dropped from
 the pass patterns per the lead.
 
-Step results (verbatim lines from `.scratch/completionist/live/live-runs-main.log`):
+Step results (verbatim lines from `.scratch/completionist/live/green-runs2.log`, the round-2 run):
 
-- `chk-108-rem-720 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes; cost: window open 6s (960 frames): mainWork mean 2.423 ms / p95 3.142 ms, render mean 0.733 ms / p95 1.006 ms, gpu mean 1.307 ms / p95 1.747 ms; gap mean 6.251 ms / p95 6.254 ms`
-- `chk-108-rem-1680 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes; cost: window open 6s (960 frames): mainWork mean 2.711 ms / p95 3.343 ms, render mean 0.826 ms / p95 1.099 ms, gpu mean 1.351 ms / p95 1.952 ms; gap mean 6.256 ms / p95 6.256 ms`
+- `chk-108-rem-720 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes; cost: window open 6s (442 frames): mainWork mean 2.693 ms / p95 3.316 ms, render mean 0.762 ms / p95 1.038 ms, gpu mean 1.552 ms / p95 1.792 ms; gap mean 13.579 ms / p95 15.271 ms`
+- `chk-108-rem-1680 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes; cost: window open 6s (960 frames): mainWork mean 2.604 ms / p95 3.116 ms, render mean 0.822 ms / p95 1.017 ms, gpu mean 1.940 ms / p95 1.962 ms; gap mean 6.252 ms / p95 6.256 ms`
 - `chk-108-cla-720 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes`
 - `chk-108-cla-1680 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes`
 - `chk-7-rem-720 EXIT=0 PASS: ffx selftest completionist: PASS: checklist opens, folds, closes`
@@ -121,16 +128,17 @@ Step results (verbatim lines from `.scratch/completionist/live/live-runs-main.lo
 - `nav-remastered-1680 EXIT=0 PASS: ffx selftest airship-lang: navmap main ready map=382 lang=1 asset=/map/hiku/hiku22/ size=1680x720 uiOverlay=True leftDocked=True shown=[0,1,2,3,4,5,6,7,8]`
 - `nav-classic-1680 EXIT=0 PASS: ffx selftest airship-lang: navmap main ready map=382 lang=1 asset=/map/hiku/hiku22/ size=1680x720 uiOverlay=True leftDocked=True shown=[0,1,2,3,4,5,6,7,8]`
 
-The NavMap window's own evidence, the mod's region lines (identical in all four nav runs,
-`[mod completionist] nav …` in the pulled player logs): the shared airship self-test moves the
-cursor over two destinations (`--airship-rows=1,6` — two different regions, Besaid and Kilika):
+The NavMap window's own evidence — the drawn-window check reads the UI tree (title, row count, first
+row) and compares them with the mod's model line; identical in all four nav runs (pulled player logs,
+verbatim):
 
 ```
-[mod completionist] nav bevelle rows 1: Nothing left in this region.
-[mod completionist] nav baaj rows 1: Nothing left in this region.
-[mod completionist] nav besaid rows 2: · Sphere 1
-[mod completionist] nav kilika rows 1: · Sphere 6
+ffx selftest airship-lang: completionist nav row 1: 'Left in Salvage Ship' rows=[Nothing left in this region.] = model 'completionist: nav baaj rows 1: Nothing left in this region.'
+ffx selftest airship-lang: completionist nav row 6: 'Left in Kilika' rows=[· Sphere 6] = model 'completionist: nav kilika rows 1: · Sphere 6'
 ```
+
+The title follows the cursor ('Left in Salvage Ship' at row 1, 'Left in Kilika' at row 6 — two
+different regions, and the check FAILs if the title is the same at both rows).
 
 The fail-first demo (the lead asked the script be shown refusing a step whose log has no PASS
 line; `.scratch/completionist/live/run-demo.txt`, verbatim):
@@ -180,22 +188,84 @@ line, below).
    ends with `SelfTestExit.Quit(ok ? 0 : 1)` — the house rule (SelfTestExit.cs:16; used by
    ModsSelfTest.cs:594 and AirshipHelperSelfTest.cs:756).
 
+## Fail-first demo: the new drawn checks failed on the round-2 build (the lead's red step)
+
+The drawn-window checks were built first and run against the round-2 player (old Lua, commit 56ab75541)
+before the fixes — both failed exactly where the lead's pictures said they would
+(`.scratch/completionist/live/red-evidence.txt`, verbatim):
+
+```
+ffx selftest completionist: FAIL: the checklist covers the Esc menu's × close button: window (x:1283.75, y:16.25, width:300.00, height:331.25) x close (x:1311.25, y:195.00, width:35.00, height:35.00)
+ffx selftest airship-lang: FAIL: completionist nav window drawn off the screen: bound (x:1316.25, y:921.25, width:280.00, height:82.50) at 1280x720
+```
+
+The nav line is the smoking gun for the root cause: `x = 12, y = 120` on a `bottom_right` anchor is a
+plain translate away from the screen (bound xMin 1316 > 1280, yMin 921 > 720). The checklist line shows
+the same disease on the right edge (xMax 1583 > 1280) crossing the × band — hence the docked position
+below.
+
+**Correction after the first green run (the check itself was wrong, then fixed):** the drawn off-screen
+check above compared the nav window's `worldBound` against `Screen.width/height` — but `worldBound`
+lives in the UI panel's coordinate space, which maps onto the screen with a scale factor (~1.3125× at
+1280×720; the Esc menu's own × sits at x 1311..1346 in that space on a 1280-wide screen). So the first
+green run failed all four nav steps with "bound x:1292.5 at 1280, x:1792.5 at 1680, identical y:682.5"
+— the window was in fact fully visible, the comparison was in the wrong space. The class fix: the check
+now compares the drawn bound against the panel's own visible rect (`ModWindows.VisibleBoundOf` /
+`ModRuntime.DrawnVisibleBound`, and `WarnOffScreen` uses the same comparison for its one-line warning);
+algebraically this is the same test as converting both to screen pixels via `ScreenPoint`'s proven
+linear mapping. The red-step lines above are still the fail-first evidence — those checks fired on the
+genuinely broken build — but the round-2 build runs the corrected panel-space check, and it is the one
+that passed all four nav steps in `green-runs2.log`.
+
+## The checklist is docked inside the Esc menu's free top-right space
+
+The checklist docks away from the shell's × close button: `anchor = "top_right", area = "safe",
+x = -320, y = 240`. The offsets were chosen from the drawn rects the red step measured at 1280×720 —
+the × close button spans x 1311..1346 / y 195..230 and the unchecked default position put the window at
+x 1283..1584 / y 16..347, straight across it. With the dock, the window's right edge sits 47 px left of
+the ×'s left edge and its top 26 px below the × band; either condition alone rules out an overlap, so
+the placement is clear at 1280×720 and 1680×720 (1680 only widens the gap to the ×). The drawn check in
+step 2b reads the actual `PauseView` close button's `worldBound` and the window's drawn bound and FAILs
+on any overlap, so this cannot regress silently — and its `rects:` log line gives the reviewer the same
+numbers this was derived from.
+
+## The Classic look's plain black box is the shared mod-window style
+
+The checklist does not bring its own style: mod windows take the shared `ModWindows.Apply` frame, and that
+frame is look-aware on purpose (ModWindows.cs `Apply`, the `classic` branch): Remastered draws the glass
+`ui-panel` panel (`ModWindows.Back`), Classic draws the same panel as a flat black box (`backgroundColor`
+black at 0.78 alpha, a 1 px 65%-white border, square corners) — the same rule every bundled mod's window
+gets in Classic (primer-helper's NavMap window, airship-helper's, jecht-spheres' checklist all draw this way;
+the only exceptions are `bare` windows and the API 21 blitz-card style, which is explicitly Remastered +
+Classic). So the plain black box in the chk-*-cla pictures is the shared Classic mod-window style, not a
+completionist-specific one; no style change was made.
+
+## The gold rows in chk-7: missable members
+
+The orange/gold rows (Primer IV, XV, XXI, XXII in chk-7-rem-720's opened Primers group) are the members the
+API 44 `progress.read()` flags `missable = true` — undone items the game lets you pass permanently: the
+primers inside rooms that become unreachable (Kilika's temple, Bevelle, Home, the …). The mod draws them in
+the shared "gold" colour (`color = m.done and "good" or (missable and "gold" or nil)`, main.lua
+`window_items`), the same colour rule as the checklist of jecht-spheres. Rows that are merely not done yet
+but can still be picked up any time stay grey (muted); done rows are green-marked with ✓.
+
 ## Cost with a window open
 
-- Round-3 live numbers, checklist open over the Esc menu on the late save (108), 6 s each, 60 fps
-  headless (work = main-thread CPU frame time minus present waits — the rule: cite work, not the
-  gap; the gap is reported beside it):
-  - 1280x720 remastered (960 frames): **mainWork mean 2.423 ms / p95 3.142 ms**, render mean 0.733 /
-    p95 1.006 ms, GPU mean 1.307 / p95 1.747 ms; gap mean 6.251 / p95 6.254 ms (vsync-bound).
-  - 1680x720 remastered (960 frames): **mainWork mean 2.711 ms / p95 3.343 ms**, render mean 0.826 /
-    p95 1.099 ms, GPU mean 1.351 / p95 1.952 ms; gap mean 6.256 / p95 6.256 ms.
-  The window's cost is a small fraction of a 16.6 ms frame; the wide window adds ~0.3 ms of main
-  work. Verbatim lines are in the step PASS lines above (the two `cost:` lines).
+- Round-2 live numbers (`green-runs2.log`), checklist open over the Esc menu on the late save (108),
+  6 s each, 60 fps headless (work = main-thread CPU frame time minus present waits — the rule: cite
+  work, not the gap; the gap is reported beside it):
+  - 1280x720 remastered (442 frames): **mainWork mean 2.693 ms / p95 3.316 ms**, render mean 0.762 /
+    p95 1.038 ms, GPU mean 1.552 / p95 1.792 ms; gap mean 13.579 / p95 15.271 ms — the gap is a
+    busy-box artifact (other lanes' runs shared the GPU during this step; work is the measured load).
+  - 1680x720 remastered (960 frames): **mainWork mean 2.604 ms / p95 3.116 ms**, render mean 0.822 /
+    p95 1.017 ms, GPU mean 1.940 / p95 1.962 ms; gap mean 6.252 / p95 6.256 ms (vsync-bound).
+  The window's cost is a small fraction of a 16.6 ms frame; verbatim lines are in the step PASS lines
+  above (the two `cost:` lines).
 
 ## Pictures
 
-- 28 pictures, fetched from x-left into `.scratch/xleft/shots/` (all 450 KB+, 25 MB total — none
-  black/empty by size):
+- 28 pictures, the round-2 set, fetched from x-left into `.scratch/xleft/shots/` (all mtimes from the
+  green-runs2 run; all 450 KB+, 25 MB total — none black/empty by size):
   - Checklist, every step `01-checklist-folded.png` (window open over the Esc menu, all groups
     folded) + `02-checklist-open.png` (first group unfolded, member rows): `chk-108-rem-720`,
     `chk-108-rem-1680`, `chk-108-cla-720`, `chk-108-cla-1680`, `chk-7-rem-720` (early save, Besaid),

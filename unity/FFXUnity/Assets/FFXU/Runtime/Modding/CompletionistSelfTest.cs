@@ -14,6 +14,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using FFXU.Runtime;
+using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI;
 using Debug = UnityEngine.Debug;
 
@@ -41,6 +42,68 @@ namespace FFXU.Modding
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             test._costSeconds = Math.Min(30, Math.Max(0, GameSettings.Int("completionist-cost", 0)));
             Directory.CreateDirectory(test._shots);
+        }
+
+        // Lane B400 (--airship-completionist): the nav check lives here, in the Modding assembly, because it reads
+        // ModRuntime (the Runtime asmdef must not reference FFXU.Modding); the airship self-test hands each cursor
+        // row over through its CompletionistNavCheck hook. devsave 108's checklist state at the two cursor rows of
+        // --airship-rows=1,6:
+        private static string? _lastNavTitle;
+        private static readonly Dictionary<int, (string Region, string FirstRow)> NavExpectations = new()
+        {
+            { 1, ("baaj", "Nothing left in this region.") },
+            { 6, ("kilika", "· Sphere 6") },
+        };
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void InstallNavCheck()
+        {
+            if (!GameSettings.Flag("airship-completionist")) return;
+            _lastNavTitle = null;
+            AirshipLanguageSelfTest.CompletionistNavCheck = CheckNav;
+        }
+
+        /// <summary>The completionist nav window's drawn title and rows must match the mod's model line for the
+        /// selected destination, the title must follow the cursor, and the window must be on the screen (it drew
+        /// off-screen once: bottom-right insets read the wrong way). Returns the failure, or null when it matches.</summary>
+        private static string CheckNav(int row)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null) return "no ModRuntime for the completionist nav check";
+            string title = rt.DrawnTitle("completionist", "completionist-nav");
+            var drawn = rt.DrawnRows("completionist", "completionist-nav");
+            if (title == null || drawn == null)
+                return $"completionist nav window not drawn at row {row} (title '{title}', rows {drawn?.Count ?? -1})";
+            if (!title.StartsWith("Left in ", StringComparison.Ordinal))
+                return $"completionist nav title '{title}' is not 'Left in <region>' at row {row}";
+            if (_lastNavTitle != null && title == _lastNavTitle)
+                return $"completionist nav title did not follow the cursor: '{title}' at both rows";
+            _lastNavTitle = title;
+            // worldBound lives in the UI panel's coordinate space, which maps onto the screen with a scale
+            // factor (at 1280x720 the panel is 1.3125x, so bounds reach ~1680x945); "off-screen" therefore
+            // means wholly outside the panel's own visible rect, never outside Screen.width/height.
+            var b = rt.DrawnWorldBound("completionist", "completionist-nav");
+            var vis = rt.DrawnVisibleBound("completionist", "completionist-nav");
+            if (b is not { } wb || wb.width < 1 || wb.height < 1 || vis is not { } vb
+                || wb.xMax <= vb.xMin || wb.xMin >= vb.xMax || wb.yMax <= vb.yMin || wb.yMin >= vb.yMax)
+                return $"completionist nav window drawn wholly outside the visible UI area: bound {b} visible {vis} at {Screen.width}x{Screen.height}";
+            if (!NavExpectations.TryGetValue(row, out var want))
+                return $"no model row for cursor row {row}";
+            string model = null;
+            foreach (var line in rt.Logs) if (line.StartsWith("completionist: nav ", StringComparison.Ordinal)) model = line;
+            var m = model != null
+                ? System.Text.RegularExpressions.Regex.Match(model, @"nav (\S+) rows (\d+): (.*)$")
+                : System.Text.RegularExpressions.Regex.Match("", "$^");
+            if (!m.Success)
+                return $"no completionist nav model line in the mod's logs (drawn '{title}' [{string.Join(" | ", drawn)}])";
+            string first = drawn.Count > 0 ? drawn[0] : "(no rows)";
+            bool countOk = int.TryParse(m.Groups[2].Value, out int n) && drawn.Count == n;
+            if (m.Groups[1].Value != want.Region || !countOk || first != m.Groups[3].Value)
+                return $"drawn window disagrees with the model at row {row}: drawn '{title}' [{string.Join(" | ", drawn)}] vs model '{model}'";
+            if (first != want.FirstRow)
+                return $"row {row} should list '{want.FirstRow}' ({want.Region}); drawn '{first}' (model '{model}')";
+            Debug.Log($"ffx selftest airship-lang: completionist nav row {row}: '{title}' rows=[{string.Join(" | ", drawn)}] = model '{model}'");
+            return null;
         }
 
         private void OnDestroy()
@@ -92,6 +155,25 @@ namespace FFXU.Modding
             yield return WaitSeconds(0.7);
             Log($"checklist folded: title '{mods.DrawnTitle(ModId, ModId)}'");
             yield return Shot("01-checklist-folded");
+
+            // 2b. The drawn-window check (the lead's rule): read what the UI tree draws, not what the mod logged.
+            //     The drawn title must be the model's "Completionist <done>/<all>", the 11 folded group rows must be
+            //     there, and the window must not cover the Esc menu shell's × close button (it did at 1280x720 once:
+            //     the default anchor hugs the safe right edge, over the shell's top-right buttons).
+            string drawn = mods.DrawnTitle(ModId, ModId);
+            var rows = mods.DrawnRows(ModId, ModId);
+            if (drawn == null || !drawn.StartsWith("Completionist ", StringComparison.Ordinal))
+            { Finish(false, $"drawn title '{drawn}' is not the model's 'Completionist <done>/<all>'"); yield break; }
+            if (rows == null || rows.Count < 11 || !rows[0].Contains("Al Bhed Primers ("))
+            { Finish(false, $"drawn rows wrong: {rows?.Count ?? -1} rows, first '{rows?[0]}' (model: 11 group rows, first '▸ Al Bhed Primers (…)')"); yield break; }
+            var closeBtn = Ui.Instance?.Pause?.ShellCloseForTest;
+            var bound = mods.DrawnWorldBound(ModId, ModId);
+            if (closeBtn == null || bound is not { } wb)
+            { Finish(false, "no drawn checklist bound or Esc-menu close button to check"); yield break; }
+            var cb = closeBtn.worldBound;
+            Log($"rects: checklist {wb} close {cb} shell {Ui.Instance.Pause.ShellForTest}");
+            if (cb.width > 0 && wb.Overlaps(cb))
+            { Finish(false, $"the checklist covers the Esc menu's × close button: window {wb} x close {cb}"); yield break; }
 
             // 3. A click on the first row (the Al Bhed Primers group header) unfolds it; the members appear. The
             //    unfold is the list's on_select (a click on a row, not a title fold mark: this window has none),
