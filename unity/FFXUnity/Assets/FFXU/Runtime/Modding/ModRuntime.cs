@@ -1828,7 +1828,10 @@ namespace FFXU.Modding
         public string BindKey(string modId, string modName, string name, string key, string label)
         {
             string refused = ModKeys.Bind(UserSettings.Current, modId, modName, name, key, label);
+            // B464 review: a refused bind was silent, and a mod went on showing a key it did not have (the owner's
+            // "[P] didn't work": the free camera had taken P). The line names who holds it.
             if (refused == null) Debug.Log($"ffx mods: {modId} bound {key} ({label})");
+            else Debug.Log($"ffx mods: {modId}: key {key} for '{name}' not bound: {refused}");
             return refused;
         }
 

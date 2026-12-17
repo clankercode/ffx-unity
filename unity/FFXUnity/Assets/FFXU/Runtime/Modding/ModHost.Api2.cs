@@ -638,7 +638,12 @@ namespace FFXU.Modding
             string refused = _services.BindKey(m.Id, m.Name, name, key, label);
             if (refused != null) return DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
             if (!m.Keys.Contains(name)) m.Keys.Add(name);
-            return DynValue.True;
+            // B464 review: and the key that was bound, by its Input System name (the name a window's on_key gets).
+            // The player's own key from settings.toml replaces the one asked for, so a mod with more than one
+            // choice for a key (the first is FFXU's) cannot know what it has unless the host says.
+            var bound = FFXU.Runtime.ModKeys.Parse(key);
+            return DynValue.NewTuple(DynValue.True,
+                DynValue.NewString(bound == UnityEngine.InputSystem.Key.None ? key : bound.ToString()));
         }
 
         // ---- ffxu.state, API 2 ----------------------------------------------------------------------------------------
