@@ -182,14 +182,31 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void LumpyPiecesAtTheFloorAreRootsAndWideUprightOnesWalls()
+        public void LumpyPiecesAtTheFloorAreMoundsAndWideUprightOnesWalls()
         {
-            var roots = Facts(Tex(70, 60, 45, .28f, 480, .55f), -1, 3, 40, 500, .5f, 2, 30, 4, 2.5f, 10, 120);
-            Assert.AreEqual(SceneKind.Roots, Kind(roots));
+            var mound = Facts(Tex(70, 60, 45, .28f, 480, .55f), -1, 3, 40, 500, .5f, 2, 30, 4, 2.5f, 10, 120);
+            Assert.AreEqual(SceneKind.Mound, Kind(mound));
             var wall = Facts(Tex(90, 90, 95, .35f, 400, .8f), -2, 22, 120, 500, 8, 3, 10, 2, 20, 60, 200);
             Assert.AreEqual(SceneKind.Wall, Kind(wall));
             var prop = Facts(Tex(120, 100, 80, .4f, 200, .5f), 0, 2, 10, 500, 1, 1, 2, 10, 2, 2, 20);
             Assert.AreEqual(SceneKind.Prop, Kind(prop));
+        }
+
+        [Test]
+        public void ABuiltPieceOfTheSameShapeIsNotAMound()
+        {
+            // Luca's trim and rails, an airship's banded fittings: lumpy, small, at the floor, but their texture is made
+            // (straight bands along one axis, or a mirrored motif). The mound rule reads the texture as the ground rules do.
+            var banded = Facts(Tex(79, 62, 52, .31f, 312, .51f), -1, 3, 40, 500, .5f, 2, 30, 4, 2.5f, 10, 120);
+            banded.Measures.AxisStructure = .83f;
+            Assert.AreNotEqual(SceneKind.Mound, Kind(banded));
+            var motif = Facts(Tex(117, 80, 38, .3f, 595, .35f), -1, 3, 40, 500, .5f, 2, 30, 4, 2.5f, 10, 120);
+            motif.Measures.MirrorSymmetry = .82f;
+            Assert.AreNotEqual(SceneKind.Mound, Kind(motif));
+            // bark and rock keep some grain along one axis: still a mound below the limits
+            var bark = Facts(Tex(99, 84, 99, .33f, 1172, .53f), -1, 3, 40, 500, .5f, 2, 30, 4, 2.5f, 10, 120);
+            bark.Measures.AxisStructure = .53f; bark.Measures.MirrorSymmetry = .18f;
+            Assert.AreEqual(SceneKind.Mound, Kind(bark));
         }
 
         [Test]

@@ -50,7 +50,9 @@ NARROW_SHARE = .6
 TRUNK_UPRIGHT, TRUNK_MIN_HEIGHT, TRUNK_MIN_WIDTH, WALL_UPRIGHT, WALL_MIN_HEIGHT = .7, 8.0, 6.0, .6, 8.0
 STACKED_MIN_ISLANDS, STACKED_MIN_ISLAND_TRIS, STACKED_MIN_ISLAND_HEIGHT, STACKED_MAX_ISLAND_WIDTH, STACKED_UPRIGHT = (
     40, 30.0, 1.5, 6.0, .85)
-ROOTS_MIN_UPRIGHT, ROOTS_MAX_UPRIGHT, ROOTS_MIN_ISLAND_TRIS, ROOTS_FLOOR_REACH, ROOTS_MAX_WIDTH = .3, .8, 60.0, 6.0, 30.0
+MOUND_MIN_UPRIGHT, MOUND_MAX_UPRIGHT, MOUND_MIN_ISLAND_TRIS = .3, .8, 60.0
+MOUND_FLOOR_REACH, MOUND_MAX_WIDTH = 6.0, 30.0
+MOUND_MAX_AXIS_STRUCTURE, MOUND_MAX_MIRROR_SYMMETRY = .6, .3
 GROUND_MAX_UPRIGHT, GROUND_FLOOR_REACH, GROUND_MIN_AREA, GROUND_MAX_CUT, GROUND_DECAL_UPRIGHT = .4, 8.0, 1.0, .05, .1
 CANOPY_MIN_HEIGHT, CANOPY_ABOVE_FLOOR = 38.0, 6.0
 CRYSTAL_HUE_MIN, CRYSTAL_HUE_MAX, CRYSTAL_MIN_SATURATION = 165.0, 265.0, .25
@@ -64,7 +66,7 @@ GROUND_MIN_BAND, GROUND_MAX_AXIS, GROUND_MAX_MIRROR, GROUND_MAX_CREVICE = .10, .
 SAND_MIN_SHARE, SAND_MIN_LUM, SAND_MIN_SAT, SAND_MAX_CREVICE, SAND_MIN_DARK_TAIL = .85, .44, .22, .03, .75
 
 KINDS = ("Sky", "Backdrop", "Water", "Light", "GroundSoil", "GroundGrass", "GroundSand", "GroundRock", "GroundCrystal",
-         "GroundIce", "GroundWood", "GroundPaving", "Wall", "Trunk", "Roots", "Canopy", "CrystalTree", "CrystalFoliage",
+         "GroundIce", "GroundWood", "GroundPaving", "Wall", "Trunk", "Mound", "Canopy", "CrystalTree", "CrystalFoliage",
          "Undergrowth", "Prop", "Unknown")
 FOLIAGE = {"leaf-card": "Leaf", "grass-card": "Grass", "frond": "Frond", "sea-plant": "SeaPlant", "ground-grass": "Ground"}
 
@@ -180,10 +182,13 @@ def classify(f):
             and f["island_tris"] >= STACKED_MIN_ISLAND_TRIS and f["island_height"] >= STACKED_MIN_ISLAND_HEIGHT
             and f["island_width"] <= STACKED_MAX_ISLAND_WIDTH):
         return "Trunk"
-    if (not f["cut"] and ROOTS_MIN_UPRIGHT <= up <= ROOTS_MAX_UPRIGHT and iw <= ROOTS_MAX_WIDTH
-            and (not walk or f["above_walk"] <= ROOTS_FLOOR_REACH)
-            and (f["islands"] == 0 or it >= ROOTS_MIN_ISLAND_TRIS)):
-        return "Roots"
+    tex = f.get("texture") or {}
+    if (not f["cut"] and MOUND_MIN_UPRIGHT <= up <= MOUND_MAX_UPRIGHT and iw <= MOUND_MAX_WIDTH
+            and (not walk or f["above_walk"] <= MOUND_FLOOR_REACH)
+            and (f["islands"] == 0 or it >= MOUND_MIN_ISLAND_TRIS)
+            and (tex.get("axis_structure") or 0) < MOUND_MAX_AXIS_STRUCTURE
+            and (tex.get("mirror_symmetry") or 0) < MOUND_MAX_MIRROR_SYMMETRY):
+        return "Mound"
     if up >= WALL_UPRIGHT and ih >= WALL_MIN_HEIGHT:
         return "Wall"
     return "Prop"
@@ -555,7 +560,7 @@ def table(summary, path):
             reg["counts"][k] = reg["counts"].get(k, 0) + v
     short = {"Sky": "sky", "Backdrop": "bd", "Water": "wat", "Light": "lit", "GroundSoil": "soil", "GroundGrass": "grass",
              "GroundSand": "sand", "GroundRock": "rock", "GroundCrystal": "crys", "GroundIce": "ice",
-             "GroundWood": "wood", "GroundPaving": "pave", "Wall": "wall", "Trunk": "trunk", "Roots": "roots",
+             "GroundWood": "wood", "GroundPaving": "pave", "Wall": "wall", "Trunk": "trunk", "Mound": "mound",
              "Canopy": "canopy", "CrystalTree": "c-tree", "CrystalFoliage": "c-fol", "Undergrowth": "under",
              "Prop": "prop", "Unknown": "?"}
     total = {}
@@ -572,8 +577,9 @@ def table(summary, path):
         "",
         "Kinds: **sky**, **bd** painted backdrop card, **wat** water, **lit** light/glow card; ground by type: **soil**,",
         "**grass**, **sand**, **rock**, **crys** crystal, **ice**, **wood**, **pave** paving; **wall** cliff or wall,",
-        "**trunk** trunk or column, **roots** roots and root mounds, **canopy** leaf cards high up, **c-tree** crystal",
-        "tree cards high up, **c-fol** crystal cards near the floor, **under** leaf/grass cards near the floor, **prop**.",
+        "**trunk** trunk or column, **mound** low lumps with an unpatterned texture (roots, root mounds, boulders;",
+        "natural or not), **canopy** leaf cards high up, **c-tree** crystal tree cards high up, **c-fol** crystal cards",
+        "near the floor, **under** leaf/grass cards near the floor, **prop**.",
         "",
         f"**{len(rooms)}** rooms, **{sum(s['materials'] for s in rooms.values())}** materials. Walk fit is the median",
         "distance (m) from walk-mesh samples to the room's geometry: under 1 m means the walk mesh lines up with the room.",

@@ -1514,7 +1514,7 @@ tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foli
 
 `tools/scene-census.py --out .scratch/scene-census [room ...]` sorts every material of every 3D room (or the rooms
 named) into kinds of surface: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal,
-ice, wood, paving); wall, trunk, roots, canopy, crystal tree, crystal foliage, undergrowth, prop. It is the offline twin
+ice, wood, paving); wall, trunk, mound, canopy, crystal tree, crystal foliage, undergrowth, prop. It is the offline twin
 of `Runtime/Look/Flora/SceneClassifier.cs`: the same facts and thresholds in the same order (keep them in step). Per
 material it reads what the material draws as (water, additive, blended, scrolling, the game's ice shader, the runtime's
 sky test), its texture (`tools/foliage-census.py`'s measures), and where its geometry sits: height range, upright

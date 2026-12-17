@@ -28,8 +28,11 @@ namespace FFXU.Runtime.Looks.Flora
         Wall = 30,
         /// <summary>Narrow, tall upright islands: tree trunks and giant columns.</summary>
         Trunk = 31,
-        /// <summary>Low lumpy opaque islands at the floor: roots, root mounds, boulders among the trees.</summary>
-        Roots = 32,
+        /// <summary>
+        /// Low lumpy opaque islands at the floor with an unpatterned texture: roots, root mounds, boulders, rock lumps
+        /// (natural or not: a town's boulders are mounds too; the region's flora set decides what grows on them).
+        /// </summary>
+        Mound = 32,
         /// <summary>Leaf cards high above the floor (green or brown).</summary>
         Canopy = 33,
         /// <summary>Crystal leaf cards on tall trees: blue/cyan cut ragged cards reaching far above the floor.</summary>
@@ -107,9 +110,12 @@ namespace FFXU.Runtime.Looks.Flora
         /// </summary>
         public const float StackedMinIslands = 40f, StackedMinIslandTris = 30f, StackedMinIslandHeight = 1.5f,
             StackedMaxIslandWidth = 6f, StackedUpright = .85f;
-        /// <summary>Roots: lumpy (between level and upright), many triangles a piece, small, at the floor.</summary>
-        public const float RootsMinUpright = .3f, RootsMaxUpright = .8f, RootsMinIslandTris = 60f, RootsFloorReach = 6f,
-            RootsMaxWidth = 30f;
+        /// <summary>
+        /// Mounds: lumpy (between level and upright), many triangles a piece, small, at the floor, and a texture that is
+        /// not made: straight bands along one axis or a mirrored motif mean trim, rails or fittings (Luca, the airship).
+        /// </summary>
+        public const float MoundMinUpright = .3f, MoundMaxUpright = .8f, MoundMinIslandTris = 60f, MoundFloorReach = 6f,
+            MoundMaxWidth = 30f, MoundMaxAxisStructure = .6f, MoundMaxMirrorSymmetry = .3f;
         /// <summary>
         /// Ground: mostly level, at or below the walk floor's height (a lower forest floor or a valley is ground; a level
         /// surface far above the floor is a ledge or a roof). A cut material is ground only when almost nothing is cut
@@ -174,10 +180,11 @@ namespace FFXU.Runtime.Looks.Flora
                 && f.IslandTris >= StackedMinIslandTris && f.IslandHeight >= StackedMinIslandHeight
                 && f.IslandWidth <= StackedMaxIslandWidth)
                 return SceneKind.Trunk;
-            if (!m.Cut && up >= RootsMinUpright && up <= RootsMaxUpright && iw <= RootsMaxWidth
-                && (f.WalkArea <= 0 || f.AboveWalk <= RootsFloorReach)
-                && (f.Islands == 0 || f.IslandTris >= RootsMinIslandTris))
-                return SceneKind.Roots;
+            if (!m.Cut && up >= MoundMinUpright && up <= MoundMaxUpright && iw <= MoundMaxWidth
+                && (f.WalkArea <= 0 || f.AboveWalk <= MoundFloorReach)
+                && (f.Islands == 0 || f.IslandTris >= MoundMinIslandTris)
+                && m.AxisStructure < MoundMaxAxisStructure && m.MirrorSymmetry < MoundMaxMirrorSymmetry)
+                return SceneKind.Mound;
             if (up >= WallUpright && ih >= WallMinHeight) return SceneKind.Wall;
             return SceneKind.Prop;
         }
