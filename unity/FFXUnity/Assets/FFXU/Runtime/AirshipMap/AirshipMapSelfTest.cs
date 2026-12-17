@@ -12,6 +12,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using FFXU.Api;
 using FFXU.Interop;
 using Unity.Profiling;
 using UnityEngine;
@@ -146,6 +147,14 @@ namespace FFXU.Runtime.AirshipMap
                 Say($"mask: 0x{before:x3} -> 0x{game.AirshipDestinations():x3}");
             }
 
+            // --airship-map-lockstep (with --airship-map-board, warped to 382): the board against the game's own list.
+            if (GameSettings.Flag("airship-map-lockstep"))
+            {
+                yield return RunLockStep(view, ShotsDir());
+                if (!_finished) Finish(false, "the lock-step run ended without a verdict");
+                yield break;
+            }
+
             // Open with the offline test world when asked (--airship-map-offline), else the live read.
             bool offline = GameSettings.Flag("airship-map-offline");
             bool opened = offline
@@ -159,8 +168,7 @@ namespace FFXU.Runtime.AirshipMap
                 "open: places={0} fromGame={1} seaLevel={2:F2} screen={3}x{4}",
                 world.Places.Length, world.FromGame, world.SeaLevel, Screen.width, Screen.height));
 
-            string? shots = GameSettings.Arg("airship-map-shots") is { Length: > 0 } d
-                ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+            string? shots = ShotsDir();
 
             // Step H: the screen opens on the whole map (every place framed with its label); the stage is drawn into a
             // texture shown as the layer's opaque backdrop, and the layer sits over the game's UI (its list screen and
@@ -330,6 +338,139 @@ namespace FFXU.Runtime.AirshipMap
             }
             Finish(true, $"greybox mechanics OK: {foundCount} found places, 0 unresolved overlaps, "
                 + "terrain source=" + (world.FromGame ? "game" : "procedural-fallback"));
+        }
+
+        private static string? ShotsDir() => GameSettings.Arg("airship-map-shots") is { Length: > 0 } d
+            ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+
+        /// <summary>
+        /// Step J, the live lock-step (--airship-map-lockstep with --airship-map-board, on map 382). The game's Confirm opens
+        /// its own list; the board (AirshipMapBoardHost) takes it over from B400's NavMap read; then every found place is
+        /// picked on the board the way a player does (the view's active place and Confirm), and the lock-step must bring the
+        /// game's own cursor to it: the game asks its own question (layer 29) with the read on the picked destination id.
+        /// Each question is answered with Cancel, so nothing travels. Fails on a refused pick, a lost question, or a
+        /// question about another destination.
+        /// </summary>
+        private IEnumerator RunLockStep(AirshipMapView view, string? shots)
+        {
+            var board = AirshipMapBoardHost.Instance;
+            if (board == null) { Finish(false, "--airship-map-lockstep needs --airship-map-board"); yield break; }
+            var host = GameHost.Instance!;
+            var flow = board.Flow;
+            Snapshot? Cur() => host.View.Current;
+            BoardFacts Facts() => AirshipMapBoardHost.FactsOf(Cur(), AirshipMapBoardHost.NavMapReader);
+
+            // The NavMap's main screen first (its window 1 up), as the game shows it after the jump.
+            double until = Now + 20.0;
+            while (!WindowOneUp(Cur()) && Now < until) yield return null;
+            Say("lockstep: main screen window=" + WindowOneUp(Cur()) + " shown=[" + ShownLayers(Cur()) + "]");
+            for (double t = Now + 0.7; Now < t;) yield return null;
+
+            yield return OpenBoard(host, view, flow, Facts, "the first time");
+            if (_finished) yield break;
+            var world = view.World!;
+            var first = AirshipMapBoardHost.ReadGame();
+            int found = 0;
+            for (int i = 0; i < world.Places.Length; i++) if (world.Places[i].Found) found++;
+            Say($"lockstep: board up: read row={first.Row} last={first.LastRow} dest={first.DestId} found={found}");
+            yield return Shot(shots, "airship-map-board.png");
+
+            int asked = 0;
+            bool shotAsk = false;
+            for (int i = 0; i < world.Places.Length; i++)
+            {
+                var place = world.Places[i];
+                if (!place.Found) continue;
+                if (flow.Phase != BoardPhase.Board || !view.IsOpen)
+                {
+                    yield return OpenBoard(host, view, flow, Facts, "before " + place.Id);
+                    if (_finished) yield break;
+                }
+                view.SetActive(i, snap: true);
+                double picked = Now;
+                if (!view.Confirm()) { Finish(false, "the view refused to confirm " + place.Id); yield break; }
+                if (flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks)
+                {
+                    Finish(false, $"the board refused the pick of {place.Id} (dest {place.DestId}): phase={flow.Phase} {flow.LastRefusal}");
+                    yield break;
+                }
+                // The game's question about the picked row, or the flow's refusal (cursor never got there / not in the list).
+                double limit = Now + NavMapBoardFlow.DriveLimitSeconds + NavMapBoardFlow.AskWaitSeconds + 3.0;
+                while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
+                       && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
+                    yield return null;
+                var read = AirshipMapBoardHost.ReadGame();
+                if (!(flow.Phase == BoardPhase.GameAsks && Facts().AskShown))
+                {
+                    Finish(false, $"{place.Id} (dest {place.DestId}): the game never asked; phase={flow.Phase} "
+                        + $"refusal='{flow.LastRefusal}' read row={read.Row} dest={read.DestId} shown=[{ShownLayers(Cur())}]");
+                    yield break;
+                }
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "lockstep: {0} dest={1} asked after {2:F2}s: read active={3} row={4} last={5} dest={6}",
+                    place.Id, place.DestId, Now - picked, read.Active, read.Row, read.LastRow, read.DestId));
+                if (!read.Active || read.DestId != place.DestId)
+                {
+                    Finish(false, $"{place.Id}: the game asks about destination {read.DestId}, the board picked {place.DestId}");
+                    yield break;
+                }
+                asked++;
+                if (!shotAsk) { shotAsk = true; yield return Shot(shots, "airship-map-asks.png"); }
+
+                // No: Cancel until the question goes; the flow goes back to the board with the list (or Off, reopened above).
+                until = Now + 6.0;
+                double nextTap = Now;
+                while (Facts().AskShown)
+                {
+                    if (Now > until) { Finish(false, "the game's question did not go after Cancel"); yield break; }
+                    if (Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.CancelScan, 2)) nextTap = Now + 0.65;
+                    yield return null;
+                }
+            }
+            Finish(true, $"lock-step: {asked} of {found} board picks brought the game's own cursor to their destination "
+                + "(the game asked about each; each answered No)");
+        }
+
+        /// <summary>Taps the game's Confirm (spaced, never while its list or question is up) until the board has the list.</summary>
+        private IEnumerator OpenBoard(GameHost host, AirshipMapView view, NavMapBoardFlow flow, Func<BoardFacts> facts, string when)
+        {
+            double until = Now + 25.0, nextTap = Now;
+            while (!(flow.Phase == BoardPhase.Board && view.IsOpen))
+            {
+                var f = facts();
+                if (Now > until)
+                {
+                    var r = AirshipMapBoardHost.ReadGame();
+                    Finish(false, $"the board never took the game's list ({when}): list={f.ListShown} ask={f.AskShown} "
+                        + $"phase={flow.Phase} read active={r.Active} row={r.Row} dest={r.DestId} "
+                        + $"shown=[{ShownLayers(GameHost.Instance?.View.Current)}]");
+                    yield break;
+                }
+                if (f.AskShown)
+                {
+                    if (Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.CancelScan, 2)) nextTap = Now + 0.65;
+                }
+                else if (!f.ListShown && Now >= nextTap && SelfTestInput.TapIfIdle(host, NavMapBoardFlow.ConfirmScan, 2))
+                    nextTap = Now + 0.65;
+                yield return null;
+            }
+        }
+
+        private static bool WindowOneUp(Snapshot? s)
+        {
+            if (s == null) return false;
+            foreach (var m in s.Messages)
+                if (m.State == 2 && m.Window == 1 && m.Text.Length > 0) return true;
+            return false;
+        }
+
+        private static string ShownLayers(Snapshot? s)
+        {
+            if (s == null || !s.Layers.Valid) return "-";
+            var sb = new System.Text.StringBuilder();
+            foreach (var e in s.Layers.Entries)
+                if (e.Scene == s.Layers.Scene && e.Shown) { if (sb.Length > 0) sb.Append(','); sb.Append(e.Id); }
+            return sb.ToString();
         }
 
         private IEnumerator RunCost(AirshipMapView view, bool offline, int seconds)

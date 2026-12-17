@@ -278,15 +278,27 @@ namespace FFXU.Runtime.AirshipMap
             {
                 _labels[i] = new AirshipLabelRuntime();
                 _selectable[i] = world.Places[i].Found;
-                var el = new Label(world.Places[i].Name);
-                el.style.position = Position.Absolute;
-                el.style.whiteSpace = WhiteSpace.NoWrap;
-                el.style.paddingLeft = 6; el.style.paddingRight = 6;
-                el.style.paddingTop = 2; el.style.paddingBottom = 2;
-                el.pickingMode = PickingMode.Ignore;
+                var el = MakePlaceLabel(world.Places[i].Name);
                 _layer?.Add(el);
                 _elements[i] = el;
             }
+        }
+
+        /// <summary>
+        /// One place's label element, placed absolutely by <see cref="LayoutLabels"/>. Its margins are zero inline: the
+        /// default theme gives Label a margin, and an absolute element's box starts after it (step J: every label drew
+        /// 3.4 px from its layout rect at 1280x720 and at 1680x720, the theme's margin in panel units).
+        /// </summary>
+        internal static Label MakePlaceLabel(string name)
+        {
+            var el = new Label(name);
+            el.style.position = Position.Absolute;
+            el.style.whiteSpace = WhiteSpace.NoWrap;
+            el.style.marginLeft = 0; el.style.marginRight = 0; el.style.marginTop = 0; el.style.marginBottom = 0;
+            el.style.paddingLeft = 6; el.style.paddingRight = 6;
+            el.style.paddingTop = 2; el.style.paddingBottom = 2;
+            el.pickingMode = PickingMode.Ignore;
+            return el;
         }
 
         /// <summary>Sets the active place (the row the game's cursor tracks); eases the camera to it.</summary>

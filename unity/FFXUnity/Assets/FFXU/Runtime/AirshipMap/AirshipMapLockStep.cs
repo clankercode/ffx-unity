@@ -19,6 +19,23 @@ namespace FFXU.Runtime.AirshipMap
         {
             Active = active; Row = row; LastRow = lastRow; DestId = destId;
         }
+
+        /// <summary>Byte size of the record (B400's <c>ffxu_completion_navmap</c>, <c>FfxGame.CompletionNavMapBytes</c>).</summary>
+        public const int RecordBytes = 20;
+
+        /// <summary>
+        /// The read from B400's record: u32 active @0, i32 row @4 (the script's v7), i32 last row @8 (v16), i32 destination
+        /// id @12 (v18[row], 1..26), i32 map @16 (not used here). A shut NavMap, a short record or values out of their range
+        /// give no read (default: inactive, no row), so the lock-step never learns a row from it.
+        /// </summary>
+        public static NavMapRead Parse(byte[]? record)
+        {
+            if (record == null || record.Length < RecordBytes || BitConverter.ToUInt32(record, 0) == 0) return default;
+            int row = BitConverter.ToInt32(record, 4), last = BitConverter.ToInt32(record, 8);
+            int dest = BitConverter.ToInt32(record, 12);
+            if (row < 0 || last < 0 || row > last || dest < 1 || dest > NavMapDestinations.Count) return default;
+            return new NavMapRead(true, row, last, dest);
+        }
     }
 
     /// <summary>What the lock-step is doing for the current target.</summary>

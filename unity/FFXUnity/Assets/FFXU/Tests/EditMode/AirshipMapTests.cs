@@ -105,15 +105,91 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void EqualPriorityLabelsNeverMoveEachOther()
+        public void EqualPriorityLabelsAreSeparatedByIndex()
         {
+            // Step J (live382: search_4 and search_5, both Idle, drawn over each other with neither crowded): within a
+            // priority the lower index is placed first and the other moves clear of it.
             var rects = new[] { new Rect(0f, 0f, 80f, 20f), new Rect(10f, 10f, 80f, 20f) };
             var prio = new[] { 0, 0 };
             var off = new float[2];
             var crowded = new bool[2];
             AirshipMapMath.ResolveOverlaps(rects, prio, off, crowded, 90f);
-            Assert.That(off[0], Is.EqualTo(0f));
-            Assert.That(off[1], Is.EqualTo(0f), "deterministic rule: only strictly higher priorities push");
+            Assert.That(off[0], Is.EqualTo(0f), "the lower index keeps its place");
+            Assert.That(off[1], Is.EqualTo(10f), "the other moves down just clear of it");
+            Assert.False(crowded[0] || crowded[1], "both readable");
+        }
+
+        [Test]
+        public void ALabelIsPlacedAfterEveryLabelThatOutranksIt()
+        {
+            // Index order placed label 0 against label 1's first place; label 1 then moved (clear of 2) onto label 0 and
+            // neither was crowded. Rank order places 2, then 1 against 2's final place, then 0 against both.
+            var rects = new[] { new Rect(0f, 100f, 80f, 20f), new Rect(0f, 90f, 80f, 20f), new Rect(0f, 85f, 80f, 20f) };
+            var prio = new[] { 0, 1, 2 };
+            var off = new float[3];
+            var crowded = new bool[3];
+            AirshipMapMath.ResolveOverlaps(rects, prio, off, crowded, 90f);
+            Assert.That(off[2], Is.EqualTo(0f), "the top label never moves");
+            Assert.That(UnresolvedPairs(rects, off, crowded), Is.EqualTo(0));
+            Assert.That(rects[1].y + off[1], Is.EqualTo(105f), "label 1 sits just under label 2");
+            Assert.That(rects[0].y + off[0], Is.EqualTo(125f), "label 0 just under label 1's final place");
+        }
+
+        [Test]
+        public void NoTwoLabelsAreLeftOverlappingUnlessOneIsCrowded()
+        {
+            // The class: many labels of every priority (locked -1 .. Selected 3) piled into a small area, many seeds. Every
+            // overlapping pair after the resolve has its lower-ranked label crowded; the top-ranked label never moves.
+            var rnd = new System.Random(463);
+            for (int round = 0; round < 200; round++)
+            {
+                int n = 2 + rnd.Next(25);
+                var rects = new Rect[n];
+                var prio = new int[n];
+                for (int i = 0; i < n; i++)
+                {
+                    rects[i] = new Rect(rnd.Next(0, 160), rnd.Next(0, 120), 40 + rnd.Next(80), 14 + rnd.Next(16));
+                    prio[i] = rnd.Next(-1, 4);
+                }
+                var off = new float[n];
+                var crowded = new bool[n];
+                AirshipMapMath.ResolveOverlaps(rects, prio, off, crowded, 90f);
+                Assert.That(UnresolvedPairs(rects, off, crowded), Is.EqualTo(0), "round " + round);
+                int top = 0;
+                for (int i = 1; i < n; i++) if (prio[i] > prio[top]) top = i;
+                Assert.That(off[top], Is.EqualTo(0f), "round " + round + ": the top-ranked label moved");
+                for (int i = 0; i < n; i++)
+                    Assert.That(off[i], Is.InRange(0f, 90f), "round " + round + ": shift within the budget");
+            }
+        }
+
+        private static int UnresolvedPairs(Rect[] rects, float[] off, bool[] crowded)
+        {
+            int bad = 0;
+            for (int i = 0; i < rects.Length; i++)
+            for (int j = i + 1; j < rects.Length; j++)
+            {
+                var a = new Rect(rects[i].x, rects[i].y + off[i], rects[i].width, rects[i].height);
+                var b = new Rect(rects[j].x, rects[j].y + off[j], rects[j].width, rects[j].height);
+                if (a.Overlaps(b) && !crowded[i] && !crowded[j]) bad++;
+            }
+            return bad;
+        }
+
+        [Test]
+        public void PlaceLabelsCarryNoThemeMargin()
+        {
+            // Step J (live: every label drawn 3.4 px from its layout rect at 1280x720 and 1680x720): the default theme puts
+            // a margin on Label, and an absolute element's box starts after its margin. Place labels set it to zero.
+            var label = AirshipMapView.MakePlaceLabel("Besaid");
+            var sides = new[] { label.style.marginLeft, label.style.marginTop, label.style.marginRight, label.style.marginBottom };
+            foreach (var m in sides)
+            {
+                // an inline value has keyword Undefined; Null would leave the theme's margin in force
+                Assert.That(m.keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Undefined), "set inline, not left to the theme");
+                Assert.That(m.value.value, Is.EqualTo(0f));
+            }
+            Assert.That(label.style.position.value, Is.EqualTo(UnityEngine.UIElements.Position.Absolute));
         }
 
         // ---------- picking ----------
