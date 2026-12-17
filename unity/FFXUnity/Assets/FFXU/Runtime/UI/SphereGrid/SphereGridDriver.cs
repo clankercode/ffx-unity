@@ -209,6 +209,21 @@ namespace FFXU.Runtime.UI.SphereGrid
         private string? _useAbortReason;
 
         // Sweep state.
+        private AutoFillPlan? _autoFill;
+        internal bool IsAutoFill => _autoFill != null;
+        internal bool Paused { get; private set; }
+        internal void TogglePause()
+        {
+            if (_goal == GoalKind.Sweep && _stopReason == null) Paused = !Paused;
+        }
+
+        internal void StopAutoFill(double now)
+        {
+            Paused = false;
+            if (_autoFill == null || !_sweepSubActive) Cancel();
+            else if (_stopReason == null) StopGoal("Stopped by player", now);
+        }
+
         private readonly List<SweepOp> _sweepOps = new List<SweepOp>(32);
         private int _sweepOpIndex = -1;
         private bool _sweepSubActive;
@@ -332,8 +347,10 @@ namespace FFXU.Runtime.UI.SphereGrid
                 return false;
             }
 
-            string title = string.Format(CultureInfo.InvariantCulture, "Sweeping to #{0}...", plan.Target);
+            if (plan is AutoFillPlan fill && fill.Checkpoints.Count != totalOps + 1) return false;
+            string title = plan is AutoFillPlan ? "Auto-fill" : string.Format(CultureInfo.InvariantCulture, "Sweeping to #{0}...", plan.Target);
             BeginGoal(GoalKind.Sweep, title, "", totalOps);
+            _autoFill = plan as AutoFillPlan;
 
             for (int i = 0; i < plan.Stops.Count; i++)
             {
@@ -450,6 +467,8 @@ namespace FFXU.Runtime.UI.SphereGrid
             _useInitialized = false;
             _useAbortReason = null;
             _useTweenSince = -1.0;
+            _autoFill = null;
+            Paused = false;
             _sweepOps.Clear();
             _sweepOpIndex = -1;
             _sweepSubActive = false;
@@ -509,6 +528,11 @@ namespace FFXU.Runtime.UI.SphereGrid
                 return;
             }
 
+            if (Paused)
+            {
+                _stepStartedAt = _goalStartedAt = now;
+                return;
+            }
             if (_goalStartedAt < 0.0)
             {
                 _goalStartedAt = now;
@@ -1413,6 +1437,9 @@ namespace FFXU.Runtime.UI.SphereGrid
             return StepDecision.Fail(reason);
         }
 
+        private bool MatchesCheckpoint(SphereGridBoard board, int index) => _autoFill == null ||
+            (board.CurrentChr == _autoFill.Chr && AutoFillPlan.Stamp(board, _autoFill.Chr) == _autoFill.Checkpoints[index]);
+
         private StepDecision StepSweep(SphereGridBoard board, SphereGridPanel? panel, SphereGridMode mode, double now)
         {
             // Loop allows immediately advancing to the next op when an op completes on the current observation.
@@ -1420,14 +1447,27 @@ namespace FFXU.Runtime.UI.SphereGrid
             {
                 if (_sweepSubActive)
                 {
+                    // A pick may have been open for many frames (or paused). Never confirm against
+                    // changed stock, activation masks, links, levels or a different character.
+                    if (_autoFill != null && _stopReason == null &&
+                        (mode == SphereGridMode.ItemTarget || mode == SphereGridMode.ConfirmMove ||
+                         mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.ItemsPanel ||
+                         mode == SphereGridMode.CommandPanel) &&
+                        !(_useConfirmed && !_sweepSubIsMove && mode == SphereGridMode.ItemsPanel) &&
+                        (!MatchesCheckpoint(board, _sweepOpIndex) ||
+                         (mode == SphereGridMode.ItemTarget && board.SelectedSphereItem != _useItemId)))
+                        StopGoal("Grid changed during Auto-fill", now);
                     StepDecision sub = _sweepSubIsMove
                         ? StepMove(board, panel, mode, now)
                         : StepUseSphere(board, panel, mode, now);
 
                     if (sub.Kind == StepKind.Done)
                     {
+                        if (!MatchesCheckpoint(board, _sweepOpIndex + 1))
+                            return StepDecision.Fail(SweepStopPrefix() + "Unexpected Auto-fill result at step " + StepIndex);
                         if (_sweepSubIsMove) _sweepMovesDone++;
-                        else _sweepLightsDone++;
+                        else if (_autoFill == null || !_autoFill.Opened.Contains(_useTarget)) _sweepLightsDone++;
+                        if (_stopReason != null) return StepDecision.Fail(SweepStopPrefix() + _stopReason);
                         _sweepSubActive = false;
                         // Lane B417: the sweep's time budget starts again at every op that came off.
                         _goalStartedAt = now;
@@ -1448,9 +1488,11 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (_sweepOpIndex >= _sweepOps.Count)
                 {
                     return StepDecision.Done(string.Format(CultureInfo.InvariantCulture,
-                        "Sweep complete: {0} activated", _sweepLightsDone));
+                        _autoFill == null ? "Sweep complete: {0} activated" : "Auto-fill complete: {0} activated", _sweepLightsDone));
                 }
 
+                if (!MatchesCheckpoint(board, _sweepOpIndex))
+                    return StepDecision.Fail(SweepStopPrefix() + "Grid changed since Auto-fill preview");
                 SweepOp op = _sweepOps[_sweepOpIndex];
                 int actualNode = board.Characters[op.Chr].Node;
                 if (actualNode != op.ExpectedStandNode)

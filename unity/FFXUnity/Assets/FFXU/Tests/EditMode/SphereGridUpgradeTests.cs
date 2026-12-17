@@ -805,6 +805,26 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AutoFillPausesWithoutTappingAndRechecksStockOnResume()
+        {
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            driver.TogglePause();
+            m.Run(driver, 20);
+            Assert.That(m.TapLog, Is.Empty);
+            Assert.That(driver.Active, Is.True);
+            driver.TogglePause();
+            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[4].IsActivatedBy(0); i++) m.TickOnce(driver);
+            Assert.That(m.Board.Nodes[4].IsActivatedBy(0), Is.True, driver.LastNotice);
+            m.Board.Spheres[1].Count--;
+            m.Run(driver);
+            Assert.That(driver.LastNoticeIsError, Is.True);
+            Assert.That(m.Board.Nodes[5].IsActivatedBy(0), Is.False);
+        }
+
+        [Test]
         public void AutoFillDriverOpensTheRightLockBeforeMovingAndLighting()
         {
             var m = new FakeSphereGridMachine();
