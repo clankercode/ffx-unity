@@ -41,7 +41,9 @@ namespace FFXU.Modding
         /// <summary>For an enemy: Sensor or Scan has shown its HP (else its HP and MP read nil).</summary>
         public bool Revealed;
         public bool Dead, Haste, Slow;
-        /// <summary>Lane B92: the open command can aim at it (while picking a target; else alive and in the battle).</summary>
+        /// <summary>Lane B92: the open command can aim at it while picking a target; with no target pick open it is
+        /// only "alive and in the battle" while the battle is already active (never during the opening), so it is
+        /// not a general "can be aimed at" flag — the battle view's own flags carry that.</summary>
         public bool Targetable;
         /// <summary>Its turn now (its command window is open or its action plays).</summary>
         public bool Acting;
@@ -175,6 +177,19 @@ namespace FFXU.Modding
         /// </summary>
         public bool LightningKnown;
         public int LightningStrikes, LightningDodged, LightningBest, LightningStreak;
+
+        // ---- API 46 (lane B516) ----
+        /// <summary>
+        /// The Magic Urn battles' shared pick and outcome, as the game's own battle scripts read them
+        /// (<see cref="FFXU.Interop.FfxGame.MagicUrn"/>): <see cref="MagicUrnKnown"/> is true only in the urn formations
+        /// nagi05_06 and nagi05_50. <see cref="MagicUrnPick"/> is the trap index (0..4; trap slot = 20 + pick);
+        /// <see cref="MagicUrnOutcome"/> is 100 at rest, 0..7 a Bingo! prize, 8 Wrong!.
+        /// <see cref="MagicUrnHitMask"/> bits 0..4: urn slot 20+k already hit (a second hit is always Wrong!).
+        /// </summary>
+        public bool MagicUrnKnown;
+        public uint MagicUrnScene;
+        public int MagicUrnPick, MagicUrnOutcome;
+        public uint MagicUrnHitMask;
 
         // ---- API 10 (lane B270) ----
         /// <summary>

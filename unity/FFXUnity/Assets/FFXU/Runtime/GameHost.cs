@@ -12,7 +12,7 @@ namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed partial class GameHost : MonoBehaviour
+    public sealed partial class GameHost : MonoBehaviour, Cameras.IFreeCamPauseHost
     {
         public static GameHost? Instance { get; private set; }
         public FfxGame? Game { get; private set; }
@@ -228,6 +228,8 @@ namespace FFXU.Runtime
                     foreach (var (name, value) in GameSettings.SpeedUpEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
+                    // --audio-log (diagnostics, lane B517): the native media command log (FFX_AUDIO_LOG=1); says each soundtrack bank switch
+                    if (GameSettings.Flag("audio-log")) Environment.SetEnvironmentVariable("FFX_AUDIO_LOG", "1");
                     // --selftest-input-speed / --selftest-hold-repeat / --input-trace (diagnostics, lane B333/B359): per-update pad trace
                     if (GameSettings.Flag("selftest-input-speed") || GameSettings.Flag("selftest-hold-repeat") || GameSettings.Flag("input-trace"))
                         Environment.SetEnvironmentVariable("FFXU_INPUT_TRACE", "1");
@@ -387,9 +389,8 @@ namespace FFXU.Runtime
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
-                    bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
-                        || (UI.Ui.Instance?.Pause?.Blocking ?? false)
-                        || RoomMap.MapView.Active || StateOverlay.FullOpen;
+                    bool inputBlocked = GameInput.NavigationBlocked(_focused, StartupPackPending, _captors.Count,
+                        UI.Ui.Instance?.Pause?.Blocking ?? false, RoomMap.MapView.Active, StateOverlay.FullOpen, GameInput.HoldAll);
                     UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
                     // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
                     bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
@@ -632,6 +633,8 @@ namespace FFXU.Runtime
         /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
+        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {

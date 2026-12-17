@@ -131,6 +131,7 @@ namespace FFXU.Modding
                 case "encounters-hide": TickEncountersHide(host, ui, s, now); break;
                 case "cost": TickCost(host, ui, s, now); break;
                 case "not-target": TickNotTarget(host, s, now); break;
+                case "urn-hit": TickNotTarget(host, s, now); break; // --urn-hit-attack jumps to TickUrnHit at phase 10
                 default: Finish(false, "unknown --selftest-battle-info mode: " + _mode); break;
             }
         }
@@ -689,6 +690,10 @@ namespace FFXU.Modding
         // ---- Mode 5: not-target (lane B292: no label, gauge or Lua row over an actor the game won't let you aim at) --
 
         private int _ntChecks, _ntHidden, _ntKept, _ntTriggerActor = -1, _ntTriggerCmd = -1, _ntLoggedDepth = -1;
+        // B516 urn-hit mode: badge before/after one Attack on the badged urn (flag --urn-hit-attack)
+        private int _urnTarget = -1;
+        private uint _urnSeenMask;
+        private bool _urnAttacked, _urnLoggedMask;
         private bool _ntLoggedTargetPick;
         private double _ntNextWait;
         private uint _ntLastNumUpdate;
@@ -716,6 +721,11 @@ namespace FFXU.Modding
                           $"battlers={v.BattlerCount} phase={_phase}");
             }
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
+            if (_phase >= 10)
+            {
+                TickUrnHit(host, s, now);
+                return;
+            }
             if (_phase >= 6)
             {
                 TickNotTargetTrigger(host, s, v, m, now);
@@ -766,6 +776,7 @@ namespace FFXU.Modding
                     if (++_ntChecks < 3) { Go(2, now); _phaseAt = now - 1.0; return; }
                     _ntHidden = hidden;
                     _ntKept = kept;
+                    if (GameSettings.Flag("urn-hit-attack")) { Go(10, now); break; }
                     if (GameSettings.Flag("not-target-mines"))
                     {
                         Go(3, now);
@@ -809,6 +820,108 @@ namespace FFXU.Modding
                         break;
                     }
                     Finish(true, $"not-target+mines PASS (hidden={hidden} kept={kept} mined={mined} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
+                    break;
+            }
+        }
+
+        // ---- B516 magic-urn-helper: urn-hit (attack the badged urn once, badge must clear/move) --
+
+        private void TickUrnHit(GameHost host, Snapshot s, double now)
+        {
+            var data = BattleData.Shared;
+            var v = data.View;
+            var m = s.Menus;
+            var mr = ModRuntime.Instance;
+            if (!EnterBattle(host, s, now)) return;
+            if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
+            if (!mr.State.MagicUrnKnown) return; // pick may not be rolled yet; m202's first turn sets it
+            var st = mr.State;
+            if (!_urnLoggedMask && (st.MagicUrnHitMask != 0 || _phase >= 10))
+            {
+                _urnLoggedMask = true;
+                Debug.Log($"ffx battle-info: urn-hit phase={_phase} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask} badge20={mr.Host.Badges.Find("magic-urn-helper", 20, "urn") != null} badge21={mr.Host.Badges.Find("magic-urn-helper", 21, "urn") != null} badge22={mr.Host.Badges.Find("magic-urn-helper", 22, "urn") != null} badge23={mr.Host.Badges.Find("magic-urn-helper", 23, "urn") != null} badge24={mr.Host.Badges.Find("magic-urn-helper", 24, "urn") != null}");
+            }
+            if (_phase < 10) return; // phases 0-2 already ran in TickNotTarget (shots taken there)
+            if (now - _phaseAt > 90.0)
+            {
+                Finish(false, $"urn-hit stalled phase={_phase} target={_urnTarget} mask={st.MagicUrnHitMask} pick={st.MagicUrnPick} known={st.MagicUrnKnown}");
+                return;
+            }
+            switch (_phase)
+            {
+                case 10:
+                    // Find the badged urn; shot before the hit, then attack it once.
+                    if (_urnTarget < 0)
+                    {
+                        for (int slot = 20; slot <= 24; slot++)
+                            if (mr.Host.Badges.Find("magic-urn-helper", slot, "urn") != null) { _urnTarget = slot; break; }
+                        if (_urnTarget < 0)
+                        {
+                            if (now - _phaseAt > 15.0)
+                                Finish(false, $"urn-hit: no badge after 15s (pick={st.MagicUrnPick} mask={st.MagicUrnHitMask})");
+                            return;
+                        }
+                        Debug.Log($"ffx battle-info: urn-hit target slot={_urnTarget} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask}");
+                        Shot("urn-hit-before", 6);
+                        Go(11, now);
+                        return;
+                    }
+                    break;
+                case 11:
+                    // Drive one Attack on the badged urn: depth 0 Confirm (cursor 0 = Attack) opens the target
+                    // pick, then PickTarget moves the cursor onto our urn and Confirm fires, exactly as
+                    // RonsoHintSelfTest.DriveLancet does. Messages (Bingo!/Wrong!) are confirmed through.
+                    if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); return; }
+                    if (v.ActingActor != BattleView.NoActor) return;
+                    if (m.BattleTarget.Open)
+                    {
+                        if (m.BattleTarget.Character == _urnTarget) Tap(host, s, Confirm, now, 0.4);
+                        else if (data.PickTarget != null) { data.PickTarget(_urnTarget, true); Tap(host, s, Confirm, now, 0.4); }
+                        else Tap(host, s, Down, now, 0.3);
+                        if (m.BattleTarget.Character == _urnTarget) { _urnAttacked = true; Go(12, now); }
+                        return;
+                    }
+                    if (m.BattleDepth >= 1)
+                    {
+                        // A submenu (e.g. caught here before) got opened: back out to the command list.
+                        Tap(host, s, Cancel, now, 0.35);
+                        return;
+                    }
+                    if (m.BattleWindow != 0) Tap(host, s, Confirm, now, 0.35);
+                    break;
+                case 12:
+                    // Attack in flight / resolving, or (if the confirm raced the cursor) still in the menu:
+                    // keep driving until the hit mask gains our target's bit. Messages confirm through.
+                    if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); break; }
+                    if (v.ActingActor == BattleView.NoActor && m.BattleTarget.Open)
+                    {
+                        if (m.BattleTarget.Character == _urnTarget) Tap(host, s, Confirm, now, 0.4);
+                        else if (data.PickTarget != null) { data.PickTarget(_urnTarget, true); Tap(host, s, Confirm, now, 0.4); }
+                        else Tap(host, s, Down, now, 0.3);
+                    }
+                    else if (v.ActingActor == BattleView.NoActor && m.BattleWindow != 0 && m.BattleDepth == 0)
+                    {
+                        Tap(host, s, Confirm, now, 0.35);
+                    }
+                    if ((st.MagicUrnHitMask & (1u << (_urnTarget - 20))) != 0)
+                    {
+                        _urnSeenMask = st.MagicUrnHitMask;
+                        Debug.Log($"ffx battle-info: urn-hit landed target={_urnTarget} mask={st.MagicUrnHitMask} pick={st.MagicUrnPick}");
+                        Shot("urn-hit-after", 10);
+                        Go(13, now);
+                    }
+                    break;
+                case 13:
+                    // Badge must have cleared from (or moved off) the hit slot; nothing on the trap either.
+                    {
+                        bool onTarget = mr.Host.Badges.Find("magic-urn-helper", _urnTarget, "urn") != null;
+                        int trap = 20 + st.MagicUrnPick;
+                        bool onTrap = st.MagicUrnPick >= 0 && st.MagicUrnPick <= 4 && mr.Host.Badges.Find("magic-urn-helper", trap, "urn") != null;
+                        Debug.Log($"ffx battle-info: urn-hit after target={_urnTarget} pick={st.MagicUrnPick} mask={st.MagicUrnHitMask} onTarget={onTarget} onTrap={onTrap}");
+                        if (onTarget) { Finish(false, $"urn-hit: badge still on hit slot {_urnTarget} (mask=0x{st.MagicUrnHitMask:x})"); return; }
+                        if (onTrap) { Finish(false, $"urn-hit: badge on trap slot {trap}"); return; }
+                        Finish(true, $"urn-hit PASS (target={_urnTarget} pick={st.MagicUrnPick} mask=0x{st.MagicUrnHitMask:x} cleared/moved)");
+                    }
                     break;
             }
         }
