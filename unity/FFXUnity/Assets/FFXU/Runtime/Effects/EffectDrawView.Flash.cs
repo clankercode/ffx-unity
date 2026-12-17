@@ -20,19 +20,21 @@ namespace FFXU.Runtime.Effects
             var c = Capture;
             bool starts = _blend.Blending && _startsUploaded;
             int quads = 0, flashes = 0, hotStarts = 0;
-            var alphas = _flashAlphas;
             for (int i = 0; i < c.Draws.Count; i++)
             {
                 var d = c.Draws[i];
                 if (d.Texture == null || d.Texture.IndexOf(texture, StringComparison.Ordinal) < 0) continue;
                 var l = LookOf(d, c.Blends);
+                // one alpha per quad, grown for any draw (dev self-test only: never on the draw path)
+                if (_flashAlphas.Length < d.VisibleVertices / 4) _flashAlphas = new float[d.VisibleVertices / 4];
+                var alphas = _flashAlphas;
                 if (_dumpIdx.Length < 3 * d.IndexCount + 3) _dumpIdx = new int[3 * d.IndexCount + 3];
                 if (_dumpUsed.Length < d.Vertices) _dumpUsed = new byte[d.Vertices];
                 Array.Clear(_dumpUsed, 0, d.Vertices);
                 int kept = AppendPrimitives(c, d, _dumpIdx, 0);
                 for (int k = 0; k < kept; k++) { int v = _dumpIdx[k] - d.First; if ((uint)v < (uint)d.Vertices) _dumpUsed[v] = 1; }
                 int n = 0;
-                for (int q = 0; q + 4 <= d.VisibleVertices && n < alphas.Length; q += 4)
+                for (int q = 0; q + 4 <= d.VisibleVertices; q += 4)
                 {
                     if (!QuadDrawn(c, d, q, l) || _dumpUsed[q] + _dumpUsed[q + 1] + _dumpUsed[q + 2] + _dumpUsed[q + 3] == 0) continue;
                     float a = QuadAlpha(c, d.First + q);
@@ -57,7 +59,7 @@ namespace FFXU.Runtime.Effects
             return a;
         }
 
-        private readonly float[] _flashAlphas = new float[256];
+        private float[] _flashAlphas = Array.Empty<float>();
         private int[] _dumpIdx = new int[0];
         private byte[] _dumpUsed = new byte[0];
 
