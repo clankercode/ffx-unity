@@ -20,10 +20,11 @@ look data).
 
 `StableSSAO.shader` is URP's persistent SSAO shader resource in `UniversalRenderPipelineGlobalSettings`.
 Keep `PC_Renderer` on `InterleavedGradient` for its tap radii and static sampling. Only the noise call inside
-URP's `PickSamplePoint` is replaced: each 2×2 pixel block covers four quarters of the phase range in a
-scrambled order per tap. This breaks up the screen-wide diagonal without animating noise as URP BlueNoise
-does. URP supplies the estimator and every blur/composite pass. On URP upgrades check the call and pass
-order against the package, then run `AmbientOcclusionTests` and the picture probe.
+URP's `PickSamplePoint` is replaced. For each tap, every sliding 4×4 window covers 16 equally spaced phases.
+The steps (4,7) modulo 16 keep the pattern's harmonics at a quarter cycle per pixel or higher on at least
+one axis, where the existing bilateral blur strongly attenuates them on smooth surfaces. Offsets depend on
+the tap, never the frame. URP supplies the estimator and every blur/composite pass. On URP upgrades check
+the noise call and pass order against the package, then run `AmbientOcclusionTests` and the picture probe.
 
 For an unscaled 1861×1024 Vulkan picture use `tools/xleft.sh --host x-left run --fresh --timeout 120
 --size 1861x1024 --api vulkan -- --mute --assume-focus --devsave=7 --look=remastered --shadows=high
