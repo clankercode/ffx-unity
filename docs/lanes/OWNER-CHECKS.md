@@ -3200,6 +3200,13 @@ locks of that level left: the lock opens and the route goes on (or the run stops
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
 (c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
 
+### 457. B516 magic-urn-helper: which Magic Urn is right
+Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
+"Allow cheat mods" on). In the Cavern of the Stolen Fayth Magic Urn fights, a gold RIGHT badge sits over the one urn
+that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
+trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
+over the wrong urn, or if a Wrong! came from an urn that had the badge.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
