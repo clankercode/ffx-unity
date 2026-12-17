@@ -290,6 +290,10 @@ namespace FFXU.Modding
                 ModelDetailSettings.NotifyChanged();
                 foreach (var (value, member, outfit) in choices)
                 {
+                    // a random encounter can still be running at a leg boundary (Thunder Plains kami03);
+                    // wait it out (the battle ends on its own commands) instead of failing on no leader.
+                    yield return Until(FieldReady, 120, "the field again after a random encounter");
+                    if (!_waitOk) yield break;
                     if (!Choose(value)) { Finish(false, $"the mod has no '{Row}' row to set to {value}"); yield break; }
                     if (WalkModel.ChosenMember != member || WalkModel.ChosenOutfit != outfit)
                     { Finish(false, $"row {value} chose {WalkModel.ChosenMember}/{WalkModel.ChosenOutfit}"); yield break; }
