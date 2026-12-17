@@ -18,8 +18,8 @@ namespace FFXU.Interop
         private bool _noCompletionRead;
         private bool _noCompletionNavMap;
 
-        /// <summary>Byte size of <c>ffxu_completion_record</c> (224; the C# side reads it by offset, see ModHost.Api49).</summary>
-        public const int CompletionRecordBytes = 224;
+        /// <summary>Byte size of <c>ffxu_completion_record</c> (232; the C# side reads it by offset, see ModHost.Api49).</summary>
+        public const int CompletionRecordBytes = 232;
 
         /// <summary>Byte size of <c>ffxu_completion_navmap</c> (5 x 4).</summary>
         public const int CompletionNavMapBytes = 20;

@@ -25,7 +25,7 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         /// <summary>Lane B400: byte size of the native completion record (ffxu_completion_record; FfxGame.CompletionRecordBytes).</summary>
-        public const int CompletionRecordBytes = 224;
+        public const int CompletionRecordBytes = 232;
         /// <summary>Lane B400: byte size of the native NavMap selection (ffxu_completion_navmap; FfxGame.CompletionNavMapBytes).</summary>
         public const int CompletionNavMapBytes = 20;
 
@@ -53,15 +53,26 @@ namespace FFXU.Modding
         private const int OffCaptures = 62;
         private const int OffStory = 218;
         private const int OffBlitzLeagueWins = 220;
+        private const int OffAeonFlags = 222;
+        /// <summary>Capture slots at <see cref="OffCaptures"/>: the arena list's 139 entries.</summary>
         private const int CapturesSlots = 139;
+        /// <summary>The first <see cref="CapturableSlots"/> entries are the area-capturable fiends (counts 0..10); the
+        /// rest are the Arena Creations, whose slot is 1 once beaten (arena_captures.rs: 104 + 35 = 139).</summary>
+        private const int CapturableSlots = 104;
+        /// <summary>The story value from which the tenth Jecht Sphere is held (jecht_spheres.rs TENTH_STORY).</summary>
+        private const int JechtTenthStory = 1450;
 
-        /// <summary>Lane B400: the NavMap destination ids (hi/hiku2100's list) and their region keys. Index = id; 0 is
-        /// no destination. Same keys as the native <c>region_of_dest</c>.</summary>
+        /// <summary>Lane B400: the NavMap destination ids (hi/hiku2100's list) and their region keys. Index = id; 0
+        /// and 12 are no destination (the event's script never lists 12; its list order is 26, 16, 1, 2, 19, 20,
+        /// 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15). Id 6 is Djose Highroad (room
+        /// 131) and 21 Mushroom Rock (the password destination): the lane had 6 under Mushroom Rock, so the card
+        /// titled the Djose row "Battle Site" and never listed the Djose primer. Same keys as the native
+        /// <c>region_of_dest</c>; both tables are pinned to one list by their tests.</summary>
         private static readonly string[] DestRegion =
         {
-            "", "baaj", "besaid", "kilika", "luca", "miihen", "mushroom", "moonflow", "guadosalam", "thunder",
+            "", "baaj", "besaid", "kilika", "luca", "miihen", "djose", "moonflow", "guadosalam", "thunder",
             "macalania", "bikanel", "", "calm", "gagazet", "zanarkand", "bevelle", "omega", "bevelle",
-            "besaid", "besaid", "mushroom", "besaid", "miihen", "mushroom", "bikanel", "",
+            "besaid", "besaid", "mushroom", "besaid", "miihen", "mushroom", "bikanel", "besaid",
         };
 
         /// <summary>Lane B400: each Al Bhed Primer's region (primers.md; III rides the Kilika ferry, XXVI the Cavern).</summary>
@@ -116,11 +127,15 @@ namespace FFXU.Modding
             ("catcher", 0x20, "calm"),
         };
 
+        // The nine found bits of `SaveData + 0xc81` that API 17's catalog also lists (ModAirshipDestinations.All: the
+        // same ids and bits, so a mod joins them on `bit` for the game's own names): bit 2 is Omega Ruins and bit 7
+        // Besaid Falls, bit 4 the second and bit 5 the first password destination (hiku2100's search and password
+        // branches; ff33's sidequest-state research agrees). The lane had 2/7 and 4/5 crossed.
         private static readonly (string Id, int Bit, string Region)[] AirshipBits =
         {
-            ("baaj", 0, "baaj"), ("besaid_falls", 2, "besaid"), ("password_1", 4, "besaid"),
-            ("password_2", 5, "mushroom"), ("password_3", 6, "besaid"), ("omega_ruins", 7, "omega"),
+            ("search_1", 0, "baaj"), ("search_2", 2, "omega"), ("search_3", 7, "besaid"),
             ("search_4", 8, "miihen"), ("search_5", 9, "mushroom"), ("search_6", 10, "bikanel"),
+            ("password_1", 5, "mushroom"), ("password_2", 4, "besaid"), ("password_3", 6, "besaid"),
         };
 
         public sealed partial class Mod
@@ -233,12 +248,13 @@ namespace FFXU.Modding
             uint clears = b[OffChocoboClears];
             ushort airship = BitConverter.ToUInt16(b, OffAirshipFound);
             ushort jechtFlags = BitConverter.ToUInt16(b, OffJechtFlags);
-            uint jechtTaken = b[OffJechtTaken];
+            int story = BitConverter.ToUInt16(b, OffStory);
             uint cactuar = b[OffCactuar];
             int best = BitConverter.ToUInt16(b, OffLightning + 4);
 
             var groups = new Table(script);
             int g = 0;
+            Table group;
 
             // primers (26)
             Table members = Members(m, n =>
@@ -250,10 +266,12 @@ namespace FFXU.Modding
             }, 26, out int done);
             SetGroup(m, groups, ++g, Group(m, "primers", done, 26, members));
 
-            // celestials (7): done = the weapon is held; half/full say how far it is powered
+            // celestials (7): done = the weapon is held. Held is read as held | half | full: the game's own held bit
+            // can stay clear after the half step (five developer saves keep a half-powered Spirit Lance without it),
+            // so that bit alone under-counted. half/full say how far it is powered.
             members = Members(m, n =>
             {
-                bool ok = (acquired & (1u << n)) != 0;
+                bool ok = (acquired | half | full) & (1u << n) != 0;
                 var row = NewMember(script, Celestials[n].Id, ok, Celestials[n].Region);
                 row.Set("half", DynValue.NewBoolean((half & (1u << n)) != 0));
                 row.Set("full", DynValue.NewBoolean((full & (1u << n)) != 0));
@@ -261,35 +279,42 @@ namespace FFXU.Modding
             }, Celestials.Length, out done);
             SetGroup(m, groups, ++g, Group(m, "celestials", done, Celestials.Length, members));
 
-            // jecht (10): the nine placed (bits 0..8) then the story tenth
+            // jecht (10): the nine placed (bits 0..8) then the story tenth, held once the Spring scene is over. The
+            // tenth follows the story value itself (jecht_spheres.rs TENTH_STORY), never the record's taken count:
+            // that count sums the placed bits, so reading it here marked the tenth done with any placed sphere.
             members = Members(m, n =>
             {
-                bool ok = (JechtMembers[n].Story ? jechtTaken : (uint)jechtFlags & (1u << n)) != 0;
+                bool ok = JechtMembers[n].Story ? story >= JechtTenthStory : (jechtFlags & (1u << n)) != 0;
                 return (NewMember(script, $"sphere_{n + 1}", ok, JechtMembers[n].Region), ok);
             }, JechtMembers.Length, out done);
             SetGroup(m, groups, ++g, Group(m, "jecht", done, JechtMembers.Length, members));
 
-            // aeons (8): the five story summons are not read from the save (groups.md, Unknowns) — they come with
-            // known=false and done=false so a window shows them as story steps, not gaps; the three optional are real.
+            // aeons (8): the party save's own flags (g_PlySave slots 8..=17, +0x2c: bit 0 can be summoned, bit 4 ever
+            // was: the two bits MsDebugFullSummon sets, the bytes ffxu.save.party().aeons reads). The lane read only the
+            // three optional aeons from +0xc7b and sent the five story summons as never done, so the group could not
+            // pass 3/8 and no checklist reached its total. The Sisters count once for their three slots; the three
+            // optional also answer to +0xc7b (ff33's rule), so either source keeps an aeon obtained.
             members = Members(m, n =>
             {
-                bool story = n < 5;
-                bool ok = !story && (optional & (1u << (n - 5))) != 0;
-                var row = NewMember(script, Aeons[n].Id, ok, Aeons[n].Region);
-                row.Set("known", DynValue.NewBoolean(!story));
-                return (row, ok);
+                bool ok = n == 7
+                    ? AeonHeld(b, 7) || AeonHeld(b, 8) || AeonHeld(b, 9)
+                    : AeonHeld(b, n) || (n >= 5 && (optional & (1u << (n - 5))) != 0);
+                return (NewMember(script, Aeons[n].Id, ok, Aeons[n].Region), ok);
             }, Aeons.Length, out done);
             SetGroup(m, groups, ++g, Group(m, "aeons", done, Aeons.Length, members));
 
-            // dark_aeons (9): bit 7 of each byte is beaten; Penance is its own byte
+            // dark_aeons (8): bit 7 of each byte is beaten. Penance is not a member: the save holds only its unlock
+            // (`+0xc91` turns 1 when the last Dark Aeon's exit scene runs, and bit 11 of the destination word is the
+            // NavMap's own test; ff33's sidequest-state research), never a win — the lane counted the unlock as a
+            // win, so the group read 9/9 before the fight. The group reports `penance_unlocked` instead.
             members = Members(m, n =>
             {
                 bool ok = (b[OffDarkAeons + n] & 0x80) != 0;
                 return (NewMember(script, "dark_" + DarkAeons[n].Id, ok, DarkAeons[n].Region), ok);
             }, DarkAeons.Length, out done);
-            bool penance = b[OffPenance] == 1;
-            members.Set(DarkAeons.Length + 1, ReadOnly(m, NewMember(script, "penance", penance, ""), ProgressFn + ".member"));
-            SetGroup(m, groups, ++g, Group(m, "dark_aeons", done + (penance ? 1 : 0), DarkAeons.Length + 1, members));
+            group = Group(m, "dark_aeons", done, DarkAeons.Length, members);
+            group.Set("penance_unlocked", DynValue.NewBoolean(b[OffPenance] == 1 || (airship & 0x0800) != 0));
+            SetGroup(m, groups, ++g, group);
 
             // cloister (6): each temple's Destruction Sphere treasure
             members = Members(m, n =>
@@ -304,7 +329,7 @@ namespace FFXU.Modding
             // lightning (1): the Venus Sigil chain, done at a 200 streak
             var bolt = new Table(script);
             bolt.Set(1, ReadOnly(m, NewMember(script, "dodge_200", best >= 200, "thunder"), ProgressFn + ".member"));
-            Table group = Group(m, "lightning", best >= 200 ? 1 : 0, 1, bolt);
+            group = Group(m, "lightning", best >= 200 ? 1 : 0, 1, bolt);
             group.Set("dodged", DynValue.NewNumber(BitConverter.ToUInt16(b, OffLightning + 2)));
             group.Set("best", DynValue.NewNumber(best));
             SetGroup(m, groups, ++g, group);
@@ -327,20 +352,30 @@ namespace FFXU.Modding
             village.Set(1, ReadOnly(m, NewMember(script, "village", cactuarDone, "bikanel"), ProgressFn + ".member"));
             SetGroup(m, groups, ++g, Group(m, "cactuar", cactuarDone ? 1 : 0, 1, village));
 
-            // arena (2): a summary of the 139 capture slots (per-fiend members are the arena window's ground)
-            int seen = 0, maxed = 0;
+            // arena (3): a summary of the 139 capture slots. Slots 0..103 are the area-capturable fiends (0..10
+            // each); 104..138 are the Arena Creations, 1 once beaten (arena_captures.rs). The lane asked for ten in
+            // all 139, which no save can reach (a creation's slot never passes 1).
+            int seen = 0, maxed = 0, beaten = 0;
             for (int n = 0; n < CapturesSlots; n++)
             {
                 int count = b[OffCaptures + n];
-                if (count > 0) seen++;
-                if (count >= 10) maxed++;
+                if (n < CapturableSlots)
+                {
+                    if (count > 0) seen++;
+                    if (count >= 10) maxed++;
+                }
+                else if (count > 0) beaten++;
             }
+            bool allMaxed = maxed >= CapturableSlots;
+            bool allBeaten = beaten >= CapturesSlots - CapturableSlots;
             var arenaMembers = new Table(script);
             arenaMembers.Set(1, ReadOnly(m, NewMember(script, "first_capture", seen > 0, "calm"), ProgressFn + ".member"));
-            arenaMembers.Set(2, ReadOnly(m, NewMember(script, "all_maxed", maxed >= CapturesSlots, "calm"), ProgressFn + ".member"));
-            group = Group(m, "arena", (seen > 0 ? 1 : 0) + (maxed >= CapturesSlots ? 1 : 0), 2, arenaMembers);
+            arenaMembers.Set(2, ReadOnly(m, NewMember(script, "all_maxed", allMaxed, "calm"), ProgressFn + ".member"));
+            arenaMembers.Set(3, ReadOnly(m, NewMember(script, "all_creations", allBeaten, "calm"), ProgressFn + ".member"));
+            group = Group(m, "arena", (seen > 0 ? 1 : 0) + (allMaxed ? 1 : 0) + (allBeaten ? 1 : 0), 3, arenaMembers);
             group.Set("seen", DynValue.NewNumber(seen));
             group.Set("maxed", DynValue.NewNumber(maxed));
+            group.Set("creations", DynValue.NewNumber(beaten));
             SetGroup(m, groups, ++g, group);
 
             // airship (9): the nine discoverable destinations, by found bit
@@ -357,7 +392,7 @@ namespace FFXU.Modding
             root.Set("valid", DynValue.True);
             root.Set("mirror", DynValue.NewBoolean(b[OffCelestialMirror] == 1));
             root.Set("primers_count", DynValue.NewNumber(b[OffPrimersCount]));
-            root.Set("story", DynValue.NewNumber(BitConverter.ToUInt16(b, OffStory)));
+            root.Set("story", DynValue.NewNumber(story));
             root.Set("league_wins", DynValue.NewNumber(BitConverter.ToUInt16(b, OffBlitzLeagueWins)));
             root.Set("groups", ReadOnly(m, groups, ProgressFn + ".groups"));
             return ReadOnly(m, root, ProgressFn + ".read");
@@ -376,6 +411,9 @@ namespace FFXU.Modding
             }
             return members;
         }
+
+        /// <summary>An aeon's party-save slot says it is obtained: bit 0 (can be summoned) or bit 4 (ever was).</summary>
+        private static bool AeonHeld(byte[] record, int slot) => (record[OffAeonFlags + slot] & 0x11) != 0;
 
         /// <summary>A member row: <c>{ id, done, missable, region }</c> plus extras.</summary>
         private static Table NewMember(Script script, string id, bool done, string region)
