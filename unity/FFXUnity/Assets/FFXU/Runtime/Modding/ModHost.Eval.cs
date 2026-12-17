@@ -521,8 +521,9 @@ namespace FFXU.Modding
         {
             if (call.Clock.Elapsed.TotalMilliseconds > call.Timeout)
             {
-                string why = call.LastConditionError == null ? "" : "; its last error: " + call.LastConditionError;
-                Fail(call, "eval: timed out after " + call.Timeout.ToString("0") + " ms " + where + why,
+                // The error of a wait_until's condition is in that wait's own "where" (the slice that saw it):
+                // a later wait is not blamed for it.
+                Fail(call, "eval: timed out after " + call.Timeout.ToString("0") + " ms " + where,
                     "eval: timed out after " + call.Timeout.ToString("0") + " ms");
             }
         }
