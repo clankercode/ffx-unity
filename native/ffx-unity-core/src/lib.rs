@@ -18,6 +18,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completionist; // lane B400 (completionist): read-only completion state for Lua API 44
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
