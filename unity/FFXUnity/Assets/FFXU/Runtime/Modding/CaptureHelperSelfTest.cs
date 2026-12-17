@@ -193,6 +193,22 @@ namespace FFXU.Modding
             bool unfolded = false;
             foreach (var it in window.Items) if (it.Kind == ModItemKind.Row) { unfolded = true; break; }
             if (!unfolded) { Finish(false, "the arena window opened folded: the room's fiends need a click"); yield break; }
+            // Review B535: unfolded in the item list is not enough — the heading and fiend rows must be on
+            // screen in the window as drawn (at 220 the list filled the window and the fiends sat below the
+            // fold, invisible with no click: the lead's still). The heading is the first Text item after the
+            // cards; every fiend row after it must sit inside the window's bounds.
+            int heading = -1, rowTotal = 0;
+            for (int i = 0; i < window.Items.Count; i++)
+                if (window.Items[i].Kind == ModItemKind.Text && heading < 0) heading = i;
+                else if (window.Items[i].Kind == ModItemKind.Row) rowTotal++;
+            if (heading < 0 || mods.VisibleRows(window, heading) == 0)
+            { Finish(false, "the arena window opened unfolded but its fiend heading is below the window's fold"); yield break; }
+            int shownRows = 0;
+            for (int i = heading + 1; i < window.Items.Count; i++)
+                if (window.Items[i].Kind == ModItemKind.Row) shownRows += mods.VisibleRows(window, i) > 0 ? 1 : 0;
+            Debug.Log($"ffx selftest capture-helper: arena window fold check: {shownRows} of {rowTotal} fiend row(s) inside the drawn window");
+            if (rowTotal == 0 || shownRows < rowTotal)
+            { Finish(false, $"the arena window opened unfolded but only {shownRows} of {rowTotal} fiend row(s) show inside the drawn window (the rest below the fold)"); yield break; }
             // The setting off: the window goes; on again: the same items are back
             if (!mods.Host.SetModSettingValue(ArenaId, "window", false)) { Finish(false, "the arena window setting could not be turned off"); yield break; }
             for (int i = 0; i < 30; i++) yield return null;
@@ -259,7 +275,7 @@ namespace FFXU.Modding
                     { Finish(false, "the arena window picked or unfolded a region in a room with no encounter field"); yield break; }
             }
             Finish(true, $"region-hidden: map {host.View.Current?.World.Map} settled known with jump={s2.ArenaJumpMap}, area 0 and no rows; "
-                + "the arena window stayed hidden with its setting on");
+                + "the arena window opened with its setting on but picked and unfolded nothing");
         }
 
         private static bool HasCaptureRow(ModWindow w, int arenaId, int index)

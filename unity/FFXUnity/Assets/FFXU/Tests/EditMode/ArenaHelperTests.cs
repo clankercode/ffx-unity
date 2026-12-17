@@ -278,13 +278,38 @@ namespace FFXU.Tests
         {
             _state = ArenaHelperState();
             var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
             host.Fire(ModEvent.ArenaRegionChanged);
-            ModWindow win = ArenaWindow(host.Find(ArenaHelper), "arena");
+            ModWindow win = ArenaWindow(mod, "arena");
             Assert.That(win, Is.Not.Null);
             Assert.That(win.Items.Count, Is.GreaterThan(3), "the room's region opens unfolded");
             float cardsCap = win.Items[1].MaxHeight;
             Assert.That(cardsCap, Is.LessThanOrEqualTo(140),
                 "the card list must leave room for the heading and fiends under it in the 320px window");
+            // ...and drawn: at the default size the heading and the fiend rows sit inside the window,
+            // not below its fold (review B535: the item list said unfolded, the screen showed none).
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+                int heading = -1, rowTotal = 0;
+                for (int i = 0; i < win.Count; i++)
+                {
+                    if (win.Items[i].Kind == ModItemKind.Text && heading < 0) heading = i;
+                    else if (win.Items[i].Kind == ModItemKind.Row) rowTotal++;
+                }
+                Assert.That(heading, Is.GreaterThanOrEqualTo(0), "the unfolded region carries its heading");
+                Assert.That(views.VisibleRowsForTest(win, heading), Is.GreaterThanOrEqualTo(1),
+                    "the fiend heading is inside the drawn window, not below its fold");
+                int shownRows = 0;
+                for (int i = heading + 1; i < win.Count; i++)
+                    if (win.Items[i].Kind == ModItemKind.Row && views.VisibleRowsForTest(win, i) > 0) shownRows++;
+                Assert.That(shownRows, Is.EqualTo(rowTotal),
+                    $"every opened fiend row is inside the drawn window ({shownRows}/{rowTotal})");
+            }
             host.UnloadAll();
         }
 
@@ -299,7 +324,8 @@ namespace FFXU.Tests
             ModWindow win = ArenaWindow(host.Find(ArenaHelper), "arena");
             Assert.That(win.Items[2].Text, Does.Contain("Kilika"), "the room's region opens unfolded");
 
-            // the room changes but its read has not landed: no region may stay claimed as "here"
+            // the room changes but its read has not landed: no region may stay claimed as "here" (review:
+            // the follow block used to leave the stale pick in place for exactly this window)
             _state.ArenaRegionKnown = false;
             _state.ArenaRegionArea = 0;
             _state.ArenaRegionRows.Clear();
@@ -307,7 +333,11 @@ namespace FFXU.Tests
             _state.ArenaRegionVersion++;
             host.Fire(ModEvent.ArenaRegionChanged);
             Assert.That(win.Items[1].Selected, Is.EqualTo(0), "no picked region while the new room's region is unknown");
-            Assert.That(win.Items.Count, Is.EqualTo(2), "nothing unfolded while the new room's region is unknown");
+            Assert.That(win.Count, Is.EqualTo(2), "nothing unfolded while the new room's region is unknown");
+            // the next draw must not resurrect it either: an identical event keeps the key, so force a redraw by
+            // a capture change — the stale pick must stay gone with no pick of the player's own
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(win.Count, Is.EqualTo(2), "and after the next draw: still nothing claimed as here");
 
             // the read lands (area 5): following picks it up unfolded, with no click
             _state.ArenaRegionKnown = true;
