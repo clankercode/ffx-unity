@@ -481,7 +481,7 @@ namespace FFXU.Runtime
                     if (now - _bSince > 90) { Finish(false, $"the KO'd member was not KO'd within 90 s ({PartyLine(s)}, {_hits} hit(s), menu {_bMenuSeen}, "
                         + $"window {m.BattleWindow:x} depth {m.BattleDepth} cursor {m.BattleCursor} target {m.BattleTarget.Open} panel {Ui.Instance?.Battle.PanelOpen} acting {BattleData.Shared.View.ActingActor})"); return; }
                     if (Ui.Instance is not { } ui) break;
-                    if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 2); _bNextTap = now + 0.45; } break; }
+                    if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 2); _bNextTap = now + 0.45; } break; } // deliberate-retap: Confirm clears whatever dialogue is up
                     if (m.BattleTarget.Open)
                     {
                         if (now - _bAimedAt > 1.5)
@@ -529,7 +529,7 @@ namespace FFXU.Runtime
                         break;
                     }
                     if (now - _bSince > 90) { Finish(false, $"no aeon was summoned within 90 s ({PartyLine(s)})"); return; }
-                    if (s.Messages.Count > 0) { if (now >= _nextTap) { host.TapUpdates(Confirm, 1); _nextTap = now + 0.45; } break; }
+                    if (s.Messages.Count > 0) { if (now >= _nextTap) { host.TapUpdates(Confirm, 1); _nextTap = now + 0.45; } break; } // deliberate-retap: Confirm clears whatever dialogue is up
                     if (m.BattleWindow == 0 && now >= _nextTap && now - _bSince > 1.5 && SelfTestInput.TapIfIdle(host, Confirm, 1))
                     { _tapAt = s.Update; _nextTap = now + 0.6; break; }
                     DriveMenu(host, s, now, "Summon", preferSelf: false);
