@@ -292,8 +292,8 @@ namespace FFXU.Tests
             host.LayoutAt(1920, 1080, 1.0f);
 
             var shell = page.HeaderForTest;
-            Assert.That(shell.Text, Is.EqualTo("FFX Unity › Saves"), "the crumbs name the page under the menu");
-            Assert.That(shell.LinkCount, Is.EqualTo(1), "only FFX Unity is a link");
+            Assert.That(shell.Text, Is.EqualTo("FFX|U › Saves"), "the crumbs name the page under the menu");
+            Assert.That(shell.LinkCount, Is.EqualTo(1), "only FFX|U is a link");
             Assert.That(shell.BackButton.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), "Back shows in the menu");
             Assert.That(page.HelpTextForTest, Does.StartWith("[Esc] Back"));
             string report = page.ShellReport();
@@ -312,7 +312,7 @@ namespace FFXU.Tests
 
             // The crumb and the Esc badge both go back a page.
             Assert.That(shell.ClickCrumbForTest(0), Is.True);
-            Assert.That(closed, Is.EqualTo(1), "FFX Unity goes back to the menu's home");
+            Assert.That(closed, Is.EqualTo(1), "FFX|U goes back to the menu's home");
             page.Present(new[] { QuickEntry() }, menu: true);
             Assert.That(page.KeysForTest.ClickForTest(0), Is.True, "the [Esc] Back badge takes a click");
             Assert.That(closed, Is.EqualTo(2));

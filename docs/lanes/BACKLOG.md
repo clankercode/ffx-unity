@@ -43,3 +43,73 @@ live player saved its settings mid-test), which passed alone 7/7. Owner check 44
    (`ffx-host: hitch`). The HUD now pays both first uses while the battle loads: the placed frame went from 20.4-22.6
    to 6.8-8.8 ms of main work and from 137-143 to 75-77 KB (x-boss headless, 3 runs each).
 2. The blur's cost while the watermark shows was not measured.
+
+## B490 devboot-sphere-totals: LANDED 144b28285 (lane f80f3ff11)
+B484 follow-up 1 (closes it). A developer save's boot (`--devsave=N`) runs the game's own load-path rebuild
+(`eiAbmParaGet`: ability map, node sums, `MsSetSaveParam` for all eighteen) on the frame after the developers' loader
+copies the block, as the first frame-job observer (native devboot.rs, 3 calls in game.rs); in battle it waits up to
+600 frames then gives up with a line. Devsave 108: Tidus Strength before gear 15 -> 55, max HP 520 -> 4420 (same as
+an in-game load). SaveEditorAttributesSelfTest now teaches a non-grid ability before forgetting it (grid-taught ones
+correctly can't be forgotten now). Opus-high review: land with follow-ups, no fixes; native 1057/0/4, EditMode 55/55,
+live x-boss devsave 108 + devsave 7 smoke PASS. Follow-ups:
+1. `--shadow` CompareParty compares the save file's max HP/stats with the live party: after the rebuild saves like
+   108 differ (4420 live vs 4520 file); compare after the same rebuild or skip derived stats.
+2. A dev-save request now gives two RequestResults lines (load + rebuilt); tag the second or log it only
+   (RoomWarpSelfTest keeps the last line).
+3. Add `--selftest-save-editor-attributes --devsave=108` to release.sh's checks (a late-save check).
+
+
+## B493 menu-open-confirm: LANDED 0aaf95cc4 (lane 945c29d43)
+B491 follow-up. tools/release.sh `menu_open_verdict`: when both x-boss menu-open tries failed only the open timing gate
+(and x-boss was neither busy nor held), the brief's bench runs once on `x-left --exclusive`; a pass is a WARN line with
+cold/warm ms, one flakes.txt line and rc 0; FAIL/crash/timeout/no PASS line keeps rc 1 and says why. Busy/held WARN
+paths unchanged. New tools/tests/test_release_menu_open.sh (7 cases). Opus-medium review: land with follow-ups, fix
+e0ce0db6c (confirm only when BOTH tries failed only the open gate; stale try-1 log dropped; 2 new tests, mutations
+14/14 + 2). Follow-ups:
+1. No confirm has run live yet: read the first such release's `menu-open.summary`.
+2. After a menu-open WARN the end-of-release table still prints x-boss's FAIL line.
+3. A confirm can wait on x-left's GPU lock (slower release, not a failure).
+
+## B495 brand-crumb: LANDED fc7f59276 (lane acf977818)
+Owner request 12-17: the project's name stylized, `FFX|Unity` alone on the Esc/Settings root page, `FFX|U` when more
+crumbs follow (decided inside ShellHeader.Crumbs, so every shell page gets it); setup wordmark long form. MiniMax-flash
+lane; lead review: land with follow-ups, no fixes (119/119, live esc-shell PASS, lead looked at the pictures, including
+the first-run setup screen's FFX|Unity wordmark). Owner check 449. No open follow-ups.
+
+## B496 devboot-followups: LANDED 44e626106 (lane c918a95ed)
+B490 follow-ups 1 and 2 (closes them; 3 is B500 release-checks-2). (A) `--shadow` saveLoad on a developer-save boot
+no longer compares the six party fields the rebuild writes (max HP/MP, stats, merged commands, current HP/MP clamped):
+they are unsupported with a MsSetSaveParam reason; every other party field is still compared. (B) The rebuild's three
+native lines start `devboot: ` and `FfxGame.RequestResults()` drops them centrally, so every reader gets request
+answers only (RoomWarpSelfTest, ShadowHarness, ...). Red tests first (native + EditMode). glm-5.3-flash lane (moved
+from DeepSeek-Flash); lead review: land with follow-ups, no fixes. Native 1058/0/4, EditMode 143/143; live devsave 108
+shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. Follow-ups:
+1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
+2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
+
+## B504 results-open-glass: LANDED 11f6d9e75 (lane 4e625eff1)
+Owner report (build 227): the battle-results panel was mostly see-through until the S.Lv rows filled in (the root
+was held at opacity 0 for up to 0.6 s, then the whole panel faded). BattleEndView now draws the root at 1 from the
+first frame; only the content fades in over 0.26 s (`ApplyContentOpacity`); `GlassHoldsText` rule, a
+`panel-alpha.csv` clip log for `--results-glass-clip=`. Live: glass 0.012 -> 1.000 on the first frame, both looks.
+glm-5.3-flash lane (began on DeepSeek-Flash), lead review: one fix 8b541f290 (a close inside the fade-in started the
+close fade from the content's value, a one-frame darker jump; now from the root's drawn opacity, fail-first
+1.000 -> 0.218). Batch 121 POSTLAND OK 247/247. Owner check 451. No follow-ups.
+
+## B500 release-checks-2: LANDED 8f6c036ed (lane 89b5e3e32)
+B490 follow-up 3 + B493 follow-up 2. tools/release.sh: a sixth check, `save-editor` on x-left (the save-editor
+attributes self-test; needs `--mods --language=en`); one `$keep/NAME.state` per check (set_check_state) read by both
+the summary and the end table, so a menu-open WARN no longer prints x-boss's FAIL row; named verdict lines
+`ffx selftest NAME: PASS|FAIL` accepted. New tools/tests/test_release_checks_table.sh (5 cases). glm-5.3-flash lane,
+glm54-medium review: land with follow-ups, fix 3a393b352 (a verdict word must stand alone: `PASSING`/`FAILED` detail
+lines are not verdicts; one rule shared with the menu-open confirm) + docs 0773e6b35. Follow-ups:
+1. The save-editor check has run live only on x-boss (22 s): read build 231's `save-editor` row on x-left;
+   `FFXU_RELEASE_SKIP=save-editor` drops it for one build.
+2. Seven named self-tests log `ffx selftest NAME PASS: ...` (space, no colon); if one joins the checks, widen the
+   verdict regex (release.sh:365/:373) first (today it would fail safe).
+3. The table reads `FAIL (no result line)` for a timeout after a PASS line; a reason in the state would show why.
+
+## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
+Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
+fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
+5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.

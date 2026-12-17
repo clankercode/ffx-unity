@@ -1333,7 +1333,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
 `--selftest-results-glass --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B50) fights a battle to the results screen and checks the Esc-style backdrop (`PcMenuBackdrop` over `ResultsBackdropCapture`'s pre-fade overworld or battle-end frame):
 
 - `--results-glass-shots=DIR` saves screenshots for Glass, Blur and Dim on the real results screen (plus a staged gear exchange in Remastered, and verifies Classic keeps the sea-glass gradient with `--look=classic`).
-- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
+- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Lane B504: it also writes `panel-alpha.csv` next to them — the results panel's glass fade, content fade, height, the view's frame ring and the backdrop (mode, fades, dim alpha) per frame; the results' filled frame is logged too.
 - `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on x-left with `--exclusive` for GPU times).
 
 `--selftest-results-smooth --devsave=79 --battle=17,0,1 --language=en --assume-focus` (lane B314, `ResultsSmoothSelfTest`) checks that the battle results screen animates every size, row and page change smoothly with `ResultsSizeAnimator` (no single-frame pop larger than 1/8 of a row's height outside an active curve), across both a live battle end and staged member join/leave, dense/tight, gil-counting, spoils-tray, and gear-exchange transitions (works in both Remastered and `--look=classic`):
@@ -1584,19 +1584,40 @@ with what will be skipped and why, without building; `--full` runs every step. T
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
   nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`, `120`
-  for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
-  save 7 and Swordplay in battle 6 on x-left (its three slots), and on x-boss the walk after a load
+  for `menu-open`), waited on by exact PID: on x-left (three hidden slots) the quick camera check
+  (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and Swordplay in battle 6; on x-boss the walk after a load
   (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
   gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
-  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer); release runs set
-  `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane players on x-boss while a hold is active. The release fails if
-  any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
-  x-boss), or if a check's player log repeats an exception (see "Log scan" below); each one's result line ends the
-  log, and its output and player log are kept
-  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
-  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer. When x-boss was quiet
+  and unheld, the release confirms such a failure itself (lane B493; build 227 failed twice at 6.37 ms while lanes'
+  live runs loaded the box, then passed alone at 3.71 ms): the same bench once more on x-left, alone on its GPU
+  (`tools/xleft.sh --host x-left run --exclusive --timeout 150 -- --selftest-pc-menu-bench --devsave=7 --language=en
+  --assume-focus --pc-menu-gate-ms=6 --pc-menu-alloc-trace`, on the player this release synced there), its output and
+  log kept as `menu-open.confirm.out` and `menu-open.confirm.log`. A run that passes as any check's run must (exit 0, a
+  `PASS` line, no repeated exception in its log) is a flake, and the release goes on: one
+  `-- menu-open: WARN (x-boss open gate failed twice; confirmed on x-left --exclusive: PASS, cold X ms, warm Y ms)`
+  line in the summary and one line in `.scratch/release-NNN/flakes.txt`, where a passing rerun of a failed native or
+  EditMode test is logged too. A `FAIL`, a crash, a timeout or a run without a `PASS` line there fails the release, and
+  the summary says which; with `FFXU_RELEASE_BOX=x-boss` there is no player on x-left to confirm with, so such a
+  failure fails the release as before); release runs set `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane
+  players on x-boss while a hold is active. Back on x-left, the late save on developer save 108
+  (`--selftest-save-editor-attributes --devsave=108 --mods --language=en`, lane B490/B500: the bundled save-editor
+  mod's whole slice-2 section — all eighteen characters' stats, the boot rebuild) is the sixth check to launch (4 s
+  apart). It waits for a slot: the smoke check's frees first (16-19 s after its own start, in release-228 and 229),
+  while on x-boss the first free slot is the walk's, about 10-13 s later. The check took 22 s on x-boss headless
+  (`--fresh`; it has not been timed on x-left), so it ends within seconds of the set's end on either box, and a slot
+  wait is tmc's own, not counted against `--timeout`. It needs `--mods`: an automated run loads mods only when asked
+  (`UserSettings.ModsForRun`). The release fails if any other check fails (or if `menu-open` crashes,
+  times out, fails an idle heap/GC/UI gate, or fails twice on a quiet x-boss and again in its x-left confirm), or if a
+  check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output
+  and player log are kept in `.scratch/release-NNN/`. A check's final state is decided once, in
+  `.scratch/release-NNN/NAME.state`: a check a verdict turned into a WARN (a confirmed timing flake, or a report-only
+  busy/held x-boss) shows `WARN (same short reason)` in the end-of-release table — never the player log's FAIL line —
+  and a real failure stays a FAIL. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass. The verdict's unit tests use a stand-in `tools/xleft.sh`, so no box
+  is touched: `bash tools/tests/test_release_menu_open.sh` and `bash tools/tests/test_release_checks_table.sh`.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.

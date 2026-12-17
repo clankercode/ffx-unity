@@ -2878,7 +2878,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
-     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     menu. Top left shows where you are ("FFX|Unity" alone at the root page, "FFX|U › Settings › Display" further in); click a higher level to go back up. Top
      right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
      something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
      page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
@@ -3151,6 +3151,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the red glow around the word fades out evenly on all four sides, with no straight edge cutting it off at the
      top, bottom or ends.
      Result:
+
+### 449. B495 brand-crumb: the menus' name is FFX|Unity / FFX|U
+Build: the first build with B495. Press Esc: the menu's top left reads **FFX|Unity**. Open Settings (or Saves, Special
+features): the path reads **FFX|U › Settings › …**. Clicking FFX|U goes back to the first page. Also look at the
+first-run setup screen's title (FFX|Unity). Say if you want a different style (spacing, a thin bar, colours).
+
+### 450. B498 subtitle-speaker-badge: "Subtitle speaker" defaults to Badge
+Build: the first build with B498. Talk to someone: the speaker's name on subtitles is a **Badge**. Settings ›
+Interface › Subtitle speaker reads Badge (your old saved Tinted, the old default, moved to Badge once; a style you
+pick from now on stays).
+
+### 451. B504 results-open-glass: the results panel's glass is there from its first frame
+Build: the first build with B504. Win a battle (Remastered, then Classic): the results panel's glass and background
+are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
+auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
 
 ## Done
 

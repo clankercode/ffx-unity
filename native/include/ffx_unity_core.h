@@ -163,7 +163,9 @@ int32_t ffxu_map_jump_refused_rooms(char *buf, uint32_t cap);
 /* Lane B137: live g_SaveData fields for the room graph (visited/current/story/airship) as JSON. */
 int32_t ffxu_room_graph_save_state(ffxu_game *g, char *buf, uint32_t cap);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
- * probe/undersized buffer does not consume results. */
+ * probe/undersized buffer does not consume results. Lines starting "devboot:"
+ * are notes about a developer save's sphere-grid rebuild (devboot.rs), not
+ * answers to a request; readers picking a request's answer skip them. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);

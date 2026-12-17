@@ -12,10 +12,13 @@
 //! member's record holding values the game would not work out keeps them: the edit moves the one it names by what
 //! the game moved it, and no other value changes. The game itself writes no such record (`MsSetSaveParamAll` runs
 //! at the end of the menus' load path, `MsSetSaveParam` at every node of the grid and at a change of gear). One is
-//! read when the sphere grid's totals are missing from `g_BtlAbilityMap`, as after the developers' save loader at
-//! boot (`TkDebugLoadViewerSave` copies the save block and jumps; the menus' path that rebuilds the totals does not
-//! run): every value before gear then reads as the record's own bonus alone. An in-game load runs that path, after
-//! which the record is the game's own and an edit made before it keeps its value, the bonus being what was written.
+//! read when the sphere grid's totals are missing from `g_BtlAbilityMap`: every value before gear then reads as the
+//! record's own bonus alone. The developers' boot loader leaves them so (`TkDebugLoadViewerSave` copies the save
+//! block and jumps; the menus' path that rebuilds the totals does not run), so a developer save used to read that
+//! way at boot until its first in-game load; since lane B490 (`crate::devboot`) that rebuild runs the frame the save
+//! is copied in, and the record is the game's own from the start. Read all the same, such a record behaves as
+//! before: an in-game load runs that path, after which the record is the game's own and an edit made before it
+//! keeps its value, the bonus being what was written.
 //! An aeon's record is the game's afterwards: its values are Yuna's, which the game works out again at every
 //! battle's end.
 //!
@@ -1044,9 +1047,9 @@ pub(super) fn apply_set_stat(
                 let old = u32::try_from(b.bonus[slot])
                     .map_err(|_| format!("{name}'s {label} bonus cannot be read"))?;
                 // a party member's record holding values the game would not work out (the sphere grid's
-                // totals missing, as after the developers' loader at boot) keeps them: what the game gives
-                // for it as it stands is put back. An aeon's
-                // values are Yuna's, worked out again at every battle's end: its record is the game's.
+                // totals missing, as a developer save read at boot until lane B490 rebuilt them) keeps
+                // them: what the game gives for it as it stands is put back. An aeon's values are Yuna's,
+                // worked out again at every battle's end: its record is the game's.
                 let stood = if keeps {
                     save.set_save_param(chr)?;
                     let stood = view(&mut OfBackend(save), chr)?;
@@ -2378,10 +2381,10 @@ mod tests {
     fn a_record_holding_other_values_keeps_them_and_moves_the_edited_one() {
         let mut b = StatsBackend::new();
         let t = ply(0);
-        // a record the game would not work out, as a developer save reads after the developers' loader at
-        // boot (the sphere grid's totals missing: save 108 holds 4,420 HP and Strength 55 where 520 and 15
-        // are read before gear). Here Tidus holds 4,420 HP and MP and Strength 55, where his bonus and the
-        // grid give 700, 30 and 5 (what MsSetSaveParam works out for him)
+        // a record the game would not work out, as a developer save read after the developers' loader at
+        // boot while the sphere grid's totals were missing (until lane B490: save 108 held 4,420 HP and
+        // Strength 55 where 520 and 15 were read before gear). Here Tidus holds 4,420 HP and MP and
+        // Strength 55, where his bonus and the grid give 700, 30 and 5 (what MsSetSaveParam works out for him)
         for at in [HP, MAX_HP] {
             b.mem.write(t + at, 4_420u32);
         }
@@ -3707,10 +3710,10 @@ mod tests {
         assert_eq!(json!(b.mem.read::<u8>(ply(8) + STAT)), with_gear[3]);
         assert_eq!(json!(b.mem.read::<u32>(t + HP)), json!(700));
 
-        // The other side: the record was read with the sphere grid's totals missing, as a developer save is after the
-        // developers' loader at boot (save 108: Strength 55 held where 15 is read before gear). The edit moves what is
-        // held; the in-game load puts the totals back before the game's routine runs, and nothing changes: the value
-        // before gear is what was asked for, on top of the grid's.
+        // The other side: the record was read with the sphere grid's totals missing, as a developer save was after
+        // the developers' loader at boot before lane B490 rebuilt them (save 108: Strength 55 held where 15 was read
+        // before gear). The edit moves what is held; an in-game load puts the totals back before the game's routine
+        // runs, and nothing changes: the value before gear is what was asked for, on top of the grid's.
         let mut c = StatsBackend::new();
         let g = curator::ABILITY_MAP;
         let first = (g - BASE) as usize;
