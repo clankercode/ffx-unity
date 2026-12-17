@@ -107,6 +107,8 @@ namespace FFXU.Modding
             internal string PreparedSrc, PreparedFont;
             internal bool PreparedUpper, PreparedDrawn;
             internal int WmPlacedTick = -1;
+            // Lane B494 (its review): the pooled label made for this word by its preparation, which its draws take
+            internal PooledLabel PreparedLabel;
         }
 
         private sealed class GradSlice
@@ -143,6 +145,9 @@ namespace FFXU.Modding
             internal float StrokeSize = -1f;
             internal float HaloRadius = -1f;
             internal uint HaloColor = uint.MaxValue;
+            // Lane B494 (its review): the watermark word whose label this is (prepared for it, or being drawn on it);
+            // null for any other label. Left to that word unless nothing else is free.
+            internal TextState ReservedFor;
         }
 
         private sealed class HudOverlayCanvas : VisualElement
@@ -317,6 +322,13 @@ namespace FFXU.Modding
             _rootLayer.Add(_frontCanvas);
             _labels.Clear();
             _underLabels.Clear();
+            // Lane B494 (its review): the pools are new, so no word has a prepared label any more: each is prepared
+            // again before it next shows
+            foreach (var pair in _texts)
+            {
+                pair.Value.PreparedLabel = null;
+                pair.Value.PreparedSrc = null;
+            }
             _hudVersion = -1;
             return true;
         }
@@ -1602,7 +1614,7 @@ namespace FFXU.Modding
                 long firstDraw = t.Watermark ? BeginFirstDrawProbe(ts) : 0; // lane B494: once, after a preparation
                 float mw = PlaceLabel(text, t.Font, drawSize, ls * textScale, drawColor, effAlpha * countAlpha,
                     drawX, y - drawSize * baseRatio + textDy, t.Align, t.Outline, t.Watermark, 1f, 1f, 0f,
-                    useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark);
+                    useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark, word: t.Watermark ? ts : null);
                 if (mw > 1f) ts.MeasuredWidth = mw;
                 if (t.Watermark) ts.WmPlacedTick = _warmTick; // lane B494: a watermark drawn this frame is not prepared
                 EndFirstDrawProbe(ts, text, firstDraw);
@@ -2004,30 +2016,35 @@ namespace FFXU.Modding
         private float PlaceLabel(string text, string font, float size, float ls, uint rgb, float alpha,
             float x, float y, int align, bool outline, bool watermark, float sx, float sy, float maxW,
             bool gradient = false, uint colorMid = 0, uint colorLow = 0, uint colorBot = 0,
-            bool underLayer = false, float haloRadius = 0f, uint haloColor = 0)
+            bool underLayer = false, float haloRadius = 0f, uint haloColor = 0, TextState word = null)
         {
             if (string.IsNullOrEmpty(text) || alpha <= 0.002f) return 0f;
             var pool = underLayer ? _underLabels : _labels;
             var layer = underLayer ? _underLabelLayer : _labelLayer;
             PooledLabel pl = null;
-            if (watermark)
+            if (watermark && word != null)
             {
-                // Lane B494: the label prepared for this word (WarmWatermarkFonts) is the one its draws take, so its
-                // first draw makes nothing; any free label otherwise
+                // Lane B494: the label prepared for this word (PrepareWatermarkLabel) is the one its draws take, so its
+                // first draw makes nothing
+                var own = word.PreparedLabel;
+                if (own != null && !own.Used && own.Watermark
+                    && string.Equals(own.Text, text, StringComparison.Ordinal) && string.Equals(own.Font, font, StringComparison.Ordinal))
+                    pl = own;
+            }
+            if (pl == null)
+            {
+                bool full = pool.Count >= MaxPooledLabels;
                 for (int i = 0; i < pool.Count; i++)
                 {
                     var candidate = pool[i];
-                    if (!candidate.Used && candidate.Watermark && string.Equals(candidate.Text, text, StringComparison.Ordinal)
-                        && string.Equals(candidate.Font, font, StringComparison.Ordinal))
-                    {
-                        pl = candidate;
-                        break;
-                    }
+                    if (candidate.Used) continue;
+                    // Lane B494 (its review): a label kept for another watermark word is taken by one only when nothing
+                    // else is free (a label of any other kind takes any free label, as before)
+                    if (watermark && !full && candidate.ReservedFor != null && candidate.ReservedFor != word) continue;
+                    pl = candidate;
+                    break;
                 }
             }
-            if (pl == null)
-                for (int i = 0; i < pool.Count; i++)
-                    if (!pool[i].Used) { pl = pool[i]; break; }
             if (pl == null)
             {
                 if (pool.Count >= MaxPooledLabels) return 0f;
@@ -2043,6 +2060,18 @@ namespace FFXU.Modding
                 layer.Add(c);
                 pl = new PooledLabel { Container = c, Stroke = stroke, Fill = fill };
                 pool.Add(pl);
+            }
+            // Lane B494 (its review): a watermark word keeps the label placed for it (its preparation's, then its draws'),
+            // and lets its last one go; a label taken from another word is no longer that word's: it is prepared again
+            // before it next shows
+            var keeper = pl.ReservedFor;
+            if (keeper != null && keeper != word) keeper.PreparedLabel = null;
+            pl.ReservedFor = word;
+            if (word != null)
+            {
+                var last = word.PreparedLabel;
+                if (last != null && last != pl && last.ReservedFor == word) last.ReservedFor = null;
+                word.PreparedLabel = pl;
             }
             pl.Used = true;
 
