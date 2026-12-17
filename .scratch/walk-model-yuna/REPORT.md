@@ -2,8 +2,8 @@ ready 8f25e29cc
 
 # B514 walk-model-yuna: report
 
-Code HEAD 8f25e29cc (lane commits + `git merge ffxu-dev`, clean). Live runs on x-left used the e3e5c46ec player,
-synced before the queue. The commits after it are a doc line (5b9ef8f63) and the merge, which touches none of this
+Code HEAD 8f25e29cc (lane commits + `git merge ffxu-dev`, clean); the report commits after it change no code. Live
+runs on x-left used the player built from e3e5c46ec; the room2d pair was synced again from the same build. The commits after it are a doc line (5b9ef8f63) and the merge, which touches none of this
 lane's files.
 
 ## Changes
@@ -59,7 +59,21 @@ lane's files.
     metric.
   - Clips: `live/wall-{before,after}2.mp4` with sheets. The hiku20 top-down camera keeps Yuna near the bottom edge,
     so the stills are weak; the numbers are the evidence.
-- 2D room (351): PASS, 765 frames, dress floor contacts 38–97 frames per direction.
+- 2D room, owner 1617 (devsave 67, `--walk-jump=351,0` hiku02, wedding Yuna, 60 fps). Before
+  (`--no-under-floor`) and after ran on the same player:
+  - The pictures use the room's fixed game camera, which is the owner's angle (their report had camera mode Game).
+  - Clips: `live/room2d-{before3,after3}.mp4` with `-sheet.jpg`.
+  - Stills: `live/room2d-{before3,after3}-still.jpg`.
+  - Feet and hem crops, before on the left, after on the right, frames 0/20/60/80: `live/room2d-hem-crops.jpg`
+    (one per frame: `room2d-hem-f*.jpg`).
+  - Before: the dress hangs straight down through the invisible floor and off the bottom of the picture.
+  - After: the hem stops at the floor and spreads into a train behind her while she walks away.
+  - Frames with the dress on the floor, before → after: up 0 → 126, right 0 → 96, down 0 → 79, left 0 → 71.
+  - The mean swing goes from about 14° to about 35°. The floor lifts the hem, so a larger swing is expected
+    here.
+  - Both runs PASS.
+  - A small dark hole at the back of the skirt shows in both runs (frame 20). It comes from the mesh and is not
+    new.
 - Walk and run clips (Yuna, own moves before/after):
   - `live/walk2-{before,after}.mp4` at stick 0.55, top speed 61.6/s.
   - `live/run-{before,after}.mp4` at stick 1, top speed 113/s.
