@@ -971,6 +971,10 @@ namespace FFXU.Runtime.RoomMap
             };
             bool ok = true;
             var censusNotes = new StringBuilder();
+            // the brief's target is 0: every unrevealed-geometry pixel must be behind the fog volume (no AA margin —
+            // the census pixel sets come from the same targets, so edges line up exactly)
+            const int LeakLimit = 0;
+            var failed = new List<string>();
             foreach (bool classic in new[] { false, true })
             {
                 string look = classic ? "classic" : "remastered";
@@ -993,16 +997,18 @@ namespace FFXU.Runtime.RoomMap
                     var census = new CensusResult();
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
-                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6}");
+                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit}");
                     censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}");
-                    if (census.Baseline <= 0 || census.Leaks != 0) ok = false;
+                    if (census.Baseline <= 0) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} no census baseline"); }
+                    else if (census.Leaks > LeakLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} leaks={census.Leaks}/{census.Baseline} (share {share:F4})"); }
                 }
                 map.ForcedProgress = null;
                 for (int k = 0; k < 4; k++) yield return null;
             }
             Looks.LiveLook.Set(false, "fog-walls");
             map.PollFog(game);
-            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}); pictures in {dir}");
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limit={LeakLimit}"
+                + (failed.Count > 0 ? " FAILED: " + string.Join("; ", failed) : $"; pictures in {dir}"));
         }
 
         /// <summary>
