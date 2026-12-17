@@ -300,7 +300,7 @@ namespace FFXU.Tests.EditMode
             view.Closed += () => closed = true;
             view.Open(MakeCatalog(withAeons: false), pad: false, playStation: false);
 
-            Assert.That(view.HeaderForTest.Text, Is.EqualTo("FFX Unity › Rename characters"));
+            Assert.That(view.HeaderForTest.Text, Is.EqualTo("FFX|U › Rename characters"));
             Assert.That(view.HeaderForTest.LinkCount, Is.EqualTo(1));
             Assert.That(view.HelpTextForTest, Does.StartWith("[Esc] Back"), view.HelpTextForTest);
             Assert.That(view.HelpTextForTest, Does.Contain("[Enter] Rename"));
