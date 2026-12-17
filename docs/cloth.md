@@ -262,3 +262,11 @@ the room, than the game's menu rule says); Rikku's forearm under her claw is the
 `ClothSideTests.AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes` and
 `ClothSideTests.AWrappedIdleClockStepsTheSpraysAcrossTheSeam`.
 Nothing here is exposed to Lua: a figure rule is engine behaviour, not mod data.
+Frame (`--picker-models`, review B511): the chooser's figures share one frame (`PartyPickerStage.PlaceParty`, the
+owner's report of 12-18 02:35): one camera distance for every member, the most the party needs, and one floor line for
+their feet, so each figure keeps its height against the others; a member is never scaled, whatever it wears. The
+`frame` line (`PartyPickerStage.FrameCensus`) checks it: every figure on that distance, no figure's height (feet to
+head) more than 1.3x the median (`MaxFitOverMedian`), and each figure's feet and head inside its cell, drawn as the
+player sees a member under the cursor and not. The run fails when any is broken. A member drawn by
+`--picker-closeup` is left out: that framing is 2.4x the whole body with the head cropped, a check's view of a
+garment, not of the rule.

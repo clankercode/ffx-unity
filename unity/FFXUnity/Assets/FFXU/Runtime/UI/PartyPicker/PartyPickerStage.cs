@@ -148,6 +148,16 @@ namespace FFXU.Runtime.UI.PartyPicker
             public string WantArmour = "";
             public Vector3 Centre;
             public float HalfHeight;
+            /// <summary>
+            /// Review B511, for the frame census: the fit box the member was sized by (<see cref="Frame"/>): world y of its feet and of
+            /// its head, and its least and greatest extent across the view. NaN when it fell back to the default frame.
+            /// </summary>
+            public float FitLo = float.NaN, FitHi = float.NaN, FitLeft = float.NaN, FitRight = float.NaN;
+            /// <summary>
+            /// Review B511: the half-height this member needs alone (<see cref="PickerFraming.Fit"/> of its fit box, the wider
+            /// need of its height and its width). The party's frame is the most of these in the cells. NaN on the default frame.
+            /// </summary>
+            public float OwnHalf = float.NaN;
             public float FloorV = 0.08f;
             public int LastUsed;
         }
@@ -744,6 +754,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }
             }
             _cellCount = n;
+            if (PlaceParty()) allAlreadyInAtlas = false; // review B511: the party's one frame over the cells just set
             if (!_open)
             {
                 _open = true;
@@ -796,6 +807,12 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// a garment and the legs it hangs over are seen, instead of the whole body. Null: as the player sees it.
         /// </summary>
         internal string? CloseUpForTest;
+
+        /// <summary>
+        /// Review B511, for the checks (<c>--picker-yaw=DEG</c>): every cell's camera turned this many degrees more about its
+        /// figure (180: seen from behind, where a dress's train hangs). 0: as the player sees it.
+        /// </summary>
+        internal static float CellExtraYawForTest;
 
         /// <summary>Lane B247: for the checks, every staged member whose model is up (the model's name and its instance).</summary>
         internal void Staged(Action<string, ClassicLibrary.Instance> visit)
@@ -1553,6 +1570,193 @@ namespace FFXU.Runtime.UI.PartyPicker
                 else sb.Append(" menu rule ").Append(HiddenParts.Describe(MenuFigure.PartsMask(null, m.GameModel, m.Model, m.ClawOn)));
             }
             return sb.ToString();
+        }
+
+        /// <summary>Review B511: no staged figure's height (feet to head) may be more than this multiple of the median figure's.</summary>
+        internal const float MaxFitOverMedian = 1.3f;
+
+        /// <summary>
+        /// Review B511: whether a figure <paramref name="fit"/> tall (feet to head) keeps to the stage's one sizing rule beside
+        /// figures of a median height of <paramref name="median"/>.
+        /// </summary>
+        internal static bool FitWithin(float fit, float median) => fit <= MaxFitOverMedian * median;
+
+        /// <summary>
+        /// Review B511, for the checks: where a framed member's fit box lands in its cell under a cell camera. The box's four
+        /// corners (feet and head, at the least and the greatest extent across the view) are projected, and the least and the
+        /// greatest fraction of the cell's height (V, from its floor) and of its width (U, from its left) are returned. A corner
+        /// behind the camera gives infinite extents. Allocates nothing.
+        /// </summary>
+        internal static void FitBoxExtent(in Matrix4x4 view, in Matrix4x4 projection, Vector3 centre, Vector3 across, float lo, float hi,
+            float left, float right, out float v0, out float v1, out float u0, out float u1)
+        {
+            float c = Vector3.Dot(centre, across);
+            v0 = u0 = float.MaxValue;
+            v1 = u1 = float.MinValue;
+            for (int i = 0; i < 4; i++)
+            {
+                var p = centre + across * ((i & 1) == 0 ? left - c : right - c);
+                p.y = (i & 2) == 0 ? lo : hi;
+                var clip = projection * view * new Vector4(p.x, p.y, p.z, 1f);
+                if (clip.w <= 1e-6f)
+                {
+                    v0 = u0 = float.NegativeInfinity;
+                    v1 = u1 = float.PositiveInfinity;
+                    continue;
+                }
+                float v = (clip.y / clip.w + 1f) * 0.5f, u = (clip.x / clip.w + 1f) * 0.5f;
+                v0 = Mathf.Min(v0, v); v1 = Mathf.Max(v1, v);
+                u0 = Mathf.Min(u0, u); u1 = Mathf.Max(u1, u);
+            }
+        }
+
+        /// <summary>Review B511: whether extents from <see cref="FitBoxExtent"/> lie whole inside their cell.</summary>
+        internal static bool InsideCell(float v0, float v1, float u0, float u1) => v0 >= 0f && v1 <= 1f && u0 >= 0f && u1 <= 1f;
+
+        private static string TwoDecimals(float v) => System.FormattableString.Invariant($"{v:F2}");
+
+        private bool CloseUp(Member m) =>
+            CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
+
+        private static string NameOf(Member m) => m.IsSwapped ? $"{m.Model}({m.GameModel})" : m.Model;
+
+        /// <summary>The camera a member's cell is drawn with.</summary>
+        private struct CellCamera
+        {
+            public Matrix4x4 View;
+            public Matrix4x4 Projection;
+            public Vector3 Eye;
+            public float Near;
+            public float Far;
+        }
+
+        /// <summary>
+        /// The stage's one framing rule (review B511): every member is sized by its own fit (<see cref="Frame"/>), feet to head,
+        /// whatever model it shows. The camera stands <c>HalfHeight * dolly * gearScale</c> from the figure; <paramref name="focus"/>
+        /// is 1 for the member under the cursor. A member named by <see cref="CloseUpForTest"/> is drawn close on the hips instead
+        /// (a check's framing: 2.4x, its head out of the cell), which the frame census leaves out.
+        /// </summary>
+        private CellCamera CameraOf(int cell, Member m, float focus, int count, out Vector3 viewDir)
+        {
+            bool close = CloseUp(m);
+            viewDir = CellViewDir(cell, count, focus, m.GameModel, m.Model);
+            float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
+            // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
+            if (close) dolly *= 0.42f;
+            float gearScale = close ? 1f : (_cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f);
+            float distance = m.HalfHeight * dolly * gearScale / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
+            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward;
+            // if a last-resort gearScale pull-back applies, keep the feet anchored on the cell floor.
+            float floorAnchor = gearScale > 1f ? m.HalfHeight * dolly * (gearScale - 1f) : 0f;
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus) + floorAnchor, 0f);
+            var eye = centre + viewDir * distance;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            view.SetRow(2, -view.GetRow(2)); // camera looks along -z
+            float near = distance * 0.25f;
+            float far = distance * 3.0f;
+            float camShift = close ? 0f : _cellCamShift[cell];
+            return new CellCamera
+            {
+                View = view,
+                Projection = PickerFraming.OffAxisPerspective(Fov, StageAspect, camShift, near, far),
+                Eye = eye,
+                Near = near,
+                Far = far,
+            };
+        }
+
+        /// <summary>
+        /// Review B511, for the checks (<c>--picker-models</c>): the stage's one sizing rule over every staged figure. A figure's
+        /// height is its fit (feet to head, <see cref="Frame"/>), whatever it wears. <paramref name="figures"/> figures are framed;
+        /// <paramref name="sized"/> of them are at most <see cref="MaxFitOverMedian"/> times the median height; <paramref name="whole"/>
+        /// of them have their feet and head inside their cell, drawn as the player sees a member under the cursor and not (a member
+        /// drawn by <see cref="CloseUpForTest"/> is left out: a check's framing, not the rule); <paramref name="shared"/> of them
+        /// are on the party's one camera distance (<see cref="PlaceParty"/>). Returns each figure's numbers;
+        /// <paramref name="differ"/> says what is wrong, or is empty. Allocates.
+        /// </summary>
+        internal void FitBoxOf(int cell, float focus, out float v0, out float v1, out float u0, out float u1)
+        {
+            var m = _cells[cell]!;
+            var camera = CameraOf(cell, m, focus, _cellCount, out _);
+            FitBoxExtent(camera.View, camera.Projection, m.Centre, FrameAcross(m.GameModel), m.FitLo, m.FitHi, m.FitLeft, m.FitRight,
+                out v0, out v1, out u0, out u1);
+        }
+
+        internal string FrameCensus(out int figures, out int sized, out int whole, out int shared, out string differ)
+        {
+            figures = sized = whole = shared = 0;
+            differ = "";
+            var heights = new List<float>();
+            var cells = new List<int>();
+            var members = new List<Member>();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m == null || !m.Framed || float.IsNaN(m.FitHi) || CloseUp(m)) continue;
+                heights.Add(m.FitHi - m.FitLo);
+                cells.Add(c);
+                members.Add(m);
+            }
+            figures = members.Count;
+            if (figures == 0) return "";
+            heights.Sort();
+            float median = (figures & 1) == 1 ? heights[figures / 2] : 0.5f * (heights[figures / 2 - 1] + heights[figures / 2]);
+            float frame = 0f;
+            foreach (var m in members) frame = Mathf.Max(frame, m.HalfHeight);
+            var report = new System.Text.StringBuilder();
+            var wrong = new System.Text.StringBuilder();
+            for (int k = 0; k < members.Count; k++)
+            {
+                var m = members[k];
+                float fit = m.FitHi - m.FitLo;
+                bool sizedOk = FitWithin(fit, median);
+                if (sizedOk) sized++;
+                bool wholeOk = true;
+                var place = new System.Text.StringBuilder();
+                for (int f = 0; f <= 1; f++)
+                {
+                    FitBoxOf(cells[k], f, out float v0, out float v1, out float u0, out float u1);
+                    wholeOk &= InsideCell(v0, v1, u0, u1);
+                    place.Append(f == 0 ? " cell v" : " focused v").Append(TwoDecimals(v0)).Append('-').Append(TwoDecimals(v1))
+                        .Append(" u").Append(TwoDecimals(u0)).Append('-').Append(TwoDecimals(u1));
+                }
+                if (wholeOk) whole++;
+                bool sharedOk = Mathf.Abs(m.HalfHeight - frame) <= 1e-4f * Mathf.Max(1f, frame);
+                if (sharedOk) shared++;
+                if (report.Length > 0) report.Append("; ");
+                report.Append(NameOf(m)).Append(" fit ").Append(TwoDecimals(fit)).Append(" x").Append(TwoDecimals(fit / median))
+                    .Append(" of the median").Append(place);
+                if (sizedOk && wholeOk && sharedOk) continue;
+                if (wrong.Length > 0) wrong.Append("; ");
+                var why = new System.Text.StringBuilder();
+                if (!sharedOk) why.Append("is not on the party's one camera distance");
+                if (!sizedOk) why.Append(why.Length > 0 ? ", is x" : "is x").Append(TwoDecimals(fit / median)).Append(" the median height ").Append(TwoDecimals(median));
+                if (!wholeOk) why.Append(why.Length > 0 ? ", has" : "has").Append(" its feet or head outside its cell");
+                wrong.Append(NameOf(m)).Append(' ').Append(why);
+            }
+            differ = wrong.ToString();
+            return report.ToString();
+        }
+
+        /// <summary>
+        /// Tests (review B511): stages pre-instantiated members into cells 0..N-1 as an open does (what
+        /// <see cref="StageMemberForTest"/> does for cell 0), for the checks over a whole party. Frame them with <see cref="FrameForTest"/>.
+        /// </summary>
+        internal void StageMembersForTest((string Model, ClassicLibrary.Instance Instance)[] members)
+        {
+            for (int c = 0; c < members.Length; c++)
+            {
+                var m = Keep(members[c].Model, members[c].Model);
+                StageCore(m, members[c].Instance);
+                m.ClipKnown = true;
+                m.Framed = true;
+                _cells[c] = m;
+                _cellCanvasDirty[c] = false;
+                _cellAtlasDirty[c] = false;
+                _cellDrawn[c] = true;
+            }
+            _cellCount = members.Length;
+            _open = true;
         }
 
         private static readonly MaterialPropertyBlock _reportBlock = new();
@@ -2426,18 +2630,21 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>
         /// Frames a member once, from its own body bones' extent (long weapons must not shrink the character).
         /// </summary>
+
+        /// <summary>
+        /// Measures a member once (lane B480: feet to head by its fit bones) and gives it its own frame, which the party's
+        /// frame replaces in the cells (<see cref="PlaceParty"/>, review B511): every member is drawn from one distance, so
+        /// the figures keep their heights relative to each other.
+        /// </summary>
         private void Frame(Member m)
         {
             if (m.Bones == null || m.Bones.BoneCount == 0)
             {
                 m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                m.FitLo = m.FitHi = m.FitLeft = m.FitRight = m.OwnHalf = float.NaN;
                 return;
             }
-            float yawOffset = PickerFraming.CharacterYawOffset(m.GameModel);
-            var viewDir = Mathf.Abs(yawOffset) > 1e-3f
-                ? (Quaternion.AngleAxis(14f + yawOffset, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized
-                : FrameViewDir;
-            var across = Vector3.Cross(Vector3.up, viewDir).normalized;
+            var across = FrameAcross(m.GameModel);
             float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
@@ -2458,9 +2665,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (n == 0 || !(hi - lo > 1e-3f))
             {
                 m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                m.FitLo = m.FitHi = m.FitLeft = m.FitRight = m.OwnHalf = float.NaN;
                 return;
             }
             var (centreY, centreX, half) = PickerFraming.Fit(lo, hi, left, right, CellAspect);
+            m.FitLo = lo; m.FitHi = hi; m.FitLeft = left; m.FitRight = right; m.OwnHalf = half;
             var mid = sum / n;
             mid += across * (centreX - Vector3.Dot(mid, across));
             m.Centre = new Vector3(mid.x, centreY, mid.z);
@@ -2469,7 +2678,56 @@ namespace FFXU.Runtime.UI.PartyPicker
             float bottom = centreY - half;
             m.FloorV = Mathf.Clamp((lo - bottom) / Mathf.Max(1e-3f, 2f * half), 0.04f, 0.16f);
             m.Framed = true;
+            PlaceParty(); // in the cells: the party's one frame
             Version++;
+        }
+
+        /// <summary>
+        /// Review B511 (the owner's report of 12-18 02:35: "show all the party on the same scale ... the characters are all
+        /// the same distance from the camera"): every member in the cells is drawn by one frame. The party's half-height is the
+        /// most any of them needs alone (<see cref="Member.OwnHalf"/>), so nobody is cut and nobody is drawn larger than the
+        /// cell allows; each member keeps that half and stands with its feet on the floor of its cell, so the figures keep their
+        /// heights relative to each other (a figure drawn by <see cref="CloseUpForTest"/> is a check's and keeps its own). A
+        /// member is never scaled: an outfit, HD or X-2 model is drawn at its character's scale as the field draws it. Returns
+        /// whether any cell's frame changed (those cells are drawn again).
+        /// </summary>
+        private bool PlaceParty()
+        {
+            float half = float.NegativeInfinity; // a member on the default frame (NaN) never raises it
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m != null && m.Framed && m.OwnHalf > half) half = m.OwnHalf;
+            }
+            if (float.IsInfinity(half)) return false; // nothing measured yet
+            bool changed = false;
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m == null || !m.Framed || float.IsNaN(m.FitHi) || CloseUp(m)) continue;
+                float y = m.FitLo + half * (1f - 2f * PickerFraming.Feet);
+                if (Mathf.Abs(m.HalfHeight - half) < 1e-5f && Mathf.Abs(m.Centre.y - y) < 1e-5f) continue;
+                m.HalfHeight = half;
+                m.Centre = new Vector3(m.Centre.x, y, m.Centre.z);
+                m.FloorV = PickerFraming.Feet;
+                _cellCanvasDirty[c] = true;
+                _cellAtlasDirty[c] = true;
+                _cellDrawn[c] = false;
+                _cellPoseQuant[c] = long.MinValue;
+                ResetCellExtent(c);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>The side axis of the frame of a game model: across the view <see cref="Frame"/> measures a member's fit.</summary>
+        private static Vector3 FrameAcross(string? gameModel)
+        {
+            float yawOffset = PickerFraming.CharacterYawOffset(gameModel);
+            var viewDir = Mathf.Abs(yawOffset) > 1e-3f
+                ? (Quaternion.AngleAxis(14f + yawOffset, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized
+                : FrameViewDir;
+            return Vector3.Cross(Vector3.up, viewDir).normalized;
         }
 
         private void ResetCellExtent(int cell)
@@ -2978,6 +3236,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float baseYaw = 12f - u * 13f;
                 yaw = Mathf.Lerp(baseYaw, 6f, focus * 0.45f) + PickerFraming.CharacterYawOffset(gameModel);
             }
+            yaw += CellExtraYawForTest; // review B511: a check's camera (--picker-yaw)
             float pitch = (strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus)) + PickerFraming.CharacterPitchOffset(gameModel, visualModel);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
         }
@@ -3007,27 +3266,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
 
-            bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
-            var viewDir = CellViewDir(cell, count, focus, m.GameModel, m.Model);
+            var camera = CameraOf(cell, m, focus, count, out var viewDir);
             ApplyCellLighting(cmd, viewDir, focus);
-
-            float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
-            // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
-            if (close) dolly *= 0.42f;
-            float gearScale = close ? 1f : (_cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f);
-            float distance = m.HalfHeight * dolly * gearScale / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
-            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward;
-            // if a last-resort gearScale pull-back applies, keep the feet anchored on the cell floor.
-            float floorAnchor = gearScale > 1f ? m.HalfHeight * dolly * (gearScale - 1f) : 0f;
-            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus) + floorAnchor, 0f);
-            var eye = centre + viewDir * distance;
-            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
-            view.SetRow(2, -view.GetRow(2)); // camera looks along -z
-            float near = distance * 0.25f;
-            float far = distance * 3.0f;
-            float camShift = close ? 0f : _cellCamShift[cell];
-            var projection = PickerFraming.OffAxisPerspective(Fov, StageAspect, camShift, near, far);
-            var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
+            var view = camera.View;
+            var projection = camera.Projection;
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, camera.Eye, camera.Near, camera.Far,
                 _canvas!.width, _canvas.height, _canvas.antiAliasing);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
 
@@ -3294,6 +3537,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
         /// <summary>Room below the lowest bone (the soles &amp; ground contact shadow).</summary>
         public const float Bottom = 0.08f;
+        /// <summary>
+        /// Review B511: the share of a cell's height where a figure's feet stand when the cell is as tall as a figure needs
+        /// (<see cref="Bottom"/>'s room under it): the one floor line of a party's frame, whatever a figure's height.
+        /// </summary>
+        public const float Feet = Bottom / (1f + Top + Bottom);
         /// <summary>Room each side of the widest bones (hands, equipped gear), as a share of the bones' height.</summary>
         public const float Side = 0.20f;
 
