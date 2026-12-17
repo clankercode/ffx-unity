@@ -331,16 +331,9 @@ namespace FFXU.Runtime
         internal static float CameraFarClip(float gameFar) =>
             float.IsFinite(gameFar) ? Mathf.Clamp(gameFar, 100f, 200000f) : 65536f;
 
-        /// <summary>
-        /// Lane B503 (decal census): the size of one depth-buffer step at <paramref name="distance"/> from a camera
-        /// with <paramref name="near"/>, in world units. A 24-bit buffer, fixed point or reversed-Z floating point,
-        /// resolves to about z² / (near · 2²⁴) through the working range (far ≫ z ≫ near), so halving the near plane
-        /// doubles the step and a coplanar layer gap under one step z-fights.
-        /// </summary>
-        internal static double DepthBufferStep(float near, float distance) =>
-            (double)distance * distance / (Mathf.Max(1e-6f, near) * (1 << 24));
-
-        /// <summary>The floor for every camera's near plane (the game's value can dip on a camera change).</summary>
+        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free), and the
+        /// floor under the game camera's own value in <see cref="NearFor"/> (lane B163). Debug cameras that are not
+        /// the room camera (the room graph's) set their own.</summary>
         internal const float OwnModeNear = .5f;
 
         /// <summary>
