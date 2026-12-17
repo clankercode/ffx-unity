@@ -1064,26 +1064,29 @@ draw_gear = function()
       else
         items[#items + 1] = { "text", (row.name or ("equipment " .. slot)) .. (row.armor and "  [Armour]" or "  [Weapon]"),
           size = 15, color = "title" }
+        -- Review B518: each handler takes the ability slot its widgets were drawn for. A redraw is a task that
+        -- starts next frame, so a click just after a slot pick lands on the old cards; it acts on what those
+        -- cards showed, which is `index` as this draw captured it, not the live gear.index.
         local tabs = {}
         for i = 1, row.slots do
-          tabs[#tabs + 1] = { id = tostring(i), label = "Slot " .. i, active = i == gear.index }
+          tabs[#tabs + 1] = { id = tostring(i), label = "Slot " .. i, active = i == index }
         end
         items[#items + 1] = { "tabs", tabs, on_click = function(id)
           gear.index = tonumber(id)
           draw_gear()
         end }
-        local now = gear_ability_name(g, row.abilities[gear.index]) or "empty"
-        items[#items + 1] = { "row", "Ability slot " .. gear.index, now, highlight = true }
+        local now = gear_ability_name(g, row.abilities[index]) or "empty"
+        items[#items + 1] = { "row", "Ability slot " .. index, now, highlight = true }
         items[#items + 1] = { "button", "Clear this slot", on_click = function()
-          gear_edit(function() return ffxu.cheats.save_clear_gear_ability(slot, gear.index, gear_answered) end)
+          gear_edit(function() return ffxu.cheats.save_clear_gear_ability(slot, index, gear_answered) end)
         end }
-        items[#items + 1] = { "text", "Click a valid auto-ability below to put it in slot " .. gear.index
+        items[#items + 1] = { "text", "Click a valid auto-ability below to put it in slot " .. index
           .. ". The game's customize list decides what this type takes.", size = 14, color = "muted" }
         local kind = row.armor and "armor" or "weapon"
         local valid = g and g.valid_ability_ids and g.valid_ability_ids[kind] or {}
         local cards = {}
         for i, id in ipairs(valid) do
-          local in_slot = row.abilities[gear.index] == id
+          local in_slot = row.abilities[index] == id
           cards[#cards + 1] = {
             badge = in_slot and "In slot" or "-",
             badge_color = in_slot and "accent" or nil,
@@ -1101,7 +1104,7 @@ draw_gear = function()
           items[#items + 1] = { "cards", cards, id = "gear-abilities", max_height = 300, on_select = function(r)
             local id = valid[r]
             if id then
-              gear_edit(function() return ffxu.cheats.save_set_gear_ability(slot, gear.index, id, gear_answered) end)
+              gear_edit(function() return ffxu.cheats.save_set_gear_ability(slot, index, id, gear_answered) end)
             end
           end }
         end
