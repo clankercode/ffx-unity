@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -274,6 +275,76 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>Lane B501 census: the live targets' last drawn room picture, for <c>--map-fog-walls</c> read-backs.</summary>
         internal RenderTexture? LiveSceneForChecks => _live.Scene;
         internal RenderTexture? LiveAuxForChecks => _live.Aux;
+
+        // lane B501: the last census draw's camera, so a leaked census pixel can be unprojected to the world
+        // position of the geometry that leaked (MapSelfTest.FogCensus logs it when a room fails)
+        private Matrix4x4 _censusView, _censusProjection;
+        private Rect _censusViewport;
+        private bool _censusCameraValid;
+
+        /// <summary>The camera (view/projection, viewport in RT pixels) and fog rect of the last census draw, if any.</summary>
+        internal bool TryGetCensusCamera(out Matrix4x4 view, out Matrix4x4 projection, out Rect viewport, out Vector4 fogRect)
+        {
+            view = _censusView; projection = _censusProjection; viewport = _censusViewport; fogRect = _fogRect;
+            return _censusCameraValid;
+        }
+
+        // lane B501: the census leak diagnostic names the geometry that leaked — the fog volume's height range,
+        // and the room's own parts (solid and layered) whose bounds contain the leaked point
+        internal (float Bottom, float Top) FogRangeForChecks => (_fogBottomY, _fogTopY);
+
+        internal string? CensusPartAt(Vector3 world)
+        {
+            string? names = null;
+            void Check(Renderer r)
+            {
+                var b = r.bounds;
+                if (b.min.x <= world.x && world.x <= b.max.x && b.min.y <= world.y && world.y <= b.max.y
+                    && b.min.z <= world.z && world.z <= b.max.z)
+                    names = names == null ? r.name : names + "," + r.name;
+            }
+            for (int i = 0; i < _room.Count; i++)
+                if (_room[i].Renderer != null) Check(_room[i].Renderer);
+            for (int i = 0; i < _layers.Count; i++)
+                if (_layers[i].Renderer != null) Check(_layers[i].Renderer);
+            return names;
+        }
+
+        // lane B501: nearest room part by bounds distance — tells whether a leaked fragment sits just past some
+        // renderer's bounds edge (bounds growth closes it) or far from every part (the unprojection is off)
+        internal string? CensusNearestPart(Vector3 world)
+        {
+            string? best = null;
+            float bestD = float.MaxValue;
+            void Check(Renderer r)
+            {
+                float d = r.bounds.SqrDistance(world);
+                if (d < bestD) { bestD = d; best = r.name; }
+            }
+            for (int i = 0; i < _room.Count; i++)
+                if (_room[i].Renderer != null) Check(_room[i].Renderer);
+            for (int i = 0; i < _layers.Count; i++)
+                if (_layers[i].Renderer != null) Check(_layers[i].Renderer);
+            return best == null ? null : $"{best}@{Mathf.Sqrt(bestD):F1}";
+        }
+
+        // lane B501: the room's bound bookkeeping at census time — the shells and every part whose bounds
+        // stick out past the room shell (far-class water parts keep their mapped submeshes but no shell entry)
+        internal string CensusBoundsReport()
+        {
+            static string Fmt(Bounds? b) => b.HasValue
+                ? $"[{b.Value.min.x:F0},{b.Value.min.y:F0},{b.Value.min.z:F0}..{b.Value.max.x:F0},{b.Value.max.y:F0},{b.Value.max.z:F0}]"
+                : "null";
+            var sb = new StringBuilder($"shell={Fmt(RoomShell)} walk={Fmt(_walkBounds)}");
+            for (int i = 0; i < _room.Count; i++)
+            {
+                if (_room[i].Renderer == null) continue;
+                var b = _room[i].Renderer.bounds;
+                if (RoomShell.HasValue && RoomShell.Value.Contains(b.min) && RoomShell.Value.Contains(b.max)) continue;
+                sb.Append($" out[{_room[i].Renderer.name}]=[{b.min.x:F0},{b.min.y:F0},{b.min.z:F0}..{b.max.x:F0},{b.max.y:F0},{b.max.z:F0}]");
+            }
+            return sb.ToString();
+        }
         internal Rect LiveBaseViewport => _live.BaseViewport;
         internal bool FogPassActive => _fogActive;
         internal bool FogAnimating => _fogActive && !_fogClassicLook && _fogReveal != null && _fogReveal.IsAnimating;
@@ -1051,6 +1122,13 @@ namespace FFXU.Runtime.RoomMap
             var viewport = Centred(t.Scene, w, h);
             var view = f.Pose.View;
             var projection = Project(f, (float)w / h);
+            if (_fogCensus)
+            {
+                // the GPU projection is what the shaders actually applied (TransformWorldToHClip via the globals),
+                // so census readback unprojection must invert this, not the CPU-side projection
+                _censusView = view; _censusProjection = GL.GetGPUProjectionMatrix(projection, true); _censusViewport = viewport;
+                _censusCameraValid = true;
+            }
             float tan = Mathf.Tan(f.Pose.Fov * .5f * Mathf.Deg2Rad) * f.Overscan;
             var cmd = _cmd;
             cmd.Clear();
