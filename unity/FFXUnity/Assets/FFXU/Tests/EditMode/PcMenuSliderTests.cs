@@ -56,7 +56,7 @@ namespace FFXU.Tests
             Assert.That(slider.Down(10f, ctrl: true), Is.True, "a Ctrl press opens the entry, not a drag");
             Assert.That(slider.Editing, Is.True);
             Assert.That(slider.EntryTextForTest, Is.EqualTo("50%"), "the field opens with the row's current value");
-            Assert.That((DisplayStyle)slider.EntryForTest.style.display, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(slider.EntryForTest.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(slider.EntryForTest.parent, Is.Not.Null, "the field sits in the row");
         }
 
@@ -71,7 +71,7 @@ namespace FFXU.Tests
             slider.CommitEntry();
             Assert.That(committed, Is.EqualTo("150"));
             Assert.That(slider.Editing, Is.False);
-            Assert.That((DisplayStyle)slider.EntryForTest.style.display, Is.EqualTo(DisplayStyle.None));
+            Assert.That(slider.EntryForTest.style.display.value, Is.EqualTo(DisplayStyle.None));
         }
 
         [Test]
