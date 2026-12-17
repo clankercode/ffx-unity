@@ -2252,8 +2252,8 @@ its Lua position (`eval:(line,col): message`) and `traceback` with the call stac
 a frame, innermost first, the chunk last. The innermost frame sits at the error; the interpreter
 keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
 so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
-function's frame is `in function (host)`. Both strings are cut (4096 and 16384 characters, 64
-frames). A named session table is small data: its
+function's frame is under its Lua name (`in function 'error'`). Both strings are cut (4096 and
+16384 characters, 64 frames). A named session table is small data: its
 copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
 cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
 name past that is refused; a name in use still works).

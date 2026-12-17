@@ -105,12 +105,13 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// The frame lines of a traceback: those under "stack traceback:", a frame each (a frame that is only
-        /// named starts with "in" right after its tab; the "... (N more)" line is not a frame).
+        /// The frame lines of a traceback: those under "stack traceback:", a frame each, placed
+        /// ("\teval:(l,c): in ...") or only named ("\tin ..."); the "... (N more)" line is not a frame.
         /// </summary>
         private static string[] Frames(string traceback) =>
             traceback.Split('\n').SkipWhile(l => l != "stack traceback:").Skip(1)
-                .Where(l => l.StartsWith("\tin ", StringComparison.Ordinal)).ToArray();
+                .Where(l => l.StartsWith("\t", StringComparison.Ordinal) && !l.StartsWith("\t... (", StringComparison.Ordinal))
+                .ToArray();
 
         // ---- multi-frame scripts ------------------------------------------------------------------------------------
 
@@ -506,13 +507,12 @@ namespace FFXU.Tests
             StringAssert.IsMatch(@"^\teval:\(3,\d+(?:-\d+)?\): in function 'outer \(local\)'$", nestedFrames[2], "the line that called inner");
             StringAssert.IsMatch(@"^\teval:\(6,\d+(?:-\d+)?\): in main chunk$", nestedFrames[3], "the line that called outer");
 
-            // A host function that raises is a frame like any other: by its Lua name, never by the name the
-            // C# compiler gave a nameless callback.
+            // A host function that raises is a frame like any other, under its Lua name.
             var refused = session.Run("ffxu.on('update', function() end)", 200, 1000);
             Assert.That(refused.Ok, Is.False);
             string[] refusedFrames = Frames(refused.Traceback);
             Assert.That(refusedFrames.Length, Is.EqualTo(2), refused.Traceback);
-            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function \(host\)$", refusedFrames[0], refused.Traceback);
+            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function 'ffxu\.on'$", refusedFrames[0], refused.Traceback);
 
             // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
             var longError = session.Run("error(string.rep('x', 20000))", 2000, 5000);
