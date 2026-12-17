@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 40; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 46; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -296,7 +296,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
 | `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
 | `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
-| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive only once the battle is already active (false during the opening), so it is not a general aimable flag |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
@@ -2228,8 +2228,8 @@ answers, refusal toasts, the bundled mod's gear section and window) and `SaveEdi
 `save_editor/gear.rs` (every write's exact bytes, the type's valid list from the game's kaizou table, slot-count and
 empty-slot refusals, the wearer rebuild on the developers' saves). Live:
 `--selftest-save-editor-gear --devsave=108 --mods` opens the window from Esc › Mods, lists the save's gear, adds a
-valid weapon auto-ability to Tidus's equipped weapon (the first candidate that moves the wearer's held stats: the
-rebuild at work), saves in game, reloads and checks that the ability and the stats stayed.
+valid weapon auto-ability to Tidus's equipped weapon (the first the native rules let in; weapon abilities never move
+field stats), saves in game, reloads and checks that the ability, the name record and the wearer's stats stayed.
 
 ## Live reload
 
