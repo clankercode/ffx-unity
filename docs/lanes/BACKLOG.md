@@ -1,5 +1,57 @@
 
 
+## B404 macalania-flora: LANDED d657b0095 (lane b91b611d7)
+Owner reports (builds 195-201): Macalania's vines didn't fit, and Baaj underwater and Moonflow needed their own flora.
+Per-region flora sets picked by a reusable scene classifier (region, not room). Macalania gets crystal leaves, sprays,
+shards, motes and thin crystal strands. Each piece wears a window cut from the room's own crystal and leaf textures,
+lit toward the room's crystal-card light (`FloraCrystal` shader, DepthNormals for SSAO). Cost in mcfr00: GPU
+2.451 -> 2.660 ms, main 2.14 -> 2.26 ms; the worker takes 61-247 ms, off the main thread. Kilika klyt01 is unchanged.
+Opus lane, 4 look rounds after lead looks; Opus-high review: land with follow-ups, 3 fixes (FloatSort median + nullable
+guard, crystal rim NaN, census recomputed by the shipped C# classifier). Batch 131 POSTLAND OK 5974/6016 (0 fail, 42
+skip). Owner check 461. Follow-ups:
+1. **Baaj underwater and Moonflow are not done** (named in the brief): add region entries and sets; Baaj needs an
+   underwater variant of FloraCrystal or of the region set.
+2. Run the classifier at runtime for every region, not only regions with a set, so others can reuse it.
+3. FloraCrystal has no ShadowCaster pass (no map shadow).
+4. mcfr04 shards behind the save sphere are dark (0.75x); mcfr00 sprays in front of the sphere's glow read dark.
+5. scene-census.py should store hue unrounded, or the census test keeps its 0.1 edge allowance.
+
+## B518 save-editor-5: LANDED 3182e5ec6 (lane 05965b224)
+Save editor slice 5, blitzball: each team's players, levels (1..99, tech slots follow 3/7/12/20/30), learned techs by
+name (pages 1/2), the five equipped techs, team sizes; typed, queued edits at the frame boundary, refused during a
+blitzball game. Mod API 47 (`ffxu.save.blitzball`, `ffxu.cheats.save_blitz_*`). DeepSeek-Flash lane, finished by
+muse-ember-1.1; Opus-high review: land with follow-ups, 1 fix (8d4d95205: a click just after a pick acted on the new
+player; handlers now take the drawn player and slot; red test first). Batch 130 POSTLAND OK 5898/5939 (0 fail).
+Owner check 460. Follow-ups:
+1. Slice 2 has the same stale-press bug: `toggle_ability(a)` (main.lua ~699) and the stat steps read the live
+   `attr.chr`; pass the drawn character into the handler.
+2. Toasts over mod windows: move the pickup feed clear of an open mod window, or let mods place their toasts (also
+   raised by save-editor-4's review).
+3. Optional: when a level goes down, clear equipped bytes past the new slot count (inert today, as in the game).
+
+## B494 watermark-font-prewarm: LANDED 09426d040 (lane 8f582a0dd)
+B491 follow-up: the first FINAL FORM frames allocated up to 4.98 MB and took 18-33 ms of main-thread work. A watermark
+font declared by a mod HUD is now made and its characters added before the watermark first shows, under a 0.75 ms
+per-frame budget, and the label is prepared ahead. Placing frame 20-23 -> 6.6-14.3 ms; the watermark's own draw costs
+0.05 ms and 0 B. glm54 lane; glm54-medium review: land with follow-ups, 5 fixes and 6 tests. Batch 129 POSTLAND OK
+5892/5933 (0 fail). Owner check 459. Follow-ups 1-7 -> B521 watermark-nits (muse-ember, running): re-attach test, a
+counting watermark's own label, diagnostics behind a flag, prepare at drawX, a cap on the gate's patience, end the warm
+scan, remove `_probe`. Item 8 (the blur's first draw) stays here.
+
+## B497 free-cam-keys: LANDED 81a354032 (lane 858fb5dc5)
+Owner requests (2026-12-17): F toggles the free camera in the field (holds the game; P pauses and resumes while Free
+is drawn, with a "[P] game paused" toast) and in a battle (never holds the battle; a toast names the key while the
+camera controls are on). Opus-high lane; glm54-medium review: land with follow-ups, 3 fixes (FFXU's own list helpers
+walked the game's lists while the camera had the keys; a refused hold handled two ways; the bar's Auto lit under the
+free camera). Batch 129 POSTLAND OK 5892/5933 (0 fail; the BossBarsApi14 zero-bytes failure in batch 128 was a flake).
+Owner check 458. Follow-ups 2, 3, 4, 5, 7 -> B520 free-cam-nits (muse-ember, running). Owner decisions (not in B520):
+1. Free entered in a battle another way (operations Mode row, `--camera=free`, a self-test's `Ask(Free)`) still holds
+   the battle; F's rule doesn't apply. Should "battle keeps running" hold for every way in? RagdollSelfTest relies on
+   the hold for its afloat stage.
+6. Field Free with P letting the game run through a room change: the camera stays where it was until F. The owner may
+   want Free to return to the game's camera on a room change or load.
+8. Not checked live: P with the battle camera controls off; no Classic-look pictures of the toasts.
+
 ## B492 message-mark-nits: LANDED 0c26a8102 (lane cfd02235b)
 B461 follow-ups 3, 7, 9. The next-page mark fades from its own per-window phase and releases its texture on teardown
 (4da33e15a); the results frame ring is written only while `BattleEndView.LogFrames` is on (dev self-test only;
