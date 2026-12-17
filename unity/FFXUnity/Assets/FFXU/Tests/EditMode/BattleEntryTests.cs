@@ -243,5 +243,100 @@ namespace FFXU.Tests
             e.Decode(GameFrame(far: 0, near: 0, lines: new[] { Line0 }));
             Assert.That(e.Strength(), Is.EqualTo(0f), "the depths start at 0: the first updates' lines are dark");
         }
+
+        [Test]
+        public void ThePaceSettlesAtTheGameSUpdatesAFrame()
+        {
+            // nothing is known at the first call
+            float rate = BattleEntry.Rate(0f, 1, 0, out int frames);
+            Assert.That(rate, Is.EqualTo(0f), "the first call leaves the pace");
+            // 30 updates a second drawn at 60 frames: an update every two frames
+            for (int u = 0; u < 48; u++) rate = BattleEntry.Rate(rate, 1, 2, out frames);
+            Assert.That(rate, Is.EqualTo(0.5f).Within(0.01f), "two frames an update is half an update a frame");
+            Assert.That(frames, Is.EqualTo(1), "the count starts again for the next update");
+            for (int u = 0; u < 48; u++) rate = BattleEntry.Rate(rate, 1, 1, out _);
+            Assert.That(rate, Is.EqualTo(1f).Within(0.01f), "an update a frame is one");
+            for (int u = 0; u < 48; u++) rate = BattleEntry.Rate(rate, 1, 3, out _);
+            Assert.That(rate, Is.EqualTo(1f / 3f).Within(0.01f), "three frames an update is a third");
+            Vector2 steps = BattleEntry.StepsPerFrame(rate);
+            Assert.That(steps.x, Is.EqualTo(1f));
+            Assert.That(steps.y, Is.EqualTo(1f / 3f).Within(0.01f), "the trail takes a third of a step a frame");
+        }
+
+        [Test]
+        public void AHitchLeavesThePaceAlone()
+        {
+            // the game stalls for 40 frames while the battle loads: that is not a pace, and the trail keeps its memory
+            Assert.That(BattleEntry.Rate(0.5f, 1, 40, out int frames), Is.EqualTo(0.5f));
+            Assert.That(frames, Is.EqualTo(1), "the count starts again for the next update");
+            // four frames an update is still a pace: a quarter, an eighth of the way there
+            Assert.That(BattleEntry.Rate(0.5f, 1, BattleEntry.HitchFrames, out _), Is.EqualTo(0.46875f).Within(1e-4f));
+        }
+
+        [Test]
+        public void TheBattleIsAskedForOnceTheFieldIsInItsPicture()
+        {
+            // a room just come into is under its cover, and the game's swirl starts on the field's picture: the
+            // self-test waits for one, and at most its limit (the verdict tells when none came)
+            Assert.That(EntrySelfTest.FieldReady(-1f, 0), Is.False, "no picture read back yet");
+            Assert.That(EntrySelfTest.FieldReady(0f, EntrySelfTest.FieldSeconds * 0.5), Is.False, "a black cover");
+            Assert.That(EntrySelfTest.FieldReady(EntrySelfTest.PictureMean, 0.25), Is.True, "a picture: asked for now");
+            Assert.That(EntrySelfTest.FieldReady(0f, EntrySelfTest.FieldSeconds), Is.True, "the wait's limit");
+        }
+
+        [Test]
+        public void TheVerdictNamesWhatWasMissing()
+        {
+            var whole = new EntrySelfTest.Result
+                { FirstMean = 30f, GameUpdates = 125, FfxuFrames = 250, BlurUpdates = 100, MaxStrength = 1f, GlassFresh = true };
+            Assert.That(EntrySelfTest.Problem(whole, true), Is.Null, "a whole run with pictures passes");
+            Assert.That(EntrySelfTest.Problem(whole, false), Is.Null, "a whole run without pictures passes");
+            // the pass threw while recording: the game drew the entry, FFXU drew none of it
+            var none = whole; none.FfxuFrames = 0;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("FFXU drew none"));
+            none = whole; none.FirstMean = 0f;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("black"), "the field was under its cover");
+            Assert.That(EntrySelfTest.Problem(none, false), Is.Null, "no pictures were taken: nothing to judge");
+            none.FirstMean = -1f;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("never read back"));
+            none = whole; none.GameUpdates = 0;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("no story entry"));
+            none = whole; none.MaxStrength = 0f;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("never lit"));
+            none = whole; none.BlurUpdates = 0;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("blur was never on"));
+            none = whole; none.GlassFresh = false;
+            Assert.That(EntrySelfTest.Problem(none, true), Does.Contain("field's last copy"));
+        }
+
+        [Test]
+        public void TheTrailIsTheFieldsPictureWhileItCoversTheScreen()
+        {
+            // the trail starts on the field's picture and keeps 99 of it 100 an update: read back while it covers the
+            // picture it is a picture like the copy under it. A flat dark colour is a pass whose draws did not get their
+            // textures (the probe found one: mean 4.0 beside the copy's 63.2)
+            Assert.That(EntrySelfTest.TrailFollows(53.5f, 58.6f), Is.True, "the field's copy, zoomed a little");
+            Assert.That(EntrySelfTest.TrailFollows(30f, 63.2f), Is.True, "zoomed into a darker middle");
+            Assert.That(EntrySelfTest.TrailFollows(4f, 63.2f), Is.False, "the flat colour the broken pass drew");
+            Assert.That(EntrySelfTest.TrailFollows(0f, 0f), Is.True, "nothing under it: nothing to be like");
+            var probed = new EntrySelfTest.Result
+                { FirstMean = -1f, GameUpdates = 125, FfxuFrames = 250, BlurUpdates = 100, MaxStrength = 1f, GlassFresh = true, Probed = true };
+            Assert.That(EntrySelfTest.Problem(probed, false), Is.Null, "without pictures the probe alone judges");
+            probed.TrailMean = 4f; probed.LiveMean = 63.2f;
+            Assert.That(EntrySelfTest.Problem(probed, false), Does.Contain("not the field's picture"));
+            probed.TrailMean = 53.5f;
+            Assert.That(EntrySelfTest.Problem(probed, false), Is.Null);
+        }
+
+        [Test]
+        public void TheProbeSamplesEveryColumnOfAHalfSizePicture()
+        {
+            // a stride that shares a factor with the width lands on a few columns, and the grid stops being the picture
+            Assert.That(EntrySelfTest.ReadStep(6, 930), Is.EqualTo(7), "6 shares 2 and 3 with 930");
+            Assert.That(EntrySelfTest.ReadStep(3, 465), Is.EqualTo(4), "3 shares 3 with 465");
+            Assert.That(EntrySelfTest.ReadStep(7, 930), Is.EqualTo(7), "7 already shares nothing with 930");
+            Assert.That(EntrySelfTest.ReadStep(0, 465), Is.EqualTo(1), "nothing asked for: every pixel");
+        }
+
     }
 }

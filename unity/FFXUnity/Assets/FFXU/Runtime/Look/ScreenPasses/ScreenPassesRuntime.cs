@@ -39,6 +39,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         internal RTHandle? EntryGlass => _shatterPass?.Glass;
         /// <summary>The game's updates a rendered frame, as an average (the entry's trail takes its pace from it).</summary>
         internal float EntryRate { get; private set; }
+        /// <summary>The entry pass's last frame, with the self-test's probe on (<c>--entry-probe</c>).</summary>
+        internal string EntryLast => _entryPass?.Last ?? "";
+        /// <summary>The entry pass's last composite (with the probe on), for the self-test's own pictures.</summary>
+        internal RTHandle? EntryShot => _entryPass?.Shot;
+        /// <summary>The entry pass itself (for the self-test's probe).</summary>
+        internal EntryPass? EntryRenderer => _entryPass;
         /// <summary>Frames the transition pass was enqueued in (for the checks).</summary>
         public int ShatterFramesDrawn { get; internal set; }
         /// <summary>When the glass is copied (<c>--shatter-copy</c>), and whether this frame copies it.</summary>
@@ -80,6 +86,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private readonly int[] _attempts = new int[6];
         private byte[] _bytes = new byte[256], _shatterBytes = new byte[4096], _entryBytes = new byte[4096];
         private uint _lastEntryUpdate, _rateUpdate;
+        private int _rateFrames;
         private bool _entryWasOn;
         private EntryPass? _entryPass;
         private bool _entryAdded;
@@ -136,9 +143,14 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 int q = host.Game.BattleEntryInto(s.Update, ref _entryBytes);
                 if (q <= 0 || !Entry.Decode(_entryBytes.AsSpan(0, q))) Entry.Clear();
             }
-            // the game's updates a frame (the entry's trail takes its pace from them); none while the game is held
-            EntryRate = Mathf.Lerp(EntryRate, Mathf.Min(8f, unchecked(s.Update - _rateUpdate)), 1f / 32f);
-            _rateUpdate = s.Update;
+            // the game's updates a frame, as an average over the frames of each update (the entry's trail takes its
+            // pace from it); a hitch leaves it as it was
+            if (s.Update == _rateUpdate) _rateFrames++;
+            else
+            {
+                EntryRate = BattleEntry.Rate(EntryRate, unchecked(s.Update - _rateUpdate), _rateFrames, out _rateFrames);
+                _rateUpdate = s.Update;
+            }
             if (Entry.Update != _lastEntryUpdate)
             {
                 _lastEntryUpdate = Entry.Update;

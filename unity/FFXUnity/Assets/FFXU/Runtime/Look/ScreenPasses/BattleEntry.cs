@@ -109,6 +109,25 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             return new Vector2(Mathf.Min(8f, Mathf.Round(updatesPerFrame)), 1f);
         }
 
+        /// <summary>An update that took more frames than this was a hitch (a load, a stall), not the game's pace.</summary>
+        public const int HitchFrames = 4;
+
+        /// <summary>
+        /// The game's updates a frame as an average: <paramref name="rate"/> moved an eighth of the way to the update
+        /// that just ended (<paramref name="updates"/> in <paramref name="frames"/> frames; at most 8), for the trail's
+        /// pace (<see cref="StepsPerFrame"/>). The first call (<paramref name="frames"/> 0) and a hitch (more than
+        /// <see cref="HitchFrames"/> frames an update: the game stalled, as while a battle loads) leave it: the trail
+        /// keeps its memory through the hitch and moves on at the pace the game had. <paramref name="started"/> is the
+        /// count to hand back for the next update.
+        /// </summary>
+        public static float Rate(float rate, uint updates, int frames, out int started)
+        {
+            started = 1;
+            if (float.IsNaN(rate)) rate = 0f;
+            if (frames <= 0 || frames > HitchFrames) return rate;
+            return Mathf.Lerp(rate, Mathf.Min(8f, updates / (float)frames), 1f / 8f);
+        }
+
         /// <summary>
         /// Reads an encoding. False (and cleared) when it is not one: too short for the head, another magic, a
         /// length between the head and the whole, or not a number in it.

@@ -45,6 +45,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         /// <summary>The blur's two buffers and the trail's: each step reads one and writes the other.</summary>
         private readonly RTHandle?[] _hist = new RTHandle?[2], _front = new RTHandle?[2];
         private RTHandle? _live;
+        /// <summary>The probe's copies of the last frame's composite and of the camera's picture before the pass.</summary>
+        private RTHandle? _shot, _picture;
         private int _h, _f;
         /// <summary>The accumulators are allocated for an entry going on, and hold its start.</summary>
         private bool _running, _seeded;
@@ -55,10 +57,32 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private readonly List<Vector2> _uv = new List<Vector2>(BattleEntry.Lines * 4);
         private readonly List<Color32> _col = new List<Color32>(BattleEntry.Lines * 4);
 
+        /// <summary>
+        /// The self-test's probe (<c>--entry-probe</c>): the pass draws as it always does and keeps <see cref="Last"/> a
+        /// frame, its composite in <see cref="Shot"/> and the frame's textures for the self-test to read back as they are
+        /// (an earlier probe drew its buffers as tiles over the picture, and what it read was its own drawing).
+        /// </summary>
+        internal static bool Probe;
+        /// <summary>The last frame's state (with the probe on; empty else), for the self-test's trace.</summary>
+        internal string Last { get; private set; } = "";
+        /// <summary>The last frame's composite (with the probe on): the self-test reads its pictures back from it.</summary>
+        internal RTHandle? Shot => _shot;
+        /// <summary>
+        /// The last frame's camera picture and the pass's composite (with the probe on), in the pass's own copies: a
+        /// handle's texture is there only while the frame renders, so it cannot be kept for later.
+        /// </summary>
+        internal Texture? ProbeSource, ProbeTarget;
+        /// <summary>The pass's buffers as they stand: the live copy, the blur's two and the trail's two.</summary>
+        internal Texture? LiveTexture => _live?.rt;
+        internal Texture? HistTexture(int k) => _hist[k]?.rt;
+        internal Texture? FrontTexture(int k) => _front[k]?.rt;
+
         private EntryPass(Material material)
         {
             _material = material;
             _mesh.MarkDynamic();
+            // the shader's passes compiled now: their first use in the game would be a hitch at the swirl's start
+            for (int pass = 0; pass < 3; pass++) _material.SetPass(pass);
             // after the shatter (+4: its pieces fall over the picture the swirl starts from) and the dream filter
             renderPassEvent = (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 6);
             requiresIntermediateTexture = true;
@@ -76,6 +100,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             CoreUtils.Destroy(_material);
             if (_mesh != null) UnityEngine.Object.Destroy(_mesh);
             Stop();
+            _shot?.Release();
+            _picture?.Release();
         }
 
         private static int[] Indices()
@@ -142,15 +168,23 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private sealed class CopyData { public TextureHandle Source; }
 
         /// <summary>A picture copied whole into a target of any size (the blit resamples it).</summary>
+        // The passes set the draws' shader state on the command buffer as they render, so each tells the graph it changes
+        // global state.
         private static void Copy(RenderGraph graph, TextureHandle source, TextureHandle target, string name)
         {
             using var copy = graph.AddRasterRenderPass<CopyData>(name, out var c);
+            copy.AllowGlobalStateModification(true);
             c.Source = source;
             copy.UseTexture(source);
             copy.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
             copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) => Blitter.BlitTexture(ctx.cmd, d.Source, new Vector4(1, 1, 0, 0), 0, true));
         }
 
+        /// <summary>
+        /// Each draw sets its textures and numbers on the command buffer (<c>SetGlobal...</c>), not on the material: set
+        /// on the material, the draws did not get their own textures (the probe read the trail drawing garbage into
+        /// itself), and the Blitter, which works, sets its own on the command buffer too (in a property block).
+        /// </summary>
         private sealed class StepData
         {
             public Material Material = null!;
@@ -163,16 +197,17 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private void Step(RenderGraph graph, TextureHandle from, TextureHandle source, float weight, Vector2 zoom, TextureHandle target)
         {
             using var step = graph.AddRasterRenderPass<StepData>("FFX entry step", out var d);
+            step.AllowGlobalStateModification(true);
             d.Material = _material; d.From = from; d.Source = source; d.Weight = weight; d.Zoom = zoom;
             step.UseTexture(from);
             step.UseTexture(source);
             step.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
             step.SetRenderFunc(static (StepData x, RasterGraphContext ctx) =>
             {
-                x.Material.SetTexture(FromId, x.From);
-                x.Material.SetTexture(LiveId, x.Source);
-                x.Material.SetFloat(WeightId, x.Weight);
-                x.Material.SetVector(ZoomId, new Vector4(x.Zoom.x, x.Zoom.y, 0f, 0f));
+                ctx.cmd.SetGlobalTexture(FromId, x.From);
+                ctx.cmd.SetGlobalTexture(LiveId, x.Source);
+                ctx.cmd.SetGlobalFloat(WeightId, x.Weight);
+                ctx.cmd.SetGlobalVector(ZoomId, new Vector4(x.Zoom.x, x.Zoom.y, 0f, 0f));
                 ctx.cmd.DrawProcedural(Matrix4x4.identity, x.Material, 0, MeshTopology.Triangles, 3);
             });
         }
@@ -206,7 +241,13 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             bool remaster = !runtime.Classic;
             _material.SetFloat(SoftId, remaster ? 1f : 0f);
             _material.SetVector(SizeId, new Vector4(desc.width, desc.height, 0f, 0f));
-            TextureHandle trail = default;
+            TextureHandle trail = default, blurNow = default, live = default;
+            TextureHandle hist0 = default, hist1 = default, front0 = default, front1 = default;
+            TextureHandle Hist(int k) => k == 0 ? hist0 : hist1;
+            TextureHandle Front(int k) => k == 0 ? front0 : front1;
+            int steps = 0;
+            float share = 0f;
+            string start = "-";
             if (blur)
             {
                 // half the picture (Remastered) or a quarter (Classic): the trail is soft, as the game's blur is
@@ -223,31 +264,41 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 Ensure(ref _live, w, h, format, "FFX entry live");
                 _running = true;
                 _seeded &= kept;
-                var live = graph.ImportTexture(_live!);
+                // each buffer once a frame: Render Graph cannot tell two imports of one texture apart, so it would
+                // order none of their writes and reads
+                hist0 = graph.ImportTexture(_hist[0]!);
+                hist1 = graph.ImportTexture(_hist[1]!);
+                front0 = graph.ImportTexture(_front[0]!);
+                front1 = graph.ImportTexture(_front[1]!);
+                live = graph.ImportTexture(_live!);
                 Copy(graph, source, live, "FFX entry live");
                 if (!_seeded)
                 {
                     // the trail starts on the field's last copy, as the game's starts on the frame it grabs
-                    TextureHandle seed = runtime.EntryGlassFresh && runtime.EntryGlass is { } glass ? graph.ImportTexture(glass) : live;
+                    bool glass = runtime.EntryGlassFresh && runtime.EntryGlass != null;
+                    TextureHandle seed = glass ? graph.ImportTexture(runtime.EntryGlass!) : live;
                     _h = 0;
                     _f = 0;
-                    Copy(graph, seed, graph.ImportTexture(_hist[0]!), "FFX entry start");
-                    Copy(graph, seed, graph.ImportTexture(_front[0]!), "FFX entry start");
+                    Copy(graph, seed, hist0, "FFX entry start");
+                    Copy(graph, seed, front0, "FFX entry start");
                     _seeded = true;
+                    start = glass ? "glass" : "live";
                 }
-                var steps = BattleEntry.StepsPerFrame(runtime.EntryRate);
-                for (int i = 0, n = (int)steps.x; i < n; i++)
+                var pace = BattleEntry.StepsPerFrame(runtime.EntryRate);
+                steps = (int)pace.x;
+                share = pace.y;
+                for (int i = 0; i < steps; i++)
                 {
                     // a step's share of an update's zoom and blend, so that a frame's steps make the game's update
-                    float share = steps.y;
                     int hn = 1 - _h, fn = 1 - _f;
-                    var blurTo = graph.ImportTexture(_hist[hn]!);
-                    Step(graph, graph.ImportTexture(_hist[_h]!), live, 1f - Mathf.Pow(1f - e.WeightA, share), Share(e.ZoomA, share), blurTo);
-                    Step(graph, graph.ImportTexture(_front[_f]!), blurTo, 1f - Mathf.Pow(1f - e.WeightB, share), Share(e.ZoomB, share), graph.ImportTexture(_front[fn]!));
+                    TextureHandle blurTo = Hist(hn);
+                    Step(graph, Hist(_h), live, 1f - Mathf.Pow(1f - e.WeightA, share), Share(e.ZoomA, share), blurTo);
+                    Step(graph, Front(_f), blurTo, 1f - Mathf.Pow(1f - e.WeightB, share), Share(e.ZoomB, share), Front(fn));
                     _h = hn;
                     _f = fn;
                 }
-                trail = graph.ImportTexture(_front[_f]!);
+                trail = Front(_f);
+                blurNow = Hist(_h);
             }
             else if (_running) Stop();
             desc.clearBuffer = false;
@@ -258,6 +309,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             float alpha = e.BlurAlpha;
             using (var over = graph.AddRasterRenderPass<OverData>("FFX battle entry", out var d))
             {
+                over.AllowGlobalStateModification(true);
                 d.Material = _material; d.Mesh = _mesh; d.Lines = lines; d.Alpha = alpha; d.From = trail;
                 if (blur) over.UseTexture(trail);
                 over.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
@@ -265,15 +317,28 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 {
                     if (x.Alpha > 0f)
                     {
-                        x.Material.SetTexture(FromId, x.From);
-                        x.Material.SetFloat(AlphaId, x.Alpha);
+                        ctx.cmd.SetGlobalTexture(FromId, x.From);
+                        ctx.cmd.SetGlobalFloat(AlphaId, x.Alpha);
                         ctx.cmd.DrawProcedural(Matrix4x4.identity, x.Material, 1, MeshTopology.Triangles, 3);
                     }
                     if (x.Lines) ctx.cmd.DrawMesh(x.Mesh, Matrix4x4.identity, x.Material, 0, 2);
                 });
             }
+            if (Probe)
+            {
+                // the self-test's readings: the composite and the camera's picture kept in the pass's own textures (a
+                // handle turned into its texture while the frame is recorded is nothing: the pass threw every frame)
+                Ensure(ref _shot, desc.width, desc.height, desc.colorFormat, "FFX entry shot");
+                Copy(graph, target, graph.ImportTexture(_shot!), "FFX entry shot");
+                Ensure(ref _picture, desc.width, desc.height, desc.colorFormat, "FFX entry camera picture");
+                Copy(graph, source, graph.ImportTexture(_picture!), "FFX entry camera picture");
+                ProbeSource = _picture.rt;
+                ProbeTarget = _shot.rt;
+            }
             resources.cameraColor = target;
             runtime.EntryFramesDrawn++;
+            if (Probe)
+                Last = $"h {_h} f {_f} start {start} seeded {(_seeded ? 1 : 0)} steps {steps}x{share:F2} rate {runtime.EntryRate:F3} alpha {alpha:F2} lines {_count} w {e.WeightA:F3} {e.WeightB:F3} zoom {e.ZoomA.x:F5} {e.ZoomB.x:F5} src {desc.width}x{desc.height} {desc.colorFormat} msaa {desc.msaaSamples} ids {(ProbeSource != null ? ProbeSource.GetInstanceID() : 0)}/{(ProbeTarget != null ? ProbeTarget.GetInstanceID() : 0)}";
         }
     }
 }
