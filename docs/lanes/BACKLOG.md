@@ -1,5 +1,23 @@
 
 
+## B509 shop-lists: LANDED f1603aaaf (lane e5f8c4763)
+Owner reports (build 229, airship shop): the shop hint wrote "Enter confirm" and "Z Sell Marked" as words; Sell
+Marked slowed down whenever the walk scrolled the page; Page Up/Down stopped one page short of both ends (rows 2-9
+shown, Page Up did nothing). Hints are `HintLine` templates drawn as key badges, with a census test that no hint
+literal names a bare key. `ListPager` is one paging rule: a page moves FFXU's window by its own rows, past an end the
+window is the full first or last page, and the game's cursor is walked there by page taps or steps (no cursor
+write). Shop batch, Equipment and the Items gear list use it. glm54-medium review: land with follow-ups, 4 fix
+commits (cursor outside a wheel-scrolled page, page key mid-walk retargets instead of reaching the game, held page
+dropped on a short walk or a resize, quiet page taps in all drivers, battle-end hints badged). Live x-boss devsave 55:
+page down/up 6 taps 4.42 s to both ends; batch 30 rows 13.91 s (0.46 s a row). Batch 186 POSTLAND OK. Owner check
+464. Follow-ups:
+1. Two-column game lists (Items usable, Abilities, Overdrive) and target windows still take the raw page key.
+2. Items, Abilities, ExtraMenus, PartyPicker and Arena hints write Confirm and Back as words while Shop and
+   Equipment use badges: badge them all and extend the census.
+3. No live self-test for the Equipment and Items page key (tests and reading only).
+4. A 37-row batch is not live (devsave 55 has 40 sellable, 30 marked).
+5. Self-test per-row tap counts can lag a row.
+
 ## B514 walk-model-yuna: LANDED 2567e6dbf (lane af0fea199)
 Owner reports (build 229): Yuna as the walking model walked with Tidus's gait and idle legs, her hair didn't move with
 the wedding skin, and her dress went through the floor in 2D rooms. A walking model now plays its own character's
