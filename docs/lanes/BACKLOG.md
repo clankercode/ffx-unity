@@ -35,10 +35,18 @@ pad changed at the same place kept the old offset) and f981b32f2 (dropped the la
 filter shaders: it warmed only no-keyword variants, cost 1.1-13.6 ms at boot and bought nothing; first frames
 18-33 ms with or without). Review 90/90; batch 114 post-land compile ok, EditMode 89/90 with one inconclusive (TextCoreTestFonts: the owner's
 live player saved its settings mid-test), which passed alone 7/7. Owner check 448. Follow-ups:
-1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work) is most likely
-   `ModFontRegistry.ResolveWatermark("cinzel")` creating a 1024x1024 SDFAA font asset and rasterising its glyphs on
-   first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
-   re-measure with the hitch line.
+1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work): measured and
+   fixed in lane B494. The hitch line's recorders ran 5 frames late, so the "4th frame" was the frame the word was
+   placed on, and it paid two first uses: the font's glyphs (the smaller part) and the label's first layout and draw
+   (the larger). The 4.98 MB is not the watermark's: a ~64 KB allocation that is not the watermark's either (its draw
+   takes 0 B) lands 0 to 8 frames after the word in all ten runs with frame-by-frame rows, and the 4.98 MB lands the
+   frame after it in the two whose rows reach it.
+   The HUD now warms the font from the declaration and, on a quiet frame, draws
+   the label once unseen while the battle loads: the placed frame went from 20.4-22.6 to 6.6-14.3 ms of main work and
+   from 137-143 to 67-132 KB (x-boss headless, 3 runs each), of which the watermark's own draw is 0.05 ms and 0 B;
+   with only the font warmed it is 18.0 ms. The preparation's own frame at battle start took 21.0 / 26.2 / 71.6 ms of
+   main work (2.3-2.9 ms and 61 KB the HUD's own), where the same moment without it takes 35.3 / 42.3 / 56.9 ms: the
+   game loads in those frames. Left: the first visible frame's other 67 KB, which is not the watermark's draw.
 2. The blur's cost while the watermark shows was not measured.
 
 ## B490 devboot-sphere-totals: LANDED 144b28285 (lane f80f3ff11)
@@ -83,6 +91,95 @@ from DeepSeek-Flash); lead review: land with follow-ups, no fixes. Native 1058/0
 shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. Follow-ups:
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
+
+## B517 soundtrack-toggle: LANDED 54c0202b1 (lane d0106587f)
+Owner idea: switch the soundtrack (Arranged / Original) from FFXU's settings, even mid-fight. Native `soundtrack.rs`
+writes the game's byte `g_SaveData+0x5ec` and calls `iMusicRefreshBgmType` once at the frame boundary (save editor's
+ticket queue); refused on no game, title, opening, loading screen and movie. Settings › Audio row; steps made while a
+switch runs are queued and settle on the last choice. DeepSeek-Flash lane, finished by muse-ember-1.1; lead review:
+land with follow-ups, 1 fix (third rapid step was dropped; fail-first test 3a315ca3d, fix 817e973c4). Native 1063/0/4,
+EditMode 72/72 (lane), post-land 169/169; live x-boss field + Garuda both ways. Owner check 455. Follow-ups:
+1. No Lua API for the soundtrack (the setting belongs to the save); add one only when a mod needs it.
+
+## B516 magic-urn-helper: LANDED 050febb66 (lane 3086757c8)
+Owner idea: mark the right Magic Urn in the Cavern of the Stolen Fayth urn fights (`nagi05_06`, `nagi05_50`). Bundled
+cheat mod `magic-urn-helper` (off by default) on mod API 46 (`ffxu.state.magic_urn`: scene, pick, outcome, hit_mask;
+`magic_urn` event on change). Rule from the game's scripts: pick 1..4 -> the real urn (slot 20) while alive and un-hit;
+pick 0 -> the lowest living un-hit copy (21..24); the trap (20 + pick) is never marked; a hit urn is spent. Hit latches
+read live (m202 worker1 v4 = storage 3 +0x10, m255 worker0 v8 = +0xc; battle workers by actor byte w+0xc0, storage 3
+via u32[w+0xb8]). DeepSeek-Flash lane, finished by muse-ember-1.1; lead review: land with follow-ups, fix round
+(pick-0 lowest copy, spent urns). Native magic_urn 5/5, EditMode 385/385, post-land 392/392; live x-boss nagi05_06 pick 4 badge on
+Magic Urn A, gone after the hit (pictures checked). Owner check 457. Follow-ups:
+1. pick 0 with the badge moving to a second copy has no live run (EditMode covers it).
+2. `is_hit` in main.lua reads badly (`mask ~= math.floor(mask) == false`); correct, tidy when next touched.
+
+## B508 sphere-autofill: LANDED 44c504858 (lane 4c28667cf)
+Auto-fill on the Sphere Grid: planner off the UI thread over a board snapshot, allow-list of spheres (ordinary
+activators + keys), keys spent only when held >= locks of that level and only for more gains; driver stamps the board
+before and after every operation and stops on divergence. glm54 review: land with follow-ups, 1 fix (stops and refusals
+said "Sweep", 005e65ff2 with failing test ef124a0ac). 171/171. Owner check 456. Follow-ups:
+1. Keyed route never run live (no save needed a key): owner check 456 (a).
+2. Plan time with many openable locks: the drop-each-key loop is up to k^2 searches and a cancelled plan runs to its
+   end in the background; measure, then cap the loop and add a cancellation flag if slow.
+3. The Stop button now toasts "Cancelled" (was "Stopped"); owner's call (check 456).
+4. Pause is shown only for Auto-fill; Move & Sweep could use it too (`TogglePause` allows it).
+
+## B505 slider-control: LANDED 53f5f8c71 (lane b471dd4b6)
+Owner report (build 227): sliders were hard to grab and ugly; wanted click-anywhere, a bigger knob, a bar half the
+knob's height, and typed values (click the value or Ctrl+click). One shared `PcMenuSlider` now drives every Settings
+slider (Audio, Interface scale, Subtitle size); no other value slider exists in Runtime/UI or the Lua mod UI. Interface
+scale keeps its log positions, stops and apply-on-release. 26 failing-first tests + live self-test on x-boss at
+1280x720 and 2974x1338 (Ctrl press synthesized, labelled). DeepSeek-Flash then glm-5.3-flash lane; Opus-medium review:
+land with follow-ups, 2 fixes (36cb30694: Space/C typed into the field applied it, since Confirm includes them; two
+value fields could be open at once). 436/437 (1 skip). Owner check 454. Follow-ups:
+1. Rerun `--selftest-slider-control` on x-boss with the next build (the review fix changed key routing, not re-run live).
+2. Clear the static `_openEntry` on detach (harmless stale reference today).
+
+## B502 aeon-ko-body: LANDED 0498037d3 (lane 532bde146)
+Owner report: a KO'd member's body vanished when an aeon was summoned. Cause: the game itself hides the whole party at
+a summon (hidden flag 0x12, alpha 0); StateView3D's KeepShown still applied ActorFader alpha, so the body fades out
+with the party and comes back with it, which matches the game. The lane's Retain/rebind change in RagdollDirector was
+reverted by the Opus-high review (1c0c354e9): Hold binds only weapons so Retain/Rebind ping-ponged every frame, it
+reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs logged 0 kept/rebound lines. What lands:
+`AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
+review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
+1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
+2. Owner's call (2026-12-17): yes, keep the body on the field and let aeons/Yuna's run push it -> B519 ko-body-stays.
+3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
+
+## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
+Owner report: fine diagonal stripes on faces in Remastered. Cause: URP SSAO's InterleavedGradientNoise per-tap phase
+aliases to a 9.69 px diagonal (predicted 0.09025/-0.05010 cycles/px, measured 0.0905/-0.0500); shadow bias,
+resolution and directional shadows ruled out. Fix: `Look/AmbientOcclusion/StableSSAO.shader` (URP's SSAO with only
+the tap phase replaced by a stratified 4x+7y mod 16 pattern, fixed per frame), set as the URP global settings' SSAO
+shader; every receiver, not just faces. Guard test checks the real material, compile and pass order by index;
+`tools/check-ao-stripes.py` picture probe. Cheek amplitude .2134 -> .0617 (limit .12); cost flat; 5801/0/41,
+sweep 3/3. gpt-6.3-astra lane, lead review: land with follow-ups, no fixes. Batch 122b POSTLAND OK 55/55.
+Owner check 452. Follow-ups:
+1. Owner to recheck the exact cinematic (the lane used devsave 106 + model-detail camera).
+2. On URP upgrades, recheck the noise call in `PickSamplePoint` (the test catches pass order, not the call site).
+
+## B504 results-open-glass: LANDED 11f6d9e75 (lane 4e625eff1)
+Owner report (build 227): the battle-results panel was mostly see-through until the S.Lv rows filled in (the root
+was held at opacity 0 for up to 0.6 s, then the whole panel faded). BattleEndView now draws the root at 1 from the
+first frame; only the content fades in over 0.26 s (`ApplyContentOpacity`); `GlassHoldsText` rule, a
+`panel-alpha.csv` clip log for `--results-glass-clip=`. Live: glass 0.012 -> 1.000 on the first frame, both looks.
+glm-5.3-flash lane (began on DeepSeek-Flash), lead review: one fix 8b541f290 (a close inside the fade-in started the
+close fade from the content's value, a one-frame darker jump; now from the root's drawn opacity, fail-first
+1.000 -> 0.218). Batch 121 POSTLAND OK 247/247. Owner check 451. No follow-ups.
+
+## B500 release-checks-2: LANDED 8f6c036ed (lane 89b5e3e32)
+B490 follow-up 3 + B493 follow-up 2. tools/release.sh: a sixth check, `save-editor` on x-left (the save-editor
+attributes self-test; needs `--mods --language=en`); one `$keep/NAME.state` per check (set_check_state) read by both
+the summary and the end table, so a menu-open WARN no longer prints x-boss's FAIL row; named verdict lines
+`ffx selftest NAME: PASS|FAIL` accepted. New tools/tests/test_release_checks_table.sh (5 cases). glm-5.3-flash lane,
+glm54-medium review: land with follow-ups, fix 3a393b352 (a verdict word must stand alone: `PASSING`/`FAILED` detail
+lines are not verdicts; one rule shared with the menu-open confirm) + docs 0773e6b35. Follow-ups:
+1. The save-editor check has run live only on x-boss (22 s): read build 231's `save-editor` row on x-left;
+   `FFXU_RELEASE_SKIP=save-editor` drops it for one build.
+2. Seven named self-tests log `ffx selftest NAME PASS: ...` (space, no colon); if one joins the checks, widen the
+   verdict regex (release.sh:365/:373) first (today it would fail safe).
+3. The table reads `FAIL (no result line)` for a timeout after a PASS line; a reason in the state would show why.
 
 ## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
 Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range

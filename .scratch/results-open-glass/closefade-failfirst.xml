@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="1" result="Failed(Child)" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-17 04:35:58Z" end-time="2026-12-17 04:36:10Z" duration="12.4572323">
+  <test-suite type="TestSuite" id="1000" name="FFX Unity" fullname="FFX Unity" runstate="Runnable" testcasecount="5841" result="Failed" site="Child" start-time="2026-12-17 04:35:58Z" end-time="2026-12-17 04:36:10Z" duration="12.457232" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <failure>
+      <message><![CDATA[One or more child tests had errors]]></message>
+    </failure>
+    <test-suite type="SetUpFixture" id="1323" name="FFXU.Tests.EditMode.dll" fullname="RealDataIsolation" classname="RealDataIsolation" runstate="Runnable" testcasecount="5841" result="Failed" label="Error" site="TearDown" start-time="2026-12-17 04:35:58Z" end-time="2026-12-17 04:36:10Z" duration="12.439559" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="2672416" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <failure>
+        <message><![CDATA[One or more child tests had errors
+TearDown : NUnit.Framework.InconclusiveException : the real data folder changed while a live FFXU player was active on it; the change cannot be told apart from the player's own saves
+Live player: seen — PID 1664712 (FFXUnity.x86_64, started 2026-12-17 04:11:47 UTC; Player.log last written 2026-12-17 04:36:10 UTC)
+Changed files (6):
+  - reports/2026-12-17_1535_hiku05/last-save/ffx_000 (was <missing>; now 26880 B, mtime 2026-12-17 04:25:58.529 UTC, sha256:zp4dsD+9)
+  - reports/2026-12-17_1535_hiku05/map.png (was <missing>; now 45830 B, mtime 2026-12-17 04:36:01.066 UTC, sha256:img6ecTu)
+  - reports/2026-12-17_1535_hiku05/player-log-tail.txt (was <missing>; now 145835 B, mtime 2026-12-17 04:36:01.074 UTC, sha256:ewPSoGsJ)
+  - reports/2026-12-17_1535_hiku05/report.md (was <missing>; now 2753 B, mtime 2026-12-17 04:36:01.075 UTC, sha256:xYhlcOB1)
+  - reports/2026-12-17_1535_hiku05/screenshot.png (was <missing>; now 128860 B, mtime 2026-12-17 04:36:01.074 UTC, sha256:eGW0iuyW)
+  - reports/2026-12-17_1535_hiku05/snapshot.txt (was <missing>; now 38527 B, mtime 2026-12-17 04:36:01.068 UTC, sha256:zkcKTYNd)]]></message>
+        <stack-trace><![CDATA[--TearDown
+  at NUnit.Framework.Assert.Inconclusive (System.String message, System.Object[] args) [0x00022] in <f577cd9686154d6ab10efd7e65e64366>:0 
+  at NUnit.Framework.Assert.Inconclusive (System.String message) [0x00000] in <f577cd9686154d6ab10efd7e65e64366>:0 
+  at RealDataIsolation.AssertUnchanged (System.String headline, System.String liveHeadline, System.Collections.Generic.Dictionary`2[TKey,TValue] before, System.Collections.Generic.Dictionary`2[TKey,TValue] after, System.DateTime sinceUtc) [0x0001f] in /data/projects/ffx-unity-wt/results-open-glass/unity/FFXUnity/Assets/FFXU/Tests/EditMode/RealDataIsolation.cs:144 
+  at RealDataIsolation.OneTimeTearDown () [0x0004c] in /data/projects/ffx-unity-wt/results-open-glass/unity/FFXUnity/Assets/FFXU/Tests/EditMode/RealDataIsolation.cs:128 
+  at (wrapper managed-to-native) System.Reflection.RuntimeMethodInfo.InternalInvoke(System.Reflection.RuntimeMethodInfo,object,object[],System.Exception&)
+  at System.Reflection.RuntimeMethodInfo.Invoke (System.Object obj, System.Reflection.BindingFlags invokeAttr, System.Reflection.Binder binder, System.Object[] parameters, System.Globalization.CultureInfo culture) [0x0006a] in <239c1f78a64c42c29c04241c777f1859>:0 ]]></stack-trace>
+      </failure>
+      <test-suite type="TestSuite" id="7433" name="FFXU" fullname="FFXU" runstate="Runnable" testcasecount="5477" result="Failed" site="Child" start-time="2026-12-17 04:36:05Z" end-time="2026-12-17 04:36:06Z" duration="0.787829" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <failure>
+          <message><![CDATA[One or more child tests had errors]]></message>
+        </failure>
+        <test-suite type="TestSuite" id="7434" name="Tests" fullname="FFXU.Tests" runstate="Runnable" testcasecount="5477" result="Failed" site="Child" start-time="2026-12-17 04:36:05Z" end-time="2026-12-17 04:36:06Z" duration="0.776214" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <failure>
+            <message><![CDATA[One or more child tests had errors]]></message>
+          </failure>
+          <test-suite type="TestSuite" id="7435" name="EditMode" fullname="FFXU.Tests.EditMode" runstate="Runnable" testcasecount="2092" result="Failed" site="Child" start-time="2026-12-17 04:36:05Z" end-time="2026-12-17 04:36:06Z" duration="0.748428" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <failure>
+              <message><![CDATA[One or more child tests had errors]]></message>
+            </failure>
+            <test-suite type="TestFixture" id="5238" name="BattleEndGearExchangeTests" fullname="FFXU.Tests.EditMode.BattleEndGearExchangeTests" classname="FFXU.Tests.EditMode.BattleEndGearExchangeTests" runstate="Runnable" testcasecount="44" result="Failed" site="Child" start-time="2026-12-17 04:36:05Z" end-time="2026-12-17 04:36:06Z" duration="0.731981" total="1" passed="0" failed="1" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <failure>
+                <message><![CDATA[One or more child tests had errors]]></message>
+              </failure>
+              <test-case id="5288" name="ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText" fullname="FFXU.Tests.EditMode.BattleEndGearExchangeTests.ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText" methodname="ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText" classname="FFXU.Tests.EditMode.BattleEndGearExchangeTests" runstate="Runnable" seed="830491477" result="Failed" start-time="2026-12-17 04:36:05Z" end-time="2026-12-17 04:36:06Z" duration="0.719245" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <failure>
+                  <message><![CDATA[  the glass fades down by at most one close-fade step (was 1.000, now 0.218, allowed 0.135)
+  Expected: less than or equal to 0.13500002f
+  But was:  0.782347083f
+]]></message>
+                  <stack-trace><![CDATA[at FFXU.Tests.EditMode.BattleEndGearExchangeTests.ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText () [0x001b8] in /data/projects/ffx-unity-wt/results-open-glass/unity/FFXUnity/Assets/FFXU/Tests/EditMode/BattleEndGearExchangeTests.cs:2027
+]]></stack-trace>
+                </failure>
+                <output><![CDATA[Saving results to: TestResults.xml
+]]></output>
+              </test-case>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

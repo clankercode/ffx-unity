@@ -626,6 +626,7 @@ namespace FFXU.Modding
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
                 LightningEvent();
+                MagicUrnEvent();
                 RonsoEvents(battleStarted);
                 CaptureEvents();
                 RegionEvents();
@@ -746,6 +747,22 @@ namespace FFXU.Modding
             _lightKnown = l.LightningKnown; _lightStrikes = l.LightningStrikes; _lightDodged = l.LightningDodged;
             _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
             _host.Fire(ModEvent.Lightning);
+        }
+
+        // API 46 (lane B516): `magic_urn` fires when the urn battle's read (known/scene/pick/outcome) changes, so the
+        // Magic Urn helper does no per-update Lua work (0 B of GC a frame while it waits).
+        private bool _urnKnown;
+        private uint _urnScene;
+        private int _urnPick = -1, _urnOutcome = -1;
+        private uint _urnHitMask;
+        private void MagicUrnEvent()
+        {
+            var u = _state;
+            if (u.MagicUrnKnown == _urnKnown && u.MagicUrnScene == _urnScene && u.MagicUrnPick == _urnPick
+                && u.MagicUrnOutcome == _urnOutcome && u.MagicUrnHitMask == _urnHitMask) return;
+            _urnKnown = u.MagicUrnKnown; _urnScene = u.MagicUrnScene; _urnPick = u.MagicUrnPick; _urnOutcome = u.MagicUrnOutcome;
+            _urnHitMask = u.MagicUrnHitMask;
+            _host.Fire(ModEvent.MagicUrn);
         }
 
         // API 10 (lane B270): `rage_learnt(command_id)` and `enemies_changed` via RonsoTracker (zero GC per update).
@@ -1006,6 +1023,26 @@ namespace FFXU.Modding
             CaptureRead(game);
             RegionRead(game);
             _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
+            // API 46 (lane B516): the Magic Urn battles' shared pick and outcome, read live only in the urn formations
+            // while a running mod asks for API 46; nowhere else does an urn exist
+            if (w.Battle && RunningApi(46))
+            {
+                var urn = game.MagicUrn();
+                _state.MagicUrnKnown = urn.Known != 0;
+                _state.MagicUrnScene = urn.Scene;
+                _state.MagicUrnPick = urn.Pick;
+                _state.MagicUrnOutcome = urn.Outcome;
+                _state.MagicUrnHitMask = urn.HitMask;
+            }
+            else if (_state.MagicUrnKnown || _state.MagicUrnScene != 0 || _state.MagicUrnPick != 0 || _state.MagicUrnOutcome != 0
+                || _state.MagicUrnHitMask != 0)
+            {
+                _state.MagicUrnKnown = false;
+                _state.MagicUrnScene = 0;
+                _state.MagicUrnPick = 0;
+                _state.MagicUrnOutcome = 0;
+                _state.MagicUrnHitMask = 0;
+            }
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -2689,7 +2726,7 @@ namespace FFXU.Modding
             return game.ReadJechtSphereProgress(out taken, out total, out mask, out tenth);
         }
 
-        // ---- API 44 (lane B400, completionist): the save's completion bytes and the NavMap's selection --------------
+        // ---- API 49 (lane B400, completionist): the save's completion bytes and the NavMap's selection --------------
 
         public bool ReadCompletion(byte[] record)
         {
