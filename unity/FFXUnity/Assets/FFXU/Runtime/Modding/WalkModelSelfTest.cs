@@ -32,7 +32,9 @@ namespace FFXU.Modding
     /// cabin): Yuna in her wedding dress (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each
     /// frame logs how far the leader really moved and how far the dress's draped chains swing from hanging; a run is
     /// "blocked" while the stick is held and the leader moves under 15% of its free speed. <c>--walk-wall-max=DEG</c>
-    /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip.</item>
+    /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip;
+    /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
+    /// (0.3 walks, 1 runs) and <c>--walk-rest=S</c> stands S seconds after each direction (idle).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -112,6 +114,22 @@ namespace FFXU.Modding
         }
 
         // ---- waiting ----
+
+        /// <summary>Asks for the room jump, again for up to 10 s while the game turns it down (a room still settling, a
+        /// script holding the field); fails with the game's reason.</summary>
+        private IEnumerator Jump(GameHost host)
+        {
+            _waitOk = false;
+            string why = "";
+            for (double end = Time.realtimeSinceStartupAsDouble + 10; ;)
+            {
+                if (host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { _waitOk = true; yield break; }
+                why = host.Game.LastError;
+                if (Time.realtimeSinceStartupAsDouble > end) break;
+                for (double next = Time.realtimeSinceStartupAsDouble + .25; Time.realtimeSinceStartupAsDouble < next;) yield return null;
+            }
+            Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}");
+        }
 
         /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
         private IEnumerator Until(Func<bool> ok, double seconds, string what)
@@ -293,7 +311,8 @@ namespace FFXU.Modding
                 LiveLook.Classic, false) ?? "?"), 10, "auron drawn before the room change");
             if (!_waitOk) yield break;
             int fromMap = host.View.Current!.World.Map;
-            if (!host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused"); yield break; }
+            yield return Jump(host);
+            if (!_waitOk) yield break;
             yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
             if (!_waitOk) yield break;
             string room2 = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
@@ -329,13 +348,15 @@ namespace FFXU.Modding
             LiveLook.Set(false, "selftest-walk-model");
             if (GameSettings.Arg("walk-jump") is { Length: > 0 } && host.View.Current!.World.Map != _jumpMap)
             {
-                if (!host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused"); yield break; }
+                yield return Jump(host);
+                if (!_waitOk) yield break;
                 yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
                 if (!_waitOk) yield break;
             }
-            if (!Choose("yuna-wedding")) { Finish(false, "cannot choose yuna-wedding"); yield break; }
+            string choice = GameSettings.Arg("walk-choice") is { Length: > 0 } c ? c.Trim().ToLowerInvariant() : "yuna-wedding";
+            if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
             string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
-            yield return Until(() => DrawnAs(want), 15, $"yuna-wedding drawn as {want}");
+            yield return Until(() => DrawnAs(want), 15, $"{choice} drawn as {want}");
             if (!_waitOk) yield break;
             for (double settle = Time.realtimeSinceStartupAsDouble + 1.5; Time.realtimeSinceStartupAsDouble < settle;) yield return null;
             Debug.Log("ffx selftest walk-model: wall: " + Describe() + "; cloth:" + ClothSources());
@@ -351,6 +372,8 @@ namespace FFXU.Modding
                 clip = new Runtime.UI.Battle.Overdrive.FrameClip(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), 2400);
             }
             var world = StateView3D.Instance!;
+            float strength = Mathf.Clamp(GameSettings.Float("walk-stick", 1f), 0.05f, 1f);
+            double rest = Mathf.Clamp(GameSettings.Float("walk-rest", 0.8f), 0.2f, 10f);
             var dirs = new[] { ("up", new Vector2(0, 1)), ("right", new Vector2(1, 0)), ("down", new Vector2(0, -1)), ("left", new Vector2(-1, 0)) };
             float worstBlocked = 0f;
             try
@@ -361,7 +384,7 @@ namespace FFXU.Modding
                     float freeSpeed = 0f, travelled = 0f;
                     Vector3 last = Leader()?.Position ?? Vector3.zero;
                     double end = Time.realtimeSinceStartupAsDouble + 2.5;
-                    GameInput.SyntheticStick = stick;
+                    GameInput.SyntheticStick = stick * strength;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
                         if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
@@ -378,7 +401,7 @@ namespace FFXU.Modding
                         if (freeSpeed > 0f && speed < freeSpeed * 0.15f) blocked.Add(angle); else free.Add(angle);
                     }
                     GameInput.SyntheticStick = Vector2.zero;
-                    for (double rest = Time.realtimeSinceStartupAsDouble + 0.8; Time.realtimeSinceStartupAsDouble < rest;)
+                    for (double still = Time.realtimeSinceStartupAsDouble + rest; Time.realtimeSinceStartupAsDouble < still;)
                     {
                         if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
                         else yield return null;
