@@ -343,6 +343,49 @@ namespace FFXU.Tests
             Assert.That(_services.Logged, Has.None.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "save-editor" && l.Error), "the window logged an error");
         }
 
+        [Test]
+        public void GearClicksBeforeARedrawActOnTheDrawnSlot()
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickCard(win, CardsIndex(win), 1); // the weapon (slot 0): edit view, ability slot 1 drawn
+            Settle();
+
+            // The clear button: pick ability slot 2 — its on_click sets the live index and queues the redraw as a
+            // next-frame task, so the window still shows slot 1's button when the stale press lands — then click it.
+            _host.ClickTab(win, FindStrip(win, "2"), "2");
+            int clear = -1;
+            for (int i = 0; i < win.Items.Count; i++)
+                if (win.Items[i].Kind == ModItemKind.Button && win.Items[i].Text != null && win.Items[i].Text.Contains("Clear")) clear = i;
+            Assert.That(clear, Is.GreaterThanOrEqualTo(0), "the clear button");
+            _host.Click(win, clear);
+            Assert.That(_services.Applied.Count, Is.EqualTo(1));
+            Assert.That(_services.Applied[0], Is.EqualTo("{\"op\":\"clear_gear_ability\",\"slot\":0,\"index\":1}"),
+                "the clear button was drawn for ability slot 1");
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"clear_gear_ability\",\"slot\":0,\"name_record\":17,\"armor\":false,\"index\":1," +
+                "\"ability_before\":32768,\"ability_after\":255,\"changed\":true,\"slots\":2,\"used\":1,\"abilities\":[0,0,255,255]," +
+                "\"equipped_by\":0,\"wearers\":[],\"rebuilt\":[]}";
+            _host.PollCheats();
+            Settle();
+
+            // The ability cards: the redraw above showed slot 2 (the live index); pick slot 1, then click the
+            // still-shown slot-2 card — it must edit slot 2, the slot its cards were drawn for.
+            int cards = CardsIndex(win);
+            Assert.That(win.Items[cards].Cards[0].Badge, Does.Not.EqualTo("In slot"), "slot 2 is empty, so no card is marked");
+            _host.ClickTab(win, FindStrip(win, "1"), "1");
+            int applied = _services.Applied.Count;
+            _host.ClickCard(win, cards, 1);
+            Assert.That(_services.Applied.Count, Is.EqualTo(applied + 1));
+            Assert.That(_services.Applied[applied], Is.EqualTo("{\"op\":\"set_gear_ability\",\"slot\":0,\"index\":2,\"ability\":32768}"),
+                "the card was drawn for ability slot 2");
+            Assert.That(_services.Logged, Has.None.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "save-editor" && l.Error), SaveEditorLogs());
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private string SaveEditorLogs()
