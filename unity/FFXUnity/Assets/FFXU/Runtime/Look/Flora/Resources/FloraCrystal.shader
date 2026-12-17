@@ -100,8 +100,8 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float3 here = saturate(b.light.rgb);
         float level = saturate(_FoliageLight.w + .35);
         float glint = pow(saturate(dot(reflect(eye, n), L)), 24.0) * (.55 + .45 * sin(t * (180 * FOLIAGE_W) + ph * 3.0));
-        float edge = 1 - abs(dot(n, eye));
-        float rim = pow(edge, 2.5);
+        // |dot| of two unit vectors can round past 1, and pow of a negative is NaN (review B404)
+        float rim = pow(saturate(1 - abs(dot(n, eye))), 2.5);
         float back = pow(saturate(dot(eye, L)), 3.0) * 1.2 + pow(saturate(dot(eye, L) * .55 + .45), 2.0) * .35;
         float breath = .8 + .2 * sin(t * (64 * FOLIAGE_W) + ph * 2.0);
         float3 glowColour = _SkinGlow.rgb * (textured ? 1.0 : tone / max(_SkinMean.rgb, .03));

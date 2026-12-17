@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.RoomMap;
 using NUnit.Framework;
@@ -433,6 +435,36 @@ namespace FFXU.Tests.EditMode
             int level = Count(0f), below = Count(-100f);
             Assert.Greater(below, 0, "the lower floor still has some");
             Assert.Less(below, level * .6f, "but far less than the path's level");
+        }
+
+        /// <summary>
+        /// Review B404: HLSL's pow(x, y) is exp2(y * log2(x)), NaN for any x below 0, and a NaN pixel spreads through
+        /// MSAA, SSAO and bloom. The crystal rim took pow(1 - abs(dot(n, eye)), 2.5): two unit vectors whose dot rounds a
+        /// hair past 1 give a negative base. Every pow in the crystal shader takes a clamped base.
+        /// </summary>
+        [Test]
+        public void EveryPowInTheCrystalShaderTakesAClampedBase()
+        {
+            string path = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "Resources", "FloraCrystal.shader");
+            string src = File.ReadAllText(path);
+            var unclamped = new List<string>();
+            int count = 0;
+            foreach (Match m in Regex.Matches(src, @"\bpow\s*\("))
+            {
+                int i = m.Index + m.Length, depth = 0, start = i;
+                for (; i < src.Length; i++)
+                {
+                    char c = src[i];
+                    if (c == '(') depth++;
+                    else if (c == ')') { if (depth == 0) break; depth--; }
+                    else if (c == ',' && depth == 0) break;
+                }
+                string bas = src.Substring(start, i - start).Trim();
+                count++;
+                if (!Regex.IsMatch(bas, @"^(?:saturate|max)\s*\(")) unclamped.Add(bas);
+            }
+            Assert.That(count, Is.GreaterThan(2), "the crystal shader's pows were read");
+            Assert.That(unclamped, Is.Empty, "a pow base that can fall below 0 gives NaN: wrap it in saturate() or max(0, ...)");
         }
     }
 }
