@@ -48,7 +48,7 @@ namespace FFXU.Runtime
 
         // ---- lane B502: the KO-then-summon-then-return path (--selftest-aeon-ko=body) ----
         private bool _body;
-        private enum BodyStep { Field, Menu, KnockOut, Settled, Summon, Aeon, Dismiss, Return, Done }
+        private enum BodyStep { Field, Menu, KnockOut, Settled, Heal, Summon, Aeon, Dismiss, Return, Done }
         private BodyStep _bStep;
         private int _victim = -1, _hits, _dismissPresses;
         private double _bSince, _bNextLog, _bNextTap, _bAimedAt;
@@ -515,7 +515,44 @@ namespace FFXU.Runtime
                     BodyLog(s, world, director, "settled");
                     _bRest = rig.Hips(1);
                     if (!_bKoShot) { _bKoShot = true; BodyShot("aeon-ko-body-1-ko", s); }
-                    _bStep = BodyStep.Summon; _bSince = now;
+                    _bStep = BodyStep.Heal; _bSince = now; _bMenuSeen = "";
+                    break;
+                }
+                case BodyStep.Heal:
+                {
+                    // B502 round 5: the summoner (Yuna, devsave 12) sat at 11 hp and the fiends killed her in the
+                    // window after the dismissal, so the party never came back and the run could not PASS. Heal her
+                    // with Cure first: with the other two members KO'd, every player turn here is hers.
+                    if (!s.World.Battle || m.BattleEnd.Open) { _bSince = now; break; }
+                    if (BattlerOf(s, 1) is not { Dead: false } yuna || yuna.Hp <= 0)
+                    { Finish(false, $"Yuna is down before the summon ({PartyLine(s)})"); return; }
+                    if (yuna.Hp * 2 >= yuna.MaxHp)
+                    {
+                        Debug.Log($"ffx selftest aeon-ko: body: Yuna healed enough ({yuna.Hp}/{yuna.MaxHp}) at update {s.Update}, summoning");
+                        _bStep = BodyStep.Summon; _bSince = now; _menuSeen = "";
+                        break;
+                    }
+                    if (now - _bSince > 90) { Finish(false, $"Yuna was not healed within 90 s ({PartyLine(s)}, menu {_bMenuSeen})"); return; }
+                    if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 2); _bNextTap = now + 0.45; } break; } // deliberate-retap: Confirm clears whatever dialogue is up
+                    if (m.BattleTarget.Open)
+                    {
+                        if (now - _bAimedAt > 1.5 && BattleData.Shared.PickTarget is { } pick) { pick(1, true); _bAimedAt = now; }
+                        break;
+                    }
+                    if (Ui.Instance is not { } ui || !ui.Battle.PanelOpen || m.BattleWindow == 0
+                        || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
+                    if (now < _bNextTap) break;
+                    int wanted = Row(m, m.BattleDepth == 0 ? "Magic" : "Cure");
+                    if (wanted < 0 && m.BattleDepth > 0) wanted = 0; // the spell list: Cure is the first white spell
+                    if (wanted < 0) { _bNextTap = now + 0.5; break; }
+                    int press = m.BattleCursor == wanted ? Confirm : m.BattleCursor < wanted ? Down : Up;
+                    string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
+                    if (seen != _bMenuSeen) Debug.Log($"ffx selftest aeon-ko: body: heal menu: {seen} (want row {wanted})");
+                    bool settled = seen == _bMenuSeen;
+                    _bMenuSeen = seen;
+                    _bNextTap = now + 0.45;
+                    if (press == Confirm && !settled) break;
+                    host.TapUpdates(press, 2);
                     break;
                 }
                 case BodyStep.Summon:
