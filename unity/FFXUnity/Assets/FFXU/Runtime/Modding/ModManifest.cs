@@ -19,7 +19,7 @@ namespace FFXU.Modding
         // 38 B483 (walk-model-mod), 39 B484 (save-editor-2), 40 B487 (mod-authors), 41 B473 (mods-requests-2: the region's arena fiends),
         // 42 B485 (jecht-sphere-ten: the story's sphere, the list row), 43-45 other lanes (B400 completionist, B517
         // soundtrack-toggle ...), 46 B516 (magic-urn-helper: the Magic Urn battles' live pick and outcome).
-        public const int CurrentApi = 46;
+        public const int CurrentApi = 47;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
