@@ -1,0 +1,84 @@
+// FFXU (lane B514, walk-model-yuna): the walk floor of the painted 2D room on screen, for what must stand on it. A 2D
+// room has no floor mesh of its own (the painting shows one), so cloth hung from a character fell through it: the
+// wedding dress's train hung below the floor in hiku02 (owner report 1617). The rebuilt room publishes its shown scene's
+// walkable triangles here while it draws; cloth asks for the floor plane under a character once a frame and keeps its
+// joints above it. Zero allocations per query.
+#nullable enable
+using UnityEngine;
+
+namespace FFXU.Runtime.Rooms3D
+{
+    internal static class WalkFloor
+    {
+        /// <summary>A floor this far above a point (world units) still counts as under it (a foot sunk into a step).</summary>
+        internal const float StepUp = 1.5f;
+        /// <summary>The before picture (<c>--no-under-floor</c>): no floor for cloth and no under-floor depth.</summary>
+        internal static bool Off => _off ??= GameSettings.Flag("no-under-floor");
+        private static bool? _off;
+
+        private static object? _owner;
+        private static Vector3[] _tris = System.Array.Empty<Vector3>();
+        private static int _count;
+
+        /// <summary>Whether a floor is published (a rebuilt 2D room is drawing).</summary>
+        internal static bool Active => _owner != null && _count > 0;
+        /// <summary>Changes whenever another floor is published or the floor is withdrawn (chains restart their contact).</summary>
+        internal static int Version { get; private set; }
+
+        /// <summary>Publishes <paramref name="tris"/> (three corners a triangle, world space) for <paramref name="owner"/>.</summary>
+        internal static void Set(object owner, Vector3[] tris, int count)
+        {
+            if (ReferenceEquals(_owner, owner) && ReferenceEquals(_tris, tris) && _count == count) return;
+            _owner = owner;
+            _tris = tris;
+            _count = count;
+            Version++;
+        }
+
+        /// <summary>Withdraws the floor if <paramref name="owner"/> published it.</summary>
+        internal static void Clear(object owner)
+        {
+            if (!ReferenceEquals(_owner, owner)) return;
+            _owner = null;
+            _tris = System.Array.Empty<Vector3>();
+            _count = 0;
+            Version++;
+        }
+
+        internal static void ResetForTest()
+        {
+            _owner = null;
+            _tris = System.Array.Empty<Vector3>();
+            _count = 0;
+            _off = null;
+            Version++;
+        }
+
+        /// <summary>
+        /// The plane of the floor triangle under <paramref name="at"/>: the highest one no more than <see cref="StepUp"/>
+        /// above it (so a balcony overhead is not the floor). False with no floor or none under the point.
+        /// </summary>
+        internal static bool TryPlaneUnder(Vector3 at, out Plane plane)
+        {
+            plane = default;
+            if (!Active) return false;
+            float best = float.NegativeInfinity;
+            int hit = -1;
+            float top = at.y + StepUp;
+            for (int i = 0; i + 2 < _count; i += 3)
+            {
+                Vector3 a = _tris[i], b = _tris[i + 1], c = _tris[i + 2];
+                if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(a, b, c, at.x, at.z, out float y)) continue;
+                if (y > top || y <= best) continue;
+                best = y;
+                hit = i;
+            }
+            if (hit < 0) return false;
+            Vector3 n = Vector3.Cross(_tris[hit + 1] - _tris[hit], _tris[hit + 2] - _tris[hit]);
+            if (n.y < 0f) n = -n;
+            if (n.sqrMagnitude < 1e-12f) return false;
+            plane = new Plane(n.normalized, _tris[hit]);
+            return true;
+        }
+    }
+}

@@ -28,6 +28,15 @@ namespace FFXU.Modding
     /// <item><c>cutscene</c> (a save that opens on a scene, e.g. 71 in Bevelle; 6 and 15 give control at once): with
     /// Auron chosen the leader must never be drawn as Auron while the player has had no control, and the choice must
     /// come once control does (pictures <c>cutscene-*.png</c>).</item>
+    /// <item><c>wall</c> (lane B514; a save with control, e.g. 67 on the airship, and <c>--walk-jump=375,1</c>, the
+    /// cabin): Yuna in her wedding dress (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each
+    /// frame logs how far the leader really moved and how far the dress's draped chains swing from hanging; a run is
+    /// "blocked" while the stick is held and the leader moves under 15% of its free speed (<see cref="WallRunMeter"/>: a
+    /// snap faster than any run is skipped, and a direction that covers under 2 units fails). <c>--walk-wall-max=DEG</c>
+    /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip;
+    /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
+    /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
+    /// stands S seconds after each direction (idle).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -97,16 +106,46 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
-            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : Unknown());
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : Unknown());
         }
 
         private IEnumerator Unknown()
         {
-            Finish(false, $"unknown mode '{_mode}' (use walk or cutscene)");
+            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene or wall)");
             yield break;
         }
 
         // ---- waiting ----
+
+        /// <summary>Asks for the room jump, again for up to 10 s while the game turns it down (a room still settling, a
+        /// script holding the field), and again (up to 4 times) when a queued jump has not left the room 8 s later (on
+        /// the airship, save 67, the cabin's own script sometimes drops it); fails with the game's reason.</summary>
+        private IEnumerator Jump(GameHost host)
+        {
+            _waitOk = false;
+            int from = host.View.Current?.World.Map ?? -1;
+            string why = "";
+            for (int ask = 1; ask <= 4; ask++)
+            {
+                bool queued = false;
+                for (double end = Time.realtimeSinceStartupAsDouble + 10; ;)
+                {
+                    if (host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { queued = true; break; }
+                    why = host.Game.LastError;
+                    if (Time.realtimeSinceStartupAsDouble > end) break;
+                    for (double next = Time.realtimeSinceStartupAsDouble + .25; Time.realtimeSinceStartupAsDouble < next;) yield return null;
+                }
+                if (!queued) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
+                for (double end = Time.realtimeSinceStartupAsDouble + 8; Time.realtimeSinceStartupAsDouble < end;)
+                {
+                    // A view gone (the loading screen) or another room: the game is leaving.
+                    if (host.View.Current is not { } now || now.World.Map != from) { _waitOk = true; yield break; }
+                    yield return null;
+                }
+                Debug.Log($"ffx selftest walk-model: the jump to room {_jumpMap} was queued but room {from} did not change in 8 s (ask {ask})");
+            }
+            Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed");
+        }
 
         /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
         private IEnumerator Until(Func<bool> ok, double seconds, string what)
@@ -288,7 +327,8 @@ namespace FFXU.Modding
                 LiveLook.Classic, false) ?? "?"), 10, "auron drawn before the room change");
             if (!_waitOk) yield break;
             int fromMap = host.View.Current!.World.Map;
-            if (!host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused"); yield break; }
+            yield return Jump(host);
+            if (!_waitOk) yield break;
             yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
             if (!_waitOk) yield break;
             string room2 = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
@@ -311,6 +351,143 @@ namespace FFXU.Modding
             yield return Shot("mod-off");
             _lines.Add("Story and mod off: Tidus back");
             Finish(true, string.Join("; ", _lines));
+        }
+
+        // ---- wall (lane B514) ----
+
+        private IEnumerator Wall(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            LiveLook.Set(false, "selftest-walk-model");
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 } && host.View.Current!.World.Map != _jumpMap)
+            {
+                yield return Jump(host);
+                if (!_waitOk) yield break;
+                yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
+                if (!_waitOk) yield break;
+            }
+            string choice = GameSettings.Arg("walk-choice") is { Length: > 0 } c ? c.Trim().ToLowerInvariant() : "yuna-wedding";
+            if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+            string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
+            yield return Until(() => DrawnAs(want), 15, $"{choice} drawn as {want}");
+            if (!_waitOk) yield break;
+            for (double settle = Time.realtimeSinceStartupAsDouble + 1.5; Time.realtimeSinceStartupAsDouble < settle;) yield return null;
+            Debug.Log("ffx selftest walk-model: wall: " + Describe() + "; cloth:" + ClothSources());
+
+            float max = GameSettings.Float("walk-wall-max", 0f);
+            string clipDir = GameSettings.Arg("walk-clip") ?? "";
+            Runtime.UI.Battle.Overdrive.FrameClip? clip = null;
+            int prevCap = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+            if (clipDir.Length > 0)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                clip = new Runtime.UI.Battle.Overdrive.FrameClip(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), 2400);
+            }
+            var world = StateView3D.Instance!;
+            float strength = Mathf.Clamp(GameSettings.Float("walk-stick", 1f), 0.05f, 1f);
+            double rest = Mathf.Clamp(GameSettings.Float("walk-rest", 0.8f), 0.2f, 10f);
+            var dirs = new[] { ("up", new Vector2(0, 1)), ("right", new Vector2(1, 0)), ("down", new Vector2(0, -1)), ("left", new Vector2(-1, 0)) };
+            float worstBlocked = 0f;
+            string? stuck = null;
+            try
+            {
+                foreach (var (name, stick) in dirs)
+                {
+                    var free = new List<float>(256); var blocked = new List<float>(256);
+                    var freeMean = new List<float>(256); var blockedMean = new List<float>(256);
+                    int floorFrames = 0;
+                    var meter = new WallRunMeter();
+                    Vector3 last = Leader()?.Position ?? Vector3.zero;
+                    double end = Time.realtimeSinceStartupAsDouble + 2.5;
+                    GameInput.SyntheticStick = stick * strength;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
+                        else yield return null;
+                        float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+                        Vector3 now = Leader()?.Position ?? last;
+                        Vector3 step = now - last; step.y = 0f;
+                        last = now;
+                        var kind = meter.Step(step.magnitude, dt);
+                        float angle = world.WalkerDrapeAngleDeg();
+                        if (angle < 0f || kind == WallRunMeter.Kind.Jump) continue;
+                        float mean = world.WalkerDrapeMeanDeg(out int onFloor);
+                        if (onFloor > 0) floorFrames++;
+                        if (kind == WallRunMeter.Kind.Blocked) { blocked.Add(angle); blockedMean.Add(mean); }
+                        else { free.Add(angle); freeMean.Add(mean); }
+                    }
+                    GameInput.SyntheticStick = Vector2.zero;
+                    for (double still = Time.realtimeSinceStartupAsDouble + rest; Time.realtimeSinceStartupAsDouble < still;)
+                    {
+                        if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
+                        else yield return null;
+                    }
+                    float worst = blocked.Count > 0 ? Max(blocked) : 0f;
+                    worstBlocked = Mathf.Max(worstBlocked, worst);
+                    string line = string.Format(CultureInfo.InvariantCulture,
+                        "wall {0}: travelled {1:0.0} units (top speed {2:0.0}/s); drape swing from hanging free frames {3} max {4:0.0} deg, "
+                        + "blocked frames {5} max {6:0.0} deg; mean over the links free {7:0.0} deg, blocked {8:0.0} deg (p95 {9:0.0}); "
+                        + "frames on the floor {10}; jumps skipped {11}", name, meter.Travelled, meter.FreeSpeed, free.Count,
+                        free.Count > 0 ? Max(free) : 0f, blocked.Count, worst, Average(freeMean), Average(blockedMean),
+                        P95(blockedMean), floorFrames, meter.Jumps);
+                    _lines.Add(line);
+                    Debug.Log("ffx selftest walk-model: " + line);
+                    if (!meter.Moved) stuck ??= name;
+                }
+            }
+            finally
+            {
+                GameInput.SyntheticStick = Vector2.zero;
+                if (clip != null)
+                {
+                    clip.Close();
+                    Application.targetFrameRate = prevCap;
+                    QualitySettings.vSyncCount = prevVsync;
+                }
+            }
+            if (clip != null)
+            {
+                double drain = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
+                Debug.Log($"ffx selftest walk-model: wall clip {clip.Frames} frames ({clip.Skipped} skipped) in {clipDir}");
+            }
+            yield return Shot("wall-end");
+            if (stuck != null)
+            {
+                Finish(false, string.Join("; ", _lines) + $": the leader never moved {WallRunMeter.MinTravel:0} units going {stuck} "
+                    + "(stick inside the dead zone, no control, or a wall at the start)");
+                yield break;
+            }
+            if (max > 0f && worstBlocked > max)
+            { Finish(false, string.Join("; ", _lines) + $": a blocked frame swung {worstBlocked:0.0} deg (limit {max:0.0})"); yield break; }
+            Finish(true, string.Join("; ", _lines));
+        }
+
+        private static float Average(List<float> values)
+        {
+            if (values.Count == 0) return 0f;
+            float sum = 0f;
+            foreach (float v in values) sum += v;
+            return sum / values.Count;
+        }
+
+        private static float P95(List<float> values)
+        {
+            if (values.Count == 0) return 0f;
+            var sorted = new List<float>(values);
+            sorted.Sort();
+            return sorted[Mathf.Min(sorted.Count - 1, (int)(sorted.Count * 0.95f))];
+        }
+
+        private static float Max(List<float> values)
+        {
+            float m = 0f;
+            foreach (var v in values) if (v > m) m = v;
+            return m;
         }
 
         // ---- cutscene ----
