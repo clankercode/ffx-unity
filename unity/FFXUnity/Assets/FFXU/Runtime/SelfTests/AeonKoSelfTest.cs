@@ -118,6 +118,11 @@ namespace FFXU.Runtime
             _expectFail = GameSettings.Flag("no-vfx-actors");
             _body = string.Equals(GameSettings.Arg("selftest-aeon-ko"), "body", StringComparison.OrdinalIgnoreCase);
             _victim = GameSettings.Int("aeon-ko-body-victim", -1);
+            // lane B519: where to carry the KO'd body before the summon (X,Z on the ground: on Yuna's summon run)
+            if (GameSettings.Arg("aeon-ko-body-place") is { } place && place.Split(',') is { Length: 2 } xz
+                && float.TryParse(xz[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float px)
+                && float.TryParse(xz[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float pz))
+                _placeAt = new Vector2(px, pz);
             _started = _since = Time.realtimeSinceStartupAsDouble;
             if (!_body) return;
             _progress = new SelfTestProgress("aeon-ko body");
@@ -603,6 +608,18 @@ namespace FFXU.Runtime
                         break;
                     }
                     if (now - _bSince < 2.5 || body.LastMotion > 3f) break;
+                    if (_placeAt is { } placeAt && !_placed)
+                    {
+                        // lane B519: no stage's formation puts a KO'd body on Yuna's summon run (each falls at its own slot,
+                        // beside her line), so the body is carried there lying, as it lay, and left to settle again
+                        _placed = true;
+                        var from = rig.Hips(1);
+                        var shift = new Vector3(placeAt.x - from.x, 0f, placeAt.y - from.z);
+                        Carry(body, rig, shift);
+                        Debug.Log($"ffx selftest aeon-ko: body: carried the body {Flat(shift):F1} from {Flat3(from)} to {Flat3(from + shift)} (--aeon-ko-body-place)");
+                        _bSince = now;
+                        break;
+                    }
                     BodyLog(s, world, director, "settled");
                     _bRest = rig.Hips(1);
                     _fallRoot = world.ActorRoot(body.Slot) is { } fellAt ? fellAt.position : _bRest;
@@ -986,6 +1003,31 @@ namespace FFXU.Runtime
         }
 
         private readonly HashSet<int> _runningNow = new HashSet<int>();
+        private Vector2? _placeAt;
+        private bool _placed;
+
+        /// <summary>
+        /// <c>--aeon-ko-body-place</c>: moves a lying body by <paramref name="shift"/> as it lies (every body's place in
+        /// PhysX, its transform and both drawn places), still, woken where it is drawn first; under water its float
+        /// anchor follows.
+        /// </summary>
+        private static void Carry(RagdollBody body, RagdollRig rig, Vector3 shift)
+        {
+            rig.Rouse();
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                ref var part = ref rig.Parts[b];
+                part.Body.position += shift;
+                part.Body.linearVelocity = Vector3.zero;
+                part.Body.angularVelocity = Vector3.zero;
+                part.At.position += shift;
+                part.Was += shift;
+                part.Now += shift;
+                part.Body.WakeUp();
+            }
+            body.Anchored = false;
+            body.Settled = false;
+        }
 
         private static string Flat3(Vector3 v) =>
             $"({v.x.ToString("F1", CultureInfo.InvariantCulture)}, {v.z.ToString("F1", CultureInfo.InvariantCulture)})";
