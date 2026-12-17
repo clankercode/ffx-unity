@@ -196,16 +196,18 @@ namespace FFXU.Modding
         // ---- The prepared frame's cost --------------------------------------------------------------------------------------
         //
         // The frame-time recorders report a few frames late (BossBarsHitchLine measures how many), so the prepared frame
-        // cannot be read off directly: the most main-thread work (minus its present waits) seen in the nine frames from
-        // the preparation's own is an upper bound for it, set beside the most in the twenty frames after those.
+        // cannot be read off directly. The probe keeps what the main-thread recorder gave for each of its first rows
+        // (work minus the present wait; a few frames behind), the length of the prepared frame and the eight after it
+        // (Time.unscaledDeltaTime of the next frame), and the most work of the twenty rows after those.
 
-        private const int ProbeEarlyFrames = 9, ProbeLaterFrames = 20;
+        private const int ProbeRows = 14, ProbeFrameLengths = 9, ProbeLaterFrames = 20;
 
         private struct PrepareProbe
         {
             internal ProfilerRecorder Work, Wait;
             internal int Ticks;
-            internal double Early, Later, GapMs, PlaceMs;
+            internal double[] Rows, FrameLengths;
+            internal double Later, PlaceMs;
             internal long Bytes;
             internal int Frame;
             internal string Text;
@@ -216,10 +218,12 @@ namespace FFXU.Modding
             if (!Application.isPlaying) return;
             _probe.Work = Recorder("CPU Main Thread Frame Time");
             _probe.Wait = Recorder("CPU Main Thread Present Wait Time");
-            _probe.Ticks = ProbeEarlyFrames + ProbeLaterFrames;
-            _probe.Early = -1;
+            _probe.Ticks = ProbeRows + ProbeLaterFrames;
+            _probe.Rows = new double[ProbeRows];
+            _probe.FrameLengths = new double[ProbeFrameLengths];
+            for (int i = 0; i < ProbeRows; i++) _probe.Rows[i] = -1;
+            for (int i = 0; i < ProbeFrameLengths; i++) _probe.FrameLengths[i] = -1;
             _probe.Later = -1;
-            _probe.GapMs = -1;
             _probe.PlaceMs = placeMs;
             _probe.Bytes = bytes;
             _probe.Frame = Time.frameCount;
@@ -229,28 +233,42 @@ namespace FFXU.Modding
         private void StepPrepareProbe()
         {
             if (_probe.Ticks <= 0) return;
-            int tick = ProbeEarlyFrames + ProbeLaterFrames - _probe.Ticks; // 0 on the frame after the preparation
-            if (tick == 0) _probe.GapMs = Time.unscaledDeltaTime * 1000.0; // the prepared frame's own length
+            int tick = ProbeRows + ProbeLaterFrames - _probe.Ticks; // 0 on the frame after the preparation
             double work = Ms(_probe.Work), wait = Ms(_probe.Wait);
             if (work > 0)
             {
                 double w = work - Math.Max(wait, 0);
-                if (tick < ProbeEarlyFrames) { if (w > _probe.Early) _probe.Early = w; }
+                if (tick < ProbeRows) _probe.Rows[tick] = w;
                 else if (w > _probe.Later) _probe.Later = w;
             }
+            if (tick < ProbeFrameLengths) _probe.FrameLengths[tick] = Time.unscaledDeltaTime * 1000.0; // frame tick - 1
             if (--_probe.Ticks > 0) return;
 
             var ci = CultureInfo.InvariantCulture;
             Debug.Log("ffx mod-hud: frame " + _probe.Frame.ToString(ci) + ": watermark label prepared: \"" + _probe.Text + "\": "
                 + _probe.PlaceMs.ToString("F2", ci) + " ms in the HUD's own code, " + BytesText(_probe.Bytes)
-                + "; main work at most " + MsText(_probe.Early) + " ms in the " + ProbeEarlyFrames.ToString(ci) + " frames from its own, then at most "
-                + MsText(_probe.Later) + " ms in the next " + ProbeLaterFrames.ToString(ci) + " (the frame recorders report late)");
+                + "; the main-thread recorder's next " + ProbeRows.ToString(ci) + " rows (a few frames behind): "
+                + ValuesText(_probe.Rows)
+                + "; the lengths of that frame and the " + (ProbeFrameLengths - 1).ToString(ci) + " after it: "
+                + ValuesText(_probe.FrameLengths)
+                + "; main work at most " + MsText(_probe.Later) + " ms in the " + ProbeLaterFrames.ToString(ci) + " rows after those");
             if (_probe.Work.Valid) _probe.Work.Dispose();
             if (_probe.Wait.Valid) _probe.Wait.Dispose();
             _probe = default;
         }
 
         private static string MsText(double ms) => ms < 0 ? "n/a" : ms.ToString("F1", CultureInfo.InvariantCulture);
+
+        private static string ValuesText(double[] values)
+        {
+            var sb = new System.Text.StringBuilder(values.Length * 8);
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (i > 0) sb.Append(' ');
+                sb.Append(MsText(values[i]));
+            }
+            return sb.ToString();
+        }
 
         private static string BytesText(long bytes) => bytes < 0 ? "n/a" : bytes.ToString(CultureInfo.InvariantCulture) + " B";
 
