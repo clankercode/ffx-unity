@@ -40,6 +40,11 @@ namespace FFXU.Runtime.UI.Battle
 
         private (int field, int group, int formation) _battle = (17, 0, 1);
         private string? _shotDir;
+        /// <summary>B536 review: the held records captured at the last auto-sale leg's exchange. Stage 08 reads
+        /// them from here (trimmed) when the live read is 0 — after the legs, the results are closed and
+        /// BattleEndHeldGear reads 0 by contract, and BattleView.GearCount is 0 too.</summary>
+        private byte[]? _heldAtExchangeBytes;
+        private int _heldAtExchangeCount = -1;
         private double _started, _limit;
         private bool _finished;
 
@@ -481,13 +486,25 @@ namespace FFXU.Runtime.UI.Battle
                 // items; only Equipment held and Equipment won stand. B536 review: a real exchange — the badge
                 // alone (state 0x20) with no held rows read never swaps the columns, so stage the live held list
                 // and a won piece, and require the non-empty Stolen card hidden while its rows still read.
-                var fightFull = new BattleEnd { Open = true, State = 0x20, GearFull = true, GearList = data.View.GearCount, Ap = new byte[4 * BattleView.MaxCharacters] };
+                // B536 review: after the auto-sale legs the results are closed, so the live held read and
+                // data.View.GearCount are both 0 by contract (0 while closed/not full) — that left stage 08 with
+                // the exchange badge but no held rows and no column swap (the badge+normal-layout page). Prefer
+                // the held records the last leg captured at its exchange; fall back to the live read when the
+                // legs did not run (or captured nothing).
+                byte[]? capturedHeld = _heldAtExchangeCount > 0 ? _heldAtExchangeBytes : null;
+                int stage08GearCount = capturedHeld != null ? _heldAtExchangeCount : data.View.GearCount;
+                var fightFull = new BattleEnd { Open = true, State = 0x20, GearFull = true, GearList = stage08GearCount, Ap = new byte[4 * BattleView.MaxCharacters] };
                 foreach (var row in fight.Rows) fightFull.Rows.Add(row);
-                var fullView = new BattleView { CharacterCount = BattleView.MaxCharacters, StolenCount = 3, GearCount = data.View.GearCount, GearKana = data.View.GearKana };
+                var fullView = new BattleView { CharacterCount = BattleView.MaxCharacters, StolenCount = 3, GearCount = stage08GearCount, GearKana = data.View.GearKana };
                 Array.Copy(data.View.Gear, fullView.Gear, Math.Min(data.View.Gear.Length, fullView.Gear.Length));
                 Array.Copy(fightView.Stolen, fullView.Stolen, fightView.Stolen.Length);
                 var heldRecBuf = new byte[WonGearCard.RecordBytes * 200];
                 int heldRecCount = game.BattleEndHeldGear(heldRecBuf);
+                if (heldRecCount == 0 && capturedHeld != null)
+                {
+                    Array.Copy(capturedHeld, heldRecBuf, Math.Min(capturedHeld.Length, heldRecBuf.Length));
+                    heldRecCount = _heldAtExchangeCount;
+                }
                 if (heldRecCount > 0)
                 {
                     var trimmed = new byte[heldRecCount * WonGearCard.RecordBytes];
@@ -607,6 +624,11 @@ namespace FFXU.Runtime.UI.Battle
             }
             int wonCountAtExchange = -1;
             var wonAtExchange = new byte[WonGearCard.RecordBytes * 6];
+            // B536 review: the held list reads only while the exchange is up (BattleEndHeldGear's contract:
+            // 0 while closed). Capture it at the exchange sighting, then compare field -> exchange -> after
+            // (the after-read above, on the close pass, must come from this capture, not a fresh closed read).
+            var heldAtExchangeBytes = new byte[WonGearCard.RecordBytes * 200];
+            int heldAtExchangeCount = -1;
             uint lastUpdate = 0;
             double lastProgress = Now(), nextTap = 0;
             bool boosters = false, sawResults = false;
@@ -637,6 +659,9 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     if (wonCountAtExchange < 0)
                     {
+                        heldAtExchangeCount = game.BattleEndHeldGear(heldAtExchangeBytes);
+                        _heldAtExchangeCount = heldAtExchangeCount;
+                        _heldAtExchangeBytes = heldAtExchangeBytes;
                         wonCountAtExchange = game.BattleEndGear(wonAtExchange);
                         for (int i = 0; i < wonCountAtExchange; i++)
                         {
@@ -691,12 +716,14 @@ namespace FFXU.Runtime.UI.Battle
                         if (!BattleData.Shared.EmptySkip.ExchangeSkipped)
                             problems.Add($"auto-sale remembered: results closed without the exchange skip (won={wonCountAtExchange})");
                         else Debug.Log($"ffx gear-exchange: auto-sale remembered: results taken through by the skip, left='{BattleData.Shared.EmptySkip.LeftBehindText ?? ""}' ({Now() - legStart:0.0} s)");
-                        var heldAfter = new byte[WonGearCard.RecordBytes * 200];
-                        int heldAfterCount = game.BattleEndHeldGear(heldAfter);
-                        bool same = heldAfterCount == heldBeforeCount;
+                        // B536 review: BattleEndHeldGear reads 0 once the results are closed (its contract), so
+                        // the held compare is field read vs the capture taken at the exchange sighting above —
+                        // the exchange left through the skip (ExchangeSkipped, nothing picked), so that capture
+                        // is the held state when the exchange ended.
+                        bool same = heldBeforeCount > 0 && heldAtExchangeCount == heldBeforeCount;
                         for (int i = 0; same && i < heldBeforeCount * WonGearCard.RecordBytes; i++)
-                            if (heldAfter[i] != heldBefore[i]) same = false;
-                        if (!same) problems.Add($"auto-sale remembered: held gear changed through the skipped exchange (before {heldBeforeCount}, after {heldAfterCount})");
+                            if (heldAtExchangeBytes[i] != heldBefore[i]) same = false;
+                        if (!same) problems.Add($"auto-sale remembered: held gear changed through the skipped exchange (field {heldBeforeCount}, at exchange {heldAtExchangeCount})");
                     }
                     break;
                 }
