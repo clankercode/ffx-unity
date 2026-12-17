@@ -157,14 +157,26 @@ namespace FFXU.Modding
             Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed");
         }
 
-        /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
+        /// <summary>
+        /// Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
+        /// While it waits, a battle runs: a random encounter mid-walk (Thunder Plains kami03) needs its
+        /// commands issued or it idles forever and the wait times out in the battle (seen 2026-12-18:
+        /// 120 s in <c>/btlmap/kami/kami00_a/</c>). Confirm taps drive the battle menus and dismiss its
+        /// results, as <c>EventBattle</c> does; taps only fire while the game is in a battle.
+        /// </summary>
         private IEnumerator Until(Func<bool> ok, double seconds, string what)
         {
             _waitOk = false;
             double end = Time.realtimeSinceStartupAsDouble + seconds;
+            double nextTap = 0;
             while (!ok())
             {
                 if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"waited {seconds:0} s for {what}: {Describe()}"); yield break; }
+                var host = GameHost.Instance;
+                var s = host?.View.Current;
+                if (host != null && s != null && s.World.Battle && Time.realtimeSinceStartupAsDouble > nextTap
+                    && SelfTestInput.TapIfIdle(host, 0x1c))
+                    nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
                 yield return null;
             }
             _waitOk = true;
@@ -291,7 +303,7 @@ namespace FFXU.Modding
                 foreach (var (value, member, outfit) in choices)
                 {
                     // a random encounter can still be running at a leg boundary (Thunder Plains kami03);
-                    // wait it out (the battle ends on its own commands) instead of failing on no leader.
+                    // wait it out (Until drives its menus with confirm taps) instead of failing on no leader.
                     yield return Until(FieldReady, 120, "the field again after a random encounter");
                     if (!_waitOk) yield break;
                     if (!Choose(value)) { Finish(false, $"the mod has no '{Row}' row to set to {value}"); yield break; }
