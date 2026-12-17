@@ -2234,7 +2234,8 @@ or over ssh on test-box; it carries no secrets and no paths outside the run fold
 reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
 A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
 removed after that stops the channel (a warning line in the player's log, nothing more is read),
-one that does not parse is dropped with a line in the same log, and a channel folder that is
+one without a valid id is dropped with a line in the same log (the other fields are read
+leniently: no code answers `null`), and a channel folder that is
 itself a symlink keeps the channel off. The client never writes over a request the player has not
 taken: an eval waits 30 s for it, then refuses and leaves it there; only `stop`'s quit request
 replaces one (after 5 s). It takes its reply and removes it on both hosts (on test-box a poll is one

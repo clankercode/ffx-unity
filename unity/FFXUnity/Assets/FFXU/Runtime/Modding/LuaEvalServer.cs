@@ -427,7 +427,15 @@ namespace FFXU.Modding
                     if (!safe.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) safe += ".png";
                     string path = Path.Combine(_dir, safe);
                     if (EvalChannelFiles.IsSymlink(path)) return "that path is a symlink: not written over";
-                    try { ScreenCapture.CaptureScreenshot(path); return null; }
+                    try
+                    {
+                        // The player writes the picture itself, under the process's umask (it lands 0664):
+                        // the file is made first, 0600 like every file of the channel, and written into.
+                        LuaEvalFiles.TryDelete(path);
+                        if (!EvalChannelFiles.WriteNew0600(path, Array.Empty<byte>())) return "the file could not be made";
+                        ScreenCapture.CaptureScreenshot(path);
+                        return null;
+                    }
                     catch (Exception e) { return "screenshot failed: " + e.Message; }
                 },
             };
