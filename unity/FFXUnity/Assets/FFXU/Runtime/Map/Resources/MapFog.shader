@@ -63,10 +63,11 @@ Shader "Hidden/FFXU/Map/Fog"
             float fogVis = MapFogVisibility(reveal);
             if (_MapFogDiag > .5)
             {
-                // census diagnosis: never discard; green = the shader's own rule says this fog is invisible,
-                // yellow = the reveal feather, blue = unrevealed ground (legitimate fog)
-                float3 tone = fogVis > .5 ? float3(0, .8, 0) : fogVis > .05 ? float3(.85, .85, 0) : float3(0, .15, .85);
-                o.colour = float4(tone, 1);
+                // census diagnosis: never discard. R = the shader's own reveal sample at the pixel's ground
+                // point (grey = revealed, dark = unrevealed), G/B = the grid-cell fracs of that ground xz
+                // (40-unit banding, so a displaced lookup shows as shifted bands); the census still runs so
+                // the leak mask's green (census-revealed ground under fog) can be compared pixel for pixel
+                o.colour = float4(saturate(reveal), frac(groundXZ.x / 40), frac(-groundXZ.y / 40), 1);
                 o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, _Side < .5 ? -(1 - fogVis) * .85 : -1);
                 return o;
             }
