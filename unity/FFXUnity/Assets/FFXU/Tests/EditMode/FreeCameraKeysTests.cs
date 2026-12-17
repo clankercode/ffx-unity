@@ -363,6 +363,32 @@ namespace FFXU.Tests
             finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
         }
 
+        /// <summary>
+        /// Review of lane B528: no refusal of F in a battle is silent. The controls on but the run started with
+        /// <c>--battle-free-camera=off</c>: refused, and the toast says that, not the setting (which is on).
+        /// </summary>
+        [Test]
+        public void FForcedOffForTheRunIsRefusedAndTold()
+        {
+            var (modes, host) = WiredModes();
+            UserSettings.Current.BattleCameras = true;
+            CameraModes.ForcedBattleFree = false;
+            try
+            {
+                Assert.That(CameraModes.BattleFreeAvailable, Is.False, "the command line wins for the run");
+                CameraNotice.ResetForTest();
+                modes.StepBattleFreeForTest(host, BattleSnapshot(), fPressed: true);
+                Assert.That(modes.BattleFree || modes.BattleControl, Is.False, "nothing was taken");
+                Assert.That(modes.Drawn, Is.EqualTo(CameraMode.Game), "the game's camera stays");
+                Assert.That(host.HoldAll, Is.False, "the input was not taken");
+                Assert.That(CameraNotice.Shown, Does.Contain("--battle-free-camera=off"),
+                    "the refusal says the run was started with it off: '" + CameraNotice.Shown + "'");
+                Assert.That(CameraNotice.Shown, Does.Not.Contain("Battle camera controls"),
+                    "the controls are on: their setting is not what refuses");
+            }
+            finally { CameraModes.ForcedBattleFree = null; UserSettings.Current.BattleCameras = false; CameraNotice.ResetForTest(); Unwire(); }
+        }
+
         /// <summary>Lane B528 item 3: the bar's Free button toggles exactly as F does, through the same seam.</summary>
         [Test]
         public void TheBarsFreeButtonTogglesAsFDoes()
