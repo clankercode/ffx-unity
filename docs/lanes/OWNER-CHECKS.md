@@ -3178,6 +3178,8 @@ Build: the first build with B502. In a battle, let a party member be KO'd (body 
 the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
 leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
 through the whole aeon fight (a design choice, not what the game does).
+Result (the owner, 2026-12-17): keep the body on the field through the aeon fight and let it react (Yuna's
+summon run kicks it, the aeon's landing and big attacks push it). Superseded by B519 ko-body-stays.
 
 ### 454. B505 slider-control: every Settings slider is easier to use
 Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
@@ -3185,6 +3187,27 @@ and the value jumps there, then drag; the knob is bigger and easier to grab, the
 filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
 (clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
 type into the field, not apply it.
+
+### 455. B517 soundtrack-toggle: switch Arranged / Original soundtrack from Settings
+Build: the first build with B517. Settings › Audio has a new row "Soundtrack: Arranged / Original" (the game's own
+config setting; it belongs to the save). Switch it in the field and mid-battle: the playing track stops and restarts on
+the other bank, as the game's own config menu does. Step it several times quickly: it settles on your last choice. On
+the title screen, opening, loading screens and movies the row is greyed with the reason.
+
+### 456. B508 sphere-autofill: Auto-fill on the Sphere Grid
+Build: the first build with B508. On the Sphere Grid, press Auto-fill (or G): a preview shows the route, the nodes it
+will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master, Clear, Return, Friend, Teleport, Warp,
+empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
+locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
+notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
+(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+
+### 457. B516 magic-urn-helper: which Magic Urn is right
+Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
+"Allow cheat mods" on). In the Cavern of the Stolen Fayth Magic Urn fights, a gold RIGHT badge sits over the one urn
+that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
+trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
+over the wrong urn, or if a Wrong! came from an urn that had the badge.
 
 ## Done
 
