@@ -11,8 +11,13 @@
 // span the room's full height, so from an oblique or top pose (omeg00, omeg01) their faces sit over revealed
 // ground far away in xz and painted right over the revealed corridor. The top also keeps the veil's everywhere
 // noise (no flat slab) at the veil's .85 strength, and the walls carry the same noisy fog shading, fading down.
-// Round 3: that ground-plane point comes from the pixel's NDC (see the Varyings note) — interpolating it
-// perspective-correctly buried the corridor at every oblique pose while the top pose looked right.
+// Round 3: that ground-plane point comes from the pixel's NDC. Interpolating the NDC perspective-correctly
+// buried the corridor at every oblique pose, and deriving it from TransformWorldToHClip was also wrong: the
+// offscreen pass sets the RAW projection as UNITY_MATRIX_VP while the rasterizer places pixels with the GPU
+// projection (a y flip apart on render targets), so the interpolated ndc came out y-mirrored against the
+// pixel it actually covered — right at top-down pitch by symmetry, tens of metres off at oblique pitches.
+// The fix (see Frag): the ndc comes from SV_POSITION and the shared _MapViewport, exactly as the census
+// self-test computes it, so shader and census can never disagree about where a pixel's ground is.
 Shader "Hidden/FFXU/Map/Fog"
 {
     Properties
@@ -34,19 +39,16 @@ Shader "Hidden/FFXU/Map/Fog"
         // volume draw without its discards, tinting every fragment by what its own ground lookup saw
         float _MapFogDiag;
         struct Attributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
-        // ndc must be noperspective: it is affine in screen space, so the default perspective-correct
-        // interpolation (which is affine in eye space) displaces it wherever clip.w varies across a triangle —
-        // a wall at an oblique pitch lands groundXZ tens of metres off and never discards over the corridor
-        // (round 3, found by the -diag tint: the shader's own ground lookup read unrevealed cells)
-        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; noperspective float2 ndc : TEXCOORD4; };
+        // the ground point needs no vertex-side varying: the fragment reconstructs its own ndc from
+        // SV_POSITION (the pixel's screen position) and the shared viewport, so it matches the census
+        // self-test's pixel formula exactly and never depends on a projection convention
+        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; };
         struct Targets { float4 colour : SV_Target0; float4 aux : SV_Target1; };
         Varyings Vert(Attributes i)
         {
             Varyings o;
             o.world = TransformObjectToWorld(i.p);
-            float4 clip = TransformWorldToHClip(o.world);
-            o.clip = clip;
-            o.ndc = clip.xy / (abs(clip.w) > 1e-5 ? clip.w : 1e-5);
+            o.clip = TransformWorldToHClip(o.world);
             o.normal = TransformObjectToWorldNormal(i.n);
             o.uv = i.uv;
             o.v = i.uv.y;
@@ -57,18 +59,35 @@ Shader "Hidden/FFXU/Map/Fog"
         {
             float3 mist = MapLinear(float3(.036, .088, .114)), edge = MapLinear(float3(.110, .215, .240));
             Targets o;
-            float3 gwp = mul((float3x3)_MapFogClipToPlane, float3(i.ndc, 1));
+            // the pixel's ndc, computed exactly the way the census self-test computes it (SV_POSITION is the
+            // pixel's own screen position; _MapViewport is the same rect both sides sample) — not from
+            // TransformWorldToHClip, whose raw projection is y-mirrored against the GPU projection the
+            // rasterizer actually places pixels with on render targets
+            float2 ndc = float2(2 * (i.clip.x - _MapViewport.x) / _MapViewport.z - 1,
+                                2 * (i.clip.y - _MapViewport.y) / _MapViewport.w - 1);
+            float3 gwp = mul((float3x3)_MapFogClipToPlane, float3(ndc, 1));
             float2 groundXZ = gwp.xy / (abs(gwp.z) > 1e-5 ? gwp.z : 1e-5);
             float reveal = MapFogReveal(groundXZ);
             float fogVis = MapFogVisibility(reveal);
             if (_MapFogDiag > .5)
             {
+                // diagnosis 4 (EditMode tests run -nographics, no MRT): the ndc proof rides on the colour
+                // target alone — R/G = the shader's own ndc, B = clip.w (a covered pixel has B > 0)
+                if (_MapFogDiag > 1.5)
+                {
+                    o.colour = float4(ndc, i.clip.w, 1);
+                    o.aux = float4(0, 0, 0, 0);
+                    return o;
+                }
                 // census diagnosis: never discard. R = the shader's own reveal sample at the pixel's ground
                 // point (grey = revealed, dark = unrevealed), G/B = the grid-cell fracs of that ground xz
                 // (40-unit banding, so a displaced lookup shows as shifted bands); the census still runs so
                 // the leak mask's green (census-revealed ground under fog) can be compared pixel for pixel
                 o.colour = float4(saturate(reveal), frac(groundXZ.x / 40), frac(-groundXZ.y / 40), 1);
-                o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, _Side < .5 ? -(1 - fogVis) * .85 : -1);
+                // diagnosis 3: the aux carries the shader's own interpolated ndc (raw, no clamp — the aux target
+                // is half float) plus clip.w; the census unprojects both through the SAME _MapFogClipToPlane it
+                // builds itself, so a shader/census ground disagreement is now attributable to the ndc alone
+                o.aux = float4(ndc, i.clip.w, _Side < .5 ? -(1 - fogVis) * .85 : -1);
                 return o;
             }
             if (_Side < .5)

@@ -996,6 +996,7 @@ namespace FFXU.Runtime.RoomMap
             // ray-plane crossing sampled (R) and that crossing's 40-unit cell fracs (G/B), the same encoding the
             // -diag fog tint uses, so shader-vs-census ground disagreement is visible pixel for pixel
             public string? SaveCross;
+            public bool Diag;
         }
 
         private IEnumerator FogWalls(MapView map, GameHost host, string dir, Func<bool> late)
@@ -1053,6 +1054,9 @@ namespace FFXU.Runtime.RoomMap
                         // not just -diag runs: the writer diagnosis needs the NORMAL pass's aux (a -diag
                         // frame's walls never discard, so they would trivially answer "wall wrote w=-1")
                         SaveCross = $"{dir}/{look}-{pose.Pitch:F0}-cross.png",
+                        // -diag aux r/g carry the shader's own reveal/fogVis (see MapFog.shader), so a diag
+                        // cross puts them in G/B instead of the ground-cell fracs
+                        Diag = dir.EndsWith("-diag"),
                     };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
@@ -1184,19 +1188,19 @@ namespace FFXU.Runtime.RoomMap
                     }
                 }
                 // one unprojection shared by the cross map and the burial branch, so both can never diverge
+                // (and the same FogGroundNdc/FogGroundPoint pair the fog volume's shader and the headless
+                // contract test run — see MapRenderer)
                 float CrossReveal(int i, out float gx, out float gy)
                 {
                     int x = i % scene.width, y = i / scene.width;
-                    float vx = (x + .5f - groundViewport.x) / groundViewport.width;
-                    float vy = (y + .5f - groundViewport.y) / groundViewport.height;
-                    var gwp = clipToGround.MultiplyVector(new Vector3(2f * vx - 1f, 2f * vy - 1f, 1f));
-                    float gz = Mathf.Abs(gwp.z) > 1e-5f ? gwp.z : 1e-5f;
-                    gx = gwp.x / gz; gy = gwp.y / gz;
+                    var g = MapRenderer.FogGroundPoint(MapRenderer.FogGroundNdc(x, y, groundViewport), clipToGround);
+                    gx = g.x; gy = g.y;
                     return CensusRevealSample(groundMask, groundN, groundBilinear, groundRect, gx, gy);
                 }
                 // lane B501 diagnosis 2: the cross PNG's alpha carries the normal-pass aux w (0 = -1, 255 = 0+),
                 // so the writer of a buried pixel (wall's -1 vs the top's -(1-fogVis)*.85 vs room >= 0) is readable
                 int greenLogged = 0; int wNeg1 = 0, wTop = 0, wOther = 0;
+                float lastGr = -1f, lastGwx = 0f, lastGwy = 0f;
                 for (int i = 0; i < px.Length; i++)
                 {
                     var c = px[i];
@@ -1213,8 +1217,9 @@ namespace FFXU.Runtime.RoomMap
                                 bool buried = true;
                                 if (groundReady)
                                 {
-                                    float gr = CrossReveal(i, out _, out _);
+                                    float gr = CrossReveal(i, out var gwx, out var gwy);
                                     buried = CensusBuried(a1[i].a, gr);
+                                    lastGr = gr; lastGwx = gwx; lastGwy = gwy;
                                 }
                                 if (buried)
                                 {
@@ -1228,7 +1233,19 @@ namespace FFXU.Runtime.RoomMap
                                     {
                                         greenLogged++;
                                         int gx = i % scene.width, gy = i / scene.width;
-                                        Debug.Log($"ffx map fog census: green ({gx},{gy}) w={w:0.000} depth={a1[i].b:0} censusDepth={a0[i].b:0}");
+                                        // a -diag run's aux r/g carry the shader's own interpolated ndc (a normal
+                                        // run's are the oct normal — noise here); unproject it through the SAME
+                                        // clipToGround the CPU twin uses, so a ground disagreement is the ndc's
+                                        string shaderGround = "";
+                                        if (groundReady)
+                                        {
+                                            var cn = MapRenderer.FogGroundNdc(gx, gy, groundViewport);
+                                            var sg = MapRenderer.FogGroundPoint(new Vector2(a1[i].r, a1[i].g), clipToGround);
+                                            shaderGround = $" shaderNdc=({a1[i].r:F4},{a1[i].g:F4}) censusNdc=({cn.x:F4},{cn.y:F4})"
+                                                + $" shaderGround=({sg.x:F1},{sg.y:F1})";
+                                        }
+                                        Debug.Log($"ffx map fog census: green ({gx},{gy}) w={w:0.000} depth={a1[i].b:0} censusDepth={a0[i].b:0}"
+                                            + $" ground=({lastGwx:F1},{lastGwy:F1}) gr={lastGr:F3}{shaderGround}");
                                     }
                                 }
                                 else if (mask != null) mask[i] = new Color32(0, 200, 200, 255); // fog over unrevealed ground: legitimate
@@ -1397,9 +1414,40 @@ namespace FFXU.Runtime.RoomMap
                 if (crossMask != null)
                 {
                     Debug.Log($"ffx map fog census: buried w writer: w=-1 (wall) {wNeg1}, w in (-.95,-.5] (top) {wTop}, other {wOther} of {hidden}");
+                    if (hidden > 0 && leaks == 0)
+                    {
+                        // the same mask-state ring the leak path dumps: the census pass and the normal pass
+                        // must have sampled the same mask build (version + hash) for the burial check to mean
+                        // "the shader read the same mask the CPU twin read"
+                        var (hSmooth, _, _, _) = renderer.FogMaskForChecks;
+                        uint hNow = 0;
+                        if (hSmooth != null) { hNow = 2166136261; for (int b = 0; b < hSmooth.Length; b++) hNow = (hNow ^ hSmooth[b]) * 16777619; }
+                        var hHist = MapRenderer.FogStateHistoryForChecks;
+                        var hNext = MapRenderer.FogStateNextForChecks;
+                        var hSt = new StringBuilder();
+                        for (int h = 0; h < hHist.Length; h++)
+                        {
+                            var e = hHist[(hNext + h) % hHist.Length];
+                            if (e.Version == 0 && e.Hash == 0) continue;
+                            hSt.Append($"\n  fog[{h}] {e.Kind} rect=({e.Rect.x:F1},{e.Rect.y:F1},{e.Rect.z:F6}) classic={e.Classic} on={e.Active} v={e.Version} hash={e.Hash:X8}");
+                        }
+                        Debug.Log($"ffx map fog census state (hidden):{hSt}\n  current smooth hash={hNow:X8}");
+                    }
                     for (int i = 0; i < crossMask.Length; i++)
                     {
                         float gr = CrossReveal(i, out var gx, out var gy);
+                        if (result.Diag)
+                        {
+                            // the diag frame's aux r/g are the shader's own ground-point mask uv at the
+                            // winning fragment (MapFog.shader), so R = CPU gr, G/B = shader ground uv,
+                            // A = the pass's w line up per pixel
+                            crossMask[i] = new Color32(
+                                (byte)(Mathf.Clamp01(gr) * 255f),
+                                (byte)(a1[i].r * 255f),
+                                (byte)(a1[i].g * 255f),
+                                (byte)(Mathf.Clamp01((a1[i].a + 1f) * .5f) * 255f));
+                            continue;
+                        }
                         float fx = gx * .025f, fy = -gy * .025f;
                         crossMask[i] = new Color32(
                             (byte)(Mathf.Clamp01(gr) * 255f),

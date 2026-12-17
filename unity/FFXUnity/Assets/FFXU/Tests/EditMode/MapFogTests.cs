@@ -9,6 +9,7 @@ using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
@@ -1102,6 +1103,181 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             }
+        }
+
+        [Test]
+        public void FogVolumeGroundNdcMatchesTheCensusPixelFormula()
+        {
+            // Lane B501 round 5: the volume derived its ground-point ndc from TransformWorldToHClip, but the
+            // offscreen pass sets the RAW projection as UNITY_MATRIX_VP while the rasterizer places pixels with
+            // the GPU projection — y-mirrored on render targets — so every wall sampled its MIRRORED pixel's
+            // ground and buried the revealed corridor at oblique poses (top-down hid the bug by symmetry).
+            // The shader must read its ndc from SV_POSITION and the shared _MapViewport, exactly the way
+            // MapSelfTest computes a census pixel's ndc; this render pins the two together, and it fails
+            // (y-mirrored) against the old TransformWorldToHClip ndc on this y-flip platform.
+            var shader = Shader.Find("Hidden/FFXU/Map/Fog") ?? throw new InvalidOperationException("Hidden/FFXU/Map/Fog shader missing");
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                Assert.Ignore("no graphics device (-nographics editor): the render needs real pixels; the " +
+                    "system-level fail-first evidence is the round-5 diag run, whose aux ndc was y-mirrored " +
+                    "against the census formula before the SV_POSITION fix");
+            const int w = 64, h = 48;
+            // a single colour target: -nographics gives this editor a null device that supports 1 render
+            // target, so diag mode 2 carries the ndc proof on the colour channels instead of the aux
+            var colour = new RenderTexture(w, h, 24, RenderTextureFormat.ARGBFloat) { name = "fogndc-colour" };
+            var readback = new Texture2D(w, h, TextureFormat.RGBAFloat, false);
+            var mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            mat.SetFloat("_Side", 1f);
+            var wall = new Mesh();
+            // a tall wall across the view at an oblique pitch, big enough that its rasterization spans dozens of pixels
+            wall.SetVertices(new[] { new Vector3(-400f, 0f, -60f), new Vector3(-400f, 400f, -60f), new Vector3(400f, 400f, -60f), new Vector3(400f, 0f, -60f) });
+            wall.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) });
+            wall.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+            wall.SetIndices(new[] { 0, 1, 2, 0, 2, 3 }, MeshTopology.Triangles, 0);
+            var mask = new Texture2D(1, 1, TextureFormat.R8, false);
+            mask.SetPixel(0, 0, new Color(0f, 0f, 0f, 1f));
+            mask.Apply();
+            try
+            {
+                var view = Matrix4x4.LookAt(new Vector3(0f, 220f, 340f), new Vector3(0f, 60f, -60f), Vector3.up);
+                var proj = Matrix4x4.Perspective(45f, (float)w / h, 1f, 4000f);
+                // production's exact pair: the fog volume's ground matrix is built from the GPU projection
+                var gpuVp = GL.GetGPUProjectionMatrix(proj, true) * view;
+                var vp = new Rect(0, 0, w, h);
+
+                var cmd = new CommandBuffer { name = "fog-ground-ndc test" };
+                cmd.SetRenderTarget(new RenderTargetIdentifier(colour));
+                cmd.ClearRenderTarget(true, true, new Color(0f, 0f, 0f, 0f));
+                cmd.SetViewport(vp);
+                cmd.SetViewProjectionMatrices(view, proj);
+                cmd.SetGlobalVector("_MapViewport", new Vector4(vp.x, vp.y, vp.width, vp.height));
+                cmd.SetGlobalMatrix("_MapFogClipToPlane", MapRenderer.PlaneToClip(gpuVp, 0f).inverse);
+                cmd.SetGlobalTexture("_MapFogTex", mask);
+                cmd.SetGlobalVector("_MapFogRect", new Vector4(-400f, 400f, 1f / 800f, 0f));
+                cmd.SetGlobalVector("_MapFogStyle", new Vector4(1f, 0f, 0f, 0f));
+                cmd.SetGlobalFloat("_MapFogDiag", 2f); // ndc proof on the colour target (no MRT under -nographics)
+                cmd.DrawMesh(wall, Matrix4x4.identity, mat);
+                Graphics.ExecuteCommandBuffer(cmd);
+
+                var tmp = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGBFloat);
+                Graphics.CopyTexture(colour, tmp);
+                var prevActive = RenderTexture.active;
+                RenderTexture.active = tmp;
+                readback.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                readback.Apply();
+                RenderTexture.active = prevActive;
+                RenderTexture.ReleaseTemporary(tmp);
+
+                var px = readback.GetPixels();
+                int covered = 0;
+                for (int y = 8; y < h - 8; y += 4)
+                {
+                    for (int x = 8; x < w - 8; x += 4)
+                    {
+                        int i = y * w + x;
+                        if (px[i].b <= 0f) continue; // not the wall (B = clip.w): skip
+                        covered++;
+                        float cnx = 2f * (x + .5f - vp.x) / vp.width - 1f;  // the census self-test's pixel formula
+                        float cny = 2f * (y + .5f - vp.y) / vp.height - 1f;
+                        Assert.That(px[i].r, Is.EqualTo(cnx).Within(0.02f),
+                            $"shader ground ndc.x at pixel ({x},{y}): {px[i].r:F4} vs census {cnx:F4}");
+                        Assert.That(px[i].g, Is.EqualTo(cny).Within(0.02f),
+                            $"shader ground ndc.y at pixel ({x},{y}): {px[i].g:F4} vs census {cny:F4} (a y-mirror here means the ground lookup is reading the mirrored pixel)");
+                    }
+                }
+                Assert.That(covered, Is.GreaterThanOrEqualTo(12), "the wall quad covered too few census pixels — test setup broken");
+            }
+            finally
+            {
+                RenderTexture.active = null;
+                UnityEngine.Object.DestroyImmediate(readback);
+                UnityEngine.Object.DestroyImmediate(mask);
+                UnityEngine.Object.DestroyImmediate(wall);
+                UnityEngine.Object.DestroyImmediate(mat);
+                colour.Release(); UnityEngine.Object.DestroyImmediate(colour);
+            }
+        }
+
+        [Test]
+        public void FogGroundMathContractHeadless()
+        {
+            // Lane B501: the headless half of the ndc fix — runs in every gate (unity.sh test is always
+            // -nographics), and it is RED against the old shader, which derived its ndc from
+            // TransformWorldToHClip: that ndc is y-mirrored against the pixel the rasterizer actually
+            // places (raw projection vs GPU projection on render targets), so the wall sampled its
+            // mirrored pixel's ground and buried the revealed corridor at oblique poses (round 5).
+            // FogVolumeGroundNdcMatchesTheCensusPixelFormula adds the on-GPU render where a graphics
+            // device exists; this test pins the same contract without one.
+
+            // 1. FogGroundNdc IS the census pixel formula, viewport-relative (not centred).
+            var vp = new Rect(12.5f, 7.25f, 4096f, 3072f);
+            for (int y = 0; y < 16; y += 5)
+                for (int x = 0; x < 16; x += 5)
+                {
+                    var n = MapRenderer.FogGroundNdc(x, y, vp);
+                    Assert.That(n.x, Is.EqualTo(2f * (x + .5f - vp.x) / vp.width - 1f).Within(1e-5f), $"ndc.x at ({x},{y})");
+                    Assert.That(n.y, Is.EqualTo(2f * (y + .5f - vp.y) / vp.height - 1f).Within(1e-5f), $"ndc.y at ({x},{y})");
+                }
+
+            // 2. FogGroundPoint mirrors the shader's per-pixel unprojection exactly, so through
+            //    PlaneToClip the pair is invertible: ground point -> pixel ndc -> same ground point.
+            var proj = Matrix4x4.Perspective(45f, 4f / 3f, 1f, 4000f);
+            var view = Matrix4x4.LookAt(new Vector3(0f, 220f, 340f), new Vector3(0f, 60f, -60f), Vector3.up);
+            var vpM = proj * view;
+            var clipToPlane = MapRenderer.PlaneToClip(vpM, 0f).inverse;
+            for (int y = 4; y < 44; y += 8)
+                for (int x = 4; x < 60; x += 8)
+                {
+                    var ndc = MapRenderer.FogGroundNdc(x, y, new Rect(0, 0, 64, 48));
+                    var p = MapRenderer.FogGroundPoint(ndc, clipToPlane);
+                    var back = vpM * new Vector4(p.x, 0f, p.y, 1f);
+                    Assert.That(back.x / back.w, Is.EqualTo(ndc.x).Within(1e-3f), $"ground->pixel round trip ndc.x at ({x},{y})");
+                    Assert.That(back.y / back.w, Is.EqualTo(ndc.y).Within(1e-3f), $"ground->pixel round trip ndc.y at ({x},{y})");
+                }
+
+            // 3. The y-mirror, the round-5 failure itself, as pure math. The GPU projection that
+            //    rasterizes pixels is the raw projection y-flipped on render targets (what
+            //    GL.GetGPUProjectionMatrix produces), so a ground fragment the GPU places at pixel
+            //    ndc g carries the RAW ndc (g.x, -g.y) — the only ndc a vertex shader ever sees.
+            //    The old shader fed that mirrored ndc to the unprojection and sampled a DIFFERENT
+            //    ground than the census pixel's, everywhere off the horizon.
+            var flip = Matrix4x4.identity;
+            flip.m11 = -1f;
+            var gpuVp = flip * vpM;
+            for (int y = 4; y < 44; y += 8)
+                for (int x = 4; x < 60; x += 8)
+                {
+                    var g = MapRenderer.FogGroundNdc(x, y, new Rect(0, 0, 64, 48));
+                    if (Mathf.Abs(g.y) < 0.2f) continue; // the mirror is invisible on the horizon line
+                    // what the old shader's TransformWorldToHClip produced at this pixel: the raw
+                    // ndc of the ground fragment, mirrored against the pixel's own formula ndc
+                    var oldNdc = new Vector2(g.x, -g.y);
+                    var s = MapRenderer.FogGroundPoint(oldNdc, clipToPlane);
+                    // the raw projection agrees that s sits at the mirrored ndc...
+                    var back = vpM * new Vector4(s.x, 0f, s.y, 1f);
+                    Assert.That(back.x / back.w, Is.EqualTo(oldNdc.x).Within(1e-3f), $"raw ndc.x of the pixel's fragment at ({x},{y})");
+                    Assert.That(back.y / back.w, Is.EqualTo(oldNdc.y).Within(1e-3f), $"raw ndc.y of the pixel's fragment at ({x},{y})");
+                    // ...while the GPU projection rasterizes s into exactly this pixel — so the
+                    // fragment under the pixel genuinely carries the mirrored raw ndc
+                    var placed = gpuVp * new Vector4(s.x, 0f, s.y, 1f);
+                    Assert.That(placed.x / placed.w, Is.EqualTo(g.x).Within(1e-3f), $"gpu placement ndc.x at ({x},{y})");
+                    Assert.That(placed.y / placed.w, Is.EqualTo(g.y).Within(1e-3f), $"gpu placement ndc.y at ({x},{y})");
+                    // yet the census ground for this pixel is unprojected from g, a DIFFERENT point
+                    var p = MapRenderer.FogGroundPoint(g, clipToPlane);
+                    Assert.That(Mathf.Abs(s.x - p.x) + Mathf.Abs(s.y - p.y), Is.GreaterThan(0.5f),
+                        $"the mirrored ndc must select a DIFFERENT ground point at ({x},{y}) (oblique view)");
+                }
+
+            // 4. The shader keeps the contract in its source: the ndc comes from SV_POSITION + the shared
+            //    viewport, never from a projection-derived varying (the old code wrote o.ndc, noperspective).
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources/MapFog.shader"));
+            Assert.That(src, Does.Contain("i.clip.x - _MapViewport.x"),
+                "the fog shader must derive ndc.x from SV_POSITION + _MapViewport (the census formula)");
+            Assert.That(src, Does.Contain("i.clip.y - _MapViewport.y"),
+                "the fog shader must derive ndc.y from SV_POSITION + _MapViewport (the census formula)");
+            Assert.That(src, Does.Not.Contain("noperspective"),
+                "the fog shader must not carry a noperspective ndc varying (the round-3 approach: y-mirrored against the rasterized pixel)");
+            Assert.That(src, Does.Not.Contain("o.ndc"),
+                "the fog shader must not write an ndc varying — projection-derived ndcs are y-mirrored on render targets");
         }
     }
 }
