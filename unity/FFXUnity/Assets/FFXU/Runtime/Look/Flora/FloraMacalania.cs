@@ -512,7 +512,10 @@ namespace FFXU.Runtime.Looks.Flora
                         MaterialIndex = mat,
                         Start = start,
                         Count = n,
-                        Mean = skin != null ? (Vector4)skin.Worn : Vector4.one,
+                        // leaves, sprays and flowers show their windows as the texture draws them (tone against the
+                        // texture's mean: the lit windows read luminous, as the room's crystal cards do); a shard tones
+                        // against the windows it wears, so it averages to its ground and never outshines it
+                        Mean = skin == null ? Vector4.one : (Vector4)(k == Shard ? skin.Worn : skin.Mean),
                         Glow = skin != null ? (Vector4)skin.Glow : (Vector4)palette.Glow,
                     });
                 }
@@ -574,7 +577,9 @@ namespace FFXU.Runtime.Looks.Flora
                     it.Scale = Mathf.Lerp(.9f, 2.0f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
                     // never lighter than the ground it breaks from (a lighter shard reads as added)
                     it.Colour = Vary(grounds[i], Mathf.Lerp(.8f, 1.1f, v), Mathf.Lerp(.75f, 1.0f, FloraRng.Next(ref state)));
-                    lift = 0f; // a shard keeps its ground's light: never lighter than the ground it breaks from
+                    // a shard is crystal too: a little of the light the room gives its crystal cards, mostly its
+                    // ground's (none of it: a black blade against a lit bank; most of it: a lamp)
+                    lift = .3f;
                     break;
                 }
                 default:

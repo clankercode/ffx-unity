@@ -317,6 +317,7 @@ namespace FFXU.Tests.EditMode
         }
 
         private static readonly Color LeafWorn = new Color(.4f, .7f, .9f);
+        private static readonly Color GroundWorn = new Color(.2f, .3f, .5f);
         private static readonly Vector4[] LeafWindows = { new Vector4(0, 0, .375f, .375f), new Vector4(.125f, .25f, .375f, .375f) };
         private static readonly Vector4[] GroundWindows = { new Vector4(.5f, .5f, .375f, .375f) };
 
@@ -325,7 +326,7 @@ namespace FFXU.Tests.EditMode
             new FloraMacalania.PaletteSource { Kind = SceneKind.CrystalFoliage, Mean = Leaf, Triangles = 900, MaterialIndex = 5,
                 Windows = LeafWindows, Glow = new Color(.7f, .9f, 1f), Worn = LeafWorn, Light = new Color(.8f, .85f, .9f, 1f) },
             new FloraMacalania.PaletteSource { Kind = SceneKind.GroundCrystal, Mean = Ground, Triangles = 1200, MaterialIndex = 7,
-                Windows = GroundWindows, Glow = new Color(.6f, .8f, .9f) },
+                Windows = GroundWindows, Glow = new Color(.6f, .8f, .9f), Worn = GroundWorn },
         });
 
         [Test]
@@ -381,8 +382,11 @@ namespace FFXU.Tests.EditMode
                     Assert.AreEqual(at, g.Start, "a kind's draws tile its range");
                     Assert.Greater(g.Count, 0);
                     Assert.IsTrue(g.MaterialIndex == 5 || g.MaterialIndex == 7, "textured from the room's own materials");
-                    if (g.MaterialIndex == 5)
-                        Assert.AreEqual((Vector4)LeafWorn, g.Mean, "a piece's colour is a ratio to the windows it wears");
+                    // leaves tone against their texture's mean (lit windows read luminous); shards against the
+                    // windows they wear (they average to their ground)
+                    var want = k == FloraMacalania.Shard ? (g.MaterialIndex == 5 ? LeafWorn : GroundWorn)
+                        : g.MaterialIndex == 5 ? Leaf : Ground;
+                    Assert.AreEqual((Vector4)want, g.Mean, "each kind's tone reference");
                     for (int i = g.Start; i < g.Start + g.Count; i++)
                         Assert.IsTrue((g.MaterialIndex == 5 ? LeafWindows : GroundWindows).Contains(d.AllItems[i].Window),
                             "each draw's pieces wear its texture");
