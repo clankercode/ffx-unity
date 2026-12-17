@@ -241,11 +241,23 @@ ffxu.ui.set("counter", "battles", 4)
 ```
 
 Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`, `title`, `accent`, `gold`, `hp`,
-`mp`, `low`, `bad`, `good`, `muted`, `white`, `black`. Text is clipped at 200 characters, a list at 64 rows.
+`mp`, `low`, `bad`, `good`, `muted`, `white`, `black`. Text is clipped at 200 characters, a list at 64 rows. A list is
+its own scroll area, never a box its rows paint out of. Where its window runs out of room it takes the height that
+leaves what follows it its first screen (about three rows at the least; more than one long list share it), clips the
+rest and scrolls (mouse wheel, scrollbar, gamepad Right Stick Y), and brings a newly selected row into view. What
+follows the list is shown whole while it asks for no more than 55% of that screen; a taller rest is cut there, the
+window's body scrolls for it, and the list keeps its share (45%). The pad's stick scrolls a list that has at least as
+much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
+gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
+window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
+fits is as tall as its rows, 80 px at the least.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
-screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
-or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
+screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
+something to click in it (a button, a list with `on_select`, a tab) draws over the battle HUD too, still under Scan and
+every FFXU screen; one without (a counter, a bar) stays under the game's UI there, and out of battle every window does.
+A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
+(click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
 chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
 folds or unfolds it at once.
@@ -2954,8 +2966,11 @@ end)
   mod's pause and step keys take their next free choice and the panel names them; `ffxu.keys.bind` answers with the
   key it bound; a pick
   leaves the profile in use whole until the new one is read (a second pick supersedes, an edit keeps it, nothing is
-  saved under a deleted name); a save writes the profile text it always did; and a `max_height` window fits its
-  layer with its frame in both looks.
+  saved under a deleted name); a save writes the profile text it always did; a `max_height` window fits its
+  layer with its frame in both looks (read as layout plus translate, after a live still); a 63-rule list is its own
+  clipped scroll area and the rule's buttons keep their place; in battle a window the player works in draws over the
+  battle HUD and out of it every window is back under the game's UI (`UiOrderTests` pins the layer's place); and a
+  window that changes size after its first layout stays on its anchor.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
