@@ -913,35 +913,40 @@ namespace FFXU.Runtime
                 + $"pct={direct.ActivatedPercent:0.0} anyone={direct.ActivatedByAnyone} empty={direct.EmptyNodes} filledAtMost={direct.PlayerFilledMax} "
                 + $"locks=[{direct.Locks[1]},{direct.Locks[2]},{direct.Locks[3]},{direct.Locks[4]}] keys=[{direct.KeysHeld[1]},{direct.KeysHeld[2]},{direct.KeysHeld[3]},{direct.KeysHeld[4]}] "
                 + $"summary='{grid.StatsSummaryTextForTest}'");
-            // Expand two types with per-amount data (preferred) or fall back to first two types.
+            // Expand every type with per-amount data (the stills show the panel all-expanded).
             string first = "", second = "";
+            int expandCount = 0;
             foreach (var t in direct.Types)
             {
                 if (t.Amounts.Count == 0) continue;
+                grid.ToggleStatsTypeForTest(t.Name);
+                expandCount++;
                 if (first.Length == 0) first = t.Name;
-                else { second = t.Name; break; }
+                else if (second.Length == 0) second = t.Name;
             }
-            if (second.Length == 0 && direct.Types.Count > 1)
+            if (expandCount == 0 && direct.Types.Count > 1)
             {
                 first = direct.Types[0].Name;
                 second = direct.Types[1].Name;
+                grid.ToggleStatsTypeForTest(first);
+                grid.ToggleStatsTypeForTest(second);
+                expandCount = 2;
             }
-            if (first.Length > 0) grid.ToggleStatsTypeForTest(first);
-            if (second.Length > 0) grid.ToggleStatsTypeForTest(second);
             yield return WaitFrames(8);
-            bool expandedOk = (first.Length == 0 || grid.StatsTypeExpandedForTest(first))
+            bool expandedOk = expandCount > 0
+                && (first.Length == 0 || grid.StatsTypeExpandedForTest(first))
                 && (second.Length == 0 || grid.StatsTypeExpandedForTest(second));
-            Debug.Log($"ffx selftest sphere-grid: stats expand first='{first}' second='{second}' expandedOk={expandedOk} header='{grid.StatsHeaderTextForTest}'");
+            Debug.Log($"ffx selftest sphere-grid: stats expand all count={expandCount} first='{first}' second='{second}' expandedOk={expandedOk} header='{grid.StatsHeaderTextForTest}'");
             if (!expandedOk)
             {
                 Finish(false, $"stats check: expanding types failed first='{first}' second='{second}'");
                 yield break;
             }
-            yield return CaptureShot("02-stats-expanded-remastered");
+            yield return CaptureShot("02-stats-allexpanded-remastered");
             FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
             ui.Field.SyncLook();
             yield return WaitFrames(10);
-            yield return CaptureShot("03-stats-expanded-classic");
+            yield return CaptureShot("03-stats-allexpanded-classic");
             FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
             ui.Field.SyncLook();
             yield return WaitFrames(8);
@@ -966,7 +971,7 @@ namespace FFXU.Runtime
                     Finish(false, $"stats check: after switch panel disagrees chr={nowChr} requested={other}");
                     yield break;
                 }
-                yield return CaptureShot("04-stats-switched-remastered");
+                yield return CaptureShot("04-stats-allexpanded-switched");
             }
             else Debug.Log("ffx selftest sphere-grid: stats switch skipped: only one joined character");
             Finish(true, $"stats pass: chr={chr} activated={direct.ActivatedByCharacter}/{direct.TotalNodes} types={direct.Types.Count} shots={_shotsTaken}");
