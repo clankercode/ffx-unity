@@ -226,10 +226,9 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public readonly Dictionary<int, Transform> AllBones = new();
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
-            public Animation.RetargetClipPose? RetargetClip;
-            public Transform[][] Hang = Array.Empty<Transform[]>();
-            public UI.PartyPicker.PartyPickerStage.BodyCapsule[] Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
-            public UI.PartyPicker.PartyPickerStage.PosedCapsule[] BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            /// <summary>Lane B511: the portrait's figure by the rules every menu shares (null on the model's own skeleton).</summary>
+            public UI.MenuFigure? Figure;
+            public Animation.RetargetClipPose? RetargetClip => Figure?.Retarget;
         }
 
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
@@ -2211,11 +2210,7 @@ namespace FFXU.Runtime
                             if (cache.RetargetClip != null)
                             {
                                 posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
-                                if (cache.Hang.Length > 0)
-                                {
-                                    UI.PartyPicker.PartyPickerStage.PoseBody(cache.Body, cache.BodyPosed);
-                                    UI.PartyPicker.PartyPickerStage.HangChains(cache.Hang, cache.BodyPosed);
-                                }
+                                cache.Figure!.AfterPose((float)at);
                             }
                             else
                             {
@@ -4196,28 +4191,15 @@ namespace FFXU.Runtime
                 cache.AllBones[57] = b57;
                 cache.ExtraBones.Add((b57, 57));
             }
-            cache.RetargetClip = null;
-            cache.Hang = Array.Empty<Transform[]>();
-            cache.Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
-            cache.BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            cache.Figure = null;
             if (holder.Bones?.Retarget is { Rig: { Identity: false } rig })
             {
-                cache.RetargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
-                if (cache.RetargetClip != null && _library != null)
+                var retargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
+                if (retargetClip != null && _library != null)
                 {
                     var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
-                    if (shownMap != null)
-                    {
-                        cache.Hang = Animation.RetargetClipPose.UnmappedRigChains(shownMap, cache.AllBones, holder.Bones, rig);
-                        if (cache.Hang.Length > 0)
-                        {
-                            cache.Body = UI.PartyPicker.PartyPickerStage.ClearOfChains(
-                                UI.PartyPicker.PartyPickerStage.BodyCapsules(holder.Instance), cache.Hang);
-                            cache.BodyPosed = cache.Body.Length > 0
-                                ? new UI.PartyPicker.PartyPickerStage.PosedCapsule[cache.Body.Length]
-                                : Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
-                        }
-                    }
+                    cache.Figure = UI.MenuFigure.OnRig(holder.GameModel, holder.Model, holder.Instance, holder.Bones, retargetClip, rig,
+                        shownMap, cache.AllBones, Array.Empty<Transform[]>());
                 }
             }
             return cache;
@@ -4247,6 +4229,46 @@ namespace FFXU.Runtime
             if (_reserveWeaponPlaced.Contains(slot) && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
                 mask |= 1UL << 1;
             return mask;
+        }
+
+        /// <summary>
+        /// Lane B511, for menus (<see cref="UI.MenuFigure.PartsMask"/>): the game's hidden models of the character with game
+        /// model <paramref name="gameModel"/> as the field draws it (its first actor's), or null when none is in the room.
+        /// No allocation.
+        /// </summary>
+        internal ulong? LiveHiddenMask(string gameModel)
+        {
+            if (_noHiddenParts) return 0UL;
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.Instance != null && string.Equals(n.GameModel, gameModel, StringComparison.OrdinalIgnoreCase))
+                    return _hidden.Mask(kv.Key);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Lane B511, for the checks: every staged character's slot, model (and shown model), the game's hidden models and
+        /// those applied, its submeshes by model id (<see cref="UI.PartyPicker.PartyPickerStage.PartsOf"/>) and how many
+        /// chains its driver moves. Allocates.
+        /// </summary>
+        internal string HiddenPartsReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.Instance == null) continue;
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(kv.Key).Append(' ').Append(n.GameModel);
+                if (!string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase)) sb.Append('>').Append(n.Model);
+                sb.Append(" hidden ").Append(HiddenParts.Describe(_hidden.Mask(kv.Key)))
+                    .Append(" applied ").Append(HiddenParts.Describe(n.HiddenApplied))
+                    .Append(" parts [").Append(UI.PartyPicker.PartyPickerStage.PartsOf(n.Instance)).Append(']')
+                    .Append(" chains ").Append(n.ClothChains?.ChainCount ?? 0);
+            }
+            return sb.ToString();
         }
 
         /// <summary>

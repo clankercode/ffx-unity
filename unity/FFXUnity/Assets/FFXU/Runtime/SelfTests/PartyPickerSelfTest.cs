@@ -55,6 +55,7 @@ namespace FFXU.Runtime.SelfTests
         private bool _hurtViaBattle, _allCards, _x2Toggle;
         private int _battleField = 3, _battleGroup = 0, _battleFormation = 0;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
+        private bool _models;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -73,6 +74,7 @@ namespace FFXU.Runtime.SelfTests
             // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
             _closeUp = GameSettings.Arg("picker-closeup");
+            _models = GameSettings.Flag("picker-models");
             _hurtViaBattle = GameSettings.Flag("picker-hurt");
             _allCards = GameSettings.Flag("picker-all-cards");
             _x2Toggle = GameSettings.Flag("picker-x2-toggle");
@@ -410,6 +412,12 @@ namespace FFXU.Runtime.SelfTests
                 + $"gearReady {picker.Stage.ReadyGearCount}, models [{string.Join(" ", ModelsOf(m))}]");
             // lane B480: each figure's feet-to-head height beside the all-bones span it used to be sized by
             Debug.Log($"ffx selftest picker: {name}: fit [{picker.Stage.FitReport()}]");
+            // lane B511: --picker-models logs what each figure shows beside the field's characters
+            if (_models)
+            {
+                Debug.Log($"ffx picker models: {name}: world [{StateView3D.Instance?.HiddenPartsReport()}]");
+                Debug.Log($"ffx picker models: {name}: stage [{picker.Stage.ModelsReport()}]");
+            }
             if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");
         }
