@@ -3146,6 +3146,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        going without a blink.
      Result:
 
+448. **FINAL FORM glow fades out on every side** (B491 boss-bars-nits, d260d0539). With boss bars on, fight a boss
+     with a final form (Yunalesca's third form, or any boss whose bar shows the large "FINAL FORM" word behind it):
+     the red glow around the word fades out evenly on all four sides, with no straight edge cutting it off at the
+     top, bottom or ends.
+     Result:
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
