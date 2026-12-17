@@ -176,6 +176,17 @@ namespace FFXU.Modding
         public bool LightningKnown;
         public int LightningStrikes, LightningDodged, LightningBest, LightningStreak;
 
+        // ---- API 46 (lane B516) ----
+        /// <summary>
+        /// The Magic Urn battles' shared pick and outcome, as the game's own battle scripts read them
+        /// (<see cref="FFXU.Interop.FfxGame.MagicUrn"/>): <see cref="MagicUrnKnown"/> is true only in the urn formations
+        /// nagi05_06 and nagi05_50. <see cref="MagicUrnPick"/> is the trap index (0..4; trap slot = 20 + pick);
+        /// <see cref="MagicUrnOutcome"/> is 100 at rest, 0..7 a Bingo! prize, 8 Wrong!.
+        /// </summary>
+        public bool MagicUrnKnown;
+        public uint MagicUrnScene;
+        public int MagicUrnPick, MagicUrnOutcome;
+
         // ---- API 10 (lane B270) ----
         /// <summary>
         /// Kimahri's party membership (active or reserve), active battle presence, and learnt Ronso Rage command ids

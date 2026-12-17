@@ -209,6 +209,18 @@ typedef struct ffxu_lightning {
     int32_t streak;  /* the run in progress */
 } ffxu_lightning;
 uint32_t ffxu_lightning_record(ffxu_game *g, ffxu_lightning *out);
+/* ffxu_magic_urn_record (lane B516): the Magic Urn battles' shared pick and outcome, as the game's own battle
+ * scripts read them (native/ffx-unity-core/src/magic_urn.rs: monster ctrl work 3's storage 1, pick at +0x24,
+ * outcome at +0x28). The pick (0..4) marks the guaranteed-Wrong! urn at slot 20 + pick; slot 20 is m202 (the real
+ * urn) and slots 21..24 are m255 copies. Returns 1 and fills *out in the urn formations nagi05_06 (0x01AE0006) and
+ * nagi05_50 (0x01AE0032) while its storage was read, else 0. Read-only. */
+typedef struct ffxu_magic_urn {
+    uint32_t known;  /* 1 */
+    uint32_t scene;  /* MsGetBattleScene (field << 16 | formation) */
+    int32_t pick;    /* 0..4: the trap index; trap slot = 20 + pick */
+    int32_t outcome; /* 100 at rest, 0..7 Bingo! prize, 8 Wrong! */
+} ffxu_magic_urn;
+uint32_t ffxu_magic_urn_record(ffxu_game *g, ffxu_magic_urn *out);
 /* ffxu_ronso_record (lane B270): Kimahri's party/battle status, learnt Ronso Rages (from
  * STATUS_ROM + MsGetSaveCommand(3, id), the same source Triangle > Overdrive reads) and each active
  * enemy's Lancet command (actor[20 + k] + 0xf88 -> +6, u16; 0 when absent or teaches none).
