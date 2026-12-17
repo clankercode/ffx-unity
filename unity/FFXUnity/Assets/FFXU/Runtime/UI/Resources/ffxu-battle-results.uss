@@ -309,6 +309,8 @@
 .br-root .br-spoils-3col .br-spoils-left { flex-grow: 1; }
 .br-root .br-spoils-3col .br-col-gear { flex-grow: 1.4; }
 .br-root .br-spoils-3col .br-stolen-box { flex-basis: 280px; }
+/* Lane B526 review: Stolen without equipment won: the card takes a share of the width like the others (not 220 px) */
+.br-root .br-spoils-stolen-only .br-stolen-box { flex-grow: 1.3; flex-basis: 0; }
 .br-root .br-stolen-box > * { flex-shrink: 0; }
 .br-stolen { flex-grow: 1; min-height: 0; overflow: hidden; }
 .br-stolen-head-row { flex-direction: row; align-items: center; justify-content: flex-end; height: 18px; margin-bottom: 2px; }
