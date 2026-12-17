@@ -9,6 +9,36 @@ using UnityEngine.Rendering.Universal;
 
 namespace FFXU.Runtime.AirshipMap
 {
+    /// <summary>
+    /// Materials for the greybox stage. The shader ships in <c>Resources/</c>: URP's own Lit/Unlit are stripped from
+    /// players unless a scene uses them, so a bare <c>Shader.Find</c> is null there (the first live run threw in
+    /// <c>new Material(null)</c>). Same chain as RoomGraphScene3D: shipped shader, then URP Unlit, then Sprites/Default.
+    /// </summary>
+    internal static class AirshipMapMaterials
+    {
+        public const string ShaderResource = "AirshipMapGreybox";
+        public const string ShaderName = "FFXU/AirshipMap/Greybox";
+        private static readonly int ShadeId = Shader.PropertyToID("_Shade");
+
+        public static Shader FindShader()
+        {
+            Shader? shader = Resources.Load<Shader>(ShaderResource);
+            if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            if (shader == null) throw new InvalidOperationException("no shader for the airship map (Resources/" + ShaderResource + ")");
+            return shader;
+        }
+
+        /// <summary>A plain-colour material; <paramref name="lit"/> shades by a fixed key + sky light (terrain, sea).</summary>
+        public static Material Make(string name, Color color, bool lit)
+        {
+            var m = new Material(FindShader()) { name = name, hideFlags = HideFlags.DontSave };
+            m.color = color;
+            if (m.HasProperty(ShadeId)) m.SetFloat(ShadeId, lit ? 1f : 0f);
+            return m;
+        }
+    }
+
     /// <summary>The greybox terrain: one heightfield mesh + a sea quad, plain unlit greys.</summary>
     internal sealed class GreyboxTerrain : IAirshipMapTerrain
     {
@@ -20,8 +50,8 @@ namespace FFXU.Runtime.AirshipMap
 
         public void Build(AirshipMapWorld world, Transform parent, int layer)
         {
-            _landMat = MakeMat("AirshipMapGreyboxLand", new Color(0.45f, 0.47f, 0.45f, 1f));
-            _seaMat = MakeMat("AirshipMapGreyboxSea", new Color(0.16f, 0.28f, 0.38f, 1f));
+            _landMat = AirshipMapMaterials.Make("AirshipMapGreyboxLand", new Color(0.45f, 0.47f, 0.45f, 1f), lit: true);
+            _seaMat = AirshipMapMaterials.Make("AirshipMapGreyboxSea", new Color(0.16f, 0.28f, 0.38f, 1f), lit: true);
 
             int n = world.GridN;
             var verts = new Vector3[n * n];
@@ -60,14 +90,6 @@ namespace FFXU.Runtime.AirshipMap
             AddMesh(parent, layer, "AirshipMapSea", sea, _seaMat);
         }
 
-        private static Material MakeMat(string name, Color color)
-        {
-            var shader = Shader.Find("Universal Render Pipeline/Lit");
-            var m = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
-            m.color = color;
-            return m;
-        }
-
         private static void AddMesh(Transform parent, int layer, string name, Mesh mesh, Material mat)
         {
             var go = new GameObject(name) { layer = layer, hideFlags = HideFlags.DontSave };
@@ -94,7 +116,6 @@ namespace FFXU.Runtime.AirshipMap
             _pins = new GameObject[count];
             _mats = new Material[count];
             _anchors = new Vector3[count];
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
             for (int i = 0; i < count; i++)
             {
                 AirshipMapPlace place = world.Places[i];
@@ -109,7 +130,7 @@ namespace FFXU.Runtime.AirshipMap
                 go.transform.SetParent(parent, false);
                 go.transform.localPosition = pos;
                 go.transform.localScale = new Vector3(1.6f, 0.25f, 1.6f);
-                var mat = new Material(shader) { name = "AirshipMapPinMat", hideFlags = HideFlags.DontSave };
+                var mat = AirshipMapMaterials.Make("AirshipMapPinMat", Color.white, lit: false);
                 go.GetComponent<MeshRenderer>().sharedMaterial = mat;
                 _pins[i] = go;
                 _mats[i] = mat;
@@ -154,13 +175,7 @@ namespace FFXU.Runtime.AirshipMap
             _line.positionCount = 16;
             _line.startWidth = 0.35f;
             _line.endWidth = 0.35f;
-            var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit"))
-            {
-                name = "AirshipMapRouteMat",
-                hideFlags = HideFlags.DontSave,
-            };
-            mat.color = new Color(0.9f, 0.9f, 0.9f, 1f);
-            _line.sharedMaterial = mat;
+            _line.sharedMaterial = AirshipMapMaterials.Make("AirshipMapRouteMat", new Color(0.9f, 0.9f, 0.9f, 1f), lit: false);
         }
 
         public void SetRoute(Vector2 fromUv, Vector2 toUv)

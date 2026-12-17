@@ -1,0 +1,138 @@
+// FFXU (lane B463a, airship-world-map): the game lock-step (METHOD.md step 3). The NavMap event script on
+// map 382 keeps its own list; the 3D screen never picks for it. It drives the script's list cursor with the
+// same Up/Down scan-code taps the list already takes until the cursor's row holds the destination the
+// player chose on the map, then hands Confirm to the game. Pure: the read (row, last row, destination id
+// at the cursor) comes in, the tap to send goes out, so it is tested without a game.
+#nullable enable
+using System;
+
+namespace FFXU.Runtime.AirshipMap
+{
+    /// <summary>One read of the NavMap list: the script's cursor row, its last row and the destination id at
+    /// the cursor (1..26), as <c>ffxu_completion_navmap</c> hands them out.</summary>
+    internal readonly struct NavMapRead
+    {
+        public readonly bool Active;
+        public readonly int Row, LastRow, DestId;
+
+        public NavMapRead(bool active, int row, int lastRow, int destId)
+        {
+            Active = active; Row = row; LastRow = lastRow; DestId = destId;
+        }
+    }
+
+    /// <summary>What the lock-step is doing for the current target.</summary>
+    internal enum NavMapStepState
+    {
+        /// <summary>No list to drive (the script is not on its list, or nothing was asked).</summary>
+        Idle,
+        /// <summary>Taps are on their way toward the target's row.</summary>
+        Moving,
+        /// <summary>The cursor's row holds the target destination: the game's selection is the map's.</summary>
+        OnTarget,
+        /// <summary>Every row was seen and none holds the target (a locked place): never confirm.</summary>
+        NotInList,
+    }
+
+    /// <summary>
+    /// Turns "the player chose destination D" into the game's own list taps. It learns which destination each
+    /// row holds from the reads (the script fills its list per save, so rows are never assumed), sends one tap
+    /// at a time and waits for the cursor to move (or <see cref="RetapSeconds"/>) before the next, so a slow
+    /// frame can never make it overshoot. Rows never seen are explored down, then up; it never relies on the
+    /// list wrapping.
+    /// </summary>
+    internal sealed class NavMapLockStep
+    {
+        public const int UpScan = 0xc8;
+        public const int DownScan = 0xd0;
+        /// <summary>A tap whose row change has not shown after this long is sent again.</summary>
+        public const double RetapSeconds = 0.6;
+        private const int MaxRows = 64;
+
+        private readonly int[] _destOfRow = new int[MaxRows];
+        private int _lastRow = -1;
+        private int _pendingFromRow = -1;
+        private double _pendingAt;
+
+        public NavMapLockStep() => Reset();
+
+        /// <summary>Forgets the learned rows (a new list: the screen reopened or the save changed).</summary>
+        public void Reset()
+        {
+            Array.Fill(_destOfRow, 0);
+            _lastRow = -1;
+            _pendingFromRow = -1;
+        }
+
+        /// <summary>The row known to hold <paramref name="destId"/>, or -1.</summary>
+        public int RowOf(int destId)
+        {
+            if (destId <= 0) return -1;
+            for (int r = 0; r <= _lastRow && r < MaxRows; r++)
+                if (_destOfRow[r] == destId) return r;
+            return -1;
+        }
+
+        /// <summary>The destination last seen on <paramref name="row"/>, or 0 when never seen.</summary>
+        public int DestOf(int row) => (uint)row < MaxRows && row <= _lastRow ? _destOfRow[row] : 0;
+
+        /// <summary>True once every row of the list has been read.</summary>
+        public bool AllRowsSeen
+        {
+            get
+            {
+                if (_lastRow < 0) return false;
+                for (int r = 0; r <= _lastRow && r < MaxRows; r++) if (_destOfRow[r] == 0) return false;
+                return true;
+            }
+        }
+
+        /// <summary>Records what the read shows (the row's destination, the list's length).</summary>
+        public void Observe(in NavMapRead read)
+        {
+            if (!read.Active || read.Row < 0 || read.LastRow < 0 || read.Row > read.LastRow) return;
+            if (read.LastRow != _lastRow)
+            {
+                // A list of another length is another list: what was learned no longer holds.
+                if (_lastRow >= 0) Array.Fill(_destOfRow, 0);
+                _lastRow = Math.Min(read.LastRow, MaxRows - 1);
+            }
+            if (read.Row < MaxRows) _destOfRow[read.Row] = read.DestId;
+            if (_pendingFromRow >= 0 && read.Row != _pendingFromRow) _pendingFromRow = -1;
+        }
+
+        /// <summary>
+        /// The state for <paramref name="targetDest"/> after <see cref="Observe"/> of the same read, and the scan
+        /// code to tap now (0 for none). Call once per frame; send the tap only when it is not 0.
+        /// </summary>
+        public NavMapStepState Step(in NavMapRead read, int targetDest, double now, out int tapScan)
+        {
+            tapScan = 0;
+            if (!read.Active || targetDest <= 0 || read.LastRow < 0) return NavMapStepState.Idle;
+            if (read.DestId == targetDest) { _pendingFromRow = -1; return NavMapStepState.OnTarget; }
+
+            int targetRow = RowOf(targetDest);
+            if (targetRow < 0 && AllRowsSeen) return NavMapStepState.NotInList;
+
+            // One tap in flight at a time: wait for the cursor to leave the row it was sent from.
+            if (_pendingFromRow == read.Row && now - _pendingAt < RetapSeconds) return NavMapStepState.Moving;
+
+            int dir;
+            if (targetRow >= 0) dir = targetRow > read.Row ? 1 : -1;
+            else dir = FirstUnseenBelow(read.Row) >= 0 ? 1 : -1; // explore: down first, then up
+            if (dir > 0 && read.Row >= read.LastRow) dir = -1;
+            if (dir < 0 && read.Row <= 0) dir = 1;
+
+            tapScan = dir > 0 ? DownScan : UpScan;
+            _pendingFromRow = read.Row;
+            _pendingAt = now;
+            return NavMapStepState.Moving;
+        }
+
+        private int FirstUnseenBelow(int row)
+        {
+            for (int r = row + 1; r <= _lastRow && r < MaxRows; r++) if (_destOfRow[r] == 0) return r;
+            return -1;
+        }
+    }
+}

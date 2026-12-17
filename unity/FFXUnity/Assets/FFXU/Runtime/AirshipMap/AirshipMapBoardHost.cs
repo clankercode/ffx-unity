@@ -1,0 +1,157 @@
+// FFXU (lane B463a, airship-world-map): the live host of the 3D board on the airship's NavMap (map 382, METHOD.md
+// step 3). Each frame it gathers the facts (room, the game's list layers 10-12, its travel question L29, the NavMap
+// read), runs NavMapBoardFlow, and carries out its action: open/close the AirshipMapView, hold the player's input
+// from the game (GameHost.Capture) and claim Esc while the board is up, and send the one tap the flow asks for.
+// The NavMap read comes through NavMapReader: B400 (completionist) owns the native read; until it lands the reader
+// is null, every read is inactive and the board never shows, so the game's own list stays exactly as today.
+#nullable enable
+using System;
+using FFXU.Api;
+using FFXU.Runtime.UI;
+using UnityEngine;
+
+namespace FFXU.Runtime.AirshipMap
+{
+    [DefaultExecutionOrder(1125)]
+    internal sealed class AirshipMapBoardHost : MonoBehaviour
+    {
+        /// <summary>The game's list rows (layers 10..12) and its travel question (layer 29), map 382.</summary>
+        internal const int ListLayerFirst = 10, ListLayerLast = 12, AskLayer = 29;
+
+        /// <summary>
+        /// The NavMap read (cursor row, last row, destination id under the cursor). Null until a source is wired
+        /// (B400's <c>FfxGame.CompletionNavMap</c>); a null reader means the board never shows.
+        /// </summary>
+        internal static Func<NavMapRead>? NavMapReader;
+
+        internal static AirshipMapBoardHost? Instance { get; private set; }
+
+        private readonly NavMapBoardFlow _flow = new NavMapBoardFlow();
+        private bool _holding, _viewOwned;
+        private Func<bool>? _previousClaim, _claim;
+        private AirshipMapView? _boundView;
+
+        internal NavMapBoardFlow Flow => _flow;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("airship-map-board"))
+                new GameObject("Airship map board").AddComponent<AirshipMapBoardHost>();
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            _previousClaim = PcMenuRouting.EscapeClaimed;
+            _claim = () => _flow.Phase == BoardPhase.Board || _flow.Phase == BoardPhase.Driving
+                || _previousClaim?.Invoke() == true;
+            PcMenuRouting.EscapeClaimed = _claim;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            Hold(false);
+            Unbind();
+            if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
+        }
+
+        /// <summary>One frame's facts from the snapshot and the reader (pure: the tests feed it snapshots).</summary>
+        internal static BoardFacts FactsOf(Snapshot? s, Func<NavMapRead>? reader)
+        {
+            if (s == null || s.World.Map != AirshipMapData.NavMapRoom || s.World.MapChange || s.World.SceneLoading)
+                return default;
+            bool list = false;
+            for (int id = ListLayerFirst; id <= ListLayerLast && !list; id++) list = LayerShown(s, id);
+            NavMapRead read = reader != null ? reader() : default;
+            return new BoardFacts(true, list, LayerShown(s, AskLayer), read);
+        }
+
+        internal static bool LayerShown(Snapshot s, int id)
+        {
+            if (!s.Layers.Valid) return false;
+            foreach (var e in s.Layers.Entries)
+                if (e.Scene == s.Layers.Scene && e.Id == id && e.Shown) return true;
+            return false;
+        }
+
+        private void Update()
+        {
+            if (GameHost.Instance is not { Started: true } host) return;
+            BoardFacts facts = FactsOf(host.View.Current, NavMapReader);
+            BoardAction a = _flow.Tick(facts, Time.realtimeSinceStartupAsDouble);
+
+            var view = AirshipMapView.Instance;
+            if (a.ShowBoard && view != null && !view.IsOpen)
+            {
+                _viewOwned = view.OpenLive();
+                if (_viewOwned) Bind(view);
+                else _flow.Cancel(); // the stage could not be built: give the game its list back
+            }
+            else if (!a.ShowBoard && _viewOwned && view != null && view.IsOpen)
+            {
+                view.Close();
+                _viewOwned = false;
+                Unbind();
+            }
+
+            Hold(a.HoldInput);
+            if (a.TapScan == NavMapLockStep.UpScan || a.TapScan == NavMapLockStep.DownScan)
+                host.TapUpdatesIfIdle(a.TapScan, 2, quiet: true); // one walk of the cursor sounds once (B476)
+            else if (a.TapScan != 0)
+                host.TapUpdates(a.TapScan, 2);
+            if (_flow.LastRefusal.Length > 0 && _lastLogged != _flow.LastRefusal)
+            {
+                _lastLogged = _flow.LastRefusal;
+                Debug.Log("ffx airship-map board: " + _lastLogged);
+            }
+            if (facts.ListShown != _listLogged || _flow.Phase != _phaseLogged)
+            {
+                _listLogged = facts.ListShown;
+                _phaseLogged = _flow.Phase;
+                Debug.Log("ffx airship-map board: list=" + (facts.ListShown ? "shown" : "hidden") + " phase=" + _flow.Phase
+                    + " reader=" + (NavMapReader != null ? "wired" : "none") + " active=" + facts.Read.Active);
+            }
+        }
+
+        private string _lastLogged = "";
+        private bool _listLogged;
+        private BoardPhase _phaseLogged = BoardPhase.Off;
+
+        private void Hold(bool on)
+        {
+            if (on == _holding) return;
+            _holding = on;
+            GameHost.Instance?.Capture(this, on);
+        }
+
+        private void Bind(AirshipMapView view)
+        {
+            if (_boundView == view) return;
+            Unbind();
+            _boundView = view;
+            view.PlaceConfirmed += OnPlaceConfirmed;
+            view.CancelRequested = OnCancel;
+        }
+
+        private void Unbind()
+        {
+            if (_boundView == null) return;
+            _boundView.PlaceConfirmed -= OnPlaceConfirmed;
+            if (_boundView.CancelRequested == (Action)OnCancel) _boundView.CancelRequested = null;
+            _boundView = null;
+        }
+
+        private void OnPlaceConfirmed(int index)
+        {
+            var world = _boundView?.World;
+            if (world == null || (uint)index >= (uint)world.Places.Length) return;
+            int dest = world.Places[index].DestId;
+            if (!_flow.Choose(dest))
+                Debug.Log("ffx airship-map board: pick refused (phase=" + _flow.Phase + " dest=" + dest + ")");
+        }
+
+        private void OnCancel() => _flow.Cancel();
+    }
+}

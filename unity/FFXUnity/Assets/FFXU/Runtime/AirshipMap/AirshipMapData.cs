@@ -79,6 +79,7 @@ namespace FFXU.Runtime.AirshipMap
                     Found = discoverableMask >= 0 && (discoverableMask & (1 << d.Bit)) != 0,
                     Bit = d.Bit,
                     Map = MapForBit(d.Bit),
+                    DestId = NavMapDestinations.IdOfBit(d.Bit),
                 };
             }
             return places;
