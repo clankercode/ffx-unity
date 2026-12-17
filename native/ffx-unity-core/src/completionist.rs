@@ -21,6 +21,7 @@ use ffx_script::vm::{block, ctrl, header, var};
 /// `g_SaveData`.
 pub const SAVE_DATA: u32 = 0x0112_ca90;
 /// ATEL storage 0 starts this far into the save (`g_SaveData + 0x1ec`).
+#[allow(dead_code)] // The C# side reads this offset; the tests pin it here.
 pub const STORAGE0: u32 = 0x1ec;
 
 /// Al Bhed primers discovered: `u32` at save `+0x3d10`, bit `n` = primer `n + 1`.
@@ -56,6 +57,7 @@ pub const AIRSHIP_FOUND: u32 = 0xc81;
 /// Monster Arena capture counts: `u8[139]` at `+0x420c`.
 pub const CAPTURES: u32 = 0x420c;
 /// Capture slot count in [`CAPTURES`].
+#[allow(dead_code)] // The C# side reads the captures block with its own count; the tests pin it here.
 pub const CAPTURE_SLOTS: u32 = 139;
 /// Key items: 8 `u16`s at `+0x448c`.
 pub const KEY_ITEMS: u32 = 0x448c;
@@ -69,11 +71,13 @@ pub const JECHT_TENTH_STORY: u16 = crate::jecht_spheres::TENTH_STORY;
 pub const BLITZ_LEAGUE_WINS: u32 = 0x1752;
 
 /// Dark aeon names in [`Record::dark_aeons`] order.
+#[allow(dead_code)] // The C# side carries its own table; the tests pin the order here.
 pub const DARK_AEON_IDS: [&str; 8] = [
     "dark_valefor", "dark_ifrit", "dark_ixion", "dark_shiva", "dark_bahamut", "dark_yojimbo", "dark_anima",
     "dark_magus_sisters",
 ];
 /// Cloister treasure ids in [`Record::cloister_chests`] bit order.
+#[allow(dead_code)] // The C# side carries its own table; the tests pin the order here.
 pub const CLOISTER_IDS: [&str; 6] = ["besaid", "kilika", "djose", "macalania", "bevelle", "zanarkand"];
 
 /// One save's completion bytes, as the C ABI hands it out. Matches `ffxu_completion_record` in
@@ -140,6 +144,7 @@ impl Default for Record {
     }
 }
 
+#[allow(dead_code)] // The Lua view counts in C#; these helpers pin the rules in the tests.
 impl Record {
     /// How many of the 26 primers were found.
     #[must_use]
@@ -423,7 +428,7 @@ pub fn navmap<S: Source>(src: &S) -> NavMap {
         return NavMap::default();
     }
     let Some(dest_id) = vars.get_indexed(src, LIST_VAR, row.cast_unsigned()) else { return NavMap::default() };
-    if dest_id < 1 || dest_id > 26 {
+    if !(1..=26).contains(&dest_id) {
         return NavMap::default();
     }
     let map_id = i32::from(DEST_MAP[dest_id.cast_unsigned() as usize]);
@@ -433,6 +438,7 @@ pub fn navmap<S: Source>(src: &S) -> NavMap {
 /// Region key of a NavMap destination id (the regions the mod's "Left in ..." window groups by). The mapping is
 /// the airship destination -> region table of `.scratch/research/completionist/groups.md`.
 #[must_use]
+#[allow(dead_code)] // The C# side maps destination ids itself; the tests pin the table here.
 pub fn region_of_dest(dest_id: i32) -> &'static str {
     match dest_id {
         1 => "baaj",

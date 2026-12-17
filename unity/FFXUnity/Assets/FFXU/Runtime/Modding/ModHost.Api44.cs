@@ -248,7 +248,7 @@ namespace FFXU.Modding
                 row.Set("missable", DynValue.NewBoolean(PrimerMissable[n]));
                 return (row, ok);
             }, 26, out int done);
-            SetGroup(groups, ++g, Group(script, "primers", done, 26, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "primers", done, 26, members));
 
             // celestials (7): done = the weapon is held; half/full say how far it is powered
             members = Members(m, n =>
@@ -259,7 +259,7 @@ namespace FFXU.Modding
                 row.Set("full", DynValue.NewBoolean((full & (1u << n)) != 0));
                 return (row, ok);
             }, Celestials.Length, out done);
-            SetGroup(groups, ++g, Group(script, "celestials", done, Celestials.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "celestials", done, Celestials.Length, members));
 
             // jecht (10): the nine placed (bits 0..8) then the story tenth
             members = Members(m, n =>
@@ -267,7 +267,7 @@ namespace FFXU.Modding
                 bool ok = (JechtMembers[n].Story ? jechtTaken : (uint)jechtFlags & (1u << n)) != 0;
                 return (NewMember(script, $"sphere_{n + 1}", ok, JechtMembers[n].Region), ok);
             }, JechtMembers.Length, out done);
-            SetGroup(groups, ++g, Group(script, "jecht", done, JechtMembers.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "jecht", done, JechtMembers.Length, members));
 
             // aeons (8): the five story summons are not read from the save (groups.md, Unknowns) — they come with
             // known=false and done=false so a window shows them as story steps, not gaps; the three optional are real.
@@ -279,7 +279,7 @@ namespace FFXU.Modding
                 row.Set("known", DynValue.NewBoolean(!story));
                 return (row, ok);
             }, Aeons.Length, out done);
-            SetGroup(groups, ++g, Group(script, "aeons", done, Aeons.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "aeons", done, Aeons.Length, members));
 
             // dark_aeons (9): bit 7 of each byte is beaten; Penance is its own byte
             members = Members(m, n =>
@@ -289,7 +289,7 @@ namespace FFXU.Modding
             }, DarkAeons.Length, out done);
             bool penance = b[OffPenance] == 1;
             members.Set(DarkAeons.Length + 1, ReadOnly(m, NewMember(script, "penance", penance, ""), ProgressFn + ".member"));
-            SetGroup(groups, ++g, Group(script, "dark_aeons", done + (penance ? 1 : 0), DarkAeons.Length + 1, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "dark_aeons", done + (penance ? 1 : 0), DarkAeons.Length + 1, members));
 
             // cloister (6): each temple's Destruction Sphere treasure
             members = Members(m, n =>
@@ -299,14 +299,15 @@ namespace FFXU.Modding
                 row.Set("missable", DynValue.NewBoolean(Cloisters[n].Id == "bevelle"));
                 return (row, ok);
             }, Cloisters.Length, out done);
-            SetGroup(groups, ++g, Group(script, "cloister", done, Cloisters.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "cloister", done, Cloisters.Length, members));
 
             // lightning (1): the Venus Sigil chain, done at a 200 streak
-            Table group = Group(script, "lightning", best >= 200 ? 1 : 0, 1,
-                ReadOnly(m, NewMember(script, "dodge_200", best >= 200, "thunder"), ProgressFn + ".member"));
+            var bolt = new Table(script);
+            bolt.Set(1, ReadOnly(m, NewMember(script, "dodge_200", best >= 200, "thunder"), ProgressFn + ".member"));
+            Table group = Group(m, "lightning", best >= 200 ? 1 : 0, 1, bolt);
             group.Set("dodged", DynValue.NewNumber(BitConverter.ToUInt16(b, OffLightning + 2)));
             group.Set("best", DynValue.NewNumber(best));
-            groups.Set(++g, ReadOnly(m, group, ProgressFn + ".group"));
+            SetGroup(m, groups, ++g, group);
 
             // chocobo (4): the trainer's four courses, with the record times
             members = Members(m, n =>
@@ -318,12 +319,13 @@ namespace FFXU.Modding
                 row.Set("tenths", DynValue.NewNumber(b[OffChocoboRecords + n * 3 + 2]));
                 return (row, ok);
             }, ChocoboCourses.Length, out done);
-            SetGroup(groups, ++g, Group(script, "chocobo", done, ChocoboCourses.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "chocobo", done, ChocoboCourses.Length, members));
 
             // cactuar (1): the village opened with its reward sequence done
             bool cactuarDone = cactuar >= 18;
-            SetGroup(groups, ++g, Group(script, "cactuar", cactuarDone ? 1 : 0, 1,
-                ReadOnly(m, NewMember(script, "village", cactuarDone, "bikanel"), ProgressFn + ".member")));
+            var village = new Table(script);
+            village.Set(1, ReadOnly(m, NewMember(script, "village", cactuarDone, "bikanel"), ProgressFn + ".member"));
+            SetGroup(m, groups, ++g, Group(m, "cactuar", cactuarDone ? 1 : 0, 1, village));
 
             // arena (2): a summary of the 139 capture slots (per-fiend members are the arena window's ground)
             int seen = 0, maxed = 0;
@@ -336,10 +338,10 @@ namespace FFXU.Modding
             var arenaMembers = new Table(script);
             arenaMembers.Set(1, ReadOnly(m, NewMember(script, "first_capture", seen > 0, "calm"), ProgressFn + ".member"));
             arenaMembers.Set(2, ReadOnly(m, NewMember(script, "all_maxed", maxed >= CapturesSlots, "calm"), ProgressFn + ".member"));
-            group = Group(script, "arena", (seen > 0 ? 1 : 0) + (maxed >= CapturesSlots ? 1 : 0), 2, DynValue.NewTable(arenaMembers));
+            group = Group(m, "arena", (seen > 0 ? 1 : 0) + (maxed >= CapturesSlots ? 1 : 0), 2, arenaMembers);
             group.Set("seen", DynValue.NewNumber(seen));
             group.Set("maxed", DynValue.NewNumber(maxed));
-            groups.Set(++g, ReadOnly(m, group, ProgressFn + ".group"));
+            SetGroup(m, groups, ++g, group);
 
             // airship (9): the nine discoverable destinations, by found bit
             members = Members(m, n =>
@@ -349,7 +351,7 @@ namespace FFXU.Modding
                 row.Set("bit", DynValue.NewNumber(AirshipBits[n].Bit));
                 return (row, ok);
             }, AirshipBits.Length, out done);
-            SetGroup(groups, ++g, Group(script, "airship", done, AirshipBits.Length, DynValue.NewTable(members)));
+            SetGroup(m, groups, ++g, Group(m, "airship", done, AirshipBits.Length, members));
 
             var root = new Table(script);
             root.Set("valid", DynValue.True);
@@ -386,17 +388,20 @@ namespace FFXU.Modding
             return row;
         }
 
-        /// <summary>Puts one group table into the groups list (Table.Set takes a DynValue).</summary>
-        private static void SetGroup(Table groups, int index, Table group) => groups.Set(index, DynValue.NewTable(group));
+        /// <summary>Puts one group table into the groups list, wrapped read-only (Table.Set takes a DynValue).</summary>
+        private void SetGroup(Mod m, Table groups, int index, Table group) =>
+            groups.Set(index, ReadOnly(m, group, ProgressFn + ".group"));
 
-        /// <summary>One checklist group: <c>{ id, done, total, members = { ... } }</c> (the caller wraps it read-only).</summary>
-        private static Table Group(Script script, string id, int done, int total, DynValue members)
+        /// <summary>One checklist group: <c>{ id, done, total, members = { ... } }</c>. The members container and the
+        /// group itself are handed out read-only here — every level of the view must refuse a write, or a raw table
+        /// deeper down would let a mod change the save's mirror (the Api 44 tests pin a group-field write).</summary>
+        private Table Group(Mod m, string id, int done, int total, Table members)
         {
-            var group = new Table(script);
+            var group = new Table(m.Script);
             group.Set("id", DynValue.NewString(id));
             group.Set("done", DynValue.NewNumber(done));
             group.Set("total", DynValue.NewNumber(total));
-            group.Set("members", members);
+            group.Set("members", ReadOnly(m, members, ProgressFn + ".members"));
             return group;
         }
     }
