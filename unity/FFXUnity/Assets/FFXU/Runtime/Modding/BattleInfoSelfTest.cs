@@ -63,16 +63,22 @@ namespace FFXU.Modding
             if (double.TryParse(GameSettings.Arg("battle-info-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double secs) && secs > 0)
                 _costDuration = secs;
             if (GameSettings.Flag("battle-info-enable-encounters"))
-            {
-                var cur = UserSettings.Current;
-                if (Array.IndexOf(cur.EnabledMods, "encounters") < 0)
-                {
-                    var next = new string[cur.EnabledMods.Length + 1];
-                    Array.Copy(cur.EnabledMods, next, cur.EnabledMods.Length);
-                    next[next.Length - 1] = "encounters";
-                    cur.EnabledMods = next;
-                }
-            }
+                EnableMod("encounters");
+            // B522: --battle-info-enable-mods=id1,id2 switches bundled mods on for this run (cheat mods
+            // included: the setting records the choice for the run's own data folder only).
+            if (GameSettings.Arg("battle-info-enable-mods") is { Length: > 0 } ids)
+                foreach (var id in ids.Split(','))
+                    if (id.Trim().Length > 0) EnableMod(id.Trim());
+        }
+
+        private static void EnableMod(string id)
+        {
+            var cur = UserSettings.Current;
+            if (Array.IndexOf(cur.EnabledMods, id) >= 0) return;
+            var next = new string[cur.EnabledMods.Length + 1];
+            Array.Copy(cur.EnabledMods, next, cur.EnabledMods.Length);
+            next[next.Length - 1] = id;
+            cur.EnabledMods = next;
         }
 
         private void OnDestroy()
