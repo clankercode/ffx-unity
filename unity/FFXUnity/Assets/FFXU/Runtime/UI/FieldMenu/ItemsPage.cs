@@ -69,12 +69,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _hasChangeKey;
         private double _lastWheelAt;
         private int _listScrollOverride = -1;
-        // lane B509: the page the page key last showed the gear list: the rows the window had, the row its walk
-        // goes to, and whether that walk is under way. -1 rows: no page is shown (the window follows the cursor, or
-        // the player's scroll). The page stays until the cursor moves by other input, the window's rows change, or
-        // the walk ends short of its row.
-        private int _pageRows = -1, _pageTarget = -1;
-        private bool _pageWalking;
+        // lane B509: the page the page key last showed the gear list (the window is held on it; ListPager.PageShown)
+        private ListPager.PageShown _page;
         private int _targetScrollOverride = -1;
         private int _hoveredFlatIndex = -1;
         private int _lastListCursor = -1;
@@ -381,8 +377,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _listScrollOverride) return;
             _listScrollOverride = clamped;
-            _pageRows = -1; // lane B509: the player seeks: the window is theirs until the page key again
-            _pageWalking = false;
+            _page = default; // lane B509: the player seeks: the window is theirs until the page key again
             _hoveredFlatIndex = -1;
             RefreshHover();
         }
@@ -449,28 +444,15 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (!_driver.Paging)
                 {
                     _listScrollOverride = -1; // lane B509: a page walk keeps the page it shows; any other move gives it back
-                    _pageRows = -1;
-                    _pageWalking = false;
+                    _page = default;
                 }
             }
 
             // lane B509: a page gives its window back when the walk to its row ends short of it (the player moved
             // the cursor, a click, a timeout), or the window's rows change (a UI scale or aspect change): what it
             // showed is no longer a page with the cursor on it
-            if (_pageRows >= 0 && _model.ListWindow.VisibleLines != _pageRows)
-            {
-                _pageRows = -1;
+            if (!_page.Kept(_model.ListWindow.VisibleLines, _driver.Paging, _state.ListCursor))
                 _listScrollOverride = -1;
-            }
-            if (_pageRows >= 0 && _pageWalking && !_driver.Paging)
-            {
-                _pageWalking = false;
-                if (_state.ListCursor != _pageTarget)
-                {
-                    _pageRows = -1;
-                    _listScrollOverride = -1;
-                }
-            }
             if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
             {
                 if (_state.TargetOpen) _hoveredFlatIndex = -1;
@@ -506,8 +488,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _layer.EnableInClassList("items-classic", classic);
             _state.CopyFrom(state);
             _hoveredFlatIndex = -1;
-            _pageRows = -1; // lane B509: a staged render shows the window it is given
-            _pageWalking = false;
+            _page = default; // lane B509: a staged render shows the window it is given
             _lastSnap = snapshot;
             _lastText = text;
             _lastClassic = classic;
@@ -601,9 +582,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             // scroll's)
             var move = ListPager.Page(page, cursor, first, win.TotalLines, win.VisibleLines);
             if (move == null || !_driver.Page(move.Value.Target, _state, now)) return;
-            _pageRows = win.VisibleLines;
-            _pageTarget = move.Value.Target;
-            _pageWalking = true;
+            _page.Show(win.VisibleLines, move.Value.Target);
             if (move.Value.First != win.FirstLine)
             {
                 _listScrollOverride = move.Value.First;
@@ -815,8 +794,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _visible = false;
             _hasChangeKey = false;
             _listScrollOverride = -1;
-            _pageRows = -1; // lane B509
-            _pageWalking = false;
+            _page = default; // lane B509
             _targetScrollOverride = -1;
             _hoveredFlatIndex = -1;
             _lastSnap = null;
@@ -882,8 +860,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (now - _lastWheelAt < 0.06) { e.StopPropagation(); return; }
             _lastWheelAt = now;
             _listScrollOverride = -1;
-            _pageRows = -1; // lane B509: the player scrolls: the window is theirs until the page key again
-            _pageWalking = false;
+            _page = default; // lane B509: the player scrolls: the window is theirs until the page key again
             ClearHoverItem();
             if (e.delta.y > 0.01f) { _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now); e.StopPropagation(); }
             else if (e.delta.y < -0.01f) { _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now); e.StopPropagation(); }
