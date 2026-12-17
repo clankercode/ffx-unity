@@ -4,8 +4,10 @@
 -- over the Esc menu ("Title (done/total)", one row a group, its members under it when opened: done ✓, to-do ·,
 -- missable in gold). On the airship's destination screen (the NavMap) a small "Left in <region>" window lists the
 -- undone members of the destination the cursor sits on, and follows it as the cursor moves.
--- Event-driven: the windows are asked for again only when a count, the cursor's region or the language changed.
--- The polls themselves are host work and allocate nothing while nothing changes (API 49's cache).
+-- Event-driven: the checklist is asked for again only when the host hands out a new record (the save changed:
+-- counts, note rows and best times alike) or a group is folded; the NavMap window follows the cursor. The polls
+-- are host work and allocate nothing while nothing changes (API 49's cache), and none is made while no window is
+-- on screen: the checklist is a window over the Esc menu, so it is polled only while the menu is up.
 -- Names are the game's own where FFXU can read them: the primers' key-item names (ffxu.data.key_item_name), the
 -- party's and the aeons' names (ffxu.save.party), the nine discoverable airship destinations (API 17's
 -- ffxu.airship.destinations), region labels in the NavMap list's own words (DEST_NAME). A member sits under its own
@@ -49,11 +51,12 @@ local PARTY_OF_DARK = { 1, 2, 3, 4, 5, 7, 6, 0 } -- valefor..bahamut, yojimbo, a
 
 local open = {} -- group index -> true: the player unfolded it
 local shown = false -- the checklist window is open
-local last_counts = nil -- the done counts the open window shows (a redraw happens only when they change)
+local last_st = nil -- the record the open checklist was drawn from (a redraw happens only when the host hands out a new one)
 local last_stamp = nil -- the language stamp the labels were built from
 local labels = nil -- labels[g][n] -> the member's line
 local nav_shown = false -- the NavMap window is up
 local nav_region = nil -- the region the NavMap window lists now
+local nav_row = nil -- the cursor's row it was drawn for
 local nav_dest = nil -- the destination id it was drawn for (the title names the row by its id)
 local done_total = 0 -- the last seen whole-checklist count (the Esc › Mods row says it)
 local show, sync_action -- forward: the list's on_select and the window's on_close call them
@@ -245,8 +248,9 @@ local function window_items(st)
   return items
 end
 
--- The same ask again costs nothing; the redraw happens only when a count changed, a group was folded or the
--- language moved (the poll keeps to the count compare, no strings).
+-- The same ask again costs nothing; the redraw happens only when the host hands out a new record (the save
+-- changed) or a group was folded. The poll compares the table itself: no fields, no strings. A count compare
+-- missed what the note rows and the best times say (a dodge or a capture moves no count).
 function show(st)
   fresh_labels()
   local total_done, total_all = 0, 0
@@ -270,20 +274,18 @@ function show(st)
     -- last rows unreachable. max_height tells the host to cap the window at the visible panel's bottom edge and
     -- scroll the body inside the cap (wheel + pad right stick); the host re-caps whenever a fold changes the size.
     max_height = 900,
-    on_close = function() shown = false last_counts = nil sync_action() end,
+    on_close = function() shown = false last_st = nil sync_action() end,
     items = window_items(st),
   })
   shown = true
-  local counts = {}
-  for gi, g in ipairs(st.groups) do counts[gi] = g.done end
-  last_counts = counts
+  last_st = st
 end
 
 local function close()
   if shown then
     ffxu.ui.close(WINDOW)
     shown = false
-    last_counts = nil
+    last_st = nil
   end
 end
 
@@ -363,22 +365,22 @@ local function close_nav()
   end
 end
 
--- Every update while a window is open: one read() poll (host work, cached, no allocation while nothing changes),
--- and on the NavMap also the cursor. The checklist's redraw is the count compare; the NavMap's is the region.
+-- Every update while a window is on screen: one read() poll (host work, cached, no allocation while nothing
+-- changes), and on the NavMap also the cursor. The checklist is asked for again when the host hands out a new
+-- record; the NavMap window when the cursor moves. ffxu.state.menu is up with FFXU's Esc menu: while it is down
+-- the host hides the checklist (a "pc_menu" window) although the mod's own flag still says open, and that flag
+-- alone read the save every frame of ordinary play for a window nobody saw.
 ffxu.on("update", function()
-  local on_nav = ffxu.state.map == NAVMAP_ID
-  if not shown and not (on_nav and not ffxu.state.compilation_sphere) then return end
+  local on_nav = ffxu.state.map == NAVMAP_ID and not ffxu.state.compilation_sphere
+  local on_menu = shown and ffxu.state.menu == true
+  if not on_menu and not on_nav then return end
   local st = ffxu.progress.read()
   if st == nil then close() close_nav() return end
-  if shown then
-    local same = last_counts ~= nil
-    for gi, g in ipairs(st.groups) do
-      if last_counts == nil or last_counts[gi] ~= g.done then same = false end
-    end
-    if not same then show(st) end
+  if on_menu then
+    if st ~= last_st then show(st) end
     sync_action()
   end
-  if on_nav and not ffxu.state.compilation_sphere then
+  if on_nav then
     local nav = ffxu.progress.navmap()
     if nav == nil then close_nav() return end
     if not nav_shown or nav.region ~= nav_region or nav.row ~= nav_row or nav.destination ~= nav_dest then
