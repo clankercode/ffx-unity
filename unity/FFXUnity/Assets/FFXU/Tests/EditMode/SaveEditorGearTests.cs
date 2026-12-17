@@ -473,6 +473,26 @@ namespace FFXU.Tests
             Assert.That(DrawnAbilityRow(win), Is.EqualTo("Ability slot 2"), "the drawn slot follows the new count");
         }
 
+        [Test]
+        public void CloseWinsOverADrawAlreadyUnderWay()
+        {
+            // Review (B499): a draw is a task that yields before it shows the window; a Close pressed while one is
+            // under way (a tab pick, an answered edit) must not be undone by that draw reopening the window.
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickCard(win, CardsIndex(win), 1);
+            Settle();
+            _host.ClickTab(win, FindStrip(win, "2"), "2"); // starts a draw
+            _host.Click(win, ButtonIndex(win, "Close"));   // the still-shown Close, before the draw lands
+            Settle();
+            Assert.That(_host.Windows, Has.Count.EqualTo(0), "Close stays closed");
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private static string DrawnAbilityRow(ModWindow win)
