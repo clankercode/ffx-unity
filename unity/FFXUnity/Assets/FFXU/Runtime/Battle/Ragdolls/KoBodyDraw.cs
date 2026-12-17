@@ -13,8 +13,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
     internal static class KoBodyDraw
     {
         /// <summary>
-        /// Game updates after the last sign of an aeon that a body is still held: between the aeon's row going and the
-        /// party's coming back (the game shows the party again with its fade-in).
+        /// Game updates a member may have been off the field when an aeon first shows and still be kept for it: the game
+        /// takes the party off the field around the summon, not always on the same update the aeon's row appears.
         /// </summary>
         public const uint HandOffGrace = 15;
         /// <summary>The hardest kick a runner gives (game units a second; a fighter is about 18 tall).</summary>
@@ -27,21 +27,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public const float KickCooldown = .6f;
 
         /// <summary>
-        /// Whether the director keeps a lying body in view this update, whatever the game does with the fighter's own
-        /// drawing: while its member is on the field (<paramref name="onField"/>: the battler's own flag), while an aeon
-        /// is out (<paramref name="aeonNow"/>), and for <see cref="HandOffGrace"/> updates after the aeon was last seen.
-        /// </summary>
-        internal static bool Held(bool onField, bool aeonNow, uint updatesSinceAeon) =>
-            onField || aeonNow || updatesSinceAeon <= HandOffGrace;
-
-        /// <summary>
-        /// One update of one lying body's hold (stub: today's rule, <see cref="Held"/> with its own count of updates).
+        /// One update of one lying body's hold (each body its own <paramref name="hold"/>): whether the director keeps it
+        /// in view and opaque, whatever the game does with the fighter's own drawing. Held while its member is on the field
+        /// (<paramref name="onField"/>: the battler's own flag). An aeon showing (<paramref name="aeonNow"/>) while the
+        /// member is on the field, or left it at most <see cref="HandOffGrace"/> updates before, keeps the body for that
+        /// aeon: held while the party is off the field, however long it takes to come back (an aeon KO'd, dismissed or
+        /// leaving on its own), until the member is on the field again with no aeon out. A member the game takes off the
+        /// field with no aeon (Change, Escape), or longer before a summon, is the game's to hide.
         /// </summary>
         internal static bool Hold(bool onField, bool aeonNow, ref KoBodyHold hold)
         {
-            if (aeonNow) { hold.Seen = true; hold.Since = 0; }
-            else if (hold.Seen && hold.Since < uint.MaxValue) hold.Since++;
-            hold.Held = Held(onField, aeonNow, hold.Seen ? hold.Since : uint.MaxValue);
+            if (onField) hold.Off = 0;
+            else if (hold.Off < uint.MaxValue) hold.Off++;
+            if (aeonNow && (onField || hold.Off <= HandOffGrace)) hold.Kept = true;
+            else if (onField && !aeonNow) hold.Kept = false;
+            hold.Held = onField || hold.Kept;
             return hold.Held;
         }
 
@@ -102,7 +102,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
     {
         /// <summary>Whether the body was held last update.</summary>
         public bool Held;
-        public bool Seen;
-        public uint Since;
+        /// <summary>Kept for an aeon: held while the party is off the field, until the member is on it again with no aeon out.</summary>
+        public bool Kept;
+        /// <summary>Updates its member has been off the field (0 while on it).</summary>
+        public uint Off;
     }
 }

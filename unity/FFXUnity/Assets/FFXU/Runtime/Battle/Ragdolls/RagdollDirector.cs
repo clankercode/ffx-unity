@@ -102,9 +102,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>Lane B462: fronts travelling now (for the checks).</summary>
         internal int Waves => _waves.Count;
         private uint _numbersUpdate;
-        /// <summary>Lane B519: the last game update an aeon was out (its battler on the field or its actor listed), and whether one was this battle.</summary>
-        private uint _aeonSeenUpdate;
-        private bool _aeonSeen;
         /// <summary>A runner moving faster than this (game units a second) was put somewhere, not run there: no kick.</summary>
         internal const float WarpSpeed = 400f;
         /// <summary>Lane B519: <c>--ragdoll-aeon=before</c>, the bodies at a summon as before B519 (a dev switch, not a setting).</summary>
@@ -420,11 +417,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>
-        /// Lane B519: whether each lying body is kept in view and opaque this frame (<see cref="KoBodyDraw.Held"/>): while
-        /// its member is on the field (the battler's own flag) or an aeon is out (any aeon battler on the field, or an
-        /// aeon's actor listed), and a few updates after. The game hides the whole party for an aeon (its flags off,
-        /// hidden 0x12, on some stages alpha to 0) and fades it back in after: a body lying on the field ignores both.
-        /// A member the game takes off with no aeon (Change) follows the game's hiding; its weapons follow the body.
+        /// Lane B519: whether each lying body is kept in view and opaque this frame, each by its own hold
+        /// (<see cref="KoBodyDraw.Hold"/>): while its member is on the field (the battler's own flag), and through an aeon
+        /// that showed while it lay there (any aeon battler on the field, or an aeon's actor listed) until its member is
+        /// back, however long that takes. The game hides the whole party for an aeon (its flags off, hidden 0x12, on some
+        /// stages alpha to 0) and fades it back in after: a body lying on the field ignores both. A member the game takes
+        /// off with no aeon (Change, Escape) follows the game's hiding; its weapons follow the body.
         /// </summary>
         private void HoldInView(Snapshot s)
         {
@@ -433,18 +431,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var b in s.Battlers)
                 if (b.Index >= UI.Battle.AeonPreviewPane.FirstAeon && b.Index < BattlerInfo.FirstMonster && b.Exists) { aeonNow = true; break; }
             if (!aeonNow) foreach (var a in s.Actors) if (a.Kind == 3) { aeonNow = true; break; }
-            if (aeonNow) { _aeonSeenUpdate = s.Update; _aeonSeen = true; }
-            uint since = _aeonSeen ? unchecked(s.Update - _aeonSeenUpdate) : uint.MaxValue;
             foreach (var body in _bodies)
             {
                 if (body.Returning) continue;
                 bool onField = false;
                 foreach (var b in s.Battlers) if (b.Index == body.Battler) { onField = b.Exists; break; }
-                bool held = KoBodyDraw.Held(onField, aeonNow, since);
-                if (held != body.Held)
+                bool was = body.InView.Held;
+                bool held = KoBodyDraw.Hold(onField, aeonNow, ref body.InView);
+                if (held != was)
                     Debug.Log($"ffx ragdolls: {body.Model.Name}#{body.Slot} (battler {body.Battler}) {(held ? "kept in view again" : "left to the game's hiding")} "
-                        + $"at update {s.Update} (on the field {onField}, aeon out {aeonNow}, {(_aeonSeen ? since.ToString() : "no")} update(s) since an aeon)");
-                body.Held = held;
+                        + $"at update {s.Update} (on the field {onField}, aeon out {aeonNow}, kept for an aeon {body.InView.Kept}, off the field {body.InView.Off} update(s))");
                 body.Over.KeepShown = held;
                 body.Over.HoldOpaque = held;
                 for (int i = 0; i < body.WeaponCount; i++)
@@ -1949,7 +1945,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // from here the game's hiding of the body shows at once (it shows the fighter: the rise waits for that)
             body.Over.KeepShown = false;
             body.Over.HoldOpaque = false;
-            body.Held = true;
+            body.InView = new KoBodyHold { Held = true };
             // the weapons' parts are the game's to pose again, with the body's: their pose as they lay is kept first, so
             // the grip can take the difference (Weapons) and the switch moves nothing. One the game hides now (with its
             // fighter, while it lay) stays as it lay, drawn, until the game first shows it (Unfreeze): no blink. A weapon
@@ -2191,7 +2187,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _aeons.Clear();
             _waves.Clear();
             _waveTime = 0;
-            _aeonSeen = false;
             _floorSet = false;
             _floorLevel = "";
             _justFell = false;
