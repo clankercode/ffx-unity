@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
@@ -144,6 +145,20 @@ namespace FFXU.Runtime.UI
         private readonly Label _inspSpheresSuffix;
         private readonly Button _btnMove;
         private readonly Button _btnSweep;
+        private readonly Button _btnAuto, _btnFillConfirm, _btnPause;
+        private readonly VisualElement _fillBox;
+        private readonly Label _fillTitle, _fillTotals, _fillStock, _fillLocks, _fillReason;
+        private Task<AutoFillPlan>? _fillJob;
+        private AutoFillPlan? _fillPlan;
+        private int _fillChr;
+        private SphereGridMode _fillMode;
+        private Vector2 _beforeFillCenter;
+        private float _beforeFillScale;
+        private bool _beforeFillFree;
+        internal AutoFillPlan? AutoPreview => _fillPlan;
+        private bool PreviewingFill => _fillJob != null || _fillPlan != null;
+        private bool CanPlanFill => _open && !_driver.Active && _board.IsJoined(_board.CurrentChr)
+            && (_mode == SphereGridMode.Browse || _mode == SphereGridMode.ChooseMoveTarget);
         private readonly Button _btnActivate;
         private readonly UnlockedChipRow _inspActionsRow;
         private readonly Toggle _stopBeforeSkipToggle;
@@ -484,6 +499,9 @@ namespace FFXU.Runtime.UI
             _sweepText = new Label { pickingMode = PickingMode.Ignore };
             _sweepText.AddToClassList("sg-sweep-text");
             sweepPill.Add(_sweepText);
+            _btnPause = new Button(_driver.TogglePause) { text = "Pause", focusable = false };
+            _btnPause.AddToClassList("sg-btn");
+            sweepPill.Add(_btnPause);
             var stopBtn = new Button(OnStopDriverClicked) { text = "Stop [Esc]", focusable = false };
             stopBtn.AddToClassList("sg-sweep-stop");
             sweepPill.Add(stopBtn);
@@ -599,13 +617,40 @@ namespace FFXU.Runtime.UI
             _btnSweep.AddToClassList("sg-btn");
             _btnSweep.AddToClassList("sg-btn-primary");
             actions.Add(_btnSweep);
+            _btnAuto = new Button(PreviewAutoFill) { name = "sphere-auto-fill", text = "Auto-fill [G]", focusable = false };
+            _btnAuto.AddToClassList("sg-btn");
+            actions.Add(_btnAuto);
 
             _btnActivate = new Button(OnActivateButtonClicked) { text = "Activate Now", focusable = false };
             _btnActivate.AddToClassList("sg-btn");
             _btnActivate.AddToClassList("sg-btn-gold");
             actions.Add(_btnActivate);
 
-            _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnActivate });
+            _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnAuto, _btnActivate });
+
+            _fillBox = new VisualElement { name = "sphere-auto-preview" };
+            _fillBox.AddToClassList("sg-inspector");
+            _fillBox.AddToClassList("sg-auto-preview");
+            _dockArea.Add(_fillBox);
+            _fillTitle = Ui.Label(_fillBox, "sg-insp-title");
+            _fillTotals = Ui.Label(_fillBox, "sg-insp-cost");
+            _fillStock = Ui.Label(_fillBox, "sg-insp-sweep-detail");
+            var fillRule = new VisualElement();
+            fillRule.AddToClassList("sg-insp-rule");
+            _fillBox.Add(fillRule);
+            _fillLocks = Ui.Label(_fillBox, "sg-insp-sweep-detail");
+            _fillReason = Ui.Label(_fillBox, "sg-insp-sub");
+            var fillActions = new VisualElement();
+            fillActions.AddToClassList("sg-insp-actions");
+            _fillBox.Add(fillActions);
+            _btnFillConfirm = new Button(ConfirmAutoFill) { text = "Start Auto-fill", focusable = false };
+            _btnFillConfirm.AddToClassList("sg-btn");
+            _btnFillConfirm.AddToClassList("sg-btn-primary");
+            fillActions.Add(_btnFillConfirm);
+            var fillCancel = new Button(CloseAutoFill) { text = "Cancel", focusable = false };
+            fillCancel.AddToClassList("sg-btn");
+            fillActions.Add(fillCancel);
+            Ui.Show(_fillBox, false);
 
             _stopBeforeSkipToggle = new Toggle
             {
@@ -1035,8 +1080,11 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal bool HandleEscape()
         {
-            if (!_open || !_driver.Active) return false;
-            _driver.Cancel();
+            if (!_open) return false;
+            if (PreviewingFill) { CloseAutoFill(); return true; }
+            if (!_driver.Active) return false;
+            if (_driver.IsAutoFill) _driver.StopAutoFill(Time.realtimeSinceStartupAsDouble);
+            else _driver.Cancel();
             ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
             return true;
         }
@@ -1085,6 +1133,27 @@ namespace FFXU.Runtime.UI
                 }
             }
 
+            if ((PreviewingFill || _driver.IsAutoFill) && GameInput.CancelPressedThisFrame())
+            {
+                GameInput.WithholdCancelPress();
+                HandleEscape();
+                return;
+            }
+            if (PreviewingFill)
+            {
+                if (GameInput.ConfirmPressedThisFrame())
+                {
+                    GameInput.WithholdConfirmPress();
+                    ConfirmAutoFill();
+                }
+                return;
+            }
+            if (kb != null && kb.gKey.wasPressedThisFrame && CanPlanFill && AutoKeyFree())
+            {
+                GameInput.WithholdUntilReleased(0x22);
+                PreviewAutoFill();
+                return;
+            }
             if (_driver.Active || _pickMuted || _mode != SphereGridMode.ChooseMoveTarget) return;
             if (_previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford || _previewSweep.AllLights.Count == 0)
                 return;
@@ -1311,6 +1380,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_root, show);
             if (!show)
             {
+                CloseAutoFill();
                 _backRequested = false;
                 if (_viewValid)
                 {
@@ -1667,6 +1737,11 @@ namespace FFXU.Runtime.UI
 
         private void UpdateRoutePreview(int activeChr, int cursorNode, UiText text)
         {
+            if (PreviewingFill)
+            {
+                if (!CanPlanFill || _fillMode != _mode || activeChr != _fillChr) CloseAutoFill();
+                else { PollAutoFill(text); return; }
+            }
             // Target node to preview: explicitly clicked node takes priority; otherwise live preview in ChooseMoveTarget!
             int target = _inspectedNode;
             bool fromMoveMode = false;
@@ -2003,6 +2078,8 @@ namespace FFXU.Runtime.UI
                 }
             }
 
+            Ui.Show(_btnAuto, CanPlanFill);
+            _btnAuto.text = AutoKeyFree() ? "Auto-fill [G]" : "Auto-fill";
             _inspActionsRow.ResetForContentChange();
 
             // Checkbox under Move & Sweep: "Stop before a skipped node (missing sphere)" (persisted in UserSettings).
@@ -2302,7 +2379,7 @@ namespace FFXU.Runtime.UI
         private static string FooterHints(bool choosing) => choosing
             ? "Confirm: Move  ·  " + ButtonGlyphs.Label(GameButton.Square)
                 + ": Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
-            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + FooterMemberKeys()
+            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + (AutoKeyFree() ? "G: Auto-fill  ·  " : "") + FooterMemberKeys()
                 + ": Switch  ·  Esc: Back";
 
         private static string FooterMemberKeys() =>
@@ -2379,7 +2456,10 @@ namespace FFXU.Runtime.UI
         {
             if (DriverBusyForUi)
             {
-                string title = _driver.StatusTitle;
+                Ui.Show(_btnPause, _driver.IsAutoFill);
+                string pauseLabel = _driver.Paused ? "Resume" : "Pause";
+                if (_btnPause.text != pauseLabel) _btnPause.text = pauseLabel;
+                string title = _driver.Paused ? "Auto-fill paused" : _driver.StatusTitle;
                 string detail = _driver.StatusDetail;
                 if (!ReferenceEquals(title, _lastStatusTitle) || !ReferenceEquals(detail, _lastStatusDetail))
                 {
@@ -2689,12 +2769,7 @@ namespace FFXU.Runtime.UI
             if (evt.button == 1)
             {
                 // Right-click dismisses inspection or cancels active sweep cleanly.
-                if (_driver.Active)
-                {
-                    _driver.Cancel();
-                    ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
-                }
-                else if (_inspectedNode >= 0)
+                if (!HandleEscape() && _inspectedNode >= 0)
                 {
                     DismissInspector();
                 }
@@ -2764,6 +2839,7 @@ namespace FFXU.Runtime.UI
 
             if (!wasDrag && evt.button == 0)
             {
+                CloseAutoFill();
                 int hit = HitTestNode(evt.localPosition);
                 if (hit >= 0)
                 {
@@ -2978,6 +3054,121 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private static bool AutoKeyFree() => FfxuKeys.ModConflict(UserSettings.Current, Key.G) == null
+            && ModKeys.Holder(Key.G) == null;
+
+        internal void PreviewAutoFill()
+        {
+            if (!CanPlanFill || PreviewingFill) return;
+            var snapshot = SphereGridPlanner.CopyBoard(_board);
+            int chr = _fillChr = snapshot.CurrentChr;
+            _fillMode = _mode;
+            _beforeFillCenter = _targetCenter;
+            _beforeFillScale = _targetScale;
+            _beforeFillFree = _freePan;
+            _fillJob = Task.Run(() => SphereGridPlanner.PlanAutoFill(snapshot, chr));
+            Ui.Text(_fillTitle, $"Auto-fill  ·  {_chrNames[chr]}");
+            Ui.Text(_fillTotals, "Planning route…");
+            Ui.Text(_fillStock, ""); Ui.Text(_fillLocks, ""); Ui.Text(_fillReason, "");
+            Ui.Show(_btnFillConfirm, false);
+            Ui.Show(_inspectorBox, false);
+            Ui.Show(_fillBox, true);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void PollAutoFill(UiText text)
+        {
+            if (_fillJob == null || !_fillJob.IsCompleted) return;
+            if (_fillJob.IsFaulted || _fillJob.IsCanceled)
+            {
+                Debug.LogWarning("Auto-fill planning stopped: " + _fillJob.Exception?.GetBaseException().Message);
+                CloseAutoFill();
+                ShowToast("Could not plan Auto-fill", Time.realtimeSinceStartupAsDouble);
+                return;
+            }
+            var plan = _fillPlan = _fillJob.Result;
+            _fillJob = null;
+            Ui.Text(_fillTotals, $"{plan.AllLights.Count} nodes  ·  {plan.TotalSlv} of {plan.SlvHave} S.Lv");
+            _sb.Clear();
+            foreach (var need in plan.SphereNeeds)
+            {
+                if (!_board.TryFindSphere(need.ItemId, out int s) || _board.Spheres[s].IsKeySphere) continue;
+                if (_sb.Length > 0) _sb.Append("  ·  ");
+                _sb.Append(SphereShortName(text, need.ItemId)).Append(" ×").Append(need.Need);
+            }
+            Ui.Text(_fillStock, _sb.ToString());
+            _sb.Clear();
+            for (int level = 1; level <= 4; level++)
+            {
+                int used = plan.KeysUsed[level], held = plan.Held[level], locks = plan.Locks[level];
+                if (used == 0 && held >= locks) continue;
+                if (_sb.Length != 0) _sb.AppendLine();
+                _sb.Append(used > 0 ? $"Lv.{level} Key ×{used}  (have {held}, {locks} locks left)"
+                    : $"Lv.{level} locks kept: {held} {(held == 1 ? "key" : "keys")}, {locks} {(locks == 1 ? "lock" : "locks")}");
+            }
+            Ui.Text(_fillLocks, _sb.Length == 0 ? "No keys needed" : _sb.ToString());
+            Ui.Text(_fillReason, plan.Refusal.Length > 0 ? plan.Refusal : plan.Stop switch
+            {
+                AutoFillStop.Levels => "Stops when more S.Lv are needed.",
+                AutoFillStop.Stock => $"Out of {SphereShortName(text, plan.MissingItem)} spheres.",
+                _ => "No further gains reachable."
+            });
+            Ui.Show(_btnFillConfirm, plan.CanAfford);
+            if (plan.CanAfford) FrameAutoFill(plan);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        // Fit the planned links and adjacent gains in the space beside the confirmation card.
+        private void FrameAutoFill(AutoFillPlan plan)
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width < 500 || area.height < 300) return;
+            Vector2 lo = new Vector2(float.MaxValue, float.MaxValue), hi = -lo;
+            void Include(int i)
+            {
+                var pt = new Vector2(_board.Nodes[i].X, _board.Nodes[i].Y);
+                lo = Vector2.Min(lo, pt); hi = Vector2.Max(hi, pt);
+            }
+            foreach (int node in plan.Route) Include(node);
+            foreach (var gain in plan.AllLights) Include(gain.Node);
+            float left = Mathf.Min(430f, area.width * 0.5f);
+            float top = Mathf.Max(110, _lastDockTop);
+            float fit = Mathf.Min((area.width - left - 110) / Mathf.Max(1, hi.x - lo.x),
+                (area.height - top - 200) / Mathf.Max(1, hi.y - lo.y));
+            _targetScale = Mathf.Clamp(fit, MinScale, BaseScale);
+            _targetCenter = (lo + hi) * 0.5f - new Vector2(left * 0.5f, (top - 110) * 0.5f - 16) / _targetScale;
+            _freePan = true;
+        }
+
+        internal void ConfirmAutoFill()
+        {
+            var plan = _fillPlan;
+            if (plan == null || !plan.CanAfford || !CanPlanFill) return;
+            CloseAutoFill();
+            if (_board.CurrentChr != plan.Chr || _mode != _fillMode ||
+                AutoFillPlan.Stamp(_board, plan.Chr) != plan.Checkpoints[0])
+            {
+                ShowToast("Grid changed. Preview Auto-fill again.", Time.realtimeSinceStartupAsDouble);
+                return;
+            }
+            if (_driver.StartSweep(plan))
+            {
+                _startedShortcutFrame = Time.frameCount;
+                _freePan = false;
+                DismissInspector();
+            }
+        }
+
+        private void CloseAutoFill()
+        {
+            if (!PreviewingFill) return;
+            _fillPlan = null; _fillJob = null;
+            _targetCenter = _beforeFillCenter; _targetScale = _beforeFillScale; _freePan = _beforeFillFree;
+            Ui.Show(_fillBox, false);
+            _previewStateKey = 0;
+            _canvasEl.MarkDirtyRepaint();
+        }
+
         private void OnSweepButtonClicked()
         {
             if (!_open || _driver.Active || _previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford) return;
@@ -3080,8 +3271,7 @@ namespace FFXU.Runtime.UI
         private void OnStopDriverClicked()
         {
             if (!_driver.Active) return;
-            _driver.Cancel();
-            ShowToast("Stopped", Time.realtimeSinceStartupAsDouble);
+            HandleEscape();
         }
 
         private void OnPanelRowClicked(int shownSlot)
@@ -3399,9 +3589,9 @@ namespace FFXU.Runtime.UI
                 HoveredNode = _hoveredNode,
                 InspectedNode = _inspectedNode,
                 InMoveOrItemTarget = _mode == SphereGridMode.ChooseMoveTarget || _mode == SphereGridMode.ItemTarget || _board.TargetPulse,
-                PreviewAffordable = _previewAffordable,
-                PreviewRouteLinks = _previewRouteLinks,
-                PreviewSweep = _previewSweep,
+                PreviewAffordable = _fillPlan != null || _previewAffordable,
+                PreviewRouteLinks = PreviewingFill ? _fillPlan?.RouteLinks : _previewRouteLinks,
+                PreviewSweep = PreviewingFill ? _fillPlan : _previewSweep,
                 Regions = _regions,
             };
             _canvas.Draw(context, _board, in dp);
