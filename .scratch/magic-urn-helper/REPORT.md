@@ -1,4 +1,4 @@
-ready 4c26321b1
+ready 068a51846
 Lane B516 magic-urn-helper (DeepSeek-Flash trial), fix round after lead review. Worktree /data/projects/ffx-unity-wt/magic-urn-helper, branch lane/magic-urn-helper. Merged ffxu-dev (068a51846; 0 behind before ready).
 
 Lead fixes (test-first, red shown in lane history 7f2c80331/281c64214/df8307b83)
@@ -7,7 +7,7 @@ Lead fixes (test-first, red shown in lane history 7f2c80331/281c64214/df8307b83)
    Correction vs lead text: m202 hit latch is worker1 v4 = storage3+0x10 (e3 l27), NOT v3/+0xc (that is the pick-rolled latch); m255 v8 = storage3+0xc. Descriptor-proven (.bin var tables).
    Native resolution root cause (found via live mask staying 0): in battle ctrl VAR_ADDRESS = GetFieldPtrb8, so storage 3 = u32[w+0xb8]+off (AtelSetMyWorkAdrs private work); workers matched by battle-actor byte w+0xc0 (MsAtelChrInit stamps 20..27), not BIND_PC/CHR_TOP. Fake rebuilt to the real battle layout: red (got 0, want 5) -> green.
 
-Gates on merged tree (068a51846)
+Gates on merged tree (068a51846, REPORT commits after)
 - Native clippy clean; tools/native.sh test linux magic_urn 5/5; build linux + install-unity linux ok.
 - tools/unity.sh check ok; check-test-filter ok (same union filter selects all 5 touched classes); EditMode union 385/385 passed, 0 failed (.scratch/unity-EditMode.ZuwBtPtw.xml; RealDataIsolation teardown inconclusive from the owner's live player writing settings.json mid-run — external, 0 test failures).
 
