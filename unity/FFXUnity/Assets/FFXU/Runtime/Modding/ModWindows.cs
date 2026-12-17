@@ -84,6 +84,13 @@ namespace FFXU.Modding
             /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
             internal Vector2 UnderMinimapMemory;
             internal bool HasUnderMinimapMemory;
+            /// <summary>B464 review: the list item (1-based; 0 none) whose selected row is to be scrolled into view once its
+            /// layout is done, with the selection (and the list it is in) that was last brought into view.</summary>
+            internal int RevealList;
+            internal int RevealRow, RevealRowList = -1;
+            /// <summary>B464 review: the window has a list or a chart, which is given the room the rest of its body leaves it
+            /// (<see cref="FitRoomItems"/>); set with its items.</summary>
+            internal bool HasRoomItem;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -268,6 +275,8 @@ namespace FFXU.Modding
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                // B464 review: a list drawn last frame has its layout now: its selected row is brought into view
+                if (want && v.RevealList > 0 && !w.LayoutDirty && !w.Dirty) { int list = v.RevealList - 1; v.RevealList = 0; RevealSelected(v, list); }
                 if (v.Remeasure)
                 {
                     // Lane B422: a table built this frame measured its text before its styles were resolved: once more, next frame
@@ -300,6 +309,8 @@ namespace FFXU.Modding
                 if (want)
                 {
                     if (w.HasDragPos || w.MaxHeight > 0f || w.HasSize) ClampDraggedOrHeight(v);
+                    // B464 review: a list or a chart takes the room the rest of the window's first screen leaves it
+                    if (v.HasRoomItem) FitRoomItems(v);
                     if (w.AvoidHud && !w.HasDragPos)
                     {
                         AvoidAnchored(v, battle);
@@ -354,6 +365,8 @@ namespace FFXU.Modding
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                // B464 review: the same for a window that follows a battler
+                if (want && v.HasRoomItem) FitRoomItems(v);
                 if (want) want = Follow(v, s, battle, hudView);
                 if (want != v.Shown)
                 {
@@ -1014,6 +1027,10 @@ namespace FFXU.Modding
                 v.CardScrollVersions.RemoveAt(last);
                 v.FlowViews.RemoveAt(last);
             }
+            // B464 review: whether a list or a chart in this window is given the room the rest of the body leaves it (FitRoomItems)
+            v.HasRoomItem = false;
+            for (int i = 0; i < v.Kinds.Count; i++)
+                if (IsRoomItem(v, i) && v.Items[i] is ScrollView) v.HasRoomItem = true;
         }
 
         private VisualElement Make(View v, int index, ModItemKind kind)
@@ -1076,9 +1093,24 @@ namespace FFXU.Modding
                 }
                 case ModItemKind.List:
                 {
-                    var list = new VisualElement { pickingMode = PickingMode.Ignore };
-                    list.style.marginTop = 2; list.style.marginBottom = 2;
-                    return list;
+                    // B464 review: a list is its own scroll area. It was a plain box: in a window of a fixed height UI Toolkit
+                    // squeezes the boxes that can give up height to the room the rest leaves, and the rows went on painting
+                    // below the squeezed box, over what came next (a 63-rule profile: rows 10 to 17 through the rule's
+                    // buttons). The list gives up the height down to ListMinHeight, clips what does not fit, and scrolls; in
+                    // a window whose body scrolls FitRoomItems gives it its room instead (nothing squeezes it there).
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-list", focusable = false };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 1;
+                    scroll.style.minHeight = ListMinHeight;
+                    scroll.style.overflow = Overflow.Hidden;
+                    // the viewport shrinks with the list and is the clip: nothing of a row paints outside the list's box
+                    scroll.contentViewport.style.flexShrink = 1;
+                    scroll.contentViewport.style.minHeight = 0;
+                    scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(ListGeometry);
+                    return scroll;
                 }
                 case ModItemKind.Space:
                 {
@@ -1527,7 +1559,7 @@ namespace FFXU.Modding
                         b.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
                         break;
                     }
-                    case ModItemKind.List: List(v, e, item); break;
+                    case ModItemKind.List: List(v, (ScrollView)e, i, item); break;
                     case ModItemKind.Space: e.style.height = (float)item.Number; break;
                     case ModItemKind.Tabs: RenderTabs(v, e, item); break;
                     case ModItemKind.Section: RenderSection(e, item); break;
@@ -2017,7 +2049,8 @@ namespace FFXU.Modding
         public static float? PadScrollFrameForTest;
 
         /// <summary>
-        /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list without touching D-pad,
+        /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list (B464 review: or a <c>list</c>
+        /// or <c>flow</c> with more to show than the window's body) without touching D-pad,
         /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
         /// Zero allocations when no gamepad is active or no scrollable window is shown.
         /// </summary>
@@ -2049,7 +2082,11 @@ namespace FFXU.Modding
                 if (!_views.TryGetValue(w, out var v) || !v.Shown) continue;
                 for (int k = 0; k < v.Kinds.Count; k++)
                 {
-                    if (v.Kinds[k] == ModItemKind.Cards && v.Items[k] is ScrollView sv)
+                    if (v.Items[k] is ScrollView sv && (v.Kinds[k] == ModItemKind.Cards
+                        // B464 review: a list or a chart with more than fits takes the stick as a cards list does, unless the
+                        // window's body has more to show than it does (a list cut a little, over a long text); one that fits
+                        // leaves the stick to the body
+                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (v.BodyScroll == null || MoreToShow(sv) >= MoreToShow(v.BodyScroll)))))
                     {
                         target = v;
                         targetScroll = sv;
@@ -2078,9 +2115,13 @@ namespace FFXU.Modding
             }
         }
 
-        private void List(View v, VisualElement list, ModItem item)
+        /// <summary>B464 review: the least a list keeps of its rows when the window it is in runs out of room (about three).</summary>
+        private const float ListMinHeight = 80f;
+
+        private void List(View v, ScrollView scroll, int index, ModItem item)
         {
             var w = v.Window;
+            var list = scroll.contentContainer;
             while (list.childCount > item.Rows.Count) list.RemoveAt(list.childCount - 1);
             while (list.childCount < item.Rows.Count)
             {
@@ -2095,7 +2136,7 @@ namespace FFXU.Modding
                 b.style.backgroundColor = new Color(0, 0, 0, 0);
                 b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
                 b.RegisterCallback<PointerLeaveEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = new Color(0, 0, 0, 0); });
-                b.clicked += () => Clicked(w, list, row);
+                b.clicked += () => Clicked(w, scroll, row);
                 FoldMark.Attach(b, ListFoldBox);
                 list.Add(b);
             }
@@ -2116,6 +2157,158 @@ namespace FFXU.Modding
                 b.style.backgroundColor = selected ? Selected : new Color(0, 0, 0, 0);
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
                 b.style.color = selected ? SelectedText : TextColor;
+            }
+            // B464 review: once this is laid out, a selected row that is new to the list is brought into view (it may be under
+            // the fold); one the list had before is left where the player scrolled to
+            if (item.Selected != v.RevealRow || index != v.RevealRowList)
+            {
+                v.RevealRow = item.Selected;
+                v.RevealRowList = index;
+                v.RevealList = index + 1;
+            }
+        }
+
+        /// <summary>B464 review: scrolls the list item at <paramref name="index"/> so its selected row is on show: one the list
+        /// was given selected, or one picked while the list was scrolled. Called from the tick after the list was drawn, when
+        /// its layout is the new one. Nothing to do while every row fits.</summary>
+        private static void RevealSelected(View v, int index)
+        {
+            if (index < 0 || index >= v.Items.Count || !(v.Items[index] is ScrollView scroll)) return;
+            var item = v.Window.Items[index];
+            var list = scroll.contentContainer;
+            if (item.Selected < 1 || item.Selected > list.childCount) return;
+            var row = list[item.Selected - 1];
+            float top = scroll.scrollOffset.y;
+            float bottom = top + scroll.contentViewport.layout.height;
+            if (row.layout.yMin < top) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMin);
+            else if (row.layout.yMax > bottom) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMax - scroll.contentViewport.layout.height);
+        }
+
+        /// <summary>B464 review: a list that scrolls keeps the last 4 px of its rows clear of its scrollbar, as cards do; one
+        /// that fits keeps the width it always had. Runs when the list's own boxes change, not each frame.</summary>
+        private static void ListGeometry(GeometryChangedEvent e)
+        {
+            if (!(e.target is VisualElement target) || !(target.parent is { } viewport) || !(viewport.parent is ScrollView scroll)) return;
+            float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? 4f : 0f;
+            if (Mathf.Abs(scroll.contentContainer.resolvedStyle.paddingRight - want) > 0.01f) scroll.contentContainer.style.paddingRight = want;
+        }
+
+        /// <summary>The scroll area a window's body is in where the body scrolls: a max_height window's since lane B400's
+        /// round 3 (the body is the scroll's one child), a resizable window's since lane B506 (the body is the scroll's
+        /// content). Found as the scroll area above the body, so it is either's. Null where the body is a plain box.</summary>
+        private static ScrollView BodyScrollOf(View v)
+        {
+            var body = v.Body;
+            if (body == null) return null;
+            for (var e = body.parent; e != null && e != v.Root; e = e.parent)
+                if (e is ScrollView scroll) return scroll;
+            return null;
+        }
+
+        /// <summary>B464 review: the height FitRoomItems wrote on a scroll area, in pixels; NaN where it wrote none. An unset
+        /// Length reads as 0 px, which is never a height this file wrote.</summary>
+        private static float ScrollRoomOf(ScrollView scroll)
+        {
+            var st = scroll.style.height;
+            return st.keyword == StyleKeyword.Undefined && st.value.unit == LengthUnit.Pixel && st.value.value > 0.5f ? st.value.value : float.NaN;
+        }
+
+        /// <summary>A list or a chart: an item that is a scroll area as tall as its content when nothing bounds it, so it is
+        /// given room (<see cref="FitRoomItems"/>), unless a chart has a max_height of its own.</summary>
+        private static bool IsRoomItem(View v, int i) =>
+            v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow;
+
+        /// <summary>B464 review: what a scroll area has below its box, in pixels (0 where everything fits).</summary>
+        private static float MoreToShow(ScrollView scroll) =>
+            scroll.contentContainer.layout.height - scroll.contentViewport.layout.height;
+
+        /// <summary>B464 review: the share of a window's first screen that what follows a list may take whole. A rest that
+        /// asks for no more is shown whole and the list takes what is left; a taller rest gets this much, is cut there (the
+        /// window's body scrolls) and the list keeps the other part: a list is never crushed for a rest that is cut anyway.
+        /// At 720 px the screen is 642: the editor's detail section and its buttons are 333 (52%) and stay whole beside a
+        /// long rule list, which keeps 309; the checklist's member rows are cut at 353 and its eleven groups (308) keep
+        /// 289, the last of them under the list's own fold (GamepadScroll gives the stick to the body there).</summary>
+        private const float RestShare = 0.55f;
+
+        /// <summary>
+        /// B464 review: in a window whose body scrolls nothing gives a list room: the body's content is as tall as its items.
+        /// Left so, a 63-rule list stood 2,000 px tall in a 696 px window and the rule's own section and buttons were that far
+        /// down the body's scroll. A list here (and a chart without a max_height of its own, which was squeezed the same way
+        /// before bodies scrolled) takes the room that leaves everything else on the window's first screen, and never more
+        /// than its own rows; more than one share what is left levelly, one that fits keeping its rows. What follows the
+        /// list is shown whole while it asks for no more than <see cref="RestShare"/> of that screen; a taller rest gets that
+        /// much and the list keeps the rest, down to <see cref="ListMinHeight"/>. The screen is the body's at the window's
+        /// most (its max_height, the layer's room, a height of its own) or at its whole content, whichever is less; not the
+        /// window as it stands, which is only as tall as what it shows, so a list fitted to that would never grow back when
+        /// the layer grows. It clips and scrolls inside that. The height is written as the item's height, not a max height: a
+        /// height lays its own boxes out inside it, so its scrollbar has the rows to scroll. In a plain body nothing is
+        /// written: there UI Toolkit's own squeeze gives a list what the rest leaves (a window of a fixed height). Read from
+        /// the layout of the frame before, so a window just shown or just given rows stands one frame at most unbounded.
+        /// </summary>
+        private static void FitRoomItems(View v)
+        {
+            var body = BodyScrollOf(v);
+            if (body == null) return;
+            float screen = body.contentViewport.layout.height;
+            if (float.IsNaN(screen) || screen < ListMinHeight) return;
+            var root = v.Root;
+            var items = v.Window.Items;
+            int count = Math.Min(Math.Min(v.Kinds.Count, v.Items.Count), items.Count);
+            // a chart with a max_height of its own keeps its box: it is the rest
+            bool Fitted(int i) => v.Items[i] is ScrollView && IsRoomItem(v, i) && !(v.Kinds[i] == ModItemKind.Flow && items[i].MaxHeight > 0f);
+            // the window's frame and title: what it has outside its body's screen
+            float chrome = root.layout.height - screen;
+            float rest = body.contentContainer.layout.height, rowsAll = 0f;
+            int lists = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (!Fitted(i)) continue;
+                var item = (ScrollView)v.Items[i];
+                rest -= item.layout.height;
+                rowsAll += item.contentContainer.layout.height;
+                lists++;
+            }
+            // The body's screen with nothing fitted: the least of the window's most (max_height, the layer's room, a height of
+            // its own) and its whole content. Less what the rest takes (RestShare), that is what the lists have to share.
+            var cap = root.style.maxHeight;
+            float most = cap.keyword == StyleKeyword.Undefined && cap.value.unit == LengthUnit.Pixel ? cap.value.value : float.PositiveInfinity;
+            var own = root.style.height;
+            if (own.keyword == StyleKeyword.Undefined && own.value.unit == LengthUnit.Pixel && own.value.value > 0.5f) most = Mathf.Min(most, own.value.value);
+            float whole = Mathf.Min(most, chrome + rest + rowsAll) - chrome;
+            float left = whole - Mathf.Min(rest, RestShare * whole);
+            // The level they share at: a list with fewer rows than the level keeps them, the others share what is left. Each
+            // turn the level rises and settles at least one list, so there are never more turns than lists.
+            float level = lists > 0 ? left / lists : 0f;
+            for (int turn = 0; turn < count; turn++)
+            {
+                float used = 0f;
+                int over = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!Fitted(i)) continue;
+                    float rows = ((ScrollView)v.Items[i]).contentContainer.layout.height;
+                    if (rows <= level + 0.5f) used += rows; else over++;
+                }
+                if (over == 0 || over == lists) break;
+                float next = (left - used) / over;
+                bool same = Mathf.Abs(next - level) < 0.01f;
+                level = next;
+                lists = over;
+                if (same) break;
+            }
+            float room = Mathf.Max(ListMinHeight, level);
+            for (int i = 0; i < count; i++)
+            {
+                if (!Fitted(i)) continue;
+                var scroll = (ScrollView)v.Items[i];
+                float rows = scroll.contentContainer.layout.height;
+                float has = ScrollRoomOf(scroll);
+                if (rows > room + 0.5f)
+                {
+                    // (NaN is never more than anything: "no height yet" is written too)
+                    if (float.IsNaN(has) || Mathf.Abs(has - room) > 0.5f) scroll.style.height = room;
+                }
+                else if (!float.IsNaN(has)) scroll.style.height = new StyleLength(StyleKeyword.Undefined);
             }
         }
 

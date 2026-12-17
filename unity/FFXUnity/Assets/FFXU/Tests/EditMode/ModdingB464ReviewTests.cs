@@ -6,7 +6,8 @@
 // shared cascade state goes when a window is hidden; FFXU's own panels and blitz cards keep their glass; an idle
 // frame with the editor open allocates nothing; a long profile is picked, edited and shown a slice a frame (one click
 // used to redraw everything in the click and stop the mod for its budget); a max-height window fits its layer
-// with its frame; and a window that changes size is put again on its anchor.
+// with its frame; a window that changes size is put again on its anchor; and a list in a mod window is its own
+// clipped scroll area with room for what follows it.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -254,7 +255,8 @@ namespace FFXU.Tests
                 Assert.That(scroll, Is.Not.Null, "the chart's scroll view");
                 Assert.That(scroll.contentContainer.worldBound.height,
                     Is.GreaterThan(scroll.contentViewport.worldBound.height + 200f),
-                    $"the chart scrolls inside its window (content {scroll.contentContainer.worldBound.height:0} px, viewport {scroll.contentViewport.worldBound.height:0} px)");
+                    $"the chart scrolls inside its window (content {scroll.contentContainer.worldBound.height:0} px, viewport {scroll.contentViewport.worldBound.height:0} px;"
+                    + $" box {scroll.layout.height:0} px, height style {scroll.style.height.keyword} {scroll.style.height.value.value:0}, on screen {root.worldBound.height:0} px)");
                 Assert.That(FindNamed(scroll, "flow-node-end"), Is.Not.Null, "the last box is built");
             }
         }
@@ -1481,6 +1483,263 @@ ffxu.log(tostring(own) .. ' ' .. tostring(mine))
             Assert.That(logs[1], Is.EqualTo("false FFXU (reserved)"), "a refused bind answers false and who holds the key, as before");
             Assert.That(logs[2], Is.EqualTo("true K"), "and with the mod's own default (mod.toml) when that replaces the key asked for");
         }
+        // [[T1
+        /// <summary>The rect of <paramref name="e"/> in the content space of its ancestor <paramref name="of"/>: an element's
+        /// layout is relative to its parent, so the positions are summed up the chain, with what moves an element off its
+        /// layout (a scroll area's offset, an anchor's translate). <c>transform.position</c> is that translate read again, so
+        /// it is not added on top.</summary>
+        private static Rect SabIn(VisualElement e, VisualElement of)
+        {
+            float x = 0f, y = 0f;
+            for (var p = e; p != null && p != of; p = p.parent)
+            {
+                x += p.layout.x + p.resolvedStyle.translate.x;
+                y += p.layout.y + p.resolvedStyle.translate.y;
+            }
+            return new Rect(x, y, e.layout.width, e.layout.height);
+        }
+
+        private static Rect SabClip(Rect r, Rect clip) => new Rect(
+            Mathf.Max(r.xMin, clip.xMin), Mathf.Max(r.yMin, clip.yMin),
+            Mathf.Max(0f, Mathf.Min(r.xMax, clip.xMax) - Mathf.Max(r.xMin, clip.xMin)),
+            Mathf.Max(0f, Mathf.Min(r.yMax, clip.yMax) - Mathf.Max(r.yMin, clip.yMin)));
+
+        private static bool SabOverlaps(Rect a, Rect b) =>
+            a.width > 0.5f && a.height > 0.5f && a.xMin < b.xMax && b.xMin < a.xMax && a.yMin < b.yMax && b.yMin < a.yMax;
+
+        // The lead's look at the 63-rule still (.scratch/autobattle-editor/still/b-before/editor_rules_rem.png): the rule list's rows
+        // drew on through the rule's own section ("Rule 1 (chest_steal)" over row 10) and between the On/Off ... Delete Rule
+        // buttons. A list was a plain box. In a window whose body scrolls (every max_height window since lane B400's round 3)
+        // nothing squeezes it: the list stands as tall as its rows and the rule's section and its buttons are that far down
+        // the body's scroll. A list is its own scroll area now, with the room that leaves what follows it the window's first
+        // screen: it clips what does not fit and scrolls (wheel, scrollbar, the pad's right stick), a newly selected row is
+        // brought into view, and what follows keeps its place. Two long lists share the room levelly. What follows a list is
+        // shown whole while it asks for no more than its share of the first screen; a taller rest (the checklist's member
+        // rows) is cut there and the body scrolls for it, a list is never cut below its own share of the screen, and a list
+        // leaves the pad's stick to a body that has more to show than it does. The same for every list in every mod window;
+        // one that fits is laid out as it was. (A list that fits leaves the stick to the window's body:
+        // CompletionistChecklistScrollsWithTheWheelAndThePad.)
+        [Test]
+        public void ReviewB464GALongListClipsAndWhatFollowsKeepsItsPlace()
+        {
+            var lua = new StringBuilder();
+            lua.Append("local rows = {}\nfor i = 1, 63 do rows[i] = i .. ' [on] rikku: cmd_available:Mug + enemy_stealable -> cmd:Mug [stealable]' end\n");
+            lua.Append("ffxu.ui.window('short', { title = 'Short', anchor = 'top_left', show = 'always', items = {\n");
+            lua.Append("  { 'list', { 'one', 'two', 'three', 'four' } }, { 'list', { 'only' } } } })\n");
+            // a window of a fixed height: a plain body, where UI Toolkit's own squeeze gives the list the room the title leaves
+            lua.Append("ffxu.ui.window('fixed', { title = 'Fixed', anchor = 'left', width = 300, height = 300, show = 'always', items = { { 'list', rows } } })\n");
+            // two long lists in one window: they share the room; the first does not take it all and leave the second the least
+            lua.Append("ffxu.ui.window('two', { title = 'Two', anchor = 'left', width = 300, show = 'always', max_height = 760,\n");
+            lua.Append("  items = { { 'list', rows }, { 'list', rows }, { 'button', 'After', on_click = function() end } } })\n");
+            // the checklist's shape (lane B400): twelve group rows, then the member rows of the group that is open
+            var checklist = new StringBuilder("ffxu.ui.window('checklist', { title = 'Checklist', anchor = 'left', width = 300, show = 'always', max_height = 760,\n  items = { { 'list', {");
+            for (int i = 1; i <= 12; i++) checklist.Append(i > 1 ? ", " : "").Append("'group ").Append(i).Append("'");
+            checklist.Append(" } },\n");
+            for (int i = 1; i <= 40; i++) checklist.Append("    { 'text', 'member ").Append(i).Append(" of the primers', size = 13 },\n");
+            checklist.Append("  } })\n");
+            lua.Append(checklist.ToString());
+            // the editor's own shape, made last so it is the window on top (the one the pad's stick is for at first)
+            lua.Append("local function editor(sel) ffxu.ui.window('editor', { title = 'Edit Profile: default', anchor = 'center', width = 460, show = 'always', max_height = 760, closable = true,\n");
+            lua.Append("  items = {\n    { 'text', 'Editing default - changes save at once', size = 13 },\n    { 'list', rows, selected = sel, on_select = function(i) editor(i) end },\n");
+            lua.Append("    { 'text', 'Rule 1 (chest_steal):', size = 13, bold = true },\n");
+            foreach (string label in new[] { "On/Off: on", "Character: any", "When: chest_stealable", "Action: steal_chest", "Target: chest", "Move Up", "Move Down", "Delete Rule" })
+                lua.Append("    { 'button', '").Append(label).Append("', on_click = function() end },\n");
+            // Add Rule closes the editor, so the checklist is the window on top for its own stick test
+            lua.Append("    { 'button', 'Add Rule', on_click = function() ffxu.ui.close('editor') end },\n  } }) end\neditor(1)\n");
+            Write("longlist", lua.ToString(), Toml("longlist", 48));
+            var host = Load();
+            var mod = host.Find("longlist");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            ModWindow w = null, shortW = null, fixedW = null, twoW = null, checkW = null;
+            foreach (var open in mod.OpenWindows)
+            {
+                if (open.Id == "editor") w = open;
+                if (open.Id == "short") shortW = open;
+                if (open.Id == "fixed") fixedW = open;
+                if (open.Id == "two") twoW = open;
+                if (open.Id == "checklist") checkW = open;
+            }
+            Assert.That(w, Is.Not.Null);
+            Assert.That(shortW, Is.Not.Null);
+            Assert.That(fixedW, Is.Not.Null);
+            Assert.That(twoW, Is.Not.Null);
+            Assert.That(checkW, Is.Not.Null);
+            using (var panel = new ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Tick(int times)
+                {
+                    for (int i = 0; i < times; i++)
+                    {
+                        now += 0.05;
+                        views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now, paused: false);
+                        panel.Layout();
+                    }
+                }
+                // a window's items: in its body; in the body's scroll area for a max_height window (lane B400's wrap keeps the
+                // body as the scroll's one child, lane B506's swap makes the body the scroll's content)
+                VisualElement Items(ModWindow win)
+                {
+                    var r = views.RootOfForTest(win);
+                    var bodyScroll = r.Q<ScrollView>(name: "mod-body-scroll");
+                    if (bodyScroll == null) return r[1];
+                    return bodyScroll.contentContainer.childCount == win.Count ? bodyScroll.contentContainer : bodyScroll.contentContainer[0];
+                }
+                Tick(8);
+                var root = views.RootOfForTest(w);
+                var body = Items(w);
+                Assert.That(root.layout.height, Is.InRange(695.5f, 696.5f), "the window is at its cap, the layer less 24 px: " + root.layout.height.ToString("0"));
+                int listAt = -1;
+                for (int i = 0; i < w.Count; i++) if (w.Items[i].Kind == ModItemKind.List) listAt = i;
+                Assert.That(listAt, Is.GreaterThanOrEqualTo(0), "the editor has the rule list");
+                var listEl = body[listAt];
+                var rowEls = (listEl is ScrollView openRows ? openRows.contentContainer : listEl).Query<Button>().ToList();
+                Assert.That(rowEls.Count, Is.EqualTo(63), "a row a rule");
+                Rect section = SabIn(body[listAt + 1], root);
+                // what is on show of a row: the whole row where nothing clips it (the list as it was), the part inside the
+                // list's own box where the list is a scroll area
+                Rect clip = listEl is ScrollView open ? SabIn(open.contentViewport, root) : new Rect(-1e6f, -1e6f, 2e6f, 2e6f);
+                string over = "";
+                for (int i = 0; i < rowEls.Count; i++)
+                    if (SabOverlaps(SabClip(SabIn(rowEls[i], root), clip), section)) over += (i + 1) + " ";
+                Assert.That(over, Is.Empty, "no part of a row that is on show reaches the rule's section; rows that did: " + over);
+
+                // the rule's section and every button under it are on show in the window, without scrolling its body
+                string below = "";
+                for (int i = listAt + 1; i < body.childCount; i++)
+                    if (SabIn(body[i], root).yMax > root.layout.height + 0.5f) below += w.Items[i].Text + " ";
+                Assert.That(below, Is.Empty, "the rule's section and its buttons end inside the window; below its bottom edge: " + below
+                    + " (window " + root.layout.height.ToString("0") + " px, cap " + root.style.maxHeight.keyword + " " + root.style.maxHeight.value.value.ToString("0")
+                    + ", height " + root.style.height.keyword + " " + root.style.height.value.value.ToString("0")
+                    + ", list " + listEl.layout.height.ToString("0") + " px, its style " + listEl.style.height.keyword + " " + listEl.style.height.value.value.ToString("0") + ")");
+
+                // the list is the scroll area that made room: it ends where the section starts, and what it clips to is its own box
+                Assert.That(listEl, Is.InstanceOf<ScrollView>(), "a list is its own scroll area");
+                var scroll = (ScrollView)listEl;
+                Rect listBox = SabIn(scroll, root);
+                Assert.That(section.yMin, Is.GreaterThanOrEqualTo(listBox.yMax - 0.5f),
+                    "the rule's section starts under the list (section " + section.yMin.ToString("0") + ", list ends " + listBox.yMax.ToString("0") + ")");
+                for (int i = listAt + 1; i < body.childCount; i++)
+                    Assert.That(SabIn(body[i], root).yMin, Is.GreaterThanOrEqualTo(listBox.yMax - 0.5f), "item " + w.Items[i].Text + " starts under the list");
+                Assert.That(scroll.contentViewport.layout.height, Is.LessThanOrEqualTo(scroll.layout.height + 0.5f), "what it clips to is the list's own box: no row paints below the list");
+                Assert.That(scroll.contentContainer.layout.height, Is.GreaterThan(scroll.contentViewport.layout.height + 100f), "63 rules do not fit: the list scrolls");
+                var whole = root.Q<ScrollView>(name: "mod-body-scroll");
+                Assert.That(whole, Is.Not.Null, "a max_height window's body is a scroll area (lane B400)");
+                Assert.That(whole.contentContainer.layout.height, Is.LessThanOrEqualTo(whole.contentViewport.layout.height + 0.5f),
+                    "and the body itself has nothing to scroll, the list took the room that was left (content " + whole.contentContainer.layout.height.ToString("0")
+                    + " px, on show " + whole.contentViewport.layout.height.ToString("0") + " px)");
+
+                // picking rule 63 (under the fold) brings it into view
+                host.Click(w, listAt, 63);
+                Tick(4);
+                Assert.That(w.Items[listAt].Selected, Is.EqualTo(63), "the mod marked rule 63 selected");
+                Rect box = SabIn(scroll.contentViewport, root), last = SabIn(scroll.contentContainer[62], root);
+                string where = "rule " + last.yMin.ToString("0") + ".." + last.yMax.ToString("0") + ", the list's box " + box.yMin.ToString("0") + ".." + box.yMax.ToString("0")
+                    + ", the list scrolled " + scroll.scrollOffset.y.ToString("0") + " px, the body " + whole.scrollOffset.y.ToString("0") + " px";
+                Assert.That(last.yMin, Is.GreaterThanOrEqualTo(box.yMin - 0.5f), "rule 63's top is inside the list's box once it is picked (" + where + ")");
+                Assert.That(last.yMax, Is.LessThanOrEqualTo(box.yMax + 0.5f), "and its bottom (" + where + ")");
+
+                // two long lists share the room levelly: each as tall as the other, neither left with the least alone, and the
+                // button after them still ends inside the window
+                var troot = views.RootOfForTest(twoW);
+                var twoItems = Items(twoW);
+                Assert.That(troot.layout.height, Is.InRange(695.5f, 696.5f), "the two-list window is at its cap: " + troot.layout.height.ToString("0"));
+                Assert.That(twoItems[0], Is.InstanceOf<ScrollView>(), "its first list is a scroll area");
+                Assert.That(twoItems[1], Is.InstanceOf<ScrollView>(), "and its second");
+                var first = (ScrollView)twoItems[0];
+                var second = (ScrollView)twoItems[1];
+                string both = " (" + first.layout.height.ToString("0") + " px and " + second.layout.height.ToString("0") + " px)";
+                Assert.That(first.layout.height, Is.EqualTo(second.layout.height).Within(1f), "the two lists share the room levelly" + both);
+                Assert.That(first.layout.height, Is.GreaterThanOrEqualTo(79.5f), "and each keeps about three rows" + both);
+                Assert.That(first.contentContainer.layout.height, Is.GreaterThan(first.contentViewport.layout.height + 100f), "the first still scrolls");
+                Assert.That(second.contentContainer.layout.height, Is.GreaterThan(second.contentViewport.layout.height + 100f), "and the second");
+                Assert.That(SabIn(twoItems[2], troot).yMax, Is.LessThanOrEqualTo(troot.layout.height + 0.5f), "the button after the two lists ends inside the window: it ends at " + SabIn(twoItems[2], troot).yMax.ToString("0"));
+
+                // the checklist's shape: what follows the list is taller than its share of the screen, so it is cut and the
+                // window's body scrolls for it. The list keeps its share of the screen then: it is cut a little, not crushed
+                // to the least (lane B400's groups showed three rows of eleven with the first form of this rule)
+                var croot = views.RootOfForTest(checkW);
+                var cItems = Items(checkW);
+                Assert.That(croot.layout.height, Is.InRange(695.5f, 696.5f), "the checklist window is at its cap: " + croot.layout.height.ToString("0"));
+                Assert.That(cItems[0], Is.InstanceOf<ScrollView>(), "its groups are a list");
+                var groups = (ScrollView)cItems[0];
+                var cwhole = croot.Q<ScrollView>(name: "mod-body-scroll");
+                float members = cwhole.contentContainer.layout.height - groups.layout.height;
+                Assert.That(members, Is.GreaterThan(cwhole.contentViewport.layout.height * 0.55f + 20f), "the member rows are taller than their share of the screen: " + members.ToString("0") + " px");
+                string cut = " (the list " + groups.layout.height.ToString("0") + " px, its rows " + groups.contentContainer.layout.height.ToString("0")
+                    + " px, the screen " + cwhole.contentViewport.layout.height.ToString("0") + " px)";
+                Assert.That(groups.layout.height, Is.GreaterThanOrEqualTo(cwhole.contentViewport.layout.height * 0.45f - 1f), "a list is never cut below its share of the screen" + cut);
+                Assert.That(groups.layout.height, Is.LessThanOrEqualTo(groups.contentContainer.layout.height + 0.5f), "and is never taller than its rows" + cut);
+                Assert.That(cwhole.contentContainer.layout.height, Is.GreaterThan(cwhole.contentViewport.layout.height + 100f), "and the body scrolls for the member rows");
+
+                // a window of a fixed height: the plain body squeezes the list to the window, which clips and scrolls the same way
+                var froot = views.RootOfForTest(fixedW);
+                Assert.That(froot.layout.height, Is.InRange(299.5f, 300.5f), "the window is as tall as it asked: " + froot.layout.height.ToString("0"));
+                Assert.That(froot[1][0], Is.InstanceOf<ScrollView>(), "its list is a scroll area too");
+                var fixedList = (ScrollView)froot[1][0];
+                Assert.That(SabIn(fixedList, froot).yMax, Is.LessThanOrEqualTo(froot.layout.height + 0.5f), "the list ends inside the window");
+                Assert.That(fixedList.contentContainer.layout.height, Is.GreaterThan(fixedList.contentViewport.layout.height + 100f), "63 rows do not fit a 300 px window: the list scrolls");
+                Assert.That(fixedList.contentViewport.layout.height, Is.GreaterThanOrEqualTo(79.5f), "and it keeps about three rows on show: " + fixedList.contentViewport.layout.height.ToString("0") + " px");
+
+                // a list that fits is as tall as its rows: nothing squeezed, nothing to scroll; the least a list stands is
+                // about three rows (one row stands 80 px)
+                var shortItems = views.RootOfForTest(shortW)[1];
+                Assert.That(shortItems[0], Is.InstanceOf<ScrollView>());
+                var fits = (ScrollView)shortItems[0];
+                Assert.That(fits.contentContainer.layout.height, Is.GreaterThan(80.5f), "four rows stand taller than the least a list keeps: " + fits.contentContainer.layout.height.ToString("0") + " px");
+                Assert.That(fits.contentViewport.layout.height, Is.EqualTo(fits.contentContainer.layout.height).Within(0.5f), "four rows: the list is as tall as they are (rows " + fits.contentContainer.layout.height.ToString("0") + " px, on show " + fits.contentViewport.layout.height.ToString("0") + " px)");
+                Assert.That(fits.layout.height, Is.LessThanOrEqualTo(fits.contentContainer.layout.height + 0.5f), "and so is its box");
+                var one = (ScrollView)shortItems[1];
+                Assert.That(one.layout.height, Is.EqualTo(80f).Within(0.5f), "one row: the list stands at the least (" + one.layout.height.ToString("0") + " px)");
+
+                // the pad's right stick (it could not reach a list before): the editor's list, which has all there is to show
+                var behaviour = UnityEngine.InputSystem.InputSystem.settings.backgroundBehavior;
+                var pad = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Gamepad>("B464ReviewListPad");
+                pad.MakeCurrent();
+                void Stick()
+                {
+                    ModWindows.PadScrollFrameForTest = 1f / 60f;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(pad, new UnityEngine.InputSystem.LowLevel.GamepadState { rightStick = new Vector2(0f, -1f) });
+                    UnityEngine.InputSystem.InputSystem.Update();
+                    typeof(ModWindows).GetMethod("GamepadScroll", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(views, null);
+                }
+                try
+                {
+                    UnityEngine.InputSystem.InputSystem.settings.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
+                    scroll.scrollOffset = Vector2.zero;
+                    Stick();
+                    Assert.That(scroll.scrollOffset.y, Is.GreaterThan(0f), "the stick scrolled the rule list");
+
+                    // and the checklist's body once the editor is closed: the list has a few rows' worth more to show and the
+                    // body a long way, so the body gets the stick (as lane B400's checklist always did)
+                    int addAt = listAt + 10;
+                    Assert.That(w.Items[addAt].Text, Is.EqualTo("Add Rule"), "the last button is Add Rule");
+                    host.Click(w, addAt);
+                    Tick(4);
+                    Assert.That(mod.OpenWindows.Contains(w), Is.False, "Add Rule closed the editor");
+                    groups.scrollOffset = Vector2.zero;
+                    cwhole.scrollOffset = Vector2.zero;
+                    Stick();
+                    string more = " (the list " + (groups.contentContainer.layout.height - groups.contentViewport.layout.height).ToString("0")
+                        + " px, the body " + (cwhole.contentContainer.layout.height - cwhole.contentViewport.layout.height).ToString("0") + " px)";
+                    Assert.That(cwhole.scrollOffset.y, Is.GreaterThan(0f), "the stick scrolled the checklist's body, which has more to show" + more);
+                    Assert.That(groups.scrollOffset.y, Is.EqualTo(0f).Within(0.01f), "and not its list" + more);
+                }
+                finally
+                {
+                    ModWindows.PadScrollFrameForTest = null;
+                    if (pad.added) UnityEngine.InputSystem.InputSystem.RemoveDevice(pad);
+                    UnityEngine.InputSystem.InputSystem.settings.backgroundBehavior = behaviour;
+                }
+            }
+        }
+        // T1]]
+
         // [[T3
         // The live still that settled the cap question showed a second fault (.scratch/autobattle-editor/still/grow-before/
         // grow-at-12.png and grow-at-22.png): a centred window given more rows eight seconds after it opened kept the top edge
