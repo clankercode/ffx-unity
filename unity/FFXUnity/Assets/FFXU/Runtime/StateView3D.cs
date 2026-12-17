@@ -82,6 +82,7 @@ namespace FFXU.Runtime
         private GameHost? _loadHoldHost;
         private bool _waitingForFfxuAssets;
         private int _lastIncomingComing;
+        private bool _fxHoldLogged;
         private string _incomingTrackLevel = "";
         private long _incomingEnterUpdate = -1;
         // lane B88: the shown map's sky renderers, the look's own clear colour, and the SkyToggle state applied
@@ -764,7 +765,7 @@ namespace FFXU.Runtime
         {
             if (_holdLevel != level)
             {
-                _holdLevel = level; _wantShow = -1; _holdLogged = false;
+                _holdLevel = level; _wantShow = -1; _holdLogged = false; _fxHoldLogged = false;
                 _levelSince = Time.realtimeSinceStartupAsDouble;
                 _placedSeen = -1; _placedGrew = false; _placedStableSince = _levelSince;
             }
@@ -1228,7 +1229,22 @@ namespace FFXU.Runtime
                 if (c.Placed == 0 && now - _levelSince < 0.6) settling = true;
                 else if (_placedGrew && stable < 0.35) settling = true;
             }
-            return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling, false);
+            // Lane B527: the room's first effect capture is part of the reveal too. Its textures (sins00's water,
+            // fp/tex/trxtex_*) are asked for behind this hold by EffectsRuntime.PrefetchIncoming; until they land
+            // the first drawn frames would miss those draws and pop them in about a second later. Bounded by the
+            // same HoldLimit in MayReveal, and only while a room load is being held at all.
+            bool fxWaiting = false;
+            if (w != null && Effects.EffectsRuntime.Instance?.Draw is { } fx && fx.IncomingNeedsTextures(w.Level))
+            {
+                fxWaiting = true;
+                _lastIncomingComing = Math.Max(_lastIncomingComing, 1);
+                if (!_fxHoldLogged)
+                {
+                    _fxHoldLogged = true;
+                    Debug.Log($"ffx: holding {w.Level} until the room's effect textures are ready [{string.Join(",", fx.PendingTextureLoads())}]");
+                }
+            }
+            return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling || fxWaiting, false);
         }
 
         private readonly HashSet<string> _unreadable = new();
