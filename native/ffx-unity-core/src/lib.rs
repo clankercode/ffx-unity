@@ -5,6 +5,7 @@ mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and t
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
+mod arena_names; // lane B506 (arena-helper): the keeper screens' area/group names from help/mon_boku
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;

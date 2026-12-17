@@ -213,6 +213,16 @@ namespace FFXU.Modding
         /// </summary>
         public readonly string[] ArenaNames = new string[FFXU.Interop.FfxGame.CaptureRows];
         public int ArenaNamesVersion;
+        /// <summary>The highest Area Conquest area id the game gives (2..14; the arena's own groups start at 100).</summary>
+        public const int ArenaAreaMax = 14;
+        /// <summary>
+        /// API 45 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
+        /// (2..14; "" where the keeper has no screen — the game's ids 11, 13 and 14 have none). The names come from
+        /// the game's help project joined with the arena list's own areas. <see cref="ArenaAreaNamesVersion"/>
+        /// moves when a name changed.
+        /// </summary>
+        public readonly string[] ArenaAreaNames = new string[ArenaAreaMax + 1];
+        public int ArenaAreaNamesVersion;
         /// <summary>
         /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
         /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest

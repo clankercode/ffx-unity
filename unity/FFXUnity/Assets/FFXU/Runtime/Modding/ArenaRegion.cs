@@ -138,6 +138,54 @@ namespace FFXU.Modding
         }
 
         private static bool Bad(Exception e) => e is JsonException || e is OverflowException || e is FormatException || e is InvalidCastException;
+
+        /// <summary>
+        /// API 45 (lane B506): the Monster Arena keeper screens' area labels bound to capture rows — the name the
+        /// keeper's own screen shows for each Area Conquest area it lists, with the arena list rows its screen
+        /// carries. The species and creation groups have no names in the help project (they are prerendered
+        /// pictures), so a label is always one of the game's ten areas; areas 11, 13 and 14 have no keeper screen.
+        /// </summary>
+        public sealed class ArenaAreaHelp
+        {
+            /// <summary>The keeper menu's title, as the help project spells it ("Monster Arena").</summary>
+            public string Title = "";
+            /// <summary>One area label per keeper screen, in the keeper's own order.</summary>
+            public readonly List<AreaLabel> Labels = new List<AreaLabel>();
+
+            public sealed class AreaLabel
+            {
+                /// <summary>The area's name on the keeper's screen.</summary>
+                public string Name = "";
+                /// <summary>The arena list rows the keeper's screen lists for this area.</summary>
+                public int[] Rosters = new int[0];
+            }
+        }
+
+        /// <summary>
+        /// API 45 (lane B506): joins the keeper screens' labels into <paramref name="areaNames"/> (by Area Conquest
+        /// area id) through the arena list's own areas: a label names the area its roster rows live in, and the
+        /// native tests prove every label's rows agree on one. Pure and allocation-free; true when a name changed.
+        /// Rows the list has not read have area 0 and are skipped, as are labels the help gives without rows.
+        /// </summary>
+        public static bool JoinAreaNames(IList<int>? arenaAreas, ArenaAreaHelp? help, string[] areaNames)
+        {
+            if (arenaAreas == null || help == null) return false;
+            bool changed = false;
+            foreach (ArenaAreaHelp.AreaLabel label in help.Labels)
+            {
+                int area = 0;
+                foreach (int row in label.Rosters)
+                {
+                    if (row < 0 || row >= arenaAreas.Count) continue;
+                    int a = arenaAreas[row];
+                    if (a > 0 && a < areaNames.Length) { area = a; break; }
+                }
+                if (area <= 0 || label.Name.Length == 0 || areaNames[area] == label.Name) continue;
+                areaNames[area] = label.Name;
+                changed = true;
+            }
+            return changed;
+        }
     }
 
     /// <summary>One read of a room's random encounters.</summary>
@@ -150,6 +198,8 @@ namespace FFXU.Modding
         public int[] Monsters = new int[0];
         /// <summary>The monsters' names as the kernel lists them (by number); null when they were not read.</summary>
         public IDictionary<int, string>? Names;
+        /// <summary>API 45 (lane B506): the keeper screens' area labels; null when they were not read.</summary>
+        public ArenaRegion.ArenaAreaHelp? Help;
     }
 
     /// <summary>
@@ -176,6 +226,10 @@ namespace FFXU.Modding
         // another language's table), with the list version it was pushed under — so names fill once, not per frame.
         private IDictionary<int, string>? _namesUsed;
         private int _namesVersion;
+        // Lane B506: the keeper screens' labels last joined into state.ArenaAreaNames, and whether the join ran
+        // with the arena list read (its areas are all 0 before that, so the join waits for it).
+        private ArenaRegion.ArenaAreaHelp? _help, _helpUsed;
+        private bool _helpKnown;
 
         /// <param name="run">Runs one read and gives its task (the thread pool; the tests hold the answers back).</param>
         public ArenaRegionTracker(Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>>? run = null)
@@ -205,6 +259,8 @@ namespace FFXU.Modding
                 _monsters = new int[0];
                 _names = null;
                 _namesUsed = null;
+                _help = null;
+                _helpUsed = null;
             }
             if (map > 0 && !_roomKnown && !_tried && _task == null)
             {
@@ -221,10 +277,13 @@ namespace FFXU.Modding
                     _monsters = read.Monsters ?? new int[0];
                     _names = read.Names;
                     if (_names == null) _namesUsed = null; // a "no names this time" answer must not leave a stale pushed-table claim
+                    _help = read.Help;
+                    if (_help == null) _helpUsed = null;
                 }
             }
             Resolve(state);
             FillNames(state);
+            FillAreas(state);
         }
 
         /// <summary>
@@ -280,6 +339,26 @@ namespace FFXU.Modding
             return _names != null && _names.TryGetValue(id, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : fallback;
         }
 
+        /// <summary>
+        /// API 45 (lane B506): the keeper screens' labels joined into <see cref="ModState.ArenaAreaNames"/> — once
+        /// per labels table (the reference changes when a read brings another language's) and once when the arena
+        /// list becomes read (its areas are what the join needs; they are all 0 before that). A change makes one
+        /// <c>arena_region_changed</c> due, so the region window's area lists follow.
+        /// </summary>
+        private void FillAreas(ModState state)
+        {
+            if (_help == null) return;
+            if (_helpUsed == _help && _helpKnown == state.ArenaKnown) return;
+            _helpUsed = _help;
+            _helpKnown = state.ArenaKnown;
+            if (!state.ArenaKnown) return;
+            if (ArenaRegion.JoinAreaNames(state.ArenaAreas, _help, state.ArenaAreaNames))
+            {
+                state.ArenaAreaNamesVersion++;
+                _pending = true;
+            }
+        }
+
         /// <summary>Forgets the room and makes the region unknown (mods off, or no mod asks for API 41).</summary>
         public void Reset(ModState state)
         {
@@ -291,6 +370,8 @@ namespace FFXU.Modding
             _monsters = new int[0];
             _names = null;
             _namesUsed = null;
+            _help = null;
+            _helpUsed = null;
             state.ArenaRegionKnown = false;
             state.ArenaRegionArea = 0;
             state.ArenaRegionRows.Clear();
@@ -359,6 +440,8 @@ namespace FFXU.Modding
                 read.Monsters = found;
                 // Lane B506: always, not only when this room has fiends — the whole list's names fill ffxu.state.arena.names
                 read.Names = Names(gameDir, modsDir, language);
+                // Lane B506: and the keeper screens' area labels (the join names the Areas tab; also always)
+                read.Help = Help(gameDir, modsDir, language);
                 read.Ok = true;
             }
             catch (Exception)
@@ -366,6 +449,7 @@ namespace FFXU.Modding
                 read.Ok = false;
                 read.Monsters = new int[0];
                 read.Names = null;
+                read.Help = null;
             }
             return read;
         }
@@ -400,5 +484,48 @@ namespace FFXU.Modding
             if (v.Type == JTokenType.Integer) return (long)v;
             return v.Type == JTokenType.Float ? (long)(double)v : 0;
         }
+
+        /// <summary>
+        /// Lane B506: the keeper screens' area labels for <paramref name="language"/> (kept from room to room), from
+        /// the native arena-help read of the game's help project. Null when the read brings nothing usable: the
+        /// areas keep their ids and the join runs again on the next read.
+        /// </summary>
+        private ArenaRegion.ArenaAreaHelp? Help(string gameDir, string modsDir, string language)
+        {
+            if (_help != null && _helpLanguage == language) return _help;
+            try
+            {
+                if (JObject.Parse(FfxGame.EditorArenaHelp(gameDir, modsDir, language)) is not JObject root) return null;
+                var help = new ArenaRegion.ArenaAreaHelp();
+                if (root["title"] is JValue title && title.Value is string t) help.Title = t.Trim();
+                if (root["labels"] is JArray labels)
+                    foreach (JToken? l in labels)
+                    {
+                        if (!(l is JObject label)) continue;
+                        var area = new ArenaRegion.ArenaAreaHelp.AreaLabel();
+                        if (label["name"] is JValue n && n.Value is string name)
+                        {
+                            name = name.Trim();
+                            if (name.Length > NameMaxLength) name = name.Substring(0, NameMaxLength);
+                            area.Name = name;
+                        }
+                        if (label["rosters"] is JArray rosters)
+                        {
+                            var rows = new List<int>(rosters.Count);
+                            foreach (JToken? r in rosters) rows.Add((int)Number(r));
+                            area.Rosters = rows.ToArray();
+                        }
+                        if (area.Name.Length > 0 && area.Rosters.Length > 0) help.Labels.Add(area);
+                    }
+                if (help.Labels.Count == 0) return null;
+                _help = help;
+                _helpLanguage = language;
+                return help;
+            }
+            catch (Exception) { return null; } // no keeper screens this time: the areas keep their ids
+        }
+
+        private ArenaRegion.ArenaAreaHelp? _help;
+        private string? _helpLanguage;
     }
 }

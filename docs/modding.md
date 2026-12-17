@@ -2239,6 +2239,24 @@ for _, f in ipairs(r.fiends) do
 end
 ```
 
+### `ffxu.state.arena.area_names`: the keeper screens' own area names
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.area_names[area]` | read-only: the name the Monster Arena keeper's own screens show for the Area Conquest area (`area_names[12]` is "Kilika"), keyed by area id (2..14); an area the keeper has no screen for (the game's ids 11, 13 and 14) has no key. Filled once the arena list was read (the game's own area table is what joins a keeper label to its id). |
+
+The names come from the game's help project (`help/mon_boku`, the keeper screens' text) — never from FFXU's own
+labels — so they follow the player's text language like `names` does. When a name fills or changes, the
+`arena_region_changed` event (API 41) fires once more.
+
+```lua
+-- label each Area Conquest area the keeper names
+for area = 2, 14 do
+  local name = ffxu.state.arena.area_names[area]
+  if name then print(area .. " " .. name) end
+end
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
