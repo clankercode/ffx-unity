@@ -9,6 +9,7 @@ mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
 mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_completion_navmap
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)

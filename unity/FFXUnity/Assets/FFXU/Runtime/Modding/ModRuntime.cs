@@ -29,7 +29,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
-        IModPartyProgress, IModJechtSpheres
+        IModPartyProgress, IModJechtSpheres, IModProgress
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -2678,6 +2678,20 @@ namespace FFXU.Modding
                 return 0;
             }
             return game.ReadJechtSphereProgress(out taken, out total, out mask, out tenth);
+        }
+
+        // ---- API 44 (lane B400, completionist): the save's completion bytes and the NavMap's selection --------------
+
+        public bool ReadCompletion(byte[] record)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionRead(record);
+        }
+
+        public bool ReadNavMap(byte[] nav)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionNavMap(nav);
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

@@ -1,0 +1,714 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Lane B400 (completionist): read-only completion state of a save, and the NavMap's selected destination.
+//!
+//! Every read below is one of the saves' own bytes or the running event's own variable table; nothing is written to
+//! the game. The save offsets are all relative to `g_SaveData` (`0x0112_ca90`); ATEL storage 0 starts `+0x1ec` later
+//! (`g_SaveData + 0xc7c` = storage-0 `0xa90`, and so on). A field whose source is not verified in the research is
+//! not read: it is left out of the groups the mod shows and named in the lane's report.
+//!
+//! `ffxu_completion_read` hands the caller one [`Record`] (see `native/include/ffx_unity_completion.h`). The record
+//! carries a 64-bit fingerprint (FNV-1a over every byte read): a caller that sees the same fingerprint again needs
+//! to build nothing.
+//!
+//! The NavMap (`hi/hiku2100`, map 382) builds its destination list from `v18` (destination ids) and keeps the cursor
+//! row in `v7` and the last row index in `v16`; a destination id picks the destination's map in worker 9's dispatch
+//! (`l255`, the constants extracted below). Those variables live in the event's variable table, read the way the VM
+//! reads them (`AtelGetVarAdrs`), the same helper [`crate::lightning`] uses for the Thunder Plains' counters.
+
+use crate::battle::Source;
+use ffx_script::vm::{block, ctrl, header, var};
+
+/// `g_SaveData`.
+pub const SAVE_DATA: u32 = 0x0112_ca90;
+/// ATEL storage 0 starts this far into the save (`g_SaveData + 0x1ec`).
+pub const STORAGE0: u32 = 0x1ec;
+
+/// Al Bhed primers discovered: `u32` at save `+0x3d10`, bit `n` = primer `n + 1`.
+pub const PRIMERS: u32 = 0x3d10;
+/// Primers found count: `u8` at `+0xc4c`.
+pub const PRIMER_COUNT: u32 = 0xc4c;
+/// Celestial Mirror upgraded (`u8` at `+0xc38`; 1 after the upgrade scene).
+pub const CELESTIAL_MIRROR: u32 = 0xc38;
+/// Celestial weapons: acquired (`+0xc39`), half-powered (`+0xc6c`), fully powered (`+0xc6d`), bit per character.
+pub const CELESTIAL_ACQUIRED: u32 = 0xc39;
+pub const CELESTIAL_HALF: u32 = 0xc6c;
+pub const CELESTIAL_FULL: u32 = 0xc6d;
+/// Optional aeons: `u8` at `+0xc7b`, bit 0 Anima, bit 1 Yojimbo, bit 2 Magus Sisters.
+pub const OPTIONAL_AEONS: u32 = 0xc7b;
+/// Dark aeons: `u8[8]` at `+0xc89` in the order Valefor, Ifrit, Ixion, Shiva, Bahamut, Yojimbo, Anima, Magus
+/// Sisters; bit `0x80` set = beaten.
+pub const DARK_AEONS: u32 = 0xc89;
+/// Penance: `u8` at `+0xc91` == 1.
+pub const PENANCE: u32 = 0xc91;
+/// Cloister / Destruction Sphere treasures: `u8` at `+0xc5c`, bits Besaid `0x01`, Kilika `0x02`, Djose `0x04`,
+/// Macalania `0x08`, Bevelle `0x10`, Zanarkand `0x20`.
+pub const CLOISTER_CHESTS: u32 = 0xc5c;
+/// Lightning dodges: three `u16`s at `+0x3fc`: bolts, bolts dodged, best streak.
+pub const LIGHTNING: u32 = 0x3fc;
+/// Chocobo course clears: `u8` at `+0x27b` (bits `0x02`, `0x08`, `0x10`, `0x20`).
+pub const CHOCOBO_CLEARS: u32 = 0x27b;
+/// Chocobo trainer records: 4 courses x 3 bytes (min, sec, tenths) at `+0x294`.
+pub const CHOCOBO_RECORDS: u32 = 0x294;
+/// Cactuar village quest state: `u8` at storage-0 `+0xa97` = save `+0xc83`.
+pub const CACTUAR: u32 = 0xc83;
+/// Airship discovered-destination bits: `u16` at `+0xc81` (mask `0x07f5`).
+pub const AIRSHIP_FOUND: u32 = 0xc81;
+/// Monster Arena capture counts: `u8[139]` at `+0x420c`.
+pub const CAPTURES: u32 = 0x420c;
+/// Capture slot count in [`CAPTURES`].
+pub const CAPTURE_SLOTS: u32 = 139;
+/// Key items: 8 `u16`s at `+0x448c`.
+pub const KEY_ITEMS: u32 = 0x448c;
+/// Story progress: `u16` at storage-0 `+0xa00` = save `+0xbec`.
+pub const STORY: u32 = 0x1ec + 0xa00;
+/// Jecht Sphere flags: `u8[2]` at storage-0 `+0xa90` = save `+0xc7c`.
+pub const JECHT_FLAGS: u32 = 0x1ec + 0xa90;
+/// Story value at which the tenth Jecht Sphere is held ([`crate::jecht_spheres::TENTH_STORY`]).
+pub const JECHT_TENTH_STORY: u16 = crate::jecht_spheres::TENTH_STORY;
+/// Blitzball league wins: `u16` at `+0x1752`.
+pub const BLITZ_LEAGUE_WINS: u32 = 0x1752;
+
+/// Dark aeon names in [`Record::dark_aeons`] order.
+pub const DARK_AEON_IDS: [&str; 8] = [
+    "dark_valefor", "dark_ifrit", "dark_ixion", "dark_shiva", "dark_bahamut", "dark_yojimbo", "dark_anima",
+    "dark_magus_sisters",
+];
+/// Cloister treasure ids in [`Record::cloister_chests`] bit order.
+pub const CLOISTER_IDS: [&str; 6] = ["besaid", "kilika", "djose", "macalania", "bevelle", "zanarkand"];
+
+/// One save's completion bytes, as the C ABI hands it out. Matches `ffxu_completion_record` in
+/// `native/include/ffx_unity_completion.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// 1 when the save bytes could be read; 0 otherwise (the rest is zero then).
+    pub valid: u32,
+    /// FNV-1a 64 over every byte read.
+    pub fingerprint: u64,
+    pub primers_mask: u32,
+    pub primers_count: u8,
+    pub celestial_mirror: u8,
+    pub celestial_acquired: u8,
+    pub celestial_half: u8,
+    pub celestial_full: u8,
+    pub optional_aeons: u8,
+    pub penance: u8,
+    pub cloister_chests: u8,
+    pub cactuar: u8,
+    pub chocobo_clears: u8,
+    pub airship_found: u16,
+    pub jecht_flags: u16,
+    pub jecht_taken: u8,
+    pub jecht_total: u8,
+    pub dark_aeons: [u8; 8],
+    pub lightning: [u16; 3],
+    pub chocobo_records: [u8; 12],
+    pub captures: [u8; 139],
+    pub key_items: [u16; 8],
+    pub story: u16,
+    pub blitz_league_wins: u16,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            valid: 0,
+            fingerprint: 0,
+            primers_mask: 0,
+            primers_count: 0,
+            celestial_mirror: 0,
+            celestial_acquired: 0,
+            celestial_half: 0,
+            celestial_full: 0,
+            optional_aeons: 0,
+            penance: 0,
+            cloister_chests: 0,
+            cactuar: 0,
+            chocobo_clears: 0,
+            airship_found: 0,
+            jecht_flags: 0,
+            jecht_taken: 0,
+            jecht_total: 10,
+            dark_aeons: [0; 8],
+            lightning: [0; 3],
+            chocobo_records: [0; 12],
+            captures: [0; 139],
+            key_items: [0; 8],
+            story: 0,
+            blitz_league_wins: 0,
+        }
+    }
+}
+
+impl Record {
+    /// How many of the 26 primers were found.
+    #[must_use]
+    pub fn primer_done(&self) -> u8 {
+        u8::try_from((self.primers_mask & 0x03ff_ffff).count_ones()).unwrap_or(0)
+    }
+
+    /// How many celestial weapons are fully powered (mask `0x7f`).
+    #[must_use]
+    pub fn celestial_acquired_count(&self) -> u8 {
+        u8::try_from((self.celestial_acquired & 0x7f).count_ones()).unwrap_or(0)
+    }
+    #[must_use]
+    pub fn celestial_half_count(&self) -> u8 {
+        u8::try_from((self.celestial_half & 0x7f).count_ones()).unwrap_or(0)
+    }
+    #[must_use]
+    pub fn celestial_full_count(&self) -> u8 {
+        u8::try_from((self.celestial_full & 0x7f).count_ones()).unwrap_or(0)
+    }
+
+    /// How many optional aeons are held.
+    #[must_use]
+    pub fn optional_aeon_count(&self) -> u8 {
+        u8::try_from((self.optional_aeons & 0x07).count_ones()).unwrap_or(0)
+    }
+
+    /// How many dark aeons are beaten (bit `0x80` of each byte).
+    #[must_use]
+    pub fn dark_aeon_count(&self) -> u8 {
+        u8::try_from(self.dark_aeons.iter().filter(|b| **b & 0x80 != 0).count()).unwrap_or(0)
+    }
+
+    /// How many cloister treasures are taken.
+    #[must_use]
+    pub fn cloister_count(&self) -> u8 {
+        u8::try_from((self.cloister_chests & 0x3f).count_ones()).unwrap_or(0)
+    }
+
+    /// Species with at least one capture.
+    #[must_use]
+    pub fn captures_seen(&self) -> u16 {
+        u16::try_from(self.captures.iter().filter(|&&c| c > 0).count()).unwrap_or(0)
+    }
+
+    /// Species captured up to the cap (10).
+    #[must_use]
+    pub fn captures_maxed(&self) -> u16 {
+        u16::try_from(self.captures.iter().filter(|&&c| c >= 10).count()).unwrap_or(0)
+    }
+
+    /// Jecht Spheres held: the nine placed flags plus the story's tenth.
+    #[must_use]
+    pub fn jecht_count(&self) -> u8 {
+        let placed = u8::try_from((self.jecht_flags & 0x01ff).count_ones()).unwrap_or(0);
+        placed + u8::from(self.story >= JECHT_TENTH_STORY)
+    }
+
+    /// Chocobo courses cleared (bits `0x02`, `0x08`, `0x10`, `0x20`).
+    #[must_use]
+    pub fn chocobo_count(&self) -> u8 {
+        u8::try_from((self.chocobo_clears & 0x3a).count_ones()).unwrap_or(0)
+    }
+
+    /// Airship discovered destinations (`+0xc81 & 0x07f5`).
+    #[must_use]
+    pub fn airship_count(&self) -> u8 {
+        u8::try_from((self.airship_found & 0x07f5).count_ones()).unwrap_or(0)
+    }
+}
+
+/// FNV-1a 64 offset basis and prime.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+struct Reader<'a, S: Source> {
+    src: &'a S,
+    hash: u64,
+}
+
+impl<S: Source> Reader<'_, S> {
+    fn bytes(&mut self, at: u32, out: &mut [u8]) -> bool {
+        if at == 0 || !self.src.read(at, out) {
+            return false;
+        }
+        for b in out.iter() {
+            self.hash ^= u64::from(*b);
+            self.hash = self.hash.wrapping_mul(FNV_PRIME);
+        }
+        true
+    }
+
+    fn u8(&mut self, at: u32) -> Option<u8> {
+        let mut b = [0u8; 1];
+        self.bytes(at, &mut b).then_some(b[0])
+    }
+
+    fn u16(&mut self, at: u32) -> Option<u16> {
+        let mut b = [0u8; 2];
+        self.bytes(at, &mut b).then(|| u16::from_le_bytes(b))
+    }
+
+    fn u32(&mut self, at: u32) -> Option<u32> {
+        let mut b = [0u8; 4];
+        self.bytes(at, &mut b).then(|| u32::from_le_bytes(b))
+    }
+}
+
+/// Reads the completion bytes of a save through `src`. Unmapped memory or a short read answers the invalid record.
+#[must_use]
+pub fn read<S: Source>(src: &S) -> Record {
+    let mut r = Reader { src, hash: FNV_OFFSET };
+    let base = SAVE_DATA;
+    let Some(primers_mask) = r.u32(base + PRIMERS) else { return Record::default() };
+    let mut rec = Record { valid: 1, primers_mask, ..Record::default() };
+    rec.primers_count = r.u8(base + PRIMER_COUNT).unwrap_or(0);
+    rec.celestial_mirror = r.u8(base + CELESTIAL_MIRROR).unwrap_or(0);
+    rec.celestial_acquired = r.u8(base + CELESTIAL_ACQUIRED).unwrap_or(0);
+    rec.celestial_half = r.u8(base + CELESTIAL_HALF).unwrap_or(0);
+    rec.celestial_full = r.u8(base + CELESTIAL_FULL).unwrap_or(0);
+    rec.optional_aeons = r.u8(base + OPTIONAL_AEONS).unwrap_or(0);
+    let _ = r.bytes(base + DARK_AEONS, &mut rec.dark_aeons);
+    rec.penance = r.u8(base + PENANCE).unwrap_or(0);
+    rec.cloister_chests = r.u8(base + CLOISTER_CHESTS).unwrap_or(0);
+    for (i, slot) in rec.lightning.iter_mut().enumerate() {
+        *slot = r.u16(base + LIGHTNING + (i as u32) * 2).unwrap_or(0);
+    }
+    rec.chocobo_clears = r.u8(base + CHOCOBO_CLEARS).unwrap_or(0);
+    let _ = r.bytes(base + CHOCOBO_RECORDS, &mut rec.chocobo_records);
+    rec.cactuar = r.u8(base + CACTUAR).unwrap_or(0);
+    rec.airship_found = r.u16(base + AIRSHIP_FOUND).unwrap_or(0);
+    rec.jecht_flags = r.u16(base + JECHT_FLAGS).unwrap_or(0);
+    rec.jecht_total = u8::try_from(crate::jecht_spheres::all_total()).unwrap_or(10);
+    let _ = r.bytes(base + CAPTURES, &mut rec.captures);
+    for (i, slot) in rec.key_items.iter_mut().enumerate() {
+        *slot = r.u16(base + KEY_ITEMS + (i as u32) * 2).unwrap_or(0);
+    }
+    rec.story = r.u16(base + STORY).unwrap_or(0);
+    rec.blitz_league_wins = r.u16(base + BLITZ_LEAGUE_WINS).unwrap_or(0);
+    rec.jecht_taken = rec.jecht_count(); // after story: the tenth counts only once story >= 1450
+    rec.fingerprint = r.hash;
+    rec
+}
+
+// ---- NavMap's selected destination (hi/hiku2100, map 382) --------------------------------------------------------
+
+/// `g_EventName`: the running event's name (NUL-terminated ASCII, e.g. `hi/hiku2100`).
+const EVENT_NAME: u32 = 0x023c_bc60;
+const EVENT_NAME_BYTES: usize = 32;
+/// The ctrl works (storage 0 base, the script block).
+const CTRL_WORKS: u32 = 0x0132_5ba0;
+
+/// The NavMap's cursor variable, the last-row variable and the available-destination array in `hiku2100` worker 9.
+const ROW_VAR: u32 = 7;
+const LAST_VAR: u32 = 16;
+const LIST_VAR: u32 = 18;
+
+/// Destination id -> the map worker 9's dispatch (`l255`) changes to for it. 0 where the destination's map is chosen
+/// at run time (destination 12 is not in the list).
+pub const DEST_MAP: [u16; 27] = [
+    0, 49, 19, 98, 123, 171, 131, 235, 243, 263, 215, 129, 0, 223, 259, 313, 255, 258, 208, 21, 21, 92, 22, 58, 254, 137,
+    392,
+];
+
+/// The NavMap's selected destination, as the C ABI hands it out. Matches `ffxu_completion_navmap` in
+/// `native/include/ffx_unity_completion.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NavMap {
+    /// 1 when `hi/hiku2100` runs and its variables were read.
+    pub active: u32,
+    /// The destination cursor row (`v7`, 0-based).
+    pub row: i32,
+    /// The last row index (`v16`): the list has `last_row + 1` rows.
+    pub last_row: i32,
+    /// The destination id at the cursor (`v18[row]`, 1..26).
+    pub dest_id: i32,
+    /// The map the destination leads to (`DEST_MAP[dest_id]`), or 0.
+    pub map_id: i32,
+}
+
+/// The running event's script block and variable table.
+struct Vars {
+    block: u32,
+    table: u32,
+    storage0: u32,
+}
+
+impl Vars {
+    fn find<S: Source>(src: &S) -> Option<Self> {
+        let blk = rd_u32(src, CTRL_WORKS + ctrl::BLOCK)?;
+        if blk == 0 || rd_u16(src, blk + block::WORKERS)? == 0 {
+            return None;
+        }
+        let h0 = rd_u32(src, blk + block::HEADERS)?;
+        let table = blk.wrapping_add(rd_u32(src, blk.wrapping_add(h0) + header::VARS)?);
+        let storage0 = rd_u32(src, CTRL_WORKS + ctrl::STORAGE0)?;
+        Some(Self { block: blk, table, storage0 })
+    }
+
+    fn descriptor<S: Source>(&self, src: &S, n: u32) -> Option<(u32, u32, u32)> {
+        if n >= 256 {
+            return None;
+        }
+        let word = rd_u32(src, self.table.wrapping_add(n * var::SIZE) + var::WORD)?;
+        Some((word, var::kind(word), var::storage(word)))
+    }
+
+    fn base<S: Source>(&self, src: &S, storage: u32) -> Option<u32> {
+        match storage {
+            0 => (self.storage0 != 0).then_some(self.storage0),
+            6 => Some(self.block.wrapping_add(rd_u32(src, self.block + block::STORAGE6)?)),
+            _ => None,
+        }
+    }
+
+    /// Variable `n`'s first element as `i32`.
+    fn get<S: Source>(&self, src: &S, n: u32) -> Option<i32> {
+        let (word, kind, storage) = self.descriptor(src, n)?;
+        let at = self.base(src, storage)?.wrapping_add(var::offset(word));
+        int_at(src, at, kind)
+    }
+
+    /// Element `index` of variable `n` as `i32`.
+    fn get_indexed<S: Source>(&self, src: &S, n: u32, index: u32) -> Option<i32> {
+        let (word, kind, storage) = self.descriptor(src, n)?;
+        let size = match kind {
+            var::U8 | var::I8 => 1,
+            var::U16 | var::I16 => 2,
+            var::U32 | var::I32 => 4,
+            _ => return None,
+        };
+        if index >= 1024 {
+            return None;
+        }
+        let at = self.base(src, storage)?.wrapping_add(var::offset(word)).wrapping_add(index * size);
+        int_at(src, at, kind)
+    }
+}
+
+fn int_at<S: Source>(src: &S, at: u32, kind: u32) -> Option<i32> {
+    match kind {
+        var::U8 => rd::<1, S>(src, at).map(|b| i32::from(b[0])),
+        var::I8 => Some(i32::from(i8::from_le_bytes(rd::<1, S>(src, at)?))),
+        var::U16 => rd_u16(src, at).map(i32::from),
+        var::I16 => rd::<2, S>(src, at).map(i16::from_le_bytes).map(i32::from),
+        var::U32 => rd_u32(src, at).map(|v| v.cast_signed()),
+        var::I32 => rd_u32(src, at).map(|v| v.cast_signed()),
+        _ => None,
+    }
+}
+
+fn rd<const N: usize, S: Source>(src: &S, addr: u32) -> Option<[u8; N]> {
+    let mut b = [0u8; N];
+    (addr != 0 && src.read(addr, &mut b)).then_some(b)
+}
+
+fn rd_u16<S: Source>(src: &S, addr: u32) -> Option<u16> {
+    rd::<2, S>(src, addr).map(u16::from_le_bytes)
+}
+
+fn rd_u32<S: Source>(src: &S, addr: u32) -> Option<u32> {
+    rd::<4, S>(src, addr).map(u32::from_le_bytes)
+}
+
+/// Reads the NavMap's selected destination out of the running event's variables. Anything else than
+/// `hi/hiku2100`, a load in progress or unmapped memory answers the inactive selection.
+#[must_use]
+pub fn navmap<S: Source>(src: &S) -> NavMap {
+    let Some(name) = rd::<EVENT_NAME_BYTES, S>(src, EVENT_NAME) else { return NavMap::default() };
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let base = name[..end].rsplit(|&b| b == b'/').next().unwrap_or(&name[..end]);
+    if base != b"hiku2100" {
+        return NavMap::default();
+    }
+    let Some(vars) = Vars::find(src) else { return NavMap::default() };
+    let (Some(row), Some(last_row)) = (vars.get(src, ROW_VAR), vars.get(src, LAST_VAR)) else {
+        return NavMap::default();
+    };
+    if row < 0 || last_row < 0 || row > last_row {
+        return NavMap::default();
+    }
+    let Some(dest_id) = vars.get_indexed(src, LIST_VAR, row.cast_unsigned()) else { return NavMap::default() };
+    if dest_id < 1 || dest_id > 26 {
+        return NavMap::default();
+    }
+    let map_id = i32::from(DEST_MAP[dest_id.cast_unsigned() as usize]);
+    NavMap { active: 1, row, last_row, dest_id, map_id }
+}
+
+/// Region key of a NavMap destination id (the regions the mod's "Left in ..." window groups by). The mapping is
+/// the airship destination -> region table of `.scratch/research/completionist/groups.md`.
+#[must_use]
+pub fn region_of_dest(dest_id: i32) -> &'static str {
+    match dest_id {
+        1 => "baaj",
+        2 | 19 | 20 | 22 | 26 => "besaid",
+        3 => "kilika",
+        4 => "luca",
+        5 | 23 => "miihen",
+        6 | 21 | 24 => "mushroom",
+        7 => "moonflow",
+        8 => "guadosalam",
+        9 => "thunder",
+        10 => "macalania",
+        11 | 25 => "bikanel",
+        13 => "calm",
+        14 => "gagazet",
+        15 => "zanarkand",
+        16 | 18 => "bevelle",
+        17 => "omega",
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    struct Fake(BTreeMap<u32, u8>);
+
+    impl Fake {
+        fn new() -> Self {
+            Self(BTreeMap::new())
+        }
+        fn put(&mut self, at: u32, bytes: &[u8]) {
+            for (i, b) in bytes.iter().enumerate() {
+                self.0.insert(at + i as u32, *b);
+            }
+        }
+    }
+
+    impl Source for Fake {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            for (i, o) in out.iter_mut().enumerate() {
+                let Some(b) = self.0.get(&(addr + i as u32)) else { return false };
+                *o = *b;
+            }
+            true
+        }
+    }
+
+    fn save() -> Fake {
+        // Only the bytes read are mapped: the save's completion block (plus the captures block at +0x420c is
+        // mapped through +0x4300); anything outside stays unmapped.
+        let mut f = Fake::new();
+        f.put(SAVE_DATA, &[0u8; 0x4500]);
+        f
+    }
+
+    #[test]
+    fn primer_mask_counts_bits_and_follows_the_save() {
+        let mut f = save();
+        // primers I..VII = 0x7f (the developer save's word), plus XV and XXVI -> 9 bits.
+        let word = 0x7fu32 | (1 << 14) | (1 << 25);
+        f.put(SAVE_DATA + PRIMERS, &word.to_le_bytes());
+        f.put(SAVE_DATA + PRIMER_COUNT, &[9]);
+        let r = read(&f);
+        assert_eq!(r.valid, 1);
+        assert_eq!(r.primers_mask, word);
+        assert_eq!(r.primers_count, 9);
+        assert_eq!(r.primer_done(), 9);
+        // an unchanged save reads the same fingerprint; one changed byte changes it
+        assert_eq!(read(&f).fingerprint, r.fingerprint);
+        f.put(SAVE_DATA + PRIMERS, &(word | 0x4000_0000).to_le_bytes());
+        assert_ne!(read(&f).fingerprint, r.fingerprint, "out-of-range bits do not count but change the bytes");
+        assert_eq!(read(&f).primer_done(), 9);
+    }
+
+    #[test]
+    fn celestial_masks_count_each_stage() {
+        let mut f = save();
+        // Acquired: bit 0 Tidus, bit 2 Rikku, bit 5 Lulu (3 of 7). Half: Tidus + Rikku (2). Full: Tidus (1).
+        f.put(SAVE_DATA + CELESTIAL_ACQUIRED, &[0b0010_0101]);
+        f.put(SAVE_DATA + CELESTIAL_HALF, &[0b0000_0101]);
+        f.put(SAVE_DATA + CELESTIAL_FULL, &[0b0000_0001]);
+        f.put(SAVE_DATA + CELESTIAL_MIRROR, &[1]);
+        let r = read(&f);
+        assert_eq!(r.celestial_acquired_count(), 3);
+        assert_eq!(r.celestial_half_count(), 2);
+        assert_eq!(r.celestial_full_count(), 1);
+        assert_eq!(r.celestial_mirror, 1);
+        // bits outside the seven characters do not count
+        f.put(SAVE_DATA + CELESTIAL_ACQUIRED, &[0xff]);
+        assert_eq!(read(&f).celestial_acquired_count(), 7);
+    }
+
+    #[test]
+    fn dark_aeons_use_bit_7_and_penance_is_its_own_byte() {
+        let mut f = save();
+        // beaten: Dark Valefor (0), Dark Ixion (2), Dark Bahamut (4); lower setup bits set must not count.
+        f.put(SAVE_DATA + DARK_AEONS, &[0x80, 0x0f, 0x81, 0x7f, 0x80, 0x00, 0x00, 0x40]);
+        f.put(SAVE_DATA + PENANCE, &[1]);
+        let r = read(&f);
+        assert_eq!(r.dark_aeon_count(), 3);
+        assert_eq!(r.penance, 1);
+        assert_eq!(r.dark_aeons[1], 0x0f, "raw bytes kept for the encounter setup");
+    }
+
+    #[test]
+    fn jecht_spheres_count_nine_placed_bits_and_the_story_tenth() {
+        let mut f = save();
+        // bits 0, 2, 8 (the second byte's bit 0) = 3 placed; story below 1450: tenth not held.
+        f.put(SAVE_DATA + JECHT_FLAGS, &[0b0000_0101, 0b0000_0001]);
+        f.put(SAVE_DATA + STORY, &1449u16.to_le_bytes());
+        let r = read(&f);
+        assert_eq!(r.jecht_taken, 3);
+        assert_eq!(r.jecht_count(), 3);
+        assert_eq!(r.jecht_total, 10);
+        // bit 1 of the second byte is Cid's own flag, not a sphere.
+        f.put(SAVE_DATA + JECHT_FLAGS + 1, &[0b0000_0011]);
+        assert_eq!(read(&f).jecht_count(), 3);
+        // story 1450 holds the tenth; all nine placed bits plus the tenth = 10.
+        f.put(SAVE_DATA + JECHT_FLAGS, &[0xff, 0x01]);
+        f.put(SAVE_DATA + STORY, &1450u16.to_le_bytes());
+        let r = read(&f);
+        assert_eq!(r.jecht_count(), 10);
+        assert_eq!(r.jecht_taken, 10);
+    }
+
+    #[test]
+    fn optional_aeons_cloister_lightning_chocobo_cactuar_airship_counts() {
+        let mut f = save();
+        f.put(SAVE_DATA + OPTIONAL_AEONS, &[0b0000_0111]);
+        f.put(SAVE_DATA + CLOISTER_CHESTS, &[0b0010_1011]); // Besaid, Kilika, Macalania, Zanarkand = 4
+        let mut l = [0u8; 6]; l[0..2].copy_from_slice(&200u16.to_le_bytes()); l[2..4].copy_from_slice(&200u16.to_le_bytes()); f.put(SAVE_DATA + LIGHTNING, &l);
+        f.put(SAVE_DATA + CHOCOBO_CLEARS, &[0xff]); // four course bits (0x3a) among all set
+        f.put(SAVE_DATA + CACTUAR, &[18]);
+        f.put(SAVE_DATA + AIRSHIP_FOUND, &0x07f5u16.to_le_bytes());
+        let r = read(&f);
+        assert_eq!(r.optional_aeon_count(), 3);
+        assert_eq!(r.cloister_count(), 4);
+        assert_eq!(r.lightning, [200, 200, 0]);
+        assert_eq!(r.chocobo_count(), 4);
+        assert_eq!(r.cactuar, 18);
+        assert_eq!(r.airship_count(), 9);
+        f.put(SAVE_DATA + OPTIONAL_AEONS, &[0b0000_1000]); // bit 3 is not an aeon
+        assert_eq!(read(&f).optional_aeon_count(), 0);
+    }
+
+    #[test]
+    fn arena_captures_count_species_seen_and_maxed() {
+        let mut f = save();
+        let mut caps = [0u8; 139];
+        caps[0] = 10;
+        caps[1] = 10;
+        caps[2] = 3;
+        caps[10] = 10;
+        caps[138] = 1;
+        f.put(SAVE_DATA + CAPTURES, &caps);
+        let r = read(&f);
+        assert_eq!(r.captures_seen(), 5);
+        assert_eq!(r.captures_maxed(), 3);
+        assert_eq!(r.captures[2], 3);
+        assert_eq!(r.captures[138], 1);
+    }
+
+    #[test]
+    fn unmapped_save_is_invalid() {
+        let r = read(&Fake::new());
+        assert_eq!(r.valid, 0);
+        assert_eq!(r.primer_done(), 0);
+    }
+
+    // ModHost.Api44.cs (C#) reads the record by byte offset; keep the layout in step (B400).
+    #[test]
+    fn record_layout_matches_the_c_side_offsets() {
+        assert_eq!(std::mem::size_of::<Record>(), 224);
+        assert_eq!(std::mem::offset_of!(Record, valid), 0);
+        assert_eq!(std::mem::offset_of!(Record, fingerprint), 8);
+        assert_eq!(std::mem::offset_of!(Record, primers_mask), 16);
+        assert_eq!(std::mem::offset_of!(Record, primers_count), 20);
+        assert_eq!(std::mem::offset_of!(Record, celestial_mirror), 21);
+        assert_eq!(std::mem::offset_of!(Record, celestial_acquired), 22);
+        assert_eq!(std::mem::offset_of!(Record, celestial_half), 23);
+        assert_eq!(std::mem::offset_of!(Record, celestial_full), 24);
+        assert_eq!(std::mem::offset_of!(Record, optional_aeons), 25);
+        assert_eq!(std::mem::offset_of!(Record, penance), 26);
+        assert_eq!(std::mem::offset_of!(Record, cloister_chests), 27);
+        assert_eq!(std::mem::offset_of!(Record, cactuar), 28);
+        assert_eq!(std::mem::offset_of!(Record, chocobo_clears), 29);
+        assert_eq!(std::mem::offset_of!(Record, airship_found), 30);
+        assert_eq!(std::mem::offset_of!(Record, jecht_flags), 32);
+        assert_eq!(std::mem::offset_of!(Record, jecht_taken), 34);
+        assert_eq!(std::mem::offset_of!(Record, jecht_total), 35);
+        assert_eq!(std::mem::offset_of!(Record, dark_aeons), 36);
+        assert_eq!(std::mem::offset_of!(Record, lightning), 44);
+        assert_eq!(std::mem::offset_of!(Record, chocobo_records), 50);
+        assert_eq!(std::mem::offset_of!(Record, captures), 62);
+        assert_eq!(std::mem::offset_of!(Record, key_items), 202);
+        assert_eq!(std::mem::offset_of!(Record, story), 218);
+        assert_eq!(std::mem::offset_of!(Record, blitz_league_wins), 220);
+        assert_eq!(std::mem::size_of::<NavMap>(), 20);
+        assert_eq!(std::mem::offset_of!(NavMap, active), 0);
+        assert_eq!(std::mem::offset_of!(NavMap, row), 4);
+        assert_eq!(std::mem::offset_of!(NavMap, last_row), 8);
+        assert_eq!(std::mem::offset_of!(NavMap, dest_id), 12);
+        assert_eq!(std::mem::offset_of!(NavMap, map_id), 16);
+    }
+
+    // ---- NavMap selection ----------------------------------------------------------------------------------------
+
+    const EVENT: u32 = EVENT_NAME;
+    const BLK: u32 = 0x3000_0000;
+    const STORAGE0: u32 = 0x2000_0000;
+    const TABLE: u32 = BLK + 0x200;
+    const HEADER0: u32 = BLK + 0x100;
+    const ST6: u32 = BLK + 0x400;
+
+    fn with_event(row: i32, last: i32, dests: &[i32], name: &[u8]) -> Fake {
+        let mut f = Fake::new();
+        let mut nm = [0u8; EVENT_NAME_BYTES];
+        nm[..name.len().min(EVENT_NAME_BYTES)].copy_from_slice(&name[..name.len().min(EVENT_NAME_BYTES)]);
+        f.put(EVENT, &nm);
+        f.put(CTRL_WORKS + ctrl::BLOCK, &BLK.to_le_bytes());
+        f.put(CTRL_WORKS + ctrl::STORAGE0, &STORAGE0.to_le_bytes());
+        f.put(BLK + block::WORKERS, &1u16.to_le_bytes());
+        f.put(BLK + block::HEADERS, &0x100u32.to_le_bytes());
+        f.put(BLK + block::STORAGE6, &0x400u32.to_le_bytes());
+        f.put(HEADER0 + header::VARS, &(TABLE - BLK).to_le_bytes());
+        // v7 (row), v16 (last row): I16 in storage 6 at offset 0x10 and 0x12.
+        f.put(TABLE + ROW_VAR * var::SIZE + var::WORD, &((var::I16 << 28) | (6 << 25) | 0x10).to_le_bytes());
+        f.put(TABLE + LAST_VAR * var::SIZE + var::WORD, &((var::I16 << 28) | (6 << 25) | 0x12).to_le_bytes());
+        f.put(ST6 + 0x10, &i16::try_from(row).unwrap_or(0).to_le_bytes());
+        f.put(ST6 + 0x12, &i16::try_from(last).unwrap_or(0).to_le_bytes());
+        // v18: U8 array in storage 6 at offset 0x40.
+        f.put(TABLE + LIST_VAR * var::SIZE + var::WORD, &((var::U8 << 28) | (6 << 25) | 0x40).to_le_bytes());
+        let bytes: Vec<u8> = dests.iter().map(|d| u8::try_from(*d).unwrap_or(0)).collect();
+        f.put(ST6 + 0x40, &bytes);
+        f
+    }
+
+    #[test]
+    fn navmap_reads_row_destination_and_map() {
+        let dests = [26, 16, 1, 2, 19, 20, 22, 3];
+        let f = with_event(2, 7, &dests, b"hi/hiku2100");
+        let n = navmap(&f);
+        assert_eq!(n, NavMap { active: 1, row: 2, last_row: 7, dest_id: 1, map_id: 49 });
+        // moving the cursor moves the destination and the map
+        let f = with_event(5, 7, &dests, b"hi/hiku2100");
+        let n = navmap(&f);
+        assert_eq!((n.dest_id, n.map_id), (20, 21));
+        assert_eq!(region_of_dest(n.dest_id), "besaid");
+        // the last row: no Out-of-bounds read
+        let f = with_event(7, 7, &dests, b"hi/hiku2100");
+        assert_eq!(navmap(&f).dest_id, 3);
+        // row past the last or negative: inactive
+        assert_eq!(navmap(&with_event(8, 7, &dests, b"hi/hiku2100")).active, 0);
+        assert_eq!(navmap(&with_event(-1, 7, &dests, b"hi/hiku2100")).active, 0);
+        // another event: inactive
+        assert_eq!(navmap(&with_event(2, 7, &dests, b"ka/kami0000")).active, 0);
+        // destination id out of range: inactive
+        assert_eq!(navmap(&with_event(0, 0, &[0], b"hi/hiku2100")).active, 0);
+        assert_eq!(navmap(&with_event(0, 0, &[27], b"hi/hiku2100")).active, 0);
+    }
+
+    #[test]
+    fn navmap_dest_map_matches_the_hiku2100_dispatch() {
+        // The constants l257..l336 of worker 9's dispatch (the maps the airship list changes to).
+        let pairs = [
+            (1, 49), (2, 19), (22, 22), (3, 98), (4, 123), (5, 171), (23, 58), (6, 131), (7, 235), (8, 243),
+            (9, 263), (10, 215), (11, 129), (25, 137), (13, 223), (14, 259), (15, 313), (16, 255), (17, 258),
+            (18, 208), (19, 21), (20, 21), (21, 92), (24, 254), (26, 392),
+        ];
+        for (id, map) in pairs {
+            assert_eq!(DEST_MAP[id], map, "destination {id}");
+            assert!(!region_of_dest(id as i32).is_empty(), "destination {id} has a region");
+        }
+        assert_eq!(DEST_MAP[12], 0, "destination 12 is not in the list");
+    }
+}
