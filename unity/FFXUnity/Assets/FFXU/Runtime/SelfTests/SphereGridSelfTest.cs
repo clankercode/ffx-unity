@@ -103,7 +103,7 @@ namespace FFXU.Runtime
             _labelsRun = _mode == "labels";
             _stockRun = _mode == "stock";
             _mouseRun = _mode == "mouse";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse" or "autofill";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -513,6 +513,17 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_mode == "autofill")
+                {
+                    var grid = ui.Field.Grid;
+                    if (grid.Board.Open && grid.Board.NodeCount > 0 && !grid.Board.Fading && !grid.Board.Busy)
+                    {
+                        _phase = 508;
+                        StartCoroutine(RunAutoFill(grid, grid.Board));
+                    }
+                    else if (now - _phaseAt > 6) Finish(false, "Auto-fill: board did not settle");
+                    return;
+                }
                 if (_labelsRun) { LabelsLateUpdate(host, ui, now); return; }
                 if (_stockRun) { StockLateUpdate(host, ui, now); return; }
                 if (_mouseRun) { MouseLateUpdate(host, ui, now); return; }
@@ -906,6 +917,62 @@ namespace FFXU.Runtime
                 yield break;
             if (grid.Driver.StartSwitchCharacter(targetChr))
                 yield return WaitForDriver(grid, 15.0);
+        }
+
+        private IEnumerator RunAutoFill(SphereGridView grid, SphereGridBoard board)
+        {
+            int chr = board.CurrentChr;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                if (board.IsJoined(c) && board.Characters[c].SlvAvail > board.Characters[chr].SlvAvail) chr = c;
+            chr = GameSettings.Int("grid-chr", chr);
+            if (!board.IsJoined(chr)) { Finish(false, "Auto-fill: character not joined"); yield break; }
+            yield return SwitchToChar(grid, board, chr);
+            if (board.CurrentChr != chr) { Finish(false, "Auto-fill: character switch failed"); yield break; }
+            int before = CountActivated(board, chr), levels = board.Characters[chr].SlvAvail;
+            var stock = (BoardSphere[])board.Spheres.Clone();
+            grid.InspectNodeForTest(board.Characters[chr].Node);
+            yield return WaitFrames(4);
+            double start = Time.realtimeSinceStartupAsDouble;
+            grid.PreviewAutoFill();
+            while (grid.AutoPreview == null && Time.realtimeSinceStartupAsDouble - start < 5) yield return null;
+            var plan = grid.AutoPreview;
+            if (plan == null || !plan.CanAfford || grid.DriverActive)
+            { Finish(false, $"Auto-fill: no preview for {chr}, levels={levels}, stop={plan?.Stop}"); yield break; }
+            Debug.Log($"ffx selftest Auto-fill: nodes={board.NodeCount} chr={chr} levels={levels} gains={plan.AllLights.Count} "
+                + $"cost={plan.TotalSlv} keys={plan.Opened.Count} stops={plan.Stops.Count} reason={plan.Stop}");
+            yield return new WaitForSecondsRealtime(0.65f);
+            yield return CaptureShot("auto-preview");
+            grid.Driver.Tracer = msg => Debug.Log("ffx selftest Auto-fill: " + msg);
+            grid.ConfirmAutoFill();
+            if (!grid.DriverActive) { Finish(false, "Auto-fill: confirmation refused"); yield break; }
+            var playback = new SelfTestProgress("Auto-fill");
+            while (grid.DriverActive)
+            {
+                // One Move or Use can span several menu selections and cursor hops.
+                var mode = board.ClassifyMode(grid.Panel);
+                long motion = SelfTestProgress.Combine((int)mode, (grid.Panel.Cursor << 16) | board.CursorNode);
+                if (playback.Check(Time.realtimeSinceStartupAsDouble, grid.Driver.StepIndex, motion, "menu or grid cursor progress"))
+                {
+                    grid.Driver.Cancel();
+                    Finish(false, $"{playback.Message} in {mode}"); yield break;
+                }
+                yield return null;
+            }
+            yield return WaitFrames(4);
+            int lit = CountActivated(board, chr) - before, spent = levels - board.Characters[chr].SlvAvail;
+            bool stockOk = true;
+            for (int s = 0; s < board.SphereCount; s++)
+            {
+                int item = stock[s].ItemId;
+                int used = stock[s].Count - board.SphereHeldCount(item);
+                int need = plan.SphereNeeds.Find(n => n.ItemId == item)?.Need ?? 0;
+                if (used != need) stockOk = false;
+                if (used != 0 || need != 0) Debug.Log($"ffx selftest Auto-fill: item=0x{item:x} used={used}/{need}");
+            }
+            bool ok = !grid.Driver.LastNoticeIsError && lit == plan.AllLights.Count && spent == plan.TotalSlv
+                && stockOk && board.Characters[chr].Node == plan.Target;
+            Finish(ok, $"Auto-fill: activated={lit}/{plan.AllLights.Count} spent={spent}/{plan.TotalSlv} stock={stockOk} "
+                + $"end={board.Characters[chr].Node}/{plan.Target} notice={grid.Driver.LastNotice}");
         }
 
         private IEnumerator RunMouseCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
@@ -2244,9 +2311,10 @@ namespace FFXU.Runtime
             if (line == _lastPanel) return;
             _lastPanel = line;
             Debug.Log($"ffx selftest sphere-grid: update={s.Update} " + line);
-            // Skip evidence keeps only the final ship picture: a capture at every tutorial panel stalls the
-            // game long enough to trip the skip's no-progress guard and changes the run being measured.
-            if (_shots != null && !_skipMode) Shot("panel-" + _panel.Panel + "-zoom-" + _panel.Zoom + "-" + _shotsTaken);
+            // Skip and Auto-fill capture their own evidence (ship and preview). Synchronous PNGs
+            // on every cursor change interfere with input pacing, particularly at ultrawide sizes.
+            if (_shots != null && !_skipMode && _mode != "autofill")
+                Shot("panel-" + _panel.Panel + "-zoom-" + _panel.Zoom + "-" + _shotsTaken);
         }
 
         private string RowLabel(SphereGridPanelEntry e)
