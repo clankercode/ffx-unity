@@ -40,10 +40,9 @@ namespace FFXU.Runtime
             int nx = Mathf.RoundToInt(normal.x / len * 100f);
             int ny = Mathf.RoundToInt(normal.y / len * 100f);
             int nz = Mathf.RoundToInt(normal.z / len * 100f);
-            // canonical sign: the first non-zero rounded component is positive; the plane offset flips with it
-            // (n·x = d is the same plane as (-n)·x = -d, so both sides must quantise to one key)
+            // canonical sign: the first non-zero rounded component is positive
             int lead = nx != 0 ? nx : ny != 0 ? ny : nz;
-            if (lead < 0) { nx = -nx; ny = -ny; nz = -nz; offset = -offset; }
+            if (lead < 0) { nx = -nx; ny = -ny; nz = -nz; }
             long bucket = Mathf.RoundToInt(offset * 10f);
             const long bucketSpan = 80_000; // room planes sit within ±8e3 units of the origin
             // manual clamp: Mathf.Clamp's long arguments would resolve to its float overload (CS0266)

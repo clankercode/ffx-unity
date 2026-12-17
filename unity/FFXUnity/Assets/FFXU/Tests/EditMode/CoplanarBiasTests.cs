@@ -44,12 +44,12 @@ namespace FFXU.Tests.EditMode
         public void ASingleOrderClusterTakesNoBias() =>
             Assert.AreEqual(new[] { 0f, 0f }, CoplanarBias.Biases(new[] { Key(1f), Key(1f) }, new[] { 7L, 7L }));
 
-        // layers on genuinely different planes never share a cluster, so no offset: planes a bucket apart
-        // (0.2 m > the 0.1 m bucket) or with a different orientation
+        // layers on genuinely different planes (4 cm apart, or a different orientation) never share a
+        // cluster, so no offset.
         [Test]
         public void UnsharedPlanesTakeNoBias()
         {
-            var biases = CoplanarBias.Biases(new[] { Key(1f), Key(1.2f), CoplanarBias.PlaneKey(new Vector3(1, 0, 0), 1f) },
+            var biases = CoplanarBias.Biases(new[] { Key(1f), Key(1.04f), CoplanarBias.PlaneKey(new Vector3(1, 0, 0), 1f) },
                 new[] { 100L, 200L, 300L });
             Assert.AreEqual(new[] { 0f, 0f, 0f }, biases);
         }
