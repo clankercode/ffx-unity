@@ -3,7 +3,9 @@
 # state (PASS, WARN or FAIL, in $keep/NAME.state), and both the check's summary verdict line and the end table read
 # it. A menu-open failure that menu_open_verdict confirms as a timing flake is a WARN in the table with the same
 # short reason, never the player log's FAIL line; a real failure stays a FAIL; the late-save check (save-editor,
-# developer save 108) is in the checks list and in the table.
+# developer save 108) is in the checks list and in the table. Every check ends in exactly one state: a run killed at
+# the run limit, a crash, a busy box's retried launch and a state left by an earlier attempt are covered too, and a
+# verdict word stands alone (a line that only begins with PASS or FAIL is a detail line).
 # run_check, menu_open_verdict, the state helpers and the table are sourced from the script (as
 # test_release_menu_open.sh does); tools/test-box.sh (not published) is a stand-in, so no box, player or build lock is touched.
 set -euo pipefail
@@ -28,7 +30,9 @@ cp "$repo/tools/log-scan.py" "$work/tools/"
 
 # The stand-in for tools/test-box.sh (not published), like test_release_menu_open.sh's: one word per call on a box ($FAKE_XBOSS,
 # $FAKE_XLEFT; the last word repeats): pass, timing, fail, idle, crash, silent. A save-editor run answers pass/fail by
-# its own args (the pc-menu plan words don't apply to it).
+# its own args (the pc-menu plan words don't apply to it), and also: timeout (killed at the run limit after its PASS
+# line), busy (the box refuses the launch, tmc's exit 75), passing and failedword (lines whose first word after the
+# name only begins with a verdict word).
 cat > "$work/tools/test-box.sh (not published)" <<'EOF'
 #!/usr/bin/env bash
 set -u
@@ -52,6 +56,7 @@ esac
 n=$(grep -c -- "^--host $host run " "$FAKE_CALLS")
 read -r -a steps <<< "$plan"
 step=${steps[n-1]:-${steps[-1]}}
+if [[ $step == busy ]]; then echo 'tmc: another FFX Unity launch is in progress'; exit 75; fi
 log=$FAKE_LOGS/$host-$n.log
 code=0
 
@@ -71,6 +76,12 @@ open_lines() {   # <cold menu_ms> <warm menu_ms> <cold gate> <warm gate>
             fail) echo 'ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)'; code=1 ;;
             crash) code=139 ;;
             silent) echo 'ffx selftest save-editor-attributes: started' ;;
+            timeout) echo 'ffx selftest save-editor-attributes: PASS (stand-in: printed before the run limit)'; code=124 ;;
+            # not verdicts: the word after the name only begins with one (the player's rule: a verdict word stands alone)
+            passing) echo 'ffx selftest save-editor-attributes: PASSING 3 of 9 steps' ;;
+            failedword)
+                echo 'ffx selftest save-editor-attributes: FAILED at step 3 (trying again)'
+                echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
             *) echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
         esac
     else
@@ -115,12 +126,15 @@ fail() {
 }
 
 # run <name> <host> <plan on that box> [<other box's plan>]: one check through run_check, started and waited on as
-# the release starts its checks. Sets status, summary, rel, flakes, state.
+# the release starts its checks. Sets status, summary, rel, flakes, state. With $plant set, the check's state file
+# holds it first (what an earlier attempt at this build number left in the same run folder).
 run() {
     local name=$1 host=$2 pid
     if [[ $host == local-box ]]; then export FAKE_XBOSS=$3 FAKE_XLEFT=${4:-pass}; else export FAKE_XLEFT=$3 FAKE_XBOSS=${4:-pass}; fi
     rm -rf -- "$keep" "$log"; mkdir -p "$keep"
     rm -f -- "$FAKE_CALLS"
+    if [[ -n ${plant:-} ]]; then printf '%s\n' "$plant" > "$keep/$name.state"; fi
+    unset plant
     status=0
     run_check "$name" "$host" "$args" > "$tmp/run.out" 2>&1 &
     pid=$!
@@ -138,13 +152,14 @@ table() {
 }
 table_line() { printf '%s\n' "$table" | grep -F -- "$1" || true; }
 
-# 1. the checks list: save-editor (developer save 108, the late-save check) is there, once, with the brief's args
+# 1. the checks list: save-editor (developer save 108, the late-save check) is there, once, with its args (--mods: an
+#    automated run loads mods only when asked; --language=en: the check reads English row labels)
 count=0 host_seen=""
 for c in "${all_checks[@]}"; do
     IFS='|' read -r name host a <<<"$c"
     [[ $name == save-editor ]] || continue
     count=$((count + 1)); host_seen=$host
-    [[ -n $host && $a == "$save_args" ]] || fail "case 1: save-editor entry is '$c', want the brief's args: $save_args"
+    [[ -n $host && $a == "$save_args" ]] || fail "case 1: save-editor entry is '$c', want the args: $save_args"
 done
 [[ $count == 1 ]] || fail "case 1: save-editor appears $count times in the checks list, want 1"
 [[ $host_seen == local-box || $host_seen == test-box ]] || fail "case 1: save-editor host '$host_seen' is not a test box"
@@ -211,6 +226,29 @@ table "save-editor|$save_host|$save_args"
 grep -q -F -- '   save-editor ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)' <<< "$table" \
     || fail "case 3d: the table shows the save-editor FAIL line"
 
+# 3e. a run killed at the run limit (exit 124) after its PASS line is a FAIL too: the table never shows that PASS
+run save-editor "$save_host" timeout pass
+[[ $status == 124 ]] || fail "case 3e (timeout): rc $status, want 124"
+[[ $state == 'FAIL|' ]] || fail "case 3e (timeout): state is '$state', want FAIL|"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor FAIL' <<< "$table" || fail "case 3e (timeout): the table shows save-editor as FAIL"
+if grep -F -- 'save-editor' <<< "$table" | grep -q -F -- 'PASS'; then fail "case 3e (timeout): the table must not show the PASS line"; fi
+
+# 3f. an earlier attempt at this build number left a state in the run folder: whatever it said, this attempt's result
+#     replaces it (the stale reason is in neither the summary nor the table)
+for stale in 'WARN|stale: an earlier attempt' 'PASS|' 'FAIL|stale reason'; do
+    args=$save_args
+    plant=$stale; run save-editor "$save_host" fail pass
+    [[ $status != 0 && $state == 'FAIL|' ]] || fail "case 3f ($stale): rc $status, state '$state', want a failure and FAIL|"
+    table "save-editor|$save_host|$save_args"
+    grep -q -F -- '   save-editor ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)' <<< "$table" \
+        || fail "case 3f ($stale): the table shows this attempt's FAIL line"
+    [[ $summary != *'stale'* && $table != *'stale'* ]] || fail "case 3f ($stale): the stale state leaked"
+    plant=$stale; run save-editor "$save_host" pass pass
+    [[ $status == 0 && $state == 'PASS|' ]] || fail "case 3f ($stale, then a pass): rc $status, state '$state', want rc 0 and PASS|"
+    [[ $summary != *'stale'* ]] || fail "case 3f ($stale, then a pass): the stale state leaked into the summary"
+done
+
 # 4. the new check passes on its named verdict line (ffx selftest save-editor-attributes: PASS, not the standard
 #    ffx selftest: PASS), appears in the table over the whole real checks list, with its result line
 args=$save_args
@@ -234,5 +272,38 @@ for c in "${table_checks[@]}"; do
     IFS='|' read -r name host a <<<"$c"
     grep -q -F -- "   $(printf '%-9s' "$name")" <<< "$table" || fail "case 4: check $name is missing from the table"
 done
+
+# 4b. a busy box: tmc refuses the launch (exit 75, "launch is in progress"), the check tries again, and a pass is a PASS
+args=$save_args
+run save-editor "$save_host" 'busy pass' pass
+[[ $status == 0 ]] || fail "case 4b (busy): rc $status, want 0"
+[[ $state == 'PASS|' ]] || fail "case 4b (busy): state is '$state', want PASS|"
+grep -q -F -- 'tmc was busy launching: started after 2 tries' <<< "$summary" || fail "case 4b (busy): the summary says the launch was retried"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor ffx selftest save-editor-attributes: PASS (' <<< "$table" || fail "case 4b (busy): the table shows the PASS line"
+
+# 5. a verdict word stands alone (the player's own rule, MovieView.IsFailVerdict): a line whose first word after the
+#    name only begins with PASS or FAIL is a detail line. Exit 0 with only "PASSING ..." is no pass, and "FAILED ..."
+#    before the PASS line doesn't fail the check
+args=$save_args
+run save-editor "$save_host" passing pass
+[[ $status != 0 ]] || fail "case 5 (passing): rc $status, want a failure: exit 0 alone isn't a pass"
+[[ $state == 'FAIL|' ]] || fail "case 5 (passing): state is '$state', want FAIL|"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor FAIL (no result line)' <<< "$table" || fail "case 5 (passing): the table shows FAIL with no result line"
+[[ $summary != *'PASSING'* ]] || fail "case 5 (passing): a PASSING line is not a result line"
+run save-editor "$save_host" failedword pass
+[[ $status == 0 ]] || fail "case 5 (failed word): rc $status, want 0: 'FAILED ...' is not a FAIL verdict"
+[[ $state == 'PASS|' ]] || fail "case 5 (failed word): state is '$state', want PASS|"
+grep -q -F -- 'ffx selftest save-editor-attributes: PASS (Strength 55' <<< "$summary" || fail "case 5 (failed word): the PASS line is in the summary"
+[[ $summary != *'FAILED at step 3'* ]] || fail "case 5 (failed word): a FAILED detail line is not a result line"
+# the standard form too, on check_has_verdict alone: <line> <word> prints yes when the log holds that verdict
+odd=$tmp/odd.log
+verdict() { printf '%s\n' "$1" > "$odd"; check_has_verdict "$odd" "$2" && echo yes || echo no; }
+[[ $(verdict 'ffx selftest: PASS' PASS) == yes && $(verdict 'ffx selftest: FAIL' FAIL) == yes ]] || fail "case 5: a bare standard verdict"
+[[ $(verdict 'ffx selftest: PASS (pc-menu-bench: gates)' PASS) == yes ]] || fail "case 5: the standard PASS verdict"
+[[ $(verdict 'ffx selftest: PASSED (x)' PASS) == no && $(verdict 'ffx selftest: FAILED (x)' FAIL) == no ]] || fail "case 5: PASSED and FAILED are not verdict words"
+[[ $(verdict 'ffx selftest save-editor-attributes: waiting: PASS later' PASS) == no ]] || fail "case 5: a detail line is no verdict"
+[[ $(verdict 'ffx selftest ops-cameras-quick: FAIL the menu did not open' FAIL) == yes ]] || fail "case 5: the cameras check's named FAIL"
 
 printf 'release checks table test: PASS (5 cases)\n'
