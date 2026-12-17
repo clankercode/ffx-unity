@@ -6,6 +6,7 @@ mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
+mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original soundtrack switch ABI
 mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
