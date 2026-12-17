@@ -96,7 +96,6 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0, PlaceOnce(Input(960f, -200f), outputs), "leaving the top hides the plate at once");
         }
 
-        // A valid head near the top still places inside the layer (not skipped, not off-screen).
         // Lane B533: after battle entry (the spawn pose's first samples), the held envelope offset must
         // snap to the settled raw head at once, not drift back over seconds at the drift cap (the Ice
         // Flan plate sat at the top inset for ~3 s while its true head was mid-screen).
@@ -115,6 +114,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(got, Is.EqualTo(settled), "a far-diverged held offset must snap to the raw head, not drift");
         }
 
+        // A valid head near the top still places inside the layer (not skipped, not off-screen).
         [Test]
         public void AValidHeadNearTheTopStillPlacesInsideTheLayer()
         {
