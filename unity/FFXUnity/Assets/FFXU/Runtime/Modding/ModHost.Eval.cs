@@ -576,7 +576,7 @@ namespace FFXU.Modding
         /// A frame's position in the script's terms: nothing when the interpreter kept none (or the source
         /// is one the script does not list), which is the frame's answer, not a lost reply.
         /// </summary>
-        private static string Where(Script script, SourceRef location)
+        private static string Where(Script script, MoonSharp.Interpreter.Debugging.SourceRef location)
         {
             if (location == null || script == null) return "";
             if (location.SourceIdx < 0 || location.SourceIdx >= script.SourceCodeCount) return "";
