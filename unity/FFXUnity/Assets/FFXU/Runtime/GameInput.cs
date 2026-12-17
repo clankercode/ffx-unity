@@ -962,6 +962,18 @@ namespace FFXU.Runtime
             (focused && !captured && !pcCaptured && !holdAll, focused || ffxuInput);
 
         /// <summary>
+        /// Lane B497 review: whether FFXU's own helpers that read the player's keys before <see cref="Poll"/> stand down
+        /// this frame (the field's list navigation, the shop's guard, the battle's favourites-first list and its gil
+        /// guard). They do whenever the player's input could not reach the game anyway (the window unfocused, a start-up
+        /// load, a capturing view, the PC menu, the room map, the state overlay) and while <paramref name="holdAll"/>
+        /// holds it (<see cref="HoldAll"/>: the free camera has the keys, in the field or in a battle): a key pressed
+        /// for the camera is then nobody's navigation. Pure, for EditMode tests.
+        /// </summary>
+        internal static bool NavigationBlocked(bool focused, bool startupPackPending, int captors, bool pauseBlocking,
+            bool mapActive, bool overlayFullOpen, bool holdAll) =>
+            !focused || startupPackPending || captors != 0 || pauseBlocking || mapActive || overlayFullOpen || holdAll;
+
+        /// <summary>
         /// The frame's input turn. <paramref name="focused"/>: the player's window has the focus. <paramref name="captured"/>:
         /// a view holds the player's input (its own taps still go). <paramref name="ffxuInput"/> (lane B322): FFXU itself is
         /// sending input, which goes whether or not the window is focused (<see cref="Gates"/>).
