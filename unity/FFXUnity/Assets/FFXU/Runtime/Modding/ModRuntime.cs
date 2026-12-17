@@ -28,7 +28,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModBlitzTechNames, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
         IModPartyProgress, IModJechtSpheres
 {
         public static ModRuntime Instance { get; private set; }
@@ -2234,7 +2234,6 @@ namespace FFXU.Modding
             host.HoldPause(token, true, out bool refused);
             if (refused)
             {
-                host.HoldPause(token, false);
                 _pauseOwners.Remove(owner);
                 return host.Game?.LastError is { Length: > 0 } why ? why : "the game refused";
             }
@@ -2477,6 +2476,18 @@ namespace FFXU.Modding
             string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage
                 : GameHost.Instance.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
             string raw = game.KernelName((int)itemId, lang);
+            return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+        }
+
+        /// <summary>The game's name of gear <paramref name="record"/> (name | character &lt;&lt; 16 | kana &lt;&lt; 24)
+        /// in the player's language (API 43, lane B499: the save editor's gear list and toasts); empty with no game
+        /// running or no such record. The same lookup the equipment UI makes (<see cref="FfxGame.WeaponName"/>).</summary>
+        public string GearName(long record)
+        {
+            if (record < 0 || GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage
+                : GameHost.Instance.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
+            string raw = game.WeaponName(record, lang);
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
 
