@@ -86,10 +86,12 @@ Shader "Hidden/FFXU/Map/Surface"
             #ifdef FFXU_MAP_FOG
             if (_MapFogCensus > .5)
             {
-                if (fogVis < .5)
+                if (fogVis < .5 && MapFogInside(i.world.xz) > .5)
                 {
-                    // the census's baseline pass: every fragment drawn, unrevealed ones magenta (a colour no map
-                    // surface reaches), so the picture holds exactly the unrevealed geometry that is visible
+                    // the census's baseline pass: every fragment drawn, unrevealed ones inside the fog grid
+                    // magenta (a colour no map surface reaches), so the picture holds exactly the unrevealed
+                    // geometry that is visible and within the fog's reach — the volume spans the grid only, so
+                    // geometry outside it is not the fog's to hide and draws back-colour dark as in normal play
                     Targets o;
                     o.colour = float4(1, 0, 1, 1);
                     o.aux = float4(MapOctEncode(n), i.depth, 0);
