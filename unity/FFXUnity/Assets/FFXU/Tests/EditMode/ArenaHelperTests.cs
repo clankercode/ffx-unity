@@ -144,7 +144,7 @@ namespace FFXU.Tests
             var mod = host.Find(ArenaHelper);
             host.Fire(ModEvent.ArenaRegionChanged);
             ModWindow win = ArenaWindow(mod, "arena");
-            Assert.That(win.Items.Count, Is.EqualTo(2), "tabs and cards, nothing picked yet");
+            Assert.That(win.Items.Count, Is.EqualTo(5), "tabs, cards, a heading and the room region's two fiends (lane B535: the room's region opens picked and unfolded)");
             var tabs = win.Items[0];
             Assert.That(tabs.Kind, Is.EqualTo(ModItemKind.Tabs));
             Assert.That(tabs.Tabs.Count, Is.EqualTo(3));
@@ -153,7 +153,7 @@ namespace FFXU.Tests
             var cards = win.Items[1];
             Assert.That(cards.Kind, Is.EqualTo(ModItemKind.Cards));
             Assert.That(cards.Cards.Count, Is.EqualTo(13), "the thirteen Area Conquest areas");
-            Assert.That(cards.Selected, Is.EqualTo(0), "nothing picked yet");
+            Assert.That(cards.Selected, Is.EqualTo(1), "the room's region is picked (lane B535)");
 
             // the room's region (Kilika, area 3) is first, marked, fully caught: 2/2 and dimmed
             Assert.That(cards.Cards[0].Title, Is.EqualTo("Kilika"), "the room's region sorts first");
@@ -190,6 +190,10 @@ namespace FFXU.Tests
             host.Fire(ModEvent.ArenaRegionChanged);
             ModWindow win = ArenaWindow(mod, "arena");
 
+            // lane B535: the room's region opens picked and unfolded, so the first click on it folds;
+            // click again to reopen, keeping the original pick/fold expectations below
+            host.ClickCard(win, 1, 1);
+            Assert.That(win.Count, Is.EqualTo(2), "the opens-unfolded list folds on the first click (lane B535)");
             host.ClickCard(win, 1, 1); // the first card is the room's region (Kilika)
             Assert.That(win.Items.Count, Is.EqualTo(5), "tabs, cards, a heading and two fiends");
             Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the picked card stays marked");
@@ -209,6 +213,64 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        // Lane B535: the Regions tab opens with the room's region picked and unfolded — its fiends listed with no
+        // click (lane B535: the room's fiend list was the old capture-helper Region window's job) — and
+        // the pick follows the room while the player has not picked a card. A pick ends the following
+        // for the visit; closing and reopening the window (its setting off and on) starts following anew.
+        [Test]
+        public void ArenaHelperTheRegionsTabOpensOnTheRoomsRegionAndFollowsItUntilAPick()
+        {
+            _state = ArenaHelperState(); // the room's region is area 3 (Kilika): rows 31 and 40
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win, Is.Not.Null);
+            Assert.That(win.Items.Count, Is.EqualTo(5), "tabs, cards, a heading and the room region's two fiends, no click");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the room's region (first card) is picked");
+            Assert.That(win.Items[2].Text, Does.Contain("Kilika"), "the heading names the room's region");
+            Assert.That(win.Items[3].Text, Is.EqualTo("Ragora"));
+            Assert.That(win.Items[3].Value, Is.EqualTo("3/10"), "the room's fiends, with their captures");
+            Assert.That(win.Items[4].Text, Is.EqualTo("Killer Bee"));
+
+            // the room changes (its region is now area 5): the unfolded pick follows it with no click
+            _state.ArenaRegionRows.Clear();
+            _state.ArenaRegionNames.Clear();
+            for (int r = 0; r < _state.ArenaMonsters.Length; r++)
+            if (_state.ArenaAreas[r] == 5) { _state.ArenaRegionRows.Add(r); _state.ArenaRegionNames.Add("F" + r); }
+            _state.ArenaRegionArea = 5;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "area 5 sorted first and picked");
+            Assert.That(win.Items[2].Text, Does.Contain("Mid"), "the heading followed the room to area 5");
+            Assert.That(win.Items.Count, Is.GreaterThan(3), "area 5's fiends are listed");
+
+            // the player picks another card (cards sort [5,2,3,4,...] here, so card 4 is Besaid):
+            // the pick is theirs, and the room's region only sorting first does not count as the room's...
+            host.ClickCard(win, 1, 4);
+            Assert.That(win.Items[2].Text, Does.Contain("Besaid"), "the player's own pick unfolded");
+            // ...and the room changing back (to Kilika, area 3) no longer moves it
+            _state.ArenaRegionArea = 3;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(win.Items[2].Text, Does.Contain("Besaid"), "still the player's pick, by ownership not by following");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(2), "Besaid keeps its place behind the room's region, which only sorts first (B506 region_cards)");
+
+            // closing and reopening the window starts following anew: the room moves to area 5 and the
+            // reopened window's pick follows it there (a stale Besaid pick would prove the reset missing)
+            host.CloseByPlayer(win);
+            Assert.That(ArenaWindow(mod, "arena"), Is.Null, "the [x] turned the setting off");
+            host.SetModSettingValue(ArenaHelper, "window", true);
+            win = ArenaWindow(mod, "arena");
+            Assert.That(win, Is.Not.Null, "reopened with its setting on");
+            _state.ArenaRegionArea = 5;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the room's region picked again on reopen");
+            Assert.That(win.Items[2].Text, Does.Contain("Mid"), "and it followed the room to area 5: reopening reset the follow");
+            host.UnloadAll();
+        }
+
         // A fiend whose name has not been read yet falls back to its list row number.
         [Test]
         public void ArenaHelperAnUnreadNameFallsBackToItsRowNumber()
@@ -220,7 +282,8 @@ namespace FFXU.Tests
             var mod = host.Find(ArenaHelper);
             host.Fire(ModEvent.ArenaRegionChanged);
             ModWindow win = ArenaWindow(mod, "arena");
-            host.ClickCard(win, 1, 1);
+            host.ClickCard(win, 1, 1); // fold the opens-unfolded list (lane B535)
+            host.ClickCard(win, 1, 1); // reopen
             Assert.That(win.Items[3].Text, Is.EqualTo("row 32"), "the list row is 31, 1-based in Lua");
             host.UnloadAll();
         }
@@ -327,7 +390,8 @@ namespace FFXU.Tests
 
             // the opened lists: every fiend row carries its name, not its row-number fallback
             host.ClickTab(win, 0, "regions");
-            host.ClickCard(win, 1, 1); // the room's region (Kilika) is first
+            host.ClickCard(win, 1, 1); // fold the opens-unfolded list (lane B535)
+            host.ClickCard(win, 1, 1); // the room's region (Kilika) is first; reopen
             for (int i = 3; i < win.Count; i++)
             {
                 Assert.That(win.Items[i].Text, Does.Not.Match("^row \\d+$"),
@@ -625,7 +689,7 @@ namespace FFXU.Tests
             // Settings › Mods turns it on: the window is back with its tabs and cards
             Assert.That(again.SetModSettingValue(ArenaHelper, "window", true), Is.True);
             Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(reloaded.OpenWindows[0].Count, Is.EqualTo(2), "tabs and cards");
+            Assert.That(reloaded.OpenWindows[0].Count, Is.EqualTo(5), "tabs and cards (lane B535: the room's region opens picked and unfolded)");
             Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
             again.UnloadAll();
         }
