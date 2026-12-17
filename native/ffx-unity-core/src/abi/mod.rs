@@ -45,6 +45,7 @@ mod minigame; // lane B163 (small-fixes)
 mod mix; // lane B421 (mix-tracker)
 pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
+mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)

@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 40; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 46; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -296,7 +296,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
 | `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
 | `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
-| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive only once the battle is already active (false during the opening), so it is not a general aimable flag |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
@@ -678,7 +678,7 @@ the menu from any of these pages.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 32 actions a mod. |
+| `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 40 actions a mod. |
 | `ffxu.menu.remove(id)` | Removes it; true when it was there. |
 
 A mod's actions go when it stops or reloads (its script adds them again).
@@ -821,6 +821,13 @@ GPU mesh per frame, applies an optional 1/4-resolution URP frosted-glass backdro
 disabled in Classic and when idle), and pools SDF labels with named bundled fonts (`"cinzel"`, `"barlow"`,
 `"barlow-semibold"`, `"rubik"`, `"lato"`, `"lato-semibold"`, `"lato-bold"`).
 
+A text with `watermark = true` draws from a second, wide-padding asset of its font on a blurred label of its own. The
+HUD pays for that before the text first shows (lane B494): from the frame a mod declares the text it adds a few of the
+characters the text can draw to that asset per frame (as declared, then upper- and lower-case, then the digits of a
+count), and once they are in, it draws the label once, unseen, in its place and at its size, on a quiet frame (a
+battle's first frames are long for the game's own reasons). A mod needs to do nothing for this but declare the
+watermark before it shows, as the bundled `boss-bars` does from the battle's first frame.
+
 | Name | What it does |
 | --- | --- |
 | `ffxu.draw.group(id, spec)` | creates or updates a HUD group (screen-anchored via `anchor`, parented via `parent`, or head-anchored via `follow = battler_index`) with host-driven fade/hold (`fade`, `hold`, `ending`, `keep_for_floats`), smooth width/height slide (`slide`, `auto_width`, `min_width`, `max_width`), radial scrim (`scrim`), punch shake (`shake`), crowd/HUD avoidance (`avoid_hud`, `overlap`, `gap`, `is_boss_band`), and optional battler ownership (`owns`) |
@@ -961,7 +968,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 | Call | What it does |
 | --- | --- |
 | `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`, and from [API 26](#api-version-26) also `cheats = bool`: `cheats = true` marks a section of cheats, which Esc › Mods keeps collapsed and greyed while Allow cheat mods is off. Collapsed state set by the player persists while the session runs. |
-| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. The row's own label is cut at 64 characters, so a mod that joins long names into one splits its rows by width (the bundled grant-ap does, by the game's names). |
+| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 40-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. The row's own label is cut at 64 characters, so a mod that joins long names into one splits its rows by width (the bundled grant-ap does, by the game's names). |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
 
@@ -1373,14 +1380,18 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 39`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 47`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it), and **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
+to toggle it), **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
 each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
-see [API version 39](#api-version-39)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+see [API version 39](#api-version-39)), and **Blitzball: Players & Techs** (API 47: one row with **Open**, opening
+its own window: team tabs with the Aurochs first, the other five teams and the free agents; each player's card with
+its level, slots in use and learned count; then the picked player's level with step buttons, the learned techs to
+learn or forget, and the five equipped slots to equip or clear by the game's own names; see
+[API version 47](#api-version-47)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
 built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
 budget, and a handler over it stops its mod.
 
@@ -2185,10 +2196,107 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
-## API version 45
+## API version 46
 
-`api = 45` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 44 stays; a mod at `api = 44` or lower sees
-none of the API 45 additions. (API 41 is lane B473's, mods-requests-2; 42 is lane B485's, jecht-sphere-ten.)
+Lane B516 (magic-urn-helper): the Magic Urn battles' live pick and outcome, read from the game's own battle scripts'
+shared storage. API 46 is B516's (43–45 belong to other lanes on ffxu-dev). It is a mod API addition because the rule
+depends on a live per-battle value the game rolls at random: guessing it would be wrong four times in five, so FFXU
+reads the same memory the game's own hit scripts read.
+
+`ffxu.state.magic_urn` (read-only; absent, `nil`, below API 46): `{ known, scene, pick, outcome, hit_mask }`.
+
+- `known`: `true` only in a Magic Urn battle — the urn formations `nagi05_06` (scene `0x01AE0006`, 28180486) and
+  `nagi05_50` (scene `0x01AE0032`, 28180530) — once its shared storage was read. `false` in every other battle (Evrae's
+  airship fight `hiku15_00` and Evrae Altana `stbv00_*` included), in the field, and before the battle's storage is set
+  up. Nothing is read while no running mod asks for API 46, and only in battle in the urn formations.
+- `scene`: `MsGetBattleScene` (`field << 16 | formation`), 0 outside an urn battle.
+- `pick`: the battle's trap index, `0..4`. The urn at slot `20 + pick` (battle slots 20..24: slot 20 is `m202`, the
+  real Magic Urn; 21..24 are `m255` copies) is the guaranteed Wrong! trap on its first hit. `m202`'s handler `e2` rolls
+  `Random16() % 5` once per battle on the real urn's own turn (shared storage 1 at `+0x24`, `ATEL_WORKS + 0x24`), so
+  before that roll this may still hold the prior value; the game's own hit scripts read the same memory, so mirroring
+  it live is always right.
+- `outcome`: the transient outcome at shared storage 1 `+0x28`: 100 at rest, `0..7` a Bingo! prize, 8 Wrong!.
+- `hit_mask`: bits 0..4; bit `k` set means urn slot `20 + k` was already hit this battle. A second hit on an
+  already-hit urn is always Wrong! (m202 `e3` `l28` on latch `v4` = storage3 `+0x10`; m255 `e3` `l28` on latch
+  `v8` = storage3 `+0xc`), so a latched urn is spent. Read live per urn worker exactly as `AtelGetRealVarAdrs`
+  resolves storage 3; 0 outside an urn battle.
+
+The event `magic_urn` (`ffxu.on("magic_urn", fn)`) fires only when `known`, `scene`, `pick`, `outcome` or `hit_mask`
+changed, so
+a mod that marks the right urn does no per-update work (0 B of GC a frame while waiting). A mod below API 46 cannot see
+the table (`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stops it with `'magic_urn' is mod API 46
+(mod.toml says api = 45)`.
+
+The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies: the right urn is the real urn (slot 20)
+when `pick ~= 0`; when `pick == 0` the real urn is the trap, so the lowest living un-hit copy (21..24) is right.
+Once the right urn is hit it is spent: on `pick ~= 0` the badge clears (it does not move to a copy — only the real
+urn pays the rare prize table, so a copy is a strictly worse bet); on `pick == 0` it moves to the next un-hit copy.
+A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
+over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
+slot and outcome once per change.
+
+## API version 47
+
+`api = 47` in `mod.toml` (lane B518, save-editor-5: the save editor's blitzball players). Everything in API 1 to 46
+stays; a mod at `api = 46` or lower sees none of the API 47 additions.
+
+### Blitzball players, read-only
+
+`ffxu.save.blitzball()` reads the running game's save block the way `ffxu.save.party()` does (API 26): a read-only
+table, `nil` with no game loaded. Call it on open, `map_loaded`, an edit's answer or Refresh, not every frame.
+
+| Field | What it holds |
+| --- | --- |
+| `players` | 60 (player ids `0..59`). |
+| `teams` | The six teams, the Aurochs (team 5) first, then teams 0..4, from the save's team sizes and rosters (`BlitzballTeamSizes` `save+0x0c74`, `BlitzballTeamRosters` `save+0x1606`): `{ team, size, players }`. |
+| `free_agents` | Every player id not on an active roster: the same player tables, with `team = 255`. |
+
+Each player table is `{ player, team, level, slots, slots_by_level, max_slots, equipped, learned }`: `level` is the
+saved level (`1..99`, `BlitzballPlayerLevels` `save+0x15ba`); `slots` is the tech slot count in use
+(`BlitzballPlayerTechSlots` `save+0x157e`); `slots_by_level` is what the game sets from the level after a match (0
+below level 3, then 1 to 5 at levels 3, 7, 12, 20 and 30); `max_slots` is 5; `equipped` is the five equipped tech ids
+(`BlitzballPlayerTechs` `save+0x1452`; a slot may hold a leftover tech past the count in use; 0 is empty); `learned`
+lists the learned tech ids in order (`BlitzballPlayerTechsLearnedPage1/2`, `save+0x11ec` and `save+0x12dc`: techs
+1..30 and 31..60).
+
+### Blitzball names (`ffxu.data`)
+
+Not cheat-gated; the game's own localized text, `nil, reason` while no game is loaded or it has no such entry.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.data.blitz_player_name(id)` | The player's name (`id` `0..59`). |
+| `ffxu.data.blitz_team_name(id)` | The team's name (`id` `0..5`, or `255` for the free agents). |
+| `ffxu.data.blitz_tech_name(id)` | The tech's name (`id` `1..60`). |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, with no
+game, in battle, during a blitzball game, during a save or load, a room change, the sphere grid, a cutscene or a
+locked menu. The native side owns every rule and writes exact bytes at the next frame boundary; a refusal comes back
+as a toast that says why. A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs
+when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_blitz_level(player, level[, done])` | Sets player `player`'s level (1..99) and its tech slot count the game's way (from the level, as the game does after a match). Leaves the equipped slots as they are. `result` has `player`, `name`, `level_before`, `level_after`, `slots_before`, `slots_after`, `changed`. |
+| `ffxu.cheats.save_set_blitz_tech_learned(player, tech, learned[, done])` | Learns or forgets tech `tech` (1..60): one bit of one page word, writing only that word's changed bytes (the other bits, including a page's bit 0, stay). Forgetting a tech that is equipped also clears its equipped slots; `result` has `player`, `name`, `tech`, `learned_before`, `learned_after`, `changed`, and `cleared_slots` (the 0-based slot indices it cleared). |
+| `ffxu.cheats.save_set_blitz_equipped(player, slot, tech[, done])` | Sets equipped slot `slot` (0..4) to tech `tech` (1..60), or clears it with `0`. A tech must be learned, the slot must be inside the slot count in use, and the tech must not already be in another slot; clearing an empty or leftover slot is allowed. `result` has `player`, `name`, `slot`, `tech_before`, `tech_after`, `changed`. |
+
+The bundled **Save Editor** mod's **Blitzball: Players & Techs** section is built on these calls (under "The bundled
+mod: Save Editor"). No team-size or roster edits are in this slice.
+
+Tests: EditMode `SaveEditorBlitzTests` (the API 47 gate, read-only tables, the game's names, the typed edit queue and
+its answers, refusal toasts, the bundled mod's blitzball window and clicks) and native `save_editor` tests in
+`save_editor/blitz.rs` (exact bytes for every write, the slot-count rule, the game's refusals, the blitzball gate,
+the developers' saves). Live: `--selftest-save-editor-blitz --devsave=108 --mods` raises Tidus's level, learns and
+equips a tech, saves in game, reloads and checks that every edit stayed.
+
+## API version 50
+
+`api = 50` in `mod.toml` (lane B506, arena-helper). Everything in API 1 to 49 stays; a mod at `api = 49` or lower sees
+none of the API 50 additions. (46 is lane B516's, magic-urn-helper; 47 is lane B518's, save-editor-5; 48 B464 and
+49 B400 are in flight.)
 
 ### Resizable mod windows (`ffxu.ui.window`)
 
@@ -2267,13 +2375,14 @@ each part on). With *Arena window* on, a resizable draggable window in the field
 Regions, the thirteen Area Conquest areas with the game's own captured/total counts (`ffxu.area_progress`), the
 region the room lies in first and marked, each area's fiends with their captures once you pick one; Species, the
 Species Conquest groups the same way; Creations, the arena's own three groups. With *Region counter* on, a small
-chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 45); areas
+chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 50); areas
 the keeper screens do not name (11, 13, 14) and the creations keep structural FFXU labels. Both are event-driven
 (`arena_region_changed`, `captures_changed`) plus one draw as the mod loads: no update or frame handler. The
-window's `[×]` turns its setting off (`close_setting`); its size is saved with its place (API 45's resizable +
+window's `[×]` turns its setting off (`close_setting`); its size is saved with its place (resizable +
 `remember`). A player who had capture-helper's *Region window* on gets *Arena window* turned on once at the next
 start (the host migrates the setting; the player's own arena-helper choice wins, and capture-helper's dead
 `window` key is dropped from its file so the migration runs at most once).
+
 
 ## Live reload
 
@@ -2320,7 +2429,7 @@ end)
   answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
   gate; `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
   setting is logged, and a click on a real `[×]` turns the setting off).
-- EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 45, lane B506, arena-helper): the bundled Arena helper — the
+- EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the
   Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
   the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
@@ -2359,6 +2468,14 @@ end)
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
   the scripts, and the flag read counts the placed bits only.
+- EditMode `SaveEditorBlitzTests` (API 47, lane B518): API 46 isolation for `ffxu.save.blitzball`, the three cheat
+  calls and the three data names; read-only blitzball tables (Aurochs first, the free agents with team 255, nil with
+  no game); bad arguments throw; the typed edit queue with answers, toasts and cleared equipped slots; the refusal
+  toasts' short forms; the bundled save-editor's blitzball section and window (team tabs, player cards, level steps,
+  learn/forget, the five equipped slots and Clear; other teams and free agents; a slot past the count in use). Native
+  `save_editor::blitz` tests: exact bytes for level + slot count, tech bits set/clear preserving other bits, equipped
+  slot write, refusals (unlearned tech, slot past the count, duplicate tech), the blitzball game gate, and the
+  developers' saves' invariants. Live: `--selftest-save-editor-blitz --devsave=108 --mods`.
 - EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
   42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
   developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
@@ -2421,7 +2538,7 @@ end)
   `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs, read from its `main.lua`, against the game's
   kernel item table; that the mod writes none of the game's names; and that in every language the game folder has,
   each sphere's name fits on its button and in the descriptions, and the rows the mod builds from those names fit
-  their label and the host's 32 entries a mod may add.
+  their label and the host's 40 entries a mod may add.
 - EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
   `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
   cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking

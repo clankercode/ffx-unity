@@ -3178,6 +3178,8 @@ Build: the first build with B502. In a battle, let a party member be KO'd (body 
 the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
 leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
 through the whole aeon fight (a design choice, not what the game does).
+Result (the owner, 2026-12-17): keep the body on the field through the aeon fight and let it react (Yuna's
+summon run kicks it, the aeon's landing and big attacks push it). Superseded by B519 ko-body-stays.
 
 ### 454. B505 slider-control: every Settings slider is easier to use
 Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
@@ -3199,6 +3201,13 @@ empty-node fills) are never spent. Please try (a) a character who holds at least
 locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
 (c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+
+### 457. B516 magic-urn-helper: which Magic Urn is right
+Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
+"Allow cheat mods" on). In the Cavern of the Stolen Fayth Magic Urn fights, a gold RIGHT badge sits over the one urn
+that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
+trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
+over the wrong urn, or if a Wrong! came from an urn that had the badge.
 
 ## Done
 
