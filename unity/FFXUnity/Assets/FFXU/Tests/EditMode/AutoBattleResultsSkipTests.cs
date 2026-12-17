@@ -158,7 +158,7 @@ namespace FFXU.Tests.EditMode
                 "past the exchange's first state: no Select is sent late");
             Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, both, 2, picked: true), Is.False,
                 "a piece already picked: the swap is the player's to finish or leave");
-            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, false, both, 2), Is.False, "auto-mark off: no mark data, no skip");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, false, both, 2), Is.False, "auto-mark off: a remembered piece is not read as for sale");
             Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, both[..WonGearCard.RecordBytes], 1), Is.True,
                 "one piece, for sale: skipped too");
 
@@ -171,6 +171,37 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, null, 2), Is.False, "marks unreadable: the exchange is the player's");
             Assert.That(AutoBattleResultsSkip.Taps(0x18, true, null, true, both, 2), Is.False, "no mark store: the exchange is the player's");
             Assert.That(AutoBattleResultsSkip.Taps(0x18, false, store, true, both, 2), Is.True, "gear fits: the ordinary skip, marks beside the point");
+        }
+
+        // B536 review: unreadable records must stop at the exchange, never read past the buffer or be judged on a
+        // partial count; a piece the screen shows its own ForSale mark on counts even with auto-mark off (the brief:
+        // every won piece marked for sale — the store's own mark, not only the remembered kind).
+        [Test]
+        public void UnreadableOrPartialWonRecordsStopAtTheExchangeAndOwnMarksCount()
+        {
+            var store = new EquipmentMarksStore();
+            var sale = WonRecord(0x7000, 100, 4);
+            store.Remember(GearIdentity.FingerprintOfWonGear(in sale));
+            var one = Records(sale);
+
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, one, 2), Is.False,
+                "count claims a second piece the buffer does not hold: unreadable, not for sale");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, new byte[10], 1), Is.False,
+                "a truncated record: unreadable");
+            Assert.That(AutoBattleResultsSkip.AllWonForSale(store, true, one, 2), Is.False);
+            Assert.That(AutoBattleResultsSkip.AllWonForSale(store, true, one, 1), Is.True);
+
+            // a piece already in a slot the player marked for sale: its own mark, auto-mark off
+            var held = WonRecord(0x5005, 100, 4);
+            var heldRecords = Records(held);
+            var own = new EquipmentMarksStore();
+            var gear = GearIdentity.FromWonGear(in held);
+            Assert.That(gear.Valid, Is.True);
+            own.SetMark(in gear, EquipmentMark.ForSale);
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, own, false, heldRecords, 1), Is.True,
+                "the piece's own ForSale mark counts with auto-mark off");
+            Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, own, false, heldRecords, 1, picked: false), Is.True);
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, own, true, heldRecords, 1), Is.True);
         }
 
         [Test]

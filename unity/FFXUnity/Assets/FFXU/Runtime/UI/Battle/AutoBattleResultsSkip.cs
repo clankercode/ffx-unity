@@ -111,12 +111,15 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>
         /// Lane B536: every won piece read from <paramref name="wonRecords"/> shows the sale mark the results screen
         /// itself shows (<see cref="BattleEndView.WonGearMark"/>: the piece's own mark, or for sale when auto-marking
-        /// will mark it on arrival). No store, auto-mark off, unreadable records, no piece, or one piece without the
-        /// mark, and this is false: the exchange stays the player's.
+        /// will mark it on arrival). No store, unreadable records (a claimed piece past the buffer never reads as
+        /// for sale rather than past the array), no piece, or one piece without the mark, and this is false: the
+        /// exchange stays the player's. B536 review: a piece carrying its own ForSale mark counts with auto-mark
+        /// off — the brief is every won piece marked for sale, and the screen shows that mark either way.
         /// </summary>
         internal static bool AllWonForSale(EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount)
         {
-            if (marks == null || !autoMark || wonRecords == null || wonCount <= 0) return false;
+            if (marks == null || wonRecords == null || wonCount <= 0) return false;
+            if ((long)wonCount * WonGearCard.RecordBytes > wonRecords.Length) return false;
             for (int i = 0; i < wonCount; i++)
             {
                 var r = WonGearCard.Read(wonRecords, i);
