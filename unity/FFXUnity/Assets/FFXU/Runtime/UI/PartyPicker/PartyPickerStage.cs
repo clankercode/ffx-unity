@@ -1699,7 +1699,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             figures = members.Count;
             if (figures == 0) return "";
-            heights.Sort();
+            FFXU.Runtime.Effects.FloatSort.Sort(heights); // lane B315's rule: no Mono sort of floats in the runtime
             float median = (figures & 1) == 1 ? heights[figures / 2] : 0.5f * (heights[figures / 2 - 1] + heights[figures / 2]);
             float frame = 0f;
             foreach (var m in members) frame = Mathf.Max(frame, m.HalfHeight);
