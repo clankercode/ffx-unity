@@ -132,11 +132,19 @@
    "id": "B400",
    "lane": "completionist",
    "session": "e78548c0-b075-4ed5-b08b-96567ea87cd9",
-   "status": "running",
+   "status": "finished",
    "group": "mixed",
    "summary": "Completionist mod: collectibles checklist and a \"what's left here\" window on the airship screen.",
    "size": "large",
-   "kind": "Lua mod + native"
+   "kind": "Lua mod + native",
+   "review": "glm54-high review",
+   "verdict": "land with follow-ups",
+   "fixes": 20,
+   "landed": "e4f17d38f",
+   "tests": "418/418 filtered EditMode; native readers; x-boss checklist self-test PASS",
+   "right": "Whole vertical slice: native readers with unit tests, a manifest-gated API with cache and zero-allocation poll, a Lua checklist and NavMap card, a live self-test over all rows; took every note across four rounds (API renumbering, its own ffxu-dev merge, shared pad scroll fix).",
+   "mistakes": "Counted what it assumed the game keeps: six of seven groups wrong, three with an existing reader in the tree it did not look for; hand-typed location tables from memory where the brief asked for the event-script census; tests pinned its own tables, so 17 of the 24 final tests fail on its ready code. Moved to glm-5.3-flash mid-lane when DeepSeek paused.",
+   "rating": 2
   },
   {
    "id": "B499",
