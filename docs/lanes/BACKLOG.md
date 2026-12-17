@@ -1,6 +1,19 @@
 
 
 
+## B464 autobattle-editor: LANDED de42659ca (lane c79a02c20)
+Owner request (build 206): a profile manager, rule editor and live flow chart for Smarter Autobattle; round 3 the
+owner's build-235 report ([P] did nothing, Resume made the UI vanish). muse-wonder lane, glm54-high review over four
+rounds: land with follow-ups (W1-W7 host window fixes incl. the list clipped as a ScrollView and the over-HUD layer
+for framed windows, C1-C4 chart caps/rebuilds, T1-T2 turn hand-off and the T key, P1-P8 profile file handling).
+Union EditMode 514/515 (1 skip); batch 203 POSTLAND OK. Follow-ups: (a) node-graph editor (brief item 4) not
+started; (b) no text entry in the window API (rename = copy + delete); (c) chart capped at 240 nodes/edges, list at
+64 rows; (d) Rules.decide is O(rules) a turn, index by character; (e) mod keys share FFXU's key space, could be rows in
+Settings › Mods; (f) a budget stop shows no toast; (g) a mod can't choose the list/body share (45/55); (h) the party
+panel could give way under a window covering it (B349), and the mod's avoid_hud panel still runs under it at 720p;
+(i) the self-test on devsave 7 waits its whole timeout on a GAME OVER: fail at once and name the save's battle;
+(j) the mod's run drew 351 draws vs 380/383 without it, unexplained. Full list: the lane's REVIEW.md follow-ups 1-18.
+
 ## B525 walk-model-keep: LANDED 6f43f3f8e (lane 674008c57)
 Owner reports: the chosen walking model fell back to Tidus after a chest, on Sin's platforms, after room changes and on
 the Thunder Plains. The B483 gate ("revert at the first camera cut after control loss") is replaced by: a scene needs a
