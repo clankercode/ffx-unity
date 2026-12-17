@@ -70,6 +70,9 @@ namespace FFXU.Runtime
         private int _victim = -1, _hits, _dismissPresses;
         // lane B519: --aeon-ko-body-two, a second member KO'd before the summon (-1: none; -2: wanted, not picked yet)
         private int _second = -1;
+        // lane B519: the summon gap, per victim: the update its battler left the field and whether the gap was logged
+        private uint _offAt1, _offAt2, _aeonAt;
+        private bool _gapLogged;
         private double _bSince, _bNextLog, _bNextTap, _bAimedAt, _bHealDiag;
         private string _bSig = "", _bMenuSeen = "", _bDismissSeen = "";
         private uint _bShots;
@@ -354,6 +357,37 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>
+        /// Lane B519: logs, once per battle, how many updates before the aeon first showed (its battler on the field or
+        /// its actor listed) each KO'd victim's battler left the field; the body hold must not depend on that gap.
+        /// </summary>
+        private void SummonGap(Snapshot s)
+        {
+            if (_gapLogged) return;
+            Track(s, _victim, ref _offAt1);
+            if (_second >= 0) Track(s, _second, ref _offAt2);
+            bool aeon = FindAeon(s) != null;
+            if (!aeon)
+                foreach (var b in s.Battlers)
+                    if (b.Index >= 8 && b.Index < 20 && b.Exists) { aeon = true; break; }
+            if (!aeon || _aeonAt != 0) return;
+            _aeonAt = s.Update;
+            _gapLogged = true;
+            Debug.Log($"ffx selftest aeon-ko: body: summon gap: the aeon first showed at update {_aeonAt}; "
+                + $"{GapText(_victim, _offAt1)}{(_second >= 0 ? "; " + GapText(_second, _offAt2) : "")}");
+        }
+
+        private static void Track(Snapshot s, int index, ref uint offAt)
+        {
+            if (index < 0 || BattlerOf(s, index) is not { } b) return;
+            if (b.Exists) offAt = 0;
+            else if (offAt == 0) offAt = s.Update;
+        }
+
+        private string GapText(int index, uint offAt) => offAt == 0
+            ? $"battler {index} still on the field"
+            : $"battler {index} left the field {_aeonAt - offAt} update(s) before (at update {offAt})";
+
         private static Actor? FindAeon(Snapshot s)
         {
             foreach (var a in s.Actors)
@@ -528,6 +562,7 @@ namespace FFXU.Runtime
             if (director != null) BodyLog(s, world, director, "changed");
             else if (now >= _bNextLog) { _bNextLog = now + 1; BodyLog(s, world, null, "tick"); }
             if (s.World.Battle && now >= _bNextLog) { _bNextLog = now + 1; BodyLog(s, world, director, "tick"); }
+            if (s.World.Battle) SummonGap(s);
             switch (_bStep)
             {
                 case BodyStep.Field:
