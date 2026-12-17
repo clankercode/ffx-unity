@@ -945,16 +945,16 @@ namespace FFXU.Runtime
             grid.Driver.Tracer = msg => Debug.Log("ffx selftest Auto-fill: " + msg);
             grid.ConfirmAutoFill();
             if (!grid.DriverActive) { Finish(false, "Auto-fill: confirmation refused"); yield break; }
-            int step = -1;
-            double last = Time.realtimeSinceStartupAsDouble;
+            var playback = new SelfTestProgress("Auto-fill");
             while (grid.DriverActive)
             {
-                double now = Time.realtimeSinceStartupAsDouble;
-                if (step != grid.Driver.StepIndex) { step = grid.Driver.StepIndex; last = now; }
-                if (now - last > 5)
+                // One Move or Use can span several menu selections and cursor hops.
+                var mode = board.ClassifyMode(grid.Panel);
+                long motion = SelfTestProgress.Combine((int)mode, (grid.Panel.Cursor << 16) | board.CursorNode);
+                if (playback.Check(Time.realtimeSinceStartupAsDouble, grid.Driver.StepIndex, motion, "menu or grid cursor progress"))
                 {
                     grid.Driver.Cancel();
-                    Finish(false, $"Auto-fill stalled at step {step} in {board.ClassifyMode(grid.Panel)}"); yield break;
+                    Finish(false, $"{playback.Message} in {mode}"); yield break;
                 }
                 yield return null;
             }
@@ -2311,9 +2311,10 @@ namespace FFXU.Runtime
             if (line == _lastPanel) return;
             _lastPanel = line;
             Debug.Log($"ffx selftest sphere-grid: update={s.Update} " + line);
-            // Skip evidence keeps only the final ship picture: a capture at every tutorial panel stalls the
-            // game long enough to trip the skip's no-progress guard and changes the run being measured.
-            if (_shots != null && !_skipMode) Shot("panel-" + _panel.Panel + "-zoom-" + _panel.Zoom + "-" + _shotsTaken);
+            // Skip and Auto-fill capture their own evidence (ship and preview). Synchronous PNGs
+            // on every cursor change interfere with input pacing, particularly at ultrawide sizes.
+            if (_shots != null && !_skipMode && _mode != "autofill")
+                Shot("panel-" + _panel.Panel + "-zoom-" + _panel.Zoom + "-" + _shotsTaken);
         }
 
         private string RowLabel(SphereGridPanelEntry e)
