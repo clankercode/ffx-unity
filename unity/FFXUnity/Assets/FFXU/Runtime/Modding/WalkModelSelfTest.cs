@@ -300,19 +300,34 @@ namespace FFXU.Modding
                     if (want == null) { Finish(false, $"{value} in {lookName} picks no model for {leader.Model}"); yield break; }
                     yield return Until(() => DrawnAs(want), 10, $"{value} drawn as {want} in {lookName}");
                     if (!_waitOk) yield break;
-                    // walk: the walker moves with the leader, and the leader moves
+                    // walk: the walker moves with the leader, and the leader moves. A random encounter
+                    // mid-walk (Thunder Plains kami03) rightly suppresses the walker for the battle; that
+                    // is not a keep failure, so `kept` is only judged in the field (and the leg re-waits
+                    // for the field before the second pass). The leg still fails when the walker is not
+                    // drawn as chosen with control, after the battle settles.
                     Vector3 from = Leader()!.Position;
                     GameInput.SyntheticStick = new Vector2(0.2f, 1f);
                     double walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
                     bool kept = true;
-                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd)
+                    {
+                        if (FieldReady()) kept &= DrawnAs(want);
+                        yield return null;
+                    }
                     GameInput.SyntheticStick = Vector2.zero;
                     float moved = Vector3.Distance(from, Leader()!.Position);
                     yield return Shot($"{value}-{lookName}");
+                    yield return Until(FieldReady, 120, "the field again after a random encounter");
+                    if (!_waitOk) yield break;
                     GameInput.SyntheticStick = new Vector2(-0.2f, -1f);
                     walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
-                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd)
+                    {
+                        if (FieldReady()) kept &= DrawnAs(want);
+                        yield return null;
+                    }
                     GameInput.SyntheticStick = Vector2.zero;
+                    if (FieldReady()) kept &= DrawnAs(want);
                     string line = $"{value} {lookName}: drawn as {want} ({WalkModel.PoolKey(leader.Model, want)}), walked {moved:0.0} units, "
                         + $"kept while walking {kept}";
                     _lines.Add(line);
