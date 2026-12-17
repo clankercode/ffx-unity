@@ -38,7 +38,11 @@ namespace FFXU.Modding
         private const string ModId = "arena-helper";
         private const string WindowId = "arena";
         private const string CounterId = "arena-counter";
-        private const int RegionMap = 120;  // mihn07 (Mi'ihen Highroad — the counter's first region room)
+        // Mi'ihen Highroad rooms that may hold an Area Conquest region, most likely first
+        // (mihn05 Oldroad bridge, mihn00, mihn06, mihn04, mihn07). Run 2's lesson: map 120 (mihn07)
+        // resolves with NO arena-fiend fields — its read succeeds with an empty union, area 0 — so the
+        // counter leg probes these until one reports a real area (2..14) and logs what each read.
+        private static readonly int[] RegionProbeMaps = { 116, 95, 59, 115, 120 };
         private const int ArenaMap = 307;   // nagi07 (the Monster Arena; B289's proven warp target)
 
         private string _mode = "";
@@ -117,7 +121,7 @@ namespace FFXU.Modding
             var w = mods.Window(ModId, WindowId);
             var c = mods.Window(ModId, CounterId);
             return $"map={GameHost.Instance?.View.Current?.World.Map ?? -1} arenaKnown={mods.State.ArenaKnown} "
-                + $"shown={mods.WindowsShown} win={(w == null ? "none" : $"{w.Width:F0}x{w.Height:F0} at {w.X:F0},{w.Y:F0}")} "
+                + $"shown={mods.WindowsShown} win={(w == null ? "none" : $"{w.CurrentWidth:F0}x{w.CurrentHeight:F0} at {w.X:F0},{w.Y:F0}")} "
                 + $"counter={(mods.DrawnTitle(ModId, CounterId) ?? "hidden")}";
         }
 
@@ -283,11 +287,24 @@ namespace FFXU.Modding
                 if (_finish) yield break;
                 string startState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
 
-                yield return Warp(mods, host, deadline, RegionMap, "Mi'ihen Highroad");
-                if (_finish) yield break;
-                yield return WaitForRegionSettled(mods);
-                if (_finish) yield break;
-                yield return CheckCounter(mods, "at Mi'ihen", Tag + "-counter-region");
+                // Probe the road rooms until one resolves to a real area (2..14): a room whose read
+                // succeeds but holds no arena fiends reports area 0 (mihn07 does) and is not a region stop.
+                int regionMap = -1;
+                var probeLog = new System.Text.StringBuilder();
+                foreach (int map in RegionProbeMaps)
+                {
+                    yield return Warp(mods, host, deadline, map, "a Mi'ihen room");
+                    if (_finish) yield break;
+                    yield return WaitForRegionSettled(mods);
+                    if (_finish) yield break;
+                    int area = mods.State.ArenaRegionArea;
+                    probeLog.Append($" map {map}=area {area}");
+                    if (area >= 2) { regionMap = map; break; }
+                }
+                if (regionMap < 0)
+                { Finish(false, $"no Mi'ihen room resolves to an area 2..14, what each read:{probeLog}: {Describe(mods)}"); yield break; }
+                Debug.Log($"ffx selftest arena-helper: region room is map {regionMap}, what each probe read:{probeLog}");
+                yield return CheckCounter(mods, "at the region room", Tag + "-counter-region");
                 if (_finish) yield break;
                 string atRegion = mods.DrawnTitle(ModId, CounterId) ?? "";
                 int regionArea = mods.State.ArenaRegionArea;
@@ -309,7 +326,7 @@ namespace FFXU.Modding
                 if (_finish) yield break;
                 string arenaState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
                 Finish(true, $"counter '{startState}' at the start (map {startMap}), '{atRegion}' (area {regionArea}, {done}/{total}) "
-                    + $"at Mi'ihen (map {RegionMap}), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
+                    + $"at the region room (map {regionMap}), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
                 yield break;
             }
 
@@ -321,7 +338,7 @@ namespace FFXU.Modding
             if (_finish) yield break;
             var win = mods.Window(ModId, WindowId);
             if (win == null) { Finish(false, "the window object is gone: " + Describe(mods)); yield break; }
-            float w0 = win.Width, h0 = win.Height, x0 = win.X, y0 = win.Y;
+            float w0 = win.CurrentWidth, h0 = win.CurrentHeight, x0 = win.X, y0 = win.Y;
             Debug.Log($"ffx selftest arena-helper: window drawn '{mods.DrawnTitle(ModId, WindowId)}' {w0:F0}x{h0:F0} at {x0:F0},{y0:F0} rows {win.Count}");
             yield return Shot(Tag + "-window-small");
             if (_finish) yield break;
@@ -397,13 +414,13 @@ namespace FFXU.Modding
             while (Time.realtimeSinceStartupAsDouble < until)
             {
                 if (win == null) { Finish(false, "the window object is gone during resize: " + Describe(mods)); yield break; }
-                if (Mathf.Abs(win.Width - last) < 0.5f) break;
-                last = win.Width;
+                if (Mathf.Abs(win.CurrentWidth - last) < 0.5f) break;
+                last = win.CurrentWidth;
                 yield return null;
             }
-            if (Mathf.Abs(win.Width - tw) > 10 || Mathf.Abs(win.Height - th) > 10)
-            { Finish(false, $"resize landed at {win.Width:F0}x{win.Height:F0}, wanted {tw:F0}x{th:F0}: {Describe(mods)}"); yield break; }
-            Debug.Log($"ffx selftest arena-helper: resized to {win.Width:F0}x{win.Height:F0} at {win.X:F0},{win.Y:F0}");
+            if (Mathf.Abs(win.CurrentWidth - tw) > 10 || Mathf.Abs(win.CurrentHeight - th) > 10)
+            { Finish(false, $"resize landed at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}, wanted {tw:F0}x{th:F0}: {Describe(mods)}"); yield break; }
+            Debug.Log($"ffx selftest arena-helper: resized to {win.CurrentWidth:F0}x{win.CurrentHeight:F0} at {win.X:F0},{win.Y:F0}");
         }
 
         private static ProfilerRecorder Recorder(string name)

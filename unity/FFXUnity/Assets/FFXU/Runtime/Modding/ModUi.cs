@@ -199,6 +199,12 @@ namespace FFXU.Modding
         /// <summary>API 45: the player has resized the window; its size in layer-local UI pixels is here.</summary>
         public bool HasSize;
         public float SizeW, SizeH;
+        /// <summary>The window's current width/height in layer-local UI pixels: the player's size when it has
+        /// one, else the spec's ask. Fix B506: a resize keeps the spec fields (a redraw re-asserts them), so
+        /// readers of the drawn size must come here — the frame painter and the drag clamp read the stale
+        /// spec width after a resize.</summary>
+        public float CurrentWidth => HasSize ? SizeW : Width;
+        public float CurrentHeight => HasSize ? SizeH : Height;
         internal bool HasSizeAsked;
         internal float SizeAskedW, SizeAskedH;
         internal DynValue OnMove;

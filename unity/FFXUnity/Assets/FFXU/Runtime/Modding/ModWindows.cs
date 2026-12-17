@@ -222,7 +222,7 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
@@ -291,7 +291,7 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
@@ -575,7 +575,7 @@ namespace FFXU.Modding
             if (w.Follow < 0 && w.HasDragPos)
             {
                 Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
-                Vector2 winSize = new Vector2(w.Width > 0 ? w.Width : v.Root.layout.width, v.Root.layout.height);
+                Vector2 winSize = new Vector2(w.CurrentWidth > 0 ? w.CurrentWidth : v.Root.layout.width, v.Root.layout.height);
                 Vector2 clamped = layerSize.x > 1f && layerSize.y > 1f
                     ? WindowDrag.Clamp(new Vector2(w.DragX, w.DragY), winSize, layerSize)
                     : new Vector2(w.DragX, w.DragY);
@@ -605,7 +605,7 @@ namespace FFXU.Modding
             var hints = w.Follow >= 0 || w.AvoidHud || w.Draggable ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, v.FrameOpaque);
+            ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, v.FrameOpaque);
             v.FrameClassic = _classic;
             if (w.HasSize)
             {
