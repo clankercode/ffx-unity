@@ -55,6 +55,10 @@ namespace FFXU.Runtime.Animation
         private const float SkinMargin = 0.03f;
         private const float SkinMaxTurnDeg = 60f;
         private const int SkinPasses = 4;
+        /// <summary>Review B507: a link pushes only skin at least this share of its reach (pivot to chain tip) from its
+        /// pivot. Nearer, a small push needs a large turn that swings the whole chain (Auron's coat strip on another
+        /// member's motions, whose first link has no length: 30-123 degrees a pass, 62 side flips a minute walking).</summary>
+        internal static float SkinMinLever = 0.2f;
 
         /// <summary>Lane B507: the skin pass (off only in tests that show the fault without it).</summary>
         internal static bool SkinLegs = true;
@@ -256,9 +260,10 @@ namespace FFXU.Runtime.Animation
                     if (movable < 0.05f) continue;
                     Vector3 d = normal * Mathf.Min(need / movable, 2f * need + 1e-4f);
                     float dl = d.magnitude;
-                    if (top0 >= 0 && dl > bones[top0].PushLen) { bones[top0].Push = d; bones[top0].PushLen = dl; bones[top0].PushAt = p; }
-                    if (top1 >= 0 && dl > bones[top1].PushLen) { bones[top1].Push = d; bones[top1].PushLen = dl; bones[top1].PushAt = p; }
-                    any = true;
+                    if (top0 >= 0 && dl > bones[top0].PushLen && Levered(bones[top0], p))
+                    { bones[top0].Push = d; bones[top0].PushLen = dl; bones[top0].PushAt = p; any = true; }
+                    if (top1 >= 0 && dl > bones[top1].PushLen && Levered(bones[top1], p))
+                    { bones[top1].Push = d; bones[top1].PushLen = dl; bones[top1].PushAt = p; any = true; }
                 }
                 if (!any) return;
                 // Lowest links first: a link's turn about its own origin, then its parent's turn carrying it, compose
@@ -286,6 +291,19 @@ namespace FFXU.Runtime.Animation
                     LastSkinPushes++;
                 }
             }
+        }
+
+        /// <summary>Review B507: whether turning <paramref name="sb"/>'s link can move skin at <paramref name="p"/>
+        /// without swinging the rest of the chain much further than the skin: the skin must lie at least
+        /// <see cref="SkinMinLever"/> of the link's reach (its pivot to the chain's tip) from the pivot.</summary>
+        private bool Levered(SkinBone sb, Vector3 p)
+        {
+            var st = _chains[sb.Chain];
+            var link = st.Transforms[sb.Link];
+            if (link == null || st.LinkCount == 0) return false;
+            Vector3 o = link.position;
+            float reach = (st.CurTip[st.LinkCount - 1] - o).magnitude;
+            return (p - o).sqrMagnitude >= SkinMinLever * SkinMinLever * reach * reach;
         }
 
         private static Vector3 Skin(SkinBone[] bones, ref SkinSample sm, int b, float w) =>
