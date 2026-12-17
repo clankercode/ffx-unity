@@ -1,6 +1,13 @@
 # Smarter Autobattle profile: default
 # Format: [on|off] <id> | <character> | <when> | <action> | <target>
 # Turn off or delete every rule to replicate plain vanilla F4 auto-battle.
+# Lane B523 owner rules, in turn order: revive first, then the fiend rules, then the chest rules.
+on auto_revive      | any   | ally_ko                                       | auto_revive        | ko
+on malboro_swap     | any   | enemy:malboro                                 | swap_has:Provoke   | default
+on malboro_provoke  | any   | enemy:malboro + cmd_available:Provoke         | cmd:Provoke        | enemy:malboro
+on demonolith_sil   | any   | enemy:demonolith + cmd_available:Silence Buster | cmd:Silence Buster | enemy:demonolith
+on qactuar_hastega  | any   | enemy:qactuar+3 + cmd_available:Hastega       | cmd:Hastega        | default
+on qactuar_mug      | any   | enemy:qactuar + cmd_available:Mug             | cmd:Mug            | enemy:qactuar
 on chest_steal    | any   | chest_stealable                     | steal_chest | chest
 on chest_swap     | any   | chest_needs_thief                   | swap:thief  | default
 on chest_protect  | any   | chest_last_fiend                    | defend      | default

@@ -1653,6 +1653,18 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
 - **In-battle control panel**: draggable, collapsible top-right window (position persisted via `ffxu.store`) with
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
+- **Auto-revive** (lane B523): the panel's `Auto-revive: on/off` checkbox (default on; also a Settings row) runs the
+  standard routine in `lib/std.lua` before the profile's rules: a Phoenix Down on the first KO'd ally, else Life when
+  it costs 1 MP. The panel shows only the boolean. Profiles can call the same routine with the `auto_revive` action
+  (used by the default profile) and swap in a member who has a command with `swap_has:<command name>`.
+- **Named-fiend conditions** (lane B523): `enemy:<name>` is true while a living enemy whose name contains `<name>`
+  (case-insensitive) is up; `enemy:<name>+N` needs at least N of them; `ally_ko` is true while a party member is
+  KO'd. The `ko` target names the first KO'd ally. The default profile uses them for the owner rules: Malboro →
+  swap in who has Provoke, then Provoke it; Demonolith → Silence Buster before any physical attack (it answers
+  Pharaoh's Curse); Qactuar → Mug before attacking, and Hastega when three or more are up.
+- **Decide cost** (lane B523): a rule's `when` is compiled once and the turn's command/enemy facts are gathered once,
+  so a rule evaluation is a few table reads; a 120-rule profile on an 8-enemy, 40-command turn stays inside the 4 ms
+  event budget (timed in `SmartAutobattle2Tests`).
 
 ## API version 32
 
