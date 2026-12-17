@@ -321,18 +321,33 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AWindowThatChangesItsRowsNoLongerShowsThePageForTheCursor()
+        public void APageIsGivenBackWhenTheWindowChangesItsRowsOrItsWalkEndsShort()
         {
-            // paged to the last full page of eight (rows 73-80, the cursor on row 73); the UI scale changes and the
-            // window draws six rows: that first line now shows rows 75-80, without the cursor. The page has to go.
-            var eight = ListWindow.Compute(80, 1, 8, 72, 72, pinCursor: false);
-            Assert.That((eight.FirstLine, eight.VisibleLines), Is.EqualTo((72, 8)));
-            var six = ListWindow.Compute(80, 1, 6, 72, 72, pinCursor: false);
-            Assert.That((six.FirstLine, six.VisibleLines), Is.EqualTo((74, 6)));
-            Assert.That(72, Is.Not.InRange(six.FirstLine, six.FirstLine + six.VisibleLines - 1));
-            // and a window that grew shows rows 73-80 still as part of its last page (65-80)
-            var ten = ListWindow.Compute(80, 1, 10, 72, 72, pinCursor: false);
-            Assert.That(ten.FirstLine, Is.EqualTo(70));
+            // the review of lane B509. Equipment and Items hold the window on the page a page key showed. The hold
+            // goes when that is no longer a page with the cursor on it; a cursor moved by other input gives the
+            // window back itself (the page's own code)
+            ListPager.PageShown page = default;
+            Assert.That(page.Shown, Is.False);
+            Assert.That(page.Kept(8, walking: false, cursor: 4), Is.True, "no page held: nothing to give back");
+            page.Show(rows: 8, target: 8);
+            Assert.That(page.Shown, Is.True);
+            Assert.That(page.Kept(8, walking: true, cursor: 3), Is.True, "the walk to its row is under way");
+            Assert.That(page.Kept(8, walking: false, cursor: 8), Is.True, "the walk reached its row: the page stays");
+            Assert.That(page.Kept(8, walking: false, cursor: 5), Is.True, "the player moved the cursor: the page stays shown");
+            page.Show(8, 24);
+            Assert.That(page.Kept(8, walking: false, cursor: 9), Is.False, "the walk ended short (Esc, a click, the cap)");
+            Assert.That(page.Shown, Is.False);
+            Assert.That(page.Kept(8, walking: false, cursor: 9), Is.True, "given back once");
+            page.Show(8, 40);
+            Assert.That(page.Kept(6, walking: true, cursor: 0), Is.False, "a UI scale or aspect change: fewer rows");
+            Assert.That(page.Shown, Is.False);
+            page.Show(8, 40);
+            Assert.That(page.Kept(10, walking: true, cursor: 0), Is.False, "or more rows");
+            // why the rows matter: a window kept on the first line of the last page of eight draws rows 73-78
+            // with six, where the last full page is 75-80
+            Assert.That(ListWindow.Compute(80, 1, 8, 72, 72, pinCursor: false).FirstLine, Is.EqualTo(72));
+            Assert.That(ListWindow.Compute(80, 1, 6, 72, 72, pinCursor: false).FirstLine, Is.EqualTo(72));
+            Assert.That(ListWindow.Compute(80, 1, 6, 999, 72, pinCursor: false).FirstLine, Is.EqualTo(74));
         }
 
         [TestCase(80, 9, 8, 8, 0, true, 1)]    // one step back: the walk's only tap keeps the sound
@@ -373,6 +388,9 @@ namespace FFXU.Tests
             var list = new GameList(37, GameRows);
             var pager = new ListPager();
             WalkTaps(ref pager, list, 20);
+            Assert.That(pager.Done, Is.False, "not until the walk is asked for a tap at its row");
+            // the drivers ask once more the update the cursor is there (that answer ends their goal)
+            Assert.That(pager.Step(list.Cursor, list.Top, list.Rows, list.Count), Is.EqualTo(0));
             Assert.That(pager.Done, Is.True);
             Assert.That(pager.Begun, Is.True);
             // the cursor left the row by other input (a sale moved the list under it): a walk to the same row
@@ -382,10 +400,10 @@ namespace FFXU.Tests
             Assert.That(pager.Done, Is.False, "walking again");
         }
 
-        [TestCase(55, 3, 12)]  // the self-test's: every third row from the twelfth of 55
-        [TestCase(55, 1, 5)]   // neighbours: each sale moves the next marked row onto the index just sold
-        [TestCase(30, 9, 3)]   // far apart: every walk is page keys
-        public void ABatchSellsEveryMarkedRowWhileTheListShrinksUnderIt(int count, int every, int first)
+        [TestCase(55, 3, 12, 0)]  // the self-test's: every third row from the twelfth of 55, three rows a walk
+        [TestCase(55, 1, 5, 0)]   // neighbours: each sale moves the next marked row onto the index just sold
+        [TestCase(30, 9, 3, 1)]   // far apart: the walks are the game's page keys
+        public void ABatchSellsEveryMarkedRowWhileTheListShrinksUnderIt(int count, int every, int first, int pageTaps)
         {
             var shop = new ShopList(count, GameRows);
             for (int i = first; i < count; i += every) shop.Mark(i);
@@ -409,7 +427,7 @@ namespace FFXU.Tests
             Assert.That(shop.State.Page, Is.EqualTo(ShopPage.SellList));
             Assert.That(shop.ConfirmedOnList, Is.EqualTo(planned), "one Confirm on the list a row");
             Assert.That(shop.BadConfirms, Is.EqualTo(0), "never on a row that is not marked");
-            Assert.That(shop.PageTaps, Is.GreaterThan(0), "the walks use the game's page keys");
+            Assert.That(shop.PageTaps, Is.GreaterThanOrEqualTo(pageTaps), "the walks use the game's page keys");
             Assert.That(updates, Is.LessThan(6000), "{0} updates", updates);
             Assert.That(taps, Is.LessThan(planned * 12), "{0} taps for {1} rows", taps, planned);
         }

@@ -80,6 +80,44 @@ namespace FFXU.Runtime.UI.FieldMenu
             return new PageMove(PageCursor(cursor, firstLine, totalLines, visibleLines, page < 0), first);
         }
 
+        /// <summary>
+        /// The page a page key showed (Equipment, Items): the rows the window had, the row its walk goes to, and
+        /// whether that walk is under way. The page stays shown until the window's rows change, or its walk ends
+        /// short of its row (Esc, a click, the cap); a cursor moved by other input gives the window back itself.
+        /// </summary>
+        internal struct PageShown
+        {
+            private bool _shown, _walking;
+            private int _rows, _target;
+
+            internal bool Shown => _shown;
+
+            internal void Show(int rows, int target)
+            {
+                _shown = true;
+                _rows = rows;
+                _target = target;
+                _walking = true;
+            }
+
+            /// <summary>
+            /// Asked as the window is drawn, for <paramref name="visibleLines"/> rows, the walk under way or not,
+            /// the cursor on <paramref name="cursor"/>: false when the page held is no longer a page with the cursor
+            /// on it, and the window is the player's again.
+            /// </summary>
+            internal bool Kept(int visibleLines, bool walking, int cursor)
+            {
+                if (!_shown) return true;
+                if (visibleLines != _rows || (_walking && !walking && cursor != _target))
+                {
+                    this = default;
+                    return false;
+                }
+                if (!walking) _walking = false;
+                return true;
+            }
+        }
+
         /// <summary>A walk to <paramref name="target"/>: page keys are trusted until one misbehaves.</summary>
         internal void Begin(int target)
         {
