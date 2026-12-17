@@ -346,22 +346,35 @@ namespace FFXU.Modding
             _hudVersion = -1;
         }
 
+        /// <summary>The view's layer is in a panel: the document it was built under is still alive.</summary>
+        private bool Attached => _rootLayer != null && _rootLayer.panel != null;
+
         private bool Attach()
         {
-            if (_rootLayer != null && _rootLayer.panel != null) return true;
-            if (!FindHudRoot(out var root, out _)) return false;
+            if (Attached) return true;
+            return FindHudRoot(out var root, out _) && AttachTo(root);
+        }
+
+        // Lane B521 (item 1), its review: the player's attach once the root is known. The layers are built again and put
+        // under the game's UI. Attach comes here with the live document's root and the test seam (ReattachForTest) with
+        // one of its own: the two differ in that lookup only.
+        private bool AttachTo(VisualElement root)
+        {
             BuildLayers(null);
             UiOrder.AddUnderGameUi(root, _rootLayer);
             _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             return true;
         }
 
-        /// <summary>Lane B521 (item 1): rebuilds the view's layers the way Attach does, for an EditMode test of a re-attach.</summary>
-        public bool ReattachForTest()
+        /// <summary>
+        /// Lane B521 (item 1): the player's attach (<see cref="Attach"/>) on a root the test gives. While the view's
+        /// layer is still in a panel it builds nothing, as in the player; once its panel is gone (the document was
+        /// rebuilt) the next call builds the layers again under this root.
+        /// </summary>
+        public bool ReattachForTest(VisualElement root)
         {
-            BuildLayers(null);
-            _overResults = false;
-            return true;
+            if (Attached) return true;
+            return AttachTo(root);
         }
 
         private double AdvanceClock(double wallNow, bool paused, out double dt)
