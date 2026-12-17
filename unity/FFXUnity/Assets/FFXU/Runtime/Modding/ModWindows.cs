@@ -1921,6 +1921,26 @@ namespace FFXU.Modding
         /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
         internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
+        /// <summary>EditMode &amp; live self-tests (lane B506): how many card rows of item
+        /// <paramref name="itemIndex"/> sit fully inside the shown window's bounds, 0 when it isn't drawn.
+        /// A card scrolled or cut off below the window does not count.</summary>
+        public int VisibleCardRowsForTest(ModWindow w, int itemIndex)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || itemIndex < 0 || itemIndex >= v.Items.Count) return 0;
+            var root = v.Root.worldBound;
+            // a Cards item is a ScrollView (API 50): its rows live in the content container, not among
+            // the scroll view's own children
+            var content = v.Items[itemIndex] is ScrollView scroll ? scroll.contentContainer : v.Items[itemIndex];
+            int n = 0;
+            for (int i = 0; i < content.childCount; i++)
+            {
+                var b = content[i].worldBound;
+                if (b.width < 1f || b.height < 1f) continue;
+                if (b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+            }
+            return n;
+        }
+
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
 

@@ -1,6 +1,7 @@
 -- The Region counter (FFXU's Arena helper, API 50): in the field, a small draggable chip under the
 -- minimap that names the region the room lies in (its keeper-screen name, or FFXU's structural
--- "Area N" where the keeper screens have none) with the game's own captured/total count. It hides
+-- "Area N" where the keeper screens have none) with the game's own captured/total count; it sizes
+-- itself to the name, so no region name is ever cut off. It hides
 -- outside Area Conquest regions (a town, the Monster Arena), and show = "field" keeps it out of
 -- battle, cutscenes and full-screen menus; it comes back where it was left (remember). Event-driven
 -- (arena_region_changed, captures_changed) plus one draw as the mod loads: no update or frame
@@ -32,11 +33,13 @@ local function draw()
   -- areas (2..14): a town or the arena, where the chip hides.
   if not shown or r == nil or not r.known or (r.area or 0) < 2 or not s.arena.known then hide() return end
   local done, total = ffxu.area_progress(r.area)
-  local key = r.area .. "/" .. done .. "/" .. total
+  -- the title is in the key: a keeper name arriving after the region event must redraw too
+  local key = name(s, r.area) .. "/" .. r.area .. "/" .. done .. "/" .. total
   if key == drawn then return end
   drawn = key
+  -- no width: the chip sizes to its title text (the longest region name), within the screen clamp
   ffxu.ui.window(ID, {
-    title = name(s, r.area), anchor = "under_minimap", width = 120,
+    title = name(s, r.area), anchor = "under_minimap",
     show = "field", avoid_hud = true,
     draggable = true, remember = true,
     items = { { "text", done .. "/" .. total, size = 13 } },

@@ -149,6 +149,9 @@ namespace FFXU.Modding
             at = default;
             return _windows != null && _windows.ScreenPoint(w, index, row, out at);
         }
+        /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
+        public int VisibleCardRows(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
         /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
         public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
         /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
