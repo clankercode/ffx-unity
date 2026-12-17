@@ -299,6 +299,7 @@ namespace FFXU.Modding
                     if (_finish) yield break;
                     int area = mods.State.ArenaRegionArea;
                     probeLog.Append($" map {map}=area {area}");
+                    if (area < 2) mods.RegionProbe(map); // B506 diagnostic: what the room, the arena list and btl.bin hold here
                     if (area >= 2) { regionMap = map; break; }
                 }
                 if (regionMap < 0)

@@ -809,6 +809,63 @@ namespace FFXU.Modding
             if (_region.TakePending()) _host.Fire(ModEvent.ArenaRegionChanged);
         }
 
+        // B506 self-test diagnostic (one shot, the counter leg calls it once): dumps the arena list, the room read and
+        // the btl.bin table's own map numbers for one map, so a region that fails to resolve can be told apart between
+        // "no btl row for this map number" and "rows there but no monster overlap with the arena list".
+        internal void RegionProbe(int map)
+        {
+            if (!EditorReadContext(out string gameDir, out string lang))
+            {
+                Debug.Log($"ffx arena probe: map {map}: no editor read context");
+                return;
+            }
+            var st = _state;
+            var read = _regionReader.Read(map, gameDir, Folder, lang);
+            var roomIds = new StringBuilder();
+            for (int i = 0; i < read.Monsters.Length && i < 10; i++) { if (i > 0) roomIds.Append(','); roomIds.Append(read.Monsters[i]); }
+            int fiendRows = 0, areaRows = 0;
+            var arenaIds = new StringBuilder();
+            int shown = 0;
+            for (int i = 0; i < st.ArenaMonsters.Length && i < st.ArenaAreas.Length; i++)
+            {
+                if (st.ArenaMonsters[i] > 0)
+                {
+                    fiendRows++;
+                    if (shown < 10) { arenaIds.Append(st.ArenaMonsters[i]).Append('/').Append(st.ArenaAreas[i]).Append(','); shown++; }
+                }
+                if (st.ArenaAreas[i] > 0) areaRows++;
+            }
+            string btl;
+            try
+            {
+                var root = Newtonsoft.Json.Linq.JObject.Parse(FfxGame.EditorFieldsList(gameDir, Folder, lang, map));
+                var rows = root["rows"] as Newtonsoft.Json.Linq.JArray;
+                var cur = root["current_fields"] as Newtonsoft.Json.Linq.JArray;
+                var curS = new StringBuilder();
+                if (cur != null)
+                    for (int i = 0; i < cur.Count && i < 12; i++) { if (i > 0) curS.Append(','); curS.Append(cur[i]); }
+                int[] want = { 116, 95, 59, 115, 120, 223, 307 };
+                var hit = new int[want.Length];
+                var maps = new StringBuilder();
+                int distinct = 0, last = -1;
+                if (rows != null)
+                    for (int i = 0; i < rows.Count && i < 500; i++)
+                    {
+                        if (!(rows[i] is Newtonsoft.Json.Linq.JObject row)) continue;
+                        int fm = (int)row["map"];
+                        for (int w = 0; w < want.Length; w++) if (fm == want[w]) hit[w]++;
+                        if (fm != last) { last = fm; distinct++; if (maps.Length < 100) maps.Append(fm).Append(' '); }
+                    }
+                var counts = new StringBuilder();
+                for (int w = 0; w < want.Length; w++) counts.Append(want[w]).Append(':').Append(hit[w]).Append(' ');
+                btl = $"btl rows={(rows?.Count ?? 0)} current=[{curS}] distinctMap={distinct} first=[{maps}] {counts}";
+            }
+            catch (Exception e) { btl = "btl read threw " + e.GetType().Name; }
+            Debug.Log($"ffx arena probe: map {map} roomOk={read.Ok} roomMonsters={read.Monsters.Length} roomIds=[{roomIds}] " +
+                      $"fiendRows={fiendRows} areaRows={areaRows} arenaIds=[{arenaIds}] known={st.ArenaRegionKnown} " +
+                      $"area={st.ArenaRegionArea} monstersKnown={st.ArenaMonstersKnown} | {btl}");
+        }
+
         private void TurnOn()
         {
             _on = true;
