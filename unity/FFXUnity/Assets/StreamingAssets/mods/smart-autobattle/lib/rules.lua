@@ -561,8 +561,11 @@ M.CHEST_WAIT_TURNS = 8
 -- "Why skipped" lines kept for one decision (shown in the window and the log).
 M.MAX_SKIPPED = 2
 -- Rules a decide walks before it may end and be taken up again by its task's next resume (app:release_turn in
--- main.lua): at most this many failing `when`s, about 4,000 steps, run in any one call.
-M.DECIDE_A_SLICE = 12
+-- main.lua): at most this many failing `when`s run in any one call. Lane B523: six, not twelve — twelve
+-- terms of three checks apiece, each reading host tables under load, could pass twenty thousand steps in one
+-- resume, the host's free-work floor, and trip its budget on a busy machine. The walk is only ever cheaper
+-- for it, and a decided turn is still decided in a handful of resumes.
+M.DECIDE_A_SLICE = 6
 
 function M.chest_wait_exhausted(memo, stealable_chest)
   if not memo or not stealable_chest then return false end
@@ -800,8 +803,8 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
             return d
           end
           note_skip(ctx, r.id, "no Phoenix Down or 1-MP Life for a KO'd ally")
-        elseif act_l:sub(1, 10) == "swap_has:" then
-          local want = trim(act:sub(11))
+        elseif act_l:sub(1, 9) == "swap_has:" then
+          local want = trim(act:sub(10))
           -- The actor himself has it: swapping would waste the turn. Pass, and the profile's next rule
           -- (the use itself) takes it.
           local d = nil
