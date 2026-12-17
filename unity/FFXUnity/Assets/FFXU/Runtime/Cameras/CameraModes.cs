@@ -351,12 +351,12 @@ namespace FFXU.Runtime.Cameras
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
             if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
-            // lane B497: F (as bound): the free camera in the field, its controls in a battle (Settings › Game ›
-            // Battle free camera). The key's own state first: nothing else is read on a frame it isn't pressed.
+            // lane B497: F (as bound): the free camera in the field, its controls in a battle (lane B528: whenever the
+            // battle camera controls are on). The key's own state first: nothing else is read on a frame it isn't pressed.
             bool battle = s.World.Battle;
             bool fPressed = KeyWentDown(FfxuAction.FreeCamera) && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.FreeCamera);
             // (a Free asked in the field and still drawn in a battle the game ran into: F leaves it, as in the field)
-            bool fieldKey = !battle || Asked == CameraMode.Free;
+            bool fieldKey = FreeKeyIsTheFields(battle, Asked);
             if (fPressed && fieldKey) ToggleFree();
             if (_battleFree || fPressed && !fieldKey)
                 StepBattleFree(host, s, fPressed && !fieldKey);
@@ -523,6 +523,14 @@ namespace FFXU.Runtime.Cameras
         /// </summary>
         internal const string ForcedOffText = "Free camera in battle is off for this run: started with --battle-free-camera=off";
 
+        /// <summary>
+        /// Lane B528 item 3: where the Free camera key is the field's toggle and where it is the battle's step:
+        /// outside a battle always, and in a battle while Free is asked (a Free asked in the field and still drawn
+        /// when the game ran into it: F leaves it, as in the field). Update and the bar's Free button both ask this,
+        /// so the button does what F does where it is pressed.
+        /// </summary>
+        internal static bool FreeKeyIsTheFields(bool battle, CameraMode asked) => !battle || asked == CameraMode.Free;
+
         private bool _battleFree, _battleControl, _enteredBattleFree;
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
         internal bool BattleFree => _battleFree;
@@ -549,17 +557,27 @@ namespace FFXU.Runtime.Cameras
         private void StepBattleFree(GameHost host, Api.Snapshot s, bool fPressed) =>
             StepBattleFreeCore(s, fPressed, host.Game?.LoadAvailability == GameOverAvailability);
 
-        /// <summary>Lane B528 item 3: the battle bar's Free button in the game: exactly F's step, this frame's
-        /// snapshot and game-over read off the host as Update reads them.</summary>
+        /// <summary>
+        /// Lane B528 item 3: the battle bar's Free button in the game: what F does where it is pressed (Update's rule,
+        /// <see cref="FreeKeyIsTheFields"/>), this frame's snapshot and game-over read off the host as Update reads them.
+        /// </summary>
         internal void ToggleBattleFree()
         {
             if (GameHost.Instance is not { View: { Current: { } s } } host) return;
-            StepBattleFree(host, s, fPressed: true);
+            if (FreeKeyIsTheFields(s.World.Battle, Asked)) ToggleFree();
+            else StepBattleFree(host, s, fPressed: true);
         }
 
-        /// <summary>Lane B528 item 3: what the bar's Free button does, without a click: exactly F's step through the seam.</summary>
-        internal void ToggleBattleFreeForTest(IFreeCamPauseHost host, Api.Snapshot s) =>
-            StepBattleFreeForTest(host, s, fPressed: true);
+        /// <summary>Lane B528 item 3: what the bar's Free button does, without a click: F through the seam, Update's
+        /// transition included.</summary>
+        internal void ToggleBattleFreeForTest(IFreeCamPauseHost host, Api.Snapshot s)
+        {
+            if (!FreeKeyIsTheFields(s.World.Battle, Asked)) { StepBattleFreeForTest(host, s, fPressed: true); return; }
+            // the field's toggle: Free is drawn while it is asked; left, a battle draws the game's camera
+            _host = host;
+            ToggleFree();
+            Draw(Asked == CameraMode.Free ? CameraMode.Free : CameraMode.Game, wasVfxBypass: false);
+        }
 
         /// <summary>Lane B520 item 5: one step of the battle's free camera through the seam (a test): the game over
         /// is named instead of read off the host. Update's transition follows in the same call, as it does in a frame:
