@@ -415,7 +415,81 @@ namespace FFXU.Tests
                 "ability slot 2's word is named although slot 1 is empty");
         }
 
+        [Test]
+        public void OpeningAnotherPieceStartsAtItsFirstAbilitySlot()
+        {
+            // Review (B499): the drawn ability slot is the window's; a slot picked on one piece must not carry to
+            // a piece with fewer slots (the edit view would show and act on a slot the piece does not have).
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickCard(win, CardsIndex(win), 2); // the armour (slot 1): 4 ability slots
+            Settle();
+            Click(win, "4");                            // ability slot 4 of the armour
+            Assert.That(DrawnAbilityRow(win), Is.EqualTo("Ability slot 4"));
+            int back = ButtonIndex(win, "Back to the list");
+            _host.Click(win, back);
+            Settle();
+            _host.ClickCard(win, CardsIndex(win), 1); // the weapon (slot 0): 2 ability slots
+            Settle();
+            Assert.That(DrawnAbilityRow(win), Is.EqualTo("Ability slot 1"), "a new piece starts at its first slot");
+            _host.Click(win, ButtonIndex(win, "Clear"));
+            Assert.That(_services.Applied[_services.Applied.Count - 1],
+                Is.EqualTo("{\"op\":\"clear_gear_ability\",\"slot\":0,\"index\":1}"));
+        }
+
+        [Test]
+        public void AFewerSlotCountBringsTheDrawnAbilitySlotInRange()
+        {
+            // Review (B499): after the count drops below the drawn ability slot, the redraw must show a slot the
+            // piece has (its last), not keep drawing "Ability slot 4" with no tab for it.
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickCard(win, CardsIndex(win), 2); // the armour: 4 slots, ability in slot 1 only
+            Settle();
+            Click(win, "4");
+            // the count strip's "2" (its tab ids are "1".."4" too: the last strip with that id is the count strip)
+            int countStrip = -1;
+            for (int i = 0; i < win.Items.Count; i++)
+                if (win.Items[i].Kind == ModItemKind.Tabs && win.Items[i].Tabs.Count == 4) countStrip = i;
+            Assert.That(countStrip, Is.GreaterThanOrEqualTo(0), "the slot-count strip");
+            _host.ClickTab(win, countStrip, "2");
+            Assert.That(_services.Applied[_services.Applied.Count - 1], Is.EqualTo("{\"op\":\"set_gear_slots\",\"slot\":1,\"slots\":2}"));
+            _services.GearJson = SampleGearJson.Replace("\"slots\":4,\"used\":0", "\"slots\":2,\"used\":1");
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_gear_slots\",\"slot\":1,\"name_record\":262149,\"armor\":true," +
+                "\"slots_before\":4,\"slots_after\":2,\"used\":1,\"changed\":true,\"abilities\":[32769,0,255,255]," +
+                "\"equipped_by\":null,\"wearers\":[],\"rebuilt\":[]}";
+            _host.PollCheats();
+            Settle();
+            Assert.That(DrawnAbilityRow(win), Is.EqualTo("Ability slot 2"), "the drawn slot follows the new count");
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
+
+        private static string DrawnAbilityRow(ModWindow win)
+        {
+            foreach (var it in win.Items)
+                if (it.Kind == ModItemKind.Row && it.Text != null && it.Text.StartsWith("Ability slot ", StringComparison.Ordinal))
+                    return it.Text;
+            return null;
+        }
+
+        private static int ButtonIndex(ModWindow win, string contains)
+        {
+            for (int i = 0; i < win.Items.Count; i++)
+                if (win.Items[i].Kind == ModItemKind.Button && win.Items[i].Text != null && win.Items[i].Text.Contains(contains)) return i;
+            Assert.Fail("no button with '" + contains + "'");
+            return -1;
+        }
 
         private string SaveEditorLogs()
         {

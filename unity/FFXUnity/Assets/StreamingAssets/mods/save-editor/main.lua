@@ -978,9 +978,11 @@ local function open_gear(slot, index)
     gear.view = "list"
     gear.slot = nil
   else
+    -- Review (B499): a new piece starts at its first ability slot; the slot picked on another piece may be one
+    -- this piece does not have.
+    if index then gear.index = index elseif gear.slot ~= slot then gear.index = 1 end
     gear.view = "edit"
     gear.slot = slot
-    if index then gear.index = index end
   end
   draw_gear()
 end
@@ -1068,6 +1070,12 @@ draw_gear = function()
         -- Review B518: each handler takes the ability slot its widgets were drawn for. A redraw is a task that
         -- starts next frame, so a click just after a slot pick lands on the old cards; it acts on what those
         -- cards showed, which is `index` as this draw captured it, not the live gear.index.
+        -- Review (B499): a fewer slot count (or another piece) can leave the drawn slot past the piece's count;
+        -- draw (and act on) its last slot instead.
+        if index > row.slots then
+          index = math.max(1, row.slots)
+          gear.index = index
+        end
         local tabs = {}
         for i = 1, row.slots do
           tabs[#tabs + 1] = { id = tostring(i), label = "Slot " .. i, active = i == index }
