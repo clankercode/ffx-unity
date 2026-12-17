@@ -97,7 +97,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 _known = true; _stick = w.Stick; _state = w.State;
                 bool over = w.State >= 6;
                 _root.EnableInClassList("od-hit", over);
-                Ui.Text(_hint, over ? $"{w.Level} hit{(w.Level == 1 ? "" : "s")}!" : w.Stick ? "Turn the stick round and round" : "Press ← and → in turn");
+                Ui.Hint(_hint, over ? $"{w.Level} hit{(w.Level == 1 ? "" : "s")}!" : w.Stick ? "Turn the stick round and round" : "Press [←] and [→] in turn");
             }
             // the game's own shown time (its hundredths flicker by design), formatted only when it changes
             int time = w.ShownHundredths;

@@ -511,7 +511,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _subScrollBar.Apply(_subWindow);
             }
 
-            Ui.Text(_hint, _model.Hint);
+            Ui.Hint(_hint, _model.Hint);
             Ui.Show(_renameBtn, !sub && !st.IsFallback && st.ChrId < 18 && RenameRequested != null);
             Ui.Show(_actionBtn, !string.IsNullOrEmpty(_model.ActionLabel));
             _actionBtn.text = _model.ActionLabel;
