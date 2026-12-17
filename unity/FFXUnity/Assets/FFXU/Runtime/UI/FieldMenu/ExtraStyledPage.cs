@@ -284,7 +284,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             Ui.Text(_help, help);
             Ui.Show(_help, help.Length > 0);
-            Ui.Text(_hint, hint);
+            Ui.Hint(_hint, hint);
         }
 
         /// <summary>The rebuild key: the record less its update counter, the members' numbers, hover, scroll, look.</summary>

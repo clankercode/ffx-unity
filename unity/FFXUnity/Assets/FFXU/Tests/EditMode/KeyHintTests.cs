@@ -373,12 +373,15 @@ namespace FFXU.Tests
             arena.ApplyWire(wire, 1, 1, resolver);
             var hintLabel = root.Q<Label>(className: "arena-hint");
             Assert.That(hintLabel, Is.Not.Null);
-            Assert.That(hintLabel.text, Does.Contain("X/Esc: Back"));
+            // lane B509: the footer is a hint: the label draws its keys as badges and keeps the text it names them in
+            Assert.That(FFXU.Runtime.UI.Text.KeyRunLabel.ActiveForTest(hintLabel, out string arenaHint), Is.True);
+            Assert.That(arenaHint, Does.Contain("[X]/[Esc]: Back"));
 
             ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
             arena.ApplyWire(wire, 1, 1, resolver);
-            Assert.That(hintLabel.text, Does.Contain("\u00d7/Esc: Back"),
-                "ArenaPage.ApplyWire must redraw its footer hint when ButtonGlyphs.Version changes");
+            Assert.That(FFXU.Runtime.UI.Text.KeyRunLabel.ActiveForTest(hintLabel, out arenaHint), Is.True);
+            Assert.That(arenaHint, Does.Contain("[\u00d7]/[\u25cb]: Back"),
+                "ArenaPage.ApplyWire must redraw its footer hint when ButtonGlyphs.Version changes (a pad's Back is its East button)");
         }
 
         private sealed class StubArenaText : FFXU.Runtime.UI.Arena.IArenaTextResolver
