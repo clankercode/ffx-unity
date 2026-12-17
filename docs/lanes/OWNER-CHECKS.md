@@ -3387,6 +3387,16 @@ platform, then change rooms: the custom model stays through all three. On the Th
 the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
 sins04's chest and platform beats were checked by code only (no developer save there).
 
+### 485. B464 autobattle-editor: Smarter Autobattle profile manager, rule editor and flow chart
+Build: the first build with B464. In a battle (Macalania, F4 on) pause the mod with its button or **T** (P is now the
+free camera's pause): the turn waits; **Resume** keeps the mod and its panel, and **Step 1 Turn** lets one turn
+through. Esc › Mods › Profiles: the manager, rule editor and flow chart open over the Esc menu, stepped 40 px apart,
+title bars on screen. Profiles: create, copy, export, import, delete (second press). With a long profile the editor's
+rule list is its own scrolling box (wheel, scrollbar, right stick) and the buttons below it stay whole; in battle the
+editor draws over the party panel. Known: the mod's own panel still sits under the party panel, so a long quick-rule
+list runs under it at 720p; the editor opens over the left part of that panel at 720p (drag it); no node-graph editor
+yet.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
