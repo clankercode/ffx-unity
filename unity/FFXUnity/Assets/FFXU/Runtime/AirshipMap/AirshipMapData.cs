@@ -1,0 +1,201 @@
+// FFXU (lane B463a, airship-world-map): the game seam — reads the places, names and Spira's shape
+// from the running game at open time. Terrain is sampled from the world-map meshes the game itself
+// draws under map 382 (StateView3D.MapParts), never written to disk or git; when that read yields
+// no land the procedural fallback is used and logged (see METHOD.md).
+// The 9 discoverable places mirror the API-17 catalog (FFXU.Modding.ModAirshipDestinations, which
+// references this assembly, so it cannot be referenced back); AirshipMapTests pins the two equal.
+// Names come from game text through NameForBit, which the Modding assembly fills in at load.
+#nullable enable
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.AirshipMap
+{
+    /// <summary>One discoverable destination: the facts of <c>hiku2100.ebp</c> (no game text).</summary>
+    internal readonly struct AirshipDestinationFact
+    {
+        public readonly string Id;
+        public readonly int Bit;
+        public readonly bool IsPassword;
+        public readonly int SearchX, SearchY, PasswordNum;
+
+        public AirshipDestinationFact(string id, int bit, bool isPassword, int searchX, int searchY, int passwordNum)
+        {
+            Id = id; Bit = bit; IsPassword = isPassword; SearchX = searchX; SearchY = searchY; PasswordNum = passwordNum;
+        }
+    }
+
+    /// <summary>Builds an <see cref="AirshipMapWorld"/> from the live game (or a synthetic test world).</summary>
+    internal static class AirshipMapData
+    {
+        public const int GridN = 64;
+        /// <summary>The airship's NavMap room (<c>hiku21</c>): the only map whose stage holds Spira's world-map mesh.</summary>
+        public const int NavMapRoom = 382;
+        private const float SeaFrac = 0.12f;
+        private const float MinPartExtent = 20f;
+        private const float MaxPartExtent = 4000f;
+
+        /// <summary>The 9 discoverable places, same order, ids, bits and coordinates as the API-17 catalog.</summary>
+        internal static readonly AirshipDestinationFact[] Destinations =
+        {
+            new AirshipDestinationFact("search_1", 0, false, 14, 60, 0),
+            new AirshipDestinationFact("search_2", 2, false, 72, 36, 0),
+            new AirshipDestinationFact("search_3", 7, false, 31, 75, 0),
+            new AirshipDestinationFact("search_4", 8, false, 35, 58, 0),
+            new AirshipDestinationFact("search_5", 9, false, 41, 59, 0),
+            new AirshipDestinationFact("search_6", 10, false, 14, 43, 0),
+            new AirshipDestinationFact("password_1", 5, true, 0, 0, 1),
+            new AirshipDestinationFact("password_2", 4, true, 0, 0, 2),
+            new AirshipDestinationFact("password_3", 6, true, 0, 0, 3),
+        };
+
+        /// <summary>Localized place name for a discoverable bit, read from game text at run time. Set by the
+        /// Modding assembly (which owns the text cache); null leaves the ids standing in for names.</summary>
+        internal static System.Func<int, string>? NameForBit;
+
+        /// <summary>The save's discoverable mask (<c>SaveData+0xc81 &amp; 0x07f5</c>), or -1 with no game.</summary>
+        public static int LiveMask()
+            => GameHost.Instance is { Started: true, Game: { } game } ? game.AirshipDestinations() : -1;
+
+        /// <summary>Places from the catalog with the save's discoverable mask and live game-text names.</summary>
+        public static AirshipMapPlace[] BuildPlaces(int discoverableMask, System.Func<int, string>? nameForBit)
+        {
+            var all = Destinations;
+            var places = new AirshipMapPlace[all.Length];
+            for (int i = 0; i < all.Length; i++)
+            {
+                AirshipDestinationFact d = all[i];
+                string name = nameForBit != null ? nameForBit(d.Bit) ?? "" : "";
+                // Password places have no Search coordinate; the probe (step 3) measures them from the
+                // game's marker. Greybox stand-ins spread them over the map so labels exist meanwhile.
+                Vector2 uv = d.IsPassword
+                    ? new Vector2(0.55f + 0.12f * d.PasswordNum, 0.45f + 0.13f * d.PasswordNum)
+                    : AirshipMapMath.SearchToUv(d.SearchX, d.SearchY);
+                places[i] = new AirshipMapPlace
+                {
+                    Id = d.Id,
+                    Name = string.IsNullOrEmpty(name) ? d.Id : name,
+                    Uv = uv,
+                    Found = discoverableMask >= 0 && (discoverableMask & (1 << d.Bit)) != 0,
+                    Bit = d.Bit,
+                    Map = MapForBit(d.Bit),
+                };
+            }
+            return places;
+        }
+
+        /// <summary>Landing map ids for the discoverable bits (B355's disassembly table).</summary>
+        public static int MapForBit(int bit)
+        {
+            switch (bit)
+            {
+                case 0: return 49;
+                case 2: return 258;
+                case 7: return 22;
+                case 8: return 58;
+                case 9: return 254;
+                case 10: return 137;
+                case 5: return 92;
+                case 4: return 21;
+                case 6: return 21;
+                default: return -1;
+            }
+        }
+
+        /// <summary>The full world for the running game: game-sampled Spira heights when readable.</summary>
+        public static AirshipMapWorld BuildWorldLive()
+        {
+            int mask = LiveMask();
+            var places = BuildPlaces(mask, NameForBit);
+            var world = new AirshipMapWorld { GridN = GridN, Places = places };
+            float[]? heights = null;
+            float sea = SeaFrac;
+            // Only the NavMap room draws Spira; any other room's meshes would make a "map" of that room.
+            int room = GameHost.Instance is { Started: true } h && h.View.Current is { } s ? s.World.Map : -1;
+            var parts = room == NavMapRoom ? StateView3D.Instance?.MapParts : null;
+            if (parts != null && parts.Count > 0)
+            {
+                var points = new List<Vector3>(8192);
+                CollectPartPoints(parts, points);
+                if (AirshipMapWorld.SampleHeightfield(points, GridN, SeaFrac, out float[] sampled, out float sampledSea))
+                {
+                    heights = sampled;
+                    sea = sampledSea;
+                }
+            }
+            if (heights != null)
+            {
+                world.Heights = heights;
+                world.SeaLevel = sea;
+                world.FromGame = true;
+            }
+            else
+            {
+                world.Heights = AirshipMapWorld.ProceduralHeights(GridN);
+                world.SeaLevel = SeaFrac;
+                world.FromGame = false;
+            }
+            Debug.Log("ffx airship-map: terrain source=" + (world.FromGame ? "game" : "procedural-fallback")
+                + " room=" + room + " parts=" + (parts?.Count ?? 0)
+                + " places=" + places.Length + " mask=0x" + mask.ToString("x3"));
+            return world;
+        }
+
+        /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage,
+        /// neither the sky dome/skirts nor the small ship/arrow pieces.</summary>
+        internal static void CollectPartPoints(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into)
+        {
+            var verts = new List<Vector3>(1024);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                ClassicLibrary.Part part = parts[i];
+                Renderer r = part.Renderer;
+                if (r == null || part.Mesh == null || !part.Mesh.isReadable || !r.enabled || !r.gameObject.activeInHierarchy)
+                    continue;
+                Bounds b = r.bounds;
+                float extent = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (!float.IsFinite(extent) || extent < MinPartExtent || extent > MaxPartExtent) continue;
+                verts.Clear();
+                part.Mesh.GetVertices(verts);
+                if (verts.Count == 0) continue;
+                var m = r.transform.localToWorldMatrix;
+                int step = Mathf.Max(1, verts.Count / 4096);
+                for (int v = 0; v < verts.Count; v += step)
+                    into.Add(m.MultiplyPoint3x4(verts[v]));
+            }
+        }
+
+        /// <summary>Step-2 probe: one log line per stage part (number, readable, enabled, vertex count, world bounds),
+        /// the measured ground the terrain filter above rests on. Logs only; nothing is kept or saved.</summary>
+        internal static void LogParts(IReadOnlyList<ClassicLibrary.Part> parts)
+        {
+            for (int i = 0; i < parts.Count; i++)
+            {
+                ClassicLibrary.Part p = parts[i];
+                Renderer r = p.Renderer;
+                if (r == null) { Debug.Log($"ffx airship-map probe: part {i} #{p.Number} no renderer"); continue; }
+                Bounds b = r.bounds;
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx airship-map probe: part {0} #{1} node={2} readable={3} enabled={4} active={5} verts={6} "
+                    + "center=({7:F0},{8:F0},{9:F0}) size=({10:F0},{11:F0},{12:F0})",
+                    i, p.Number, p.Node, p.Mesh != null && p.Mesh.isReadable, r.enabled, r.gameObject.activeInHierarchy,
+                    p.Mesh != null ? p.Mesh.vertexCount : -1,
+                    b.center.x, b.center.y, b.center.z, b.size.x, b.size.y, b.size.z));
+            }
+        }
+
+        /// <summary>A synthetic world for EditMode tests and off-game previews (procedural heights, mixed found state).</summary>
+        public static AirshipMapWorld TestWorld()
+        {
+            var places = BuildPlaces(0x07f5 & ~((1 << 2) | (1 << 5)), null);
+            return new AirshipMapWorld
+            {
+                GridN = GridN,
+                Heights = AirshipMapWorld.ProceduralHeights(GridN),
+                SeaLevel = SeaFrac,
+                FromGame = false,
+                Places = places,
+            };
+        }
+    }
+}

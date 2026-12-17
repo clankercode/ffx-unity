@@ -77,7 +77,7 @@ place, never game units.
 
 **Spira's real shape (lead, 2026-12-17).** The island is not invented: the game's own 3D world map is already drawn
 under map 382 (`StateView3D.MapParts`, `ClassicLibrary` parts). At open, the core samples those parts' world-space
-vertices into a heightfield in the same unit square (`AirshipMapWorldSample.TrySampleFromParts`: per-cell max
+vertices into a heightfield in the same unit square (`AirshipMapWorld.SampleHeightfield`: per-cell max
 height, x/z → u/v over the parts' bounds) and hands it to the look as `AirshipMapWorld` (`Heights`, `SeaLevel`,
 `FromGame`, plus the places with their `uv`s). Read at run time from the player's own install, never written to git
 or disk. The procedural greybox relief is only the fallback when that read yields no land (`FromGame = false`), and
@@ -151,7 +151,7 @@ public sealed class AirshipMapLook {
     public IAirshipMapTerrain Terrain;             // Build(AirshipMapWorld world) -> island+sea under a parent
     public IAirshipMapPins Pins;                   // pin/flag/marker meshes per place state
     public IAirshipMapRoutes Routes;               // airship→active route line rendering
-    public LabelStyle Idle, Hover, Active, Selected, Locked;   // size px, colour, bg colour, alpha
+    public AirshipLabelStyle Idle, Hover, Active, Selected, Locked;   // size px, colour, bg colour, alpha
     public float LabelEaseRate, CameraEaseRate;    // per-second approach rates
     public float OccludedAlpha, CrowdedAlpha;      // label mechanics, look-tuned
     public Color Sky, Fog;                          // stage ambience
@@ -189,6 +189,9 @@ frame times (main−waits + GPU, mean + p99), before/after against the game's ow
 - The full row list and per-row marker position: drive the game's list on devsave 108 (and a late save with all
   destinations), log rows shown, cursor row, and the f176 marker's snapshot position per row. This decides whether
   places calibrate from the marker or from a per-row measured point.
+  *Found 2026-12-18:* lane B400 (completionist, not landed yet) already reads the list natively from `hiku2100`'s
+  own variables (`v7` cursor row, `v16` last row, `v18[]` destination ids 1..26, id → map table). Step 3 builds on
+  that read once it lands instead of adding a second one; the row list then comes from the script, not from layers.
 - Search display bounds (is the game's display square 0..80 on both axes?) and the password places' points in that
   space — from the same probe (Search cursor read-out vs. marker position).
 - Whether hiding L10..L12 (and the left chrome) while keeping Window 1 + L29 is clean in both looks (Classic draws
