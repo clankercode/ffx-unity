@@ -233,3 +233,69 @@ bench lines from the before run, which the bench prints regardless.
   swallowed during the entry event's settle; E2 (d0aa7b073) added TapIfIdle retries but the race recurs
   (see the booster failure in After results): it failed again with the fix in (20261217-204823, rerun
   passed). A fix belongs to the self-test input layer; filed as a follow-up.
+
+### Send-back round 2/3 (owner-visible regressions fixed)
+
+The lead sent back ready da575fbba with two regressions: (1) "the revealed part of the room is gone
+or moved"; (2) "the fog no longer looks like fog" (flat near-black slab). Ready bar: both census
+directions 0 (leaks 0 AND hidden 0) at the two census pitches, before/after stills of omeg00, sins02,
+omeg01 at all 5 poses × 2 looks with the revealed corridor visible under YOU and the fog still
+looking like fog.
+
+- **d32c8e3fe** — ground-plane masking, round 2: both the top quad and the walls mask by the PIXEL's
+  point on the ground plane (NDC unprojected through `_MapFogClipToPlane`, the B371 veil's trick), not
+  by the fragment's own world xz — the walls span the room's full height, so from an oblique pose
+  their faces sit over revealed ground far away in xz and painted right over the revealed corridor
+  (regression 1's first cause). Wall discard moved to `fogVis > .5` (the ground point decides).
+- **057d77107** — the fog volume's aux writes changed from additive ink to NEGATIVE mist strength
+  (`w = -(1-fogVis)·.85` top, `-1` walls), so the composite fades the ink by the mist and the census
+  can tell "fog covers at more than half strength" (w < −.5) from nearer room geometry — regression
+  2's fix: the walls carry the same noisy veil shading as the top (MapFogVeilNoise, fading toward the
+  bottom), so fog reads as cloudy fog again, not a slab.
+- **6955f1e30** — the census hidden direction rewritten to the ground-reveal rule: a fog-covered
+  fragment counts hidden only when `fogW < -.5` AND the pixel's own ground xz (CensusRevealSample, a
+  CPU twin of MapCommon.hlsl's MapFogReveal, sampled at the ray-plane crossing through
+  `PlaneToClip(gProj·gView, Target.y).inverse`) is revealed; fog standing over unrevealed ground is
+  legitimate and paints teal in the leak mask. Poses renamed/clarified: room=52°, steep=24°,
+  steep-side=60°/24°, top=88°; census runs at steep and top.
+- First post-fix run: leaks 0 everywhere but steep@24 hidden 4881/23055 (rem) and 4925/23696 (cla) —
+  identical across both looks (rules out bilinear/feather differences), while the frame showed the
+  corridor VISIBLE at top (88) and completely BURIED at room (52) and steep (24)
+  (pictures/after5-masks/zoom-remastered-room.png).
+- **06fb4bfa9** — the decisive instrument: `--map-fog-walls=<label>-diag` draws the fog volume
+  WITHOUT its discards, tinting every fragment by its own ground lookup (green = fogVis > .5, the
+  shader itself says invisible; yellow = feather; blue = unrevealed ground); census skipped in diag.
+  The verdict pictures (.scratch/map-fog-walls/pictures/diag/, run 20261218-013952-3042320): the
+  top-pose zoom shows the revealed blob GREEN (shader agrees, census agreed, corridor visible), but
+  the steep-pose zoom shows the same region uniformly BLUE — the shader's own ground lookup read
+  unrevealed cells over the census-revealed corridor. Drawing bug, per the lead's
+  picture-over-count rule.
+- **b9c866ced** — the fix the picture dictated: the pixel-NDC varying interpolated
+  perspective-correctly (`float2 ndc : TEXCOORD4`, no `noperspective`), but NDC is affine in SCREEN
+  space, so perspective-correct interpolation displaces it wherever clip-w varies across a triangle.
+  The top quad at pitch 88 has near-constant view depth (error ≈ 0 — why only the top pose ever
+  passed); wall triangles at pitch 52/24 span a wide w range and the interpolated NDC landed far off,
+  groundXZ in unrevealed cells, walls never discarded over the corridor. Fixed with
+  `noperspective float2 ndc : TEXCOORD4`. MapFogTests 35/35
+  (.scratch/unity-EditMode.vGORGLiq.xml: total 35 passed 35 failed 0).
+- **Round 4 — b9c866ced's premise was a misread, superseded by the census-cross instrument.** The
+  later diag encoding (R = the shader's raw reveal sample, G/B = 40-unit ground-cell fracs,
+  never discarding) showed the steep-pose shader reading reveal ≈ 1 exactly AT the corridor blob
+  (frame x 1425-1630, y 360-410), not unrevealed — the round-3 "uniformly blue" zoom had been
+  misread. The census's own crossing map (`{look}-{pitch}-cross.png`, run
+  20261218-044856-3985852) then settled it pixel for pixel: the census's bright-R wedge
+  (census px x 1677-1835, y 711-762 PNG) coincides with the diag frame's bright-R blob once the
+  two known presentation artefacts are undone — (a) the exported PNG is vertically flipped
+  (SetPixels32 row 0 = bottom becomes PNG row 0 = top; the cross PNG's vanishing point sits at its
+  bottom edge, the frame's at its top), and (b) the screenshot is the whole window (game field inset
+  x 34-1725, y 36-973 of 1861×1024) while the census RT is the render alone. In viewport-normalized
+  render space the two bright regions agree: x centres 0.889 vs 0.882, y centres 0.372 vs 0.363.
+  VERDICT: census pixel→NDC unprojection and the fog shader's ground lookup AGREE — the corridor's
+  ground is genuinely revealed to both. The mirror-about-frame-centre seen in round 3 was purely the
+  PNG flip; no y-inversion fix is needed on the census side, and noperspective remains correct
+  arithmetic (a no-op vs the true bug). Evidence: pictures/cross/{remastered,classic}-24-cross.png,
+  pictures/cross/verdict-side.png, analysis in this report's commit messages. The remaining question
+  is who writes aux w < -.5 over the corridor in the NORMAL pass — the cross PNG's alpha channel now
+  carries that w (0 = -1 wall, 255 = 0 room) plus a writer histogram (w=-1 wall / top / other) and
+  12 green-pixel samples, so the next normal run names the writer.
+

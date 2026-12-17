@@ -988,7 +988,15 @@ namespace FFXU.Runtime.RoomMap
         /// show at least half strength in the normal render (hidden, limit 0) — the corridor under YOU must
         /// survive the fog volume.
         /// </summary>
-        private sealed class CensusResult { public int Baseline, Leaks, Revealed, Hidden; public string? SaveMask; }
+        private sealed class CensusResult
+        {
+            public int Baseline, Leaks, Revealed, Hidden;
+            public string? SaveMask;
+            // lane B501 diagnosis: the census's own ground-crossing map — every pixel painted by the reveal its
+            // ray-plane crossing sampled (R) and that crossing's 40-unit cell fracs (G/B), the same encoding the
+            // -diag fog tint uses, so shader-vs-census ground disagreement is visible pixel for pixel
+            public string? SaveCross;
+        }
 
         private IEnumerator FogWalls(MapView map, GameHost host, string dir, Func<bool> late)
         {
@@ -1036,8 +1044,16 @@ namespace FFXU.Runtime.RoomMap
                     map.Orbit(pose.Yaw, pose.Pitch, pose.Zoom);
                     for (int k = 0; k < 8; k++) yield return null;
                     yield return Shot(dir, $"{look}-{pose.Name}");
-                    if (diag || (pose.Name != "steep" && pose.Name != "top")) continue;
-                    var census = new CensusResult { SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png" };
+                    // lane B501: diag still runs the census — its leak mask (green = census-revealed ground
+                    // under fog w ≤ -.5) is the comparison target for the shader's own reveal tint
+                    if (pose.Name != "steep" && pose.Name != "top") continue;
+                    var census = new CensusResult
+                    {
+                        SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png",
+                        // not just -diag runs: the writer diagnosis needs the NORMAL pass's aux (a -diag
+                        // frame's walls never discard, so they would trivially answer "wall wrote w=-1")
+                        SaveCross = $"{dir}/{look}-{pose.Pitch:F0}-cross.png",
+                    };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
                     Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit}");
@@ -1152,6 +1168,7 @@ namespace FFXU.Runtime.RoomMap
                 byte[]? groundMask = null; int groundN = 0; bool groundBilinear = false;
                 Vector4 groundRect = default; Rect groundViewport = default;
                 Matrix4x4 clipToGround = Matrix4x4.identity;
+                Color32[]? crossMask = null;
                 if (renderer.TryGetCensusCamera(out var gView, out var gProj, out groundViewport, out _))
                 {
                     var (gSmooth, gClassic, gMaskRect, gClassicLook) = renderer.FogMaskForChecks;
@@ -1163,8 +1180,23 @@ namespace FFXU.Runtime.RoomMap
                     {
                         clipToGround = MapRenderer.PlaneToClip(gProj * gView, renderer.FogGroundYForChecks).inverse;
                         groundReady = true;
+                        if (result.SaveCross != null) crossMask = new Color32[px.Length];
                     }
                 }
+                // one unprojection shared by the cross map and the burial branch, so both can never diverge
+                float CrossReveal(int i, out float gx, out float gy)
+                {
+                    int x = i % scene.width, y = i / scene.width;
+                    float vx = (x + .5f - groundViewport.x) / groundViewport.width;
+                    float vy = (y + .5f - groundViewport.y) / groundViewport.height;
+                    var gwp = clipToGround.MultiplyVector(new Vector3(2f * vx - 1f, 2f * vy - 1f, 1f));
+                    float gz = Mathf.Abs(gwp.z) > 1e-5f ? gwp.z : 1e-5f;
+                    gx = gwp.x / gz; gy = gwp.y / gz;
+                    return CensusRevealSample(groundMask, groundN, groundBilinear, groundRect, gx, gy);
+                }
+                // lane B501 diagnosis 2: the cross PNG's alpha carries the normal-pass aux w (0 = -1, 255 = 0+),
+                // so the writer of a buried pixel (wall's -1 vs the top's -(1-fogVis)*.85 vs room >= 0) is readable
+                int greenLogged = 0; int wNeg1 = 0, wTop = 0, wOther = 0;
                 for (int i = 0; i < px.Length; i++)
                 {
                     var c = px[i];
@@ -1181,18 +1213,23 @@ namespace FFXU.Runtime.RoomMap
                                 bool buried = true;
                                 if (groundReady)
                                 {
-                                    int x = i % scene.width, y = i / scene.width;
-                                    float vx = (x + .5f - groundViewport.x) / groundViewport.width;
-                                    float vy = (y + .5f - groundViewport.y) / groundViewport.height;
-                                    var gwp = clipToGround.MultiplyVector(new Vector3(2f * vx - 1f, 2f * vy - 1f, 1f));
-                                    float gz = Mathf.Abs(gwp.z) > 1e-5f ? gwp.z : 1e-5f;
-                                    float gr = CensusRevealSample(groundMask, groundN, groundBilinear, groundRect, gwp.x / gz, gwp.y / gz);
+                                    float gr = CrossReveal(i, out _, out _);
                                     buried = CensusBuried(a1[i].a, gr);
                                 }
                                 if (buried)
                                 {
                                     hidden++;
                                     if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
+                                    float w = a1[i].a;
+                                    if (w <= -.95f) wNeg1++;
+                                    else if (w <= -.5f) wTop++;
+                                    else wOther++;
+                                    if (greenLogged < 12)
+                                    {
+                                        greenLogged++;
+                                        int gx = i % scene.width, gy = i / scene.width;
+                                        Debug.Log($"ffx map fog census: green ({gx},{gy}) w={w:0.000} depth={a1[i].b:0} censusDepth={a0[i].b:0}");
+                                    }
                                 }
                                 else if (mask != null) mask[i] = new Color32(0, 200, 200, 255); // fog over unrevealed ground: legitimate
                             }
@@ -1356,6 +1393,29 @@ namespace FFXU.Runtime.RoomMap
                         File.WriteAllBytes(result.SaveMask, mtex.EncodeToPNG());
                     }
                     finally { Destroy(mtex); }
+                }
+                if (crossMask != null)
+                {
+                    Debug.Log($"ffx map fog census: buried w writer: w=-1 (wall) {wNeg1}, w in (-.95,-.5] (top) {wTop}, other {wOther} of {hidden}");
+                    for (int i = 0; i < crossMask.Length; i++)
+                    {
+                        float gr = CrossReveal(i, out var gx, out var gy);
+                        float fx = gx * .025f, fy = -gy * .025f;
+                        crossMask[i] = new Color32(
+                            (byte)(Mathf.Clamp01(gr) * 255f),
+                            (byte)((fx - Mathf.Floor(fx)) * 255f),
+                            (byte)((fy - Mathf.Floor(fy)) * 255f),
+                            (byte)(Mathf.Clamp01((a1[i].a + 1f) * .5f) * 255f));
+                    }
+                    var ctex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)
+                    { name = "Map fog census cross", hideFlags = HideFlags.HideAndDontSave };
+                    try
+                    {
+                        ctex.SetPixels32(crossMask);
+                        ctex.Apply(false, false);
+                        File.WriteAllBytes(result.SaveCross, ctex.EncodeToPNG());
+                    }
+                    finally { Destroy(ctex); }
                 }
             }
             finally
