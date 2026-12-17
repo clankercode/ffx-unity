@@ -3262,6 +3262,14 @@ switch character with S/D and the summary follows; activate a node and the count
 panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
 lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
 
+### 466. B520 free-cam-nits: nothing reaches the game in Free, P included
+Build: the first build with B520. Field: press F (game holds, camera yours: WASD, mouse, Q/E). Press P: the game runs
+on with the camera still yours and the toast says so; P again holds it; F gives the game's camera back. Nothing
+pressed in Free should reach the game. Battle (Battle camera controls on, Battle free camera on): F gives you the
+camera while the battle waits for a command; F again gives the menus back; P holds/runs the battle; after the battle
+nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
+and the Battle free camera row say G; binding a Gameplay action to P is refused.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
