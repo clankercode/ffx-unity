@@ -23,7 +23,7 @@ storage 1: **pick** at `+0x24`, **outcome** at `+0x28`.
   trap. The other urns give Bingo! 75% of the time (the real urn pays the rare prize table: Elixir / Stamina Tablet /
   Phoenix Down). A second hit on an urn already hit is always Wrong!.
 - **Right urn:** the real urn, slot 20, when `pick != 0`; when `pick == 0` the real urn itself is the trap, so copy
-  slot 21 is right. A pick outside 0..4, or no targetable urn at the chosen slot, shows nothing.
+  slot 21 is right. A pick outside 0..4, or no living urn at the chosen slot, shows nothing.
 
 The mod uses mod API 46: `ffxu.state.magic_urn` (`known`, `scene`, `pick`, `outcome`, read-only) and the `magic_urn`
 event, which fires only when the read changes (see `docs/modding.md`). It is entirely event-driven: no `update` or
