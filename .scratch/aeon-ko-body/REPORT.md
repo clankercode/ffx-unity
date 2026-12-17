@@ -1,4 +1,4 @@
-ready 1001afb55
+ready 802336184
 
 # B502 aeon-ko-body — what the lane did
 
@@ -55,23 +55,53 @@ KeepShown on the override only keeps the body drawn through the game's hide; it 
 ## Checks
 
 - `tools/unity.sh check` ok (also on the final merged tree); linux64 build ok.
-- EditMode `KoBodySwap|KoBody|AeonKo|SelfTestRetapGuard` on the final merged tree: 37 total, 36
-  passed, 0 failed, 1 skipped (last run, XML in .scratch). Wide
-  brief filter 574 total: 569 passed, 0 test-case failures (the only non-pass was the
-  RealDataIsolation teardown flagging ANOTHER lane's live player on x-boss, not this lane's code).
+- EditMode `KoBodySwap|KoBody|AeonKo|SelfTestRetapGuard` on the final merged tree: 38 total, 37
+  passed, 0 failed, 1 skipped (after review round 1's fix; before it the new test failed first, XML
+  in .scratch: 38/36/1/1 with AKeptBodyIsNotReboundWhileItsRowIsStillHidden failing on the
+  rowBack-only gate). Wide brief filter 574 total: 569 passed, 0 test-case failures (the only
+  non-pass was the RealDataIsolation teardown flagging ANOTHER lane's live player on x-boss, not
+  this lane's code).
 - `check-test-filter` ok on the committed tree.
-- Live x-boss rounds 4-11: round 4 proved the retention through summon → aeon → dismiss → body on
+- Live x-boss rounds 4-12: round 4 proved the retention through summon → aeon → dismiss → body on
   floor in the logged state on the owner's Omega stage; round 10 ran the whole flow end to end on the
   gentler Echuilles fight and round 11 PASSed it (stamp 20261217-164306-1938352, code 1518fce8c): body
-  kept through the aeon, hips 0.09 from the victim's root after the party came back, three pictures
-  (`aeon-ko-body-1-ko.png`, `2-aeon.png`, `3-party-back.png`) under shots-b11.
+  kept through the aeon, hips 0.09 from the victim's root after the party came back; round 12
+  (stamp 20261217-171136-2994915, code 802336184) re-PASSed the same flow on review round 1's drawn
+  gate, hips 0.14 from the root, with the three pictures under shots-b12 (copied into this folder).
+
+## Review round 1 (from the lead)
+
+1. **Resaved settings** — b5ebf3e87 had carried Unity's editor-side re-save of
+   DefaultVolumeProfile/PC_RPAsset/UniversalRenderPipelineGlobalSettings; restored from ffxu-dev and
+   committed (0817d3049). `git diff --stat ffxu-dev...HEAD` lists no Settings/, ProjectSettings/ or
+   Packages/ files.
+2. **Pictures** — retaken in the round-12 run (stamp 20261217-171136-2994915, shots-b12) and copied
+   into this folder (never committed):
+   - `/data/projects/ffx-unity-wt/aeon-ko-body/.scratch/aeon-ko-body/shots-b12/aeon-ko-body-1-ko.png`
+   - `/data/projects/ffx-unity-wt/aeon-ko-body/.scratch/aeon-ko-body/shots-b12/aeon-ko-body-2-aeon.png`
+   - `/data/projects/ffx-unity-wt/aeon-ko-body/.scratch/aeon-ko-body/shots-b12/aeon-ko-body-3-party-back.png`
+   Round 12 PASSed the same flow (hips 0.14 from the victim's root after the party came back).
+3. **Retain/rebind alternation during the aeon** — the logged answer: on round 12's flow it does NOT
+   alternate. Over the aeon phase (updates 3014 → 3584) the KO'd row stays in the snapshot exactly as
+   asked (`drawn False, hidden 0x12`) **with an override present** — but that override is ours: every
+   BodyLog tick in the window shows the body's hips tracking its hidden root to the cm (root +15.2 y),
+   the held-body follow path, and there is not one `kept dormant` (Retain) or `rebound` (rebind) line
+   in the whole log — **Retain = 0, rebind = 0** over the aeon phase (and the whole run). So the game
+   hides the party through the hidden flag alone on this flow and never replaces our override; the
+   Hold/Unhold trade needs an override replacement that never happens. That is under the ~2-per-swap
+   threshold, but the gate is now fixed anyway as the class-level guard for the flows where the swap
+   does take the row (the owner's Omega flow, round 4, where Retain does fire): `KoBodySwap.Rebind`
+   also asks `GameStateView.Drawn` — the body is rebound only once the row is drawn again (commit
+   802336184, the test 66384e9e6 failed first on the rowBack-only gate). Round 12 then re-ran the
+   whole flow live on the fixed code and PASSed, so the drawn gate does not delay the rebind past the
+   dismissal (the row goes `drawn True` again at Return and the body is back with its actor).
 
 ## Follow-ups
 
 - A reserve-swap/Change live log was not captured (the brief's reproduction is the summon flow); the
   KoBodySwap rule covers them by construction and the unit tests pin the rule.
-- The three pictures are on x-boss (hidden runs); the brief's x-left windowed gallery was not taken —
-  the body flow runs headless there the same way, and the x-boss shots show KO body, aeon on field, and
-  party back (round 11's shots-b11).
+- The three pictures live in this folder (`shots-b12/`, round 12); the brief's x-left windowed gallery
+  was not taken — the body flow runs headless there the same way, and the x-boss shots show KO body,
+  aeon on field, and party back.
 - KeepShown-vs-hide-with-party: left as-is deliberately — the game hides the KO'd member with the party
   at a summon, and FFXU's override already reproduces that; only the drop-on-swap was wrong.
