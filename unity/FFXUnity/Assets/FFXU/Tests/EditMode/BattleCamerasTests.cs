@@ -4,7 +4,9 @@ using System.Reflection;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Cameras;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Tests.EditMode;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -18,6 +20,10 @@ namespace FFXU.Tests
     /// </summary>
     public sealed class BattleCamerasTests
     {
+        /// <summary>Lane B528 fix round 2: a long battler name for the CTB name-tag census bound (the tag
+        /// the leader saw covered is the "now" row's; a longer name reaches further left, so census
+        /// against a long one).</summary>
+        private const string LongestBattlerName = "Bahamut";
         /// <summary>An "FXBC" record of `shots` cameras (the default last), the game's own shot showing.</summary>
         private static byte[] Record(int shots = 3, byte version = 1, byte showing = 2)
         {
@@ -116,16 +122,36 @@ namespace FFXU.Tests
         public void TheBarWithFreeFitsAtBothSizesInBothLooks()
         {
             bool wasOn = UserSettings.Current.BattleCameras;
+            // Lane B528 fix round 2: the census must render the bar in its Free state, whose name text is the
+            // longest the bar ever shows; the unlit census passed while the live lit bar still covered the
+            // turn order at 1280x720. WiredModes lives in FreeCameraKeysTests (private), so wire the bare
+            // CameraModes here the same way (fields it touches are plain objects).
+            CameraModes.ResetForTest();
+            var modes = FrameCall.Bare<CameraModes>();
+            GameHostPauseHostForCensus.Wire(modes);
             try
             {
                 UserSettings.Current.BattleCameras = true;
+                CameraModes.ForcedBattleFree = null;
                 using var host = new BattleMenuListFitTests.LayoutHost();
                 var cams = new BattleCameras();
                 byte[] censusRecord = Record();
                 Assert.IsTrue(cams.Parse(censusRecord, censusRecord.Length));
                 var bar = new BattleCameraBar(host.Root, cams);
+                // Probe for the CTB name tag's width (class ctb-name: the USS padding/border count in).
+                var tagProbe = new Label { pickingMode = PickingMode.Ignore };
+                tagProbe.AddToClassList("ctb-name");
+                host.Root.Add(tagProbe);
                 var snap = new Snapshot();
                 snap.World.Battle = true;
+                foreach (bool isFree in new[] { false, true })
+                {
+                if (isFree)
+                {
+                    modes.ToggleBattleFreeForTest(GameHostPauseHostForCensus.Host, snap);
+                    Assert.That(CameraModes.BattleFreeNow, Is.True, "the census renders the bar with Free on");
+                }
+                else Assert.That(CameraModes.BattleFreeNow, Is.False, "the census starts unlit");
                 var cases = new[] { (1280, 720, 1f), (2738, 1338, 0.85f) };
                 foreach (var (w, h, uiScale) in cases)
                 {
@@ -160,9 +186,17 @@ namespace FFXU.Tests
                         // must not meet the bar's.
                         // The bar tool sits in the battle-safe container (full panel at 100% in LayoutHost;
                         // the real safe inset only widens the gap). CTB: right Margin, width RowWidth.
+                        // The census bound is the name tag's left edge, not the row's: the big ("now") row's
+                        // .ctb-name sits at right: RowWidth + 8 (CtbBar.cs), text "Tidus" at 18px + padding
+                        // 2px 12px 2px 14px + 3px border — the tag the leader saw covered, which at 1280px
+                        // reaches ~60px left of the row. A longer enemy name reaches further; the longest
+                        // battler name in the game is the safe bound (see CTB name-tag census below).
                         float ctbLeft = rootRect.xMax - BattleLayout.Margin - CtbBar.RowWidth;
-                        Assert.That(bar.Tool.worldBound.xMax, Is.LessThanOrEqualTo(ctbLeft + 1f),
-                            $"the bar runs over the turn order at {where}: bar {bar.Tool.worldBound} vs ctb left {ctbLeft} (root {rootRect})");
+                        tagProbe.text = LongestBattlerName;
+                        float tagWidth = tagProbe.MeasureTextSize(LongestBattlerName, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                        float tagLeft = ctbLeft - 8f - tagWidth;
+                        Assert.That(bar.Tool.worldBound.xMax, Is.LessThanOrEqualTo(tagLeft + 1f),
+                            $"the bar runs over the turn order's name tag at {where} free={isFree}: bar {bar.Tool.worldBound} vs tag left {tagLeft} (row left {ctbLeft}, root {rootRect}, name '{bar.Name}')");
                         // Fix (lead): the Free key cap sits beside "Free", not over it.
                         var cap = free.Q<Label>("battle-cameras-free-key");
                         Assert.That(cap, Is.Not.Null, where);
@@ -172,8 +206,48 @@ namespace FFXU.Tests
                                 $"the F cap covers the Free label at {where}: cap {cap.worldBound} label {label.worldBound}");
                     }
                 }
+                }
             }
-            finally { UserSettings.Current.BattleCameras = wasOn; }
+            finally { UserSettings.Current.BattleCameras = wasOn; CameraModes.ResetForTest(); GameHostPauseHostForCensus.Unwire(); GameInput.ClearPauseKeyWithholdForTest(); }
+        }
+
+        /// <summary>Lane B528 fix round 2: the pause host and bare-CameraModes wiring the bar census needs to
+        /// put the battle's camera on the player (the same fields FreeCameraKeysTests' WiredModes sets).</summary>
+        private sealed class GameHostPauseHostForCensus : IFreeCamPauseHost
+        {
+            internal static readonly GameHostPauseHostForCensus Host = new();
+            private readonly PauseHolds _holds = new();
+
+            internal static void Wire(CameraModes modes)
+            {
+                FrameCall.Set(modes, "_pause", new FreeCamPause());
+                FrameCall.Set(modes, "_room", new RoomColliders());
+                FrameCall.Set(modes, "_host", Host);
+                FrameCall.Set(modes, "_hidden", new System.Collections.Generic.List<UnityEngine.Renderer>());
+                FrameCall.Set(modes, "_scan", new System.Collections.Generic.List<UnityEngine.Renderer>());
+                FrameCall.Set(modes, "<Suspended>k__BackingField", "");
+                // BattleFreeNow (and the bar's Render) read the static Instance, which Awake sets in the game;
+                // a bare object has no Awake, so point it at this one or the census renders the unlit bar.
+                typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    !.SetValue(null, modes);
+            }
+
+            internal static void Unwire() =>
+                typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    !.SetValue(null, null);
+
+            public bool HoldAll { get; set; }
+            public void BlockHeldInput() { }
+
+            public bool HoldPause(object owner, bool on, out bool refused)
+            {
+                bool changed = _holds.Set(owner, on, out bool flip);
+                refused = false;
+                if (on && flip) { /* the census never pauses: nothing to refuse */ }
+                return changed;
+            }
         }
 
         [Test]
