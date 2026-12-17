@@ -4,6 +4,11 @@
 // cell meets an unrevealed one, down to the room's lowest point — so a tilted or side-on map hides the whole
 // unrevealed column instead of showing cut-away geometry. Writes the fog to the aux target too (w = -1), so
 // the composite draws no ink through it and the walk layer knows fog stands in front.
+// Round 2: both the top and the walls mask by the pixel's point on the GROUND plane (NDC unprojected through
+// _MapFogClipToPlane, as the old B371/B397 screen veil did), never by the fragment's own world xz — the walls
+// span the room's full height, so from an oblique or top pose (omeg00, omeg01) their faces sit over revealed
+// ground far away in xz and painted right over the revealed corridor. The top also keeps the veil's everywhere
+// noise (no flat slab) at the veil's .85 strength, and the walls carry the same noisy fog shading, fading down.
 Shader "Hidden/FFXU/Map/Fog"
 {
     Properties
@@ -22,13 +27,15 @@ Shader "Hidden/FFXU/Map/Fog"
         float _Side;
         CBUFFER_END
         struct Attributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
-        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; };
+        struct Varyings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; float4 colour : COLOR; float v : TEXCOORD3; float2 ndc : TEXCOORD4; };
         struct Targets { float4 colour : SV_Target0; float4 aux : SV_Target1; };
         Varyings Vert(Attributes i)
         {
             Varyings o;
             o.world = TransformObjectToWorld(i.p);
-            o.clip = TransformWorldToHClip(o.world);
+            float4 clip = TransformWorldToHClip(o.world);
+            o.clip = clip;
+            o.ndc = clip.xy / (abs(clip.w) > 1e-5 ? clip.w : 1e-5);
             o.normal = TransformObjectToWorldNormal(i.n);
             o.uv = i.uv;
             o.v = i.uv.y;
@@ -39,21 +46,27 @@ Shader "Hidden/FFXU/Map/Fog"
         {
             float3 mist = MapLinear(float3(.036, .088, .114)), edge = MapLinear(float3(.110, .215, .240));
             Targets o;
+            float3 gwp = mul((float3x3)_MapFogClipToPlane, float3(i.ndc, 1));
+            float2 groundXZ = gwp.xy / (abs(gwp.z) > 1e-5 ? gwp.z : 1e-5);
+            float reveal = MapFogReveal(groundXZ);
+            float fogVis = MapFogVisibility(reveal);
             if (_Side < .5)
             {
-                // the top: the same reveal mask as the old veil, so Classic stays crisp and Remastered feathers
-                float reveal = MapFogReveal(i.world.xz);
-                float fogVis = MapFogVisibility(reveal);
+                // the top: the ground's reveal mask, so Classic stays crisp and Remastered feathers, and the
+                // corridor under YOU is never covered at any pose; the veil's everywhere noise at its .85 strength
                 if (fogVis > .98) discard;
-                float noise = MapFogVeilNoise(i.world.xz);
-                float3 tone = lerp(mist, edge, 4 * fogVis * (1 - fogVis) * (.14 + .12 * noise));
-                o.colour = float4(tone, 1 - fogVis);
+                float noise = MapFogVeilNoise(groundXZ);
+                float3 tone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise));
+                tone = lerp(tone, edge, 4 * fogVis * (1 - fogVis) * (.14 + .12 * noise));
+                o.colour = float4(tone, (1 - fogVis) * .85);
                 o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, -1);
                 return o;
             }
-            // a wall: fully opaque mist, darker toward the bottom so the floor stays readable through the seam
-            float noise = MapFogVeilNoise(i.world.xz + float3(0, i.world.y * .11, 0));
-            float3 tone = lerp(mist, edge, .18 + .1 * noise) * lerp(.62, 1, i.v);
+            // a wall: the same noisy fog shading, fading toward the bottom; gone wherever the ground beneath is
+            // revealed, so its face can never bury the corridor from a tilted or side-on view
+            if (fogVis > .5) discard;
+            float noise = MapFogVeilNoise(groundXZ + float2(0, i.world.y * .11));
+            float3 tone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise)) * lerp(.62, 1, i.v);
             o.colour = float4(tone, 1);
             o.aux = float4(MapOctEncode(normalize(i.normal)), i.clip.w, -1);
             return o;
