@@ -84,6 +84,26 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B517 soundtrack-toggle: LANDED 54c0202b1 (lane d0106587f)
+Owner idea: switch the soundtrack (Arranged / Original) from FFXU's settings, even mid-fight. Native `soundtrack.rs`
+writes the game's byte `g_SaveData+0x5ec` and calls `iMusicRefreshBgmType` once at the frame boundary (save editor's
+ticket queue); refused on no game, title, opening, loading screen and movie. Settings › Audio row; steps made while a
+switch runs are queued and settle on the last choice. DeepSeek-Flash lane, finished by muse-ember-1.1; lead review:
+land with follow-ups, 1 fix (third rapid step was dropped; fail-first test 3a315ca3d, fix 817e973c4). Native 1063/0/4,
+EditMode 72/72 (lane), post-land 169/169; live x-boss field + Garuda both ways. Owner check 455. Follow-ups:
+1. No Lua API for the soundtrack (the setting belongs to the save); add one only when a mod needs it.
+
+## B508 sphere-autofill: LANDED 44c504858 (lane 4c28667cf)
+Auto-fill on the Sphere Grid: planner off the UI thread over a board snapshot, allow-list of spheres (ordinary
+activators + keys), keys spent only when held >= locks of that level and only for more gains; driver stamps the board
+before and after every operation and stops on divergence. glm54 review: land with follow-ups, 1 fix (stops and refusals
+said "Sweep", 005e65ff2 with failing test ef124a0ac). 171/171. Owner check 456. Follow-ups:
+1. Keyed route never run live (no save needed a key): owner check 456 (a).
+2. Plan time with many openable locks: the drop-each-key loop is up to k^2 searches and a cancelled plan runs to its
+   end in the background; measure, then cap the loop and add a cancellation flag if slow.
+3. The Stop button now toasts "Cancelled" (was "Stopped"); owner's call (check 456).
+4. Pause is shown only for Auto-fill; Move & Sweep could use it too (`TogglePause` allows it).
+
 ## B505 slider-control: LANDED 53f5f8c71 (lane b471dd4b6)
 Owner report (build 227): sliders were hard to grab and ugly; wanted click-anywhere, a bigger knob, a bar half the
 knob's height, and typed values (click the value or Ctrl+click). One shared `PcMenuSlider` now drives every Settings
