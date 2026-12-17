@@ -77,6 +77,8 @@ namespace FFXU.Runtime.Rooms3D
         private readonly Dictionary<int, (GameObject Go, Mesh Mesh, MeshRenderer Renderer)> _floors =
             new Dictionary<int, (GameObject, Mesh, MeshRenderer)>();
         private readonly HashSet<int> _floorsTried = new HashSet<int>();
+        /// <summary>Lane B514: each scene's walkable floor triangles in world space (three corners each), for cloth.</summary>
+        private readonly Dictionary<int, Vector3[]> _floorTris = new Dictionary<int, Vector3[]>();
         private readonly Transform _root;
         private readonly List<Source> _pending = new List<Source>();
         private readonly List<Vector3> _vertices = new List<Vector3>(), _normals = new List<Vector3>(), _planeVertices = new List<Vector3>();
@@ -117,6 +119,8 @@ namespace FFXU.Runtime.Rooms3D
         internal bool Loading => _loading != null && !_loading.IsCompleted;
         /// <summary>The plane made for a flat layer's renderer (tests), or null.</summary>
         internal MeshRenderer? PlaneOf(Renderer flat) => _byFlat.TryGetValue(flat, out var p) ? p.Renderer : null;
+        /// <summary>Lane B514 (tests): the walkable floor triangles of a 2D scene in world space, or null.</summary>
+        internal Vector3[]? FloorTrianglesOf(int scene) => _floorTris.TryGetValue(scene, out var t) ? t : null;
         /// <summary>The floor drawn for a 2D scene (tests), or null.</summary>
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
         /// <summary>Lane B149: true while the rebuild is drawing and the shown 2D scene has an active walk-mesh floor.</summary>
@@ -324,6 +328,7 @@ namespace FFXU.Runtime.Rooms3D
             }
             foreach (var kv in _floors)
                 if (kv.Value.Renderer != null) kv.Value.Renderer.enabled = on && kv.Key == Scene;
+            PublishFloor();
             // lane B149: suppress URP DepthNormals SSAO while an undressed painted 2D room is drawn (avoids depth-card grime
             // on archways/pillars/crates and lets CopyDepth supply real floor depth to Remastered water)
             AmbientOcclusionRuntime.SetRoomSuppressed(on && DressedCount == 0);
@@ -336,6 +341,25 @@ namespace FFXU.Runtime.Rooms3D
             Scene = scene;
             foreach (var kv in _floors)
                 if (kv.Value.Renderer != null) kv.Value.Renderer.enabled = _drawing && kv.Key == scene;
+            PublishFloor();
+        }
+
+        /// <summary>
+        /// Lane B514: the shown scene's floor while the rebuild draws, for what must stay above it (the walk floor hides
+        /// what goes below it, <see cref="RoomUnderFloor"/>; cloth rests on it, <see cref="WalkFloor"/>); withdrawn
+        /// otherwise. Off with <c>--no-under-floor</c> (the before picture).
+        /// </summary>
+        private void PublishFloor()
+        {
+            if (_drawing && !WalkFloor.Off && _floors.TryGetValue(Scene, out var f) && f.Renderer != null && f.Mesh != null)
+            {
+                RoomUnderFloor.Set(this, f.Mesh, f.Renderer.localToWorldMatrix);
+                if (_floorTris.TryGetValue(Scene, out var tris)) WalkFloor.Set(this, tris, tris.Length);
+                else WalkFloor.Clear(this);
+                return;
+            }
+            RoomUnderFloor.Clear(this);
+            WalkFloor.Clear(this);
         }
 
         /// <summary>Builds planes for at most ~1 ms a frame, then the floors.</summary>
@@ -507,6 +531,22 @@ namespace FFXU.Runtime.Rooms3D
             r.reflectionProbeUsage = ReflectionProbeUsage.Off;
             r.enabled = false;
             _floors[scene] = (go, mesh, r);
+            // lane B514: the walkable triangles (the core, before the soft skirt) in world space, for cloth to rest on
+            int core = 0;
+            for (int i = 0; i + 2 < _triangles.Count; i += 3)
+                if (_floorColors[_triangles[i]].a >= .999f && _floorColors[_triangles[i + 1]].a >= .999f
+                    && _floorColors[_triangles[i + 2]].a >= .999f) core += 3;
+            var tris = new Vector3[core];
+            var toWorld = go.transform.localToWorldMatrix;
+            for (int i = 0, k = 0; i + 2 < _triangles.Count; i += 3)
+            {
+                if (_floorColors[_triangles[i]].a < .999f || _floorColors[_triangles[i + 1]].a < .999f
+                    || _floorColors[_triangles[i + 2]].a < .999f) continue;
+                tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i]]);
+                tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i + 1]]);
+                tris[k++] = toWorld.MultiplyPoint3x4(_vertices[_triangles[i + 2]]);
+            }
+            _floorTris[scene] = tris;
         }
 
         private static void Kill(UnityEngine.Object o)
@@ -518,6 +558,8 @@ namespace FFXU.Runtime.Rooms3D
         public void Dispose()
         {
             SetDrawing(false, "disposed");
+            RoomUnderFloor.Clear(this);
+            WalkFloor.Clear(this);
             _pending.Clear();
             foreach (var p in _planes)
             {
@@ -531,6 +573,7 @@ namespace FFXU.Runtime.Rooms3D
             foreach (var f in _floors.Values) Kill(f.Mesh);
             _floors.Clear();
             _floorsTried.Clear();
+            _floorTris.Clear();
             if (_floorMaterial != null) Kill(_floorMaterial);
             _floorMaterial = null;
             if (_root != null) Kill(_root.gameObject);

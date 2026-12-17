@@ -583,6 +583,30 @@ the camera and each drawn actor's renderers (on, visible, viewport box, material
 `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
 with the game's own cards.
 
+**Decal flicker probe (lane B503).** `--selftest-decal-flicker=DIR` (dev builds) measures flicker at the Omega Ruins
+glyph (report 2026-12-17): a pixel flickers when it moves more than 8/255 in a channel between consecutive frames.
+`--flicker-warp=MAP[:ENT]` jumps first (a map number or a room code, e.g. `omeg00`), then one mode runs:
+- `--flicker-mode=third` (default): FFXU's own Third camera with its boom pinned on the report's eye
+  (`--flicker-eye=x,y,z`, `--flicker-rot=x,y,z` degrees; the defaults are the report's; fov is Third's own, 50°),
+  zoom `--flicker-zoom=F` (1). It holds still for 240 frames, pans ±25° twice, and dollies 0.8× to 1.2× twice
+  (`--flicker-seconds=S`, 3, per half-sweep). The glyph is a world-space disc at a fixed measured point. Files:
+  `DIR/third.tsv` (per frame: near, far, flickering px in the crop, in the disc, and `pose_err`, the drawn camera's
+  distance to the orbit the probe posed), `DIR/crops/`, `DIR/stills/third-verify.jpg`.
+- `--flicker-mode=owner`: the game camera at the report's eye and rotation with `--flicker-fovy=F` (31) and the
+  game's near plane. It must find the cyan glyph and FAILs if it does not. Files: `DIR/identify.tsv`,
+  `DIR/glyph.txt`, `DIR/stills/`, `DIR/pulse.tsv` (the glow's fade, Remastered and Classic at ×1 and ×2) and
+  `DIR/owner.tsv` (glyph- and overhang-masked counts; `--flicker-pan=F` degrees half-span (3),
+  `--flicker-dolly=F` units (2)).
+- `--flicker-mode=closeup`: `StateView3D.CloseUp` at exact distances around `--flicker-at=x,y,z`
+  (`--flicker-dists=7,15,27`); `DIR/counts.tsv`, `DIR/summary.tsv`.
+- `--flicker-mode=boom`: Third at its tightest zoom and First person, each frame's distance to the nearest scenery
+  against the near plane; `DIR/booms.tsv`, `DIR/shots/`.
+`--flicker-speed=F` (0.25–8, default 1) is the game speed for the clips; what the player ran at goes back after.
+Every mode logs one `contrast` line (the same pose with every effect draw held back for one frame; 0 changed pixels
+in the whole frame is logged as inconclusive; always-at-×1 parts are not held back). PASS means every clip counted
+the frames it asked for and, in third mode, that every frame was drawn from the posed orbit. A FAIL is final, and a
+run that counted no clip cannot PASS (`DecalFlickerVerdictTests`). The numbers are the finding.
+
 **Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
 the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
 faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
@@ -1541,6 +1565,27 @@ for r in bsil/bsil00 bsil/bsil03 bsvr/bsvr00; do .build/cargo-target/release/ffx
 tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
 ```
 
+## Scene census (lane B404)
+
+`tools/scene-census.py --out .scratch/scene-census [room ...]` sorts every material of every 3D room (or the rooms
+named) into kinds of surface: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal,
+ice, wood, paving); wall, trunk, mound, canopy, crystal tree, crystal foliage, undergrowth, prop. It is the offline twin
+of `Runtime/Look/Flora/SceneClassifier.cs`: the same facts and thresholds in the same order (keep them in step). Per
+material it reads what the material draws as (water, additive, blended, scrolling, the game's ice shader, the runtime's
+sky test), its texture (`tools/foliage-census.py`'s measures), and where its geometry sits: height range, upright
+share, level area, welded islands, and its distance and height from the walk mesh (`ffx-import gamedata`). It writes
+`rooms/<key>.json`, `summary.json` and, with `--sheets`, a contact sheet per room with the textures grouped by kind.
+Battle maps (`/btlmap/`) are skipped: they have no walk mesh. After a rule change, `--reclassify` applies the rules to
+the saved facts in seconds and prints every material whose kind changed; `--table docs/scene-census.md` rewrites the
+census tables (numbers and names only). Everything else it writes comes from the game: keep it under `.scratch/`.
+
+```sh
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+tools/scene-census.py --out .scratch/scene-census --sheets          # every 3D room, about 15 minutes at 6 jobs
+tools/scene-census.py --out .scratch/scene-census --reclassify      # after a rule change
+tools/scene-census.py --out .scratch/scene-census --table docs/scene-census.md
+```
+
 ## Foliage check (lane R6)
 
 `--selftest-foliage=DIR --devsave=N` (dev builds, on the test box): in each room it reaches, the same held frame in
@@ -1559,6 +1604,10 @@ water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 Lane B141: every room line also gives `pop-in Nf uncovered before the reveal (hold M ms)`: the frames the room was
 drawn, not covered, before its foliage appeared, and how long the reveal hold kept the game under the cover.
 `--foliage-popin-check` fails a planted room with N above 0; `--no-foliage-hold` turns the hold off (the before run).
+Lane B404: in a room with a region set (Macalania's crystal pieces), `--foliage-cost` adds a last `+crystal` phase:
+the set is off in every phase before it, so `+crystal` minus `+detail` is the set's own cost. `--flora-crystal=off`
+(the set off), `--flora-set=default` (the general flora in a region that has its own set) and `--flora-set-log` (one
+`ffx flora set:` line per material: kind, facts, pieces) are in `Runtime/Look/Foliage/README.md`.
 The cover is the game's room fade (screen filter slot 4); a room the game entered under it keeps the black until FFXU
 shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
 `dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,
@@ -2034,7 +2083,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2054,6 +2103,38 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   control comes the leader must turn into Auron within 15 s (`cutscene-control.png`). Saves 6 and 15 give control at
   once (save 6 after the arrival movie), so they judge nothing. Save 72 plays the wedding scene with no actor flagged
   as the player (nothing to swap) and outlasts the 240 s wait.
+- `wall` (lane B514; developer save 67 with `--walk-jump=375,1`, the airship cabin): Yuna in her wedding dress
+  (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each frame logs how far the leader really
+  moved and how far the dress's draped chains swing from hanging (the largest link, and the mean over all draped links,
+  with its p95: the largest is often one link the legs or the floor push past its cone for a frame, the mean is how far
+  the dress as a whole streams), and how many frames a link rests on the walk floor; a frame is "blocked" while the stick
+  is held and the leader moves under 15% of its free speed. `--walk-wall-max=DEG` fails the run when a blocked frame swings further than
+  DEG; `--walk-clip=DIR` records a 60 fps clip. `--walk-choice=NAME` walks another choice (`yuna`, `auron`, ...),
+  `--walk-stick=F` holds the stick at F (0.55 walks at about half speed, 1 runs; under about 0.38 the game's own
+  stick dead zone keeps the leader standing) and `--walk-rest=S` stands S seconds after each direction,
+  so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
+  the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
+  8 s later (the airship cabin's script sometimes drops it).
+
+Lane B514 also changed what the walker does, with switches for before pictures:
+- **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
+  `WalkModel.MoveSets`, read from each model's move table), mapped from the leader's move with the leader's timing:
+  Yuna takes her Via Purifico set. A character without a set keeps the leader's retargeted motion.
+  `--no-walk-own-moves` keeps the leader's motion for every walker.
+- **Cloth braked against the body.** A draped cloth link's damper brakes it against the motion of the point it hangs
+  from, with a small air drag (`ClothChains.AirDrag`), not against its whole world speed; a running or wall-blocked body
+  no longer flings the train out flat. `--no-body-damping` brakes against the air as before (the wall before picture).
+- **Floor in 2D rooms.** A rebuilt 2D room publishes its walk mesh (`Rooms3D.WalkFloor`). Hanging cloth chains rest on
+  it (a tip never goes under the floor plane below the actor), and `RoomUnderFloor` draws the floor's eye depth into a
+  private texture before the opaques, so character and cloth fragments more than 0.4 units under it are not drawn
+  (feet on it are kept; shadows and target picking are not affected; the scene's depth is untouched).
+  `--no-under-floor` turns both off.
+- **Cloth against walls.** Hanging cloth chains damp against the body's real motion, not the world (a run into a wall
+  stops the body, so the dress stops swinging forward), with a little air drag.
+- **Hair that hangs on any model.** A model whose hair sheets give no hanging strand takes its strands from its own
+  hair mesh, pinned where B185 holds the hair still (`HairStrands.SolveOwnHair`): the FFX-2 wedding Yuna (c121) has
+  her nape and side locks in the hair mesh with no cloth sheet. The `ffx hair strands:` log line now appears for c121;
+  models whose sheets hang (c002, c043, c102, ...) keep their sheets' strands.
 
 ### Followers on the drawn model (lane B146)
 
