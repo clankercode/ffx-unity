@@ -34,3 +34,16 @@ The owner moved the three running DeepSeek-Flash lanes (B516-B518) to muse-ember
 |---|---|---|---|---|
 | B517 soundtrack-toggle | medium (native game call + C# UI) | lead review: land with follow-ups | 1 | 777 DeepSeek + 413 muse-ember requests; exact native rule with tests first; honest live FAIL (Esc restore dropped mid-switch) and fix; both-direction live proof in field and battle with bank logs; the queue fix covered a second step, not a third (fixed fail-first when asked); no pictures (can't read images) |
 | B516 magic-urn-helper | medium (Lua mod + game script research + native read) | lead review: land with follow-ups | 1 round (2 rule fixes) | DeepSeek first pass found the right scripts and the shared pick; first live harness took 2 tries; muse-ember fix round: long diagnostic loops on battle-worker storage addressing, each wrong guess caught by a failing test, ended descriptor-proven and corrected the lead's latch offset; live badge before/after a hit; never opened its own pictures |
+| B518 save-editor-5 | medium-large (native save bytes + Lua mod window, API 47) | Opus-high review: land with follow-ups | 1 | native offsets, limits and refusals right, 12 native + 6 EditMode tests at ready, complete self-test/docs/stills, accurate report; missed the multi-frame redraw race in the Lua window (handlers read the live pick, not the drawn one), found by the review's red test |
+
+## muse-wonder-1.0 / muse-wonder-full-1.0 (trial from 2026-12-17 late)
+
+The owner (12-17 22:5x): up to 4 muse-wonder lanes; assess them. Running: B464, B515, B526, B527 (wonder), B463a
+(wonder-full, method only; design goes to Opus). Early observation, before any lane finished: they often end a turn
+mid-step on a line ending in ":" ("Fixing and restarting the build:", "Checking execution orders:") without the tool
+call, and need a nudge to go on (B527 twice, B463a once, all 12-17 23:1x). B463a's METHOD.md was careful and complete.
+
+| Lane | Size | Review | Rounds | Notes |
+|---|---|---|---|---|
+| B515 sphere-grid-stats (wonder) | medium (C# UI + grid model) | muse-ember review: land with follow-ups | 2 | pure model on the board's own kind table, lock counting shared with B508, honest "at most" label, pooled rows, tests first incl. a real layout test, merged ffxu-dev itself; reused AutoFillPlan.Stamp as the stats change gate without reading what it hashes (per-frame recompute), wheel zoomed the grid under the panel, English strings |
+| B529 autofill-sweep-legs (ember) | medium (C# grid planner) | muse-ember review: land with follow-ups | 1 | red-first test, census helper and live self-test mode, kept B508's greedy and key rules, honest "not verified" list (keys=0); missed the double S.Lv charge on multi-segment legs, never tested the case its fallback was for (dead code in practice), quoted a 29.6 ms plan time with no baseline |
