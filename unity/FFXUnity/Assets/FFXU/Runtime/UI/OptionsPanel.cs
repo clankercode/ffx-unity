@@ -509,6 +509,13 @@ namespace FFXU.Runtime.UI
                 () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
                 i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras",
                 description: "In battle, a small bar and a key step through the battle's cameras and back to Auto.");
+            // lane B497 (free-cam-keys): F gives the battle's camera to the player (needs the battle camera controls: their
+            // bar shows "free" and is the way back to the battle's cameras)
+            ChoiceRow(GamePage, "Battle free camera", OffOnLabels,
+                () => (FFXU.Runtime.Cameras.CameraModes.ForcedBattleFree ?? _prefs.BattleFreeCamera) ? 1 : 0,
+                i => _prefs.BattleFreeCamera = i != 0, overrideArg: "battle-free-camera",
+                enabledWhen: () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras,
+                description: "With battle camera controls on, F in battle moves the camera by mouse and WASD; F again gives the menus back.");
             // lane B425 (ko-body): read every frame by the battle view, so it takes effect at once
             ChoiceRow(GamePage, "Keep KO'd fighters in view", OffOnLabels, () => FFXU.Runtime.Cameras.KoFraming.Enabled ? 1 : 0,
                 i => _prefs.KoFraming = i != 0, overrideArg: "ko-framing",
@@ -1032,7 +1039,7 @@ namespace FFXU.Runtime.UI
             foreach (var info in FfxuKeys.Table)
                 Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
             ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
-            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free.").AddToClassList("pc-binding-note");
+            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free; F also in a battle with its free camera on.").AddToClassList("pc-binding-note");
             // lane B91: the keys Lua mods bound (ffxu.keys.bind), under each mod's name
             _modKeys = new VisualElement { pickingMode = PickingMode.Ignore };
             ffxu.Add(_modKeys);

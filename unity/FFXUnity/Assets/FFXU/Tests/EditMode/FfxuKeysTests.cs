@@ -49,6 +49,8 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnCancel), Is.EqualTo(Key.Q));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnMenu), Is.EqualTo(Key.R));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeUp), Is.EqualTo(Key.E));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeCamera), Is.EqualTo(Key.F)); // lane B497
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.PauseGame), Is.EqualTo(Key.P));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeDown), Is.EqualTo(Key.Q));
             Assert.That(FfxuKeys.Info(FfxuAction.FrameTimes).Rebindable, Is.False, "F9 is a developer key");
             Assert.That(FfxuKeys.Info(FfxuAction.DeveloperPanel).Rebindable, Is.False, "F12 is a developer key");
