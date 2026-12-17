@@ -16,6 +16,15 @@ Owner reports, build 229, airship. Read only their text, screenshots, `map.png` 
    physically works basically the same as a normal floor, that'll bode well for if/when we add physics to the dress
    so that the tail of it collides with the ground and trails along behind her."
 
+## Added report (2026-12-17 16:25, build 229, Remastered, ×1.5)
+
+`.scratch/owner-2026-12-17d/reports/2026-12-17_1625_hiku20/` (Airship cabin, field, wedding-dress Yuna leading):
+"yuna's wedding dress can get kinda screwy when running against a wall. maybe using her other animations will
+help". The screenshot shows the dress's back hem streaming out behind her in one long sheet while she runs into the
+side wall. Check the cloth while the leader runs against a wall (body blocked, run animation still playing): the
+cloth must follow the body's real motion, not the animation's intended travel, and stay draped. Include this case in
+the census and a live picture.
+
 ## What is known
 
 - Walking model: B483 walk-model-mod (`Runtime/WalkModel.cs`), B439 yuna-wedding-outfit, B469 wedding-dress-cloth.
