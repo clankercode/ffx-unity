@@ -1807,6 +1807,62 @@ ffxu.log(tostring(own) .. ' ' .. tostring(mine))
         }
         // T2]]
 
+        // [[T4
+        // The first live still of a battle with the fix above (.scratch/autobattle-editor/still/b/battle_rule_rem.png): the
+        // mod's own panel, which asks avoid_hud = true, went to the layer over the HUD as well, and with its quick rules
+        // open it covered the party's HP and MP. A window that asks to keep out of the HUD's way has said the HUD comes
+        // first: it stays under the battle HUD, where every window was before; one that does not ask it (the editor, opened
+        // to work in) draws over the HUD.
+        [Test]
+        public void ReviewB464JAWindowThatKeepsOutOfTheHudsWayStaysUnderIt()
+        {
+            Write("hudavoid",
+                "ffxu.ui.window('panel', { title = 'Panel', anchor = 'top_right', show = 'always', avoid_hud = true, items = { { 'button', 'Pause', on_click = function() end } } })\n" +
+                "ffxu.ui.window('sheet', { title = 'Sheet', anchor = 'center', show = 'always', avoid_hud = true, items = { { 'list', { 'one', 'two' }, on_select = function(i) end } } })\n" +
+                "ffxu.ui.window('editor', { title = 'Edit', anchor = 'center', width = 300, show = 'always', closable = true, items = { { 'button', 'Add', on_click = function() end } } })\n",
+                Toml("hudavoid", 48));
+            var host = Load();
+            var mod = host.Find("hudavoid");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            ModWindow panel = null, sheet = null, editor = null;
+            foreach (var open in mod.OpenWindows)
+            {
+                if (open.Id == "panel") panel = open;
+                if (open.Id == "sheet") sheet = open;
+                if (open.Id == "editor") editor = open;
+            }
+            Assert.That(panel.AvoidHud, Is.True, "the panel asks to keep out of the HUD's way");
+            Assert.That(sheet.AvoidHud, Is.True);
+            Assert.That(editor.AvoidHud, Is.False, "and the editor does not: a window on a fixed anchor does not unless it asks");
+            // the game UI root as UiOrderTests builds it, with the mod windows' layer as ModWindows attaches it
+            var root = new VisualElement();
+            root.style.width = 1280;
+            root.style.height = 720;
+            var backdrop = new VisualElement { name = "battle-results-backdrop" };
+            var safe = new VisualElement { name = SafeArea.Name };
+            var scan = new VisualElement { name = UiOrder.ScanLayerName };
+            var menu = UiOrder.MarkFront(new VisualElement { name = "pause-layer" });
+            root.Add(backdrop); root.Add(safe); root.Add(scan); root.Add(menu);
+            var under = UiOrder.AddUnderGameUi(root, new VisualElement { name = "mod-windows-safe" });
+            var views = new ModWindows(host);
+            views.AttachForTest(under);
+            var snap = new Snapshot();
+            double now = 1.0;
+            for (int i = 0; i < 4; i++)
+            {
+                now += 0.05;
+                views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now, paused: false);
+            }
+            var over = root.Q(name: "mod-windows-over-hud");
+            Assert.That(over, Is.Not.Null, "in battle there is a layer over the battle HUD");
+            Assert.That(views.RootOfForTest(editor).parent, Is.SameAs(over), "the window the player works in, which does not ask it, draws over the HUD");
+            Assert.That(views.RootOfForTest(panel).parent, Is.SameAs(under),
+                "a window that asks avoid_hud stays under the battle HUD: the HUD comes first for it, buttons or not");
+            Assert.That(views.RootOfForTest(sheet).parent, Is.SameAs(under), "and one with a list to click in");
+            Assert.That(over.childCount, Is.EqualTo(1), "the editor alone is on the layer over the HUD");
+        }
+        // T4]]
+
         // [[T3
         // The live still that settled the cap question showed a second fault (.scratch/autobattle-editor/still/grow-before/
         // grow-at-12.png and grow-at-22.png): a centred window given more rows eight seconds after it opened kept the top edge
