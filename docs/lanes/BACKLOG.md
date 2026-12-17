@@ -1,6 +1,18 @@
 
 
 
+## B525 walk-model-keep: LANDED 6f43f3f8e (lane 674008c57)
+Owner reports: the chosen walking model fell back to Tidus after a chest, on Sin's platforms, after room changes and on
+the Thunder Plains. The B483 gate ("revert at the first camera cut after control loss") is replaced by: a scene needs a
+window open AND a present leader playing a non-field motion; the walker ends only without control, in the same room,
+in such a scene. IsMinigame no longer counts reason 10 (Thunder Plains dodging, set only by kami00/kami03). muse-ember
+lane, muse-ember-high review: land with follow-ups, harness/doc fixes only (encounter-tolerant walk legs, driven field
+waits, fail-soft event legs). EditMode 454/457 (3 skip), event devsave 6 PASS (58 transitions), cutscene devsave 71
+PASS, sweep 3/3 exact. Follow-ups: (a) sins04 chest/platform beats unexercised live (no devsave at map 204); (b) scene
+hand-back pinned by tests only (devsave 71 had 0 leader frames); (c) the kami03 walk harness dies on random encounters,
+not re-passed by the reviewer; (d) accepted trade-off: a hidden leader, or a field-table move with a window open, keeps
+the walker on Tidus's skeleton; watch devsave-71-class scenes.
+
 ## B501 map-fog-walls: LANDED 67d506155 (lane 8bc81b369)
 Owner reports (builds 219+): the map's fog was a flat slab that hid the walked corridor at an angle. Root cause after six
 rounds: the fog volume's ground lookup took the pixel's NDC from the vertex shader (raw projection) while the rasterizer

@@ -3381,6 +3381,12 @@ sins02), in both looks, and tilt to the steepest view: the corridor you walked i
 flat fog slab over it; fog walls stand only where revealed ground meets unrevealed; unrevealed areas look like cloudy
 fog, not a solid sheet. Known: in omeg01 Classic at the steepest tilt a 6-pixel sliver can leak.
 
+### 484. B525 walk-model-keep: the walking model stays through chests, platforms, room changes and the Thunder Plains
+Build: the first build with B525. Pick Auron or Yuna as the walking model. In Sin (sins04) open a chest, ride a moving
+platform, then change rooms: the custom model stays through all three. On the Thunder Plains walk and dodge lightning:
+the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
+sins04's chest and platform beats were checked by code only (no developer save there).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
