@@ -11,7 +11,7 @@
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 release=$repo/tools/release.sh
-for f in check_result_lines menu_open_verdict run_check; do
+for f in check_result_lines check_has_verdict set_check_state check_state check_summary_verdict menu_open_verdict run_check; do
     eval "$(sed -n "/^$f()/,/^}/p" "$release")"
 done
 [[ $(type -t run_check) == function ]] || { echo 'run_check not found in tools/release.sh' >&2; exit 1; }
