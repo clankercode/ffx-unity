@@ -12,6 +12,7 @@ shared MiniMax quota than expected; its running lanes (B496, B499, B400, B500, B
 | Lane | Size | Verdict | Fixes in review | Notes |
 |---|---|---|---|---|
 | B498 subtitle-speaker-badge | small (settings default + migration) | lead review: land | 0 | brief followed exactly; red step shown (CS1061); 215/215; honest about a foreign-player TearDown inconclusive and the clean rerun |
+| B506 arena-helper | large (Lua mod window + region rule from an all-rooms census, API 45-50) | muse-ember review: land with follow-ups, 3 fixes | 1 | majority-vote region rule from game data with a census that fails loudly, names bound by template structure (no game text in git), once-only migration with tests, event-driven Lua; keyed the region by the level-name stand-in (rare rooms hid), a stale-name push path and a migration newline edge; its filter missed two changed test classes, so batch 195 skipped it |
 
 ## glm-5.3-flash (trial from 2026-12-17, the lanes moved from DeepSeek-Flash)
 
@@ -51,3 +52,5 @@ call, and need a nudge to go on (B527 twice, B463a once, all 12-17 23:1x). B463a
 | B522 urn-helper-2 (ember) | medium (native read + Lua mod) | glm54-medium review: land with follow-ups, 3 fixes | 1 | rule taken from the game's scripts with line refs, honest about what was not run; shipped a hit_mask its own logs showed set at battle start (fake written with the bug), unmeasured "allocates nothing" per-update poll |
 | B521 watermark-nits (ember) | small (C# HUD) | glm54-medium review: land with follow-ups | 1 | compact correct items, caught the brief's filter gap; one commit for seven items, red at compile only, one test on an identity function that could not fail |
 | B488 underwater-ragdoll-cost (glm54) | medium (C# ragdoll cost) | muse-ember review: land with follow-ups | 1 | measured end to end, named the root cause rather than tuning a constant; handed over an uncompiled merge head, follow-ups left without a home |
+| B531 flora-near-shrink (ember) | medium (9 shaders + tests) | muse-ember review: land with follow-ups, no fixes | 1 | fixed the class across all layers incl. crystals' own share logic, dither in all 3 passes, mirrored-math tests + source-scan guard, honest cost note; answered the lake questions with pictures |
+| B526 small-ui-fixes-6 (wonder → ember) | small-medium (4 UI items) | Opus review: land with follow-ups, 3 fixes | 2 | wonder found the right places and wrote most code, but never checked the results fix against its own still (name still elided) and built the cactuar sheet on the main thread; ember did a clean handoff with measured stills but passed a still showing "Sleeping Pow…" and re-ran a failing bika run six times without reading the cause |
