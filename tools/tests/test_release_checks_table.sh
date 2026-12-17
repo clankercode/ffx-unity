@@ -9,11 +9,11 @@
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 release=$repo/tools/release.sh
-for f in check_result_lines set_check_state check_state check_summary_verdict check_table_result print_check_table \
-        menu_open_verdict run_check; do
+for f in check_result_lines check_has_verdict set_check_state check_state check_summary_verdict check_table_result \
+        print_check_table menu_open_verdict run_check; do
     eval "$(sed -n "/^$f()/,/^}/p" "$release")"
 done
-for f in set_check_state check_state check_summary_verdict check_table_result print_check_table; do
+for f in check_has_verdict set_check_state check_state check_summary_verdict check_table_result print_check_table; do
     [[ $(type -t "$f") == function ]] || { echo "$f not found in tools/release.sh" >&2; exit 1; }
 done
 eval "$(sed -n '/^checks=(/,/^)/p' "$release")"
@@ -66,11 +66,12 @@ open_lines() {   # <cold menu_ms> <warm menu_ms> <cold gate> <warm gate>
     echo 'Processor: stand-in (no box was touched)'
     if [[ $is_save_editor == 1 ]]; then
         case $step in
-            pass) echo 'ffx selftest: PASS (save-editor-attributes: Strength 55, attributes window, saved and reloaded)' ;;
-            fail) echo 'ffx selftest: FAIL (save-editor-attributes: base Strength 15, want 55)'; code=1 ;;
+            pass) echo 'ffx selftest save-editor-attributes: waiting: save reload'
+                  echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
+            fail) echo 'ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)'; code=1 ;;
             crash) code=139 ;;
-            silent) echo 'ffx selftest save-editor: started' ;;
-            *) echo 'ffx selftest: PASS (save-editor-attributes: Strength 55, attributes window, saved and reloaded)' ;;
+            silent) echo 'ffx selftest save-editor-attributes: started' ;;
+            *) echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
         esac
     else
         case $step in
@@ -99,7 +100,7 @@ cd "$work"
 export FAKE_CALLS=$tmp/calls FAKE_LOGS=$tmp/logs
 n=000 keep=$work/.scratch/release-$n log=$work/.scratch/release-$n.log
 pargs="--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
-save_args="--selftest-save-editor-attributes --devsave=108 --assume-focus"
+save_args="--selftest-save-editor-attributes --devsave=108 --mods --language=en --assume-focus"
 hosts=(x-left x-boss)
 busy=0
 xboss_busy() {
@@ -200,11 +201,24 @@ run save-editor "$save_host" crash pass
 table "save-editor|$save_host|$save_args"
 grep -q -F -- 'save-editor FAIL' <<< "$table" || fail "case 3c: the table shows save-editor as FAIL"
 
-# 4. the new check appears in the table over the whole real checks list, with its result line
+# 3d. a save-editor run that says FAIL in its named verdict line (exit 0 or not) is a FAIL, with its line in the table
+run save-editor "$save_host" fail pass
+[[ $status != 0 ]] || fail "case 3d: rc $status, want a failure"
+[[ $state == 'FAIL|' ]] || fail "case 3d: state is '$state', want FAIL|"
+grep -q -F -- 'ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)' <<< "$summary" \
+    || fail "case 3d: the summary has the save-editor FAIL line"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)' <<< "$table" \
+    || fail "case 3d: the table shows the save-editor FAIL line"
+
+# 4. the new check passes on its named verdict line (ffx selftest save-editor-attributes: PASS, not the standard
+#    ffx selftest: PASS), appears in the table over the whole real checks list, with its result line
 args=$save_args
 run save-editor "$save_host" pass pass
 [[ $status == 0 ]] || fail "case 4: rc $status, want 0"
 [[ $state == 'PASS|' ]] || fail "case 4: state is '$state', want PASS|"
+grep -q -F -- 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' <<< "$summary" \
+    || fail "case 4: the save-editor PASS line is in the summary"
 table_checks=("${all_checks[@]}")
 for c in "${table_checks[@]}"; do
     IFS='|' read -r name host a <<<"$c"
@@ -214,11 +228,11 @@ for c in "${table_checks[@]}"; do
     printf '1\n' > "$keep/$name.secs"
 done
 table "${table_checks[@]}"
-grep -q -F -- '   save-editor ffx selftest: PASS (save-editor-attributes: Strength 55' <<< "$table" \
+grep -q -F -- '   save-editor ffx selftest save-editor-attributes: PASS (Strength 55' <<< "$table" \
     || fail "case 4: the save-editor PASS line is in the table"
 for c in "${table_checks[@]}"; do
     IFS='|' read -r name host a <<<"$c"
     grep -q -F -- "   $(printf '%-9s' "$name")" <<< "$table" || fail "case 4: check $name is missing from the table"
 done
 
-printf 'release checks table test: PASS (4 cases)\n'
+printf 'release checks table test: PASS (5 cases)\n'
