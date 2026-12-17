@@ -1285,10 +1285,11 @@ namespace FFXU.Runtime.UI
             _wonTitle.EnableInClassList(TitleActive, wonActive);
             _heldTitle.EnableInClassList(TitleActive, _heldActive);
 
-            // lane B509: a hint is a template (Ui.Hint names each key for the player's device and draws it as a badge)
-            Ui.Hint(_hint, !_exchange ? counting ? "Confirm: skip the count" : "Confirm: continue"
-                : _picked ? "[↑] [↓]  choose     Confirm: swap     Cancel: back"
-                : "[←] [→]  switch list     [↑] [↓]  choose     Confirm: pick     Select: done");
+            // lane B509: a hint is a template (Ui.Hint names each key for the player's device and draws it as a badge):
+            // Confirm, Back and the game's Select button are keys too, as the arrows are
+            Ui.Hint(_hint, !_exchange ? counting ? "[Confirm]: skip the count" : "[Confirm]: continue"
+                : _picked ? "[↑] [↓]  choose     [Confirm]: swap     [Back]: back"
+                : "[←] [→]  switch list     [↑] [↓]  choose     [Confirm]: pick     [Select]: done");
             Ui.Text(_pointer, !_exchange ? counting ? "Click or tap to skip" : "Click or tap to continue"
                 : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
 
