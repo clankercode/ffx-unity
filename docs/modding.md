@@ -1374,14 +1374,18 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 39`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 43`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it), and **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
+to toggle it), **Party & Aeons: Attributes** (API 39: one row with **Attributes**, **Abilities** and **Overdrive**,
 each opening a second window: strips pick a character and a value, step buttons change it by the game's own rules;
-see [API version 39](#api-version-39)). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+see [API version 39](#api-version-39)), and **Equipment & Auto-Abilities** (API 43: one row whose **Gear** button opens
+a window over the game with one card per piece in the save's equipment table; click one for its ability-slot tabs, a
+**Clear this slot** button, the game's valid auto-abilities for its type as cards, and a slot-count strip; an edit to
+worn gear rebuilds the wearer's stats at once; see [API version 43](#api-version-43)). Its edit sections stay collapsed
+and greyed while **Allow cheat mods** is off. The window's list is
 built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
 budget, and a handler over it stops its mod.
 
@@ -2185,6 +2189,48 @@ This is the host's doing and applies to every mod, whatever its `api`. When a de
 row's `key` too, as the count window of the bundled Jecht Spheres mod did (`count_window`, on by default, became
 `counter`, off).
 
+## API version 43
+
+`api = 43` in `mod.toml` (lane B499, save-editor-3: the save's equipment and its auto-abilities). Everything in API 1
+to 42 stays; a mod at `api = 42` or lower sees none of the API 43 additions. (API 42 is lane B485's
+jecht-sphere-ten.)
+
+### The save's gear, read-only
+
+`ffxu.save.gear()` reads the running game's equipment table the way `ffxu.save.stats(chr)` does (API 39): a read-only
+table, `nil` with no game loaded.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.gear()` | `{ capacity, used, gear }`: `capacity` is 200 (the save's equipment table), `used` how many slots hold a piece, `gear` one read-only row per piece in use in the game's order, each `{ slot, name_record, name, owner, armor, equipped_by, slots, used, abilities }`. `name` is the game's own name for the piece (the same lookup the equipment UI makes, in the player's language), `owner` who the piece belongs to, `armor` whether it is armour (else a weapon), `equipped_by` the character wearing it or `nil`, `slots` the piece's ability slot count (1..4), `used` how many of them hold an auto-ability, `abilities` the four auto-ability ids (an empty slot is `0` or `0x00ff`). It also has `valid_ability_ids`: `{ weapon, armor }`, the auto-abilities the game's customize list offers for each type — the only ids `save_set_gear_ability` accepts. |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: refused while **Allow cheat mods** is off, in a battle,
+a cutscene or a locked menu; the edit runs at the next frame boundary through the game's own save block, lands in the
+running game and in its next in-game save, and anything the game cannot hold is refused with a toast that says why.
+A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs when the game has answered.
+The native side owns every rule (`save_editor/gear.rs`).
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_gear_ability(slot, index, ability[, done])` | Puts auto-ability `ability` (0x8000..0x8fff, from `valid_ability_ids` for the piece's type) into ability slot `index` (1..4) of equipment slot `slot` (0..199). Refused for an empty equipment slot, an id the type does not take, or an `index` beyond the piece's slot count. An edit to a piece a character wears rebuilds that wearer's derived stats the game's way (`MsSetSaveParam`), so they change at once. `result` has `slot`, `name_record` (the game's name lookup), `index`, `ability_before`, `ability_after`, `changed`, `wearers`, `rebuilt`. |
+| `ffxu.cheats.save_clear_gear_ability(slot, index[, done])` | Empties ability slot `index` of equipment slot `slot`. Refused when the slot is already empty or beyond the piece's slot count. `result` has `slot`, `name_record`, `index`, `changed`, `wearers`, `rebuilt`. |
+| `ffxu.cheats.save_set_gear_slots(slot, slots[, done])` | Sets the piece's ability slot count to `slots` (1..4), never fewer than the auto-abilities it holds (the game's own rule). `result` has `slot`, `name_record`, `slots_before`, `slots_after`, `used`, `changed`, `wearers`, `rebuilt`. |
+
+No piece is created or deleted: the gear edits change what is already in the save, exact bytes at a time.
+
+The bundled **Save Editor** mod's **Equipment & Auto-Abilities** section is built on these calls (under "The bundled
+mod: Save Editor").
+
+Tests: EditMode `SaveEditorGearTests` (the API 43 gate, the read-only gear tables, the typed edit queue and its
+answers, refusal toasts, the bundled mod's gear section and window) and `SaveEditorTests`; native rule tests in
+`save_editor/gear.rs` (every write's exact bytes, the type's valid list from the game's kaizou table, slot-count and
+empty-slot refusals, the wearer rebuild on the developers' saves). Live:
+`--selftest-save-editor-gear --devsave=108 --mods` opens the window from Esc › Mods, lists the save's gear, adds a
+valid weapon auto-ability to Tidus's equipped weapon (the first candidate that moves the wearer's held stats: the
+rebuild at work), saves in game, reloads and checks that the ability and the stats stayed.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2335,6 +2381,16 @@ end)
   census; `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu
   party update, Kimahri Ronso Rage unlock -> save/reload -> battle Overdrive list -> lock, and Omega Ruins minigame +
   fixed chest open/reset/reload and save+reload persistence.
+- EditMode `SaveEditorGearTests` & native `save_editor::gear` tests (API 43, lane B499): API 42 isolation for
+  `ffxu.save.gear` and the three gear cheats (an older mod sees none); the read-only gear tables (nil with no game,
+  rows with the game's own names, `equipped_by` `nil` or a character, `valid_ability_ids`); the typed edit queue and
+  its answers (set/clear/slot-count `done` callbacks and toasts, bad arguments refused); the native refusals and their
+  short toasts (an id the type does not take, a slot beyond the piece's count, a slot count below the abilities
+  present); the bundled mod's gear section locked while cheat mods are off and its gear window's list and edit views
+  (cards, ability-slot tabs, Clear, valid-ability cards, the slot-count strip); native rule tests for the kaizou
+  table's valid lists, every write's exact bytes, and the wearer's stat rebuild (`MsSetSaveParam`) on the developers'
+  saves; `--selftest-save-editor-gear --devsave=108 --mods` verifies the gear list, a valid weapon auto-ability added
+  to Tidus's equipped weapon with the wearer's stats moving, and save+reload persistence.
 - EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
