@@ -241,6 +241,10 @@ Numbers (developer save 82, the census above, before the fix). The chooser's c00
 of model 1 among them (1613 triangles on bones 39, 40, 48 and 84): one arm outside the coat and one inside. Wedding
 Yuna (c121 standing in for c002): the feather spray is chain `Cloth.0`, 3 links, authored 91 degrees off straight
 down; the chooser hung it at 21 degrees, through her back, while the 6 skirt and veil chains (authored 0) hung right.
+After the fix the same two lines read (chooser, then the field's character): Auron's 5 submeshes of model 1 cut,
+as the field's Auron in the room has them (`hidden 1 applied 1`); the feather spray at 89 degrees in the chooser
+and 90 in the field; `Cloth.1` to `Cloth.6` at 104, 11, 13, 8, 12 and 7 degrees in the chooser, at 107, 8,
+12, 8, 12 and 6 in the field.
  A model on its own skeleton keeps
 the hang rule: the field moves those chains with the game's cloth, which does not run for a menu figure.
 
