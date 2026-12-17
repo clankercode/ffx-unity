@@ -1279,5 +1279,29 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             Assert.That(src, Does.Not.Contain("o.ndc"),
                 "the fog shader must not write an ndc varying — projection-derived ndcs are y-mirrored on render targets");
         }
+
+        private static string FogShaderCode()
+        {
+            // the shader's code without comments or whitespace, so a pin on its formula survives reformatting
+            var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources/MapFog.shader"));
+            src = System.Text.RegularExpressions.Regex.Replace(src, @"//[^\n]*", "");
+            return System.Text.RegularExpressions.Regex.Replace(src, @"\s+", "");
+        }
+
+        [Test]
+        public void FogShaderNdcFormulaIsTheSharedOneWhateverTheLayout()
+        {
+            // Review (B501): the source pin is only as good as its tolerance. The ndc formula must be the one
+            // FogGroundNdc computes — (SV_POSITION - viewport origin) / viewport size * 2 - 1 on both axes — read
+            // off the shader with whitespace and comments removed, so a re-indent or a wrapped line keeps it green
+            // and only a real change of formula (a projection-derived ndc, a dropped viewport term, a y flip) fails.
+            var code = FogShaderCode();
+            Assert.That(code, Does.Contain("2*(i.clip.x-_MapViewport.x)/_MapViewport.z-1"),
+                "ndc.x must be FogGroundNdc's formula on SV_POSITION");
+            Assert.That(code, Does.Contain("2*(i.clip.y-_MapViewport.y)/_MapViewport.w-1"),
+                "ndc.y must be FogGroundNdc's formula on SV_POSITION, unflipped (the GPU projection already carries the flip)");
+            Assert.That(code, Does.Not.Contain("noperspective"));
+            Assert.That(code, Does.Not.Contain("o.ndc"));
+        }
     }
 }
