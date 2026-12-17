@@ -99,10 +99,8 @@ namespace FFXU.Modding
             internal string CachedUpperSrc, CachedUpper;
             internal float MeasuredWidth;
             internal float SuffixMeasuredWidth;
-            // Lane B494: the watermark warm-up's cached forms of the text, the font its missing characters are for,
-            // and the characters that font's own file lacks (never tried again until the font changes)
+            // Lane B494: the watermark warm-up's cached upper- and lower-case forms of the text
             internal string WarmUpperSrc, WarmUpper, WarmLowerSrc, WarmLower;
-            internal string WarmFont, WarmMissing = string.Empty;
         }
 
         private sealed class GradSlice

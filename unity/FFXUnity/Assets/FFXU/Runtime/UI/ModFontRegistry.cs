@@ -147,6 +147,7 @@ namespace FFXU.Runtime.UI
             }
             WatermarkByResource.Clear();
             WatermarkWarm.Clear();
+            WatermarkMissing.Clear();
             WatermarkCharactersAddedOnDraw = 0;
             WatermarkCharactersAddedByWarm = 0;
             WatermarkWarmSlices = 0;
@@ -195,25 +196,41 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B494: managed bytes allocated while the last watermark font asset was made (-1: not measurable).</summary>
         public static long WatermarkAssetCreateBytes { get; private set; } = AllocCounter.Unavailable;
 
+        private static string WarmKey(string name) => ResourceName(string.IsNullOrEmpty(name) ? "default" : name) ?? "Lato-Regular";
+
+        // Characters a watermark font asset was asked for and could not take (its file has no glyph for them; a
+        // fallback font draws them). Remembered so that each is tried once: Font.HasCharacter is no guide here (it
+        // answers yes for characters the asset then refuses).
+        private static readonly Dictionary<string, HashSet<uint>> WatermarkMissing = new Dictionary<string, HashSet<uint>>(StringComparer.Ordinal);
+
+        private static bool HasOrLacks(string key, FontAsset asset, char c)
+        {
+            return asset.characterLookupTable.ContainsKey(c)
+                || (WatermarkMissing.TryGetValue(key, out var missing) && missing.Contains(c));
+        }
+
+        private static void NoteMissing(string key, char c)
+        {
+            if (!WatermarkMissing.TryGetValue(key, out var missing)) WatermarkMissing[key] = missing = new HashSet<uint>();
+            missing.Add(c);
+        }
+
         /// <summary>
         /// Lane B494: true when <paramref name="name"/>'s watermark font asset has a character for <paramref name="c"/>
-        /// in its table already, or could never have one (a control character, or one its own font file lacks: the
-        /// fallback fonts draw those). So true means "nothing to warm for this character".
+        /// in its table already, or was shown unable to take it (or it is a control character): nothing to warm for it.
         /// </summary>
         public static bool WatermarkCharacterReady(string name, char c)
         {
             if (char.IsControl(c)) return true;
             var asset = ResolveWatermarkAsset(name);
             if (asset == null) return true;
-            var font = asset.sourceFontFile;
-            if (font == null || !font.HasCharacter(c)) return true;
-            return asset.characterLookupTable.ContainsKey(c);
+            return HasOrLacks(WarmKey(name), asset, c);
         }
 
         /// <summary>
         /// Lane B494: true when every character of <paramref name="text"/> is in <paramref name="name"/>'s watermark font
-        /// asset's character table, or can never be there (see <see cref="WatermarkCharacterReady"/>): the asset is warm
-        /// for this text, and no draw of it will add a glyph.
+        /// asset's character table, or the asset was shown unable to take it (see <see cref="WatermarkCharacterReady"/>):
+        /// the asset is warm for this text, and no draw of it will add a glyph.
         /// </summary>
         public static bool WatermarkHasCharacters(string name, string text)
         {
@@ -225,27 +242,26 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Lane B494: adds <paramref name="c"/> to <paramref name="name"/>'s watermark font asset (making its glyph in
-        /// the 1024x1024 atlas). Returns false when the font has no glyph for it or it could not be added.
+        /// the 1024x1024 atlas). False when the asset has it already, or when it could not take it (it is then
+        /// remembered, and not asked for again while the cache lasts).
         /// </summary>
         public static bool AddWatermarkCharacter(string name, char c, bool onDraw = false)
         {
             if (char.IsControl(c)) return false;
             var asset = ResolveWatermarkAsset(name);
             if (asset == null || asset.atlasPopulationMode != AtlasPopulationMode.Dynamic) return false;
-            var table = asset.characterLookupTable;
-            if (table.ContainsKey(c)) return false; // there already: nothing was added
-            var font = asset.sourceFontFile;
-            if (font == null || !font.HasCharacter(c)) return false;
+            string key = WarmKey(name);
+            if (HasOrLacks(key, asset, c)) return false; // there already, or known not to come: nothing was added
             long t0 = Stopwatch.GetTimestamp();
             asset.TryAddCharacters(c.ToString());
-            if (!table.ContainsKey(c)) return false;
+            if (!asset.characterLookupTable.ContainsKey(c)) { NoteMissing(key, c); return false; }
             NoteWatermarkAdded(name, 1, t0, onDraw);
             return true;
         }
 
         /// <summary>
         /// Lane B494: adds to <paramref name="name"/>'s watermark font asset every character of <paramref name="text"/>
-        /// it lacks and could have (at most <paramref name="maxCharacters"/> when that is above zero), and returns how
+        /// it lacks and can take (at most <paramref name="maxCharacters"/> when that is above zero), and returns how
         /// many it added. The draw path calls it with <paramref name="onDraw"/> set when a watermark's font or text is
         /// new to its label, so a warm font costs one table lookup a character.
         /// </summary>
@@ -254,16 +270,16 @@ namespace FFXU.Runtime.UI
             if (string.IsNullOrEmpty(text)) return 0;
             var asset = ResolveWatermarkAsset(name);
             if (asset == null || asset.atlasPopulationMode != AtlasPopulationMode.Dynamic) return 0;
-            var font = asset.sourceFontFile;
+            string key = WarmKey(name);
             var table = asset.characterLookupTable;
             long t0 = Stopwatch.GetTimestamp();
             int added = 0;
             for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
-                if (table.ContainsKey(c) || char.IsControl(c) || font == null || !font.HasCharacter(c)) continue;
+                if (char.IsControl(c) || HasOrLacks(key, asset, c)) continue;
                 asset.TryAddCharacters(c.ToString());
-                if (!table.ContainsKey(c)) continue;
+                if (!table.ContainsKey(c)) { NoteMissing(key, c); continue; }
                 added++;
                 if (maxCharacters > 0 && added >= maxCharacters) break;
             }
