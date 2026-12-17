@@ -20,7 +20,8 @@ Usage:
 With FILTER: exit 0 it selects every changed test class, 1 it leaves any out (each listed as MISSED).
 Without: the list only. Exit 2 on a filter Unity could not read, an unknown base or git failing.
 
-Known limit: a test class that takes its tests from a base class is listed only when the base itself changed.
+Known limits: a test class that takes its tests from a base class is listed only when the base itself
+changed, and a partial one only by the parts that hold its test attributes (a part with only helpers is not).
 """
 from __future__ import annotations
 
