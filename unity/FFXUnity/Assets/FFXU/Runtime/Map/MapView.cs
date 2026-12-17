@@ -255,7 +255,8 @@ namespace FFXU.Runtime.RoomMap
             Instance = this;
             var args = Environment.GetCommandLineArgs();
             bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null || GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null;
+                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null
+                || GameSettings.Arg("map-fog-walls") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
