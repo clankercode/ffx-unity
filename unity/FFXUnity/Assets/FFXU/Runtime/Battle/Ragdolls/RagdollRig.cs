@@ -755,9 +755,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Sway.Turn = Sway.WasTurn = Quaternion.identity;
             Sway.Speed = hips.linearVelocity;
             Sway.Spin = hips.angularVelocity;
-            // lane B488: its share of a free root's turn with the rest of the body hanging from it, read in the pose it sleeps in
-            TurnShare = TurnShareOfRoot();
-            Sway.Share = TurnShare;
+             Sway.Share = TurnShare;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
@@ -825,27 +823,26 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         // ---- lane B488: the root's share of a free root's turn, and where its joints hold it --------------------------------
 
-        /// <summary>
-        /// Lane B488: how much of a free root's turn the root shows with the rest of the body hanging from it
-        /// (<see cref="RagdollSway.Share"/> while it is drawn swaying): read once, as the body falls asleep, in the pose it
-        /// sleeps in (<see cref="TurnShareOfRoot"/>). <see cref="RagdollSway.TurnShare"/> for a body that has none of its own.
+       /// <summary>
+        /// Lane B488: how much of a free root's turn the root shows while the body is drawn swaying (<see cref="RagdollSway.Share"/>):
+        /// <see cref="RagdollSway.TurnShare"/>, the test humanoid's, the same for every rig. Read per rig it followed the simulated
+        /// root no better: fitted to the float, three of the game's bodies gave 0.00, 1.00 and 1.00 (their limbs' own spin), and by
+        /// their own inertia (<see cref="TurnShareOfRoot"/>) 0.31, 0.46 and 1.16, with their roots 8.0, 3.1 and 26.4 degrees from
+        /// the simulated ones, sample by sample (RagdollSelfTest, --ragdoll-sway=sim).
         /// </summary>
         internal float TurnShare { get; private set; } = RagdollSway.TurnShare;
 
         /// <summary>The most bodies <see cref="TurnShareOfRoot"/> reads for (its work is on the stack).</summary>
         private const int TurnMost = 32;
 
-        /// <summary>
-        /// Lane B488: the share of a free root's turn the root shows with the rest of the body hanging from it. The water turns
-        /// the root as a free body (a change of spin a step, whatever its inertia: RagdollDirector.Float), and its children,
-        /// each hung from it at a joint it may turn about, hold it back. What it answers is its own inertia against the body's
-        /// as one articulated body (every body's inertia with those of the bodies under it added where they hang from it): the
-        /// mean of its answers to a turn about each axis. So it is the rig's own, not a number fitted to a look. In EditMode
-        /// the test humanoid's is 0.30; its simulated root's spin path over the 12 s after it settles is 0.29 of a free body's,
-        /// and a root drawn at 0.28 or 0.30 is 3 degrees from the simulated root's at a sample on average (at 0.60: 7.6, at
-        /// 1: 14.8). What the joints' limits take is another matter (<see cref="Held"/>). <see cref="RagdollSway.TurnShare"/>
-        /// for a body alone or broken, past <see cref="TurnMost"/> bodies, with nothing hanging from its root, or where the
-        /// answer is not a number in (0, 1.5]. Nothing on the heap.
+       /// <summary>
+        /// Lane B488, the self-test's comparison only (<c>--ragdoll-sway=sim</c>'s shadow sways): the share of a free root's turn
+        /// the root shows with the rest of the body hanging from it, by its own inertia: every child added where it hangs from its
+        /// parent (J A^-1 J^T at the joint, inverted, J^T K J into the parent's), the mean of the root's answers to a turn about
+        /// each axis. On the test humanoid 0.30 (its simulated root's spin path 0.29 of a free body's); on three of the game's
+        /// bodies 0.31, 0.46 and 1.16 in one pose and 0.89, 0.46 and 0.47 in another: not what their roots answer (<see cref="TurnShare"/>).
+        /// <see cref="RagdollSway.TurnShare"/> for a body alone or broken, past <see cref="TurnMost"/> bodies, with nothing hanging from
+        /// its root, or where the answer is not a number in (0, 1.5]. Nothing on the heap.
         /// </summary>
         internal float TurnShareOfRoot()
         {
@@ -998,41 +995,59 @@ namespace FFXU.Runtime.Battle.Ragdolls
             a[8] = (a0 * a4 - a1 * a3) / det;
         }
 
-        // ---- lane B488, --ragdoll-sway=sim only: the sway the body would be drawn by, beside the simulated body ----------------
+         // ---- lane B488, --ragdoll-sway=sim only: the sways the body would be drawn by, beside the simulated body -----------------
 
-        internal RagdollSway Shadow;
+        /// <summary>
+        /// Lane B488, the self-test's comparison only (<c>--ragdoll-sway=sim</c>): <see cref="Shadows"/> sways the body would be
+        /// drawn by had it fallen asleep, beside the body as it is simulated, each from the step it would have slept in: by the
+        /// share its own inertia gives (<see cref="TurnShareOfRoot"/>) at 0.28 (<see cref="RagdollSway.TurnShare"/>) and at 0.6.
+        /// Nothing in the game makes them.
+        /// </summary>
+        internal const int Shadows = 3;
+        internal RagdollSway[] Shadow = System.Array.Empty<RagdollSway>();
         private Quaternion[]? _shadowTurns;
         private Vector3 _shadowAt;
 
-        /// <summary>Lane B488: whether that sway has begun (only under <c>--ragdoll-sway=sim</c>, for the self-test).</summary>
-        internal bool ShadowOn => _shadowTurns != null;
+        /// <summary>Lane B488: whether they have begun (only under <c>--ragdoll-sway=sim</c>).</summary>
+        internal bool ShadowOn => Shadow.Length > 0;
 
-        /// <summary>Where it draws the root: turned, and placed.</summary>
-        internal Quaternion ShadowRoot => Shadow.Turn * _shadowTurns![0];
+        /// <summary>Lane B488: where the <paramref name="one"/>-th of them draws the root: turned, and placed.</summary>
+        internal Quaternion ShadowRoot(int one) => Shadow[one].Turn * _shadowTurns![0];
 
-        internal Vector3 ShadowHips => Shadow.Pivot + Shadow.Offset + Shadow.Turn * (_shadowAt - Shadow.Pivot);
+        internal Vector3 ShadowHips(int one)
+        {
+            var sway = Shadow[one];
+            return sway.Pivot + sway.Offset + sway.Turn * (_shadowAt - sway.Pivot);
+        }
 
-        /// <summary>Lane B488, <c>--ragdoll-sway=sim</c> only: the sway begins where the body is, as <see cref="Sleep"/> would begin it.</summary>
+        /// <summary>Lane B488, <c>--ragdoll-sway=sim</c> only: they begin where the body is, as <see cref="Sleep"/> would begin its own.</summary>
         internal void ShadowStart()
         {
             var hips = Parts[0].Body;
-            Shadow = new RagdollSway { Asleep = true, Pivot = hips.position, Speed = hips.linearVelocity, Spin = hips.angularVelocity, Turn = Quaternion.identity, Share = TurnShareOfRoot() };
+            float own = TurnShareOfRoot();
+            Shadow = new RagdollSway[Shadows];
+            for (int one = 0; one < Shadow.Length; one++)
+                Shadow[one] = new RagdollSway { Asleep = true, Pivot = hips.position, Speed = hips.linearVelocity, Spin = hips.angularVelocity, Turn = Quaternion.identity,
+                    Share = one == 0 ? own : one == 1 ? RagdollSway.TurnShare : .6f };
             _shadowAt = hips.position;
             if (_shadowTurns == null || _shadowTurns.Length != Parts.Length) _shadowTurns = new Quaternion[Parts.Length];
             for (int b = 0; b < Parts.Length; b++) _shadowTurns[b] = Parts[b].Body.rotation;
         }
 
-        /// <summary>Lane B488: one step of that sway, under the water as it would find the hips.</summary>
+        /// <summary>Lane B488: one step of each, under the water as it would find the hips.</summary>
         internal void ShadowStep(RagdollBody body, in RagdollMedium medium, float floor, double clock, RagdollWaves? waves, double now)
         {
-            var sway = Shadow;
-            var hips = ShadowHips;
-            if (RagdollDirector.Forces(body, this, in medium, hips.y - floor, sway.Speed.y, hips, clock, waves, now, out var push, out var tumble))
+            for (int one = 0; one < Shadow.Length; one++)
             {
-                sway.Advance(in medium, push, tumble, Size);
-                sway.Turn = Held(sway.Turn, _shadowTurns![0], _shadowTurns);
+                var sway = Shadow[one];
+                var hips = ShadowHips(one);
+                if (RagdollDirector.Forces(body, this, in medium, hips.y - floor, sway.Speed.y, hips, clock, waves, now, out var push, out var tumble))
+                {
+                    sway.Advance(in medium, push, tumble, Size);
+                    sway.Turn = Held(sway.Turn, _shadowTurns![0], _shadowTurns);
+                }
+                Shadow[one] = sway;
             }
-            Shadow = sway;
         }
 
         /// <summary>
