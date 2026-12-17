@@ -55,9 +55,9 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>
-        /// The mode drawn for <paramref name="asked"/>: Free always (the game is held anyway); Third and First give way to
-        /// the game's camera in battles, cutscenes and other scenes without the player's control, movies, menus, rooms
-        /// drawn in 2D and room changes, and with no leader to follow.
+        /// The mode drawn for <paramref name="asked"/>: Free always (drawn, though held only as FreeCamPause says);
+        /// Third and First give way to the game's camera in battles, cutscenes and other scenes without the player's
+        /// control, movies, menus, rooms drawn in 2D and room changes, and with no leader to follow.
         /// </summary>
         public static CameraMode Effective(CameraMode asked, in Scene s) => Effective(asked, s, false);
 
