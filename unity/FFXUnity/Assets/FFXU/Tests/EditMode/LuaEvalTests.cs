@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using FFXU.Modding;
@@ -92,14 +93,20 @@ namespace FFXU.Tests
             Assert.That(_services.Errors.Count, Is.EqualTo(0), "an eval error stops no mod and raises no toast");
 
             // The stop says where the loop is and the stack it was stopped on, like any other error.
-            var stopped = session.Run("local function spin() while true do end end\nspin()", 50, 1000);
+            var stopped = session.Run("local function spin() while true do end end\nlocal x = spin()\nreturn x", 50, 1000);
             Assert.That(stopped.Ok, Is.False);
             StringAssert.StartsWith("eval:(1,", stopped.Error, "the position of the loop");
             StringAssert.Contains("budget", stopped.Error);
             StringAssert.Contains("stack traceback:", stopped.Traceback);
-            Assert.That(Regex.Matches(stopped.Traceback, @"eval:\(1,\d+(?:-\d+)?\): in ").Count, Is.GreaterThanOrEqualTo(2),
-                "spin and the chunk: one line a frame");
+            string[] frames = Frames(stopped.Traceback);
+            Assert.That(frames.Length, Is.EqualTo(2), "spin and the chunk: one line a frame\n" + stopped.Traceback);
+            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function 'spin \(local\)'$", frames[0], "the loop's own frame, where the loop is");
+            StringAssert.IsMatch(@"^\teval:\(2,\d+(?:-\d+)?\): in main chunk$", frames[1], "the chunk, at its call");
         }
+
+        /// <summary>The frame lines of a traceback: those under "stack traceback:", a frame each.</summary>
+        private static string[] Frames(string traceback) =>
+            traceback.Split('\n').Where(l => l.StartsWith("\t", StringComparison.Ordinal) && l.Contains(" in ")).ToArray();
 
         // ---- multi-frame scripts ------------------------------------------------------------------------------------
 
@@ -304,6 +311,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AShortMemoryReadIsAnErrorNeverZeros()
+        {
+            // Whole or refused at every layer. The player's own read raises before it would come back short;
+            // a read function that does not has its short answer refused here, where the lane's head answered
+            // zeros for the bytes it did not get.
+            var shortRead = new EvalSession(Host(), new EvalMemory((_, length) => new byte[Math.Min(length, 2)]));
+            var r = shortRead.Run("return ffxu.dev.u32(0x400000) + ffxu.dev.u16(0x400000)", 200, 1000);
+            Assert.That(r.Ok, Is.False, "four bytes were asked for and two came back");
+            StringAssert.Contains("short (2 of 4 bytes)", r.Error);
+            Assert.That(r.ValueJson, Is.EqualTo("null"));
+
+            var whole = new EvalSession(Host(), new EvalMemory((_, length) => Enumerable.Range(0, length).Select(i => (byte)(i + 1)).ToArray()));
+            var ok = whole.Run("return ffxu.dev.u32(0x400000) .. ':' .. string.byte(ffxu.dev.bytes(0x400000, 3), 3)", 200, 1000);
+            Assert.That(ok.Ok, Is.True, ok.Error);
+            Assert.That(ok.ValueJson, Is.EqualTo("\"67305985:3\""), "a read of exactly the bytes asked for is data");
+        }
+
+        [Test]
         public void GameWithoutTheAskRefusesEvalMemory()
         {
             var quiet = new FFXU.Interop.FfxGame(allowDevBattleWin: false, allowDevEval: false);
@@ -386,7 +411,10 @@ namespace FFXU.Tests
             if (!EvalChannelFiles.Available) Assert.Ignore("the hardened channel calls need libc (Linux)");
             string link = Path.Combine(_dir, "resp-probe.json.tmp");
             Assert.That(MakeSymlink(Path.Combine(_dir, "not-there"), link), Is.EqualTo(0), "symlink(2) failed");
-            Assert.That(File.Exists(link), Is.False, "a dangling link is invisible to File.Exists");
+            Assert.That(SymlinkThere(link), Is.True, "the link is there and points at nothing");
+            Assert.That(File.Exists(Path.Combine(_dir, "not-there")), Is.False, "what it points at is not");
+            // (The player's runtime happens to answer File.Exists(link) true for a dangling link; a runtime that
+            // follows the link there answers false, and the removal must not depend on that answer.)
             LuaEvalFiles.TryDelete(link);
             Assert.That(SymlinkThere(link), Is.False, "the link itself goes: under a reply's temporary name it would turn that reply away for good");
 
@@ -444,17 +472,43 @@ namespace FFXU.Tests
             StringAssert.StartsWith("{\"ok\":false,\"error\":", json);
             StringAssert.Contains("\"traceback\":", json);
 
-            // The traceback is the Lua call stack the error was raised on (as debug.traceback prints
-            // it), not the message twice: one line a frame, the chunk included.
-            var nested = session.Run("local function inner() error('nested-boom') end\nlocal function outer() inner() end\nouter()", 2000, 5000);
+            // The traceback is the Lua call stack the error was raised on (as debug.traceback prints it),
+            // not the message twice: one line a frame, innermost first, the chunk included. A frame's line is
+            // where that frame is, then its name: the innermost frame at the error itself.
+            StringAssert.Contains("stack traceback:", boom.Traceback);
+            string[] boomFrames = Frames(boom.Traceback);
+            Assert.That(boomFrames.Length, Is.EqualTo(2), boom.Traceback);
+            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function 'error'$", boomFrames[0], "error itself, where it was called");
+            Assert.That(boomFrames[1], Is.EqualTo("\tin main chunk"), "a call as a statement leaves the chunk no position: named, not placed");
+
+            // The interpreter keeps a position for a lower frame when the instruction after its call has a
+            // source ref (a call in an assignment or a return): then the frame's line is the call's.
+            var nested = session.Run(
+                "local function inner() error('nested-boom') end\n" +
+                "local function outer()\n" +
+                "  local r = inner()\n" +
+                "  return r\n" +
+                "end\n" +
+                "local ok = outer()\n" +
+                "return ok", 2000, 5000);
             Assert.That(nested.Ok, Is.False);
             Assert.That(nested.Error, Does.StartWith("eval:(1,"), "the error says where it was raised");
             Assert.That(nested.Traceback, Does.StartWith(nested.Error), "the traceback starts with the error itself");
-            StringAssert.Contains("stack traceback:", nested.Traceback);
-            StringAssert.Contains("main chunk", nested.Traceback, "the chunk is a frame");
-            // (a location is "eval:(line,col)" or "eval:(line,col-col)" for an instruction that spans text)
-            Assert.That(Regex.Matches(nested.Traceback, @"eval:\(1,\d+(?:-\d+)?\): in ").Count, Is.GreaterThanOrEqualTo(3),
-                "inner, outer and the chunk: one line a frame");
+            string[] nestedFrames = Frames(nested.Traceback);
+            Assert.That(nestedFrames.Length, Is.EqualTo(4), nested.Traceback);
+            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function 'error'$", nestedFrames[0]);
+            Assert.That(nestedFrames[1], Is.EqualTo("\tin function 'inner (local)'"),
+                "inner called error as a statement: no position is kept for it, and none is made up");
+            StringAssert.IsMatch(@"^\teval:\(3,\d+(?:-\d+)?\): in function 'outer \(local\)'$", nestedFrames[2], "the line that called inner");
+            StringAssert.IsMatch(@"^\teval:\(6,\d+(?:-\d+)?\): in main chunk$", nestedFrames[3], "the line that called outer");
+
+            // A host function that raises is a frame like any other: by its Lua name, never by the name the
+            // C# compiler gave a nameless callback.
+            var refused = session.Run("ffxu.on('update', function() end)", 200, 1000);
+            Assert.That(refused.Ok, Is.False);
+            string[] refusedFrames = Frames(refused.Traceback);
+            Assert.That(refusedFrames.Length, Is.EqualTo(2), refused.Traceback);
+            StringAssert.IsMatch(@"^\teval:\(1,\d+(?:-\d+)?\): in function \(host\)$", refusedFrames[0], refused.Traceback);
 
             // Bounded like a reply's strings: a long message of the script's own and a deep stack stay small.
             var longError = session.Run("error(string.rep('x', 20000))", 2000, 5000);
@@ -464,7 +518,7 @@ namespace FFXU.Tests
             var deep = session.Run("local function f(n) if n == 0 then error('deep-boom') end return f(n - 1) end\nreturn f(200)", 2000, 5000);
             Assert.That(deep.Ok, Is.False);
             Assert.That(deep.Traceback.Length, Is.LessThanOrEqualTo(EvalSession.MaxTraceChars + 32));
-            Assert.That(Regex.Matches(deep.Traceback, @": in ").Count, Is.EqualTo(EvalSession.MaxTraceFrames), "exactly the cap's frames");
+            Assert.That(Frames(deep.Traceback).Length, Is.EqualTo(EvalSession.MaxTraceFrames), "exactly the cap's frames");
             StringAssert.Contains("more)", deep.Traceback, "the frames past the cap are counted, not listed");
         }
 
