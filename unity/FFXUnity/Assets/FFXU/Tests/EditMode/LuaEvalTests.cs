@@ -104,9 +104,13 @@ namespace FFXU.Tests
             StringAssert.IsMatch(@"^\teval:\(2,\d+(?:-\d+)?\): in main chunk$", frames[1], "the chunk, at its call");
         }
 
-        /// <summary>The frame lines of a traceback: those under "stack traceback:", a frame each.</summary>
+        /// <summary>
+        /// The frame lines of a traceback: those under "stack traceback:", a frame each (a frame that is only
+        /// named starts with "in" right after its tab; the "... (N more)" line is not a frame).
+        /// </summary>
         private static string[] Frames(string traceback) =>
-            traceback.Split('\n').Where(l => l.StartsWith("\t", StringComparison.Ordinal) && l.Contains(" in ")).ToArray();
+            traceback.Split('\n').SkipWhile(l => l != "stack traceback:").Skip(1)
+                .Where(l => l.StartsWith("\tin ", StringComparison.Ordinal)).ToArray();
 
         // ---- multi-frame scripts ------------------------------------------------------------------------------------
 
