@@ -6,7 +6,7 @@ above the one urn that is not the trap; the badge follows the urn's drawn head, 
 shown in any other battle (Evrae's airship fight and Evrae Altana included) or in the field.
 
 Enable it in Settings › Mods (with "Allow cheat mods" on). Its log lines name the live read: scene, pick, trap slot,
-real slot, right slot and outcome, once per change.
+real slot, right slot, hit_mask and outcome, once per change.
 
 ## The rule (from the game's own battle scripts)
 
@@ -22,9 +22,12 @@ storage 1: **pick** at `+0x24`, **outcome** at `+0x28`.
   `pick == 4`) and `m202` `e3` checks `pick == 0`: the matching urn (slot **20 + pick**) is the guaranteed Wrong!
   trap. The other urns give Bingo! 75% of the time (the real urn pays the rare prize table: Elixir / Stamina Tablet /
   Phoenix Down). A second hit on an urn already hit is always Wrong!.
-- **Right urn:** the real urn, slot 20, when `pick != 0`; when `pick == 0` the real urn itself is the trap, so copy
-  slot 21 is right. A pick outside 0..4, or no living urn at the chosen slot, shows nothing.
+- **Right urn:** the real urn, slot 20, when `pick != 0`; when `pick == 0` the real urn itself is the trap, so the
+  lowest living un-hit copy (21..24) is right. Once the right urn has been hit it is spent (a second hit is always
+  Wrong!): on `pick != 0` the badge clears and does not move to a copy (only the real urn pays the rare prize
+  table); on `pick == 0` it moves to the next un-hit copy. A pick outside 0..4, every non-trap urn already hit, or
+  no living right urn shows nothing.
 
-The mod uses mod API 46: `ffxu.state.magic_urn` (`known`, `scene`, `pick`, `outcome`, read-only) and the `magic_urn`
-event, which fires only when the read changes (see `docs/modding.md`). It is entirely event-driven: no `update` or
+The mod uses mod API 46: `ffxu.state.magic_urn` (`known`, `scene`, `pick`, `outcome`, `hit_mask`, read-only) and the
+`magic_urn` event, which fires only when the read changes (see `docs/modding.md`). It is entirely event-driven: no `update` or
 `frame` handler, so it costs 0 B of GC a frame while waiting.

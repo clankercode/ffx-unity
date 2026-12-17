@@ -745,12 +745,14 @@ namespace FFXU.Modding
         private bool _urnKnown;
         private uint _urnScene;
         private int _urnPick = -1, _urnOutcome = -1;
+        private uint _urnHitMask;
         private void MagicUrnEvent()
         {
             var u = _state;
             if (u.MagicUrnKnown == _urnKnown && u.MagicUrnScene == _urnScene && u.MagicUrnPick == _urnPick
-                && u.MagicUrnOutcome == _urnOutcome) return;
+                && u.MagicUrnOutcome == _urnOutcome && u.MagicUrnHitMask == _urnHitMask) return;
             _urnKnown = u.MagicUrnKnown; _urnScene = u.MagicUrnScene; _urnPick = u.MagicUrnPick; _urnOutcome = u.MagicUrnOutcome;
+            _urnHitMask = u.MagicUrnHitMask;
             _host.Fire(ModEvent.MagicUrn);
         }
 
@@ -1021,13 +1023,16 @@ namespace FFXU.Modding
                 _state.MagicUrnScene = urn.Scene;
                 _state.MagicUrnPick = urn.Pick;
                 _state.MagicUrnOutcome = urn.Outcome;
+                _state.MagicUrnHitMask = urn.HitMask;
             }
-            else if (_state.MagicUrnKnown || _state.MagicUrnScene != 0 || _state.MagicUrnPick != 0 || _state.MagicUrnOutcome != 0)
+            else if (_state.MagicUrnKnown || _state.MagicUrnScene != 0 || _state.MagicUrnPick != 0 || _state.MagicUrnOutcome != 0
+                || _state.MagicUrnHitMask != 0)
             {
                 _state.MagicUrnKnown = false;
                 _state.MagicUrnScene = 0;
                 _state.MagicUrnPick = 0;
                 _state.MagicUrnOutcome = 0;
+                _state.MagicUrnHitMask = 0;
             }
             Battlers(s);
             Motions(s);
