@@ -262,6 +262,7 @@ namespace FFXU.Modding
             switch (_mode)
             {
                 case "defaults": yield return RunDefaults(host); break;
+                case "editor": yield return RunEditor(host); break;
                 case "fallback-vanilla": yield return RunFallback(host, withMod: false); break;
                 case "fallback-mod": yield return RunFallback(host, withMod: true); break;
                 case "f4off": yield return RunF4Off(host); break;
@@ -380,6 +381,139 @@ namespace FFXU.Modding
 
             WriteTrace(actions);
             Finish(true, $"actions={actions.Count} drag=({boundBefore.Value.x:F0},{boundBefore.Value.y:F0})->({boundAfter.Value.x:F0},{boundAfter.Value.y:F0}) logLines={logLines} file={Path.GetFileName(latestLog)}");
+        }
+
+        // lane B464: the profile manager, the rule editor and the live rule-flow chart mid-battle —
+        // open them from the paused panel, edit the first rule, step a turn, check the chart lit it.
+        private IEnumerator RunEditor(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null) { Finish(false, "ModRuntime not active (pass --mods)"); yield break; }
+            var mod = rt.Host.Find("smart-autobattle");
+            if (mod == null || !mod.Running) { Finish(false, $"smart-autobattle not running: {mod?.Error ?? "missing"}"); yield break; }
+
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "pause");
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            double wStart = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && rt.DrawnTitle("smart-autobattle", "panel") == null && Time.realtimeSinceStartupAsDouble - wStart < 10.0)
+                yield return null;
+            if (rt.DrawnTitle("smart-autobattle", "panel") == null) { Finish(false, "panel window did not open"); yield break; }
+            yield return WaitFrames(8);
+
+            ModWindow? panel = null, manager = null, editorWin = null, flow = null;
+            foreach (var w in mod.OpenWindows)
+            {
+                if (w.Id == "panel") panel = w;
+                if (w.Id == "manager") manager = w;
+                if (w.Id == "editor") editorWin = w;
+                if (w.Id == "flow") flow = w;
+            }
+            if (panel == null) { Finish(false, "panel window object missing"); yield break; }
+            if (manager != null) { Finish(false, "the manager opened before its button was pressed"); yield break; }
+
+            int editorBtn = -1;
+            for (int i = 0; i < panel.Count; i++) if (panel.Items[i].Id == "editor") editorBtn = i;
+            if (editorBtn < 0) { Finish(false, "panel has no [Editor] button (id=editor)"); yield break; }
+            rt.Host.Click(panel, editorBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "manager") == null) { Finish(false, "manager window did not open"); yield break; }
+            yield return CapturePng("editor_manager_rem.png");
+
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            int editBtn = -1;
+            for (int i = 0; i < manager!.Count; i++) if (manager.Items[i].Id == "edit") editBtn = i;
+            rt.Host.Click(manager, editBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "editor") == null) { Finish(false, "editor window did not open"); yield break; }
+            yield return CapturePng("editor_rules_rem.png");
+
+            editorWin = null; foreach (var w in mod.OpenWindows) if (w.Id == "editor") editorWin = w;
+            int charBtn = -1;
+            for (int i = 0; i < editorWin!.Count; i++) if (editorWin.Items[i].Id == "f-character") charBtn = i;
+            if (charBtn < 0) { Finish(false, "editor has no character cycle button"); yield break; }
+            string profFile = Path.Combine(rt.Host.DataFolder ?? Path.Combine(Paths.Data, "mod-data"), "smart-autobattle", "profiles", "default.txt");
+            string before = File.Exists(profFile) ? File.ReadAllText(profFile) : "";
+            rt.Host.Click(editorWin, charBtn);
+            yield return WaitFrames(4);
+            string after = File.Exists(profFile) ? File.ReadAllText(profFile) : "";
+            if (after == before || !after.Contains("tidus"))
+            { Finish(false, "cycling the character did not reach the profile file"); yield break; }
+
+            // the chart: open it, step one turn while paused, and the taken rule's route must be lit
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            int flowBtn = -1;
+            for (int i = 0; i < manager!.Count; i++) if (manager.Items[i].Id == "flow") flowBtn = i;
+            rt.Host.Click(manager, flowBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "flow") == null) { Finish(false, "flow window did not open"); yield break; }
+
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+            yield return WaitFrames(12);
+            flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+            string[] path = Array.Empty<string>();
+            for (int i = 0; i < flow!.Count; i++)
+                if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+            if (path.Length < 2 || path[0] != "start")
+            { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
+            yield return CapturePng("editor_flow_rem.png");
+            // all three are open here: the stack still, after the cascade has stepped them apart. The name
+            // marks the screen size, so the 1920x1080 and 1280x720 runs keep both stills.
+            yield return CapturePng(Screen.width > 1280 ? "editor_stack_rem.png" : "editor_stack_rem_720.png");
+
+            // Close every editor window so the battle still shows the fight, then reopen the
+            // manager and step manager, rules, then flow for the Classic stills.
+            rt.Host.CloseByPlayer(flow);
+            rt.Host.CloseByPlayer(editorWin);
+            rt.Host.CloseByPlayer(manager!);
+            yield return WaitFrames(6);
+            if (rt.DrawnTitle("smart-autobattle", "flow") != null)
+            { Finish(false, "flow window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "editor") != null)
+            { Finish(false, "editor window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "manager") != null)
+            { Finish(false, "manager window did not close before the battle still"); yield break; }
+
+            // The battle, with the panel's Last line showing the rule that just fired. The three editor
+            // windows are shut so they do not cover the fight.
+            string last = "";
+            foreach (var w in mod.OpenWindows)
+                if (w.Id == "panel")
+                    for (int i = 0; i < w.Count; i++)
+                        if (w.Items[i].Id == "last") last = w.Items[i].Value ?? "";
+            if (last.Length == 0 || last == "—" || last == "-")
+            { Finish(false, "panel Last did not show the fired rule (" + last + ")"); yield break; }
+            yield return CapturePng("battle_rule_rem.png");
+
+            rt.Host.Click(panel, editorBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "manager") == null)
+            { Finish(false, "manager did not reopen after the battle still"); yield break; }
+
+            LiveLook.Set(true, "smart-autobattle");
+            yield return WaitFrames(8);
+            yield return CapturePng("editor_manager_cla.png");
+
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            if (manager == null) { Finish(false, "manager closed before the Classic stills"); yield break; }
+            editBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "edit") editBtn = i;
+            rt.Host.Click(manager, editBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "editor") == null)
+            { Finish(false, "editor window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_rules_cla.png");
+
+            flowBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "flow") flowBtn = i;
+            rt.Host.Click(manager, flowBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "flow") == null)
+            { Finish(false, "flow window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_flow_cla.png");
+            LiveLook.Set(false, "smart-autobattle");
+
+            Finish(true, $"manager+editor+flow ok; stepped route lit: {string.Join(">", path)}");
         }
 
         private IEnumerator RunFallback(GameHost host, bool withMod)
