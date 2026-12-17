@@ -478,9 +478,10 @@ namespace FFXU.Runtime
                         _bStep = BodyStep.Settled; _bSince = now;
                         break;
                     }
-                    if (now - _bSince > 90) { Finish(false, $"the KO'd member was not KO'd within 90 s ({PartyLine(s)}, {_hits} hit(s))"); return; }
+                    if (now - _bSince > 90) { Finish(false, $"the KO'd member was not KO'd within 90 s ({PartyLine(s)}, {_hits} hit(s), menu {_bMenuSeen}, "
+                        + $"window {m.BattleWindow:x} depth {m.BattleDepth} cursor {m.BattleCursor} target {m.BattleTarget.Open} panel {Ui.Instance?.Battle.PanelOpen} acting {BattleData.Shared.View.ActingActor})"); return; }
                     if (Ui.Instance is not { } ui) break;
-                    if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 1); _bNextTap = now + 0.45; } break; }
+                    if (s.Messages.Count > 0) { if (now >= _bNextTap) { host.TapUpdates(Confirm, 2); _bNextTap = now + 0.45; } break; }
                     if (m.BattleTarget.Open)
                     {
                         if (now - _bAimedAt > 1.5)
@@ -493,14 +494,13 @@ namespace FFXU.Runtime
                     if (!ui.Battle.PanelOpen || m.BattleWindow == 0 || m.BattleDepth != 0
                         || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
                     if (now < _bNextTap) break;
-                    int wanted = Row(m, "Attack"); if (wanted < 0) wanted = 0;
-                    int press = m.BattleCursor == wanted ? Confirm : m.BattleCursor < wanted ? Down : Up;
-                    string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
-                    bool settled = seen == _bMenuSeen;
+                    string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{ui.Battle.Commands.Cursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
+                    if (seen != _bMenuSeen) Debug.Log($"ffx selftest aeon-ko: body: KO menu after {_hits} hit(s): {seen} (actor {BattleData.Shared.View.List.Actor})");
                     _bMenuSeen = seen;
-                    _bNextTap = now + 0.6;
-                    if (press == Confirm && !settled) break;
-                    host.TapUpdates(press, 1);
+                    _bNextTap = now + 0.45;
+                    int press = ui.Battle.Commands.Cursor > 0 ? Up : Confirm;
+                    Debug.Log($"ffx selftest aeon-ko: body: KO press {press} at {seen}");
+                    host.TapUpdates(press, 2);
                     break;
                 }
                 case BodyStep.Settled:
@@ -619,7 +619,7 @@ namespace FFXU.Runtime
             else if (dismiss >= 0) press = m.BattleCursor < dismiss ? Down : m.BattleCursor > dismiss ? Up : Confirm;
             else if (m.BattleDepth == 0) press = m.BattleCursor != 0 ? Up : Right;
             else press = Cancel;
-            host.TapUpdates(press, 1);
+            host.TapUpdates(press, 2);
             _tapAt = s.Update;
             _dismissPresses++;
             _bDismissSeen = "";
