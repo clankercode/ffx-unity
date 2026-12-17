@@ -2676,6 +2676,16 @@ namespace FFXU.Runtime
             _walkSlot >= 0 && _actors.TryGetValue((ushort)_walkSlot, out var n) && n.ClothChains != null
                 ? n.ClothChains.LastMaxDrapeAngleDeg : -1f;
 
+        /// <summary>Lane B514 (for self-tests): mean deflection from hanging over the walker's draped links, and the links
+        /// the walk floor held up, in the last cloth tick.</summary>
+        internal float WalkerDrapeMeanDeg(out int floorContacts)
+        {
+            floorContacts = 0;
+            if (_walkSlot < 0 || !_actors.TryGetValue((ushort)_walkSlot, out var n) || n.ClothChains == null) return -1f;
+            floorContacts = n.ClothChains.LastFloorContacts;
+            return n.ClothChains.LastMeanDrapeAngleDeg;
+        }
+
         /// <summary>Lane B173 (for self-tests): largest cloth/hair chain deflection angle across active replacements.</summary>
         internal float MaxReplacementClothAngleDeg()
         {

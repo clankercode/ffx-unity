@@ -116,19 +116,33 @@ namespace FFXU.Modding
         // ---- waiting ----
 
         /// <summary>Asks for the room jump, again for up to 10 s while the game turns it down (a room still settling, a
-        /// script holding the field); fails with the game's reason.</summary>
+        /// script holding the field), and again (up to 4 times) when a queued jump has not left the room 8 s later (on
+        /// the airship, save 67, the cabin's own script sometimes drops it); fails with the game's reason.</summary>
         private IEnumerator Jump(GameHost host)
         {
             _waitOk = false;
+            int from = host.View.Current?.World.Map ?? -1;
             string why = "";
-            for (double end = Time.realtimeSinceStartupAsDouble + 10; ;)
+            for (int ask = 1; ask <= 4; ask++)
             {
-                if (host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { _waitOk = true; yield break; }
-                why = host.Game.LastError;
-                if (Time.realtimeSinceStartupAsDouble > end) break;
-                for (double next = Time.realtimeSinceStartupAsDouble + .25; Time.realtimeSinceStartupAsDouble < next;) yield return null;
+                bool queued = false;
+                for (double end = Time.realtimeSinceStartupAsDouble + 10; ;)
+                {
+                    if (host.Game!.RequestMapJump(_jumpMap, _jumpEntrance)) { queued = true; break; }
+                    why = host.Game.LastError;
+                    if (Time.realtimeSinceStartupAsDouble > end) break;
+                    for (double next = Time.realtimeSinceStartupAsDouble + .25; Time.realtimeSinceStartupAsDouble < next;) yield return null;
+                }
+                if (!queued) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
+                for (double end = Time.realtimeSinceStartupAsDouble + 8; Time.realtimeSinceStartupAsDouble < end;)
+                {
+                    // A view gone (the loading screen) or another room: the game is leaving.
+                    if (host.View.Current is not { } now || now.World.Map != from) { _waitOk = true; yield break; }
+                    yield return null;
+                }
+                Debug.Log($"ffx selftest walk-model: the jump to room {_jumpMap} was queued but room {from} did not change in 8 s (ask {ask})");
             }
-            Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}");
+            Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed");
         }
 
         /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
@@ -381,6 +395,8 @@ namespace FFXU.Modding
                 foreach (var (name, stick) in dirs)
                 {
                     var free = new List<float>(256); var blocked = new List<float>(256);
+                    var freeMean = new List<float>(256); var blockedMean = new List<float>(256);
+                    int floorFrames = 0;
                     float freeSpeed = 0f, travelled = 0f;
                     Vector3 last = Leader()?.Position ?? Vector3.zero;
                     double end = Time.realtimeSinceStartupAsDouble + 2.5;
@@ -398,7 +414,10 @@ namespace FFXU.Modding
                         freeSpeed = Mathf.Max(freeSpeed, speed);
                         float angle = world.WalkerDrapeAngleDeg();
                         if (angle < 0f) continue;
-                        if (freeSpeed > 0f && speed < freeSpeed * 0.15f) blocked.Add(angle); else free.Add(angle);
+                        float mean = world.WalkerDrapeMeanDeg(out int onFloor);
+                        if (onFloor > 0) floorFrames++;
+                        if (freeSpeed > 0f && speed < freeSpeed * 0.15f) { blocked.Add(angle); blockedMean.Add(mean); }
+                        else { free.Add(angle); freeMean.Add(mean); }
                     }
                     GameInput.SyntheticStick = Vector2.zero;
                     for (double still = Time.realtimeSinceStartupAsDouble + rest; Time.realtimeSinceStartupAsDouble < still;)
@@ -410,8 +429,9 @@ namespace FFXU.Modding
                     worstBlocked = Mathf.Max(worstBlocked, worst);
                     string line = string.Format(CultureInfo.InvariantCulture,
                         "wall {0}: travelled {1:0.0} units (top speed {2:0.0}/s); drape swing from hanging free frames {3} max {4:0.0} deg, "
-                        + "blocked frames {5} max {6:0.0} deg", name, travelled, freeSpeed, free.Count, free.Count > 0 ? Max(free) : 0f,
-                        blocked.Count, worst);
+                        + "blocked frames {5} max {6:0.0} deg; mean over the links free {7:0.0} deg, blocked {8:0.0} deg (p95 {9:0.0}); "
+                        + "frames on the floor {10}", name, travelled, freeSpeed, free.Count, free.Count > 0 ? Max(free) : 0f,
+                        blocked.Count, worst, Average(freeMean), Average(blockedMean), P95(blockedMean), floorFrames);
                     _lines.Add(line);
                     Debug.Log("ffx selftest walk-model: " + line);
                 }
@@ -436,6 +456,22 @@ namespace FFXU.Modding
             if (max > 0f && worstBlocked > max)
             { Finish(false, string.Join("; ", _lines) + $": a blocked frame swung {worstBlocked:0.0} deg (limit {max:0.0})"); yield break; }
             Finish(true, string.Join("; ", _lines));
+        }
+
+        private static float Average(List<float> values)
+        {
+            if (values.Count == 0) return 0f;
+            float sum = 0f;
+            foreach (float v in values) sum += v;
+            return sum / values.Count;
+        }
+
+        private static float P95(List<float> values)
+        {
+            if (values.Count == 0) return 0f;
+            var sorted = new List<float>(values);
+            sorted.Sort();
+            return sorted[Mathf.Min(sorted.Count - 1, (int)(sorted.Count * 0.95f))];
         }
 
         private static float Max(List<float> values)
