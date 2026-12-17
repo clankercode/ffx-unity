@@ -1,7 +1,7 @@
 // FFXU (lane B499, save-editor-3): live self-check for mod API 43 and the bundled save-editor mod's slice 3 section on
 // a developer save: the Equipment window over the field (the gear list, Tidus's equipped weapon's ability slots), a
-// valid weapon auto-ability added to a free slot of it (a candidate that moves the wearer's stats: strength, max HP or
-// HP change at once, the game's own rebuild), then saved in game, reloaded from that save and checked. Saves step
+// a valid weapon auto-ability set into a free slot of it (the first the native rules let in; weapon abilities do not
+// move field stats, so the check is the set itself, the game's stat rebuild staying sound, and save+reload). Saves step
 // stills for the lead.
 using System;
 using System.Collections;
@@ -193,7 +193,7 @@ namespace FFXU.Modding
             int index = FreeSlot(weapon);
             bool raised = false, replaced = false;
             int replacedAbility = 0;
-            if (index < 0 && slots0 < 4)
+            if (index <= 0 && slots0 < 4)
             {
                 lua.ClickTab(win, CountTabs(win), (slots0 + 1).ToString(CultureInfo.InvariantCulture));
                 yield return Wait(() => (int?)RowOf(Gear(host), slot)?["slots"] == slots0 + 1, 6.0);
@@ -203,7 +203,7 @@ namespace FFXU.Modding
                 Log($"slot count raised {slots0} -> {slots0 + 1} (all {used0} were filled)");
                 index = FreeSlot(RowOf(Gear(host), slot));
             }
-            if (index < 0)
+            if (index <= 0)
             {
                 index = slots0;
                 replacedAbility = (int)weapon["abilities"][slots0 - 1];
@@ -216,58 +216,48 @@ namespace FFXU.Modding
                 replaced = true;
                 if (!SlotEmpty(Gear(host), slot, index))
                 { Finish(false, $"ability slot {index} did not clear for the check"); yield break; }
-                Log($"ability slot {index} cleared ({Name(mods, replacedAbility)}) to make room: the check puts the new one there");
+                Log($"ability slot {index} cleared ({AbilityName(mods, replacedAbility)}) to make room: the check puts the new one there");
             }
             lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
             yield return WaitFrames(2);
             Log($"the free ability slot is {index} of {RowOf(Gear(host), slot)?["slots"]}");
 
             // 6. Candidates: the game's valid weapon abilities that are not already worn, the stat ones (+, %) first;
-            // set one into the free slot, keep the first that moves Tidus's held stats, clear the ones that do not.
+            // set the first that the native rules let into the free slot. No weapon ability moves field stats, so the
+            // acceptance test is the set itself plus the wearer's stats staying sound after save+reload.
             var candidates = new List<int>();
             foreach (int id in valid)
-                if (!worn.Contains(id) && (Name(mods, id).Contains("+") || Name(mods, id).Contains("%"))) candidates.Add(id);
+                if (!worn.Contains(id) && (AbilityName(mods, id).Contains("+") || AbilityName(mods, id).Contains("%"))) candidates.Add(id);
             foreach (int id in valid)
                 if (!worn.Contains(id) && !candidates.Contains(id)) candidates.Add(id);
             if (candidates.Count < 1) { Finish(false, "every valid weapon ability is already on the weapon"); yield break; }
-            string changed = "";
-            int ability = 0, strHeld = str0, maxHeld = max0, hpHeld = hp0;
+            int ability = 0;
             foreach (int id in candidates)
             {
                 int cards = AbilitiesCards(win);
-                int cardRow = CardRow(win, cards, Name(mods, id));
+                int cardRow = CardRow(win, cards, AbilityName(mods, id));
                 if (cardRow < 0) { Finish(false, $"the valid card for 0x{id:x4} is not on the window"); yield break; }
                 lua.ClickCard(win, cards, cardRow);
                 yield return Wait(() => AbilityAt(Gear(host), slot, index) == id
                     && (int?)RowOf(Gear(host), slot)?["used"] == used0 - (replaced ? 1 : 0) + 1, 8.0);
                 if (AbilityAt(Gear(host), slot, index) != id)
                 {
-                    Log($"0x{id:x4} '{Name(mods, id)}' did not take slot {index} (the native rules refused); next candidate");
+                    Log($"0x{id:x4} '{AbilityName(mods, id)}' did not take slot {index} (the native rules refused); next candidate");
                     continue;
                 }
-                var s1 = Stats(host, Chr);
-                int str1 = (int?)s1["strength"] ?? -1, max1 = (int?)s1["max_hp"] ?? -1, hp1 = (int?)s1["hp"] ?? -1;
-                if (str1 != str0 || max1 != max0 || hp1 != hp0)
-                {
-                    ability = id;
-                    changed = $"Strength {str0} -> {str1}, max HP {max0} -> {max1}, HP {hp0} -> {hp1}";
-                    strHeld = str1; maxHeld = max1; hpHeld = hp1;
-                    break;
-                }
-                Log($"0x{id:x4} '{Name(mods, id)}' did not move Tidus's stats; clearing slot {index} again");
-                int clear = ClearButton(win);
-                if (clear < 0) { Finish(false, "the edit view lost its Clear button mid-check"); yield break; }
-                lua.Click(win, clear);
-                yield return Wait(() => SlotEmpty(Gear(host), slot, index)
-                    && (int?)RowOf(Gear(host), slot)?["used"] == used0 - (replaced ? 1 : 0), 8.0);
-                win = mods.Window(ModId, WindowId);
-                if (win == null || SlotTabs(win) < 0) { Finish(false, "the edit view closed mid-check"); yield break; }
+                ability = id;
+                break;
             }
             if (ability == 0)
-            { Finish(false, $"none of {candidates.Count} valid weapon abilities moved Tidus's stats"); yield break; }
+            { Finish(false, $"none of {candidates.Count} valid weapon abilities took ability slot {index}"); yield break; }
             yield return WaitFrames(8);
             yield return Shot("05-ability-set");
-            Log($"'{Name(mods, ability)}' (0x{ability:x4}) set in slot {index} of '{weaponName}': {changed}");
+            var s1 = Stats(host, Chr);
+            int strHeld = (int?)s1["strength"] ?? -1, maxHeld = (int?)s1["max_hp"] ?? -1, hpHeld = (int?)s1["hp"] ?? -1;
+            if (strHeld < 0 || maxHeld < 0 || hpHeld < 1)
+            { Finish(false, "Tidus's held stats are unreadable after the edit"); yield break; }
+            Log($"'{AbilityName(mods, ability)}' (0x{ability:x4}) set in slot {index} of '{weaponName}';"
+                + $" Tidus's stats as the game holds them: HP {hpHeld}/{maxHeld}, Strength {strHeld}");
 
             // 7. Save in game, reload that save: the ability and the wearer's stats are as left.
             yield return Wait(() => host.Game.SaveAvailability == 1 && !ui.SaveBusy, 8.0);
@@ -291,7 +281,6 @@ namespace FFXU.Modding
             bool abilityEnd = endWord == ability;
             Log($"after save+reload: '{weaponName}' slot {index} holds 0x{endWord:x4} (set 0x{ability:x4}),"
                 + $" {end?["used"]}/{end?["slots"]} ability slots used"
-                + $" {end?["used"]}/{end?["slots"]} ability slots used"
                 + $"{(raised ? $" (raised from {slots0})" : "")}, record {(long?)end?["name_record"]} (was {record0});"
                 + $" Tidus HP {hpEnd}/{maxEnd} (was {hpHeld}/{maxHeld}), Strength {strEnd} (was {strHeld})");
             if (!abilityEnd || (long?)end?["name_record"] != record0 || strEnd != strHeld || maxEnd != maxHeld || hpEnd != hpHeld)
@@ -308,21 +297,21 @@ namespace FFXU.Modding
                     lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
                     yield return WaitFrames(2);
                     int cards = AbilitiesCards(win);
-                    int cardRow = CardRow(win, cards, Name(mods, replacedAbility));
+                    int cardRow = CardRow(win, cards, AbilityName(mods, replacedAbility));
                     if (cardRow >= 0)
                     {
                         lua.ClickCard(win, cards, cardRow);
                         yield return Wait(() => AbilityAt(Gear(host), slot, index) == replacedAbility, 8.0);
-                        Log($"worn 0x{replacedAbility:x4} '{Name(mods, replacedAbility)}' put back in slot {index}");
+                        Log($"worn 0x{replacedAbility:x4} '{AbilityName(mods, replacedAbility)}' put back in slot {index}");
                         if (AbilityAt(Gear(host), slot, index) != replacedAbility)
                         { Finish(false, $"0x{replacedAbility:x4} was not put back"); yield break; }
                     }
                 }
             }
             UserSettings.Current.AllowCheatMods = savedAllow;
-            Finish(true, $"'{Name(mods, ability)}' (0x{ability:x4}) set in ability slot {index} of Tidus's '{weaponName}'"
-                + (replaced ? $" (replaced '{Name(mods, replacedAbility)}' in place)" : (raised ? $" (slot count raised {slots0} -> {slots0 + 1})" : ""))
-                + $": {changed}; save+reload kept it with the wearer's stats");
+            Finish(true, $"'{AbilityName(mods, ability)}' (0x{ability:x4}) set in ability slot {index} of Tidus's '{weaponName}'"
+                + (replaced ? $" (replaced '{AbilityName(mods, replacedAbility)}' in place)" : (raised ? $" (slot count raised {slots0} -> {slots0 + 1})" : ""))
+                + ": save+reload kept it with the wearer's stats");
         }
 
         // ---- reads and lookups ----------------------------------------------------------------------------------------------------
@@ -391,16 +380,18 @@ namespace FFXU.Modding
             return ids;
         }
 
-        private static string Name(ModRuntime mods, int id)
+        /// <summary>The auto-ability's name as the mod shows it: the command-name resolver (the same one
+        /// Api43's ability_names map and toasts use), or hex — item_name does not take 0x8000-based ids.</summary>
+        private static string AbilityName(ModRuntime mods, int id)
         {
-            string name = mods.ItemName((uint)id);
+            string name = mods.ResolveCommandName(id);
             return string.IsNullOrEmpty(name) ? $"0x{id:x4}" : name;
         }
 
         private static string Names(ModRuntime mods, List<int> ids)
         {
             var parts = new List<string>();
-            foreach (int id in ids) parts.Add($"0x{id:x4} '{Name(mods, id)}'");
+            foreach (int id in ids) parts.Add($"0x{id:x4} '{AbilityName(mods, id)}'");
             return parts.Count > 0 ? string.Join(", ", parts) : "none";
         }
 
@@ -446,12 +437,12 @@ namespace FFXU.Modding
             return -1;
         }
 
-        /// <summary>The edit view's valid-abilities cards (the second cards strip: the list has one), or -1.</summary>
+        /// <summary>The edit view's valid-abilities cards, or -1. The edit view rebuilds the window's items, so its
+        /// only cards strip is the valid-abilities one (the list view's strip is gone while the edit view shows).</summary>
         private static int AbilitiesCards(ModWindow w)
         {
-            int seen = 0;
             for (int i = 0; i < w.Items.Count; i++)
-                if (w.Items[i].Kind == ModItemKind.Cards && seen++ == 1) return i;
+                if (w.Items[i].Kind == ModItemKind.Cards) return i;
             return -1;
         }
 
