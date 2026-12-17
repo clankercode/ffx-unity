@@ -10,12 +10,14 @@ using FFXU.Runtime.Cameras;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// <c>--selftest-battle-free-camera --devsave=7 --battle=6,0,0 --assume-focus</c> (the flag turns the battle camera
-    /// controls and the battle free camera on for the run). Once the battle waits for a command:
+    /// controls on for the run; since lane B528 that is all the free camera in a battle needs). Once the battle waits
+    /// for a command:
     /// <list type="number">
     /// <item>with <c>--free-camera-cost=SECONDS</c>: the main thread's work with the option off, on (controls off) and
     /// off again, the same battle waiting;</item>
@@ -25,9 +27,12 @@ namespace FFXU.Runtime.UI.Battle
     /// <item>F again: the controls off, the camera stays where it was left, no toast, the input back, the bar says
     /// "free";</item>
     /// <item>the battle's menu opens (confirm) and closes (cancel) under the free camera;</item>
-    /// <item>Auto on the bar: back to the game's cameras.</item>
+    /// <item>Auto on the bar: back to the game's cameras;</item>
+    /// <item>lane B528: the bar's Free button toggles exactly as F does (lit while on), a refused F with the
+    /// controls off toasts the setting's name, and shots of the bar lit/unlit in this look.</item>
     /// </list>
     /// <c>--camera-shots=DIR</c> saves the toast, the moved camera and the bar's "free" (looked at by the lane).
+    /// Lane B528: also the bar open with Free lit and unlit (<c>bar-free-lit</c>/<c>bar-free-unlit</c>).
     /// </summary>
     internal sealed class BattleFreeCameraSelfTest : MonoBehaviour
     {
@@ -240,6 +245,43 @@ namespace FFXU.Runtime.UI.Battle
             Verdict(modes.Drawn == CameraMode.Game && bar.Indicator != BattleCameraBar.FreeIndicator,
                 $"Auto gave the camera back to the battle ('{bar.Indicator}')");
             if (_finish) yield break;
+
+            // ---- lane B528: the bar's Free button (lit/unlit shots) and the refused-F toast ----
+            // Fix (lead 1): CaptureScreenshot lands at the end of the frame it is called in, so the
+            // unlit shot must not be followed in the same frame by ToggleFree: yield a frame first,
+            // and assert the button is really unlit (no cam-on) before the shot.
+            bar.OpenBar(true);
+            yield return new WaitForSecondsRealtime(0.4f);
+            yield return null;
+            var freeBtn = bar.Tool.Q<Button>("battle-cameras-free");
+            // (the bar's buttons never take UI Toolkit's focus: a focused one is clicked again by the confirm key)
+            Verdict(freeBtn != null && !freeBtn.focusable && !freeBtn.ClassListContains("cam-on")
+                && modes.Drawn == CameraMode.Game && bar.Indicator != BattleCameraBar.FreeIndicator,
+                $"the bar: Free button present ({freeBtn != null}), takes no focus ({freeBtn is { focusable: false }}), unlit ({freeBtn != null && !freeBtn.ClassListContains("cam-on")})");
+            if (_finish) yield break;
+            Shot("bar-free-unlit");
+            yield return null;
+            bar.ToggleFree();
+            yield return Until(() => modes.BattleFree && modes.BattleControl, "the bar's Free button: controls on", StallSeconds);
+            if (_finish) yield break;
+            yield return new WaitForSecondsRealtime(0.4f);
+            yield return null;
+            Shot("bar-free-lit");
+            yield return null;
+            Verdict(freeBtn != null && freeBtn.ClassListContains("cam-on")
+                && modes.Drawn == CameraMode.Free && !Host.Game!.IsPaused,
+                $"the bar's Free button: controls on, lit ({freeBtn?.ClassListContains("cam-on")}), Free drawn, battle not held");
+            if (_finish) yield break;
+            bar.ToggleFree();
+            yield return Until(() => modes.BattleFree && !modes.BattleControl, "the bar's Free button again: controls off", StallSeconds);
+            if (_finish) yield break;
+            Verdict(!GameInput.HoldAll && modes.Drawn == CameraMode.Free,
+                "the bar's Free button again: controls off, camera stays");
+            if (_finish) yield break;
+            bar.Step(Host.Game, 0);
+            yield return Until(() => !modes.BattleFree && modes.Drawn == CameraMode.Game, "Auto again: back to the game's cameras", StallSeconds);
+            if (_finish) yield break;
+
             Finish(true, "F on/off, W moved, the camera stayed, the menu opened and closed, Auto went back");
         }
 

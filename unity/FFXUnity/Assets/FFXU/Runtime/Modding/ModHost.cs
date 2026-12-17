@@ -678,6 +678,7 @@ end";
             if (m.Manifest.Api >= 38) Api38(m, ffxu); // lane B483 (walk-model-mod)
             // API 48 (lane B464): the "flow" window item needs nothing registered here; it is gated where a
             // window's items are read (ModHost.Api48.cs), as the table item (API 35) is.
+            if (m.Manifest.Api >= 49) Api49(m, ffxu); // lane B400 (completionist: 47 B518, 48 B464; 39-46 are other lanes')
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1141,6 +1142,7 @@ end";
             StopApi35(m); // lane B422
             StopApi37(m); // lane B436
             StopApi38(m); // lane B483
+            StopApi49(m); // lane B400 (completionist)
             StopApi41(m); // lane B473
             StopApi50(m); // lane B506
             m.Running = false;

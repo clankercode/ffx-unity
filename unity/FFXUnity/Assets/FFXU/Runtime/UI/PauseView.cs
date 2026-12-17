@@ -1272,6 +1272,9 @@ namespace FFXU.Runtime.UI
         internal static readonly Vector2 ShellMax = new Vector2(0.96f, 0.94f);
         internal Rect ShellForTest => Shell(_box.ClassListContains("pc-shell-compact"), ScaledBox.Grow());
         internal VisualElement BoxForTest => _box;
+        /// <summary>Lane B400: the shell's × close button, for the completionist self-test's no-cover check (a mod
+        /// window must never sit over it).</summary>
+        internal VisualElement ShellCloseForTest => _shell?.CloseButton;
 
         /// <summary>Lane B280: the box for a page at <paramref name="grow"/> (<see cref="ScaledBox"/>): below 100% it
         /// keeps its size at 100% in panel units, so the menu shrinks as one; above, it grows with its rows up to

@@ -11,12 +11,14 @@ mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original soundtrack s
 mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_completion_navmap
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)
 mod enemy_editor; // lane B134 (enemy-editor)
 mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)
+mod entry; // lane B512 (battle-entry-effect)
 pub(crate) mod diagnostics;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
