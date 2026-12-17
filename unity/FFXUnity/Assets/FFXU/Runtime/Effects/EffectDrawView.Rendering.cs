@@ -180,7 +180,12 @@ namespace FFXU.Runtime.Effects
             Rwtt.Release(clearState);
         }
         internal static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
+        // lane B271 (developer flag): --fx-skip=TEXT leaves out every draw whose texture name contains TEXT
         private static readonly string? FxSkip = GameSettings.Arg("fx-skip") is { Length: > 0 } s ? s : null;
+        /// <summary>Lane B503 (DecalFlickerSelfTest): the contrast probe holds every effect draw back for one
+        /// frame to get a wall-alone picture at the same pose — <c>fx-skip</c>'s all-draws form, set per frame
+        /// by the selftest around a grab.</summary>
+        internal static bool TestHide;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
@@ -540,7 +545,7 @@ namespace FFXU.Runtime.Effects
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0 && !state.Write) continue;
                 // lane B271 (developer flag): --fx-skip=TEXT leaves out every draw whose texture name contains TEXT
-                if (FxSkip != null && d.Texture != null && d.Texture.Contains(FxSkip)) continue;
+                if (TestHide || (FxSkip != null && d.Texture != null && d.Texture.Contains(FxSkip))) continue;
                 bool rwttDraw = d.Texture == RwttTextureName && state.Textured;
                 if (rwttDraw && !polledRwtt) { polledRwtt = true; Rwtt.Poll(); }
                 int first = used;

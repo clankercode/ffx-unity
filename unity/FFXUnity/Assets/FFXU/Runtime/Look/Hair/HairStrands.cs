@@ -95,6 +95,25 @@ namespace FFXU.Runtime.Looks.Hair
         /// at the back and sides; a lock rooted on the crown runs down the skull and folds into it when it hangs.</summary>
         internal const float MaxRootLift = .5f;
 
+        /// <summary>A hair vertex whose four B185 weights (UV4.xy, UV5.xy) sum below this is held still: a pin.</summary>
+        internal const float OwnHairPinWeight = 1e-4f;
+
+        /// <summary>
+        /// Lane B514: strands from a model's own hair slots (no cloth sheet, so no pin rows in the vertex colours). The
+        /// vertices B185 holds still (all four weights zero: the scalp and the pinned roots) are the pins; the same
+        /// filters as <see cref="Solve"/> keep only locks that hang off the head. Null when none hang. The FFX-2
+        /// wedding Yuna (c121) has her nape and side locks in the hair mesh itself; the game's c043 has them on a sheet.
+        /// </summary>
+        internal static HairStrandSet? SolveOwnHair(LoopSubdivider.SubdividedMeshData data, IEnumerable<int> slots,
+            float headRadius, Vector3 headCenter)
+        {
+            var uv4 = data.Uvs[4];
+            var uv5 = data.Uvs[5];
+            if (uv4 == null || uv5 == null || uv4.Length != data.Vertices.Length || uv5.Length != data.Vertices.Length) return null;
+            return Solve(data, slots,
+                (sub, i) => uv4[i].x + uv4[i].y + uv5[i].x + uv5[i].y < OwnHairPinWeight, headRadius, headCenter);
+        }
+
         /// <summary>
         /// Groups the acquired sheets of <paramref name="data"/> into strands: vertices welded by position and joined
         /// by triangles; a group without pins joins the nearest group within <see cref="BridgeReach"/>; distance along

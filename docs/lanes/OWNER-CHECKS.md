@@ -3233,6 +3233,19 @@ replaced by crystal leaves, sprays, flowers, shards and motes cut from the room'
 glow, plus thin crystal strands. Look for pieces that blend into the room's crystal and blue light, with no black
 specks at their edges. Kilika (klyt01) looks as before. Baaj underwater and Moonflow are not done yet.
 
+### 462. B507 x2-yuna: FFX-2 Yuna's crown, skirt and hair tail
+Build: the first build with B507. Walk Yuna in any room with the FFX-2 (Gunner) model on. Her crown is smooth with no
+lump; her skirt and rope stay outside her legs when walking, seen from the side and from behind; standing still, the
+hair tail hangs centred and never jumps to the other shoulder. Also walk Auron and Lulu with the walk-model mod:
+Auron's coat tail should not flick; Lulu's belts may still poke a little on Tidus's walk (known follow-up).
+
+### 463. B514 walk-model-yuna: Yuna (or anyone) as the walking model moves like herself
+Build: the first build with B514. Pick Yuna (also try Auron or Lulu) as the walking model and walk in a 3D room and a
+rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the leader's turns); her hair moves;
+skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
+through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
+moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
