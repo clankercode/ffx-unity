@@ -1502,40 +1502,69 @@ namespace FFXU.Runtime.UI.PartyPicker
                 sb.Append(c).Append(' ').Append(m.Model);
                 if (m.IsSwapped) sb.Append('(').Append(m.GameModel).Append(')');
                 sb.Append(" parts [").Append(PartsOf(m.Instance)).Append("] chains");
-                int shown = 0;
-                if (m.ShownMap != null)
-                {
-                    foreach (var chain in m.ShownMap.Chains)
-                    {
-                        var list = new List<Transform>(chain.Elements.Length);
-                        foreach (int e in chain.Elements)
-                            if (m.AllBones.TryGetValue(e, out var t) && t != null) list.Add(t);
-                        if (list.Count < 2) continue;
-                        var bones = new List<int>(list.Count);
-                        for (int i = 0; i < m.Bones.BoneCount && bones.Count < list.Count; i++)
-                            if (ReferenceEquals(m.Bones.BoneTransform(i), list[bones.Count])) bones.Add(i);
-                        float authored = -1f;
-                        if (bones.Count == list.Count)
-                        {
-                            var elemToBone = new Dictionary<int, int>(m.Bones.BoneCount);
-                            for (int i = 0; i < m.Bones.BoneCount; i++)
-                            {
-                                int e = m.Bones.Descs[i].Element;
-                                if (e >= 0 && !elemToBone.ContainsKey(e)) elemToBone[e] = i;
-                            }
-                            authored = Animation.ClothChainDriver.MeanRestAngleFromDown(chain, elemToBone, bones);
-                        }
-                        float sum = 0f;
-                        for (int k = 1; k < list.Count; k++) sum += Vector3.Angle(list[k].position - list[k - 1].position, Vector3.down);
-                        sb.Append(' ').Append(chain.Name).Append(" ").Append(list.Count).Append(" links authored ")
-                            .Append(System.FormattableString.Invariant($"{authored:F0}°")).Append(" now ")
-                            .Append(System.FormattableString.Invariant($"{sum / (list.Count - 1):F0}°"));
-                        shown++;
-                    }
-                }
-                if (shown == 0) sb.Append(' ').Append(m.Hang.Length).Append(" hung");
+                string angles = m.ShownMap != null ? ChainAngles(m.ShownMap, m.AllBones, m.Bones) : "";
+                sb.Append(angles);
+                if (angles.Length == 0) sb.Append(' ').Append(m.Hang.Length).Append(" hung");
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Lane B511, for the census: <paramref name="shownMap"/>'s chains as posed on <paramref name="bones"/>: each
+        /// chain's link count and its mean angle off straight down, as authored (the rest pose) and as posed now. Empty
+        /// when no chain has two nodes among <paramref name="allBones"/>.
+        /// </summary>
+        internal static string ChainAngles(Animation.RigMap shownMap, IReadOnlyDictionary<int, Transform> allBones,
+            StateView3D.BoneDriver bones)
+        {
+            var sb = new System.Text.StringBuilder();
+            var list = new List<Transform>();
+            var boneList = new List<int>();
+            Dictionary<int, int>? elemToBone = null;
+            foreach (var chain in shownMap.Chains)
+            {
+                list.Clear();
+                foreach (int e in chain.Elements)
+                    if (allBones.TryGetValue(e, out var t) && t != null) list.Add(t);
+                if (list.Count < 2) continue;
+                boneList.Clear();
+                for (int i = 0; i < bones.BoneCount && boneList.Count < list.Count; i++)
+                    if (ReferenceEquals(bones.BoneTransform(i), list[boneList.Count])) boneList.Add(i);
+                float authored = -1f;
+                if (boneList.Count == list.Count)
+                {
+                    if (elemToBone == null)
+                    {
+                        elemToBone = new Dictionary<int, int>(bones.BoneCount);
+                        for (int i = 0; i < bones.BoneCount; i++)
+                        {
+                            int e = bones.Descs[i].Element;
+                            if (e >= 0 && !elemToBone.ContainsKey(e)) elemToBone[e] = i;
+                        }
+                    }
+                    authored = Animation.ClothChainDriver.MeanRestAngleFromDown(chain, elemToBone, boneList);
+                }
+                float sum = 0f;
+                for (int k = 1; k < list.Count; k++) sum += Vector3.Angle(list[k].position - list[k - 1].position, Vector3.down);
+                sb.Append(' ').Append(chain.Name).Append(' ').Append(list.Count).Append(" links authored ")
+                    .Append(System.FormattableString.Invariant($"{authored:F0}°")).Append(" now ")
+                    .Append(System.FormattableString.Invariant($"{sum / (list.Count - 1):F0}°"));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>An instance's <c>SkeletonNode_N</c> transforms by element (a primary node of an element wins).</summary>
+        internal static void IndexBones(Dictionary<int, Transform> into, Transform root)
+        {
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem, out bool isPrimary)) continue;
+                if (!into.TryGetValue(elem, out var existing)) into.Add(elem, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    into[elem] = t;
+            }
         }
 
         /// <summary>

@@ -4247,6 +4247,17 @@ namespace FFXU.Runtime
                     .Append(" applied ").Append(HiddenParts.Describe(n.HiddenApplied))
                     .Append(" parts [").Append(UI.PartyPicker.PartyPickerStage.PartsOf(n.Instance)).Append(']')
                     .Append(" chains ").Append(n.ClothChains?.ChainCount ?? 0);
+                // lane B511: the field's chain angles, to compare with a menu figure's (PartyPickerStage.ModelsReport)
+                if (n.ClothChains != null && n.Bones != null && n.Instance != null && _library != null)
+                {
+                    var shownMap = Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true));
+                    if (shownMap != null)
+                    {
+                        var reportBones = new Dictionary<int, Transform>();
+                        UI.PartyPicker.PartyPickerStage.IndexBones(reportBones, n.Instance.Root.transform);
+                        sb.Append(UI.PartyPicker.PartyPickerStage.ChainAngles(shownMap, reportBones, n.Bones));
+                    }
+                }
             }
             return sb.ToString();
         }
