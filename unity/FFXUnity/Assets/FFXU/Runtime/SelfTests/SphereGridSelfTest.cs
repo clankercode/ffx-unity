@@ -103,7 +103,7 @@ namespace FFXU.Runtime
             _labelsRun = _mode == "labels";
             _stockRun = _mode == "stock";
             _mouseRun = _mode == "mouse";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse" or "autofill";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse" or "autofill" or "census";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -513,6 +513,18 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_mode == "census")
+                {
+                    var grid = ui.Field.Grid;
+                    if (grid.Board.Open && grid.Board.NodeCount > 0 && !grid.Board.Fading && !grid.Board.Busy)
+                    {
+                        _phase = 529;
+                        StartCoroutine(RunCensus(grid, grid.Board));
+                    }
+                    else if (now - _phaseAt < 6) { _nextAction = now + 0.5; return; }
+                    else Finish(false, "Census: board did not settle");
+                    return;
+                }
                 if (_mode == "autofill")
                 {
                     var grid = ui.Field.Grid;
@@ -919,6 +931,40 @@ namespace FFXU.Runtime
                 yield return WaitForDriver(grid, 15.0);
         }
 
+        // B529 census: for every joined character, plan an Auto-fill on this (developer-save) board
+        // and count the gains left on or next to its route that Move & Sweep would take. Planning
+        // only; nothing is confirmed or spent. Log line per character, then one summary line.
+        private IEnumerator RunCensus(SphereGridView grid, SphereGridBoard board)
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
+            // Before picture of the grid around the first character with a plan.
+            string? firstLeft = null;
+            int members = 0, withPlan = 0, totalLeft = 0, totalLights = 0;
+            double slowestMs = 0;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                members++;
+                var copy = SphereGridPlanner.CopyBoard(board);
+                double t0 = Time.realtimeSinceStartupAsDouble;
+                var plan = SphereGridPlanner.PlanAutoFill(copy, c);
+                double ms = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+                if (plan == null || plan.AllLights.Count == 0) continue;
+                withPlan++;
+                int left = SphereGridPlanner.AutoFillLeftOnRoute(copy, c, plan);
+                totalLeft += left;
+                totalLights += plan.AllLights.Count;
+                slowestMs = Math.Max(slowestMs, ms);
+                Debug.Log($"ffx selftest census: chr={c} slv={copy.Characters[c].SlvAvail} lights={plan.AllLights.Count} " +
+                    $"leftOnRoute={left} cost={plan.TotalSlv} keys={plan.Opened.Count} planMs={ms:F1}");
+                if (firstLeft == null) firstLeft = c.ToString();
+            }
+            yield return CaptureShot("census-before");
+            Debug.Log($"ffx selftest census: members={members} withPlan={withPlan} totalLights={totalLights} " +
+                $"totalLeftOnRoute={totalLeft} slowestPlanMs={slowestMs:F1} wallS={(Time.realtimeSinceStartupAsDouble - start):F2}");
+            Finish(totalLeft == 0, $"Census: leftOnRoute={totalLeft} over {withPlan} planned character(s)");
+        }
+
         private IEnumerator RunAutoFill(SphereGridView grid, SphereGridBoard board)
         {
             int chr = board.CurrentChr;
@@ -940,6 +986,9 @@ namespace FFXU.Runtime
             { Finish(false, $"Auto-fill: no preview for {chr}, levels={levels}, stop={plan?.Stop}"); yield break; }
             Debug.Log($"ffx selftest Auto-fill: nodes={board.NodeCount} chr={chr} levels={levels} gains={plan.AllLights.Count} "
                 + $"cost={plan.TotalSlv} keys={plan.Opened.Count} stops={plan.Stops.Count} reason={plan.Stop}");
+            // B529: census of this live plan (planning only) and its plan time.
+            int liveLeft = SphereGridPlanner.AutoFillLeftOnRoute(board, chr, plan);
+            Debug.Log($"ffx selftest Auto-fill: leftOnRoute={liveLeft} planMs={(Time.realtimeSinceStartupAsDouble - start) * 1000.0:F1}");
             yield return new WaitForSecondsRealtime(0.65f);
             yield return CaptureShot("auto-preview");
             grid.Driver.Tracer = msg => Debug.Log("ffx selftest Auto-fill: " + msg);
@@ -969,8 +1018,9 @@ namespace FFXU.Runtime
                 if (used != need) stockOk = false;
                 if (used != 0 || need != 0) Debug.Log($"ffx selftest Auto-fill: item=0x{item:x} used={used}/{need}");
             }
+            yield return CaptureShot("auto-after");
             bool ok = !grid.Driver.LastNoticeIsError && lit == plan.AllLights.Count && spent == plan.TotalSlv
-                && stockOk && board.Characters[chr].Node == plan.Target;
+                && stockOk && board.Characters[chr].Node == plan.Target && liveLeft == 0;
             Finish(ok, $"Auto-fill: activated={lit}/{plan.AllLights.Count} spent={spent}/{plan.TotalSlv} stock={stockOk} "
                 + $"end={board.Characters[chr].Node}/{plan.Target} notice={grid.Driver.LastNotice}");
         }

@@ -746,6 +746,56 @@ namespace FFXU.Tests
             Assert.That(plan.TotalSlv, Is.EqualTo(1));
         }
 
+
+        [Test]
+        public void AutoFillTakesEveryGainOnOrNextToItsLegs()
+        {
+            // B529: a long travelled leg (0..8, 8 links = 2 S.Lv) to the cluster at node 8.
+            // The branch gain at 9 hangs off route node 1. The old planner moved in one go,
+            // lit the cluster, and had 1 level left - not enough to walk back 8 links for 9.
+            // Move & Sweep stops at node 1 on the way (segments 1 + 2 levels = the 3 held).
+            var b = AutoBoard(3, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindEmpty, KindEmpty, KindStr4, KindAbility, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 8; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 9, travelled: 1); b.AddLink(8, 10, travelled: 1); b.AddLink(8, 11, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.Route, Does.Contain(1), "the route walks past node 1");
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "no gain on or next to the route may stay dark while a fitting sphere remains: " +
+                string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Does.Contain(9));
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Does.Contain(10));
+        }
+
+        [Test]
+        public void AutoFillBranchGainBesideTheLegIsTaken()
+        {
+            // Same shape, two levels and the branch gain hanging off the first route node.
+            var b = AutoBoard(1, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindStr4, KindDef2, KindAgi2,
+                KindAbility);
+            b.AddLink(0, 1, travelled: 1); b.AddLink(1, 2, travelled: 1);
+            b.AddLink(2, 3, travelled: 1); b.AddLink(2, 4, travelled: 1); b.AddLink(2, 5, travelled: 1);
+            b.AddLink(1, 6, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "branch gain at 6 is on/next to the leg and must be taken: " +
+                string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+        }
+
+        [Test]
+        public void AutoFillMatchesPlanSweepOnEveryLegOfASyntheticBoard()
+        {
+            // Fresh-links version of the same shape (no travelled link discounts).
+            var b = AutoBoard(1, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindStr4, KindDef2,
+                KindAgi2, KindAbility);
+            b.AddLink(0, 1); b.AddLink(1, 2); b.AddLink(2, 3);
+            b.AddLink(3, 4); b.AddLink(3, 5); b.AddLink(3, 6); b.AddLink(2, 7);
+            var plan = Auto(b);
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0),
+                "lights: " + string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(1));
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void AutoFillDeclinesAnUnexpectedPriceOrRouteBeforeYes(bool wrongPrice)
