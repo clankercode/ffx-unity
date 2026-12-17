@@ -422,7 +422,8 @@ function app:reset_position()
   self.store.drag_x = 0
   self.store.drag_y = 0
   self.store.has_drag = false
-  self:refresh_panel_later()
+  -- Synchronous: an Esc-menu action, not per-turn work, and refresh_window draws nothing when the panel is closed.
+  self.ui:refresh_window(true)
 end
 
 local function target_label(idx)
@@ -631,8 +632,8 @@ function app:release_turn(turn_seq, actor, sliced)
         is_steal = is_steal,
       })
     end
-    -- The panel repaint is its own task (refresh_panel_later): this resume has already carried the walk;
-    -- a full window rebuild on top of it is what took a task over its budget on a loaded machine (B523).
+    -- Draw the panel here, in the turn's own resume (refresh_panel_now): one window rebuild is a few hundred
+    -- steps, and the panel must show this turn's action before the next frame reads it (B523).
     self:refresh_panel_now()
   end
   -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
@@ -813,7 +814,8 @@ ffxu.on("autobattle_changed", function(on)
       app.battle_logging = true
       app.logger:start_battle(app.profile_name, not app.override_enabled)
     end
-    app:refresh_panel_later()
+    -- Synchronous: once per F4 toggle, not per turn, and the panel must exist the moment auto-battle is on.
+    app.ui:refresh_window(true)
   end
 end)
 
@@ -852,7 +854,8 @@ ffxu.on("battle_start", function()
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, not app.override_enabled)
   end
-  app:refresh_panel_later()
+  -- Synchronous: once per battle start, so the panel is already there when the first turn is read.
+  app.ui:refresh_window(true)
 end)
 
 ffxu.on("turn", function(actor, name)
