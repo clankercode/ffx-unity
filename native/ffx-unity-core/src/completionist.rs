@@ -76,8 +76,9 @@ pub const BLITZ_LEAGUE_WINS: u32 = 0x1752;
 /// The aeons' own bytes: `g_PlySave` (`0x0113_205c`, `0x94` a slot) slots `8..=17` are Valefor, Ifrit, Ixion,
 /// Shiva, Bahamut, Anima, Yojimbo and the three Magus Sisters; a slot's flags at `+0x2c` say whether the aeon can
 /// be summoned (bit 0, `MsGetSavePlyJoin`) and ever did (bit 4, `MsGetSavePlyJoined`): the two bits
-/// `MsDebugFullSummon` sets, the bytes `save_editor.rs` reads for `ffxu.save.party().aeons`. The block is not
-/// part of the developer save files, so a file-backed source reads every aeon as not obtained.
+/// `MsDebugFullSummon` sets, the bytes `save_editor.rs` reads for `ffxu.save.party().aeons`. The developer
+/// save files are long enough to carry the block too, so a file-backed source reads the flags the save's story
+/// set (none before the first aeon).
 const AEON_HELD: u8 = PLY_FLAG_JOIN | PLY_FLAG_JOINED;
 
 /// Dark aeon names in [`Record::dark_aeons`] order.
@@ -809,9 +810,17 @@ mod tests {
     /// destination word are the story destinations.
     #[test]
     fn every_group_keeps_its_invariants_on_the_developer_saves() {
-        let Some(game_dir) = crate::test_support::game_dir("completionist::developer_saves") else { return };
+        let Some(game_dir) = crate::test_support::game_dir("completionist::developer_saves") else {
+            eprintln!("developer saves: not read (no game folder; tools/native.sh sets FFX_GAME_DIR)");
+            return;
+        };
+        const KNOWN: u8 = PLY_FLAG_JOIN
+            | crate::save_editor::PLY_FLAG_LEFT
+            | crate::save_editor::PLY_FLAG_FIX
+            | PLY_FLAG_JOINED;
         let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
         let (mut saves, mut broken) = (0usize, 0usize);
+        let mut held = [0usize; 11];
         let mut report: Vec<String> = Vec::new();
         let mut note = |what: String| {
             broken += 1;
@@ -914,11 +923,16 @@ mod tests {
                     note(format!("save {n}: course {course}: clear bit {cleared}, record kept {kept}"));
                 }
             }
-            // the party save is not in the files: nothing may be invented for the aeons
-            if r.aeon_flags.iter().any(|f| *f != 0) {
-                note(format!("save {n}: aeon flags {:02x?} read from a file without the party save", r.aeon_flags));
+            // aeons: the party save's own four flag bits only (in the party, left, fixed, ever joined)
+            for f in &r.aeon_flags {
+                if *f & !KNOWN != 0 {
+                    note(format!("save {n}: aeon flags {f:#04x} outside the party save's four bits"));
+                }
             }
+            let both = PLY_FLAG_JOIN | PLY_FLAG_JOINED;
+            held[r.aeon_flags.iter().filter(|f| **f & both == both).count()] += 1;
         }
+        eprintln!("developer saves: {saves} read, {broken} broken invariants; aeons held per save {held:?}");
         assert!(saves >= 100, "read {saves} developer saves");
         assert!(broken == 0, "{broken} broken invariants over {saves} developer saves:\n{}", report.join("\n"));
     }
