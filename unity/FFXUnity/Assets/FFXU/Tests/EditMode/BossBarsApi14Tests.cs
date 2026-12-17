@@ -3105,16 +3105,14 @@ end)";
         public void AWatermarkWithASuffixIsPreparedWhereItIsDrawn()
         {
             ModFontRegistry.ClearCache();
-            WriteMod("wm-suffix", 14, @"
-ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
-ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size = 54, letter_spacing = 14, align = 'center', watermark = true, visible = true, opacity = 0 })
-");
+            WriteMod("wm-suffix", 14, WatermarkWarmMod);
             SetBattleState(0u);
             var host = CreateHost();
             Assert.That(host.Find("wm-suffix").Running, Is.True, host.Find("wm-suffix").Error);
             var view = new ModHudView(host);
             view.AttachForTest(new VisualElement(), 1280f, 720f);
             var wm = host.HudTexts[0];
+            wm.Opacity = 0f;
             wm.Suffix = " / 33,000";
             wm.SuffixSize = 30f;
 
@@ -3130,6 +3128,8 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
             Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "prepared once");
             Assert.That(box, Is.Not.Null);
             float prepTx = box.style.translate.value.x.value;
+            Assert.That(view.TryGetActiveLabelForTest(" / 33,000", false, out _, out _, out _), Is.True,
+                "the suffix is drawn too, from x: the word's label sits left of it");
 
             // Shown: the first real draw puts the label where the preparation did.
             wm.Opacity = 0.28f;
