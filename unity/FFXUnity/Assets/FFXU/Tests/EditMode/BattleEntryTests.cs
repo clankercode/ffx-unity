@@ -61,17 +61,22 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ALineRunsFromItsStartToItsFadedEnd()
+        public void ALineRunsFromTheMiddleToItsEndAndItsFadeMovesOnlyItsTexture()
         {
             var e = new BattleEntry();
             e.Decode(GameFrame(lines: new[] { Line0, new[] { 0.5f, 0.40625f, 1f, 0.40625f, 0.5f, 0f, 0.75f, 0.002f, 8f } }));
-            // line 0: the head is 0, so it starts at the middle; its end (the corner) has come back a quarter of the way
+            // line 0: its vertices where the game writes them, the middle and the corner, a quarter into its fade
             Assert.That(e.Inner(0), Is.EqualTo(new Vector2(0.5f, 0.40625f)).Using(Vector2ComparerWithEqualsOperator.Instance));
-            Assert.That(e.Outer(0).x, Is.EqualTo(0.125f).Within(1e-6));
-            Assert.That(e.Outer(0).y, Is.EqualTo(0.1015625f).Within(1e-6));
-            // line 1: half way out along its start, and its end three quarters back
-            Assert.That(e.Inner(1).x, Is.EqualTo(0.75f).Within(1e-6));
-            Assert.That(e.Outer(1).x, Is.EqualTo(0.625f).Within(1e-6));
+            Assert.That(e.Outer(0), Is.EqualTo(Vector2.zero).Using(Vector2ComparerWithEqualsOperator.Instance), "the fade pulls no vertex back");
+            // their texture coordinates: the corner's moved a quarter of the way back towards the middle's
+            Assert.That(e.TexInner(0), Is.EqualTo(new Vector2(0.5f, 0.40625f)).Using(Vector2ComparerWithEqualsOperator.Instance));
+            Assert.That(e.TexOuter(0).x, Is.EqualTo(0.375f).Within(1e-6));
+            Assert.That(e.TexOuter(0).y, Is.EqualTo(0.3046875f).Within(1e-6));
+            // line 1: a head of 0.5 and a fade of 0.75 move its texture coordinates, never its vertices
+            Assert.That(e.TexInner(1).x, Is.EqualTo(0.75f).Within(1e-6));
+            Assert.That(e.TexOuter(1).x, Is.EqualTo(0.875f).Within(1e-6));
+            Assert.That(e.Inner(1), Is.EqualTo(new Vector2(0.5f, 0.40625f)).Using(Vector2ComparerWithEqualsOperator.Instance));
+            Assert.That(e.Outer(1), Is.EqualTo(new Vector2(1f, 0.40625f)).Using(Vector2ComparerWithEqualsOperator.Instance));
         }
 
         [Test]
@@ -189,17 +194,17 @@ namespace FFXU.Tests
         private static Vector2 Mid(List<Vector3> pos, int at) => new Vector2((pos[at].x + pos[at + 1].x) * 0.5f, (pos[at].y + pos[at + 1].y) * 0.5f);
 
         [Test]
-        public void TheLinesAreQuadsFromTheirInnerToTheirOuterEnd()
+        public void TheLinesAreQuadsFromTheMiddleToTheirEndOnTheRing()
         {
             var e = new BattleEntry();
             e.Decode(GameFrame(lines: new[] { Line0 }));
             var pos = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color32>();
             Assert.That(BattleEntry.LineQuads(e, 1920, 1080, false, pos, uv, col), Is.EqualTo(1), "one line has a fade byte");
             Assert.That((pos.Count, uv.Count, col.Count), Is.EqualTo((4, 4, 4)));
-            // the inner end at the window's middle, the outer a quarter of the way back from the corner (towards the middle)
+            // the inner end at the window's middle, the outer at its corner: a quarter into its fade, and no shorter for
+            // it (the game moves no vertex by the fade), so the white leaves no border of the picture round it
             Assert.That(Mid(pos, 0), Is.EqualTo(new Vector2(960f, 540f)).Using(Vector2ComparerWithEqualsOperator.Instance));
-            Assert.That(Mid(pos, 2).x, Is.EqualTo(240f).Within(1e-3));
-            Assert.That(Mid(pos, 2).y, Is.EqualTo(135f).Within(1e-3));
+            Assert.That(Mid(pos, 2), Is.EqualTo(Vector2.zero).Using(Vector2ComparerWithEqualsOperator.Instance));
             // Classic: one of the game's pixels thick (1920 / 512), square to the line
             Assert.That(Vector3.Distance(pos[0], pos[1]), Is.EqualTo(3.75f).Within(1e-3));
             Assert.That(Vector2.Dot((pos[1] - pos[0]).normalized, (pos[3] - pos[0]).normalized), Is.EqualTo(0f).Within(1e-4));
@@ -220,7 +225,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void DarkAndPointlessLinesTakeNoQuad()
+        public void DarkAndLengthlessLinesTakeNoQuad()
         {
             var e = new BattleEntry();
             var pos = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color32>();
@@ -229,8 +234,8 @@ namespace FFXU.Tests
             pos.Clear(); uv.Clear(); col.Clear();
             e.Decode(GameFrame(near: 1f, far: 1f, lines: new[] { Line0,
                 new[] { 0.5f, 0.40625f, 0.5f, 0.40625f, 0f, 0f, 0f, 0f, 128f }, new[] { 0.5f, 0.40625f, 1f, 0f, 0f, 0f, 1f, 0f, 128f } }));
-            Assert.That(BattleEntry.LineQuads(e, 1920, 1080, false, pos, uv, col), Is.EqualTo(1), "a line with no length or none left is skipped");
-            Assert.That(pos.Count, Is.EqualTo(4));
+            Assert.That(BattleEntry.LineQuads(e, 1920, 1080, false, pos, uv, col), Is.EqualTo(2), "a line with no length is skipped; one at the end of its fade is as long as any");
+            Assert.That(pos.Count, Is.EqualTo(8));
         }
 
         [Test]
