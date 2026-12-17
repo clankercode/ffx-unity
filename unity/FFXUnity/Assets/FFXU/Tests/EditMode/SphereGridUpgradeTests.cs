@@ -784,6 +784,33 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AutoFillKeyedRouteTakesTheBranchBeforeTheLockAndKeepsCheckpointsInStep()
+        {
+            // B529 review: a Lv.2 lock on the route, one key held. The branch gain at 7 hangs off
+            // node 1, before the lock at 3; the cluster 5/6 is behind it. The leg to the node
+            // before the lock is swept, the key is used, the leg after it is swept.
+            var b = AutoBoard(4, 9, 1, KindEmpty, KindEmpty, KindEmpty, KindLock2, KindEmpty,
+                KindStr4, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 5; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 7);
+            var plan = Auto(b);
+            var lit = plan.AllLights.ConvertAll(l => l.Node);
+            Assert.That(plan.KeysUsed[2], Is.EqualTo(1), "the held key opens the lock on the route");
+            Assert.That(lit, Has.Member(7).And.Member(5), "branch before the lock and the cluster after it");
+            Assert.That(SphereGridPlanner.AutoFillLeftOnRoute(b, 0, plan), Is.EqualTo(0));
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(4));
+            // The driver refuses a plan whose checkpoints do not match its operations 1:1.
+            int ops = 0;
+            foreach (var stop in plan.Stops)
+            {
+                if (stop.MovePath != null && stop.MovePath.Length > 1) ops++;
+                ops += stop.Lights.Count;
+            }
+            Assert.That(plan.Checkpoints.Count, Is.EqualTo(ops + 1));
+            Assert.That(b.Nodes[3].Kind, Is.EqualTo(KindLock2), "planning never touches the live board");
+        }
+
+        [Test]
         public void AutoFillBranchGainBesideTheLegIsTaken()
         {
             // Same shape, two levels and the branch gain hanging off the first route node.
