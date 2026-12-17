@@ -2671,6 +2671,11 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Lane B514 (for self-tests): largest deflection from hanging of a draped cloth chain on the walker.</summary>
+        internal float WalkerDrapeAngleDeg() =>
+            _walkSlot >= 0 && _actors.TryGetValue((ushort)_walkSlot, out var n) && n.ClothChains != null
+                ? n.ClothChains.LastMaxDrapeAngleDeg : -1f;
+
         /// <summary>Lane B173 (for self-tests): largest cloth/hair chain deflection angle across active replacements.</summary>
         internal float MaxReplacementClothAngleDeg()
         {
