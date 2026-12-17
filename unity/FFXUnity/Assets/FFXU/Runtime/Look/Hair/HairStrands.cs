@@ -430,6 +430,13 @@ namespace FFXU.Runtime.Looks.Hair
         internal float LastMaxOffset;
         /// <summary>Diagnostics: true when the last step reset the strands to rest.</summary>
         internal bool LastSnapped;
+        /// <summary>
+        /// Lane B534 diagnostics: the largest distance a strand tip moved in the last step, in the world and measured from
+        /// its own root (the swing alone, without the body carrying it); zero after a reset.
+        /// </summary>
+        internal float LastTipTravel, LastTipSwing, LastRestSwing;
+        private readonly Vector3[] _tipWas, _swingWas, _restWas;
+        private bool _tipsKnown;
 
         internal HairStrandState(int count)
         {
@@ -437,6 +444,31 @@ namespace FFXU.Runtime.Looks.Hair
             int n = count * HairStrandSet.Nodes;
             Rest = new Vector3[n]; Pos = new Vector3[n]; Vel = new Vector3[n];
             Target = new Vector3[n]; PrevTarget = new Vector3[n]; Old = new Vector3[n];
+            _tipWas = new Vector3[count]; _swingWas = new Vector3[count]; _restWas = new Vector3[count];
+        }
+
+        /// <summary>Lane B534: measures how far each tip moved since the last step (<see cref="LastTipTravel"/>).</summary>
+        internal void MeasureTips(bool reset)
+        {
+            int K = HairStrandSet.Nodes;
+            float travel = 0f, swing = 0f, restSwing = 0f;
+            for (int s = 0; s < Count; s++)
+            {
+                Vector3 tip = Pos[s * K + K - 1], rel = tip - Pos[s * K], restRel = Rest[s * K + K - 1] - Rest[s * K];
+                if (_tipsKnown && !reset)
+                {
+                    travel = Mathf.Max(travel, (tip - _tipWas[s]).magnitude);
+                    swing = Mathf.Max(swing, (rel - _swingWas[s]).magnitude);
+                    restSwing = Mathf.Max(restSwing, (restRel - _restWas[s]).magnitude);
+                }
+                _tipWas[s] = tip;
+                _swingWas[s] = rel;
+                _restWas[s] = restRel;
+            }
+            _tipsKnown = true;
+            LastTipTravel = travel;
+            LastTipSwing = swing;
+            LastRestSwing = restSwing;
         }
     }
 
@@ -670,6 +702,7 @@ namespace FFXU.Runtime.Looks.Hair
             float max = 0f;
             for (int n = 0; n < st.Pos.Length; n++) max = Mathf.Max(max, (st.Pos[n] - st.Rest[n]).magnitude);
             st.LastMaxOffset = max;
+            st.MeasureTips(st.LastSnapped);
         }
 
         /// <summary>

@@ -8,6 +8,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.Hair;
 using FFXU.Runtime.Looks.ModelDetail;
 using Unity.Profiling;
 using UnityEngine;
@@ -37,6 +38,8 @@ namespace FFXU.Modding
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
     /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
     /// stands S seconds after each direction (idle).</item>
+    /// <item><c>hair</c> (lane B534): measures the hanging hair of each walk choice at each game speed while walking and
+    /// standing (<see cref="Hair"/>; docs/dev-tools.md).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -106,12 +109,13 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
-            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : Unknown());
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host)
+                : _mode == "hair" ? Hair(host) : Unknown());
         }
 
         private IEnumerator Unknown()
         {
-            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene or wall)");
+            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene, wall or hair)");
             yield break;
         }
 
@@ -466,6 +470,210 @@ namespace FFXU.Modding
             { Finish(false, string.Join("; ", _lines) + $": a blocked frame swung {worstBlocked:0.0} deg (limit {max:0.0})"); yield break; }
             Finish(true, string.Join("; ", _lines));
         }
+
+        // ---- hair (lane B534) ----
+
+        /// <summary>
+        /// Lane B534: for each choice (<c>--walk-choices</c>, default <c>yuna,story</c>: the walker, then the story's own
+        /// leader) and game speed (<c>--walk-speeds</c>, default 0.5,1,2), walks 3 s and stands 1.5 s at 60 fps, logging per
+        /// drawn frame the hair's game time step, strand tip travel and swing (from its root), head move and offset-chain
+        /// change (mean, p95, max), and pictures mid-walk. Fails a frame whose strand swings further than
+        /// <c>--walk-hair-max=U</c> units (0: only measure).
+        /// </summary>
+        private IEnumerator Hair(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            LiveLook.Set(false, "selftest-walk-model");
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 } && host.View.Current!.World.Map != _jumpMap)
+            {
+                yield return Jump(host);
+                if (!_waitOk) yield break;
+                yield return Until(() => host.View.Current is { } s && s.World.Map == _jumpMap && FieldReady(), 120, $"room {_jumpMap} with control");
+                if (!_waitOk) yield break;
+            }
+            var choices = (GameSettings.Arg("walk-choices") is { Length: > 0 } cs ? cs : "yuna,story").Split(',');
+            var speeds = new List<double>();
+            foreach (var part in (GameSettings.Arg("walk-speeds") is { Length: > 0 } sp ? sp : "0.5,1,2").Split(','))
+                if (double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) speeds.Add(v);
+            float limit = GameSettings.Float("walk-hair-max", 0f);
+            float strength = Mathf.Clamp(GameSettings.Float("walk-stick", 0.55f), 0.05f, 1f);
+            int prevCap = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            float worst = 0f;
+            string worstAt = "";
+            Vector2 stick = new Vector2(0, 1);
+            string clipDir = GameSettings.Arg("walk-clip") ?? "";
+            Runtime.UI.Battle.Overdrive.FrameClip? clip = clipDir.Length > 0
+                ? new Runtime.UI.Battle.Overdrive.FrameClip(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), 4000)
+                : null;
+            // --walk-cam=behind|side: a close camera on the walker (the game's camera keeps it small in most rooms)
+            string cam = (GameSettings.Arg("walk-cam") ?? "").ToLowerInvariant();
+            Vector3 camFwd = Vector3.zero;
+            // with a clip, a per-frame trace beside it (trace.csv): which frame each spike is on
+            var trace = clip != null ? new System.Text.StringBuilder("frame,choice,speed,phase,dt_ms,tip_travel,tip_swing,head_step,chain_step,tilt,offset,snaps,yaw\n") : null;
+            try
+            {
+                foreach (string raw in choices)
+                {
+                    string choice = raw.Trim().ToLowerInvariant();
+                    if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+                    if (choice != "story")
+                    {
+                        string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?";
+                        yield return Until(() => DrawnAs(want), 15, $"{choice} drawn as {want}");
+                        if (!_waitOk) yield break;
+                    }
+                    else
+                    {
+                        yield return Until(() => StateView3D.Instance!.WalkSlotForTest < 0, 15, "the story's leader back");
+                        if (!_waitOk) yield break;
+                    }
+                    for (double settle = Time.realtimeSinceStartupAsDouble + 1.5; Time.realtimeSinceStartupAsDouble < settle;) yield return null;
+                    Debug.Log($"ffx selftest walk-model: hair {choice}: " + Describe() + "; actors " + ActorModels());
+                    // --walk-probe=MODEL: the hair of another actor drawn as MODEL (the same character as the real thing)
+                    int probeSlot = Leader()?.Slot ?? -1;
+                    if (choice == "story" && GameSettings.Arg("walk-probe") is { Length: > 0 } probeModel)
+                    {
+                        probeSlot = -2;
+                        foreach (var f in host.View.Actors())
+                            if (!f.Actor.Player && f.Shown && string.Equals(f.Actor.Model, probeModel, StringComparison.OrdinalIgnoreCase))
+                            { probeSlot = f.Actor.Slot; break; }
+                        Debug.Log($"ffx selftest walk-model: hair probe {probeModel}: slot {probeSlot}");
+                    }
+                    foreach (double speed in speeds)
+                    {
+                        host.Game!.SetSpeed(speed);
+                        PartyHairRuntime.ProbeSlot = probeSlot;
+                        // with a clip, the probed strands' solver inputs too (hair-CHOICE-xSPEED.rec): replayable offline
+                        if (clip != null) PartyHairRuntime.ProbeRecord = new System.Text.StringBuilder(1 << 20);
+                        var dt = new List<float>(512); var travel = new List<float>(512); var swing = new List<float>(512);
+                        var restSwing = new List<float>(512);
+                        var head = new List<float>(512); var chain = new List<float>(512);
+                        var tilt = new List<float>(512); var offset = new List<float>(512);
+                        int snaps = 0, frames = 0;
+                        foreach (var (phase, seconds, held) in new[] { ("walk", 3.0, stick), ("stand", 1.5, Vector2.zero) })
+                        {
+                            GameInput.SyntheticStick = held * strength;
+                            bool shot = false;
+                            for (double end = Time.realtimeSinceStartupAsDouble + seconds; Time.realtimeSinceStartupAsDouble < end;)
+                            {
+                                if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
+                                else yield return null;
+                                FollowCam(cam, ref camFwd);
+                                frames++;
+                                dt.Add(PartyHairRuntime.ProbeGameDt * 1000f);
+                                travel.Add(PartyHairRuntime.ProbeTipTravel);
+                                swing.Add(PartyHairRuntime.ProbeTipSwing);
+                                restSwing.Add(PartyHairRuntime.ProbeRestSwing);
+                                head.Add(PartyHairRuntime.ProbeHeadStep);
+                                chain.Add(PartyHairRuntime.ProbeChainStep);
+                                tilt.Add(PartyHairRuntime.ProbeTilt);
+                                offset.Add(PartyHairRuntime.ProbeOffset);
+                                snaps += PartyHairRuntime.ProbeSnaps;
+                                if (trace != null)
+                                {
+                                    float yaw = Leader() is { } tl && StateView3D.Instance?.RigView(tl.Slot) is { RootTransform: { } tr }
+                                        ? tr.eulerAngles.y : float.NaN;
+                                    trace.AppendFormat(CultureInfo.InvariantCulture,
+                                        "{0},{1},{2},{3},{4:0.000},{5:0.0000},{6:0.0000},{7:0.0000},{8:0.0000},{9:0.00},{10:0.000},{11},{12:0.0}\n",
+                                        clip?.Frames ?? frames, choice, speed, phase, PartyHairRuntime.ProbeGameDt * 1000f,
+                                        PartyHairRuntime.ProbeTipTravel, PartyHairRuntime.ProbeTipSwing, PartyHairRuntime.ProbeHeadStep,
+                                        PartyHairRuntime.ProbeChainStep, PartyHairRuntime.ProbeTilt, PartyHairRuntime.ProbeOffset,
+                                        PartyHairRuntime.ProbeSnaps, yaw);
+                                }
+                                if (PartyHairRuntime.ProbeTipSwing > worst)
+                                {
+                                    worst = PartyHairRuntime.ProbeTipSwing;
+                                    worstAt = $"{choice} x{speed} {phase}";
+                                }
+                                if (!shot && phase == "walk" && end - Time.realtimeSinceStartupAsDouble < 1.5)
+                                {
+                                    shot = true;
+                                    yield return Shot($"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}");
+                                }
+                            }
+                            GameInput.SyntheticStick = Vector2.zero;
+                        }
+                        if (PartyHairRuntime.ProbeRecord is { } rec)
+                        {
+                            PartyHairRuntime.ProbeRecord = null;
+                            string recDir = Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir);
+                            Directory.CreateDirectory(recDir);
+                            File.WriteAllText(Path.Combine(recDir, $"hair-{choice}-x{speed.ToString(CultureInfo.InvariantCulture)}.rec"), rec.ToString());
+                        }
+                        stick = -stick; // back the other way next time, so the walk stays in the room
+                        string line = string.Format(CultureInfo.InvariantCulture,
+                            "hair {0} x{1}: frames {2}, strand resets {3}; game dt ms {4}; tip travel {5}; tip swing {6}; rest swing {7}; "
+                            + "head step {8}; chain step {9}; head tilt deg {11}; offset from rest {12}; active strands {10}", choice, speed, frames, snaps, Stats(dt),
+                            Stats(travel), Stats(swing), Stats(restSwing), Stats(head), Stats(chain), PartyHairRuntime.ActiveStrands,
+                            Stats(tilt), Stats(offset));
+                        _lines.Add(line);
+                        Debug.Log("ffx selftest walk-model: " + line);
+                    }
+                }
+            }
+            finally
+            {
+                GameInput.SyntheticStick = Vector2.zero;
+                PartyHairRuntime.ProbeSlot = -1;
+                PartyHairRuntime.ProbeRecord = null;
+                host.Game?.SetSpeed(1);
+                clip?.Close();
+                Application.targetFrameRate = prevCap;
+                QualitySettings.vSyncCount = prevVsync;
+                if (cam.Length > 0 && StateView3D.Instance is { } cw) { cw.CloseUp = null; cw.CloseUpFov = 30f; }
+            }
+            if (clip != null)
+            {
+                double drain = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
+                Debug.Log($"ffx selftest walk-model: hair clip {clip.Frames} frames ({clip.Skipped} skipped) in {clipDir}");
+                if (trace != null)
+                    File.WriteAllText(Path.Combine(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), "trace.csv"), trace.ToString());
+            }
+            if (limit > 0f && worst > limit)
+            { Finish(false, string.Join("; ", _lines) + $": a strand swung {worst:0.00} units in a frame ({worstAt}; limit {limit:0.00})"); yield break; }
+            Finish(true, string.Join("; ", _lines) + $"; worst swing {worst:0.00} ({worstAt})");
+        }
+
+        /// <summary>
+        /// Lane B534: points the close-up camera at the leader's hips from behind (or the right side), following the
+        /// leader's facing smoothed over about half a second so the walk's sway shows against a steady frame.
+        /// </summary>
+        private static void FollowCam(string mode, ref Vector3 fwd)
+        {
+            if (mode.Length == 0 || StateView3D.Instance is not { } world || Leader() is not { } l) return;
+            if (world.RigView(l.Slot) is not { RootTransform: { } root } rig) return;
+            Vector3 face = root.forward;
+            face.y = 0f;
+            if (face.sqrMagnitude < 1e-6f) return;
+            face.Normalize();
+            fwd = fwd == Vector3.zero ? face : Vector3.Slerp(fwd, face, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 4f)).normalized;
+            Vector3 hips = rig.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips) is { } h ? h.position : root.position;
+            Vector3 head = rig.Bone(FFXU.Runtime.Animation.CanonicalRig.Head) is { } hd ? hd.position : hips + Vector3.up * 8f;
+            float height = Mathf.Max(2f, head.y - root.position.y);
+            Vector3 at = Vector3.Lerp(hips, head, 0.35f);
+            // the retargeted rig root faces away from the face here (a "-fwd" camera showed the front)
+            Vector3 dir = mode == "side" ? Vector3.Cross(Vector3.up, fwd) : fwd;
+            world.CloseUpFov = 30f;
+            world.CloseUp = (at + (dir + Vector3.up * 0.25f).normalized * height * 2.6f, at);
+        }
+
+        private static string ActorModels()
+        {
+            var sb = new System.Text.StringBuilder();
+            if (GameHost.Instance?.View.Current is null) return "-";
+            foreach (var f in GameHost.Instance.View.Actors())
+                if (f.Shown && f.Actor.Model.Length > 0) sb.Append(f.Actor.Slot).Append('=').Append(f.Actor.Model).Append(' ');
+            return sb.ToString();
+        }
+
+        private static string Stats(List<float> values) => string.Format(CultureInfo.InvariantCulture,
+            "mean {0:0.000} p95 {1:0.000} max {2:0.000}", Average(values), P95(values), Max(values));
 
         private static float Average(List<float> values)
         {

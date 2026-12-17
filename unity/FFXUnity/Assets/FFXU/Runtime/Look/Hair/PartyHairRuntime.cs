@@ -23,6 +23,19 @@ namespace FFXU.Runtime.Looks.Hair
         public static float LastMaxStrandOffset { get; private set; }
         /// <summary>Lane B305: the largest hang amount (0 authored shape .. 1 fully hanging) of the last frame's strands.</summary>
         public static float LastHang { get; private set; }
+        /// <summary>
+        /// Lane B534 (self-tests): the last frame's game time step, and over its hair the largest strand tip travel (world),
+        /// tip swing (from the strand's root), head move and offset-chain change (world units); strand resets in the frame.
+        /// </summary>
+        internal static float ProbeGameDt, ProbeTipTravel, ProbeTipSwing, ProbeRestSwing, ProbeHeadStep, ProbeChainStep, ProbeTilt, ProbeOffset;
+        internal static int ProbeSnaps;
+        /// <summary>Lane B534: the one actor slot the probe reads (-1: every actor).</summary>
+        internal static int ProbeSlot = -1;
+        /// <summary>
+        /// Lane B534 (self-tests): when set, each step of the probed actor's strands appends one line (dt, authored down,
+        /// floor, colliders, rest nodes before the step, positions after) so the solver can be replayed offline.
+        /// </summary>
+        internal static System.Text.StringBuilder? ProbeRecord;
         /// <summary>Lane B305: hanging strands off (dev flag <c>--no-hair-strands</c>, or the cost A/B): B185's offsets only.</summary>
         internal static bool StrandsOff;
         private static bool? _strandsFlag;
@@ -55,6 +68,7 @@ namespace FFXU.Runtime.Looks.Hair
             public Transform[]?[]? StrandBones;
             public Vector3 PrevHeadWorld;
             public bool HasPrevHead;
+            public Vector3 PrevD0, PrevD1, PrevD2, PrevD3;
             public bool AppliedActive;
             public long LastSeenTick;
 
@@ -185,6 +199,9 @@ namespace FFXU.Runtime.Looks.Hair
                 }
 
                 _tickSeq++;
+                ProbeGameDt = gameDt;
+                ProbeTipTravel = ProbeTipSwing = ProbeRestSwing = ProbeHeadStep = ProbeChainStep = ProbeTilt = ProbeOffset = 0f;
+                ProbeSnaps = 0;
                 int activeCount = 0, strandCount = 0;
                 float maxDisp = 0f, maxStrand = 0f, maxHang = 0f;
                 bool strandsOn = StrandsEnabled;
@@ -215,6 +232,7 @@ namespace FFXU.Runtime.Looks.Hair
                     bool changed = !ReferenceEquals(st.Model, model) || st.Renderer != smr || !ReferenceEquals(st.Info, info)
                         || !ReferenceEquals(st.Draws, model.HairDraws);
                     bool snapActor = cut || changed;
+                    bool probe = ProbeSlot < 0 || ProbeSlot == a.Slot;
                     if (changed)
                     {
                         DisableRenderer(st);
@@ -237,6 +255,8 @@ namespace FFXU.Runtime.Looks.Hair
                     if (!snapActor && st.HasPrevHead && gameDt > 1e-5f
                         && (headCenterWS - st.PrevHeadWorld).sqrMagnitude > 100f)
                         snapActor = true;
+                    if (probe && st.HasPrevHead && !snapActor)
+                        ProbeHeadStep = Mathf.Max(ProbeHeadStep, (headCenterWS - st.PrevHeadWorld).magnitude);
                     st.PrevHeadWorld = headCenterWS;
                     st.HasPrevHead = true;
 
@@ -257,6 +277,10 @@ namespace FFXU.Runtime.Looks.Hair
 
                     float m = Mathf.Max(Mathf.Max(d0.magnitude, d1.magnitude), Mathf.Max(d2.magnitude, d3.magnitude));
                     if (m > maxDisp) maxDisp = m;
+                    if (probe && !snapActor)
+                        ProbeChainStep = Mathf.Max(ProbeChainStep, Mathf.Max(Mathf.Max((d0 - st.PrevD0).magnitude,
+                            (d1 - st.PrevD1).magnitude), Mathf.Max((d2 - st.PrevD2).magnitude, (d3 - st.PrevD3).magnitude)));
+                    st.PrevD0 = d0; st.PrevD1 = d1; st.PrevD2 = d2; st.PrevD3 = d3;
 
                     if (st.Draws != null)
                     {
@@ -271,10 +295,20 @@ namespace FFXU.Runtime.Looks.Hair
                             if (strands != null && draw.Strands != null && SkinNodes(draw.Strands, st.StrandBones![di]!, strands))
                             {
                                 HairStrandSolver.Step(strands, authoredDown, colliders, floorY, gameDt, snapActor);
+                                if (probe && ProbeRecord != null) Record(ProbeRecord, di, strands, authoredDown, colliders, floorY, gameDt, snapActor);
                                 HairStrandSolver.WriteRows(strands);
                                 strandCount += strands.Count;
                                 maxHang = Mathf.Max(maxHang, HairStrandSolver.HangAmount(authoredDown));
                                 if (strands.LastMaxOffset > maxStrand) maxStrand = strands.LastMaxOffset;
+                                if (probe)
+                                {
+                                    ProbeTipTravel = Mathf.Max(ProbeTipTravel, strands.LastTipTravel);
+                                    ProbeTipSwing = Mathf.Max(ProbeTipSwing, strands.LastTipSwing);
+                                    ProbeRestSwing = Mathf.Max(ProbeRestSwing, strands.LastRestSwing);
+                                    ProbeTilt = Mathf.Max(ProbeTilt, Vector3.Angle(authoredDown, Vector3.down));
+                                    ProbeOffset = Mathf.Max(ProbeOffset, strands.LastMaxOffset);
+                                    if (strands.LastSnapped) ProbeSnaps++;
+                                }
                             }
                             else
                             {
@@ -329,6 +363,24 @@ namespace FFXU.Runtime.Looks.Hair
                     st.Strands[di] = new HairStrandState(draw.Strands.Count);
                     st.StrandBones[di] = draw.Skin.bones;
                 }
+            }
+
+            /// <summary>Lane B534: one line of <see cref="ProbeRecord"/> for the strands just stepped.</summary>
+            private static void Record(System.Text.StringBuilder sb, int draw, HairStrandState s, Vector3 down, in HairColliders c,
+                float floorY, float dt, bool snap)
+            {
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                void V(Vector3 v) => sb.Append(' ').Append(v.x.ToString("R", ci)).Append(' ').Append(v.y.ToString("R", ci))
+                    .Append(' ').Append(v.z.ToString("R", ci));
+                sb.Append(Time.frameCount).Append(' ').Append(draw).Append(' ').Append(s.Count).Append(' ')
+                    .Append(dt.ToString("R", ci)).Append(' ').Append(snap ? 1 : 0).Append(' ').Append(floorY.ToString("R", ci));
+                V(down); V(c.HeadCenter);
+                sb.Append(' ').Append(c.HeadRadius.ToString("R", ci)).Append(' ').Append(c.HasShoulders ? 1 : 0);
+                V(c.ChestCenter); V(c.LeftShoulder); V(c.RightShoulder);
+                sb.Append(' ').Append(c.ShoulderRadius.ToString("R", ci));
+                for (int n = 0; n < s.Rest.Length; n++) V(s.Rest[n]);
+                for (int n = 0; n < s.Pos.Length; n++) V(s.Pos[n]);
+                sb.Append('\n');
             }
 
             /// <summary>Lane B305: each node where the skin puts it this frame (its two bones, as the renderer skins the sheet).</summary>
