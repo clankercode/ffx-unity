@@ -9,6 +9,7 @@ using System.Threading;
 using Unity.Profiling;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Looks.Flora;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -159,7 +160,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _report.AppendLine(
                     FormattableString.Invariant($"{room} ({foliage.RoomBiome}): {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
                     + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
-                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), passFrames {foliage.FloraPassFrames}], ")
+                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), crystal {foliage.CrystalCount} ({foliage.CrystalCountOf(FloraMacalania.Cover)}c/{foliage.CrystalCountOf(FloraMacalania.Spray)}s/{foliage.CrystalCountOf(FloraMacalania.Flower)}f/{foliage.CrystalCountOf(FloraMacalania.Shard)}sh/{foliage.CrystalCountOf(FloraMacalania.Mote)}m), passFrames {foliage.FloraPassFrames}], ")
                     + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
                     + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, {foliage.PathUniqueBaked} baked, scale {foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor {foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake {foliage.PathBakeMs:F1}ms), ")
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, worker {foliage.JointPlantsComputeMs:F2}ms, up {foliage.JointPlantsBuildMs:F2}ms), ")
@@ -176,7 +177,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (foliage.WaterLevel != null && room.Contains("bsil0") && (room.EndsWith("bsil00") || room.EndsWith("bsil03")) && foliage.UnderwaterCount == 0)
                 { ok = false; _report.AppendLine($"  FAIL: no generated underwater flora in {room}"); }
                 if (foliage.Blades > 0 && foliage.CoverCount == 0) { ok = false; _report.AppendLine($"  FAIL: no ground cover in grassy room {room}"); }
-                if (foliage.CoverCount + foliage.BushCount + foliage.UnderwaterCount + foliage.DetailCount + foliage.VineCount + foliage.JointPlantCount > 0 && foliage.FloraPassFrames == 0)
+                if (foliage.CoverCount + foliage.BushCount + foliage.UnderwaterCount + foliage.DetailCount + foliage.VineCount + foliage.JointPlantCount + foliage.CrystalCount > 0 && foliage.FloraPassFrames == 0)
                 { ok = false; _report.AppendLine($"  FAIL: flora instanced pass did not draw in {room}"); }
                 if (GameSettings.Flag("foliage-legacy-alpha-cut")) DisableBlendedAlphaCut();
                 yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
@@ -273,7 +274,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>The room has foliage of any layer to reveal (lane B141's pop-in check counts only these).</summary>
         private static bool PlantedRoom(FoliageRuntime f) => f.Plants > 0 || f.Blades > 0 || f.CoverCount > 0 || f.BushCount > 0
-            || f.UnderwaterCount > 0 || f.DetailCount > 0 || f.VineCount > 0 || f.JointPlantCount > 0;
+            || f.UnderwaterCount > 0 || f.DetailCount > 0 || f.VineCount > 0 || f.JointPlantCount > 0 || f.CrystalCount > 0;
 
         private static bool ParseMapNum(string text, out int value) =>
             text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -1001,6 +1002,17 @@ namespace FFXU.Runtime.Looks.Foliage
                     ("+underwater", true,  false, false, true,  true,  true,  true,  true,  false),
                     ("+detail",     true,  false, false, true,  true,  true,  true,  true,  true),
                 };
+            // Lane B404: a room with a region set (Macalania's crystal pieces) measures it as one more phase, the set
+            // off in every phase before it.
+            bool wCrystal = foliage.CrystalOn;
+            bool crystalPhase = !r12 && wCrystal && foliage.CrystalCount > 0;
+            if (crystalPhase)
+            {
+                var withCrystal = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withCrystal, phases.Length);
+                withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
+                phases = withCrystal;
+            }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -1017,6 +1029,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
+                    if (crystalPhase) foliage.CrystalOn = k == phases.Length - 1;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1038,6 +1051,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
+            foliage.CrystalOn = wCrystal;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();
