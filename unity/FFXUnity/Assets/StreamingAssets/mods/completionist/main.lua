@@ -190,6 +190,7 @@ local function window_items(st)
     on_select = function(i)
       if not st.groups[i] then return end
       open[i] = not open[i] or nil
+      ffxu.log("checklist group " .. i .. (open[i] and " unfolded" or " folded")) -- self-test/review evidence
       show(st)
     end,
   }
