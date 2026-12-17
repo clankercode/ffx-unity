@@ -186,50 +186,6 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>
-        /// Collects unmapped <c>Cloth.*</c> and <c>Hair.*</c> bone chains from <paramref name="shownMap"/> so static
-        /// offscreen stages (party chooser, reserve portraits) can drape accessories like Rikku's scarf under gravity.
-        /// </summary>
-        public static Transform[][] UnmappedRigChains(
-            RigMap shownMap,
-            IReadOnlyDictionary<int, Transform> allBones,
-            StateView3D.BoneDriver driver,
-            RetargetRig rig)
-        {
-            if (shownMap.Chains.Length == 0 || driver.BoneCount == 0) return Array.Empty<Transform[]>();
-            var elemToBone = new Dictionary<int, int>(driver.BoneCount);
-            for (int i = 0; i < driver.BoneCount; i++)
-            {
-                int elem = driver.Descs[i].Element;
-                if (elem >= 0 && !elemToBone.ContainsKey(elem)) elemToBone[elem] = i;
-            }
-            var result = new List<Transform[]>(shownMap.Chains.Length);
-            var chain = new List<Transform>(16);
-            for (int ci = 0; ci < shownMap.Chains.Length; ci++)
-            {
-                var c = shownMap.Chains[ci];
-                if (!c.Name.StartsWith("Cloth", StringComparison.OrdinalIgnoreCase)
-                    && !c.Name.StartsWith("Hair", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var elems = c.Elements;
-                if (elems == null || elems.Length < 2) continue;
-                chain.Clear();
-                Transform? prev = null;
-                for (int k = 0; k < elems.Length; k++)
-                {
-                    int elem = elems[k];
-                    if (elemToBone.TryGetValue(elem, out int bi) && bi < rig.Bones.Length && rig.Bones[bi].Slot >= 0)
-                        break;
-                    if (!allBones.TryGetValue(elem, out var tr) || tr == null) break;
-                    if (prev != null && tr.parent != prev) break;
-                    chain.Add(tr);
-                    prev = tr;
-                }
-                if (chain.Count >= 2) result.Add(chain.ToArray());
-            }
-            return result.Count > 0 ? result.ToArray() : Array.Empty<Transform[]>();
-        }
-
-        /// <summary>
         /// Evaluates <paramref name="clip"/> at <paramref name="seconds"/> through <see cref="Rig"/> and applies the
         /// retargeted local poses directly to <paramref name="driver"/>'s transforms. Zero heap allocations.
         /// </summary>
