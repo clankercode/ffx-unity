@@ -168,5 +168,44 @@ namespace FFXU.Tests
             }
             Assert.That(problems, Is.Empty, "description labels that are not one line under their row");
         }
+
+        /// <summary>
+        /// Lanes B520/B528 item 3: the Battle camera controls row's description (the separate "Battle free camera"
+        /// row is gone) and the Controls page note name the Free camera key as bound (not a hard-coded "F"), and
+        /// follow a rebind while the panel stays open.
+        /// </summary>
+        [Test]
+        public void BattleFreeCameraStringsUseTheBoundKey()
+        {
+            var saved = UserSettings.Current.FfxuKeyBindings;
+            try
+            {
+                UserSettings.Current.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+                _options.RefreshForTest(OptionsPanel.GamePage);
+                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle camera controls", out string description, out Label label), Is.True);
+                Assert.That(description, Does.Contain("F in battle"), "with the default binding the row names F");
+                Assert.That(label.text, Is.EqualTo(description));
+
+                _options.BeginFfxuBindingForTest(FfxuAction.FreeCamera);
+                Assert.That(_options.CaptureBinding(false, UnityEngine.InputSystem.Key.G, 0), Is.True);
+                Assert.That(FfxuKeys.KeyOf(UserSettings.Current, FfxuAction.FreeCamera), Is.EqualTo(UnityEngine.InputSystem.Key.G), "the rebind took");
+
+                _options.RefreshForTest(OptionsPanel.GamePage);
+                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle camera controls", out description, out label), Is.True);
+                Assert.That(description, Does.Contain("G in battle"), "the row's description follows the bound key");
+                Assert.That(description, Does.Contain("G again"), "the row's description follows the bound key a second time");
+                Assert.That(description, Does.Not.Contain("F in battle"), "no hard-coded F is left");
+                Assert.That(label.text, Is.EqualTo(description));
+
+                _options.RefreshForTest(OptionsPanel.ControlsPage);
+                Assert.That(_options.TryBindingNoteForTest(out Label note), Is.True, "the Controls page has its binding note");
+                Assert.That(note.text, Does.Contain("G also in a battle"), "the Controls note follows the bound key");
+                Assert.That(note.text, Does.Not.Contain("; F also"), "no hard-coded F is left in the note");
+            }
+            finally
+            {
+                UserSettings.Current.FfxuKeyBindings = saved;
+            }
+        }
     }
 }

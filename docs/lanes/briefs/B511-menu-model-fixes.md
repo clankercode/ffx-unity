@@ -8,6 +8,14 @@ Owner reports, build 229, airship. Read only their text, screenshots, `map.png` 
 2. `.scratch/owner-2026-12-17d/reports/2026-12-17_1526_hiku05/` (same screen, Remastered): "yuna high poly model here on right: the feathers on her
    back are still rotated wrongly and clipping through her here. we fixed it for her in other situations already."
 
+3. `.scratch/owner-2026-12-18d/reports/2026-12-18_0235_mihn04/` (Sphere Grid › Choose a member, build 236,
+   Remastered): "Yuna is about the right size here. We should actually probably show all the party on the same
+   scale, like wakka's head is like 2x yuna's and aurons. So whatever scale makes them all look right (which we can
+   base on the standard model), that's what we should use for all of them. It's okay if the models on screen aren't
+   all the same size. The main thing is that the characters are all the same distance from the camera kinda thing."
+   Rule (added 12-18 in review): one world scale and one camera distance for every member, from the standard
+   models; no per-model fit; outfit/HD/X-2 swaps keep their character's standard scale.
+
 ## What is known
 
 - Party chooser models: B150 party-picker, B382 party-chooser-poses, B252 menu-models, B426 menu-models-sharp

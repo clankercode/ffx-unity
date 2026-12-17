@@ -129,5 +129,35 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>The pulse's shape at <paramref name="tau"/> seconds after the front arrived: a half sine whose integral is 1.</summary>
         public static float Pulse(float tau) =>
             tau <= 0 || tau >= PulseSeconds ? 0 : Mathf.PI / (2 * PulseSeconds) * Mathf.Sin(Mathf.PI * tau / PulseSeconds);
+
+        /// <summary>
+        /// Lane B488: how long before a front reaches a body the body is woken for it: the length of its pulse, so a body
+        /// asleep and swaying is simulated again by the time the water moves it.
+        /// </summary>
+        public const float Lead = PulseSeconds;
+
+        /// <summary>
+        /// Lane B488: whether a front is passing a body whose hips are at <paramref name="hips"/> now, or will begin to within
+        /// <paramref name="lead"/> seconds of <paramref name="now"/> (a sleeping body wakes before it is pushed). Fronts past
+        /// their reach end here, as in <see cref="Push"/>; the body <paramref name="seed"/> a front was told to pass over (the
+        /// one hit directly) is never reached by it.
+        /// </summary>
+        public bool Coming(Vector3 hips, int seed, double now, float lead)
+        {
+            ulong bit = seed is >= 0 and < 64 ? 1ul << seed : 0;
+            for (int i = 0; i < Most; i++)
+            {
+                ref var w = ref _waves[i];
+                if (!w.On || (w.Skip & bit) != 0) continue;
+                double age = now - w.Start;
+                if (age > w.Reach / FrontSpeed + PulseSeconds) { w.On = false; continue; }
+                var d = hips - w.At; d.y = 0;
+                float distance = d.magnitude;
+                if (distance > w.Reach) continue;
+                double left = distance / FrontSpeed - age;
+                if (left <= lead && left > -PulseSeconds) return true;
+            }
+            return false;
+        }
     }
 }

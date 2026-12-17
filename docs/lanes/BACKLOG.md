@@ -1,5 +1,258 @@
 
 
+## B400 completionist: LANDED e4f17d38f (lane a3937489b)
+A bundled Completionist mod (API 49): an Esc › Mods checklist of seven groups (aeons, airship destinations, primers,
+celestial weapons, Dark Aeons, Jecht Spheres, arena captures) and a "what's left here" card on the airship
+destination screen, from a native reader per group. Began on DeepSeek-Flash, moved to glm-5.3-flash; glm54-high
+review: land with follow-ups, 20 fixes (aeons from the party save flags, airship ids from API 17, primers from B399's
+guide, a half-powered celestial counts as held, Jecht Spheres from B485, arena slots from B506, no save reads in
+plain play, stale notes, pad scroll); 418/418, live PASS; batch 197. Follow-ups: census the celestial and Dark Aeon
+rows from the event scripts (they come from ff33 notes now). Owner check 474.
+
+## B527 sin-water-load-flash: LANDED 751aeab50 (lane 18023776f)
+Sin's water (sins00) no longer flashes flat or missing on a load: its animated FXDR sequence landed an update late;
+it is now prefetched and decoded in step, with a reveal gate. muse-wonder lane; muse-ember-high review: land with
+follow-ups, 1 fix acbc06209 (shared 12 ms budget, the Update/LateUpdate gate lag, bounded families); 223/223;
+pendingTextures 31 → 0; batch 197. Follow-ups: F7 has no reveal hold; no live battle-return or plain room-change run;
+the gate hold logged 0 times on the sins00 warp, so its 8 s cap is code-checked only. Owner check 475.
+
+## B528 battle-free-cam: LANDED c388b3d1c (lane 7bff7d83d)
+F toggles the free camera in battle and the camera bar gets a Free button; a command confirm never toggles it;
+Controls off names the setting; the bar's label follows a rebind and clears the turn-order tags. muse-ember lane;
+glm54-medium review: land with follow-ups, 5 fixes (focus-less button, behaviour tests); 126/126, live PASS;
+batch 197. Follow-ups: no pad or keyboard-only path to Free; the setting dropped on some path (REVIEW.md); B497's
+indicator disagrees with the bar; no live shot of the refused toast. Owner check 476.
+
+## B533 fiend-plate-entry: LANDED 34bbe3d3a (lane cedefb481)
+Fiend plates (Boss Bars and badges) start above their fiend from the first frame: the spawn pose had poisoned the
+follow envelope in StepWorld, and plates off screen at entry are now held until placed. Fixed in the host, so every
+follow group gains. muse-ember lane; muse-ember-high review: land with follow-ups, no code fixes; 96/96, red 4/5,
+live 3 battles PASS; batch 197. Follow-up: the Flan shatter still swings the plate for about 4 frames.
+Owner check 477.
+
+## B506 arena-helper: LANDED ee13e1130 (lane 74dbacec9)
+A bundled Arena Helper mod: a draggable, resizable window that does the arena keeper's job (regions, species,
+creations, fiends with capture counts) and a field counter naming the room's region and its captures (API 45-50).
+Region from a majority vote over the game's encounter data, keyed by the game's jump map, from an all-rooms census;
+boss-only fields and maca01 hide. Capture Helper's old Region window migrates once. DeepSeek-Flash lane; muse-ember
+review: land with follow-ups, 3 fixes (region keyed by the jump map so rooms rolling a neighbour's field resolve,
+stale area names cleared, migration newline); 494/494 filtered, native 1085/0, x-boss counter + window legs PASS;
+batch 195 skipped it (filter missed CaptureFloat/AbilitiesUnlearn), batch 196. Follow-ups: B535 dedupes its own
+jump-map keying against this; window.lua "row N" fallback wording vs its docs; a folder settings.toml can override
+the migrated saved file. Owner check 473.
+
+## B511 menu-model-fixes: LANDED 347b53a1a (lane b225cd1d3)
+The party chooser draws the whole party on one scale and one camera distance (the tallest member sets the frame),
+Auron's two arms through the room's own submesh rule, and wedding Yuna's back feathers through the field's chain
+builder (moved to shared code). glm54 lane; glm54 review: land with follow-ups, fixes incl. a reserve portrait's
+chains moved twice and an idle loop seam taken for a cut; batch 195. Follow-ups (REVIEW.md 1-13): reserve chains live
+run + test; loop-seam pop measured on real models; `MenuFigure.Build` timing; census developer saves for the other
+mask branches; the chooser's 38-85 ms worst open frame is not the picker's own (≤5.9 ms), find whose; `shared.sh`
+line 135 slot wait (build-tools owner); F7 with the chooser open; `--picker-closeup` takes the Remastered model only;
+Classic wedding Yuna dark fragment at the hem from behind (lowest bones 9.96 below the soles); owner's call median
+vs tallest (owner check 472); swaps measured on their own model. Owner check 472.
+
+## B526 small-ui-fixes-6: LANDED 38e53f65d (lane 8b9dc0db8)
+Four owner items from build 231: the lightning-strike window sits under the minimap and the minimap hides while it
+or a held scene is up; Settings sliders ignore the mouse wheel; the Stolen card alone is wide enough for its name;
+a desert cactuar autosave mark in bika* rooms. muse-wonder lane finished by muse-ember; Opus review: land with
+follow-ups, 3 fixes (Stolen-only card width + name census, cactuar sheet off the main thread + level dedupe,
+minimap under held scenes / setting off); batch 195. Follow-ups: under-minimap memory not reset on a room change;
+slider wheel, Classic and resize reasoned not run live; live steal + gear in one battle (three columns) only by
+census; Remastered bika start-up flake (diagnostics in place). B536 builds on its spoils layout. Owner check 471.
+
+## B531 flora-near-shrink: LANDED a1f5d0d73 (lane 13c26401f)
+The B295/B404 view-share shrink is gone from every flora layer (grass, bush, cover, detail, joint plant, underwater,
+vine, crystal): drawn size varies only with the far fade; a piece at the lens dithers away in all three passes (no
+shrink, no pop). Clearance stays with placement. muse-ember lane; muse-ember review: land with follow-ups, no fixes,
+201/201, x-boss maca00 close-up series + klyt10 + bsyt00 PASS; crystals +0.31 ms GPU (pieces that used to shrink
+away). Follow-ups: crystal facets read coarse at very close range (owner's B532 call); `--flora-legacy-b295` no
+longer reproduces the old shrink. Owner check 470.
+
+## B522 urn-helper-2: LANDED ac98dcc3f (lane 2788ed01b)
+The Magic Urn helper lost the right urn after the first pick: the native `hit_mask` was read through the wrong worker
+of each urn (the latch lives in m202 worker1 / m255 worker0), so it started at 16 and one good urn was never badged.
+muse-ember lane; glm54-medium review: land with follow-ups, 3 fixes (hit_mask from the owning worker, red then green;
+`ffxu.off` frees a removed handler's slot in ModHost (B62 latent bug); the TARGET poll runs only in urn battles, was
+147 GC blocks per update in a fight). Native 1081/0/4, EditMode 395/395, x-boss urn-hit PASS; batch 194.
+Follow-ups: (1) a mod cursor event (`target_changed`) to make TARGET pure event (about 23 GC blocks per update in the
+fight today); (2) `ModHost.Handles` answers true for one dispatch after a cross-event `ffxu.off`; (3) owner's call: a
+`rolled` flag so the mod shows nothing before the urns are rolled; (4) urn-hit harness keeps its old target after a
+fight restart. Owner check 469.
+
+## B521 watermark-nits: LANDED 5154593a7 (lane daed27f9b)
+B494 watermark font prewarm review items 1-7: a re-attach after a mod reload rebuilds the layers, counts prepare their
+digits, the warm report logs only with `--watermark-probe`, suffix labels placed where drawn, warm-up patience capped
+(a word draws after 90 frames at any speed), warm flag drops when the font cache clears. glm54 lane; glm54-medium
+review: land with follow-ups, one fix commit per wrong item, red shown against the pre-lane runtime; batch 194.
+Follow-ups: `FindHudRoot` has no EditMode test; warm report/probe lines are live-only; the age>=90 gate keeps three
+frames at its cap; B494 review item 8 untouched; a count changing while hidden is re-prepared each change. No owner
+check (code only).
+
+## B499 save-editor-3: LANDED 9e9a31f53 (lane 72de90efe)
+The Save Editor's Equipment & Auto-Abilities page: each character's weapons and armour with their auto-abilities and
+slot counts; refuses an auto-ability the piece already holds and a slot count below the last filled slot (in native
+code); Close wins over a running redraw in all four Save Editor windows. Opus lane; Opus-high review: land with
+follow-ups, 8 fixes. Native 1093/0/4 clippy clean, EditMode 428/428, live gear self-test on devsave 108 PASS; batch
+192. Follow-ups in the lane's REVIEW.md (slot-count changes and clears live-only by tests; developer-save values before
+gear read as the bonus alone until the first in-game load). Owner check 468.
+
+## B488 underwater-ragdoll-cost: LANDED e71bf8a5f (lane 0e1115489)
+Underwater KO bodies: a settled body sleeps and is drawn swaying (hips root turns alone within its joint limits) instead
+of simulating each limb; falling 0.38 ms, lying 0.21 ms (was about 0.64), 0 B per frame on x-left. glm54 lane;
+muse-ember review: land with follow-ups, no fixes. 112/112; landed by hand after an OWNER-CHECKS conflict; batch 194.
+`--ragdoll-sway=sim` gives the old sway. Follow-ups: hips can still twist 5-9° past the joint limits (look decision).
+Owner check 467.
+
+## B520 free-cam-nits: LANDED eacfc97e8 (lane 071960ccb)
+Follow-ups to B497 free-cam-keys: in Free, nothing pressed reaches the game, P included (P pauses/runs the game with the
+camera still yours, toast says so); the pause take-back lives in GameHost.HoldPause, and a source-scan guard found and
+removed two hand-rolled copies (FoliageRuntime, ModRuntime); P can't hold a Gameplay action (Controls refuses it,
+Reset moves game actions off P); summaries say what Free does with input in battle; Controls note built once per
+Refresh. muse-ember lane; glm54-medium review: land with follow-ups, 4 fixes (wiring tests through Update + real
+GameInput.Poll tests, battle summaries, Controls note, take-back behaviour test). 97 filtered (96 + 1 inconclusive:
+owner's player), full EditMode 6026/6071 0 fail, live battle-free-camera devsave 7 PASS; batch 191 post-land 99/99.
+Follow-ups: (1) P in the very frame Free is first drawn can still reach the game (decide the camera mode before
+GameHost polls); (2) once, on load, move a pre-B520 Gameplay binding off P; (3) CameraSummaryGuard bans phrases, a
+rule-reading test would guard more; (4) tools/unity.sh: the reviewer's filtered run `UiOrderTests|RealDataIsolation`
+ran the full suite, cause not found.
+
+## B529 autofill-sweep-legs: LANDED 5750cf211 (lane 5e23ffb5b)
+Owner reports (build 235): Auto-fill walked past side gains Move & Sweep would take, and with few S.Lv stopped at the
+first stop. Auto-fill now plans each leg with PlanSweep (the Move & Sweep rule) so it lights every reachable node on
+or beside its route; locks split a leg and use a key by B508's held >= locks rule. muse-ember lane; muse-ember review:
+land with follow-ups, fixes: S.Lv was charged twice on 2+ segment legs (4e64865fb, red 0 lights -> green), unsplit
+walk when the sweep costs more than held, keyed-route test (a5737bf59), and the owner's Stop/Esc toast now says
+"Stopped" (2329706cf, owner check 456). Census saves 27 and 109: 0 left on route; plan 1.3-2.5 ms warm, on a worker.
+Land conflict with B515 in SphereGridSelfTest (stats vs census modes) resolved by hand; batch 189 post-land.
+Follow-ups: live run on a save with key spheres; census over more saves; a typed "Needs N S.Lv" refusal.
+
+## B515 sphere-grid-stats: LANDED ffb08681a (lane e54aaac71)
+A stats panel on the Sphere Grid (T or the Stats button): per character, what the grid can still give per stat
+(nodes left, "+N left", lock lines, an "at most" Sphere-made note), expandable rows. muse-wonder lane (2 rounds);
+muse-ember review: land with follow-ups, fixes: stats recompute keyed on a stats key, 0 B (2f1ca4bb2); the body
+scrolls and the wheel no longer zooms the grid under it (efea0cc31); amount-0 kinds skipped; arrows set at
+construction. EditMode 181/181; layout guard mutation-checked. Batch 187 POSTLAND OK. Owner check 465.
+Follow-ups: pad binding for the toggle; stats strings through UiText + longest-language layout test; a scroll hint;
+lock rows as remaining-only; a board-change counter instead of the per-frame stats key.
+
+## B509 shop-lists: LANDED f1603aaaf (lane e5f8c4763)
+Owner reports (build 229, airship shop): the shop hint wrote "Enter confirm" and "Z Sell Marked" as words; Sell
+Marked slowed down whenever the walk scrolled the page; Page Up/Down stopped one page short of both ends (rows 2-9
+shown, Page Up did nothing). Hints are `HintLine` templates drawn as key badges, with a census test that no hint
+literal names a bare key. `ListPager` is one paging rule: a page moves FFXU's window by its own rows, past an end the
+window is the full first or last page, and the game's cursor is walked there by page taps or steps (no cursor
+write). Shop batch, Equipment and the Items gear list use it. glm54-medium review: land with follow-ups, 4 fix
+commits (cursor outside a wheel-scrolled page, page key mid-walk retargets instead of reaching the game, held page
+dropped on a short walk or a resize, quiet page taps in all drivers, battle-end hints badged). Live x-boss devsave 55:
+page down/up 6 taps 4.42 s to both ends; batch 30 rows 13.91 s (0.46 s a row). Batch 186 POSTLAND OK. Owner check
+464. Follow-ups:
+1. Two-column game lists (Items usable, Abilities, Overdrive) and target windows still take the raw page key.
+2. Items, Abilities, ExtraMenus, PartyPicker and Arena hints write Confirm and Back as words while Shop and
+   Equipment use badges: badge them all and extend the census.
+3. No live self-test for the Equipment and Items page key (tests and reading only).
+4. A 37-row batch is not live (devsave 55 has 40 sellable, 30 marked).
+5. Self-test per-row tap counts can lag a row.
+
+## B514 walk-model-yuna: LANDED 2567e6dbf (lane af0fea199)
+Owner reports (build 229): Yuna as the walking model walked with Tidus's gait and idle legs, her hair didn't move with
+the wedding skin, and her dress went through the floor in 2D rooms. A walking model now plays its own character's
+walk, run and turn moves when it has them (party c001-c007; Rikku has no turns, so she keeps the retarget), else the
+leader's motion through the retarget rig; hair springs on every model with hair; cloth chains feel the body's motion
+(body damping, air drag, origin-speed cap), so skirts and belts trail when running; a floor pass hides the parts below
+a rebuilt 2D room's walk floor. Flags switch each part off (`--no-walk-own-moves` and others). Opus lane; Opus-high
+review: land with follow-ups, 1 fix (8115da3c2: the wall self-test passed a leader that never moved; new WallRunMeter
+with a 2-unit travel floor and jump filter, 5 tests from the lane's own logs). Full EditMode 5945, 0 failed; sweep
+7/15/27 3/3 exact; 3D room cost within noise. Batch 185 POSTLAND OK 337/363 (26 skip). Owner check 463. Follow-ups:
+1. The floor pass hides with the 0.5-alpha skirt, about 5.8 units past the walk mesh: hide with the core or inner
+   collar only, or check one ledge room.
+2. `WalkFloor.TryPlaneUnder` is an O(n) triangle scan per drape actor per Tick; add a grid for big walk meshes.
+3. `RetargetClipPose.TryCreate` is retried every frame for a pair that can't be made; remember the failure.
+4. Watch the FFX-2 skirt (B507) walking with body damping live (tests pass on the merge).
+
+## B503 decal-flicker: LANDED 8ba1bc959 (lane 9c86a8e4f)
+Owner report (build 219, Remastered): an Omega Ruins wall glyph flickers and clips as the Third camera moves. This
+round lands the probe only: `--selftest-decal-flicker` with an owner-pose mode and a third mode, two test hooks
+(`EffectDrawView.TestHide`, `CameraModes.PinOrbitForTest`; one bool read per draw / two per Third frame when off) and
+the near-plane rule tests; the near-for-coplanar branch stays parked on `lane/decal-flicker-nearfor-coplanar`.
+Opus lane; glm54-medium review: land with follow-ups, 13 fixes, 12 tests (hooks cleared on destroy, isolation reset
+in RealDataIsolation, dead DepthBufferStep removed). Lead resolved the RealDataIsolation conflict with B497 (both
+resets kept). Batch 184 POSTLAND OK 5992/6035 (43 skip). No owner check (nothing player-visible). Follow-ups:
+1. Live run: the contrast probe's positive control (third-mode line must come back inconclusive or with a real
+   whole-frame change); until then what draws the omeg00 glyph is open and the parked branch undecided.
+2. Live run: third mode on the landed tree; if the 0.25-unit posed-orbit tolerance is too tight the run FAILs on the pin.
+3. Live run: the owner's state with the glyph glow on.
+4. Third mode has no brightness gate; calibrate one from the logged disc glyph px.
+5. Move the lane's census scripts into tools/.
+
+## B507 x2-yuna: LANDED 343408ada (lane 61ae7c2e4)
+Owner reports (12-17): FFX-2 Gunner Yuna (x2_c001) had a lump on her crown, her skirt and rope passed through her
+legs when walking, and her hair tail snapped to the other shoulder in idle. General rules for every swapped model: a
+skull rule drops chain links inside 1.2 skull radii (crown error x2_c001 0.291 -> 0.017, x2_c201/c026/c202 too),
+unmapped runs keep real cloth, and a skin pass pushes skin samples out of the legs (<=768 samples, 0 B/frame). Opus
+lane; Opus-high review: land with follow-ups, 1 fix (3c20696e9: a link pushes only skin it has leverage on, so skin at
+a chain's pivot no longer swings Auron's coat; red test first) and the census now covers c002/c003/c006/c007 on
+Tidus's walk. Cost +0.04 ms main, GPU flat. Batch 182 POSTLAND OK 296/320 (24 skip). Owner check 462. Follow-ups:
+1. Lulu (c006) on Tidus's walk: walk depth 0.665 -> 0.938 (belt skin past the shin's axis pushed out the near side).
+   Push along the side the sample came from; then lower the c006 WalkDepthLimit ratchet from 0.96 to about 0.70.
+2. The skull rule drops c007's braid joints 80-83, so the Hair.0.1 strand swings less; keep joints below the skull's
+   lower half.
+3. x2_c026's ponytail keeps the rigid 97->98 segment.
+4. No Tick allocation test covers the skin pass (add one to AllocationWindowsRuleTests or the cloth tests).
+5. Add an explicit NaN guard on skin points (safe today only because the comparison fails on NaN).
+
+## B404 macalania-flora: LANDED d657b0095 (lane b91b611d7)
+Owner reports (builds 195-201): Macalania's vines didn't fit, and Baaj underwater and Moonflow needed their own flora.
+Per-region flora sets picked by a reusable scene classifier (region, not room). Macalania gets crystal leaves, sprays,
+shards, motes and thin crystal strands. Each piece wears a window cut from the room's own crystal and leaf textures,
+lit toward the room's crystal-card light (`FloraCrystal` shader, DepthNormals for SSAO). Cost in mcfr00: GPU
+2.451 -> 2.660 ms, main 2.14 -> 2.26 ms; the worker takes 61-247 ms, off the main thread. Kilika klyt01 is unchanged.
+Opus lane, 4 look rounds after lead looks; Opus-high review: land with follow-ups, 3 fixes (FloatSort median + nullable
+guard, crystal rim NaN, census recomputed by the shipped C# classifier). Batch 131 POSTLAND OK 5974/6016 (0 fail, 42
+skip). Owner check 461. Follow-ups:
+1. **Baaj underwater and Moonflow are not done** (named in the brief): add region entries and sets; Baaj needs an
+   underwater variant of FloraCrystal or of the region set.
+2. Run the classifier at runtime for every region, not only regions with a set, so others can reuse it.
+3. FloraCrystal has no ShadowCaster pass (no map shadow).
+4. mcfr04 shards behind the save sphere are dark (0.75x); mcfr00 sprays in front of the sphere's glow read dark.
+5. scene-census.py should store hue unrounded, or the census test keeps its 0.1 edge allowance.
+
+## B518 save-editor-5: LANDED 3182e5ec6 (lane 05965b224)
+Save editor slice 5, blitzball: each team's players, levels (1..99, tech slots follow 3/7/12/20/30), learned techs by
+name (pages 1/2), the five equipped techs, team sizes; typed, queued edits at the frame boundary, refused during a
+blitzball game. Mod API 47 (`ffxu.save.blitzball`, `ffxu.cheats.save_blitz_*`). DeepSeek-Flash lane, finished by
+muse-ember-1.1; Opus-high review: land with follow-ups, 1 fix (8d4d95205: a click just after a pick acted on the new
+player; handlers now take the drawn player and slot; red test first). Batch 130 POSTLAND OK 5898/5939 (0 fail).
+Owner check 460. Follow-ups:
+1. Slice 2 has the same stale-press bug: `toggle_ability(a)` (main.lua ~699) and the stat steps read the live
+   `attr.chr`; pass the drawn character into the handler.
+2. Toasts over mod windows: move the pickup feed clear of an open mod window, or let mods place their toasts (also
+   raised by save-editor-4's review).
+3. Optional: when a level goes down, clear equipped bytes past the new slot count (inert today, as in the game).
+
+## B494 watermark-font-prewarm: LANDED 09426d040 (lane 8f582a0dd)
+B491 follow-up: the first FINAL FORM frames allocated up to 4.98 MB and took 18-33 ms of main-thread work. A watermark
+font declared by a mod HUD is now made and its characters added before the watermark first shows, under a 0.75 ms
+per-frame budget, and the label is prepared ahead. Placing frame 20-23 -> 6.6-14.3 ms; the watermark's own draw costs
+0.05 ms and 0 B. glm54 lane; glm54-medium review: land with follow-ups, 5 fixes and 6 tests. Batch 129 POSTLAND OK
+5892/5933 (0 fail). Owner check 459. Follow-ups 1-7 -> B521 watermark-nits (muse-ember, running): re-attach test, a
+counting watermark's own label, diagnostics behind a flag, prepare at drawX, a cap on the gate's patience, end the warm
+scan, remove `_probe`. Item 8 (the blur's first draw) stays here.
+
+## B497 free-cam-keys: LANDED 81a354032 (lane 858fb5dc5)
+Owner requests (2026-12-17): F toggles the free camera in the field (holds the game; P pauses and resumes while Free
+is drawn, with a "[P] game paused" toast) and in a battle (never holds the battle; a toast names the key while the
+camera controls are on). Opus-high lane; glm54-medium review: land with follow-ups, 3 fixes (FFXU's own list helpers
+walked the game's lists while the camera had the keys; a refused hold handled two ways; the bar's Auto lit under the
+free camera). Batch 129 POSTLAND OK 5892/5933 (0 fail; the BossBarsApi14 zero-bytes failure in batch 128 was a flake).
+Owner check 458. Follow-ups 2, 3, 4, 5, 7 -> B520 free-cam-nits (muse-ember, running). Owner decisions (not in B520):
+1. Free entered in a battle another way (operations Mode row, `--camera=free`, a self-test's `Ask(Free)`) still holds
+   the battle; F's rule doesn't apply. Should "battle keeps running" hold for every way in? RagdollSelfTest relies on
+   the hold for its afloat stage.
+6. Field Free with P letting the game run through a room change: the camera stays where it was until F. The owner may
+   want Free to return to the game's camera on a room change or load.
+8. Not checked live: P with the battle camera controls off; no Classic-look pictures of the toasts.
+
 ## B492 message-mark-nits: LANDED 0c26a8102 (lane cfd02235b)
 B461 follow-ups 3, 7, 9. The next-page mark fades from its own per-window phase and releases its texture on teardown
 (4da33e15a); the results frame ring is written only while `BattleEndView.LogFrames` is on (dev self-test only;
@@ -35,10 +288,18 @@ pad changed at the same place kept the old offset) and f981b32f2 (dropped the la
 filter shaders: it warmed only no-keyword variants, cost 1.1-13.6 ms at boot and bought nothing; first frames
 18-33 ms with or without). Review 90/90; batch 114 post-land compile ok, EditMode 89/90 with one inconclusive (TextCoreTestFonts: the owner's
 live player saved its settings mid-test), which passed alone 7/7. Owner check 448. Follow-ups:
-1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work) is most likely
-   `ModFontRegistry.ResolveWatermark("cinzel")` creating a 1024x1024 SDFAA font asset and rasterising its glyphs on
-   first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
-   re-measure with the hitch line.
+1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work): measured and
+   fixed in lane B494. The hitch line's recorders ran 5 frames late, so the "4th frame" was the frame the word was
+   placed on, and it paid two first uses: the font's glyphs (the smaller part) and the label's first layout and draw
+   (the larger). The 4.98 MB is not the watermark's: a ~64 KB allocation that is not the watermark's either (its draw
+   takes 0 B) lands 0 to 8 frames after the word in all ten runs with frame-by-frame rows, and the 4.98 MB lands the
+   frame after it in the two whose rows reach it.
+   The HUD now warms the font from the declaration and, on a quiet frame, draws
+   the label once unseen while the battle loads: the placed frame went from 20.4-22.6 to 6.6-14.3 ms of main work and
+   from 137-143 to 67-132 KB (x-boss headless, 3 runs each), of which the watermark's own draw is 0.05 ms and 0 B;
+   with only the font warmed it is 18.0 ms. The preparation's own frame at battle start took 21.0 / 26.2 / 71.6 ms of
+   main work (2.3-2.9 ms and 61 KB the HUD's own), where the same moment without it takes 35.3 / 42.3 / 56.9 ms: the
+   game loads in those frames. Left: the first visible frame's other 67 KB, which is not the watermark's draw.
 2. The blur's cost while the watermark shows was not measured.
 
 ## B490 devboot-sphere-totals: LANDED 144b28285 (lane f80f3ff11)
@@ -84,6 +345,38 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B517 soundtrack-toggle: LANDED 54c0202b1 (lane d0106587f)
+Owner idea: switch the soundtrack (Arranged / Original) from FFXU's settings, even mid-fight. Native `soundtrack.rs`
+writes the game's byte `g_SaveData+0x5ec` and calls `iMusicRefreshBgmType` once at the frame boundary (save editor's
+ticket queue); refused on no game, title, opening, loading screen and movie. Settings › Audio row; steps made while a
+switch runs are queued and settle on the last choice. DeepSeek-Flash lane, finished by muse-ember-1.1; lead review:
+land with follow-ups, 1 fix (third rapid step was dropped; fail-first test 3a315ca3d, fix 817e973c4). Native 1063/0/4,
+EditMode 72/72 (lane), post-land 169/169; live x-boss field + Garuda both ways. Owner check 455. Follow-ups:
+1. No Lua API for the soundtrack (the setting belongs to the save); add one only when a mod needs it.
+
+## B516 magic-urn-helper: LANDED 050febb66 (lane 3086757c8)
+Owner idea: mark the right Magic Urn in the Cavern of the Stolen Fayth urn fights (`nagi05_06`, `nagi05_50`). Bundled
+cheat mod `magic-urn-helper` (off by default) on mod API 46 (`ffxu.state.magic_urn`: scene, pick, outcome, hit_mask;
+`magic_urn` event on change). Rule from the game's scripts: pick 1..4 -> the real urn (slot 20) while alive and un-hit;
+pick 0 -> the lowest living un-hit copy (21..24); the trap (20 + pick) is never marked; a hit urn is spent. Hit latches
+read live (m202 worker1 v4 = storage 3 +0x10, m255 worker0 v8 = +0xc; battle workers by actor byte w+0xc0, storage 3
+via u32[w+0xb8]). DeepSeek-Flash lane, finished by muse-ember-1.1; lead review: land with follow-ups, fix round
+(pick-0 lowest copy, spent urns). Native magic_urn 5/5, EditMode 385/385, post-land 392/392; live x-boss nagi05_06 pick 4 badge on
+Magic Urn A, gone after the hit (pictures checked). Owner check 457. Follow-ups:
+1. pick 0 with the badge moving to a second copy has no live run (EditMode covers it).
+2. `is_hit` in main.lua reads badly (`mask ~= math.floor(mask) == false`); correct, tidy when next touched.
+
+## B508 sphere-autofill: LANDED 44c504858 (lane 4c28667cf)
+Auto-fill on the Sphere Grid: planner off the UI thread over a board snapshot, allow-list of spheres (ordinary
+activators + keys), keys spent only when held >= locks of that level and only for more gains; driver stamps the board
+before and after every operation and stops on divergence. glm54 review: land with follow-ups, 1 fix (stops and refusals
+said "Sweep", 005e65ff2 with failing test ef124a0ac). 171/171. Owner check 456. Follow-ups:
+1. Keyed route never run live (no save needed a key): owner check 456 (a).
+2. Plan time with many openable locks: the drop-each-key loop is up to k^2 searches and a cancelled plan runs to its
+   end in the background; measure, then cap the loop and add a cancellation flag if slow.
+3. The Stop button now toasts "Cancelled" (was "Stopped"); owner's call (check 456).
+4. Pause is shown only for Auto-fill; Move & Sweep could use it too (`TogglePause` allows it).
+
 ## B505 slider-control: LANDED 53f5f8c71 (lane b471dd4b6)
 Owner report (build 227): sliders were hard to grab and ugly; wanted click-anywhere, a bigger knob, a bar half the
 knob's height, and typed values (click the value or Ctrl+click). One shared `PcMenuSlider` now drives every Settings
@@ -104,7 +397,7 @@ reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs lo
 `AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
 review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
 1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
-2. Owner's call: keep the body visible through the aeon fight (not what the game does)?
+2. Owner's call (2026-12-17): yes, keep the body on the field and let aeons/Yuna's run push it -> B519 ko-body-stays.
 3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
 
 ## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
@@ -145,3 +438,17 @@ lines are not verdicts; one rule shared with the menu-open confirm) + docs 0773e
 Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
 fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
 5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.
+
+## B503 follow-up: nearfor-coplanar branch parked (branch lane/decal-flicker-nearfor-coplanar @ 27f86f961)
+Split out of the decal-flicker lane (reverts 3d44f9ebe/2ac8a1b4b/47ed0e24a/208134747, tests 17eba0ca4): NearFor (own
+modes draw with the scene's near, 32b4e0535) and CoplanarBias (ranked coplanar layers keep the game's draw order via
+ClassicSurface.hlsl, 2cca9c568 + 7fadbe40a + 4c3110d9b) live on that branch, local only — class-proven (census: 180
+rooms, 25,832 ranked clusters, fail-first tests + ordered-drawing fix; the census scripts and outputs are in the
+lane's ignored scratch, kept under `.scratch/landed/decal-flicker/`, not tracked) but **live-neutral so far**: round 6
+measured with the Third camera pinned at the owner's pose (OpenGLCore, ×2; the glyph's glow off, unlike the owner's
+frame) and the still-camera disc flicker is ~0 in every column (before-glcore near 0.5: 0.01/3 px/frame; after-glcore
+near 1.0: 0.00/0; after-vulkan: 0.01/1; owner-glcore: 0.00/0). What draws the omeg00 glyph is not settled: hiding
+every effect draw changed no pixel in the probe's frames, but that probe read its hidden frame before it rendered
+(review 2026-12-17), and the census finds 12,188 coplanar pairs in omeg00. Revive this branch if a real coplanar
+z-fight ever reproduces; the glcore depth-step numbers (near 0.5 vs 1.0 at far 65536) are in
+`.scratch/decal-flicker/REPORT.md` (B503 round 6).

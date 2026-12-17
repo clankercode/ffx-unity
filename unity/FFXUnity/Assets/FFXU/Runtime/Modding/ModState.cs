@@ -41,7 +41,9 @@ namespace FFXU.Modding
         /// <summary>For an enemy: Sensor or Scan has shown its HP (else its HP and MP read nil).</summary>
         public bool Revealed;
         public bool Dead, Haste, Slow;
-        /// <summary>Lane B92: the open command can aim at it (while picking a target; else alive and in the battle).</summary>
+        /// <summary>Lane B92: the open command can aim at it while picking a target; with no target pick open it is
+        /// only "alive and in the battle" while the battle is already active (never during the opening), so it is
+        /// not a general "can be aimed at" flag — the battle view's own flags carry that.</summary>
         public bool Targetable;
         /// <summary>Its turn now (its command window is open or its action plays).</summary>
         public bool Acting;
@@ -176,6 +178,19 @@ namespace FFXU.Modding
         public bool LightningKnown;
         public int LightningStrikes, LightningDodged, LightningBest, LightningStreak;
 
+        // ---- API 46 (lane B516) ----
+        /// <summary>
+        /// The Magic Urn battles' shared pick and outcome, as the game's own battle scripts read them
+        /// (<see cref="FFXU.Interop.FfxGame.MagicUrn"/>): <see cref="MagicUrnKnown"/> is true only in the urn formations
+        /// nagi05_06 and nagi05_50. <see cref="MagicUrnPick"/> is the trap index (0..4; trap slot = 20 + pick);
+        /// <see cref="MagicUrnOutcome"/> is 100 at rest, 0..7 a Bingo! prize, 8 Wrong!.
+        /// <see cref="MagicUrnHitMask"/> bits 0..4: urn slot 20+k already hit (a second hit is always Wrong!).
+        /// </summary>
+        public bool MagicUrnKnown;
+        public uint MagicUrnScene;
+        public int MagicUrnPick, MagicUrnOutcome;
+        public uint MagicUrnHitMask;
+
         // ---- API 10 (lane B270) ----
         /// <summary>
         /// Kimahri's party membership (active or reserve), active battle presence, and learnt Ronso Rage command ids
@@ -207,6 +222,23 @@ namespace FFXU.Modding
         public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
         public int ArenaMonstersVersion;
         /// <summary>
+        /// API 50 (lane B506): every arena list row's fiend name in the running language, by the list's row ("" while
+        /// that row has no monster or the names are not read yet). <see cref="ArenaNamesVersion"/> moves when the
+        /// names changed (once the list is read, and on a language change).
+        /// </summary>
+        public readonly string[] ArenaNames = new string[FFXU.Interop.FfxGame.CaptureRows];
+        public int ArenaNamesVersion;
+        /// <summary>The highest Area Conquest area id the game gives (2..14; the arena's own groups start at 100).</summary>
+        public const int ArenaAreaMax = 14;
+        /// <summary>
+        /// API 50 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
+        /// (2..14; "" where the keeper has no screen — the game's ids 11, 13 and 14 have none). The names come from
+        /// the game's help project joined with the arena list's own areas. <see cref="ArenaAreaNamesVersion"/>
+        /// moves when a name changed.
+        /// </summary>
+        public readonly string[] ArenaAreaNames = new string[ArenaAreaMax + 1];
+        public int ArenaAreaNamesVersion;
+        /// <summary>
         /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
         /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest
         /// area (2..14; 0 outside regions with arena fiends). <see cref="ArenaRegionKnown"/> once the room's
@@ -214,6 +246,10 @@ namespace FFXU.Modding
         /// </summary>
         public bool ArenaRegionKnown;
         public int ArenaRegionArea, ArenaRegionVersion;
+        /// <summary>The map number the game's encounter lookup rolls by in this room (the later map in g_SaveData;
+        /// review B506 over lane B535), once read; 0 while it was not read yet (not in the field, or no mod asks for
+        /// API 41). Never the event map, which keys fields the game does not roll in this room.</summary>
+        public int ArenaJumpMap;
         public readonly List<int> ArenaRegionRows = new List<int>();
         public readonly List<string> ArenaRegionNames = new List<string>();
         /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>

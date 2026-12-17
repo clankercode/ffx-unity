@@ -1156,6 +1156,13 @@ namespace FFXU.Runtime.UI
 
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
                 !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
+            // Lane B526: stolen + gear drops (not the exchange) → three columns: Gil over Items, Stolen, Equipment won
+            bool stacked = !_exchange && _stolenTotal > 0 && _gearNames.Count > 0;
+            if (stacked != _spoilsStacked) { _spoilsStacked = stacked; _normalCols.EnableInClassList("br-spoils-stacked", stacked); _spoils.EnableInClassList("br-spoils-3col", stacked); }
+            // Lane B526 review: stolen without gear → Stolen shares the width (it was a fixed 220 px card, and "Sleeping
+            // Pow…" was cut while Items and Equipment won stood empty and wide)
+            bool stolenOnly = !_exchange && _stolenTotal > 0 && _gearNames.Count == 0;
+            if (stolenOnly != _spoilsStolenOnly) { _spoilsStolenOnly = stolenOnly; _spoils.EnableInClassList("br-spoils-stolen-only", stolenOnly); }
             _gearRecordCount = _gearNames.Count == 0 ? 0 : Staged != null ? ReadStagedGear()
                 : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
             ShowGearParts();
@@ -1285,9 +1292,11 @@ namespace FFXU.Runtime.UI
             _wonTitle.EnableInClassList(TitleActive, wonActive);
             _heldTitle.EnableInClassList(TitleActive, _heldActive);
 
-            Ui.Text(_hint, !_exchange ? counting ? "Confirm: skip the count" : "Confirm: continue"
-                : _picked ? "↑ ↓  choose     Confirm: swap     Cancel: back"
-                : "← →  switch list     ↑ ↓  choose     Confirm: pick     Select: done");
+            // lane B509: a hint is a template (Ui.Hint names each key for the player's device and draws it as a badge):
+            // Confirm, Back and the game's Select button are keys too, as the arrows are
+            Ui.Hint(_hint, !_exchange ? counting ? "[Confirm]: skip the count" : "[Confirm]: continue"
+                : _picked ? "[↑] [↓]  choose     [Confirm]: swap     [Back]: back"
+                : "[←] [→]  switch list     [↑] [↓]  choose     [Confirm]: pick     [Select]: done");
             Ui.Text(_pointer, !_exchange ? counting ? "Click or tap to skip" : "Click or tap to continue"
                 : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
 
@@ -1310,6 +1319,7 @@ namespace FFXU.Runtime.UI
         private List<StolenLine> _stolenLines = new(), _stolenOrder = new();
         private long _stolenKey = -1;
         private int _stolenRowsShown, _stolenTotal;
+        private bool _spoilsStacked, _spoilsStolenOnly;
         private string _stolenLanguage;
         private readonly string[] _thiefNames = new string[BattleView.MaxBattlers];
         private int _thiefNamesVersion = -1;

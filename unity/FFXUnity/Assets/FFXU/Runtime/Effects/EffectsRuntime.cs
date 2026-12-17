@@ -51,7 +51,16 @@ namespace FFXU.Runtime.Effects
             var view = host?.View;
             var s = view?.Current;
             // lane B27: a frame the effects do not tick draws each capture as it is (ClassicEffect's _ffx_fx_t)
-            if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) { EffectDrawView.SetBlendWeight(1); return; }
+            if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level)
+            {
+                EffectDrawView.SetBlendWeight(1);
+                // Lane B527: while the incoming room is held before its reveal, ask for its first effect capture's
+                // textures now, so they load behind the hold instead of after it (the water flash). Nothing is
+                // drawn; the reveal gate in StateView3D waits on the same names.
+                if (host?.Game != null && s != null && Draw != null)
+                    Draw.PrefetchIncoming(host.Game, s, world.TextureRequests);
+                return;
+            }
             long alloc = AllocCounter.TotalBytes();
             long start = Stopwatch.GetTimestamp();
             long clothAlloc = AllocCounter.TotalBytes();

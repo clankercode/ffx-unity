@@ -12,6 +12,8 @@ shared MiniMax quota than expected; its running lanes (B496, B499, B400, B500, B
 | Lane | Size | Verdict | Fixes in review | Notes |
 |---|---|---|---|---|
 | B498 subtitle-speaker-badge | small (settings default + migration) | lead review: land | 0 | brief followed exactly; red step shown (CS1061); 215/215; honest about a foreign-player TearDown inconclusive and the clean rerun |
+| B506 arena-helper | large (Lua mod window + region rule from an all-rooms census, API 45-50) | muse-ember review: land with follow-ups, 3 fixes | 1 | majority-vote region rule from game data with a census that fails loudly, names bound by template structure (no game text in git), once-only migration with tests, event-driven Lua; keyed the region by the level-name stand-in (rare rooms hid), a stale-name push path and a migration newline edge; its filter missed two changed test classes, so batch 195 skipped it |
+| B400 completionist (DeepSeek → glm-5.3-flash) | large (native readers + API 49 + Lua mod) | glm54-high review: land with follow-ups, 20 fixes | 20 | sound plumbing (gate, cache, refusal, zero-alloc poll), took every note over four rounds; counted what it assumed the game keeps: six groups wrong, three had a reader already in the tree, location tables hand-typed from memory, tests pinned its own tables (17 of 24 final tests fail on its ready code) |
 
 ## glm-5.3-flash (trial from 2026-12-17, the lanes moved from DeepSeek-Flash)
 
@@ -25,3 +27,34 @@ at once. Rows note when a lane began on DeepSeek-Flash.
 | B504 results-open-glass | medium (UI, BattleEndView) | lead review: land | 1 | began on DeepSeek-Flash; fail-first EditMode at two UI scales; live per-frame alpha clip both looks; missed that a close inside the fade-in jumped darker, fixed fail-first on request; thorough class audit of other panels |
 | B502 aeon-ko-body | medium (C# battle, ragdolls) | Opus-high review: land with follow-ups | 1 revert | began on DeepSeek-Flash; good logging and self-test engineering, tests first; diagnosed without a log, never checked its fix ran (0 kept/rebound lines in 12 runs); Retain/rebind ping-ponged (Hold binds weapons only), pooled bones, Reach(false) not a pause; reviewer reverted the runtime change, self-test only landed |
 | B505 slider-control | small-medium (C# UI, shared control) | Opus-medium review: land with follow-ups | 2 | began on DeepSeek-Flash; clean split row/slider, faithful port of the UI-scale release rule, 26 failing-first tests, honest live self-test (synthesized Ctrl labelled); missed that Confirm includes Space/C (typed chars applied the field) and two open value fields |
+
+## DeepSeek-Flash, finished by muse-ember-1.1 (2026-12-17 evening)
+
+The owner moved the three running DeepSeek-Flash lanes (B516-B518) to muse-ember-1.1 (xhigh) to finish them.
+
+| Lane | Size | Verdict | Fixes in review | Notes |
+|---|---|---|---|---|
+| B517 soundtrack-toggle | medium (native game call + C# UI) | lead review: land with follow-ups | 1 | 777 DeepSeek + 413 muse-ember requests; exact native rule with tests first; honest live FAIL (Esc restore dropped mid-switch) and fix; both-direction live proof in field and battle with bank logs; the queue fix covered a second step, not a third (fixed fail-first when asked); no pictures (can't read images) |
+| B516 magic-urn-helper | medium (Lua mod + game script research + native read) | lead review: land with follow-ups | 1 round (2 rule fixes) | DeepSeek first pass found the right scripts and the shared pick; first live harness took 2 tries; muse-ember fix round: long diagnostic loops on battle-worker storage addressing, each wrong guess caught by a failing test, ended descriptor-proven and corrected the lead's latch offset; live badge before/after a hit; never opened its own pictures |
+| B518 save-editor-5 | medium-large (native save bytes + Lua mod window, API 47) | Opus-high review: land with follow-ups | 1 | native offsets, limits and refusals right, 12 native + 6 EditMode tests at ready, complete self-test/docs/stills, accurate report; missed the multi-frame redraw race in the Lua window (handlers read the live pick, not the drawn one), found by the review's red test |
+
+## muse-wonder-1.0 / muse-wonder-full-1.0 (trial from 2026-12-17 late)
+
+The owner (12-17 22:5x): up to 4 muse-wonder lanes; assess them. Running: B464, B515, B526, B527 (wonder), B463a
+(wonder-full, method only; design goes to Opus). Early observation, before any lane finished: they often end a turn
+mid-step on a line ending in ":" ("Fixing and restarting the build:", "Checking execution orders:") without the tool
+call, and need a nudge to go on (B527 twice, B463a once, all 12-17 23:1x). B463a's METHOD.md was careful and complete.
+
+| Lane | Size | Review | Rounds | Notes |
+|---|---|---|---|---|
+| B515 sphere-grid-stats (wonder) | medium (C# UI + grid model) | muse-ember review: land with follow-ups | 2 | pure model on the board's own kind table, lock counting shared with B508, honest "at most" label, pooled rows, tests first incl. a real layout test, merged ffxu-dev itself; reused AutoFillPlan.Stamp as the stats change gate without reading what it hashes (per-frame recompute), wheel zoomed the grid under the panel, English strings |
+| B529 autofill-sweep-legs (ember) | medium (C# grid planner) | muse-ember review: land with follow-ups | 1 | red-first test, census helper and live self-test mode, kept B508's greedy and key rules, honest "not verified" list (keys=0); missed the double S.Lv charge on multi-segment legs, never tested the case its fallback was for (dead code in practice), quoted a 29.6 ms plan time with no baseline |
+| B520 free-cam-nits (ember) | small (C# input/camera) | glm54-medium review: land with follow-ups | 1 | one red-first commit per item, take-back moved into GameHost with a source-scan guard that found two unnamed copies, full suite + 2 live self-tests; reasoned about the P press frame instead of testing it (wrong both ways), item 2 wiring had no test (its red was a compile error) |
+| B522 urn-helper-2 (ember) | medium (native read + Lua mod) | glm54-medium review: land with follow-ups, 3 fixes | 1 | rule taken from the game's scripts with line refs, honest about what was not run; shipped a hit_mask its own logs showed set at battle start (fake written with the bug), unmeasured "allocates nothing" per-update poll |
+| B521 watermark-nits (ember) | small (C# HUD) | glm54-medium review: land with follow-ups | 1 | compact correct items, caught the brief's filter gap; one commit for seven items, red at compile only, one test on an identity function that could not fail |
+| B488 underwater-ragdoll-cost (glm54) | medium (C# ragdoll cost) | muse-ember review: land with follow-ups | 1 | measured end to end, named the root cause rather than tuning a constant; handed over an uncompiled merge head, follow-ups left without a home |
+| B531 flora-near-shrink (ember) | medium (9 shaders + tests) | muse-ember review: land with follow-ups, no fixes | 1 | fixed the class across all layers incl. crystals' own share logic, dither in all 3 passes, mirrored-math tests + source-scan guard, honest cost note; answered the lake questions with pictures |
+| B526 small-ui-fixes-6 (wonder → ember) | small-medium (4 UI items) | Opus review: land with follow-ups, 3 fixes | 2 | wonder found the right places and wrote most code, but never checked the results fix against its own still (name still elided) and built the cactuar sheet on the main thread; ember did a clean handoff with measured stills but passed a still showing "Sleeping Pow…" and re-ran a failing bika run six times without reading the cause |
+| B527 sin-water-load-flash (wonder) | medium (C# texture load + reveal gate) | muse-ember-high review: land with follow-ups, 1 fix | 1 | proved the animated FXDR sequence lands an update late, before/after numbers, candid about the hold that never logged; missed the stacking 12 ms budget, the Update/LateUpdate gate lag and unbounded growth (the gate was inert, the fix rode on prefetch) |
+| B528 battle-free-cam (ember) | small-medium (C# battle input + bar UI) | glm54-medium review: land with follow-ups, 5 fixes | 2 | clear REPORT, root-caused the lead's picture notes (measured the ctb-name bound), small and cost-aware; a focusable button in a no-focus bar, a test asserting the property it set rather than the behaviour |
+| B533 fiend-plate-entry (ember) | medium (C# follow host) | muse-ember-high review: land with follow-ups, no fixes | 1 | found the two-part cause (spawn-pose envelope poisoning), numeric trace before the fix, red-first tests, fixed the class in the host, live on three battles; one misplaced test comment, tolerances easy to misread |

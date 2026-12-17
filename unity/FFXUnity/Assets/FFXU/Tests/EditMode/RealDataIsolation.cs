@@ -209,6 +209,11 @@ public sealed class RealDataIsolation
         BackgroundPower.TestCommandLinePauseMinimized = null;
         BackgroundPower.TestCommandLineUnfocusedFps = null;
         CameraModes.ForcedTurn = null;
+        CameraModes.ResetForTest(); // lane B497: the asked mode, the mode before Free, the battle free camera's override
+        // lane B503: the flicker probe's two hooks. TestHide is static and leaked by any test that sets it: every later
+        // test's effect draws would be held back. The pin lives on the CameraModes instance, which outlives each test.
+        FFXU.Runtime.Effects.EffectDrawView.TestHide = false;
+        if (CameraModes.Instance is { } cameraModes) cameraModes.PinOrbitForTest = false;
         ClickToMoveController.Forced = null;
         RagdollDirector.Forced = null;
         SaveLibrary.StepForTest = null;
@@ -216,6 +221,7 @@ public sealed class RealDataIsolation
         SphereGridView.ResetStopBeforeSkipForTest();
         AutosaveChocobo.ResetForTest();
         SubtitleScale.ResetForTest();
+        GameInput.ClearPauseKeyWithholdForTest(); // lane B520 item 2: no pause-key withhold ask stands
         GameInput.SuppressGameMouse = false;
         GameInput.SuppressDirectionalInput = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);

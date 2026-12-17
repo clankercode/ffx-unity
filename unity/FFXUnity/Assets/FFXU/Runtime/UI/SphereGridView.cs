@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
@@ -144,6 +145,20 @@ namespace FFXU.Runtime.UI
         private readonly Label _inspSpheresSuffix;
         private readonly Button _btnMove;
         private readonly Button _btnSweep;
+        private readonly Button _btnAuto, _btnFillConfirm, _btnPause;
+        private readonly VisualElement _fillBox;
+        private readonly Label _fillTitle, _fillTotals, _fillStock, _fillLocks, _fillReason;
+        private Task<AutoFillPlan>? _fillJob;
+        private AutoFillPlan? _fillPlan;
+        private int _fillChr;
+        private SphereGridMode _fillMode;
+        private Vector2 _beforeFillCenter;
+        private float _beforeFillScale;
+        private bool _beforeFillFree;
+        internal AutoFillPlan? AutoPreview => _fillPlan;
+        private bool PreviewingFill => _fillJob != null || _fillPlan != null;
+        private bool CanPlanFill => _open && !_driver.Active && _board.IsJoined(_board.CurrentChr)
+            && (_mode == SphereGridMode.Browse || _mode == SphereGridMode.ChooseMoveTarget);
         private readonly Button _btnActivate;
         private readonly UnlockedChipRow _inspActionsRow;
         private readonly Toggle _stopBeforeSkipToggle;
@@ -155,6 +170,25 @@ namespace FFXU.Runtime.UI
         private readonly SphereStockEntry[] _emptyFillEntries = new SphereStockEntry[MaxEmptyFillButtons];
         private int _emptyFillCount;
         private bool _emptyFillExpanded;
+
+        // Lane B515: completionist statistics panel (bottom-left dock, clear of the left inspector /
+        // B508 preview and the right game panel). Pooled rows; recomputed only on board/character change.
+        private readonly VisualElement _statsPanelBox;
+        private readonly Button _statsToggle;
+        private readonly ScrollView _statsBody;
+        private readonly Label _statsSummary;
+        private readonly Label _statsLocks;
+        private readonly Label _statsNote;
+        private const int MaxStatsRows = 24;
+        private const int MaxStatsSubRows = 8;
+        private readonly StatsTypeRow[] _statsRows = new StatsTypeRow[MaxStatsRows];
+        private bool _statsOpen = UserSettings.Current.SphereGridStatsOpen;
+        private SphereGridStats? _statsModel;
+        private ulong _statsStamp;
+        private bool _statsHasStamp;
+        private string _statsSummaryShown = "";
+        private string _statsLocksShown = "";
+        internal SphereGridStats? StatsModelForTest => _statsModel;
 
         // Right dock: Game list panel (Command / Items / Confirm / Help)
         private readonly VisualElement _panelBox;
@@ -187,6 +221,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _toolbar;
         private readonly Button _btnZoomReadout;
         private readonly Button _btnRegions;
+        private readonly Button _btnStats;
         private readonly Button _btnCommand;
         private readonly Button _btnBack;
         private bool _backRequested;
@@ -484,6 +519,9 @@ namespace FFXU.Runtime.UI
             _sweepText = new Label { pickingMode = PickingMode.Ignore };
             _sweepText.AddToClassList("sg-sweep-text");
             sweepPill.Add(_sweepText);
+            _btnPause = new Button(_driver.TogglePause) { text = "Pause", focusable = false };
+            _btnPause.AddToClassList("sg-btn");
+            sweepPill.Add(_btnPause);
             var stopBtn = new Button(OnStopDriverClicked) { text = "Stop [Esc]", focusable = false };
             stopBtn.AddToClassList("sg-sweep-stop");
             sweepPill.Add(stopBtn);
@@ -599,13 +637,40 @@ namespace FFXU.Runtime.UI
             _btnSweep.AddToClassList("sg-btn");
             _btnSweep.AddToClassList("sg-btn-primary");
             actions.Add(_btnSweep);
+            _btnAuto = new Button(PreviewAutoFill) { name = "sphere-auto-fill", text = "Auto-fill [G]", focusable = false };
+            _btnAuto.AddToClassList("sg-btn");
+            actions.Add(_btnAuto);
 
             _btnActivate = new Button(OnActivateButtonClicked) { text = "Activate Now", focusable = false };
             _btnActivate.AddToClassList("sg-btn");
             _btnActivate.AddToClassList("sg-btn-gold");
             actions.Add(_btnActivate);
 
-            _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnActivate });
+            _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnAuto, _btnActivate });
+
+            _fillBox = new VisualElement { name = "sphere-auto-preview" };
+            _fillBox.AddToClassList("sg-inspector");
+            _fillBox.AddToClassList("sg-auto-preview");
+            _dockArea.Add(_fillBox);
+            _fillTitle = Ui.Label(_fillBox, "sg-insp-title");
+            _fillTotals = Ui.Label(_fillBox, "sg-insp-cost");
+            _fillStock = Ui.Label(_fillBox, "sg-insp-sweep-detail");
+            var fillRule = new VisualElement();
+            fillRule.AddToClassList("sg-insp-rule");
+            _fillBox.Add(fillRule);
+            _fillLocks = Ui.Label(_fillBox, "sg-insp-sweep-detail");
+            _fillReason = Ui.Label(_fillBox, "sg-insp-sub");
+            var fillActions = new VisualElement();
+            fillActions.AddToClassList("sg-insp-actions");
+            _fillBox.Add(fillActions);
+            _btnFillConfirm = new Button(ConfirmAutoFill) { text = "Start Auto-fill", focusable = false };
+            _btnFillConfirm.AddToClassList("sg-btn");
+            _btnFillConfirm.AddToClassList("sg-btn-primary");
+            fillActions.Add(_btnFillConfirm);
+            var fillCancel = new Button(CloseAutoFill) { text = "Cancel", focusable = false };
+            fillCancel.AddToClassList("sg-btn");
+            fillActions.Add(fillCancel);
+            Ui.Show(_fillBox, false);
 
             _stopBeforeSkipToggle = new Toggle
             {
@@ -663,6 +728,29 @@ namespace FFXU.Runtime.UI
             _panelBox.RegisterCallback<GeometryChangedEvent>(_ => SyncInspectorMaxWidth());
             Ui.Show(_panelBox, false);
             _dockArea.Add(_panelBox);
+
+            // 7b. Lane B515: statistics panel docked bottom-left of the dock area (the inspector and
+            // B508 preview own the top-left; the game list panel owns the right).
+            _statsPanelBox = new VisualElement { name = "sphere-stats-panel", pickingMode = PickingMode.Position };
+            _statsPanelBox.AddToClassList("sg-stats-panel");
+            _statsToggle = new Button(ToggleStatsPanel) { name = "sphere-stats-toggle", focusable = false };
+            _statsToggle.AddToClassList("sg-stats-toggle");
+            _statsToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _statsPanelBox.Add(_statsToggle);
+            // B515 review: the body scrolls (wheel over the panel scrolls it, never the grid zoom);
+            // rows beyond the panel's max-height were clipped unreachable with no scroll affordance.
+            _statsBody = new ScrollView(ScrollViewMode.Vertical) { name = "sphere-stats-body", pickingMode = PickingMode.Position, focusable = false };
+            _statsBody.AddToClassList("sg-stats-body");
+            _statsBody.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+            _statsBody.RegisterCallback<WheelEvent>(e => e.StopPropagation());
+            _statsSummary = Ui.Label(_statsBody, "sg-stats-summary");
+            for (int i = 0; i < MaxStatsRows; i++)
+                _statsRows[i] = new StatsTypeRow(_statsBody, i, ToggleStatsType);
+            _statsLocks = Ui.Label(_statsBody, "sg-stats-locks");
+            _statsNote = Ui.Label(_statsBody, "sg-stats-note");
+            _statsPanelBox.Add(_statsBody);
+            ApplyStatsPanelVisibility();
+            _dockArea.Add(_statsPanelBox);
 
             // 8. Lightweight hover tooltip (pointer hover only)
             _hoverBox = new VisualElement { name = "sphere-hover", pickingMode = PickingMode.Ignore };
@@ -728,7 +816,7 @@ namespace FFXU.Runtime.UI
             _footerLeft.Add(_footerUnlockedWrap);
             _footerChipRow = new UnlockedChipRow(_footerLeft, _footerUnlockedWrap, _footerUnlockChips, _footerUnlockedLabel);
 
-            _footerHints = new Label(FooterHints(choosing: false))
+            _footerHints = new Label("")
             {
                 pickingMode = PickingMode.Ignore,
             };
@@ -772,6 +860,11 @@ namespace FFXU.Runtime.UI
             _btnRegions = new Button(ToggleRegions) { text = "Regions", focusable = false };
             _btnRegions.AddToClassList("sg-tool-btn");
             _toolbar.Add(_btnRegions);
+
+            _btnStats = new Button(ToggleStatsPanel) { name = "sphere-stats-btn", text = "Stats [T]", focusable = false };
+            _btnStats.AddToClassList("sg-tool-btn");
+            _btnStats.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _toolbar.Add(_btnStats);
 
             var sep3 = new VisualElement { pickingMode = PickingMode.Ignore };
             sep3.AddToClassList("sg-tool-sep");
@@ -976,6 +1069,37 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        // Lane B515 test/self-test seams.
+        internal bool StatsPanelOpen
+        {
+            get => _statsOpen;
+            set { if (_statsOpen != value) { _statsOpen = value; ApplyStatsPanelVisibility(); } }
+        }
+        internal VisualElement? StatsTypeRowForTest(string name)
+        {
+            EnsureStatsRowsSeeded();
+            for (int i = 0; i < _statsRows.Length; i++)
+                if (_statsRows[i].TypeName == name) return _statsRows[i].Root;
+            return null;
+        }
+
+        /// <summary>Seeds row names from an empty-board model so tests/self-tests can find rows before the first Pump.</summary>
+        private void EnsureStatsRowsSeeded()
+        {
+            if (_statsModel != null) return;
+            _statsModel = SphereGridStats.Compute(_board, 0);
+            RefreshStatsPanelText(0);
+        }
+        internal bool StatsTypeExpandedForTest(string name)
+        {
+            for (int i = 0; i < _statsRows.Length; i++)
+                if (_statsRows[i].TypeName == name) return _statsRows[i].Expanded;
+            return false;
+        }
+        internal void ToggleStatsTypeForTest(string name) => ToggleStatsType(name);
+        internal string StatsSummaryTextForTest => _statsSummary.text;
+        internal string StatsHeaderTextForTest => _statsToggle.text;
+
         internal bool HandlePanelWheelForTest(float deltaY) => StepPanelWheel(deltaY);
         internal bool ClickCommandForTest() => RequestOpenCommandMenu();
         internal void SetStopBeforeSkipForTest(bool value)
@@ -1035,9 +1159,12 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal bool HandleEscape()
         {
-            if (!_open || !_driver.Active) return false;
-            _driver.Cancel();
-            ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
+            if (!_open) return false;
+            if (PreviewingFill) { CloseAutoFill(); return true; }
+            if (!_driver.Active) return false;
+            if (_driver.IsAutoFill) _driver.StopAutoFill(Time.realtimeSinceStartupAsDouble);
+            else _driver.Cancel();
+            ShowToast("Stopped", Time.realtimeSinceStartupAsDouble);
             return true;
         }
 
@@ -1085,6 +1212,33 @@ namespace FFXU.Runtime.UI
                 }
             }
 
+            if ((PreviewingFill || _driver.IsAutoFill) && GameInput.CancelPressedThisFrame())
+            {
+                GameInput.WithholdCancelPress();
+                HandleEscape();
+                return;
+            }
+            if (PreviewingFill)
+            {
+                if (GameInput.ConfirmPressedThisFrame())
+                {
+                    GameInput.WithholdConfirmPress();
+                    ConfirmAutoFill();
+                }
+                return;
+            }
+            if (kb != null && kb.gKey.wasPressedThisFrame && CanPlanFill && AutoKeyFree())
+            {
+                GameInput.WithholdUntilReleased(0x22);
+                PreviewAutoFill();
+                return;
+            }
+            if (kb != null && kb.tKey.wasPressedThisFrame && !_driver.Active && StatsKeyFree())
+            {
+                GameInput.WithholdUntilReleased(0x14);
+                ToggleStatsPanel();
+                return;
+            }
             if (_driver.Active || _pickMuted || _mode != SphereGridMode.ChooseMoveTarget) return;
             if (_previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford || _previewSweep.AllLights.Count == 0)
                 return;
@@ -1311,6 +1465,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_root, show);
             if (!show)
             {
+                CloseAutoFill();
                 _backRequested = false;
                 if (_viewValid)
                 {
@@ -1484,6 +1639,7 @@ namespace FFXU.Runtime.UI
             if (panelRead) RenderPanel(text);
             RenderFooter(s, text, activeChr, cursorNode, panelRead);
             RenderToolbar();
+            RenderStatsPanel(activeChr);
             RenderSweepBannerAndToast(Time.realtimeSinceStartupAsDouble);
 
             // Only update world-space labels and repaint canvas when visible board/UI state actually changed
@@ -1667,6 +1823,11 @@ namespace FFXU.Runtime.UI
 
         private void UpdateRoutePreview(int activeChr, int cursorNode, UiText text)
         {
+            if (PreviewingFill)
+            {
+                if (!CanPlanFill || _fillMode != _mode || activeChr != _fillChr) CloseAutoFill();
+                else { PollAutoFill(text); return; }
+            }
             // Target node to preview: explicitly clicked node takes priority; otherwise live preview in ChooseMoveTarget!
             int target = _inspectedNode;
             bool fromMoveMode = false;
@@ -2003,6 +2164,8 @@ namespace FFXU.Runtime.UI
                 }
             }
 
+            Ui.Show(_btnAuto, CanPlanFill);
+            _btnAuto.text = AutoKeyFree() ? "Auto-fill [G]" : "Auto-fill";
             _inspActionsRow.ResetForContentChange();
 
             // Checkbox under Move & Sweep: "Stop before a skipped node (missing sphere)" (persisted in UserSettings).
@@ -2296,17 +2459,14 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// The footer's hint line. Its game keys are named by <see cref="ButtonGlyphs"/> (lane B361), so they follow
-        /// the player's device and bindings; the other words are fixed.
+        /// The footer's hint line, a template (lane B509: <see cref="Ui.Hint"/> names its game keys by
+        /// <see cref="ButtonGlyphs"/> for the player's device and bindings, lane B361, and draws each as a badge);
+        /// the other words are fixed.
         /// </summary>
         private static string FooterHints(bool choosing) => choosing
-            ? "Confirm: Move  ·  " + ButtonGlyphs.Label(GameButton.Square)
-                + ": Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
-            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + FooterMemberKeys()
-                + ": Switch  ·  Esc: Back";
-
-        private static string FooterMemberKeys() =>
-            ButtonGlyphs.Label(GameButton.L1) + "/" + ButtonGlyphs.Label(GameButton.R1);
+            ? "Confirm: Move  ·  [Square]: Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  [Esc]: Cancel"
+            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + (AutoKeyFree() ? "[G]: Auto-fill  ·  " : "")
+            + "[L1]/[R1]: Switch  ·  [Esc]: Back";
 
         private void RenderFooter(Snapshot s, UiText text, int activeChr, int cursorNode, bool panelRead)
         {
@@ -2333,7 +2493,7 @@ namespace FFXU.Runtime.UI
                 PopulateUnlockedRow(_footerUnlockedWrap, _footerUnlockedLabel, null,
                     _footerUnlockChips, _footerChipRow, cursorNode, activeChr);
 
-                Ui.Text(_footerHints, FooterHints(_mode == SphereGridMode.ChooseMoveTarget));
+                Ui.Hint(_footerHints, FooterHints(_mode == SphereGridMode.ChooseMoveTarget));
             }
 
             if (panelRead)
@@ -2379,7 +2539,10 @@ namespace FFXU.Runtime.UI
         {
             if (DriverBusyForUi)
             {
-                string title = _driver.StatusTitle;
+                Ui.Show(_btnPause, _driver.IsAutoFill);
+                string pauseLabel = _driver.Paused ? "Resume" : "Pause";
+                if (_btnPause.text != pauseLabel) _btnPause.text = pauseLabel;
+                string title = _driver.Paused ? "Auto-fill paused" : _driver.StatusTitle;
                 string detail = _driver.StatusDetail;
                 if (!ReferenceEquals(title, _lastStatusTitle) || !ReferenceEquals(detail, _lastStatusDetail))
                 {
@@ -2689,12 +2852,7 @@ namespace FFXU.Runtime.UI
             if (evt.button == 1)
             {
                 // Right-click dismisses inspection or cancels active sweep cleanly.
-                if (_driver.Active)
-                {
-                    _driver.Cancel();
-                    ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
-                }
-                else if (_inspectedNode >= 0)
+                if (!HandleEscape() && _inspectedNode >= 0)
                 {
                     DismissInspector();
                 }
@@ -2764,6 +2922,7 @@ namespace FFXU.Runtime.UI
 
             if (!wasDrag && evt.button == 0)
             {
+                CloseAutoFill();
                 int hit = HitTestNode(evt.localPosition);
                 if (hit >= 0)
                 {
@@ -2978,6 +3137,124 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private static bool AutoKeyFree() => FfxuKeys.ModConflict(UserSettings.Current, Key.G) == null
+            && ModKeys.Holder(Key.G) == null;
+
+        private static bool StatsKeyFree() => FfxuKeys.ModConflict(UserSettings.Current, Key.T) == null
+            && ModKeys.Holder(Key.T) == null;
+
+        internal void PreviewAutoFill()
+        {
+            if (!CanPlanFill || PreviewingFill) return;
+            var snapshot = SphereGridPlanner.CopyBoard(_board);
+            int chr = _fillChr = snapshot.CurrentChr;
+            _fillMode = _mode;
+            _beforeFillCenter = _targetCenter;
+            _beforeFillScale = _targetScale;
+            _beforeFillFree = _freePan;
+            _fillJob = Task.Run(() => SphereGridPlanner.PlanAutoFill(snapshot, chr));
+            Ui.Text(_fillTitle, $"Auto-fill  ·  {_chrNames[chr]}");
+            Ui.Text(_fillTotals, "Planning route…");
+            Ui.Text(_fillStock, ""); Ui.Text(_fillLocks, ""); Ui.Text(_fillReason, "");
+            Ui.Show(_btnFillConfirm, false);
+            Ui.Show(_inspectorBox, false);
+            Ui.Show(_fillBox, true);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void PollAutoFill(UiText text)
+        {
+            if (_fillJob == null || !_fillJob.IsCompleted) return;
+            if (_fillJob.IsFaulted || _fillJob.IsCanceled)
+            {
+                Debug.LogWarning("Auto-fill planning stopped: " + _fillJob.Exception?.GetBaseException().Message);
+                CloseAutoFill();
+                ShowToast("Could not plan Auto-fill", Time.realtimeSinceStartupAsDouble);
+                return;
+            }
+            var plan = _fillPlan = _fillJob.Result;
+            _fillJob = null;
+            Ui.Text(_fillTotals, $"{plan.AllLights.Count} nodes  ·  {plan.TotalSlv} of {plan.SlvHave} S.Lv");
+            _sb.Clear();
+            foreach (var need in plan.SphereNeeds)
+            {
+                if (!_board.TryFindSphere(need.ItemId, out int s) || _board.Spheres[s].IsKeySphere) continue;
+                if (_sb.Length > 0) _sb.Append("  ·  ");
+                _sb.Append(SphereShortName(text, need.ItemId)).Append(" ×").Append(need.Need);
+            }
+            Ui.Text(_fillStock, _sb.ToString());
+            _sb.Clear();
+            for (int level = 1; level <= 4; level++)
+            {
+                int used = plan.KeysUsed[level], held = plan.Held[level], locks = plan.Locks[level];
+                if (used == 0 && held >= locks) continue;
+                if (_sb.Length != 0) _sb.AppendLine();
+                _sb.Append(used > 0 ? $"Lv.{level} Key ×{used}  (have {held}, {locks} locks left)"
+                    : $"Lv.{level} locks kept: {held} {(held == 1 ? "key" : "keys")}, {locks} {(locks == 1 ? "lock" : "locks")}");
+            }
+            Ui.Text(_fillLocks, _sb.Length == 0 ? "No keys needed" : _sb.ToString());
+            Ui.Text(_fillReason, plan.Refusal.Length > 0 ? plan.Refusal : plan.Stop switch
+            {
+                AutoFillStop.Levels => "Stops when more S.Lv are needed.",
+                AutoFillStop.Stock => $"Out of {SphereShortName(text, plan.MissingItem)} spheres.",
+                _ => "No further gains reachable."
+            });
+            Ui.Show(_btnFillConfirm, plan.CanAfford);
+            if (plan.CanAfford) FrameAutoFill(plan);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        // Fit the planned links and adjacent gains in the space beside the confirmation card.
+        private void FrameAutoFill(AutoFillPlan plan)
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width < 500 || area.height < 300) return;
+            Vector2 lo = new Vector2(float.MaxValue, float.MaxValue), hi = -lo;
+            void Include(int i)
+            {
+                var pt = new Vector2(_board.Nodes[i].X, _board.Nodes[i].Y);
+                lo = Vector2.Min(lo, pt); hi = Vector2.Max(hi, pt);
+            }
+            foreach (int node in plan.Route) Include(node);
+            foreach (var gain in plan.AllLights) Include(gain.Node);
+            float left = Mathf.Min(430f, area.width * 0.5f);
+            float top = Mathf.Max(110, _lastDockTop);
+            float fit = Mathf.Min((area.width - left - 110) / Mathf.Max(1, hi.x - lo.x),
+                (area.height - top - 200) / Mathf.Max(1, hi.y - lo.y));
+            _targetScale = Mathf.Clamp(fit, MinScale, BaseScale);
+            _targetCenter = (lo + hi) * 0.5f - new Vector2(left * 0.5f, (top - 110) * 0.5f - 16) / _targetScale;
+            _freePan = true;
+        }
+
+        internal void ConfirmAutoFill()
+        {
+            var plan = _fillPlan;
+            if (plan == null || !plan.CanAfford || !CanPlanFill) return;
+            CloseAutoFill();
+            if (_board.CurrentChr != plan.Chr || _mode != _fillMode ||
+                AutoFillPlan.Stamp(_board, plan.Chr) != plan.Checkpoints[0])
+            {
+                ShowToast("Grid changed. Preview Auto-fill again.", Time.realtimeSinceStartupAsDouble);
+                return;
+            }
+            if (_driver.StartSweep(plan))
+            {
+                _startedShortcutFrame = Time.frameCount;
+                _freePan = false;
+                DismissInspector();
+            }
+        }
+
+        private void CloseAutoFill()
+        {
+            if (!PreviewingFill) return;
+            _fillPlan = null; _fillJob = null;
+            _targetCenter = _beforeFillCenter; _targetScale = _beforeFillScale; _freePan = _beforeFillFree;
+            Ui.Show(_fillBox, false);
+            _previewStateKey = 0;
+            _canvasEl.MarkDirtyRepaint();
+        }
+
         private void OnSweepButtonClicked()
         {
             if (!_open || _driver.Active || _previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford) return;
@@ -3027,6 +3304,139 @@ namespace FFXU.Runtime.UI
                 string spName = _lastText != null ? SphereShortName(_lastText, itemId) : "Sphere";
                 ShowToast($"Placing {spName} node...", Time.realtimeSinceStartupAsDouble);
             }
+        }
+
+        // ---- Lane B515: statistics panel ----
+
+        private void ToggleStatsPanel()
+        {
+            _statsOpen = !_statsOpen;
+            ApplyStatsPanelVisibility();
+            var settings = UserSettings.Current;
+            if (settings.SphereGridStatsOpen != _statsOpen)
+            {
+                settings.SphereGridStatsOpen = _statsOpen;
+                try { settings.Save(Paths.Data); }
+                catch (Exception e) { Debug.LogWarning($"ffx sphere grid: could not save settings ({e.GetType().Name})"); }
+            }
+            if (_statsOpen) _statsHasStamp = false; // force one recompute on open
+        }
+
+        private void ApplyStatsPanelVisibility()
+        {
+            _statsToggle.text = (_statsOpen ? "▾ " : "▸ ") + "Grid Stats [T]";
+            Ui.Show(_statsBody, _statsOpen);
+            _btnStats?.EnableInClassList("sg-tool-btn-on", _statsOpen);
+        }
+
+        private void ToggleStatsType(string name)
+        {
+            for (int i = 0; i < _statsRows.Length; i++)
+            {
+                if (_statsRows[i].TypeName != name) continue;
+                _statsRows[i].Expanded = !_statsRows[i].Expanded;
+                _statsRows[i].RefreshArrow();
+                SyncStatsSubRows(_statsRows[i]);
+                return;
+            }
+        }
+
+        private void SyncStatsSubRows(StatsTypeRow row)
+        {
+            var model = _statsModel;
+            var type = model?.FindType(row.TypeName);
+            for (int a = 0; a < MaxStatsSubRows; a++)
+            {
+                if (row.Expanded && type != null && a < type.Amounts.Count)
+                {
+                    var amt = type.Amounts[a];
+                    Ui.Show(row.SubRoots[a], true);
+                    string name = type.Name + " +" + amt.DisplayAmount;
+                    if (row.SubNameTexts[a] != name) { row.SubNameTexts[a] = name; row.SubNames[a].text = name; }
+                    string count = amt.Activated + "/" + amt.Total;
+                    if (row.SubCountTexts[a] != count) { row.SubCountTexts[a] = count; row.SubCounts[a].text = count; }
+                    row.SubFills[a].style.width = new Length(type.Total == 0 ? 0f : 100f * amt.Activated / Math.Max(1, amt.Total), LengthUnit.Percent);
+                }
+                else Ui.Show(row.SubRoots[a], false);
+            }
+        }
+
+        /// <summary>
+        /// Lane B515 review: the stats key covers ONLY what the model reads (chr, node kind+actmask,
+        /// sphere item/count/special) — not cursor position, link travelled flags or activation bits,
+        /// which changed the old AutoFillPlan stamp every step of a sweep and recomputed the model.
+        /// </summary>
+        internal ulong ComputeStatsKey(int chr)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, (ulong)chr);
+            h = Mix(h, (ulong)_board.NodeCount);
+            h = Mix(h, (ulong)_board.SphereCount);
+            for (int i = 0; i < _board.NodeCount; i++)
+            {
+                var n = _board.Nodes[i];
+                h = Mix(h, (ulong)n.Kind | ((ulong)n.ActMask << 16));
+            }
+            int sc = Math.Min(_board.SphereCount, SphereGridBoard.MaxSpheres);
+            for (int i = 0; i < sc; i++)
+            {
+                var sp = _board.Spheres[i];
+                h = Mix(h, (ulong)sp.ItemId | ((ulong)sp.Count << 16) | ((ulong)sp.Special << 24));
+            }
+            return h;
+        }
+
+        private void RenderStatsPanel(int chr)
+        {
+            if (!_statsOpen) return;
+            ulong stamp = ComputeStatsKey(chr);
+            if (!_statsHasStamp || stamp != _statsStamp)
+            {
+                _statsHasStamp = true;
+                _statsStamp = stamp;
+                _statsModel = SphereGridStats.Compute(_board, chr);
+                RefreshStatsPanelText(chr);
+            }
+        }
+
+        private void RefreshStatsPanelText(int chr)
+        {
+            var m = _statsModel;
+            if (m == null) return;
+            string chrName = chr >= 0 && chr < _chrNames.Length ? _chrNames[chr] : "Character";
+            string summary = chrName + ": " + m.ActivatedByCharacter + "/" + m.TotalNodes + " nodes (" +
+                m.ActivatedPercent.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%)  ·  " +
+                m.RemainingForCharacter + " left  ·  party " + m.ActivatedByAnyone + "  ·  empty " + m.EmptyNodes;
+            if (summary != _statsSummaryShown) { _statsSummaryShown = summary; _statsSummary.text = summary; }
+
+            int shown = 0;
+            for (int i = 0; i < m.Types.Count && shown < MaxStatsRows; i++)
+            {
+                var t = m.Types[i];
+                var row = _statsRows[shown++];
+                row.TypeName = t.Name;
+                Ui.Show(row.Root, true);
+                string counts = t.Activated + "/" + t.Total;
+                if (row.CountShown != counts) { row.CountShown = counts; row.CountLabel.text = counts; }
+                if (row.NameShown != t.Name) { row.NameShown = t.Name; row.NameLabel.text = t.Name; }
+                string extra = t.StatLeft > 0 ? "+" + t.StatLeft + " left" : "";
+                if (row.ExtraShown != extra) { row.ExtraShown = extra; row.ExtraLabel.text = extra; }
+                row.Fill.style.width = new Length(t.Total == 0 ? 0f : 100f * t.Activated / t.Total, LengthUnit.Percent);
+                row.Toggle.SetEnabled(t.Amounts.Count > 0);
+                SyncStatsSubRows(row);
+            }
+            for (int i = shown; i < MaxStatsRows; i++) Ui.Show(_statsRows[i].Root, false);
+
+            var lb = new System.Text.StringBuilder(96);
+            lb.Append("Locks left / keys held: ");
+            for (int lvl = 1; lvl <= 4; lvl++)
+            {
+                if (lvl > 1) lb.Append("  ·  ");
+                lb.Append("Lv.").Append(lvl).Append(' ').Append(m.Locks[lvl]).Append(" / ").Append(m.KeysHeld[lvl]);
+            }
+            string locks = lb.ToString();
+            if (locks != _statsLocksShown) { _statsLocksShown = locks; _statsLocks.text = locks; }
+            if (_statsNote.text != m.PlayerFilledNote) _statsNote.text = m.PlayerFilledNote;
         }
 
         private void OnStopBeforeSkipChanged(ChangeEvent<bool> evt) => ApplyStopBeforeSkip(evt.newValue);
@@ -3080,8 +3490,7 @@ namespace FFXU.Runtime.UI
         private void OnStopDriverClicked()
         {
             if (!_driver.Active) return;
-            _driver.Cancel();
-            ShowToast("Stopped", Time.realtimeSinceStartupAsDouble);
+            HandleEscape();
         }
 
         private void OnPanelRowClicked(int shownSlot)
@@ -3399,9 +3808,9 @@ namespace FFXU.Runtime.UI
                 HoveredNode = _hoveredNode,
                 InspectedNode = _inspectedNode,
                 InMoveOrItemTarget = _mode == SphereGridMode.ChooseMoveTarget || _mode == SphereGridMode.ItemTarget || _board.TargetPulse,
-                PreviewAffordable = _previewAffordable,
-                PreviewRouteLinks = _previewRouteLinks,
-                PreviewSweep = _previewSweep,
+                PreviewAffordable = _fillPlan != null || _previewAffordable,
+                PreviewRouteLinks = PreviewingFill ? _fillPlan?.RouteLinks : _previewRouteLinks,
+                PreviewSweep = PreviewingFill ? _fillPlan : _previewSweep,
                 Regions = _regions,
             };
             _canvas.Draw(context, _board, in dp);
@@ -3795,6 +4204,90 @@ namespace FFXU.Runtime.UI
             {
                 Root.style.translate = new Translate(x, y);
             }
+        }
+
+        /// <summary>Lane B515: one pooled statistics type row with bar and expandable amount sub-rows.</summary>
+        private sealed class StatsTypeRow
+        {
+            internal readonly VisualElement Root;
+            internal readonly Button Toggle;
+            internal readonly Label NameLabel;
+            internal readonly Label CountLabel;
+            internal readonly Label ExtraLabel;
+            internal readonly VisualElement Fill;
+            internal readonly VisualElement[] SubRoots = new VisualElement[MaxStatsSubRows];
+            internal readonly Label[] SubNames = new Label[MaxStatsSubRows];
+            internal readonly Label[] SubCounts = new Label[MaxStatsSubRows];
+            internal readonly VisualElement[] SubFills = new VisualElement[MaxStatsSubRows];
+            internal readonly string[] SubNameTexts = new string[MaxStatsSubRows];
+            internal readonly string[] SubCountTexts = new string[MaxStatsSubRows];
+            internal string TypeName = "";
+            internal string NameShown = "", CountShown = "", ExtraShown = "";
+            internal bool Expanded;
+            internal bool Visible => Root.style.display.value != DisplayStyle.None;
+
+            internal StatsTypeRow(VisualElement parent, int slot, Action<string> onToggle)
+            {
+                Root = new VisualElement { name = "sphere-stats-row-" + slot, pickingMode = PickingMode.Ignore };
+                Root.AddToClassList("sg-stats-row");
+                Toggle = new Button { focusable = false };
+                Toggle.AddToClassList("sg-stats-arrow");
+                Toggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+                Root.Add(Toggle);
+                NameLabel = new Label { pickingMode = PickingMode.Ignore };
+                NameLabel.AddToClassList("sg-stats-name");
+                Root.Add(NameLabel);
+                var track = new VisualElement { pickingMode = PickingMode.Ignore };
+                track.AddToClassList("sg-stats-track");
+                Fill = new VisualElement { pickingMode = PickingMode.Ignore };
+                Fill.AddToClassList("sg-stats-fill");
+                track.Add(Fill);
+                Root.Add(track);
+                CountLabel = new Label { pickingMode = PickingMode.Ignore };
+                CountLabel.AddToClassList("sg-stats-count");
+                Root.Add(CountLabel);
+                ExtraLabel = new Label { pickingMode = PickingMode.Ignore };
+                ExtraLabel.AddToClassList("sg-stats-extra");
+                Root.Add(ExtraLabel);
+                parent.Add(Root);
+                // Sub-rows live after the row in the same column and use the same grid cells:
+                // only the label is indented; bar, count and the empty "+N left" cell share the
+                // parent rows' columns (B515 send-back: one grid for every row).
+                for (int a = 0; a < MaxStatsSubRows; a++)
+                {
+                    var sub = new VisualElement { pickingMode = PickingMode.Ignore };
+                    sub.AddToClassList("sg-stats-subrow");
+                    var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+                    spacer.AddToClassList("sg-stats-spacer");
+                    sub.Add(spacer);
+                    SubNames[a] = new Label { pickingMode = PickingMode.Ignore };
+                    SubNames[a].AddToClassList("sg-stats-subname");
+                    sub.Add(SubNames[a]);
+                    var sTrack = new VisualElement { pickingMode = PickingMode.Ignore };
+                    sTrack.AddToClassList("sg-stats-track");
+                    SubFills[a] = new VisualElement { pickingMode = PickingMode.Ignore };
+                    SubFills[a].AddToClassList("sg-stats-fill");
+                    sTrack.Add(SubFills[a]);
+                    sub.Add(sTrack);
+                    SubCounts[a] = new Label { pickingMode = PickingMode.Ignore };
+                    SubCounts[a].AddToClassList("sg-stats-count");
+                    sub.Add(SubCounts[a]);
+                    var subExtra = new Label { pickingMode = PickingMode.Ignore };
+                    subExtra.AddToClassList("sg-stats-extra");
+                    sub.Add(subExtra);
+                    SubRoots[a] = sub;
+                    SubNameTexts[a] = "";
+                    SubCountTexts[a] = "";
+                    Ui.Show(sub, false);
+                    parent.Add(sub);
+                }
+                Ui.Show(Root, false);
+                RefreshArrow(); // B515 review: pooled rows showed blank arrows until first toggle
+                // Bind late: TypeName changes as rows are reused.
+                Toggle.RegisterCallback<ClickEvent>(_ => onToggle(TypeName));
+            }
+
+            internal void RefreshArrow() => Toggle.text = Expanded ? "▾" : "▸";
         }
 
         private sealed class FillSphereButton

@@ -39,6 +39,15 @@ that pin.
   B469 only the named strand moved and its twin stayed rigid, so the pair splayed apart.
 - A chain whose joint also carries another strand is not turned at that joint (B438, `CarriesOtherStrand`): turning it
   would drag the other strand along.
+- Hair starts where it leaves the skull (B507, `DropSkullLinks`): leading hair joints within `SkullHugRadii` = 1.2
+  skull radii of the head joint (skull radius `SkullRadiusOfHeight` = 0.115 of the head's height above the feet) stay
+  rigid on the head. Turned with the chain they lifted the crown off the skull on another member's motions
+  (`x2_c201` crown 0.91 → 0.02 of a head radius).
+- A chain whose last element the model lacks keeps its end link (B507): the end's rest place comes from the rig map
+  (`MapLocalOffset`, then `NodeSpace` into the drawn node's frame) and hangs on a `ClothEnd` node. Without it the last
+  panel bone had no link and hung rigid from its parent.
+- On another member's motions, an unmapped skin run between two canonical bones (a boot strap between foot and toes) is
+  not cloth (B507: it flipped sides 35 times a minute in Rikku's idle).
 - Unmapped chains on models without a rig map are found by `Discover` (names such as `Tail_*`, `hair`, `cloth`,
   `skirt`; not toes, fingers, jaw).
 
@@ -67,6 +76,15 @@ it names an outfit. Per link, after the solve:
 2. `ResolveBodyCapsules` pushes the tip out of capsules fitted to the body's own bones: torso, neck, both arms, and both
    legs (`PushOutLeg`: thigh, shin, foot-to-toes with `FootRadiusOfShin` = 0.7 of the shin's radius);
 3. `CollidePasses` = 4 passes, then the link keeps its length.
+
+Then the skin (B507, `ClothSkinLegs.cs`): the capsules keep joints out of the legs, but the cloth drawn between joints
+is not a joint. When the driver is built, up to `MaxSkinSamples` = 768 vertices of each drape chain's skin (at least
+half their weight on the chain, `SkinSampleSpacing` = a quarter of a shin radius apart) are taken from the readable skinned
+meshes, with the leg's own skin radius (90th percentile of the leg vertices' distance from the bone). Each tick, after
+the chains, the samples are skinned on the CPU; one deeper in a thigh or shin than it was authored turns the highest
+chain link that carries it (the link above the bone, each chain's own, ≤ 60° a pass, 4 passes, child links first). FFX-2 Yuna's hem is
+skinned to two panel ends that pass the shin on either side, and Rikku's side panel is wider than its joint capsule:
+every joint was outside, the skin 0.92-0.93 of a leg radius in.
 
 Which side of a bone a link is pushed to is the part that has broken most:
 
@@ -102,6 +120,8 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Cones | 75° drapes, 45° hair/ornaments | `SpecFor` |
 | Substeps | 120 Hz drapes, ≤ 16 a frame, ≤ 0.25 s a frame | `ClothStepHz`, `MaxClothSubsteps`, `MaxStepSeconds` |
 | Collision | 4 passes; keep side within 1.5 radii; foot 0.7 of shin | `CollidePasses`, `LegKeepSide`, `FootRadiusOfShin` |
+| Skin out of legs | ≤ 768 samples, ¼ shin radius apart, ≤ 60° a pass, 4 passes | `MaxSkinSamples`, `SkinSampleSpacing` |
+| Hair on the skull | 1.2 skull radii; skull 0.115 of head height | `SkullHugRadii`, `SkullRadiusOfHeight` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
 
 Lua: cloth runs inside the per-frame C# pose batch on the main thread with zero allocations; there is no Lua hook, and
@@ -126,6 +146,16 @@ EditMode (run the filter for what you touched):
   when frames come unevenly and at ×4, the wedding feathers keep their shape and stay out of the arm, both sprays are
   driven, the sprays return to rest after runs and stops at ×0.25/×1/×4, a running back-kick stays behind the dress
   panel at ×1/×4, the wedding models have Yuna's hair profile.
+- `ClothChainRulesTests` (B507): hair on the skull stays with the head; hair starts where it leaves the skull; a chain
+  with a missing end element keeps its end link; an unmapped run between canonical bones is not cloth; draped panels
+  keep their skin out of the leg.
+- `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
+  another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
+  a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).
+  Three models are held to their own walk limits until their panels are fixed, a ratchet that may only go down
+  (`WalkDepthLimit`): `x2_c201` (HD Yuna) 0.60, `x2_c202` (HD Rikku) 0.60, `x2_c026` (Rikku) 0.50. Before B507
+  they went 0.94, 0.65 and 0.65 into a leg; now 0.55, 0.55 and 0.45.
+  `FFXU_CHAIN_TRACE_DIR` writes a per-frame trace per model.
 - `HairMotionTests`: FFX-2 hair keeps its shape at a steady walk, swings on a stop, swings the same at every draw rate.
 - `ClothFallbackTests`, `ClothJobStateTests`, `ClothCullTests`, `ClothGarmentTests`: the surface cloth, its Burst job and
   memory, the cull, the garment pins.
@@ -166,10 +196,77 @@ Live, on x-left (`tools/xleft.sh`), developer saves only:
   strand was never driven. Fixed by the per-thigh frame, origin-side shin and foot, the foot capsule, the
   segment-through-limb push and sibling strands, for every chain.
 
+- **B507 x2-yuna**: FFX-2 Yuna on Tidus's motions (walk-model mod): a lump at the crown, the side panel and the red
+  rope through the legs, the hair tail flipping sides in the idle. Causes: hair joints on the skull were turned as
+  chain links (crown 0.29-2.06 of a head radius); unmapped foot and hair runs became drapes that flipped 35 times a
+  minute; chains lost their last link where the model lacks the end element (90, 93, 102, 108, 115, 121); and the skin
+  between joints went 0.92-0.93 of a leg radius into the legs with every joint outside. Fixed by the skull rule, the
+  unmapped-run rule, end links and the skin pass, for every model.
+  Left over: Rikku's side panels (`x2_c026` Cloth.1 left thigh 0.45, `x2_c202` Cloth.0 right thigh 0.55) and HD
+  Yuna's `x2_c201` Cloth.2 (left shin 0.55) still go into a leg walking. Their deepest vertices are weighted to the
+  panel's first link (0.93-1.00), so turning it keeps them out only as far as the 60° turn cap allows (a follow-up).
+
 Lessons:
 
 - A fix for one outfit is a fix for every chain: test the rule with a scarf, a panel and an ornament.
 - "Which side" must be read in the frame of the bone that moves the link, not the chain root's.
-- Test the segment, not only the tips.
+- Test the segment, not only the tips, and the skin, not only the joints: a vertex on two bones goes where neither
+  goes.
 - Run every check at ×0.25, ×1 and ×4: speed bugs hide at ×1.
 - Look at the model's own bones (a branching joint carries more than one strand) before tuning a spring.
+
+## Menus: one figure path (lane B511)
+
+Owner reports hiku05 (build 229): the party chooser showed Auron with two right arms (both looks) and wedding Yuna's
+back feathers "rotated wrongly and clipping through her". The chooser and the battle's reserve portraits each staged
+their own figure, with rules of their own. Both now build it through `Runtime/UI/MenuFigure.cs`, by the field's rules.
+
+- Party chooser and formation (`PartyPickerStage`): parts by `MenuFigure.PartsMask`; a retargeted model gets the
+  field's chain driver (`ClothChainDriver.CreateRetargeted`), a model on its own skeleton is hung; idle clip.
+- Battle reserve portraits (`StateView3D.ReserveHolderCache`): the same parts rule, from the battle's own actor; the
+  holder's field driver when it has one, else the same builder; idle clip.
+- Loading showcase (`LoadingView`), party pool: a member staged whole on its own skeleton gets the same cuts
+  (`MenuFigure.StageParts`) and is whole again when it goes back to its pool; no chain rule; `BoneDriver.Play`.
+- Loading showcase's aeons and gear, aeon pages (`AeonPreviewPane`), enemy editor previews: no party model, so no
+  character parts to cut and no retargeted chains; `BoneDriver.Play`.
+
+Parts: while the character's actor is in the room, a menu shows what the field shows (`StateView3D.LiveHiddenMask`:
+the character as drawn now answers before a second, hidden actor of the same model);
+outside the room it gets the game's rule for a menu character (`HiddenParts.MenuDefault`: `TkCh_Allocate` hides
+Auron's model 1 and shows Rikku's). Rikku's claw hides her forearm on top of either. The cut is the instance's state,
+so it is written again when an instance is re-staged or gets new detail meshes.
+
+Chains step by the pose clock's game time: a pause holds them, a jump re-seeds them. The idle clock wraps at
+its loop's end: that is one step across the seam, not a jump (review B511: the chains snapped back at every
+turn before). A reserve portrait's chains are stepped by its figure alone: the world's cloth pass
+(`StateView3D.TickReplacementCloth`) passes a holder whose figure has chains over, so they move once a frame, by one clock.
+
+Numbers (developer save 82, the census above, before the fix). The chooser's c003 drew all 17 submeshes whole, the 5
+of model 1 among them (1613 triangles on bones 39, 40, 48 and 84): one arm outside the coat and one inside. Wedding
+Yuna (c121 standing in for c002): the feather spray is chain `Cloth.0`, 3 links, authored 91 degrees off straight
+down; the chooser hung it at 21 degrees, through her back, while the 6 skirt and veil chains (authored 0) hung right.
+After the fix the same two lines read (chooser, then the field's character): Auron's 5 submeshes of model 1 cut,
+as the field's Auron in the room has them (`hidden 1 applied 1`); the feather spray at 89 degrees in the chooser
+and 90 in the field; `Cloth.1` to `Cloth.6` at 104, 11, 13, 8, 12 and 7 degrees in the chooser, at 107, 8,
+12, 8, 12 and 6 in the field. A model on its own skeleton keeps
+the hang rule: the field moves those chains with the game's cloth, which does not run for a menu figure.
+
+Census (`--selftest-party-picker --devsave=N --picker-models`, developers' saves): `ffx picker models:` lines list
+each figure's submeshes by model id (`id:triangles`, `/cut` while clipped away, `@` the bones they follow) and each
+chain's angle from straight down as authored and as posed. The `world` line (`StateView3D.HiddenPartsReport`) lists
+the field's characters in the room with their masks, submeshes and the same chain angles, to compare number by
+number. Review B511 made it a check: the `census` line counts the figures (`PartyPickerStage.PartsCensus`) and
+the run fails when one cuts other parts than its character in the field has hidden (or, for a character outside
+the room, than the game's menu rule says); Rikku's forearm under her claw is the one cut it leaves out. Tests:
+`MenuFigureTests` (the rule over all eight party models, the outfits, the census),
+`ClothSideTests.AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes` and
+`ClothSideTests.AWrappedIdleClockStepsTheSpraysAcrossTheSeam`.
+Nothing here is exposed to Lua: a figure rule is engine behaviour, not mod data.
+Frame (`--picker-models`, review B511): the chooser's figures share one frame (`PartyPickerStage.PlaceParty`, the
+owner's report of 12-18 02:35): one camera distance for every member, the most the party needs, and one floor line for
+their feet, so each figure keeps its height against the others; a member is never scaled, whatever it wears. The
+`frame` line (`PartyPickerStage.FrameCensus`) checks it: every figure on that distance, no figure's height (feet to
+head) more than 1.3x the median (`MaxFitOverMedian`), and each figure's feet and head inside its cell, drawn as the
+player sees a member under the cursor and not. The run fails when any is broken. A member drawn by
+`--picker-closeup` is left out: that framing is 2.4x the whole body with the head cropped, a check's view of a
+garment, not of the rule.

@@ -12,7 +12,7 @@ namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed partial class GameHost : MonoBehaviour
+    public sealed partial class GameHost : MonoBehaviour, Cameras.IFreeCamPauseHost
     {
         public static GameHost? Instance { get; private set; }
         public FfxGame? Game { get; private set; }
@@ -236,6 +236,9 @@ namespace FFXU.Runtime
                     // --stop-game-at=SECONDS (dev/test hook, lane B220): stops the native game thread on purpose after SECONDS
                     if (GameSettings.Arg("stop-game-at") is { Length: > 0 } stopAt)
                         Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", stopAt);
+                    // --voice-log (diagnostics, lane B510): the native sound notes of every voice cue (the queued
+                    // commands, the FMOD thread's read and start of each line); VoiceLog.cs logs the cues themselves
+                    foreach (var (name, value) in GameSettings.VoiceLogEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does. When TextLanguage is "Game default", keep any
                     // existing Language= in GameSetting.ini, or fall back to SetupChoice.language / "en" (B256:
@@ -282,8 +285,9 @@ namespace FFXU.Runtime
                 SendWindow(game);
                 // --mute runs without the game's output at all (the sweep's and bench's timing): the core's feeder
                 // follows the wall clock. Other muted runs (headless by default, AudioPolicy) still pull the mix, so
-                // its timing stays a normal run's, and GameAudio hands Unity silence.
-                if (!GameSettings.Flag("mute"))
+                // its timing stays a normal run's, and GameAudio hands Unity silence. --mute-pull keeps that with
+                // --mute (lane B510): the sound engine's clock then follows the game's speed, as in an audible run.
+                if (!GameSettings.Flag("mute") || GameSettings.PullsMutedMix())
                 {
                     // Not `??`: in the editor a missing component is a fake-null Unity object that `??` keeps.
                     if (!TryGetComponent<GameAudio>(out var audio)) audio = gameObject.AddComponent<GameAudio>();
@@ -363,6 +367,7 @@ namespace FFXU.Runtime
                     View.Refresh(game);
                     if (!game.IsRunning) { OnGameStopped(game); return; }
                     if (View.Error.Length != 0) { Fail(View.Error); return; }
+                    if (VoiceLog.On) VoiceLog.Shown(View.Current);
                     bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
                     if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
                         EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
@@ -389,9 +394,8 @@ namespace FFXU.Runtime
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
-                    bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
-                        || (UI.Ui.Instance?.Pause?.Blocking ?? false)
-                        || RoomMap.MapView.Active || StateOverlay.FullOpen;
+                    bool inputBlocked = GameInput.NavigationBlocked(_focused, StartupPackPending, _captors.Count,
+                        UI.Ui.Instance?.Pause?.Blocking ?? false, RoomMap.MapView.Active, StateOverlay.FullOpen, GameInput.HoldAll);
                     UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
                     // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
                     bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
@@ -629,17 +633,27 @@ namespace FFXU.Runtime
         internal PauseHolds PauseHolds => _pausers;
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
-        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the set of
-        /// owners changed. Every view that pauses goes through this (lane B31: F12's "Pause updates" and the room map too);
-        /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
+        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the ask
+        /// changed the set of owners (true also for a hold the game refused: the host takes that back at once, so
+        /// nothing stays counted, and <paramref name="refused"/> says it was). Every view that pauses goes through this
+        /// (lane B31: F12's "Pause updates" and the room map too); only the self-tests and benchmarks, which run alone,
+        /// call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
+        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
+        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
+        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
+        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {
             refused = false;
             bool changed = _pausers.Set(owner, on, out bool flip);
             if (flip && Game != null && Started) refused = !Game.SetPaused(on);
+            // lane B520 item 1: a hold the game refused is taken back here, in this one place (the owner counted
+            // above while the game would not pause stays counted otherwise, and every holder used to let go itself)
+            if (on && refused) _pausers.Set(owner, false, out _);
             return changed;
         }
 

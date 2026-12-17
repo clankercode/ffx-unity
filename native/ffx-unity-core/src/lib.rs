@@ -5,6 +5,7 @@ mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and t
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
+mod arena_names; // lane B506 (arena-helper): the keeper screens' area/group names from help/mon_boku
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
@@ -17,6 +18,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod completionist; // lane B400 (completionist): read-only completion state for Lua API 44
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
@@ -72,10 +74,12 @@ mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
+mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles (m202/m255 shared storage)
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
+mod voice_cue; // lane B510 (voice-line-missing): a line whose window closes before its start is released
 mod orbit_camera; // lane B380 (airship-navmap): ambient polar camera orbits at x1 speed independent of game speed
 mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)

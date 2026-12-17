@@ -24,6 +24,8 @@ namespace FFXU.Runtime
         EquipMark,
         // lane B431 (ability-unlearn): a mod's action on Triangle › Abilities (the Ability Curator's Unlearn)
         AbilityAction,
+        // lane B497 (free-cam-keys): the free camera on and off (the field), its controls in a battle; the game held or not in Free
+        FreeCamera, PauseGame,
     }
 
     /// <summary>
@@ -118,6 +120,13 @@ namespace FFXU.Runtime
             // lane B431 (ability-unlearn): a mod's action on Triangle › Abilities (Unlearn, with a confirm press); the
             // game reads nothing on Square there either
             new FfxuKeyInfo { Action = FfxuAction.AbilityAction, Id = "ability-action", Label = "Abilities page: mod action (Unlearn)", Default = Key.Z, Scope = FfxuScope.AbilitiesMenu, Pad = "West" },
+            // lane B497 (free-cam-keys): F turns the free camera on and off as the operations menu's Camera row does (in a
+            // battle, with the battle camera controls on, it gives the camera's controls to the player and back; lane B528);
+            // F (DIK 0x21) is in no action of the game's default table, so it is always FFXU's. P (DIK 0x19, also none of
+            // the game's) pauses and resumes the game while Free is drawn (field or battle). F pauses the field
+            // as it turns Free on, never a battle (owner, 2026-12-17).
+            Always(FfxuAction.FreeCamera, "free-camera", "Free camera on / off", Key.F),
+            Camera(FfxuAction.PauseGame, "pause-game", "Pause game (free camera)", Key.P, FfxuScope.Free),
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -223,11 +232,12 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The FFXU action that holds <paramref name="scan"/> outside camera modes (so no game action may be
-        /// bound to it), or null.</summary>
+        /// bound to it), or null. Lane B520 item 2: the pause key counts too — while Free is drawn it is withheld
+        /// from the game, so a game action bound to it would never read it there and would warn here.</summary>
         internal static string? GameConflict(UserSettings prefs, int scan)
         {
             foreach (var info in Table)
-                if (info.Scope == FfxuScope.Always && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
+                if ((info.Scope == FfxuScope.Always || info.Action == FfxuAction.PauseGame) && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
             foreach (Key key in FixedKeys)
                 if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
             foreach (var e in ModKeys.Entries) // lane B91

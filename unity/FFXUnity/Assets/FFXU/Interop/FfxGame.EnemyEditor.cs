@@ -1,5 +1,6 @@
 // FFXU (lane B134, enemy-editor): native file mods, live overrides, and Enemies/Formations
-// editor C ABI bindings (native/include/ffx_unity_mods.h, native/include/ffx_unity_enemy_editor.h).
+// editor C ABI bindings (native/include/ffx_unity_mods.h, native/include/ffx_unity_enemy_editor.h;
+// ffxu_editor_arena_help is lane B506's keeper-screens read, the same header).
 #nullable enable
 using System;
 using System.Buffers;
@@ -123,6 +124,14 @@ namespace FFXU.Interop
             [MarshalAs(UnmanagedType.LPUTF8Str)] string modsDir,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string language,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
+            [Out] byte[]? buf,
+            uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_editor_arena_help(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string gameDir,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string modsDir,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string language,
             [Out] byte[]? buf,
             uint cap);
 
@@ -261,5 +270,8 @@ namespace FFXU.Interop
 
         public static string EditorFormationRevert(string gameDir, string modsDir, string language, string name) =>
             CallEditor((b, n) => ffxu_editor_formation_revert(gameDir, modsDir, language ?? "en", name, b, n));
+
+        public static string EditorArenaHelp(string gameDir, string modsDir, string language = "en") =>
+            CallEditor((b, n) => ffxu_editor_arena_help(gameDir, modsDir, language ?? "en", b, n));
     }
 }

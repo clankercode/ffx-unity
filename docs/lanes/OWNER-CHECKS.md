@@ -3178,6 +3178,8 @@ Build: the first build with B502. In a battle, let a party member be KO'd (body 
 the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
 leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
 through the whole aeon fight (a design choice, not what the game does).
+Result (the owner, 2026-12-17): keep the body on the field through the aeon fight and let it react (Yuna's
+summon run kicks it, the aeon's landing and big attacks push it). Superseded by B519 ko-body-stays.
 
 ### 454. B505 slider-control: every Settings slider is easier to use
 Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
@@ -3185,6 +3187,164 @@ and the value jumps there, then drag; the knob is bigger and easier to grab, the
 filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
 (clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
 type into the field, not apply it.
+
+### 455. B517 soundtrack-toggle: switch Arranged / Original soundtrack from Settings
+Build: the first build with B517. Settings › Audio has a new row "Soundtrack: Arranged / Original" (the game's own
+config setting; it belongs to the save). Switch it in the field and mid-battle: the playing track stops and restarts on
+the other bank, as the game's own config menu does. Step it several times quickly: it settles on your last choice. On
+the title screen, opening, loading screens and movies the row is greyed with the reason.
+
+### 456. B508 sphere-autofill: Auto-fill on the Sphere Grid
+Build: the first build with B508. On the Sphere Grid, press Auto-fill (or G): a preview shows the route, the nodes it
+will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master, Clear, Return, Friend, Teleport, Warp,
+empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
+locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
+notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
+(c) Pause and Resume. Owner 12-18: the Stop notice says "Stopped" (fixed in B529 autofill-sweep-legs, land
+5750cf211: Stop and Esc both toast "Stopped", the driver notice reads "Stopped by player input"). B529 also makes the
+route take every side gain Move & Sweep would: after a run, press Auto-fill again and nothing reachable beside the
+walked route should still be dark; with only a few S.Lv it walks to its cluster and lights it.
+
+### 457. B516 magic-urn-helper: which Magic Urn is right
+Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
+"Allow cheat mods" on). In the Cavern of the Stolen Fayth Magic Urn fights, a gold RIGHT badge sits over the one urn
+that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
+trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
+over the wrong urn, or if a Wrong! came from an urn that had the badge.
+
+### 458. B497 free-cam-keys: F toggles the free camera, P pauses
+Build: the first build with B497. In the field, press F: the free camera turns on and the game holds (as the
+operations menu's Free does); press P to let the game run and P again to hold it (a toast with the P key shows while
+held); F again goes back to the game's camera. In a battle (Settings › Battle camera controls on), F turns the
+battle's free camera on without pausing the battle: mouse and WASD/QE move it, a toast shows the F key while the
+controls are on, F again gives the menus back. Tell us if anything reached the game that shouldn't have (cursor moving
+in a menu while you flew the camera).
+
+### 459. B494 watermark-font-prewarm: no hitch when FINAL FORM first shows
+Build: the first build with B494. With boss bars on, fight a boss to its final form: the FINAL FORM watermark should
+appear without a stutter (the first frames used to take 18-33 ms; now about 7-14 ms).
+
+### 460. B518 save-editor-5: blitzball players in the Save Editor
+Build: the first build with B518. With cheats on, open Save Editor › **Blitzball: Players & Techs** on a save of yours.
+Pick a team and a player; raise the level (the slot count follows 3/7/12/20/30), learn a tech and equip it; save,
+reload and check it all stayed. Click a card right after picking another player or slot tab: the edit goes to the
+player and slot the card was showing. During a blitzball game every edit is refused with a toast.
+
+### 461. B404 macalania-flora: Macalania's own flora
+Build: the first build with B404, Remastered. In Macalania Woods (mcfr00 at your usual view, mcfr03) the vines are
+replaced by crystal leaves, sprays, flowers, shards and motes cut from the room's own crystal textures, with a soft
+glow, plus thin crystal strands. Look for pieces that blend into the room's crystal and blue light, with no black
+specks at their edges. Kilika (klyt01) looks as before. Baaj underwater and Moonflow are not done yet.
+
+### 462. B507 x2-yuna: FFX-2 Yuna's crown, skirt and hair tail
+Build: the first build with B507. Walk Yuna in any room with the FFX-2 (Gunner) model on. Her crown is smooth with no
+lump; her skirt and rope stay outside her legs when walking, seen from the side and from behind; standing still, the
+hair tail hangs centred and never jumps to the other shoulder. Also walk Auron and Lulu with the walk-model mod:
+Auron's coat tail should not flick; Lulu's belts may still poke a little on Tidus's walk (known follow-up).
+
+### 463. B514 walk-model-yuna: Yuna (or anyone) as the walking model moves like herself
+Build: the first build with B514. Pick Yuna (also try Auron or Lulu) as the walking model and walk in a 3D room and a
+rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the leader's turns); her hair moves;
+skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
+through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
+moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
+### 464. B509 shop-lists: shop key badges, paging to both ends, faster Sell Marked
+Build: the first build with B509. In a shop's Sell list the hint shows [Enter] confirm, [Z] Sell Marked and [Esc]
+back as key badges. In a long list (shop, Equipment, the Items gear list) Page Up and Page Down go all the way: at
+the top the window shows rows 1-8, at the bottom the last full page. Mark many rows and Sell Marked: it no longer
+slows down when the walk has to scroll (about half a second a row). Press Page Down twice quickly: the second press
+extends the walk and nothing jumps in the game's own window.
+
+### 465. B515 sphere-grid-stats: what the Sphere Grid can still give
+Build: the first build with B515. Open the Sphere Grid and press T (or the Stats button). Expand HP and Strength;
+switch character with S/D and the summary follows; activate a node and the counts and "+N left" move. Wheel over the
+panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
+lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
+
+### 466. B520 free-cam-nits: nothing reaches the game in Free, P included
+Build: the first build with B520. Field: press F (game holds, camera yours: WASD, mouse, Q/E). Press P: the game runs
+on with the camera still yours and the toast says so; P again holds it; F gives the game's camera back. Nothing
+pressed in Free should reach the game. Battle (Battle camera controls on, Battle free camera on): F gives you the
+camera while the battle waits for a command; F again gives the menus back; P holds/runs the battle; after the battle
+nothing stays held. Settings › Controls: rebind Free camera to G and check the toast, the operations menu help line
+and the Battle free camera row say G; binding a Gameplay action to P is refused.
+
+### 467. B488 underwater-ragdoll-cost: underwater KO bodies cost less; a settled body sleeps and is drawn swaying
+Build: the first build with B488. Underwater battle with a KO (any battle in the sea): the KO'd body still sways and
+turns in the current, as in check 442, and still moves when a fiend walks into it or a big hit lands. New to look at:
+about four seconds after the body comes to float, its limbs keep the pose they had at that moment while the hips go on
+swaying and turning; the hips' root turns alone and stops where its joints hold it (before, each limb settled a little
+of its own). There should be no jump at that moment and none when it is shoved. `--ragdoll-sway=sim` gives the old
+simulated sway, to compare. On land nothing changes.
+
+### 468. B499 save-editor-3: the Save Editor's gear page (weapons, armour, auto-abilities)
+Build: the first build with B499. Esc › Mods › Save Editor › Equipment & Auto-Abilities: pick an equipped weapon with
+free ability slots and open an empty slot. An ability the piece already has shows as "Slot N", greyed, and pressing it
+says "already on the piece". Pick another ability, save in game and reload that save: the ability is still there and
+the wearer's stats look right. Clear slot 1 on a piece with two abilities: the list still names the second; the
+slot-count tabs refuse a count below that slot. Close each Save Editor window once: it closes on the first press.
+
+### 469. B522 urn-helper-2: the Magic Urn helper keeps the right urn after the first pick
+Build: the first build with B522. Settings › Mods: turn on "Allow cheat mods", then Magic Urn helper (1.1.0). In the
+Cavern of the Stolen Fayth urn fight a gold RIGHT badge sits over the urn to hit next and a light-blue TARGET badge
+over the urn under your cursor. Hit the badged urn: RIGHT moves to the next un-hit urn (the real urn first, then the
+lowest copy) and goes once only the trap is left. Leave the fight: nothing stays. In any other fight (Evrae's too) and
+on the field there is no badge from this mod. Switching the mod on mid-fight shows both badges at once.
+
+### 470. B531 flora-near-shrink: flora keeps its size as the camera comes close
+Build: the first build with B531. Lake Macalania Agency Front (maca00), Remastered, Free camera: dolly toward the
+crystal rock and ridge as in your five reports. The crystals keep their size and stay solid all the way in; only a
+crystal right at the lens (within about 2 m) speckles away instead of filling the screen. Grass and bushes elsewhere
+(Besaid, Kilika) behave the same: no shrinking as you walk up to them. The lake ice looks whole in Remastered and in
+Classic (F7). Nothing blocks paths, doors or walking.
+
+### 471. B526 small-ui-fixes-6: lightning window under the minimap, slider wheel, Stolen name, desert cactuar
+Build: the first build with B526. Win a battle with a steal and nothing else won: the Stolen card is wide and the
+name reads in full in both looks (e.g. "Sleeping Powder"). In the Sanubia desert rooms (bika*) the autosave mark is
+a small green cactuar with a pink flower instead of the chocobo, in the same corner. In a cutscene with the lightning
+strike window up, the minimap stays hidden and comes back after. The mouse wheel over a Settings slider no longer
+moves it (arrows and pad still do).
+
+### 472. B511 menu-model-fixes: one scale for the party chooser; Auron's arms; wedding Yuna's feathers
+Build: the first build with B511. Open the party chooser (triangle): everybody is drawn on one scale, feet on one
+line; Wakka and Rikku stand shorter than Auron and Kimahri. Yuna is drawn about 16 % smaller than in build 236,
+because the tallest member sets the frame for all; if you would rather keep her at build 236's size (Kimahri then
+16 % bigger), say so: it is a one-line change. Auron shows one sleeve and one bare arm in the chooser, as in the
+room, in both looks. With the wedding dress on Yuna (`--yuna-outfit=wedding` or a save that has it) she is whole,
+the feather fringes hang down both sides of the front slit, and through a whole idle turn they swing as in the
+field without a jump once per turn. In a battle, a reserve member's hair and cloth in the portrait move as smoothly
+as on the field.
+
+### 473. B506 arena-helper: an Arena window and a region counter in the field
+Build: the first build with B506. Settings › Mods › Arena Helper: turn on the Arena window and the Region counter.
+The window does the arena keeper's job (Regions, Species and Creations tabs, each fiend with its capture count); drag
+and resize it, it stays on screen in the field. The counter names the room's region and its captures (e.g.
+"Mi'ihen Highroad 0/8"). Walk Macalania Woods mcfr01 → mcfr04 and the lake agency: the region shows Macalania in
+mcfr01, mcfr02 and mcfr04, hides in mcfr03 (no random encounters there) and in the agency, and hides at the Monster
+Arena itself. If you had Capture Helper's old "Region window" on, it moves to the Arena window once on first start.
+
+### 474. B400 completionist: a Completionist checklist and the airship's "what's left" card
+Build: the first build with B400. Esc › Mods › Completionist: the checklist groups (Aeons, Airship, Primers,
+Celestial weapons, Dark Aeons, Jecht Spheres, Arena) with their counts and notes; scroll with the mouse wheel and the
+right stick. On the airship destination screen, the card lists what is left at each place. Aeons should read 8/8 on
+a save with every aeon. Tell us any row that is wrong for your save.
+
+### 475. B527 sin-water-load-flash: Sin's water shows from the first frame after a load
+Build: the first build with B527. In Remastered, load a save in sins00 (on Sin): the water shows from the first
+visible frame, with no flat or missing water first. Also try a room change into and out of sins00, mtgz03 and
+znkd12, a battle return there, and F7.
+
+### 476. B528 battle-free-cam: F and a Free button for the free camera in battle
+Build: the first build with B528. In a battle with Controls on, press F, or click Free on the camera bar: the free
+camera turns on and off. Confirming a command does not toggle it. With Controls off the refusal names the setting. A
+rebind of the key updates the bar's label. The bar sits clear of the turn-order tags.
+`--battle-free-camera=off` names itself in the message.
+
+### 477. B533 fiend-plate-entry: fiend name plates start at the fiend
+Build: the first build with B533. In the Macalania battle (Snow Wolf, Ice Flan, Mafdet) with Boss Bars on, each plate
+sits just above its fiend from the first frame, with no slide in from elsewhere. Also try a flying fiend (Evil Eye)
+and an ordinary battle.
 
 ## Done
 
