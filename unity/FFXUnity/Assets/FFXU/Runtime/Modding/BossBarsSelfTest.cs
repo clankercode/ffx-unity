@@ -20,6 +20,74 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Modding
 {
     /// <summary>
+    /// Lane B494: the row math of the boss-bars self-test's hitch line. The frame-time recorders (main work, render,
+    /// GPU, present waits) report a frame some frames after it ran, so a row read at its own index shows an earlier
+    /// frame's work: B491's line put FINAL FORM's first frame's 18-33 ms five rows later, on "the 4th frame after the
+    /// word was first drawn". The capture's first frame holds the main thread for <see cref="LagHoldMs"/> once, which
+    /// makes the delay measurable (<see cref="RecorderLag"/>) at no cost to the battle; the rows are then read moved by
+    /// it (<see cref="ShiftedRows"/>), and each frame's gap and bytes come from the row after its work
+    /// (<see cref="PlacedFrames"/>).
+    /// </summary>
+    public static class BossBarsHitchLine
+    {
+        /// <summary>How long the capture's first frame holds the main thread, in ms.</summary>
+        public const double LagHoldMs = 60.0;
+
+        /// <summary>
+        /// How many frames late the frame-time recorders report, given the main work rows of a capture whose first frame
+        /// held the main thread for <see cref="LagHoldMs"/>: the row with the most work of the first <paramref name="span"/>
+        /// rows that is at least that long. -1 when none is.
+        /// </summary>
+        public static int RecorderLag(List<double> work, int span = 16)
+        {
+            int best = -1;
+            for (int i = 0; i < span && i < work.Count; i++)
+                if (work[i] >= LagHoldMs && (best < 0 || work[i] > work[best])) best = i;
+            return best;
+        }
+
+        /// <summary>
+        /// <paramref name="values"/> moved <paramref name="lag"/> rows earlier, so row i holds what the recorders
+        /// reported for frame i; the last rows are not in yet (-1). With a lag below zero the list itself is returned.
+        /// </summary>
+        public static List<double> ShiftedRows(List<double> values, int lag)
+        {
+            if (lag <= 0) return values;
+            var shifted = new List<double>(values.Count);
+            for (int i = 0; i < values.Count; i++) shifted.Add(i + lag < values.Count ? values[i + lag] : -1);
+            return shifted;
+        }
+
+        /// <summary>
+        /// Lane B494: <paramref name="count"/> frames from the one a watermark was placed on, each as
+        /// "+k work w gap g alloc b". The HUD places in LateUpdate and the capture samples its rows just before that, so
+        /// the capture first shows the word in the frame after it was placed: that earlier frame is +0. The recorders
+        /// (read moved by their delay) give frame i's work at row i, while the gap and the bytes are sampled in frame i's
+        /// next row. A number a list does not reach is "n/a".
+        /// </summary>
+        public static string PlacedFrames(List<double> work, List<double> gap, List<double> bytes, int placedAt, int count)
+        {
+            var sb = new System.Text.StringBuilder(count * 44);
+            for (int k = 0; k < count; k++)
+            {
+                if (k > 0) sb.Append("; ");
+                int i = placedAt + k;
+                sb.Append('+').Append(k.ToString(CultureInfo.InvariantCulture))
+                    .Append(" work ").Append(Row(work, i, "F1"))
+                    .Append(" gap ").Append(Row(gap, i + 1, "F1"))
+                    .Append(" alloc ").Append(Row(bytes, i + 1, "F0"));
+            }
+            return sb.ToString();
+        }
+
+        private static string Row(List<double> values, int index, string format)
+        {
+            if (index < 0 || index >= values.Count || values[index] < 0) return "n/a";
+            return values[index].ToString(format, CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>
     /// <c>--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus
     /// [--boss-bars-shots=DIR] [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor]
     /// [--boss-bars-clip=SECONDS] [--boss-bars-cost=SECONDS] [--boss-bars-peers]</c>:
@@ -394,66 +462,281 @@ namespace FFXU.Modding
             foreach (var b in mods.Host.HudBars)
                 if (b.ModId == ModId && b.Id == "boss_blade") { targetStages = Math.Max(1, b.Stages); break; }
 
-            while (stage < targetStages && Time.realtimeSinceStartupAsDouble < deadline - 15.0)
+            // Lane B491: every frame of the capture is timed, and each phase change gets a "hitch" log line (HitchLine)
+            using (var sampler = new CostSampler())
             {
-                host.Game.SetSpeed(8.0);
-                double nextTap = 0.0;
-                int nextMax = lastMax;
-                double phaseDeadline = Math.Min(deadline - 10.0, Time.realtimeSinceStartupAsDouble + 90.0);
-                while (Time.realtimeSinceStartupAsDouble < phaseDeadline)
+                var frames = new HitchFrames();
+                int watermarkAt = -1;
+                int drawnAtStart = ModFontRegistry.WatermarkCharactersAddedOnDraw;
+                while (stage < targetStages && Time.realtimeSinceStartupAsDouble < deadline - 15.0)
                 {
-                    var snap = host.View.Current;
-                    if (snap != null && !snap.World.Battle) break;
-                    if (mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out int hpCur, out int maxCur, out _)
-                        && maxCur > lastMax && hpCur > 0)
+                    host.Game.SetSpeed(8.0);
+                    double nextTap = 0.0;
+                    int nextMax = lastMax;
+                    double phaseDeadline = Math.Min(deadline - 10.0, Time.realtimeSinceStartupAsDouble + 90.0);
+                    while (Time.realtimeSinceStartupAsDouble < phaseDeadline)
                     {
-                        nextMax = maxCur;
-                        break;
-                    }
-                    double now = Time.realtimeSinceStartupAsDouble;
-                    if (snap != null && now >= nextTap)
-                    {
-                        nextTap = now + 0.45;
-                        if (!snap.Boosters.Powerup) host.Tap(F2Supercharge);
-                        else if (!snap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
-                        else SelfTestInput.TapIfIdle(host, ConfirmKey, 2);
-                    }
-                    yield return null;
-                }
-                if (nextMax <= lastMax)
-                {
-                    Debug.LogWarning($"ffx selftest boss-bars: phase {stage + 1} did not trigger within timeout (lastMax={lastMax})");
-                    break;
-                }
-                lastMax = nextMax;
-                stage++;
-                // Turn off AutoBattle so the phase settles at a command window, then return to 1x speed
-                double settleEnd = Time.realtimeSinceStartupAsDouble + 30.0;
-                double offTap = 0.0;
-                while (Time.realtimeSinceStartupAsDouble < settleEnd)
-                {
-                    var snap = host.View.Current;
-                    if (snap == null || !snap.World.Battle) break;
-                    if (snap.Boosters.AutoBattle)
-                    {
+                        var snap = host.View.Current;
+                        if (snap != null && !snap.World.Battle) break;
+                        if (mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out int hpCur, out int maxCur, out _)
+                            && maxCur > lastMax && hpCur > 0)
+                        {
+                            nextMax = maxCur;
+                            break;
+                        }
                         double now = Time.realtimeSinceStartupAsDouble;
-                        if (now >= offTap) { offTap = now + 0.5; host.Tap(F4AutoBattle); }
+                        if (snap != null && now >= nextTap)
+                        {
+                            nextTap = now + 0.45;
+                            if (!snap.Boosters.Powerup) host.Tap(F2Supercharge);
+                            else if (!snap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+                            else SelfTestInput.TapIfIdle(host, ConfirmKey, 2);
+                        }
+                        yield return null;
+                        NoteHitchFrame(sampler, frames, mods, ref watermarkAt);
                     }
-                    else if (snap.Menus.BattleWindow != 0)
+                    if (nextMax <= lastMax)
                     {
+                        Debug.LogWarning($"ffx selftest boss-bars: phase {stage + 1} did not trigger within timeout (lastMax={lastMax})");
                         break;
                     }
-                    yield return null;
+                    lastMax = nextMax;
+                    stage++;
+                    int stageAt = frames.Count;
+                    // Turn off AutoBattle so the phase settles at a command window, then return to 1x speed
+                    double settleEnd = Time.realtimeSinceStartupAsDouble + 30.0;
+                    double offTap = 0.0;
+                    while (Time.realtimeSinceStartupAsDouble < settleEnd)
+                    {
+                        var snap = host.View.Current;
+                        if (snap == null || !snap.World.Battle) break;
+                        if (snap.Boosters.AutoBattle)
+                        {
+                            double now = Time.realtimeSinceStartupAsDouble;
+                            if (now >= offTap) { offTap = now + 0.5; host.Tap(F4AutoBattle); }
+                        }
+                        else if (snap.Menus.BattleWindow != 0)
+                        {
+                            break;
+                        }
+                        yield return null;
+                        NoteHitchFrame(sampler, frames, mods, ref watermarkAt);
+                    }
+                    host.Game.SetSpeed(1.0);
+                    // Let the 2.6 s phase refill climb finish so the full phase blade + gems + watermark show cleanly
+                    int holdFrom = frames.Count;
+                    for (double holdEnd = Time.realtimeSinceStartupAsDouble + 3.2; Time.realtimeSinceStartupAsDouble < holdEnd;)
+                    {
+                        yield return null;
+                        NoteHitchFrame(sampler, frames, mods, ref watermarkAt);
+                    }
+                    mods.HudView.TryGetBarState(ModId, "boss_blade", out float pf, out float pc, out int php, out int pmax, out _);
+                    Debug.Log($"ffx selftest boss-bars: phase {stage}/{targetStages} live hp={php}/{pmax} fill={pf:F3} chip={pc:F3} glass={(HudGlassBackdrop.Texture != null ? "yes" : "no")}");
+                    Debug.Log(HitchLine(stage, targetStages, frames, stageAt, watermarkAt, holdFrom, drawnAtStart));
+                    yield return Shot($"{_shotTag}-p{stage}");
                 }
                 host.Game.SetSpeed(1.0);
-                // Let the 2.6 s phase refill climb finish so the full phase blade + gems + watermark show cleanly
-                yield return new WaitForSecondsRealtime(3.2f);
-                mods.HudView.TryGetBarState(ModId, "boss_blade", out float pf, out float pc, out int php, out int pmax, out _);
-                Debug.Log($"ffx selftest boss-bars: phase {stage}/{targetStages} live hp={php}/{pmax} fill={pf:F3} chip={pc:F3} glass={(HudGlassBackdrop.Texture != null ? "yes" : "no")}");
-                yield return Shot($"{_shotTag}-p{stage}");
+                if (host.View.Current is { } endSnap && endSnap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
             }
-            host.Game.SetSpeed(1.0);
-            if (host.View.Current is { } endSnap && endSnap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+        }
+
+        private const string WatermarkText = "FINAL FORM"; // the bundled boss-bars mod's watermark text (main.lua)
+
+        /// <summary>Lane B491: times the frame that just ended and notes the first frame the FINAL FORM watermark is drawn.</summary>
+        private static void NoteHitchFrame(CostSampler sampler, HitchFrames frames, ModRuntime mods, ref int watermarkAt)
+        {
+            if (frames.Count == 0) HoldMainThread(BossBarsHitchLine.LagHoldMs);
+            sampler.Sample(frames);
+            if (watermarkAt < 0 && mods.HudView.TryGetActiveWatermarkCopiesForTest(WatermarkText, out _))
+                watermarkAt = frames.Count - 1;
+        }
+
+        private static void HoldMainThread(double ms)
+        {
+            double end = Time.realtimeSinceStartupAsDouble + ms / 1000.0;
+            while (Time.realtimeSinceStartupAsDouble < end) { }
+        }
+
+        /// <summary>
+        /// Lane B491: one log line naming the two slowest frames since a phase change (main-thread work, render thread,
+        /// GPU and the gap between frames), each by its offset in frames from the change, next to the frame on which the
+        /// FINAL FORM watermark was placed; then ten frames from that one with its work, gap and bytes, where a shader
+        /// compiled or a filter first drawn shows as slow frames; then mean, p95, p99 and median of the settled hold. It
+        /// measures the watermark's first-use hitch (review B491: a boot warm-up of the filter shaders' no-keyword variants
+        /// did not change it, so it was removed; B494 measured the cause, the font's glyphs and the label's first layout
+        /// and draw, and the HUD view now pays both frames earlier).
+        /// <paramref name="stageAt"/> is the first frame after the change, <paramref name="watermarkAt"/> the first row
+        /// that shows the watermark (-1: never), <paramref name="holdFrom"/> the first frame of the settled 1x hold and
+        /// <paramref name="drawnAtStart"/> how many glyphs watermark draws had added when the capture began.
+        /// Lane B494: the recorders are read shifted by their measured delay, which the line states; the frame the word
+        /// was placed on is the one before the first row that shows it.
+        /// </summary>
+        private static string HitchLine(int stage, int targetStages, HitchFrames frames, int stageAt, int watermarkAt, int holdFrom,
+            int drawnAtStart)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            int lag = BossBarsHitchLine.RecorderLag(frames.Work);
+            var work = BossBarsHitchLine.ShiftedRows(frames.Work, lag);
+            var render = BossBarsHitchLine.ShiftedRows(frames.Render, lag);
+            var gpu = BossBarsHitchLine.ShiftedRows(frames.Gpu, lag);
+            var sb = new System.Text.StringBuilder(640);
+            sb.Append("ffx selftest boss-bars: hitch phase ").Append(stage.ToString(ci)).Append('/').Append(targetStages.ToString(ci))
+                .Append(": ").Append((frames.Count - stageAt).ToString(ci)).Append(" frames since the change; FINAL FORM watermark placed ");
+            int placedAt = watermarkAt - 1; // the HUD draws in LateUpdate; the capture's first row that shows the word is the next frame's
+            int wm = placedAt - stageAt;
+            sb.Append(watermarkAt < 0 ? "never" : wm >= 0 ? "+" + wm.ToString(ci) : "before it");
+            sb.Append("; frame-time recorders lag ").Append(lag < 0 ? "not measured (rows read as they are)" : lag.ToString(ci) + " frames (read shifted)");
+            AppendWorst(sb, "main work", work, stageAt);
+            AppendWorst(sb, "render", render, stageAt);
+            AppendWorst(sb, "gpu", gpu, stageAt);
+            AppendWorst(sb, "gap", frames.Gap, stageAt + 1); // a gap row is the length of the frame before it
+            AppendWatermarkFrames(sb, work, render, gpu, frames, placedAt);
+            sb.Append("; watermark glyphs added by draws since the capture began ")
+                .Append((ModFontRegistry.WatermarkCharactersAddedOnDraw - drawnAtStart).ToString(ci));
+            sb.Append("; from +").Append((holdFrom - stageAt).ToString(ci)).Append(" (settled 1x hold):");
+            AppendStats(sb, "main work", work, holdFrom);
+            AppendStats(sb, "render", render, holdFrom);
+            AppendStats(sb, "gpu", gpu, holdFrom);
+            AppendStats(sb, "gap", frames.Gap, holdFrom + 1);
+            return sb.ToString();
+        }
+
+        private static void AppendWorst(System.Text.StringBuilder sb, string name, List<double> values, int from)
+        {
+            int first = -1, second = -1;
+            for (int i = from; i < values.Count; i++)
+            {
+                double v = values[i];
+                if (v < 0) continue;
+                if (first < 0 || v > values[first]) { second = first; first = i; }
+                else if (second < 0 || v > values[second]) second = i;
+            }
+            sb.Append("; worst ").Append(name).Append(' ');
+            if (first < 0) { sb.Append("n/a"); return; }
+            sb.Append('+').Append((first - from).ToString(CultureInfo.InvariantCulture)).Append('=').Append(values[first].ToString("F1", CultureInfo.InvariantCulture));
+            if (second >= 0)
+                sb.Append(", +").Append((second - from).ToString(CultureInfo.InvariantCulture)).Append('=').Append(values[second].ToString("F1", CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Lane B491: ten frames from the one the FINAL FORM watermark was placed on (where its blur filter first
+        /// draws), each with its main work, its gap and its bytes (<see cref="BossBarsHitchLine.PlacedFrames"/>); the
+        /// worst render thread and GPU time among them; and the worst main work of the next 52 frames for contrast.
+        /// </summary>
+        private static void AppendWatermarkFrames(System.Text.StringBuilder sb, List<double> work, List<double> render, List<double> gpu,
+            HitchFrames frames, int placedAt)
+        {
+            const int count = 10, later = 52;
+            if (placedAt < 0 || placedAt >= frames.Count) return;
+            sb.Append("; watermark frames (the word placed on +0): ")
+                .Append(BossBarsHitchLine.PlacedFrames(work, frames.Gap, frames.Alloc, placedAt, count));
+            AppendMax(sb, "in those frames worst render", render, placedAt, count);
+            AppendMax(sb, "in those frames worst gpu", gpu, placedAt, count);
+            AppendMax(sb, "worst main work of the next " + later.ToString(CultureInfo.InvariantCulture) + " frames", work,
+                placedAt + count, later);
+        }
+
+        private static void AppendMax(System.Text.StringBuilder sb, string name, List<double> values, int from, int count)
+        {
+            double worst = -1;
+            for (int i = from; i < from + count && i < values.Count; i++)
+                if (values[i] > worst) worst = values[i];
+            sb.Append("; ").Append(name).Append(' ').Append(MsText(worst, "F1"));
+        }
+
+        /// <summary>
+        /// Lane B491: mean, p95, p99 and median of one recorder from a frame on (a thread's work first; the gap between
+        /// frames is cited beside it). A frame a recorder gave nothing for (-1) is left out.
+        /// </summary>
+        private static void AppendStats(System.Text.StringBuilder sb, string name, List<double> values, int from)
+        {
+            var tail = new List<double>(values.Count - from);
+            double sum = 0;
+            for (int i = from; i < values.Count; i++)
+                if (values[i] >= 0) { tail.Add(values[i]); sum += values[i]; }
+            sb.Append("; ").Append(name).Append(' ');
+            if (tail.Count == 0) { sb.Append("n/a"); return; }
+            tail.Sort();
+            sb.Append("mean ").Append(MsText(sum / tail.Count, "F2"))
+                .Append(" p95 ").Append(MsText(tail[Math.Min(tail.Count - 1, (int)(tail.Count * 0.95))], "F2"))
+                .Append(" p99 ").Append(MsText(tail[Math.Min(tail.Count - 1, (int)(tail.Count * 0.99))], "F2"))
+                .Append(" (median ").Append(MsText(tail[tail.Count / 2], "F2")).Append(')');
+        }
+
+        private static string MsText(double ms, string format) => ms < 0 ? "n/a" : ms.ToString(format, CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Lane B491: one row per frame of the phase capture (main-thread work, its present
+        /// waits, render thread, GPU, the gap between frames, the bytes allocated and the collections; -1 where a
+        /// recorder gave nothing), so the slowest frames can be named against the frame on which the
+        /// FINAL FORM watermark was first drawn.
+        /// </summary>
+        private sealed class HitchFrames
+        {
+            internal readonly List<double> Work = new List<double>(4096);
+            internal readonly List<double> Render = new List<double>(4096);
+            internal readonly List<double> Gpu = new List<double>(4096);
+            internal readonly List<double> Gap = new List<double>(4096);
+            internal readonly List<double> Wait = new List<double>(4096);
+            internal readonly List<double> GfxWait = new List<double>(4096);
+            internal readonly List<double> Alloc = new List<double>(4096); // managed bytes allocated in the frame (-1: not measured)
+            internal readonly List<double> Gc = new List<double>(4096); // collections during the frame; the count stays 0 in this player, which does not rule one out
+
+            internal int Count => Gap.Count;
+
+            internal void Add(ProfilerRecorder main, ProfilerRecorder wait, ProfilerRecorder gfxWait, ProfilerRecorder render,
+                ProfilerRecorder gpu, long allocBytes, int collections)
+            {
+                double m = Ms(main), w = Ms(wait), x = Ms(gfxWait);
+                double r = Ms(render);
+                double g = Ms(gpu);
+                Work.Add(m > 0 ? Math.Max(0, m - Math.Max(Math.Max(w, 0), Math.Max(x, 0))) : -1);
+                Wait.Add(w > 0 ? w : -1);
+                GfxWait.Add(x > 0 ? x : -1);
+                Render.Add(r > 0 ? r : -1);
+                Gpu.Add(g > 0 ? g : -1);
+                Gap.Add(Time.unscaledDeltaTime * 1000.0);
+                Alloc.Add(allocBytes);
+                Gc.Add(collections);
+            }
+        }
+
+        /// <summary>Lane B491: the frame-time recorders of <see cref="MeasureCost"/>, held for a whole capture.</summary>
+        private sealed class CostSampler : IDisposable
+        {
+            private readonly ProfilerRecorder _main = Recorder("CPU Main Thread Frame Time");
+            private readonly ProfilerRecorder _wait = Recorder("CPU Main Thread Present Wait Time");
+            private readonly ProfilerRecorder _gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
+            private readonly ProfilerRecorder _render = Recorder("CPU Render Thread Frame Time");
+            private readonly ProfilerRecorder _gpu = Recorder("GPU Frame Time");
+
+            private long _allocLast = -1;
+            private bool _allocKnown = AllocCounter.Available;
+            private int _collectionsSeen = System.GC.CollectionCount(0);
+
+            internal void Sample(HitchFrames frames)
+            {
+                long alloc = -1;
+                if (_allocKnown)
+                {
+                    long now = AllocCounter.TotalBytes();
+                    if (now >= _allocLast) { alloc = _allocLast < 0 ? 0 : now - _allocLast; _allocLast = now; }
+                    else _allocKnown = false;
+                }
+                int collections = System.GC.CollectionCount(0);
+                int collected = Math.Max(0, collections - _collectionsSeen);
+                _collectionsSeen = collections;
+                frames.Add(_main, _wait, _gfxWait, _render, _gpu, alloc, collected);
+            }
+
+            public void Dispose()
+            {
+                if (_main.Valid) _main.Dispose();
+                if (_wait.Valid) _wait.Dispose();
+                if (_gfxWait.Valid) _gfxWait.Dispose();
+                if (_render.Valid) _render.Dispose();
+                if (_gpu.Valid) _gpu.Dispose();
+            }
         }
 
         private sealed class CostBucket

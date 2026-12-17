@@ -28,7 +28,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModBlitzTechNames, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
         IModPartyProgress, IModJechtSpheres
 {
         public static ModRuntime Instance { get; private set; }
@@ -617,6 +617,7 @@ namespace FFXU.Modding
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
                 LightningEvent();
+                MagicUrnEvent();
                 RonsoEvents(battleStarted);
                 CaptureEvents();
                 RegionEvents();
@@ -737,6 +738,22 @@ namespace FFXU.Modding
             _lightKnown = l.LightningKnown; _lightStrikes = l.LightningStrikes; _lightDodged = l.LightningDodged;
             _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
             _host.Fire(ModEvent.Lightning);
+        }
+
+        // API 46 (lane B516): `magic_urn` fires when the urn battle's read (known/scene/pick/outcome) changes, so the
+        // Magic Urn helper does no per-update Lua work (0 B of GC a frame while it waits).
+        private bool _urnKnown;
+        private uint _urnScene;
+        private int _urnPick = -1, _urnOutcome = -1;
+        private uint _urnHitMask;
+        private void MagicUrnEvent()
+        {
+            var u = _state;
+            if (u.MagicUrnKnown == _urnKnown && u.MagicUrnScene == _urnScene && u.MagicUrnPick == _urnPick
+                && u.MagicUrnOutcome == _urnOutcome && u.MagicUrnHitMask == _urnHitMask) return;
+            _urnKnown = u.MagicUrnKnown; _urnScene = u.MagicUrnScene; _urnPick = u.MagicUrnPick; _urnOutcome = u.MagicUrnOutcome;
+            _urnHitMask = u.MagicUrnHitMask;
+            _host.Fire(ModEvent.MagicUrn);
         }
 
         // API 10 (lane B270): `rage_learnt(command_id)` and `enemies_changed` via RonsoTracker (zero GC per update).
@@ -997,6 +1014,26 @@ namespace FFXU.Modding
             CaptureRead(game);
             RegionRead(game);
             _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
+            // API 46 (lane B516): the Magic Urn battles' shared pick and outcome, read live only in the urn formations
+            // while a running mod asks for API 46; nowhere else does an urn exist
+            if (w.Battle && RunningApi(46))
+            {
+                var urn = game.MagicUrn();
+                _state.MagicUrnKnown = urn.Known != 0;
+                _state.MagicUrnScene = urn.Scene;
+                _state.MagicUrnPick = urn.Pick;
+                _state.MagicUrnOutcome = urn.Outcome;
+                _state.MagicUrnHitMask = urn.HitMask;
+            }
+            else if (_state.MagicUrnKnown || _state.MagicUrnScene != 0 || _state.MagicUrnPick != 0 || _state.MagicUrnOutcome != 0
+                || _state.MagicUrnHitMask != 0)
+            {
+                _state.MagicUrnKnown = false;
+                _state.MagicUrnScene = 0;
+                _state.MagicUrnPick = 0;
+                _state.MagicUrnOutcome = 0;
+                _state.MagicUrnHitMask = 0;
+            }
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -1970,6 +2007,7 @@ namespace FFXU.Modding
         private string _blitzNameLang;
         private readonly string[] _blitzPlayerNames = new string[64];
         private readonly string[] _blitzTeamNames = new string[8];
+        private readonly string[] _blitzTechNames = new string[64];
         private readonly byte[] _compScorersBuffer = new byte[FFXU.Runtime.UI.Blitz.BlitzScorers.WireBytes];
         private readonly FFXU.Runtime.UI.Blitz.BlitzScorers _compScorers = new FFXU.Runtime.UI.Blitz.BlitzScorers();
 
@@ -2033,6 +2071,26 @@ namespace FFXU.Modding
             return name;
         }
 
+        /// <summary>API 47 (lane B518): the game's name of blitzball tech <paramref name="techId"/> (1..60), or empty
+        /// when no game is loaded or it has none. The same reader as the tech menu's and the tech copy's.</summary>
+        public string ResolveBlitzTechName(int techId)
+        {
+            if (techId < 1 || techId > 60) return "";
+            var text = Ui.Instance?.GameText;
+            if (text?.Game == null) return "";
+            SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
+            if (_blitzTechNames[techId] is { Length: > 0 } cached) return cached;
+            var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzTechs, techId);
+            string name = bytes != null ? MessageView.Clean(text.Raw(bytes)) : "";
+            if (name.Length == 0)
+            {
+                string msg = ReadMessage("macro:macrodic", (Interop.FfxGame.BlitzTechs - 19) + "." + techId, out _);
+                if (!string.IsNullOrEmpty(msg)) name = AirshipDestinationText.StripTags(msg).Trim();
+            }
+            if (name.Length > 0) _blitzTechNames[techId] = name;
+            return name;
+        }
+
         private void SyncBlitzNameCache(string lang, FFXU.Runtime.UI.Blitz.BlitzScorers scorers)
         {
             if (string.Equals(_blitzNameLang, lang, StringComparison.Ordinal)) return;
@@ -2040,6 +2098,7 @@ namespace FFXU.Modding
             _blitzNameLang = lang;
             Array.Clear(_blitzPlayerNames, 0, _blitzPlayerNames.Length);
             Array.Clear(_blitzTeamNames, 0, _blitzTeamNames.Length);
+            Array.Clear(_blitzTechNames, 0, _blitzTechNames.Length);
             if (hadLang) scorers?.BumpVersion();
         }
 

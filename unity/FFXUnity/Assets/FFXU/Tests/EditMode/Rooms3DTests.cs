@@ -294,6 +294,69 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheShownScenesWalkFloorIsPublishedOnlyWhileTheRebuildDraws()
+        {
+            // Lane B514 (owner report 1617_hiku02): the walk floor of a painted 2D room is invisible, so the wedding
+            // dress's train hung through it. The room hands its shown scene's floor to the under-floor depth and to
+            // cloth while it draws, and takes it back whenever the flat layers draw (Classic, a cutscene camera, gone).
+            WalkFloor.ResetForTest();
+            RoomUnderFloor.ResetForTest();
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            var flat1 = Flat("scene1layer0", 1, objects);
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0, flat1 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true; s.Layers.Scene = 0;
+                var data = RoomGameData.Parse(Json, 263)!;
+                var frame = FrameOf(data.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                Assert.That(WalkFloor.Active, "the drawn room publishes its walk floor");
+                Assert.That(RoomUnderFloor.Active, "the drawn room's floor hides what goes below it");
+                var tris = room.FloorTrianglesOf(0)!;
+                Assert.That(tris, Is.Not.Null.And.Length.GreaterThan(0));
+                Assert.That(tris.Length % 3, Is.Zero);
+                Vector3 centre = (tris[0] + tris[1] + tris[2]) / 3f;
+                Assert.That(WalkFloor.TryPlaneUnder(centre + Vector3.up * .5f, out var plane), "a point over the floor finds it");
+                Assert.That(plane.GetDistanceToPoint(centre), Is.EqualTo(0f).Within(.05f));
+                Assert.That(plane.normal.y, Is.GreaterThan(0f), "the floor's normal points up");
+                Assert.That(WalkFloor.TryPlaneUnder(centre + Vector3.down * 3f, out _), Is.False, "a floor well overhead is not the floor");
+                // another scene: its floor instead
+                int version = WalkFloor.Version;
+                s.Layers.Scene = 1;
+                room.Tick(s, FrameOf(data.Cameras[1]), null, false, 65536f);
+                Assert.That(room.Scene, Is.EqualTo(1));
+                Assert.That(WalkFloor.Active);
+                Assert.That(WalkFloor.Version, Is.Not.EqualTo(version), "the new scene's floor is published");
+                // Classic: no floor (Classic draws the painting alone)
+                room.Tick(s, FrameOf(data.Cameras[1]), null, true, 65536f);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(WalkFloor.Active, Is.False);
+                Assert.That(RoomUnderFloor.Active, Is.False);
+                Assert.That(Shader.GetGlobalFloat(RoomUnderFloor.OnId), Is.Zero, "characters draw whole again");
+                room.Tick(s, FrameOf(data.Cameras[1]), null, false, 65536f);
+                Assert.That(WalkFloor.Active && RoomUnderFloor.Active, "back with the rebuild");
+                room.Dispose();
+                Assert.That(WalkFloor.Active, Is.False, "a disposed room's floor is gone");
+                Assert.That(RoomUnderFloor.Active, Is.False);
+                Assert.That(RoomUnderFloor.Hooked, Is.False, "no pass is queued with no floor");
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                WalkFloor.ResetForTest();
+                RoomUnderFloor.ResetForTest();
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
         public void ARegisteredMeshDressesItsLayer()
         {
             var objects = new List<Object>();

@@ -34,6 +34,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] AaNoMsaaLabels = { "Off", "FXAA", "SMAA" };
         private static readonly string[] BusSpeedLabels = { "Normal", "Game speed" };
         private static readonly string[] EscMusicLabels = { "Keeps playing", "Pauses" };
+        private static readonly string[] SoundtrackLabels = { "Arranged", "Original" };
         private static readonly string[] RagdollLabels = { "Classic", "Ragdoll" };
         private static readonly string[] SensorLabels = { "Off", "Always on" };
         private static readonly string[] PickupsLabels = { "Classic message", "Toast" };
@@ -70,6 +71,12 @@ namespace FFXU.Runtime.UI
         private bool _choicesAnimating;
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
+        // lane B517 (soundtrack-toggle): the save's soundtrack and its pending frame-boundary switch
+        private SoundtrackToggle.State _soundtrackState = SoundtrackToggle.State.Unavailable("the game is not running");
+        private string _soundtrackDescription = SoundtrackToggle.Describe(SoundtrackToggle.State.Unavailable("the game is not running"));
+        private long _soundtrackTicket;
+        private bool _soundtrackPending; // lane B517: a step made while a switch was running, applied when it answers
+        private int _soundtrackPendingIndex;
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
         private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
@@ -113,6 +120,7 @@ namespace FFXU.Runtime.UI
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal PcMenuChoiceRow Choice; // lane B318 / B357: the button row (a button per choice)
             internal Func<string> StatusText; // lane B357: disabled/override reason shown as note & returned by TryRowTextForTest
+            internal Func<string> DescriptionWhen; // lane B517: live description text (updated in Refresh)
             internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
             internal PcMenuModCard.SettingEntry ModSetting; // lane B357: non-null for an inner setting row
             internal string Name, Value, Text, Override, Description;
@@ -447,10 +455,10 @@ namespace FFXU.Runtime.UI
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; },
                 description: "How loud everything is while another window is in front of the game.");
             // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
-            ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => Run().MusicAtGameSpeed ? 1 : 0,
+            ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => (_run ?? Run()).MusicAtGameSpeed ? 1 : 0,
                 i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed",
                 description: "Normal plays music in real time at every game speed; Game speed stretches it along with the game.");
-            ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => Run().AmbienceAtGameSpeed ? 1 : 0,
+            ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => (_run ?? Run()).AmbienceAtGameSpeed ? 1 : 0,
                 i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed",
                 description: "Normal plays the room's ambience in real time at every game speed; Game speed follows the game.");
             // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
@@ -461,9 +469,16 @@ namespace FFXU.Runtime.UI
                     bool pause = i != 0;
                     if (_prefs.PauseMusicInEscMenu == pause) return;
                     _prefs.PauseMusicInEscMenu = pause;
+                    if (_run != null) _run.PauseMusicInEscMenu = pause; // lane B517: keep the cached run settings the row reads in step
                     EscMusicChanged?.Invoke();
                 }, commandLine: EscMusicOverridden,
                 statusText: () => EscMusicOverridden ? EscMusicText(EscMusicPausedEffective(), true) : null);
+            // lane B517 (soundtrack-toggle): the save's soundtrack (0 Arranged, 1 Original), read on open; switches the music now
+            ChoiceRow(AudioPage, "Soundtrack", SoundtrackLabels, () => _soundtrackState.Value,
+                i => ChangeSoundtrack(i),
+                enabledWhen: () => _soundtrackState.Available,
+                descriptionWhen: () => _soundtrackDescription,
+                description: SoundtrackToggle.AvailableText);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
                 + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
@@ -494,6 +509,13 @@ namespace FFXU.Runtime.UI
                 () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
                 i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras",
                 description: "In battle, a small bar and a key step through the battle's cameras and back to Auto.");
+            // lane B497 (free-cam-keys): F gives the battle's camera to the player (needs the battle camera controls: their
+            // bar shows "free" and is the way back to the battle's cameras)
+            ChoiceRow(GamePage, "Battle free camera", OffOnLabels,
+                () => (FFXU.Runtime.Cameras.CameraModes.ForcedBattleFree ?? _prefs.BattleFreeCamera) ? 1 : 0,
+                i => _prefs.BattleFreeCamera = i != 0, overrideArg: "battle-free-camera",
+                enabledWhen: () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras,
+                description: "With battle camera controls on, F in battle moves the camera by mouse and WASD; F again gives the menus back.");
             // lane B425 (ko-body): read every frame by the battle view, so it takes effect at once
             ChoiceRow(GamePage, "Keep KO'd fighters in view", OffOnLabels, () => FFXU.Runtime.Cameras.KoFraming.Enabled ? 1 : 0,
                 i => _prefs.KoFraming = i != 0, overrideArg: "ko-framing",
@@ -708,7 +730,7 @@ namespace FFXU.Runtime.UI
             UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest ?? GameSettings.Arg("esc-music")).HasValue;
         private bool EscMusicPausedEffective() => EscMusicArgForTest != null
             ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? _prefs.PauseMusicInEscMenu)
-            : Run().PauseMusicInEscMenu;
+            : (_run ?? Run()).PauseMusicInEscMenu;
         internal static bool EscMusicPausedForRun() => EscMusicArgForTest != null
             ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? UserSettings.Current.PauseMusicInEscMenu)
             : UserSettings.Effective().PauseMusicInEscMenu;
@@ -807,10 +829,10 @@ namespace FFXU.Runtime.UI
             _pages[page].Add(label);
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null, string description = null)
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null, string description = null, Func<string> descriptionWhen = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
-            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine };
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine, DescriptionWhen = descriptionWhen };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
@@ -877,7 +899,7 @@ namespace FFXU.Runtime.UI
         private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write,
             int split = -1, string overrideArg = null, bool commandLine = false, Func<bool> visible = null,
             bool enabled = true, Func<bool> enabledWhen = null, Func<string> statusText = null, bool wheelSteps = false,
-            string description = null)
+            string description = null, Func<string> descriptionWhen = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
             var row = new Row
@@ -889,6 +911,7 @@ namespace FFXU.Runtime.UI
                 Enabled = initialEnabled,
                 CommandLine = commandLine,
                 StatusText = statusText,
+                DescriptionWhen = descriptionWhen,
             };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             row.Choice = new PcMenuChoiceRow(_pages[page], name, labels, read, write, split, row.Override, index => PickChoice(page, row, index), wrap: true, wheelSteps: wheelSteps);
@@ -1016,7 +1039,7 @@ namespace FFXU.Runtime.UI
             foreach (var info in FfxuKeys.Table)
                 Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
             ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
-            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free.").AddToClassList("pc-binding-note");
+            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free; F also in a battle with its free camera on.").AddToClassList("pc-binding-note");
             // lane B91: the keys Lua mods bound (ffxu.keys.bind), under each mod's name
             _modKeys = new VisualElement { pickingMode = PickingMode.Ignore };
             ffxu.Add(_modKeys);
@@ -1208,6 +1231,7 @@ namespace FFXU.Runtime.UI
             _open = true;
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
+            RefreshSoundtrackState(); // lane B517: each open reads the save's soundtrack again
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
             if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
             else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
@@ -1222,14 +1246,116 @@ namespace FFXU.Runtime.UI
         /// <summary>The page to open on: the one shown last, or the first when that page no longer exists (the
         /// Developer page in a release build, a settings file from a build with more pages).</summary>
         internal static int RememberedPage(int saved, int pages) => saved >= 0 && saved < pages ? saved : 0;
-        internal void Hide() { _open = false; Move(_stack, false); _binding = null; FlushSave(); }
+        internal void Hide() { CancelEntry(); _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
             Move(_stack, true);
             ShowPage(_page, false); _page = page; _row = FirstEnabled(page); _inRows = false; ShowPage(_page, true);
+            if (page == AudioPage)
+            {
+                RefreshSoundtrackState(); // lane B517: the page's save value may have changed while closed (config menu, load)
+                RefreshSoundtrackRow(); // lane B517: only this row shows the new state (a whole-page Refresh re-reads every row, whose Run() reads clone the settings)
+            }
             Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
             if (_prefs.SettingsPage != page) { _prefs.SettingsPage = page; Persist(false); } // lane B182: remembered
         }
+        /// <summary>Lane B517: re-reads the save's soundtrack value and whether the switch can run (unless a switch is pending).</summary>
+        private void RefreshSoundtrackState()
+        {
+            if (_soundtrackTicket > 0) return;
+            SetSoundtrackState(SoundtrackToggle.Read());
+        }
+        /// <summary>Lane B517: stores the state and rebuilds its description only when the state changed (no allocation per frame).</summary>
+        private void SetSoundtrackState(SoundtrackToggle.State next)
+        {
+            if (next.Value == _soundtrackState.Value && next.Available == _soundtrackState.Available && next.Reason == _soundtrackState.Reason) return;
+            _soundtrackState = next;
+            _soundtrackDescription = SoundtrackToggle.Describe(next);
+        }
+        /// <summary>Lane B517: redraws the Soundtrack row from the cached state (no other row is re-read, so opening the page allocates nothing).</summary>
+        private void RefreshSoundtrackRow()
+        {
+            var rows = _rows[AudioPage];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.Name != "Soundtrack" || row.Choice == null) continue;
+                bool en = row.BaseEnabled && row.EnabledWhen();
+                if (en != row.Enabled)
+                {
+                    row.Enabled = en;
+                    row.Element?.EnableInClassList("pc-binding-fixed", !en || row.CommandLine);
+                    row.Text = null;
+                }
+                if (_soundtrackDescription != row.Description)
+                {
+                    row.Description = _soundtrackDescription;
+                    if (row.DescriptionLabel != null) row.DescriptionLabel.text = _soundtrackDescription;
+                }
+                row.Choice.Refresh(false);
+                return;
+            }
+        }
+        /// <summary>Lane B517: the Soundtrack row's write: 0 Arranged, 1 Original. Queues the game-thread switch now.</summary>
+        private void ChangeSoundtrack(int index)
+        {
+            if (_soundtrackTicket > 0)
+            {
+                // Lane B517 (review): a step while the first switch is still running. The row has already
+                // advanced its marked button from the optimistic value, so remember this choice and let
+                // TickSoundtrack apply it when the ticket answers — overwriting any earlier queued step, so
+                // rapid steps settle on the LAST choice (TickSoundtrack skips it when it equals the answer).
+                _soundtrackPending = true;
+                _soundtrackPendingIndex = index;
+                return;
+            }
+            index = index == 0 ? 0 : 1;
+            if (SoundtrackToggle.ProbeSetForTest)
+            {
+                if (SoundtrackToggle.HoldTicketForTest) // lane B517 review: hold the ticket pending (see SoundtrackToggle)
+                {
+                    long held = SoundtrackToggle.Apply(index); // marks the probe value, counts the call
+                    _soundtrackState.Value = index;
+                    if (held > 0) _soundtrackTicket = held;
+                    return;
+                }
+                SoundtrackToggle.ApplyCallsForTest++;
+                SoundtrackToggle.AppliedIndexForTest = index;
+                SoundtrackToggle.ProbeForTest = new SoundtrackToggle.State { Value = index, Available = true, Reason = "" };
+                SetSoundtrackState(SoundtrackToggle.ProbeForTest);
+                return;
+            }
+            SoundtrackToggle.State before = _soundtrackState;
+            _soundtrackState.Value = index;
+            long ticket = SoundtrackToggle.Apply(index);
+            if (ticket <= 0)
+            {
+                _soundtrackState = before;
+                return;
+            }
+            _soundtrackTicket = ticket;
+        }
+        /// <summary>Lane B517: polls a pending soundtrack switch; when the game thread answers, re-reads the state.</summary>
+        private void TickSoundtrack()
+        {
+            if (_soundtrackTicket <= 0) return;
+            FfxGame.GrantState st = SoundtrackToggle.Poll(_soundtrackTicket, out bool ok, out int saveByte, out string error);
+            if (st == FfxGame.GrantState.Pending) return;
+            _soundtrackTicket = 0;
+            if (st == FfxGame.GrantState.Unknown) SetSoundtrackState(SoundtrackToggle.State.Unavailable("the game did not answer"));
+            else
+            {
+                SetSoundtrackState(SoundtrackToggle.Read());
+                if (ok) _soundtrackState.Value = saveByte == 1 ? 1 : 0;
+            }
+            RefreshSoundtrackRow(); // lane B517 (see SetCategory: no whole-page re-read)
+            if (_soundtrackPending) // lane B517: a step made while the switch above ran, applied once it settles
+            {
+                _soundtrackPending = false;
+                if (ok && _soundtrackState.Value != _soundtrackPendingIndex) ChangeSoundtrack(_soundtrackPendingIndex);
+            }
+        }
+
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
         internal void ShowPageForWarmUp(int page)
         {
@@ -1304,6 +1430,38 @@ namespace FFXU.Runtime.UI
         internal PcMenuScaleRow ScaleRowForTest => _scale;
         /// <summary>Lane B282: the Subtitle size row, for tests.</summary>
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
+        /// <summary>Lane B505: a named audio row, for tests and the live self-test; null when there is no such row.</summary>
+        internal PcMenuAudioRow AudioRowForTest(string name)
+        {
+            for (int i = 0; i < _audio.Count; i++)
+                if (string.Equals(_audio[i].Name, name, StringComparison.Ordinal)) return _audio[i];
+            return null;
+        }
+        /// <summary>A slider value field is open (lane B505): Enter applies it, Esc or pad B cancels it, and no other
+        /// key of the menu's own acts while it is open.</summary>
+        internal bool EntryEditing
+        {
+            get
+            {
+                for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) return true;
+                return (_scale != null && _scale.Slider.Editing)
+                    || (_subtitleScale != null && _subtitleScale.Slider.Editing);
+            }
+        }
+        /// <summary>Enter in the open value field: the row parses, clamps, snaps and applies the typed text.</summary>
+        internal void CommitEntry()
+        {
+            for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CommitEntry(); return; }
+            if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CommitEntry(); return; }
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CommitEntry();
+        }
+        /// <summary>Esc (or pad B) in the open value field: closes it and leaves the value as it was.</summary>
+        internal void CancelEntry()
+        {
+            for (int i = 0; i < _audio.Count; i++) if (_audio[i].Slider.Editing) { _audio[i].Slider.CancelEntry(); return; }
+            if (_scale != null && _scale.Slider.Editing) { _scale.Slider.CancelEntry(); return; }
+            if (_subtitleScale != null && _subtitleScale.Slider.Editing) _subtitleScale.Slider.CancelEntry();
+        }
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
         /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
@@ -1489,6 +1647,15 @@ namespace FFXU.Runtime.UI
                         var disp = vis ? DisplayStyle.Flex : DisplayStyle.None;
                         row.Element.style.display = disp;
                         if (row.DescriptionLabel != null) row.DescriptionLabel.style.display = disp;
+                    }
+                }
+                if (row.DescriptionWhen != null)
+                {
+                    string desc = row.DescriptionWhen();
+                    if (desc != row.Description)
+                    {
+                        row.Description = desc;
+                        if (row.DescriptionLabel != null) row.DescriptionLabel.text = desc;
                     }
                 }
                 if (row.Choice != null)
@@ -2630,10 +2797,12 @@ namespace FFXU.Runtime.UI
                 if (_modsAnimating) TickModCards(now);
                 if (_choicesAnimating) TickChoiceRows(now);
             }
+            if (open) TickSoundtrack(); // lane B517: a pending soundtrack switch's answer
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280, B395: held drag applies on release only
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
             if (open) _subtitleScale?.Tick(); // lane B282
+            else if (EntryEditing) CancelEntry(); // lane B505: a menu closed mid-entry leaves the value as it was
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }

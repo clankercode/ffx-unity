@@ -311,7 +311,7 @@ namespace FFXU.Tests
             Assert.That(_services.Logs("old40"), Does.Contain("nil nil"), "a mod at API 40 has neither table");
             Assert.That(Own41("new41")[0], Is.EqualTo("true | 3 | 2 | 31=Ragora 3/10 | 40=Killer Bee 10/10 | m123,124 | false 3"),
                 "read-only: the area stays 3");
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(42), "42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(47), "47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
             host.UnloadAll();
         }
 
