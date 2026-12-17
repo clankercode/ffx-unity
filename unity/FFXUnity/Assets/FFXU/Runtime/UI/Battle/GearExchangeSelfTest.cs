@@ -48,6 +48,8 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Awake()
         {
+            // lane B492: the view logs its frames only while a check reads them (the panel's motion, below)
+            BattleEndView.LogFrames = true;
             _started = Time.realtimeSinceStartupAsDouble;
             _limit = GameSettings.Int("selftest-timeout", 260);
             string[] parts = (GameSettings.Arg("battle") ?? "17,0,1").Split(',');
@@ -635,6 +637,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_finished) return;
             _finished = true;
+            BattleEndView.LogFrames = false; // lane B492: nothing reads the ring after this
             string line = $"ffx gear-exchange: {(ok ? "PASS" : "FAIL")} ({detail})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             SelfTestExit.Quit(ok ? 0 : 1);
