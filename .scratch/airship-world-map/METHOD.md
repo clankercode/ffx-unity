@@ -184,6 +184,22 @@ frame times (main−waits + GPU, mean + p99), before/after against the game's ow
    all destinations with locked/unlocked states, stills at 16:9 and 21:9 with label rects + overlap counts, cost
    A/B on x-left, then the brief's checks and REPORT.
 
+## Step H changes (from the step G live runs)
+
+- **Stage into a texture, on an opaque layer.** The stage camera draws into a screen-size texture (B10G11R11, MSAA
+  up to 4, depth 24; RGBA8 sRGB fallback) shown as the background of the screen's own UI layer, held through `LivePicture`
+  (a lost texture hides, never shows stale). The layer's colour is the look's sky. The layer is kept each frame over
+  the safe area (the game's list and help line) and under FFXU's front tier (Esc menu, toasts, bug report)
+  (`PlaceOverGameUi`); the stage takes the pointer so a click never reaches the hidden list. Without a texture the
+  camera falls back to the back buffer and the layer stays see-through (logged).
+- **Labels in panel units.** Rects are laid out in screen px (anchors, overlap, picking, census) and written to the
+  styles through `ScreenToPanelRect`; the self-test reads each drawn label back and holds it within 3 px.
+- **Opens on the whole map.** `FitDistance` gives the nearest orbit distance at which every pin and its label are on
+  screen (two passes: label scale depends on distance). The census runs there and requires every found label on
+  screen. Tab / Home / pad North return to it; activating a place flies in as before.
+- **Land from triangles.** The map-382 land is rasterised triangle by triangle onto the board grid (`SampleBoardMesh`),
+  and the sea is the board plane's own height (`BoardPlaneY` → `SeaFromBoard`), not a fixed share of the range.
+
 ## Open points (measure at step 2, do not guess)
 
 - The full row list and per-row marker position: drive the game's list on devsave 108 (and a late save with all
