@@ -8,7 +8,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Modding;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.Arena;
 using NUnit.Framework;
 using UnityEngine.UIElements;
@@ -87,7 +89,14 @@ namespace FFXU.Tests
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" },
             };
 
-            public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language) => Answer(map);
+            /// <summary>Every map the reader was asked for, in order (lane B535: the jump map, never the event map).</summary>
+            public readonly List<int> Asked = new List<int>();
+
+            public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language)
+            {
+                Asked.Add(map);
+                return Answer(map);
+            }
         }
 
         /// <summary>Stands in for the thread: each read waits until the test lets its answer arrive.</summary>
@@ -194,13 +203,13 @@ namespace FFXU.Tests
             const string Game = "game", Mods = "mods", En = "en";
 
             // the room's first read is asked for once, and the region waits for it
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(thread.Waiting, Is.EqualTo(1));
             Assert.That(state.ArenaRegionKnown, Is.False);
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(thread.Waiting, Is.EqualTo(1), "one read a room");
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
@@ -210,53 +219,53 @@ namespace FFXU.Tests
 
             // nothing changed: no version, no event
             int version = state.ArenaRegionVersion;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionVersion, Is.EqualTo(version));
             Assert.That(tracker.TakePending(), Is.False);
 
             // the arena's list read after the room's (a save loaded in the room) completes it
             var late = Api41ArenaState();
             late.ArenaMonstersKnown = false;
-            tracker.Read(late, reader, Game, Mods, En);
+            tracker.Read(late, reader, Game, Mods, En, late.Map);
             thread.Answer();
-            tracker.Read(late, reader, Game, Mods, En);
+            tracker.Read(late, reader, Game, Mods, En, late.Map);
             Assert.That(late.ArenaRegionKnown, Is.False, "no region before the arena's list");
             late.ArenaMonstersKnown = true;
             late.ArenaMonstersVersion++;
-            tracker.Read(late, reader, Game, Mods, En);
+            tracker.Read(late, reader, Game, Mods, En, late.Map);
             Assert.That(late.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
             Assert.That(thread.Waiting, Is.Zero, "the room was read already");
 
             // another room of the region: unknown at once (the old list is not this room's), the same list after its read
             state.Map = 63;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionKnown, Is.False);
             Assert.That(state.ArenaRegionRows, Is.Empty);
             Assert.That(tracker.TakePending(), Is.True, "a window on the old list goes now");
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
             Assert.That(tracker.TakePending(), Is.True);
 
             // the answer of a room left before it came is not the new room's
             state.Map = 64;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             state.Map = 62;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(thread.Waiting, Is.EqualTo(2));
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionKnown, Is.False);
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
 
             // a room outside such regions: known, and empty
             reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 240 } };
             state.Map = 65;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             thread.Answer();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.Zero);
             Assert.That(state.ArenaRegionRows, Is.Empty);
@@ -264,18 +273,18 @@ namespace FFXU.Tests
 
             // a read that fails (no game folder): unknown, and not asked again in this room
             state.Map = 66;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(tracker.TakePending(), Is.True);
             thread.Fail();
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(state.ArenaRegionKnown, Is.False);
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(thread.Waiting, Is.Zero, "no second read of the room whose read failed");
             Assert.That(tracker.TakePending(), Is.False);
 
             // no room (the title): nothing is asked
             state.Map = 0;
-            tracker.Read(state, reader, Game, Mods, En);
+            tracker.Read(state, reader, Game, Mods, En, state.Map);
             Assert.That(thread.Waiting, Is.Zero);
             Assert.That(state.ArenaRegionKnown, Is.False);
 
@@ -283,6 +292,163 @@ namespace FFXU.Tests
             tracker.Reset(state);
             Assert.That(thread.Waiting, Is.Zero);
             Assert.That(state.ArenaRegionKnown, Is.False);
+        }
+
+        // Lane B535: the game's random encounters roll by its later map number (g_SaveData+4, the "jump map" the
+        // encounter lookup uses), not by the room's event map number (g_SaveData+0, ffxu.state.map). mcfr02's event
+        // map is 242 (no battle field at all) while its jump map is 312 (the mcfr02 field); mcfr04's event map is
+        // 221 (the kino01 field, a different area's fiends) while its jump map is 312 as well. The reader must be
+        // asked for the jump map, once the room's jump map is known.
+        [Test]
+        public void Api41TheRegionIsKeyedByTheJumpMapNotTheEventMap()
+        {
+            var state = Api41ArenaState();
+            state.Map = 242; // mcfr02's event map
+            state.ArenaMonsters[10] = 81; // a Macalania fiend among this room's encounters
+            state.ArenaAreas[10] = 8;
+            var reader = new Api41Reader
+            {
+                Answer = map => map == 312
+                    ? new ArenaRegionRead
+                    {
+                        Map = map, Ok = true, Monsters = new[] { 3, 26, 33, 81, 87, 217 },
+                        Names = new Dictionary<int, string> { [81] = "Lamashtu" },
+                    }
+                    : new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0] },
+            };
+            var thread = new Api41Thread();
+            var tracker = new ArenaRegionTracker(thread.Run);
+            const string Game = "game", Mods = "mods", En = "en";
+
+            tracker.Read(state, reader, Game, Mods, En, 312);
+            Assert.That(thread.Waiting, Is.EqualTo(1));
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En, 312);
+            Assert.That(reader.Asked, Is.EqualTo(new[] { 312 }), "asked for the jump map, never the event map 242");
+            Assert.That(state.ArenaRegionKnown, Is.True);
+            Assert.That(state.ArenaRegionArea, Is.EqualTo(8));
+            Assert.That(state.ArenaRegionRows, Does.Contain(10));
+
+            // the jump map arriving after the room was entered: nothing is asked before it, one read after it
+            var late = Api41ArenaState();
+            late.Map = 242;
+            late.ArenaMonsters[10] = 81;
+            late.ArenaAreas[10] = 8;
+            var tracker2 = new ArenaRegionTracker(thread.Run);
+            tracker2.Read(late, reader, Game, Mods, En, 0);
+            tracker2.Read(late, reader, Game, Mods, En, 0);
+            Assert.That(thread.Waiting, Is.Zero, "no read while the room's jump map is not known yet");
+            Assert.That(late.ArenaRegionKnown, Is.False);
+            tracker2.Read(late, reader, Game, Mods, En, 312);
+            Assert.That(thread.Waiting, Is.EqualTo(1));
+            thread.Answer();
+            tracker2.Read(late, reader, Game, Mods, En, 312);
+            Assert.That(late.ArenaRegionArea, Is.EqualTo(8));
+            Assert.That(reader.Asked, Is.EqualTo(new[] { 312, 312 }));
+
+            // a room with no encounter field (a town, a boss room, the save sphere between encounter rooms): the
+            // runtime checked and found none, so the room settles known and empty, and the reader is never asked
+            var town = Api41ArenaState();
+            town.Map = 242;
+            var tracker3 = new ArenaRegionTracker(thread.Run);
+            tracker3.Read(town, reader, Game, Mods, En, 0, true);
+            Assert.That(thread.Waiting, Is.Zero);
+            Assert.That(town.ArenaRegionKnown, Is.True, "no field in this room, settled once checked");
+            Assert.That(town.ArenaRegionArea, Is.Zero);
+            Assert.That(town.ArenaRegionRows, Is.Empty);
+            tracker3.Read(town, reader, Game, Mods, En, 312, true);
+            Assert.That(thread.Waiting, Is.Zero, "a settled room is not re-read");
+            Assert.That(reader.Asked, Is.EqualTo(new[] { 312, 312 }), "the reader was never asked for this room");
+        }
+
+        // Lane B535: the census over the game's battle fields (btl.bin, read straight from the archive): every
+        // room with random encounters resolves, by its battle-map number, to its fiends' area. Numbers only.
+        [Test]
+        public void Api41RealShapedRoomsResolveToTheirArea()
+        {
+            int[] monsters = new int[139], areas = new int[139];
+            for (int i = 0; i < monsters.Length; i++) monsters[i] = 1000 + i;
+            void Fiend(int row, int monster, int area) { monsters[row] = monster; areas[row] = area; }
+            // Macalania Woods: rows 20..22 (area 8); the kino01 fiends (what mcfr04's event map 221 wrongly keys) at area 5
+            Fiend(20, 81, 8); Fiend(21, 87, 8); Fiend(22, 3, 8);
+            Fiend(30, 6, 5);
+            // Mi'ihen Highroad (area 4) and the Thunder Plains (area 9)
+            Fiend(40, 1, 4); Fiend(41, 17, 4);
+            Fiend(50, 209, 9); Fiend(51, 181, 9);
+
+            // mcfr00/mcfr01/mcfr02 (battle maps 310/311/312) and the mcfr04 room (jump map 312): one fiend list
+            int[] mcfr = { 3, 26, 33, 81, 87, 217 };
+            Assert.That(ArenaRegion.Resolve(mcfr, monsters, areas, out int area, out int[] rows), Is.True);
+            Assert.That(area, Is.EqualTo(8));
+            Assert.That(rows, Is.EqualTo(new[] { 20, 21, 22 }));
+            // the wrong key (kino01, battle map 221) gives a different area: the old bug, in numbers
+            Assert.That(ArenaRegion.Resolve(new[] { 6, 24, 44, 60, 79, 214 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(5));
+
+            // mihn00 (210), mihn07 (217), mihn08 (218); mihn04 (214) and mihn05 (215) add three more
+            Assert.That(ArenaRegion.Resolve(new[] { 1, 10, 35, 55, 78, 193 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(4));
+            Assert.That(ArenaRegion.Resolve(new[] { 1, 10, 17, 23, 35, 55, 59, 78, 193 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(4));
+
+            // kami00 (300); kami03 (303) adds 181
+            Assert.That(ArenaRegion.Resolve(new[] { 7, 25, 36, 61, 80, 209 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(9));
+            Assert.That(ArenaRegion.Resolve(new[] { 7, 25, 36, 61, 80, 181, 209 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(9));
+        }
+
+        /// <summary>Lane B535 census, through the tracker's own reads: for every battle field of the game, the reader
+        /// keyed by the field's battle-map number returns exactly the field's random-encounter monsters, and every
+        /// random field resolves to an area against a synthetic arena list. Skipped without the game folder.</summary>
+        [Test]
+        public void Api41EveryFieldResolvesByItsBattleMapWhenTheGameIsThere()
+        {
+            string? gameDir = Paths.Game;
+            if (string.IsNullOrEmpty(gameDir) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+                Assert.Ignore("FFX_GAME_DIR not available in this test environment");
+            string modsDir = Path.Combine(_dir, "mods");
+            string listJson = FfxGame.EditorFieldsList(gameDir!, modsDir, "en", -1);
+            // the fields list's rows as (id, battle map) pairs, scanned as numbers (the test assembly has no JSON lib)
+            var fields = new List<(int Id, int Map)>();
+            int at = listJson.IndexOf("\"rows\"", StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), "the game's fields list");
+            while (true)
+            {
+                int idAt = listJson.IndexOf("\"id\":", at, StringComparison.Ordinal);
+                if (idAt < 0) break;
+                idAt += 5;
+                int idEnd = idAt;
+                while (idEnd < listJson.Length && (char.IsDigit(listJson[idEnd]) || listJson[idEnd] == '-')) idEnd++;
+                int mapAt = listJson.IndexOf("\"map\":", idEnd, StringComparison.Ordinal);
+                Assert.That(mapAt, Is.GreaterThanOrEqualTo(0), "a field row's battle map");
+                mapAt += 6;
+                int mapEnd = mapAt;
+                while (mapEnd < listJson.Length && (char.IsDigit(listJson[mapEnd]) || listJson[mapEnd] == '-')) mapEnd++;
+                fields.Add((int.Parse(listJson.Substring(idAt, idEnd - idAt)), int.Parse(listJson.Substring(mapAt, mapEnd - mapAt))));
+                at = mapEnd;
+            }
+            Assert.That(fields.Count, Is.GreaterThan(0), "the game's battle fields");
+            var reader = new ArenaRegionReader();
+            int random = 0;
+            foreach (var (id, map) in fields)
+            {
+                var read = reader.Read(map, gameDir!, modsDir, "en");
+                Assert.That(read.Ok, Is.True, $"field {id} (battle map {map}) read");
+                int[] direct = ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir!, modsDir, "en", id));
+                Assert.That(read.Monsters, Is.EqualTo(direct), $"field {id} (battle map {map}) by its battle map");
+                if (direct.Length == 0) continue;
+                random++;
+                int[] arenaMonsters = new int[139], arenaAreas = new int[139];
+                for (int i = 0; i < arenaMonsters.Length; i++) { arenaMonsters[i] = 1000 + i; arenaAreas[i] = 2; }
+                for (int i = 0; i < direct.Length && i < arenaMonsters.Length; i++) { arenaMonsters[i] = direct[i]; arenaAreas[i] = 2; }
+                Assert.That(ArenaRegion.Resolve(direct, arenaMonsters, arenaAreas, out int area, out int[] areaRows), Is.True,
+                    $"field {id} (battle map {map}) resolves");
+                Assert.That(area, Is.EqualTo(2), $"field {id} (battle map {map}) area");
+                Assert.That(areaRows, Is.Not.Empty, $"field {id} (battle map {map}) rows");
+            }
+            Assert.That(random, Is.GreaterThan(0), "the game has rooms with random encounters");
+            TestContext.Out.WriteLine($"B535 census: {fields.Count} fields, {random} with random encounters, all resolve by battle map");
         }
 
         [Test]

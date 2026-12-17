@@ -157,6 +157,41 @@ namespace FFXU.Modding
         /// written as Settings › Mods writes it; the window must list the room's region's arena fiends with their counts,
         /// go when the setting is turned off and come back with the same rows, and the mod must stay event-driven.
         /// </summary>
+        /// <summary>Lane B535: in a room with no encounter field the region window must never come, and the region
+        /// settles known with no rows. The still shows the room with the window's absence.</summary>
+        private IEnumerator RegionHidden(ModRuntime mods, GameHost host)
+        {
+            string tag = string.IsNullOrEmpty(_shotTag) ? "region-hidden" : _shotTag;
+            if (!mods.Host.SetModSettingValue(ModId, "window", true))
+            { Finish(false, "capture-helper has no 'window' setting to turn on"); yield break; }
+            Debug.Log($"ffx selftest capture-helper: region-hidden: window setting on ({mods.Host.FormatModSetting(ModId, "window")})");
+            double waited = Time.realtimeSinceStartupAsDouble;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                var w = host.View.Current;
+                bool field = w is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                    && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0;
+                if (field)
+                {
+                    var s = mods.State;
+                    if (s.ArenaRegionKnown) break;
+                    if (now - waited > 30) { Finish(false, "the region never settled known in the field: " + Describe(mods)); yield break; }
+                }
+                else waited = now;
+                yield return null;
+            }
+            var s2 = mods.State;
+            var window = mods.Window(ModId, "capture-region");
+            Debug.Log($"ffx selftest capture-helper: region-hidden in map {host.View.Current?.World.Map}: jump={s2.ArenaJumpMap} "
+                + $"known={s2.ArenaRegionKnown} area={s2.ArenaRegionArea} rows={s2.ArenaRegionRows.Count} window={(window == null ? "closed" : window.Items.Count + " row(s)")}");
+            yield return Shot(tag);
+            if (s2.ArenaRegionRows.Count != 0) { Finish(false, $"rows in a room with no encounter field: {s2.ArenaRegionRows.Count}"); yield break; }
+            if (window != null && window.Items.Count > 0) { Finish(false, "the region window shows in a room with no encounter field"); yield break; }
+            Finish(true, $"region-hidden: map {host.View.Current?.World.Map} settled known with jump={s2.ArenaJumpMap}, area 0 and no rows; "
+                + "the region window stayed hidden with its setting on");
+        }
+
         private IEnumerator Region(ModRuntime mods, GameHost host)
         {
             string tag = string.IsNullOrEmpty(_shotTag) ? "region" : _shotTag;
@@ -217,8 +252,10 @@ namespace FFXU.Modding
             foreach (var b in s.Battlers)
                 if (b.Enemy)
                     enemies.Add($"#{b.Index}(arena={b.ArenaId},captures={b.Captures},dead={b.Dead},row={(HasCaptureRow(cap, b.ArenaId, b.Index) ? "yes" : "no")})");
+            // Lane B535: the region numbers (event map, jump map, area and rows) beside the battle numbers
             return $"battle={s.Battle} known={s.ArenaKnown} ready={s.CaptureReady} members=[{string.Join(",", s.CaptureMembers)}] "
-                + $"weapons=[{string.Join(",", s.CaptureWeapons)}] enemies=[{string.Join(", ", enemies)}] shown={mods.WindowsShown}";
+                + $"weapons=[{string.Join(",", s.CaptureWeapons)}] enemies=[{string.Join(", ", enemies)}] shown={mods.WindowsShown} "
+                + $"region: map={s.Map} jump={s.ArenaJumpMap} known={s.ArenaRegionKnown} area={s.ArenaRegionArea} rows=[{string.Join(",", s.ArenaRegionRows)}] names=[{string.Join(",", s.ArenaRegionNames)}]";
         }
 
         private IEnumerator Shot(string name)
@@ -233,7 +270,7 @@ namespace FFXU.Modding
         private IEnumerator Run(GameHost host)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
-            if (_mode != "capture" && _mode != "no-capture" && _mode != "region") { Finish(false, $"unknown mode '{_mode}' (use capture, no-capture or region)"); yield break; }
+            if (_mode != "capture" && _mode != "no-capture" && _mode != "region" && _mode != "region-hidden") { Finish(false, $"unknown mode '{_mode}' (use capture, no-capture, region or region-hidden)"); yield break; }
             if (_forceClassic) FFXU.Runtime.Looks.LiveLook.Set(true, "selftest-capture-helper");
 
             ModRuntime mods = null;
@@ -255,6 +292,8 @@ namespace FFXU.Modding
                 Debug.Log($"ffx selftest capture-helper: captured effect set to {_effect} ({mods.Host.FormatModSetting(ModId, "effect")})");
             }
 
+            // Lane B535: a room with no encounter field: the window must stay hidden, settled known
+            if (_mode == "region-hidden") { yield return RegionHidden(mods, host); yield break; }
             // Lane B473: the region window in the field; no battle
             if (_mode == "region") { yield return Region(mods, host); yield break; }
             if (GameSettings.Arg("battle") is not { Length: > 0 } battleArg) { Finish(false, "--battle=F,G,N is needed"); yield break; }

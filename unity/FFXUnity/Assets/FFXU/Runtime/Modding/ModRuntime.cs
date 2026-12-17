@@ -799,6 +799,9 @@ namespace FFXU.Modding
         // API 41 (lane B473): the arena fiends of the region the room lies in (ArenaRegion.cs)
         private readonly ArenaRegionTracker _region = new ArenaRegionTracker();
         private readonly ArenaRegionReader _regionReader = new ArenaRegionReader();
+        // Lane B535: the room the encounter lookup was asked for, and whether it was asked (once a room, at control).
+        private bool _regionChecked;
+        private int _regionRoom = -1;
         private readonly FFXU.Runtime.UI.Arena.ArenaCapturesState _arenaList = new FFXU.Runtime.UI.Arena.ArenaCapturesState();
         private byte[] _arenaWire;
 
@@ -809,14 +812,25 @@ namespace FFXU.Modding
         /// </summary>
         private void RegionRead(FfxGame game)
         {
-            if (!RunningApi(41)) { _region.Reset(_state); return; }
+            if (!RunningApi(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; _regionChecked = false; _regionRoom = -1; return; }
             if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
             {
                 _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
                 if (game.ArenaCaptures(_arenaWire) > 0 && _arenaList.Decode(_arenaWire))
                     ArenaRegion.ReadArenaList(_state, _arenaList);
             }
-            if (EditorReadContext(out string gameDir, out string lang)) _region.Read(_state, _regionReader, gameDir, Folder, lang);
+            // Lane B535: the game's encounters roll by its later map number (g_SaveData+4, FfxGame.EncounterMaps),
+            // not by the room's event map number, so key the read by it: asked once a room, once the player controls
+            // the field (MapPrefetch's gate), and 0 while unchecked. A room the lookup finds no field for settles
+            // known and empty in the tracker; before control arrives nothing is asked.
+            if (_state.Map != _regionRoom) { _regionRoom = _state.Map; _regionChecked = false; _state.ArenaJumpMap = 0; }
+            if (!_regionChecked && _state.Control)
+            {
+                _regionChecked = true;
+                if (game.EncounterMaps() is { } encounters) _state.ArenaJumpMap = encounters.Map;
+            }
+            if (EditorReadContext(out string gameDir, out string lang))
+                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, _regionChecked);
             else _region.Reset(_state);
         }
 
@@ -868,6 +882,9 @@ namespace FFXU.Modding
             _captures.Clear(_state);
             _captures.Reset();
             _region.Reset(_state);
+            _state.ArenaJumpMap = 0;
+            _regionChecked = false;
+            _regionRoom = -1;
             _wasPasswordEntry = false;
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
