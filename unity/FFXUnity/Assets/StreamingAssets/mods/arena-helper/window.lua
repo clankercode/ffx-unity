@@ -173,10 +173,12 @@ local function draw()
 
   -- Lane B535: while following, the Regions tab's pick is the room's region, unfolded; a known
   -- room with no region (a town) picks nothing. Other tabs keep their own picks untouched.
+  -- A room whose region is still unread picks nothing either (review): after a room change the
+  -- previous room's region must not stay claimed as "here" while the new room's read is in flight.
   if follow and tab == "regions" then
     local r = s.arena_region
     if r ~= nil and r.known and r.area > 0 then sel, open = r.area, true
-    elseif r ~= nil and r.known then sel, open = 0, false end
+    else sel, open = 0, false end
   end
 
   local cards, order
@@ -198,11 +200,13 @@ local function draw()
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = 220, selected = picked,
+    { "cards", cards, id = "list", max_height = 140, selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
-        follow = false -- the player's own pick ends the room following (lane B535)
+        -- A Species fight pick is a leaf of that tab, not a Regions pick: it does not end the
+        -- room following (review). Any other card pick does (lane B535).
+        if tab == "regions" or tab == "creations" then follow = false end
         if tab == "species" then sel = id draw() return end -- fight cards are leaves
         if id == sel then open = not open else sel = id open = true end
         draw()
