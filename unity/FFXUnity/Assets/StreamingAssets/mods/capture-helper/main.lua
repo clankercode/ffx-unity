@@ -138,9 +138,6 @@ end
 ffxu.on("battle_end", on_battle_end)
 ffxu.on("room_enter", refresh)
 
--- The region window (region.lua): the arena fiends of the region the room lies in; its setting is the row below.
-local region = require("region")
-
 ffxu.ui.settings({
   {
     key = "effect",
@@ -150,13 +147,5 @@ ffxu.ui.settings({
     choices = { "ring", "net" },
     labels = { "Soft ring", "Net" },
     default = "ring",
-  },
-  {
-    key = "window",
-    label = "Region window",
-    description = "In the field, a small window lists this region's arena fiends with captured/needed counts. Drag it where you like.",
-    kind = "bool",
-    default = false,
-    on_change = function(_, value) region(value) end,
   },
 })

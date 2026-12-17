@@ -3292,6 +3292,38 @@ over the urn under your cursor. Hit the badged urn: RIGHT moves to the next un-h
 lowest copy) and goes once only the trap is left. Leave the fight: nothing stays. In any other fight (Evrae's too) and
 on the field there is no badge from this mod. Switching the mod on mid-fight shows both badges at once.
 
+### 470. B531 flora-near-shrink: flora keeps its size as the camera comes close
+Build: the first build with B531. Lake Macalania Agency Front (maca00), Remastered, Free camera: dolly toward the
+crystal rock and ridge as in your five reports. The crystals keep their size and stay solid all the way in; only a
+crystal right at the lens (within about 2 m) speckles away instead of filling the screen. Grass and bushes elsewhere
+(Besaid, Kilika) behave the same: no shrinking as you walk up to them. The lake ice looks whole in Remastered and in
+Classic (F7). Nothing blocks paths, doors or walking.
+
+### 471. B526 small-ui-fixes-6: lightning window under the minimap, slider wheel, Stolen name, desert cactuar
+Build: the first build with B526. Win a battle with a steal and nothing else won: the Stolen card is wide and the
+name reads in full in both looks (e.g. "Sleeping Powder"). In the Sanubia desert rooms (bika*) the autosave mark is
+a small green cactuar with a pink flower instead of the chocobo, in the same corner. In a cutscene with the lightning
+strike window up, the minimap stays hidden and comes back after. The mouse wheel over a Settings slider no longer
+moves it (arrows and pad still do).
+
+### 472. B511 menu-model-fixes: one scale for the party chooser; Auron's arms; wedding Yuna's feathers
+Build: the first build with B511. Open the party chooser (triangle): everybody is drawn on one scale, feet on one
+line; Wakka and Rikku stand shorter than Auron and Kimahri. Yuna is drawn about 16 % smaller than in build 236,
+because the tallest member sets the frame for all; if you would rather keep her at build 236's size (Kimahri then
+16 % bigger), say so: it is a one-line change. Auron shows one sleeve and one bare arm in the chooser, as in the
+room, in both looks. With the wedding dress on Yuna (`--yuna-outfit=wedding` or a save that has it) she is whole,
+the feather fringes hang down both sides of the front slit, and through a whole idle turn they swing as in the
+field without a jump once per turn. In a battle, a reserve member's hair and cloth in the portrait move as smoothly
+as on the field.
+
+### 473. B506 arena-helper: an Arena window and a region counter in the field
+Build: the first build with B506. Settings › Mods › Arena Helper: turn on the Arena window and the Region counter.
+The window does the arena keeper's job (Regions, Species and Creations tabs, each fiend with its capture count); drag
+and resize it, it stays on screen in the field. The counter names the room's region and its captures (e.g.
+"Mi'ihen Highroad 0/8"). Walk Macalania Woods mcfr01 → mcfr04 and the lake agency: the region shows Macalania in
+mcfr01, mcfr02 and mcfr04, hides in mcfr03 (no random encounters there) and in the agency, and hides at the Monster
+Arena itself. If you had Capture Helper's old "Region window" on, it moves to the Arena window once on first start.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

@@ -1,5 +1,44 @@
 
 
+## B506 arena-helper: LANDED ee13e1130 (lane 74dbacec9)
+A bundled Arena Helper mod: a draggable, resizable window that does the arena keeper's job (regions, species,
+creations, fiends with capture counts) and a field counter naming the room's region and its captures (API 45-50).
+Region from a majority vote over the game's encounter data, keyed by the game's jump map, from an all-rooms census;
+boss-only fields and maca01 hide. Capture Helper's old Region window migrates once. DeepSeek-Flash lane; muse-ember
+review: land with follow-ups, 3 fixes (region keyed by the jump map so rooms rolling a neighbour's field resolve,
+stale area names cleared, migration newline); 494/494 filtered, native 1085/0, x-boss counter + window legs PASS;
+batch 195 skipped it (filter missed CaptureFloat/AbilitiesUnlearn), batch 196. Follow-ups: B535 dedupes its own
+jump-map keying against this; window.lua "row N" fallback wording vs its docs; a folder settings.toml can override
+the migrated saved file. Owner check 473.
+
+## B511 menu-model-fixes: LANDED 347b53a1a (lane b225cd1d3)
+The party chooser draws the whole party on one scale and one camera distance (the tallest member sets the frame),
+Auron's two arms through the room's own submesh rule, and wedding Yuna's back feathers through the field's chain
+builder (moved to shared code). glm54 lane; glm54 review: land with follow-ups, fixes incl. a reserve portrait's
+chains moved twice and an idle loop seam taken for a cut; batch 195. Follow-ups (REVIEW.md 1-13): reserve chains live
+run + test; loop-seam pop measured on real models; `MenuFigure.Build` timing; census developer saves for the other
+mask branches; the chooser's 38-85 ms worst open frame is not the picker's own (≤5.9 ms), find whose; `shared.sh`
+line 135 slot wait (build-tools owner); F7 with the chooser open; `--picker-closeup` takes the Remastered model only;
+Classic wedding Yuna dark fragment at the hem from behind (lowest bones 9.96 below the soles); owner's call median
+vs tallest (owner check 472); swaps measured on their own model. Owner check 472.
+
+## B526 small-ui-fixes-6: LANDED 38e53f65d (lane 8b9dc0db8)
+Four owner items from build 231: the lightning-strike window sits under the minimap and the minimap hides while it
+or a held scene is up; Settings sliders ignore the mouse wheel; the Stolen card alone is wide enough for its name;
+a desert cactuar autosave mark in bika* rooms. muse-wonder lane finished by muse-ember; Opus review: land with
+follow-ups, 3 fixes (Stolen-only card width + name census, cactuar sheet off the main thread + level dedupe,
+minimap under held scenes / setting off); batch 195. Follow-ups: under-minimap memory not reset on a room change;
+slider wheel, Classic and resize reasoned not run live; live steal + gear in one battle (three columns) only by
+census; Remastered bika start-up flake (diagnostics in place). B536 builds on its spoils layout. Owner check 471.
+
+## B531 flora-near-shrink: LANDED a1f5d0d73 (lane 13c26401f)
+The B295/B404 view-share shrink is gone from every flora layer (grass, bush, cover, detail, joint plant, underwater,
+vine, crystal): drawn size varies only with the far fade; a piece at the lens dithers away in all three passes (no
+shrink, no pop). Clearance stays with placement. muse-ember lane; muse-ember review: land with follow-ups, no fixes,
+201/201, x-boss maca00 close-up series + klyt10 + bsyt00 PASS; crystals +0.31 ms GPU (pieces that used to shrink
+away). Follow-ups: crystal facets read coarse at very close range (owner's B532 call); `--flora-legacy-b295` no
+longer reproduces the old shrink. Owner check 470.
+
 ## B522 urn-helper-2: LANDED ac98dcc3f (lane 2788ed01b)
 The Magic Urn helper lost the right urn after the first pick: the native `hit_mask` was read through the wrong worker
 of each urn (the latch lives in m202 worker1 / m255 worker0), so it started at 16 and one good urn was never badged.
