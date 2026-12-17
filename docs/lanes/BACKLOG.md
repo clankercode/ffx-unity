@@ -84,6 +84,15 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B504 results-open-glass: LANDED 11f6d9e75 (lane 4e625eff1)
+Owner report (build 227): the battle-results panel was mostly see-through until the S.Lv rows filled in (the root
+was held at opacity 0 for up to 0.6 s, then the whole panel faded). BattleEndView now draws the root at 1 from the
+first frame; only the content fades in over 0.26 s (`ApplyContentOpacity`); `GlassHoldsText` rule, a
+`panel-alpha.csv` clip log for `--results-glass-clip=`. Live: glass 0.012 -> 1.000 on the first frame, both looks.
+glm-5.3-flash lane (began on DeepSeek-Flash), lead review: one fix 8b541f290 (a close inside the fade-in started the
+close fade from the content's value, a one-frame darker jump; now from the root's drawn opacity, fail-first
+1.000 -> 0.218). Batch 121 POSTLAND OK 247/247. Owner check 451. No follow-ups.
+
 ## B500 release-checks-2: LANDED 8f6c036ed (lane 89b5e3e32)
 B490 follow-up 3 + B493 follow-up 2. tools/release.sh: a sixth check, `save-editor` on x-left (the save-editor
 attributes self-test; needs `--mods --language=en`); one `$keep/NAME.state` per check (set_check_state) read by both
