@@ -493,10 +493,16 @@ namespace FFXU.Runtime
         private readonly List<float> _afloatTurn = new();
         private Quaternion _afloatTurn0;
         private double _afloatNext;
+        private double _afloatJointsNext;   // lane B488: when the root's joints are next written (every 2 s)
         private int _afloatAsleep, _afloatShots;
         // ... and of the samples with the body simulated, what kept it so (RagdollSway.HeldStill .. HeldPusher)
         private readonly int[] _afloatHeld = new int[4];
         private int _afloatHeldAny;
+        // lane B488, --ragdoll-sway=sim: beside the simulated body, the sway it would be drawn by, from where it would have slept
+        private Quaternion _shadowRoot0;
+        private int _shadowCount;
+        private float _shadowAt, _shadowAway, _shadowMost, _shadowHipsMost, _shadowSimEnd, _shadowDrawnEnd, _shadowDrawnSquare, _shadowSimSquare;
+        private Vector3 _shadowDrawnSum, _shadowSimSum;
         private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits, _censusMeasured;
         private readonly List<int> _censusSkipped = new();
         private double _censusLowAt = -1, _censusFellAt, _censusTargetAt = -1, _censusAimedAt = -10, _censusTapAt;
@@ -593,7 +599,9 @@ namespace FFXU.Runtime
                         else { CensusLine(world, director, s, body, rig, battler); Shot($"census-b{battler}-rest", s); }
                         _closeAt = 0;
                         if (_afloat) { _afloatAt = now; _afloatStep = 0; _deadline = now + 15; _clip?.Start($"afloat-b{battler}", 690); } // the 11 s hold has its own time
-                        _afloatHips.Clear(); _afloatTurn.Clear(); _afloatNext = 0; _afloatAsleep = 0; _afloatShots = 0; _afloatHeldAny = 0; System.Array.Clear(_afloatHeld, 0, 4);
+                        _afloatHips.Clear(); _afloatTurn.Clear(); _afloatNext = 0; _afloatJointsNext = 2; _afloatAsleep = 0; _afloatShots = 0; _afloatHeldAny = 0; System.Array.Clear(_afloatHeld, 0, 4);
+                        _shadowCount = 0; _shadowAway = _shadowMost = _shadowHipsMost = _shadowSimEnd = _shadowDrawnEnd = _shadowDrawnSquare = _shadowSimSquare = 0;
+                        _shadowDrawnSum = _shadowSimSum = Vector3.zero;
                     }
                     // lane B462, --ragdoll-afloat: the body afloat in the current (eyes shut), then game cam -> free cam ->
                     // game cam, recorded, before the revive
@@ -613,6 +621,32 @@ namespace FFXU.Runtime
                             Debug.Log($"ffx selftest ragdolls: afloat trace {body.Model.Name} battler {battler}: {held:F2} s hips ({drawn.x:F2}, {drawn.y:F2}, {drawn.z:F2}) "
                                 + $"turned {_afloatTurn[_afloatTurn.Count - 1]:F1}° from the start, {(rig.Asleep ? "asleep and swaying" : "simulated")}"
                                 + (rig.Asleep || RagdollDirector.SimulatedSway ? "" : HeldWhy(rig.Sway)));
+                            // lane B488: every 2 s, the root's turn in each joint it has with a child of its own (swing/twist from the rest
+                            // pose against the joint's limits), as drawn and as the bodies are
+                            if (held >= _afloatJointsNext)
+                            {
+                                _afloatJointsNext += 2;
+                                Debug.Log($"ffx selftest ragdolls: afloat joints {body.Model.Name} battler {battler}: {held:F2} s{RootJoints(rig, drawnTurn)}"
+                                    + $" (damping {rig.Parts[0].Body.angularDamping:F2}, sway spin {rig.Sway.Spin.magnitude * Mathf.Rad2Deg:F1} deg/s, share {(rig.ShadowOn ? rig.Shadow.Share : rig.TurnShare):F2})");
+                            }
+                            // lane B488, --ragdoll-sway=sim: beside it the sway it would be drawn by, from where it would have slept
+                            if (RagdollDirector.SimulatedSway && rig.ShadowOn)
+                            {
+                                var simulatedHips = rig.Parts[0].Body.position;
+                                var simulatedRoot = rig.Parts[0].Body.rotation;
+                                if (_shadowCount == 0) { _shadowRoot0 = simulatedRoot; _shadowAt = (float)held; }
+                                float rootSimulated = Quaternion.Angle(_shadowRoot0, simulatedRoot), rootDrawn = Quaternion.Angle(_shadowRoot0, rig.ShadowRoot);
+                                float rootAway = Mathf.Abs(rootDrawn - rootSimulated), hipsApart = Vector3.Distance(rig.ShadowHips, simulatedHips);
+                                var shadowHips = rig.ShadowHips;
+                                _shadowAway += rootAway; _shadowMost = Mathf.Max(_shadowMost, rootAway); _shadowHipsMost = Mathf.Max(_shadowHipsMost, hipsApart);
+                                _shadowSimEnd = rootSimulated; _shadowDrawnEnd = rootDrawn;
+                                _shadowDrawnSum += shadowHips; _shadowSimSum += simulatedHips;
+                                _shadowDrawnSquare += shadowHips.x * shadowHips.x + shadowHips.z * shadowHips.z;
+                                _shadowSimSquare += simulatedHips.x * simulatedHips.x + simulatedHips.z * simulatedHips.z;
+                                _shadowCount++;
+                                Debug.Log($"ffx selftest ragdolls: afloat shadow {body.Model.Name} battler {battler}: {held:F2} s, from where it would have slept: the root simulated {rootSimulated:F1}°, "
+                                    + $"drawn {rootDrawn:F1}° ({rootDrawn - rootSimulated:+0.0;-0.0;0.0}°); the hips {hipsApart:F2} units apart");
+                            }
                             if (held >= 2 * _afloatShots + 1 && _afloatShots < 5) { Shot($"afloat-b{battler}-{(int)held:00}s", s); _afloatShots++; }
                         }
                         if (_afloatStep == 0 && held >= 3) { CameraModes.Instance?.Ask(CameraMode.Free); _afloatStep = 1; Debug.Log($"ffx selftest ragdolls: afloat: free cam at {held:F2} s"); }
@@ -712,14 +746,41 @@ namespace FFXU.Runtime
             Shot($"afloat-b{battler}-end", s);
             Debug.Log($"ffx selftest ragdolls: afloat {body.Model.Name} battler {battler}: over {held:F1} s afloat the drawn hips sway {rms:F2} units rms about their mean, "
                 + $"level ({rms / rig.Size * 100:F1}% of the body's {rig.Size:F1}), at most {away:F2} units from where the hold began; they turn {rate:F2} deg/s on average "
-                + $"(the root shows {rig.TurnShare:F2} of a free body's turn, {(rig.TurnMeasured ? "measured on this body" : "the test humanoid's")}) "
+                + $"(the root shows {(rig.ShadowOn ? rig.Shadow.Share : rig.TurnShare):F2} of a free root's turn there, by its inertia) "
                 + $"({_afloatTurn[_afloatTurn.Count - 1]:F1}° from the start at the end); the body is asleep and swaying for "
                 + $"{(double)_afloatAsleep / Mathf.Max(1, _afloatHips.Count):P0} of it "
                 + $"({(RagdollDirector.SimulatedSway ? "--ragdoll-sway=sim: simulated throughout, as before B488" : "it sleeps as it settles, B488")}{HeldShare()}; "
                 + $"hips about ({mean.x:F2}, {mean.y:F2}, {mean.z:F2})");
+            // lane B488, --ragdoll-sway=sim: the sway it would be drawn by against the simulated body, sample by sample
+            if (!RagdollDirector.SimulatedSway || _shadowCount == 0) return;
+            float count = _shadowCount;
+            var drawnMean = _shadowDrawnSum / count; var simMean = _shadowSimSum / count;
+            float drawnRms = Mathf.Sqrt(Mathf.Max(0, _shadowDrawnSquare / count - drawnMean.x * drawnMean.x - drawnMean.z * drawnMean.z));
+            float simRms = Mathf.Sqrt(Mathf.Max(0, _shadowSimSquare / count - simMean.x * simMean.x - simMean.z * simMean.z));
+            Debug.Log($"ffx selftest ragdolls: afloat shadow {body.Model.Name} battler {battler}: over {count} samples from {_shadowAt:F2} s of the hold, where it would have slept "
+                + $"(the root shows {rig.Shadow.Share:F2} of a free root's turn there), the sway it would be drawn by against the simulated body: the root, from there, "
+                + $"{_shadowDrawnEnd:F1}° drawn against {_shadowSimEnd:F1}° simulated at the end; sample by sample the drawn root is {_shadowAway / count:F1}° from the simulated on average, "
+                + $"at most {_shadowMost:F1}°; the hips' sway {drawnRms:F2} against {simRms:F2} units rms level ({drawnRms / simRms:P0}); the hips at most {_shadowHipsMost:F2} units apart");
         }
 
         /// <summary>Lane B488: why a floating body was simulated on its last step, for the trace.</summary>
+        // Lane B488: the root's turn in each joint it has with a child of its own: its swing and twist from the rest pose
+        // against the joint's limits, as the body is drawn and as its bodies are.
+        private static string RootJoints(RagdollRig rig, Quaternion drawnTurn)
+        {
+            var text = new StringBuilder();
+            var root = rig.Parts[0].Body.rotation;
+            for (int c = 1; c < rig.Parts.Length; c++)
+            {
+                var joint = rig.Parts[c].Joint;
+                if (rig.Plan.Bodies[c].Parent != 0 || joint == null) continue;
+                RagdollRig.SwingTwist(Quaternion.Inverse(rig.Parts[c].NowTurn) * drawnTurn * rig.Parts[c].RestTurn, joint.axis, out float swing, out float twist);
+                RagdollRig.SwingTwist(Quaternion.Inverse(rig.Parts[c].Body.rotation) * root * rig.Parts[c].RestTurn, joint.axis, out float asBodies, out float asBodiesTwist);
+                text.Append(text.Length > 0 ? ";" : "").Append($" {c}: drawn {swing:F0}/{twist:F0}, bodies {asBodies:F0}/{asBodiesTwist:F0} of {joint.angularYLimit.limit:F0}/{joint.highAngularXLimit.limit:F0}");
+            }
+            return text.ToString();
+        }
+
         private static string HeldWhy(RagdollSway sway) => sway.Held switch
         {
             RagdollSway.HeldEasing => " (its joints' limits still easing)", RagdollSway.HeldWave => " (a wave coming for it)",
