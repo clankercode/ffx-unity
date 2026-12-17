@@ -23,7 +23,9 @@ namespace FFXU.Runtime.SelfTests
     /// The party picker's self-check (lane B150):
     /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]] [--picker-models]</c>
     /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it;
-    /// <c>--picker-closeup=MODEL</c> with <c>--picker-shots</c>: that member's cell drawn close on the hips).
+    /// <c>--picker-closeup=MODEL</c> with <c>--picker-shots</c>: that member's cell drawn close on the hips;
+    /// <c>--picker-yaw=DEG</c> with <c>--picker-shots</c>: every cell's camera turned DEG degrees more about its figure, 180 from
+    /// behind; <c>--picker-models</c> also checks that every figure is sized by one rule, feet to head, and none is clipped).
     /// <para>
     /// From field control it opens the Triangle menu and, for every option that asks for a member (Abilities,
     /// Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's
@@ -52,6 +54,7 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<string> _passed = new();
         private string? _garmentModels;
         private string? _closeUp;
+        private float _yaw;
         private bool _hurtViaBattle, _allCards, _x2Toggle;
         private int _battleField = 3, _battleGroup = 0, _battleFormation = 0;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
@@ -74,6 +77,8 @@ namespace FFXU.Runtime.SelfTests
             // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
             _closeUp = GameSettings.Arg("picker-closeup");
+            // review (B511): --picker-yaw=DEG turns every cell's camera about its figure in the pictures (180: from behind)
+            _yaw = float.TryParse(GameSettings.Arg("picker-yaw"), NumberStyles.Float, CultureInfo.InvariantCulture, out float yaw) ? yaw : 0f;
             _models = GameSettings.Flag("picker-models");
             _hurtViaBattle = GameSettings.Flag("picker-hurt");
             _allCards = GameSettings.Flag("picker-all-cards");
@@ -423,6 +428,19 @@ namespace FFXU.Runtime.SelfTests
                     + (differ.Length > 0 ? ";" + differ : ""));
                 if (agree != figures)
                 { Finish(false, $"{name}: {figures - agree} of {figures} figures cut other parts than the field:{differ}"); yield break; }
+                // review (B511): every figure is sized by one rule, feet to head by its own fit: none over 1.3x the median height,
+                // none with its feet or head outside its cell. (--picker-closeup is a check's hips framing and is left out.)
+                string frames = picker.Stage.FrameCensus(out int framed, out int sized, out int whole, out int shared, out string misframed);
+                Debug.Log($"ffx picker models: {name}: frame {framed} figures, {shared} on the party's one camera distance, "
+                    + $"{sized} within x{PartyPickerStage.MaxFitOverMedian:0.0} of the median height, {whole} whole in their cells [{frames}]"
+                    + (misframed.Length > 0 ? "; " + misframed : ""));
+                if (sized != framed || whole != framed || shared != framed)
+                {
+                    Finish(false, $"{name}: {framed - shared} of {framed} figures not on the party's one camera distance, "
+                        + $"{framed - sized} over x{PartyPickerStage.MaxFitOverMedian:0.0} the median height and "
+                        + $"{framed - whole} clipped by their cells:{misframed}");
+                    yield break;
+                }
             }
             if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");
@@ -801,6 +819,7 @@ namespace FFXU.Runtime.SelfTests
         {
             if (string.IsNullOrEmpty(_shotsDir)) yield break;
             picker.Stage.CloseUpForTest = _closeUp;
+            PartyPickerStage.CellExtraYawForTest = _yaw;
             int count = picker.Model.Rows.Count;
             picker.Stage.CellExtent(0, out float tMin, out float tMax, out float tShift, out int tVer);
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
@@ -860,6 +879,7 @@ namespace FFXU.Runtime.SelfTests
             if (string.IsNullOrEmpty(_shotsDir)) yield break;
             // lane B247: --picker-closeup=MODEL draws that member's cell close on the hips in the pictures
             picker.Stage.CloseUpForTest = _closeUp;
+            PartyPickerStage.CellExtraYawForTest = _yaw;
             bool saved = LiveLook.Classic;
             foreach (bool classic in new[] { false, true })
             {
