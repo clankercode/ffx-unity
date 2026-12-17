@@ -136,7 +136,7 @@ reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs lo
 `AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
 review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
 1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
-2. Owner's call: keep the body visible through the aeon fight (not what the game does)?
+2. Owner's call (2026-12-17): yes, keep the body on the field and let aeons/Yuna's run push it -> B519 ko-body-stays.
 3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
 
 ## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)

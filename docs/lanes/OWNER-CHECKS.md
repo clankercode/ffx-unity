@@ -3178,6 +3178,8 @@ Build: the first build with B502. In a battle, let a party member be KO'd (body 
 the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
 leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
 through the whole aeon fight (a design choice, not what the game does).
+Result (the owner, 2026-12-17): keep the body on the field through the aeon fight and let it react (Yuna's
+summon run kicks it, the aeon's landing and big attacks push it). Superseded by B519 ko-body-stays.
 
 ### 454. B505 slider-control: every Settings slider is easier to use
 Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
