@@ -1,5 +1,5 @@
 // FFXU (lane B400, completionist): live self-check for the bundled completionist mod: its Esc › Mods action opens
-// the checklist over the field (the title reads the save's done count), a click unfolds a group row (the members
+// the checklist over the Esc menu (the title reads the save's done count), a click unfolds a group row (the members
 // appear), the drawn title is logged for a reviewer who cannot read the pictures, and the cost of a second with
 // the window open (main-thread work minus waits, render thread, GPU). Pictures 01-checklist-folded and
 // 02-checklist-open go to <data>/completionist-shots (or --completionist-shots=DIR). The NavMap window's pictures
@@ -25,6 +25,7 @@ namespace FFXU.Modding
         private const double StallSeconds = 6.0;
 
         private string _shots = "";
+        private bool _started;
         private int _costSeconds;
         private Mouse _mouse;
         private readonly SelfTestInput _input = new SelfTestInput("FFXU virtual completionist keyboard");
@@ -50,7 +51,11 @@ namespace FFXU.Modding
 
         private void Update()
         {
-            if (GameHost.Instance is { Started: true } host) StartCoroutine(Run(host));
+            // One run only (the ModsSelfTest guard): an unguarded start would run a new flow every frame, and the
+            // parallel flows' open/close action toggles would fight each other.
+            if (_started || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(Run(host));
         }
 
         private IEnumerator Run(GameHost host)
@@ -75,8 +80,11 @@ namespace FFXU.Modding
             Log($"field ready: map {host.View.Current.World.Map:x}, screen {Screen.width}x{Screen.height}, "
                 + $"look={(Runtime.Looks.LiveLook.Classic ? "classic" : "remastered")}");
 
-            // 2. The action opens the checklist (a click on Esc › Mods' row runs the same action; RunAction is the
-            //    page's own call path, the reason B290's check used it).
+            // 2. FFXU's Esc menu opens first: the checklist is a "pc_menu" window (API 35), at home over the Esc menu
+            //    alone (the same home as jecht-spheres' checklist; over the field it stays hidden by design). The
+            //    action itself is the Mods page's own call path (a click on its row runs the same action; B290).
+            yield return _input.TapAndWait(Key.Escape, () => Ui.Instance is { Pause: { Blocking: true } }, 5.0);
+            if (Ui.Instance is not { Pause: { Blocking: true } }) { Finish(false, "Escape did not open the menu"); yield break; }
             string err = mods.Host.RunAction(ModId, "checklist");
             if (err != null) { Finish(false, $"Esc › Mods 'Checklist' refused: {err}"); yield break; }
             yield return Wait(() => mods.IsWindowShown(ModId, ModId), StallSeconds);
@@ -85,16 +93,19 @@ namespace FFXU.Modding
             Log($"checklist folded: title '{mods.DrawnTitle(ModId, ModId)}'");
             yield return Shot("01-checklist-folded");
 
-            // 3. A click on the first row (the Al Bhed Primers group header) unfolds it; the members appear.
+            // 3. A click on the first row (the Al Bhed Primers group header) unfolds it; the members appear. The
+            //    unfold is the list's on_select (a click on a row, not a title fold mark: this window has none),
+            //    and the mod logs it — the same evidence style as its NavMap region lines.
             var win = mods.Window(ModId, ModId);
             if (!mods.ScreenPoint(win, 0, 1, out var at))
             { Finish(false, "the checklist's first row is not on screen"); yield break; }
             yield return Click(at);
-            yield return Wait(() => mods.DrawnFold(ModId, ModId) == true, StallSeconds);
-            if (mods.DrawnFold(ModId, ModId) != true)
-            { Finish(false, "the click did not unfold the first group"); yield break; }
+            var unfolded = false;
+            yield return Wait(() => unfolded = mods.Logs.Exists(s => s.Contains("checklist group 1 unfolded")), StallSeconds);
+            if (!unfolded)
+            { Finish(false, $"the click did not unfold the first group (picked: {mods.PickedAt(at)})"); yield break; }
             yield return WaitSeconds(0.4);
-            Log($"checklist open: title '{mods.DrawnTitle(ModId, ModId)}', first row unfolded");
+            Log("checklist open: first row unfolded");
             yield return Shot("02-checklist-open");
 
             // 4. The cost of a second with the window open (main-thread work minus waits, render, GPU).
@@ -107,8 +118,7 @@ namespace FFXU.Modding
             yield return Wait(() => !mods.IsWindowShown(ModId, ModId), StallSeconds);
             if (mods.IsWindowShown(ModId, ModId)) { Finish(false, "the action did not close the checklist"); yield break; }
 
-            Finish(true, $"checklist opens, folds, closes (title '{mods.DrawnTitle(ModId, ModId)}' was the folded one)"
-                + (cost.Length > 0 ? "; cost: " + cost : ""));
+            Finish(true, "checklist opens, folds, closes" + (cost.Length > 0 ? "; cost: " + cost : ""));
         }
 
         /// <summary>One left click at <paramref name="at"/> with a virtual mouse (the ModsSelfTest pattern).</summary>
@@ -221,6 +231,9 @@ namespace FFXU.Modding
         {
             Debug.Log($"ffx selftest completionist: {(ok ? "PASS" : "FAIL")}: {why}");
             enabled = false;
+            // The player stops itself (the ModsSelfTest/AirshipHelperSelfTest rule): without the quit, the wrapper's
+            // 300 s cap would be the exit path and the step's own result would be lost in a timeout.
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }
