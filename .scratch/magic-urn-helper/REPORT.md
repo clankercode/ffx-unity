@@ -1,4 +1,4 @@
-ready 068a51846
+ready 8b73f09b8
 Lane B516 magic-urn-helper (DeepSeek-Flash trial), fix round after lead review. Worktree /data/projects/ffx-unity-wt/magic-urn-helper, branch lane/magic-urn-helper. Merged ffxu-dev (068a51846; 0 behind before ready).
 
 Lead fixes (test-first, red shown in lane history 7f2c80331/281c64214/df8307b83)
