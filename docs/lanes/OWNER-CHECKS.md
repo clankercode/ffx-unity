@@ -3209,6 +3209,36 @@ that is not the trap; hitting it uses it up (the badge clears, or moves to the n
 trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
 over the wrong urn, or if a Wrong! came from an urn that had the badge.
 
+### 458. B497 free-cam-keys: F toggles the free camera, P pauses
+Build: the first build with B497. In the field, press F: the free camera turns on and the game holds (as the
+operations menu's Free does); press P to let the game run and P again to hold it (a toast with the P key shows while
+held); F again goes back to the game's camera. In a battle (Settings › Battle camera controls on), F turns the
+battle's free camera on without pausing the battle: mouse and WASD/QE move it, a toast shows the F key while the
+controls are on, F again gives the menus back. Tell us if anything reached the game that shouldn't have (cursor moving
+in a menu while you flew the camera).
+
+### 459. B494 watermark-font-prewarm: no hitch when FINAL FORM first shows
+Build: the first build with B494. With boss bars on, fight a boss to its final form: the FINAL FORM watermark should
+appear without a stutter (the first frames used to take 18-33 ms; now about 7-14 ms).
+
+### 460. B518 save-editor-5: blitzball players in the Save Editor
+Build: the first build with B518. With cheats on, open Save Editor › **Blitzball: Players & Techs** on a save of yours.
+Pick a team and a player; raise the level (the slot count follows 3/7/12/20/30), learn a tech and equip it; save,
+reload and check it all stayed. Click a card right after picking another player or slot tab: the edit goes to the
+player and slot the card was showing. During a blitzball game every edit is refused with a toast.
+
+### 461. B404 macalania-flora: Macalania's own flora
+Build: the first build with B404, Remastered. In Macalania Woods (mcfr00 at your usual view, mcfr03) the vines are
+replaced by crystal leaves, sprays, flowers, shards and motes cut from the room's own crystal textures, with a soft
+glow, plus thin crystal strands. Look for pieces that blend into the room's crystal and blue light, with no black
+specks at their edges. Kilika (klyt01) looks as before. Baaj underwater and Moonflow are not done yet.
+
+### 462. B507 x2-yuna: FFX-2 Yuna's crown, skirt and hair tail
+Build: the first build with B507. Walk Yuna in any room with the FFX-2 (Gunner) model on. Her crown is smooth with no
+lump; her skirt and rope stay outside her legs when walking, seen from the side and from behind; standing still, the
+hair tail hangs centred and never jumps to the other shoulder. Also walk Auron and Lulu with the walk-model mod:
+Auron's coat tail should not flick; Lulu's belts may still poke a little on Tidus's walk (known follow-up).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

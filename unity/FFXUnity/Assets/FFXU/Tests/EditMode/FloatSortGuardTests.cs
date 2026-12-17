@@ -29,9 +29,10 @@ namespace FFXU.Tests.EditMode
             ["Media/MovieView.cs"] = (1, "CardPicture.Read: the movie card self-check's reading of a picture"),
         };
 
-        // a declaration of a float array or a List<float> (its namespace spelled out or not): its names (several can
-        // share one statement; an initialiser runs to the next comma outside brackets)
-        private const string FloatCollection = @"(?:[\w.]+\s*\.\s*)?(?:float\s*\[\s*\]|List\s*<\s*float\s*>)";
+        // a declaration of a float array or a List<float> (its namespace spelled out or not, nullable or not): its names
+        // (several can share one statement; an initialiser runs to the next comma outside brackets). Review B404: the
+        // guard did not see "List<float>? values", and a Mono sort hid behind the "?".
+        private const string FloatCollection = @"(?:[\w.]+\s*\.\s*)?(?:float\s*\[\s*\]|List\s*<\s*float\s*>)(?:\s*\?)?";
         private const string Initialiser = @"(?:=\s*(?:[^,;{}()]+|\([^()]*(?:\([^()]*\)[^()]*)*\))*)?";
         private static readonly Regex Declaration = new(
             FloatCollection + @"\s+(?<name>@?\w+)\s*" + Initialiser + @"(?:,\s*(?<also>@?\w+)\s*" + Initialiser + @")*",
@@ -43,7 +44,7 @@ namespace FFXU.Tests.EditMode
         private static readonly Regex ArraySort = new(@"\bArray\s*\.\s*Sort\s*\(\s*@?(?<name>\w+)", RegexOptions.Compiled);
         // x.Sort() for any x, and this.x.Sort() / base.x.Sort(): the guard before review B315 did not see "this."
         private static readonly Regex ListSort = new(
-            @"(?:(?<![\w.])@?(?<name>\w+)|\b(?:this|base)\s*\.\s*@?(?<name>\w+))\s*\.\s*Sort\s*\(", RegexOptions.Compiled);
+            @"(?:(?<![\w.])@?(?<name>\w+)|\b(?:this|base)\s*\.\s*@?(?<name>\w+))\s*\??\s*\.\s*Sort\s*\(", RegexOptions.Compiled);
 
         private static bool IsTest(string relativePath) =>
             relativePath.StartsWith("SelfTests/", StringComparison.Ordinal) || relativePath.Contains("/SelfTests/")
@@ -154,6 +155,10 @@ base . later . Sort ( );
                 "line 20: _sorted", "line 21: dists", "line 22: xs", "line 23: perp", "line 27: also", "line 28: second", "line 29: later", "line 30: greys", "line 31: _dists",
                 "line 32: later", "line 33: later",
             }));
+            // nullable collections and null-conditional sorts (review B404)
+            Assert.That(MonoFloatSorts(CodeOnly(
+                "static float Median(List<float>? values) { values.Sort(); }\nfloat[]? m = null; Array.Sort(m); var lists = new List<float>?[4];\n" +
+                "List<float> ? q = null; q?.Sort();")), Is.EqualTo(new[] { "line 1: values", "line 2: m", "line 3: q" }));
             // a float sorted through another name is not seen (the rule reads names, not types)
             Assert.That(MonoFloatSorts(CodeOnly("float[] a = new float[3]; var b = a; Array.Sort(b);")), Is.Empty);
         }
