@@ -326,6 +326,29 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [Test]
+        public void AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes()
+        {
+            // Owner report hiku05 (build 229): "the feathers on her back are still rotated wrongly and clipping through her
+            // here. We fixed it for her in other situations already". The menus hung every chain straight down; the field
+            // keeps a spray authored out and up in its authored shape (WeddingFeathersKeepTheirShapeAndStayOutOfTheArm).
+            var (b, map) = WeddingBody();
+            try
+            {
+                var all = new Dictionary<int, Transform>();
+                for (int i = 0; i < b.Bones.Count; i++) all[b.Driver.Descs[i].Element] = b.Bones[i];
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver, null,
+                    b.Rig, map, all, System.Array.Empty<Transform[]>());
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Vector3 authored = (tip.position - spray.position).normalized;
+                figure.AfterPose(0f);
+                for (int f = 1; f <= 120; f++) figure.AfterPose(f / 60f);
+                Assert.Less(Vector3.Angle(authored, (tip.position - spray.position).normalized), 35f,
+                    "a menu figure keeps the spray's authored shape, as the field does");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         /// <summary>The rig map the importer writes for c121: one chain per feather spray, rooted at the waist joint.</summary>
         private static (Body Body, RigMap Map) WeddingBothSprays()
         {

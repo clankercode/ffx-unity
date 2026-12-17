@@ -108,6 +108,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             public ClassicLibrary.Instance? Instance;
             public StateView3D.BoneDriver? Bones;
             public Animation.RetargetClipPose? Retarget;
+            /// <summary>Lane B511: the figure's shared staging (bones, retarget, chains) and rules.</summary>
+            public MenuFigure? Figure;
+            public Animation.RigMap? ShownMap;
+            public Animation.ClothChainDriver? Chains;
+            /// <summary>Lane B511: the hidden models last applied to <see cref="Instance"/>: the cut state belongs to the instance.</summary>
+            public ulong HiddenApplied;
             public ReserveIdle.Clip? Clip;
             public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
             public bool IsSwapped => !string.Equals(GameModel, Model, StringComparison.OrdinalIgnoreCase);
@@ -1301,27 +1307,23 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
-            Animation.RigMap? shownMap = null;
+            // lane B511: bones, retarget and chains by the one rule every menu shares (MenuFigure)
+            var figure = MenuFigure.Build(m.GameModel, m.Model, model, library, m.AllBones, m.IsSwapped);
+            m.Figure = figure;
+            m.Bones = figure.Bones;
+            m.Retarget = figure.Retarget;
+            m.ShownMap = figure.ShownMap;
+            m.Hang = figure.Hang;
+            m.Chains = figure.Chains;
+            m.Body = figure.Body;
+            m.BodyPosed = figure.BodyPosed;
             if (m.IsSwapped && library != null)
             {
-                m.Retarget = Animation.RetargetClipPose.TryCreate(m.GameModel, m.Model, m.Bones, library, out shownMap);
                 m.RetargetTried = true;
                 if (m.Retarget == null && Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(m.Model))
                     AssignGear(m, "", m.WantArmour);
             }
-            var clothChains = ClothOnlyChains(model, m.AllBones);
-            if (m.Retarget != null && shownMap != null)
-            {
-                var rigChains = Animation.RetargetClipPose.UnmappedRigChains(shownMap, m.AllBones, m.Bones, m.Retarget.Rig);
-                m.Hang = MergeChains(clothChains, rigChains);
-            }
-            else
-            {
-                m.Hang = clothChains;
-            }
-            m.FitBones = FitBonesOf(m.Bones, m.AllBones, m.Hang, shownMap ?? ShownRigMap(m.Model, library));
-            m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
-            m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
+            m.FitBones = FitBonesOf(m.Bones, m.AllBones, m.Hang, figure.ShownMap ?? ShownRigMap(m.Model, library));
             m.FollowOf = null;
             m.Follow.Clear();
             m.RetargetFollow.Clear();
@@ -1335,7 +1337,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             HideFromWorld();
         }
 
-        private static Transform[][] MergeChains(Transform[][] a, Transform[][] b)
+        /// <summary>
+        /// Lane B511: the figure's chains as one list without a chain twice (the cloth-only ones first). Menus merge through
+        /// <see cref="MenuFigure"/>.
+        /// </summary>
+        internal static Transform[][] MergeChains(Transform[][] a, Transform[][] b)
         {
             if (a.Length == 0) return b;
             if (b.Length == 0) return a;
@@ -1466,6 +1472,139 @@ namespace FFXU.Runtime.UI.PartyPicker
                 sb.Append(System.FormattableString.Invariant($" fitBones {m.FitBones.Length}/{m.Bones.BoneCount}"));
             }
             return sb.ToString();
+        }
+
+        /// <summary>Lane B511, for the checks: the hidden models applied to cell <paramref name="cell"/>'s figure.</summary>
+        internal ulong HiddenAppliedOf(int cell) => (uint)cell < MaxCells && _cells[cell] != null ? _cells[cell]!.HiddenApplied : 0UL;
+
+        private static readonly MaterialPropertyBlock _reportBlock = new();
+        private static readonly List<int> _reportTris = new();
+        private static readonly Dictionary<int, float> _reportWeights = new();
+
+        /// <summary>
+        /// Lane B511, for the checks: each staged figure's model (its game model in brackets when swapped), its submeshes
+        /// by model id (<see cref="PartsOf"/>), and for a figure with a rig map each map chain's links: how far they point
+        /// from hanging straight down as authored and as posed now; else how many chains are hung. Allocates.
+        /// </summary>
+        internal string ModelsReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m?.Instance == null || m.Bones == null) continue;
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(c).Append(' ').Append(m.Model);
+                if (m.IsSwapped) sb.Append('(').Append(m.GameModel).Append(')');
+                sb.Append(" parts [").Append(PartsOf(m.Instance)).Append("] chains");
+                int shown = 0;
+                if (m.ShownMap != null)
+                {
+                    foreach (var chain in m.ShownMap.Chains)
+                    {
+                        var list = new List<Transform>(chain.Elements.Length);
+                        foreach (int e in chain.Elements)
+                            if (m.AllBones.TryGetValue(e, out var t) && t != null) list.Add(t);
+                        if (list.Count < 2) continue;
+                        var bones = new List<int>(list.Count);
+                        for (int i = 0; i < m.Bones.BoneCount && bones.Count < list.Count; i++)
+                            if (ReferenceEquals(m.Bones.BoneTransform(i), list[bones.Count])) bones.Add(i);
+                        float authored = -1f;
+                        if (bones.Count == list.Count)
+                        {
+                            var elemToBone = new Dictionary<int, int>(m.Bones.BoneCount);
+                            for (int i = 0; i < m.Bones.BoneCount; i++)
+                            {
+                                int e = m.Bones.Descs[i].Element;
+                                if (e >= 0 && !elemToBone.ContainsKey(e)) elemToBone[e] = i;
+                            }
+                            authored = Animation.ClothChainDriver.MeanRestAngleFromDown(chain, elemToBone, bones);
+                        }
+                        float sum = 0f;
+                        for (int k = 1; k < list.Count; k++) sum += Vector3.Angle(list[k].position - list[k - 1].position, Vector3.down);
+                        sb.Append(' ').Append(chain.Name).Append(" ").Append(list.Count).Append(" links authored ")
+                            .Append(System.FormattableString.Invariant($"{authored:F0}°")).Append(" now ")
+                            .Append(System.FormattableString.Invariant($"{sum / (list.Count - 1):F0}°"));
+                        shown++;
+                    }
+                }
+                if (shown == 0) sb.Append(' ').Append(m.Hang.Length).Append(" hung");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Lane B511, for the checks: a model's submeshes by model id (<c>id:triangles</c>, <c>/cut</c> while alpha-clipped
+        /// away, whichever rule cut it) and, for skinned parts, the three bones (by element, heaviest first) each submesh's
+        /// skin follows. Allocates.
+        /// </summary>
+        internal static string PartsOf(ClassicLibrary.Instance instance)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int p = 0; p < instance.Parts.Count; p++)
+            {
+                var part = instance.Parts[p];
+                var r = part.Renderer;
+                if (r == null || part.Mesh == null) continue;
+                int sub = Mathf.Min(part.SubmeshModels.Length, part.Mesh.subMeshCount);
+                for (int i = 0; i < sub; i++)
+                {
+                    int id = part.SubmeshModels[i];
+                    if (id < 0) continue;
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(id).Append(':').Append(part.Mesh.GetSubMesh(i).indexCount / 3);
+                    _reportBlock.Clear();
+                    r.GetPropertyBlock(_reportBlock, i);
+                    if (_reportBlock.HasFloat(ThresholdId) && _reportBlock.GetFloat(ThresholdId) >= HiddenParts.CutAll) sb.Append("/cut");
+                    sb.Append('@').Append(SkinBonesOf(part, i));
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : "none";
+        }
+
+        private static string SkinBonesOf(ClassicLibrary.Part part, int submesh)
+        {
+            if (part.Renderer is not SkinnedMeshRenderer skin || !part.Mesh.isReadable || skin.bones == null) return "";
+            var weights = part.Mesh.boneWeights;
+            if (weights.Length == 0) return "";
+            _reportTris.Clear();
+            _reportWeights.Clear();
+            part.Mesh.GetTriangles(_reportTris, submesh);
+            foreach (int v in _reportTris)
+            {
+                if (v < 0 || v >= weights.Length) continue;
+                var w = weights[v];
+                Add(w.boneIndex0, w.weight0);
+                Add(w.boneIndex1, w.weight1);
+                Add(w.boneIndex2, w.weight2);
+                Add(w.boneIndex3, w.weight3);
+            }
+            int[] top = { -1, -1, -1 };
+            var best = new float[3];
+            foreach (var kv in _reportWeights)
+                for (int k = 0; k < 3; k++)
+                    if (kv.Value > best[k])
+                    {
+                        for (int j = 2; j > k; j--) { best[j] = best[j - 1]; top[j] = top[j - 1]; }
+                        best[k] = kv.Value;
+                        top[k] = kv.Key;
+                        break;
+                    }
+            var sb = new System.Text.StringBuilder();
+            for (int k = 0; k < 3; k++)
+            {
+                if (best[k] <= 0f || top[k] < 0 || top[k] >= skin.bones.Length || skin.bones[top[k]] == null) break;
+                if (k > 0) sb.Append('+');
+                sb.Append(StateView3D.BoneDriver.TryParseSkeletonElement(skin.bones[top[k]].name, out int elem, out _) ? elem : -1);
+            }
+            return sb.ToString();
+
+            void Add(int bi, float weight)
+            {
+                if (weight <= 0f || bi < 0 || bi >= skin.bones.Length || skin.bones[bi] == null) return;
+                _reportWeights.TryGetValue(bi, out float sum);
+                _reportWeights[bi] = sum + weight;
+            }
         }
 
         /// <summary>Tests (lane B480): frames cell <paramref name="cell"/>'s member from its current pose, as a first open does.</summary>
@@ -1614,6 +1753,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     }
                 }
             }
+            if (m.Bones != null && m.Instance != null) m.Figure?.AfterPose(seconds);
             PoseGear(m);
             if (m.Instance != null)
             {
@@ -1652,11 +1792,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void PoseGear(Member m)
         {
             if (m.Bones == null || m.Instance == null) return;
-            if (m.Hang.Length > 0)
-            {
-                PoseBody(m.Body, m.BodyPosed);
-                HangChains(m.Hang, m.BodyPosed);
-            }
             if (m.Retarget != null)
             {
                 var pts = PointsOf(m.GameModel);
@@ -2943,6 +3078,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Follow.Clear();
             m.RetargetFollow.Clear();
             m.Hang = Array.Empty<Transform[]>();
+            m.Figure = null;
             m.FitBones = Array.Empty<Transform>();
             m.Body = Array.Empty<BodyCapsule>();
             m.BodyPosed = Array.Empty<PosedCapsule>();
