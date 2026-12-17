@@ -69,7 +69,7 @@ namespace FFXU.Runtime.Animation
         private static float LegSkinRadius(List<float> d)
         {
             if (d.Count == 0) return 0f;
-            d.Sort();
+            FFXU.Runtime.Effects.FloatSort.Sort(d);
             return d[Mathf.Clamp(Mathf.CeilToInt(0.9f * d.Count) - 1, 0, d.Count - 1)];
         }
 
