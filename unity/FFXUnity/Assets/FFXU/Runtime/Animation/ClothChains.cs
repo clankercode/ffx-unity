@@ -204,6 +204,11 @@ namespace FFXU.Runtime.Animation
         public float LastMaxDrapeAngleDeg { get; private set; }
         /// <summary>Number of chains managed by this driver.</summary>
         public int ChainCount => _chains.Length;
+        // Lane B514: the walk floor under the character this frame (a painted 2D room's invisible floor), read once a tick.
+        private bool _hasFloor;
+        private Plane _floor;
+        /// <summary>Lane B514, for diagnostics: links held up by the walk floor in the last tick.</summary>
+        public int LastFloorContacts { get; private set; }
 
         private ClothChainDriver(
             ChainState[] chains,
@@ -746,6 +751,9 @@ namespace FFXU.Runtime.Animation
         {
             LastMaxAngleDeg = 0f;
             LastMaxDrapeAngleDeg = 0f;
+            LastFloorContacts = 0;
+            // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
+            _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
@@ -940,6 +948,7 @@ namespace FFXU.Runtime.Animation
                                 Vector3 shift = o - origin, xs = x - shift;
                                 CollideBody(st, i + 1, ref dir, ref xs, origin, authoredTip, targetDir, len, worldScale);
                                 x = xs + shift;
+                                if (_hasFloor && OnFloor(ref x, o, len, worldScale)) dir = (x - o) / len;
                             }
                             v = (x - before) / h;
                         }
@@ -1096,6 +1105,33 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>Review B438: substeps a frame at most; ×4 at 30 fps (8/60 s) is still 1/120 s a substep.</summary>
         internal const int MaxClothSubsteps = 16;
+
+        /// <summary>Lane B514: how far above the walk floor a cloth joint rests (units at scale 1, about 7 mm on Yuna).</summary>
+        internal const float FloorClearance = 0.1f;
+
+        /// <summary>
+        /// Lane B514 (owner report 1617_hiku02): a draped link's tip on or under the walk floor is lifted onto it,
+        /// keeping its length from <paramref name="o"/>: the hem lies on the floor and trails, as on a real floor. The
+        /// floor in a painted 2D room is the walk mesh (no other collider). True when the tip was moved.
+        /// </summary>
+        private bool OnFloor(ref Vector3 x, Vector3 o, float len, float worldScale)
+        {
+            float clear = FloorClearance * worldScale;
+            float d = _floor.GetDistanceToPoint(x);
+            if (d >= clear) return false;
+            float od = _floor.GetDistanceToPoint(o);
+            // the joint it hangs from is on or under the floor (a step down, a kneel): nothing to rest on
+            if (od <= clear) return false;
+            Vector3 n = _floor.normal;
+            // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point
+            float h = od - clear;
+            Vector3 along = (x - o) - n * Vector3.Dot(x - o, n);
+            float r2 = len * len - h * h;
+            if (r2 <= 0f || along.sqrMagnitude < 1e-12f) x = o - n * Mathf.Min(h, len);
+            else x = o - n * h + along.normalized * Mathf.Sqrt(r2);
+            LastFloorContacts++;
+            return true;
+        }
 
         private static Vector3 ClampCone(Vector3 axis, Vector3 dir, float maxDeg)
         {

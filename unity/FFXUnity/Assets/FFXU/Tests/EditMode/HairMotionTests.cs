@@ -163,7 +163,11 @@ namespace FFXU.Tests.EditMode
         {
             // Owner report (mtgz02): FFX-2 Rikku's hair "should have hair physics". The cloth pull (B302) damped the tip's
             // world velocity, so a steady walk dragged the hair back the whole time and a stop just eased it home.
-            float[] before = Walk(false, 12f, -1f, 3f, 60f);
+            // B514 damps cloth against the body it hangs from; the old pull braked at the whole world speed
+            float[] before;
+            ClothChainDriver.BodyRelativeDamping = false;
+            try { before = Walk(false, 12f, -1f, 3f, 60f); }
+            finally { ClothChainDriver.BodyRelativeDamping = true; }
             float[] after = Walk(true, 12f, -1f, 3f, 60f);
             Assert.Less(before[before.Length - 1], -.25f, "the old pull trails the hair behind a steady walk");
             Assert.That(after[after.Length - 1], Is.InRange(-.05f, .05f), "the hair spring keeps the authored shape walking");
