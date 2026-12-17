@@ -336,7 +336,7 @@ namespace FFXU.Tests
         public void BundledAttributesSectionStaysLockedWhileCheatModsAreOff()
         {
             var mod = LoadBundled();
-            Assert.That(mod.Sections, Has.Count.EqualTo(9));
+            Assert.That(mod.Sections, Has.Count.EqualTo(10)); // review B499: slice 3's "gear" joins slice 5's "blitzball" (SaveEditorTests agrees)
             _uiHost = new GameObject("SaveEditorStatsViewTest");
             var ui = _uiHost.AddComponent<Ui>();
             _pauseView = new PauseView(new VisualElement(), ui);
