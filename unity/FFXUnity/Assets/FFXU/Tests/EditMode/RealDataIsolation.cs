@@ -209,6 +209,10 @@ public sealed class RealDataIsolation
         BackgroundPower.TestCommandLinePauseMinimized = null;
         BackgroundPower.TestCommandLineUnfocusedFps = null;
         CameraModes.ForcedTurn = null;
+        // lane B503: the flicker probe's two hooks. TestHide is static and leaked by any test that sets it: every later
+        // test's effect draws would be held back. The pin lives on the CameraModes instance, which outlives each test.
+        FFXU.Runtime.Effects.EffectDrawView.TestHide = false;
+        if (CameraModes.Instance is { } cameraModes) cameraModes.PinOrbitForTest = false;
         ClickToMoveController.Forced = null;
         RagdollDirector.Forced = null;
         SaveLibrary.StepForTest = null;
