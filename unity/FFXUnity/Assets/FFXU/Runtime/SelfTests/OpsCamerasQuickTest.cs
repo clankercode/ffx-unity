@@ -36,6 +36,7 @@ namespace FFXU.Runtime
         private double _started;
         private int _startFrame;
         private readonly SelfTestProgress _stall = new("OpsCamerasQuick");
+        private string _shotDir = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -46,6 +47,12 @@ namespace FFXU.Runtime
         private void Start()
         {
             SelfTestInput.ApplyFrameCap(60);
+            // lane B497: --camera-shots=DIR saves the field's paused toast (looked at by the lane)
+            if (GameSettings.Arg("camera-shots") is { } dir)
+            {
+                _shotDir = System.IO.Path.IsPathRooted(dir) ? dir : System.IO.Path.Combine(Paths.Data, dir);
+                System.IO.Directory.CreateDirectory(_shotDir);
+            }
             StartCoroutine(Run());
             StartCoroutine(Watch());
         }
@@ -129,6 +136,12 @@ namespace FFXU.Runtime
             Verdict(UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastPaused,
                 $"the paused toast is up: \"{UI.Ui.Instance?.FreeCamToast.Text}\"");
             if (_finish) yield break;
+            if (_shotDir.Length > 0)
+            {
+                string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(_shotDir, $"field-free-paused-{look}.png"));
+                yield return Seconds(.2, "Free: the picture taken");
+            }
             long held = State!.Update;
             var cam = StateView3D.ClassicCamera!;
             var from = cam.transform.position;
@@ -157,24 +170,29 @@ namespace FFXU.Runtime
                 $"P again held the game (update {heldAgain} to {State.Update}), the toast back");
             if (_finish) yield break;
             still = State!.Update;
+            int asksA = modes.PauseAsks;
             yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Game, StallSeconds,
                 onFrame: () => Progress("F: back to Game"));
             yield return Seconds(1, "back to Game from Free");
             Verdict(modes.Drawn == CameraMode.Game && State!.Update > still + 10 && !Host.Game!.IsPaused
                 && UI.Ui.Instance?.FreeCamToast.Shown == CameraModes.ToastNone,
-                $"F again: back in Game, the game runs on (update {still} to {State!.Update})");
+                $"rule (a) field: F on held the game, F off let it go (one release: asks {asksA} to {modes.PauseAsks}); "
+                + $"back in Game, the game runs on (update {still} to {State!.Update})");
+            Verdict(modes.PauseAsks == asksA + 1, $"rule (a): F off asked the game once (asks {asksA} to {modes.PauseAsks})");
             if (_finish) yield break;
             // the owner's rule (2026-12-17): F off resumes only F's own pause; after P let the game run, it stays running
             yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
                 onFrame: () => Progress("F: Free again, paused"));
             yield return _input.TapAndWait(Key.P, () => !modes.HoldsPause && !Host.Game!.IsPaused, StallSeconds,
                 onFrame: () => Progress("P: running in Free"));
+            int asksB = modes.PauseAsks;
             yield return _input.TapAndWait(Key.F, () => modes.Drawn == CameraMode.Game, StallSeconds,
                 onFrame: () => Progress("F: back to Game after P"));
             long before = State!.Update;
             yield return Seconds(1, "back in Game after P");
-            Verdict(modes.Drawn == CameraMode.Game && !Host.Game!.IsPaused && State!.Update > before + 10,
-                $"F, P, F: the game was running and stays running (update {before} to {State!.Update})");
+            Verdict(modes.Drawn == CameraMode.Game && !Host.Game!.IsPaused && State!.Update > before + 10 && modes.PauseAsks == asksB,
+                $"rule (b) field: F, P, F: the game was running and stays running, F off asked nothing "
+                + $"(asks {asksB} to {modes.PauseAsks}; update {before} to {State!.Update})");
             if (_finish) yield break;
 
             // ---- Third and First person: drawn, walk, leave ----

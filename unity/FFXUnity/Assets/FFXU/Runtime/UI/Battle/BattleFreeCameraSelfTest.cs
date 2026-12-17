@@ -153,6 +153,7 @@ namespace FFXU.Runtime.UI.Battle
             // ---- F: the controls on ----
             var cam = StateView3D.ClassicCamera!;
             var gameEye = cam.transform.position;
+            int asks0 = modes.PauseAsks;
             yield return _input.TapAndWait(Key.F, () => modes.BattleControl && modes.Drawn == CameraMode.Free, StallSeconds,
                 onFrame: () => At("F: the battle free camera's controls on"));
             yield return new WaitForSecondsRealtime(0.3f);
@@ -163,6 +164,9 @@ namespace FFXU.Runtime.UI.Battle
             Verdict(modes.BattleControl && modes.Drawn == CameraMode.Free && toast?.Shown == CameraModes.ToastBattleControl
                 && GameInput.HoldAll && CameraModes.BattleInputTaken && unchecked(u1 - u0) > 5 && !Host.Game!.IsPaused,
                 $"F: controls on, Free drawn, toast \"{toast?.Text}\", input held {GameInput.HoldAll}, the battle runs (update {u0} to {u1})");
+            if (_finish) yield break;
+            Verdict(modes.PauseAsks == asks0 && !modes.HoldsPause,
+                $"rule (c) battle: F on asked the game nothing (asks {asks0} to {modes.PauseAsks}), not paused");
             if (_finish) yield break;
             Verdict(Vector3.Distance(cam.transform.position, gameEye) < 20f,
                 $"the free camera starts from the battle's pose ({Vector3.Distance(cam.transform.position, gameEye):F2} units away)");
@@ -198,6 +202,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_finish) yield break;
 
             // ---- F again: the controls off, the camera stays ----
+            int asksOff = modes.PauseAsks;
             yield return _input.TapAndWait(Key.F, () => !modes.BattleControl, StallSeconds, onFrame: () => At("F: the controls off"));
             yield return new WaitForSecondsRealtime(0.3f);
             var left = cam.transform.position;
@@ -207,6 +212,9 @@ namespace FFXU.Runtime.UI.Battle
                 && toast?.Shown == CameraModes.ToastNone && !GameInput.HoldAll && !CameraModes.BattleInputTaken
                 && bar.Indicator == BattleCameraBar.FreeIndicator,
                 $"F again: the camera stays (drift {drift:F3}), no toast, input back, the bar reads '{bar.Indicator}'");
+            if (_finish) yield break;
+            Verdict(modes.PauseAsks == asksOff && !Host.Game!.IsPaused,
+                $"rule (c) battle: F off asked the game nothing (asks {asksOff} to {modes.PauseAsks}), the battle runs");
             if (_finish) yield break;
             Shot("controls-off");
 
