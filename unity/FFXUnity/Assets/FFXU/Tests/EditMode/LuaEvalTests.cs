@@ -190,6 +190,15 @@ namespace FFXU.Tests
             Assert.That(r.Ok, Is.False);
             StringAssert.Contains("timed out", r.Error);
             StringAssert.Contains("probe-cond-boom", r.Error, "a condition that errors says so instead of 'never true'");
+
+            // The error belongs to the wait whose condition raised: a later wait is not blamed for it.
+            var later = session.Run(
+                "local n = 0\n" +
+                "ffxu.dev.wait_until(function() n = n + 1; if n == 1 then error('stale-boom') end return true end)\n" +
+                "ffxu.dev.wait_until(function() return false end)", 200, 40);
+            Assert.That(later.Ok, Is.False, later.Error);
+            StringAssert.Contains("timed out", later.Error);
+            StringAssert.DoesNotContain("stale-boom", later.Error, "a stale error of another wait in a later wait's timeout");
         }
 
         [Test]
