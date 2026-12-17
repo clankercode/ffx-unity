@@ -103,6 +103,8 @@ namespace FFXU.Runtime.RoomMap
         internal uint FogGeneration => _fogGeneration;
         internal bool FogPassActive => _renderer?.FogPassActive ?? false;
         internal bool FogAnimating => _renderer?.FogAnimating ?? false;
+        /// <summary>Lane B501 census: the renderer behind this view, for <c>--map-fog-walls</c> read-backs.</summary>
+        internal MapRenderer? RendererForChecks => _renderer;
         internal bool IsFogRevealed(Vector3 world) => !_fogRoomActive || MapFog.IsWorldRevealed(_fogBitmap, world.x, world.z, _fogOriginX, _fogOriginZ, _fogCellSize);
         internal string FogSummary =>
             $"active={_fogRoomActive} enabled={FogOfWarEnabled} masking={FogMaskingNow} bits={_fogRevealedBits} walkable={_fogWalkableRevealed}/{_fogWalkableTotal} share={FogRevealedShare:F3} gen={_fogGeneration} origin=({_fogOriginX:F1},{_fogOriginZ:F1}) cell={_fogCellSize:F1}";

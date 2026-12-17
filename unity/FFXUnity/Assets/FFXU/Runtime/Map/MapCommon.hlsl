@@ -49,6 +49,9 @@ float4 _MapFogRect;
 // x: 1 Remastered (soft blurred mask + slight mist veil), 0 Classic (crisp 40-unit cells)
 float4 _MapFogStyle;
 float4x4 _MapFogClipToPlane;
+// Lane B501 census (--map-fog-walls, set by MapRenderer only while measuring): draw every fragment and mark the
+// unrevealed ones magenta, so the census can count the unrevealed geometry the fog must hide. 0 in normal play.
+float _MapFogCensus;
 TEXTURE2D(_MapFogTex);
 float MapFogReveal(float2 worldXZ)
 {

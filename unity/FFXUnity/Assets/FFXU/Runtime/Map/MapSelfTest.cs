@@ -28,7 +28,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
-        private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _fogClip, _walkError;
+        private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _fogClip, _fogWalls, _walkError;
         private bool _started;
 
         private void Awake()
@@ -39,6 +39,7 @@ namespace FFXU.Runtime.RoomMap
             _primerCheck = GameSettings.Arg("map-primer-check");
             _fogCheck = GameSettings.Arg("map-fog-check");
             _fogClip = GameSettings.Arg("map-fog-clip");
+            _fogWalls = GameSettings.Arg("map-fog-walls");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
             MapRenderer.InstantFogForChecks = GameSettings.Flag("map-fog-instant");
         }
@@ -104,6 +105,7 @@ namespace FFXU.Runtime.RoomMap
             else if (_primerCheck != null) yield return PrimerCheck(map, host, _primerCheck, Late);
             else if (_fogCheck != null) yield return FogCheck(map, host, _fogCheck, Late);
             else if (_fogClip != null) yield return FogClip(map, host, _fogClip, Late);
+            else if (_fogWalls != null) yield return FogWalls(map, host, _fogWalls, Late);
             else yield return Shots(map, host, _shots!);
         }
 
@@ -938,6 +940,130 @@ namespace FFXU.Runtime.RoomMap
             }
             yield return CaptureTriple("reload-remastered", false);
             Finish(true, $"level={map.Level} before={beforeBits} walk1={afterWalkBits} hiddenWalk2={afterHiddenBits} reload={reloadBits} share={map.FogRevealedShare:F3}; pictures in {dir}");
+        }
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): <c>--map-fog-walls=DIR</c> in a fogged room. Takes the minimap and the room map
+        /// at the default tilt, at the steepest tilt (24°, plus a second yaw there), and top-down (88°) in both looks;
+        /// and runs the fog census at the steepest and top-down tilts: a census pass draws every room fragment and
+        /// marks the unrevealed ones magenta, then the normal render must hide all of those pixels behind the fog
+        /// volume (a nearer fog surface, or any nearer geometry). The visible share must be 0.
+        /// </summary>
+        private sealed class CensusResult { public int Baseline, Leaks; }
+
+        private IEnumerator FogWalls(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            var game = host.Game!;
+            map.PollFog(game);
+            Debug.Log($"ffx map fog walls (start): level={map.Level} player={map.PlayerAt:F1} {map.FogSummary}");
+            if (!map.FogRoomActive) { Finish(false, $"expected fog active in {map.Level}, got {map.FogSummary}"); yield break; }
+            if (!map.FogMaskingNow) { Finish(false, $"expected fog masking on in {map.Level}, got {map.FogSummary}"); yield break; }
+
+            var poses = new (string Name, float Yaw, float Pitch, float Zoom)[]
+            {
+                ("room", 0f, 52f, 1f), ("steep", 0f, 24f, 1f), ("steep-side", 60f, 24f, 1f), ("top", 0f, 88f, 1f)
+            };
+            bool ok = true;
+            var censusNotes = new StringBuilder();
+            foreach (bool classic in new[] { false, true })
+            {
+                string look = classic ? "classic" : "remastered";
+                Looks.LiveLook.Set(classic, "fog-walls");
+                map.PollFog(game);
+                double animWait = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (map.FogAnimating && Time.realtimeSinceStartupAsDouble < animWait) yield return null;
+                for (int k = 0; k < 6; k++) yield return null;
+
+                map.ForcedProgress = null;
+                for (int k = 0; k < 5; k++) yield return null;
+                yield return Shot(dir, $"{look}-minimap");
+                foreach (var pose in poses)
+                {
+                    map.ForcedProgress = 1f;
+                    map.Orbit(pose.Yaw, pose.Pitch, pose.Zoom);
+                    for (int k = 0; k < 8; k++) yield return null;
+                    yield return Shot(dir, $"{look}-{pose.Name}");
+                    if (pose.Name != "steep" && pose.Name != "top") continue;
+                    var census = new CensusResult();
+                    yield return FogCensus(map, census, late);
+                    float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
+                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6}");
+                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}");
+                    if (census.Baseline <= 0 || census.Leaks != 0) ok = false;
+                }
+                map.ForcedProgress = null;
+                for (int k = 0; k < 4; k++) yield return null;
+            }
+            Looks.LiveLook.Set(false, "fog-walls");
+            map.PollFog(game);
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}); pictures in {dir}");
+        }
+
+        /// <summary>
+        /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)
+        /// gives the visible unrevealed-geometry pixels and their depths; the normal render must then show something
+        /// nearer at every one of those pixels (the fog volume, or geometry in front of it). Both passes read the same
+        /// targets at the same pose, so pixel indexes line up without knowing the target's row order.
+        /// </summary>
+        private IEnumerator FogCensus(MapView map, CensusResult result, Func<bool> late)
+        {
+            result.Baseline = result.Leaks = 0;
+            var renderer = map.RendererForChecks;
+            if (renderer == null || !renderer.FogPassActive) yield break;
+            renderer.FogCensus = true;
+            for (int k = 0; k < 8 && !late(); k++) yield return null; // the base redraws once the flag invalidates it
+            var scene = ReadBackRoom(renderer, aux: false);
+            var auxBase = ReadBackRoom(renderer, aux: true);
+            renderer.FogCensus = false;
+            for (int k = 0; k < 8 && !late(); k++) yield return null;
+            var auxNow = ReadBackRoom(renderer, aux: true);
+            try
+            {
+                if (scene == null || auxBase == null || auxNow == null
+                    || auxBase.width != scene.width || auxBase.height != scene.height
+                    || auxNow.width != auxBase.width || auxNow.height != auxBase.height)
+                {
+                    Debug.Log("ffx map fog census: read-back failed (missing or resized targets)");
+                    yield break;
+                }
+                var px = scene.GetPixels32();
+                var a0 = auxBase.GetPixels();
+                var a1 = auxNow.GetPixels();
+                int baseline = 0, leaks = 0;
+                for (int i = 0; i < px.Length; i++)
+                {
+                    var c = px[i];
+                    if (c.r < 200 || c.g > 60 || c.b < 200) continue;
+                    baseline++;
+                    float d0 = a0[i].b; // the aux z (view depth) in the Colour's blue, the aux w in its alpha
+                    bool hidden = a1[i].a < -.5f // the nearest surface is the fog volume itself
+                        || a1[i].b < d0 - Mathf.Max(.5f, d0 * .003f); // something revealed is nearer
+                    if (!hidden) leaks++;
+                }
+                result.Baseline = baseline;
+                result.Leaks = leaks;
+            }
+            finally
+            {
+                Destroy(scene); Destroy(auxBase); Destroy(auxNow);
+            }
+        }
+
+        private static Texture2D? ReadBackRoom(MapRenderer renderer, bool aux)
+        {
+            var rt = aux ? renderer.LiveAuxForChecks : renderer.LiveSceneForChecks;
+            if (rt == null) return null;
+            var prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            var tex = new Texture2D(rt.width, rt.height, aux ? TextureFormat.RGBAFloat : TextureFormat.RGBA32, false, true)
+            { name = "Map fog census read-back", hideFlags = HideFlags.HideAndDontSave };
+            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+            tex.Apply(false, false);
+            RenderTexture.active = prev;
+            return tex;
         }
 
         /// <summary>
