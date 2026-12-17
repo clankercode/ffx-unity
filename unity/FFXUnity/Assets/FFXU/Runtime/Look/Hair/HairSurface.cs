@@ -234,10 +234,15 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>
         /// Lane B305: the hanging strands of each rebuilt part's acquired sheets (run after the roots are pinned). Writes
         /// UV4.zw on the strand vertices; null where a part has none.
+        /// Lane B514: a model whose sheets give no strand at all takes them from its own hair slots instead
+        /// (<see cref="HairStrands.SolveOwnHair"/>): the FFX-2 wedding Yuna (c121) has her loose locks cut into the hair
+        /// mesh itself, with no cloth sheet, and otherwise only nodded with the head. Models whose sheets hang (c002,
+        /// c043, c102, c107, ...) keep exactly their sheets' strands.
         /// </summary>
         internal static HairStrandSet?[] Strands(Part[] parts, LoopSubdivider.SubdividedMeshData[] built, PartyHairMeshInfo info)
         {
             var result = new HairStrandSet?[built.Length];
+            bool any = false;
             for (int k = 0; k < built.Length && k < parts.Length; k++)
             {
                 var part = parts[k];
@@ -246,6 +251,16 @@ namespace FFXU.Runtime.Looks.Hair
                 result[k] = HairStrands.Solve(data, part.Acquired,
                     (sub, i) => IsPinOrUnknown(part, sub, data.Colors, data.Uvs[2], i), info.Profile.HeadColliderRadius,
                     info.HeadCenterBind);
+                any |= result[k] != null;
+            }
+            if (any) return result;
+            var own = new List<int>();
+            for (int k = 0; k < built.Length && k < parts.Length; k++)
+            {
+                own.Clear();
+                foreach (int sub in parts[k].Slots) if (!parts[k].Acquired.Contains(sub)) own.Add(sub);
+                if (own.Count != 0)
+                    result[k] = HairStrands.SolveOwnHair(built[k], own, info.Profile.HeadColliderRadius, info.HeadCenterBind);
             }
             return result;
         }
