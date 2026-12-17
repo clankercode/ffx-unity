@@ -1,5 +1,5 @@
 land with follow-ups
-reviewed head a5737bf59 (REVIEW.md commit follows it)
+reviewed head 2329706cf (REVIEW.md commit follows it)
 
 # B529 autofill-sweep-legs: review (Sonnet, medium)
 
@@ -39,6 +39,12 @@ reviewed head a5737bf59 (REVIEW.md commit follows it)
 - 4e64865fb: `ApplySweep` prices against the levels held at the leg's start; unsplit walk when the sweep costs more;
   new test `AutoFillFallsBackToTheUnsplitWalkWhenTheSweepLegCostsMore` (red on 9866de307: 0 lights; green after).
 - a5737bf59: keyed-route test.
+- 2329706cf: owner check 456, added by the lead: halting a run with Stop or Esc toasts "Stopped", not "Cancelled"
+  (`SphereGridView.HandleEscape`; the driver's "Cancelled by player input" notice, which also reaches the toast,
+  now says "Stopped by player input"). Closing the Auto-fill preview is unchanged. Test
+  `HaltingARunWithEscapeOrStopToastsStoppedNotCancelled` starts a sweep, halts it through `HandleEscape` (the Stop button
+  calls the same), asserts the toast text. Red before: `Expected: "Stopped" But was: "Cancelled"`; green after.
+  Other "Cancelled" text on the run path: none; the driver's "Move cancelled" is a finished move the player declined, not a halt, so it stays.
 - (merge f5d40cda1: ffxu-dev merged in, no conflicts.)
 
 ## Checks
@@ -50,6 +56,8 @@ reviewed head a5737bf59 (REVIEW.md commit follows it)
 - Live x-boss hidden, save 27, `--selftest-sphere-grid=autofill`, built from 4e64865fb: PASS, activated 10/10,
   spent 13/13, stock ok, end node = plan, moves 7, lights 10, 44.0 s, preview `leftOnRoute=0`.
 - Census save 109 (7 members): totalLeftOnRoute=0, 26 lights, slowest plan 18.6 ms.
+- After the Stopped fix: EditMode `SphereGridViewTests|SphereGridUpgradeTests` (check-test-filter ok) **110/110**
+  (stop-red.log red, stop-green.log green).
 - `tools/unity.sh check` was not rerun separately: the filtered test run and the player build both compiled clean.
 - Not done: separate preview-text vs. run comparison for save 109 (auto-fill run only on save 27; the
   "13 of 13 S.Lv" figure matches `spent=13/13` and the 10 lights).
