@@ -1,18 +1,14 @@
 ready 448656d76
 
 ## Round 4 (lead look on round 3: flat, dark, untextured; vines gone)
-- **Textured.** Each piece (cover, spray, flower, shard) wears a window cut from the room's own crystal/leaf
-  textures (`TextureWindows`, up to 6 per texture). Cut-out texels take the texture's mean colour, so no face is
-  left flat. Every palette colour is textured (12/12, 10/10 and 9/9 rooms).
-- **Lit like the room's crystal.** Light is the ground's baked colour, raised toward the light baked into the
-  room's crystal cards (`Lift`: leaves 0.7, shards 0.3).
-  - Leaves, sprays and flowers tone against their texture's mean, so the lit windows glow.
-  - Shards tone against the windows they wear, so they average out to their ground.
+- **Textured.** Every piece wears a window cut from the room's own crystal/leaf textures (`TextureWindows`);
+  cut-out texels take the mean, so no face is flat. All palette colours textured (12/12, 10/10, 9/9).
+- **Lit like the room's crystal.** Ground light raised toward the room's crystal-card light (`Lift`: leaves 0.7,
+  shards 0.3). Leaves tone against their texture's mean (lit windows glow); shards against their own windows.
 - **Vines back** as thin crystal strands with the room's texture and tint.
 - **More at the sides and in the distance**, still off the path: 10.5-12k → 14.2-15.7k pieces per room.
 
-The tone took three builds. In mcfr12, changed pixels measured r4 1.98× as bright as before (lamps), r4b 0.70×
-(black blades) and r4c 1.28×.
+Tone took three builds; mcfr12 changed-pixel brightness: r4 1.98× (lamps), r4b 0.70× (black blades), r4c 1.28×.
 
 ## Rooms (r4c; brightness of changed pixels after / before)
 | Room | Pixels changed | Brightness |
@@ -24,7 +20,7 @@ The tone took three builds. In mcfr12, changed pixels measured r4 1.98× as brig
 | mcfr12 | 2.4% | 1.28× |
 | mcfr13 | 6.6% (Kilika leaves gone) | 0.70× |
 
-Kilika klyt01 is unchanged: still 36,676 blades, no Macalania pieces, 1.01× (run noise).
+Kilika klyt01 unchanged: 36,676 blades, no Macalania pieces, 1.01× (run noise).
 
 ## Cost (x-left, exclusive; before = `+detail`, after = `+crystal`)
 | Room | GPU | Main-thread work | Render thread | Set's own GPU |
@@ -39,11 +35,8 @@ http://x-boss:10435/ffxu/macalania-flora/index.html. Round 4 is first, with its 
 in galleries.html. Shots: `runs/r4c-*`. Composites: `view/r4c-*`.
 
 ## Open
-- mcfr04: the shards behind the save sphere are darker than the glowing ground behind them (0.75×), so a
-  comparison with Classic can still pick them out.
-- mcfr00: the sprays in front of the sphere's glow read dark, as Classic's roots do there.
+- mcfr04: shards behind the save sphere are darker than the glowing ground (0.75×); findable next to Classic.
+- mcfr00: sprays in front of the sphere's glow read dark, as Classic's roots do there.
 
 ## Tests
-- Compile OK.
-- The lane filter passes 221/221 on the merged tree.
-- RealDataIsolation teardown: inconclusive, because the owner's live player was writing the real data folder.
+Compile OK; lane filter 221/221 on the merged tree (RealDataIsolation teardown inconclusive: owner's live player).
