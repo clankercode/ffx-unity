@@ -422,7 +422,7 @@ function app:reset_position()
   self.store.drag_x = 0
   self.store.drag_y = 0
   self.store.has_drag = false
-  self.ui:refresh_window(true)
+  self:refresh_panel_later()
 end
 
 local function target_label(idx)
@@ -633,7 +633,7 @@ function app:release_turn(turn_seq, actor, sliced)
     end
     -- The panel repaint is its own task (refresh_panel_later): this resume has already carried the walk;
     -- a full window rebuild on top of it is what took a task over its budget on a loaded machine (B523).
-    self:refresh_panel_later()
+    self:refresh_panel_now()
   end
   -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
   done()
@@ -666,7 +666,7 @@ function app:set_auto_revive(v)
   -- ffxu.settings is the host's read-only table: a write here threw and stopped the mod (lane B523). The
   -- checkbox's own state is this field; the declared auto_revive setting (Settings › Mods) persists the
   -- player's choice across restarts, and its on_change lands here too.
-  self:refresh_panel_later()
+  self:refresh_panel_now()
   if self.auto_revive and self.held_turn_seq ~= nil and not self.paused then self:release_later() end
 end
 
@@ -674,6 +674,9 @@ end
 -- refresh builds all the panel's items and calls ffxu.ui.window, a whole window rebuild under the click's
 -- event budget; on a loaded machine it alone took the call over 4 ms, the host stopped the mod and its
 -- windows went with it. One task, coalesced: further asks while it runs are already covered by its draw.
+-- Handlers that ARE the turn (the held preview in release_turn, the look change) draw on the spot instead:
+-- their caller is a task or an event whose budget is not the click's, and the panel must show the new state
+-- before the next frame reads it.
 function app:refresh_panel_later()
   if self.panel_pending then return end
   self.panel_pending = true
@@ -686,12 +689,23 @@ function app:refresh_panel_later()
   draw()
 end
 
+-- The panel draw with the click's own change applied first (lane B523): toggle_pause, step_once and the
+-- Auto-revive checkbox toggle the field, then draw it here, synchronously, in the same call that changed it.
+-- The refresh itself is one window rebuild (a few hundred steps on the default panel), far inside the
+-- click's event budget; deferring it to a task left the panel reading the old state until the next resume
+-- (B464's tests and the Esc menu read the new label at once). The heavy work stays out of the click: the
+-- decide runs in its task, and the rows/chart rebuilds run in the redraw task.
+function app:refresh_panel_now()
+  self.panel_pending = false
+  self.ui:refresh_window(true)
+end
+
 function app:toggle_pause()
   self.paused = not self.paused
   sync_hold()
   self:redraw("menu")
   if not self.paused then self:release_later() end
-  self:refresh_panel_later()
+  self:refresh_panel_now()
 end
 
 -- One turn while paused: the turn that is open now is decided and taken (by a task, app:release_later); the
@@ -702,7 +716,7 @@ function app:step_once()
   sync_hold()
   self:redraw("menu")
   self:release_later()
-  self:refresh_panel_later()
+  self:refresh_panel_now()
 end
 
 local function sync_takeover()
@@ -799,7 +813,7 @@ ffxu.on("autobattle_changed", function(on)
       app.battle_logging = true
       app.logger:start_battle(app.profile_name, not app.override_enabled)
     end
-    app.ui:refresh_window(true)
+    app:refresh_panel_later()
   end
 end)
 
@@ -838,7 +852,7 @@ ffxu.on("battle_start", function()
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, not app.override_enabled)
   end
-  app.ui:refresh_window(true)
+  app:refresh_panel_later()
 end)
 
 ffxu.on("turn", function(actor, name)
