@@ -73,6 +73,7 @@ namespace FFXU.Runtime.UI
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
         // lane B517 (soundtrack-toggle): the save's soundtrack and its pending frame-boundary switch
         private SoundtrackToggle.State _soundtrackState = SoundtrackToggle.State.Unavailable("the game is not running");
+        private string _soundtrackDescription = SoundtrackToggle.Describe(SoundtrackToggle.State.Unavailable("the game is not running"));
         private long _soundtrackTicket;
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
         private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
@@ -452,10 +453,10 @@ namespace FFXU.Runtime.UI
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; },
                 description: "How loud everything is while another window is in front of the game.");
             // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
-            ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => Run().MusicAtGameSpeed ? 1 : 0,
+            ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => (_run ?? Run()).MusicAtGameSpeed ? 1 : 0,
                 i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed",
                 description: "Normal plays music in real time at every game speed; Game speed stretches it along with the game.");
-            ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => Run().AmbienceAtGameSpeed ? 1 : 0,
+            ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => (_run ?? Run()).AmbienceAtGameSpeed ? 1 : 0,
                 i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed",
                 description: "Normal plays the room's ambience in real time at every game speed; Game speed follows the game.");
             // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
@@ -466,6 +467,7 @@ namespace FFXU.Runtime.UI
                     bool pause = i != 0;
                     if (_prefs.PauseMusicInEscMenu == pause) return;
                     _prefs.PauseMusicInEscMenu = pause;
+                    if (_run != null) _run.PauseMusicInEscMenu = pause; // lane B517: keep the cached run settings the row reads in step
                     EscMusicChanged?.Invoke();
                 }, commandLine: EscMusicOverridden,
                 statusText: () => EscMusicOverridden ? EscMusicText(EscMusicPausedEffective(), true) : null);
@@ -473,7 +475,7 @@ namespace FFXU.Runtime.UI
             ChoiceRow(AudioPage, "Soundtrack", SoundtrackLabels, () => _soundtrackState.Value,
                 i => ChangeSoundtrack(i),
                 enabledWhen: () => _soundtrackState.Available,
-                descriptionWhen: () => SoundtrackToggle.Describe(_soundtrackState),
+                descriptionWhen: () => _soundtrackDescription,
                 description: SoundtrackToggle.AvailableText);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
@@ -719,7 +721,7 @@ namespace FFXU.Runtime.UI
             UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest ?? GameSettings.Arg("esc-music")).HasValue;
         private bool EscMusicPausedEffective() => EscMusicArgForTest != null
             ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? _prefs.PauseMusicInEscMenu)
-            : Run().PauseMusicInEscMenu;
+            : (_run ?? Run()).PauseMusicInEscMenu;
         internal static bool EscMusicPausedForRun() => EscMusicArgForTest != null
             ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? UserSettings.Current.PauseMusicInEscMenu)
             : UserSettings.Effective().PauseMusicInEscMenu;
@@ -1243,7 +1245,7 @@ namespace FFXU.Runtime.UI
             if (page == AudioPage)
             {
                 RefreshSoundtrackState(); // lane B517: the page's save value may have changed while closed (config menu, load)
-                Refresh(AudioPage, false, animate: false);
+                RefreshSoundtrackRow(); // lane B517: only this row shows the new state (a whole-page Refresh re-reads every row, whose Run() reads clone the settings)
             }
             Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
             if (_prefs.SettingsPage != page) { _prefs.SettingsPage = page; Persist(false); } // lane B182: remembered
@@ -1252,7 +1254,38 @@ namespace FFXU.Runtime.UI
         private void RefreshSoundtrackState()
         {
             if (_soundtrackTicket > 0) return;
-            _soundtrackState = SoundtrackToggle.Read();
+            SetSoundtrackState(SoundtrackToggle.Read());
+        }
+        /// <summary>Lane B517: stores the state and rebuilds its description only when the state changed (no allocation per frame).</summary>
+        private void SetSoundtrackState(SoundtrackToggle.State next)
+        {
+            if (next.Value == _soundtrackState.Value && next.Available == _soundtrackState.Available && next.Reason == _soundtrackState.Reason) return;
+            _soundtrackState = next;
+            _soundtrackDescription = SoundtrackToggle.Describe(next);
+        }
+        /// <summary>Lane B517: redraws the Soundtrack row from the cached state (no other row is re-read, so opening the page allocates nothing).</summary>
+        private void RefreshSoundtrackRow()
+        {
+            var rows = _rows[AudioPage];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.Name != "Soundtrack" || row.Choice == null) continue;
+                bool en = row.BaseEnabled && row.EnabledWhen();
+                if (en != row.Enabled)
+                {
+                    row.Enabled = en;
+                    row.Element?.EnableInClassList("pc-binding-fixed", !en || row.CommandLine);
+                    row.Text = null;
+                }
+                if (_soundtrackDescription != row.Description)
+                {
+                    row.Description = _soundtrackDescription;
+                    if (row.DescriptionLabel != null) row.DescriptionLabel.text = _soundtrackDescription;
+                }
+                row.Choice.Refresh(false);
+                return;
+            }
         }
         /// <summary>Lane B517: the Soundtrack row's write: 0 Arranged, 1 Original. Queues the game-thread switch now.</summary>
         private void ChangeSoundtrack(int index)
@@ -1264,7 +1297,7 @@ namespace FFXU.Runtime.UI
                 SoundtrackToggle.ApplyCallsForTest++;
                 SoundtrackToggle.AppliedIndexForTest = index;
                 SoundtrackToggle.ProbeForTest = new SoundtrackToggle.State { Value = index, Available = true, Reason = "" };
-                _soundtrackState = SoundtrackToggle.ProbeForTest;
+                SetSoundtrackState(SoundtrackToggle.ProbeForTest);
                 return;
             }
             SoundtrackToggle.State before = _soundtrackState;
@@ -1284,13 +1317,13 @@ namespace FFXU.Runtime.UI
             FfxGame.GrantState st = SoundtrackToggle.Poll(_soundtrackTicket, out bool ok, out int saveByte, out string error);
             if (st == FfxGame.GrantState.Pending) return;
             _soundtrackTicket = 0;
-            if (st == FfxGame.GrantState.Unknown) _soundtrackState = SoundtrackToggle.State.Unavailable("the game did not answer");
+            if (st == FfxGame.GrantState.Unknown) SetSoundtrackState(SoundtrackToggle.State.Unavailable("the game did not answer"));
             else
             {
-                _soundtrackState = SoundtrackToggle.Read();
+                SetSoundtrackState(SoundtrackToggle.Read());
                 if (ok) _soundtrackState.Value = saveByte == 1 ? 1 : 0;
             }
-            Refresh(AudioPage, false, animate: false);
+            RefreshSoundtrackRow(); // lane B517 (see SetCategory: no whole-page re-read)
         }
 
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
