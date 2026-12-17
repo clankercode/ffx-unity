@@ -1227,6 +1227,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("voice_cue", &mut table, crate::voice_cue::register); // lane B510: a voice line whose window closes before its start
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
     census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation

@@ -1,5 +1,31 @@
 
 
+
+## B535 capture-region-rooms: LANDED 96ac0add6 (lane 0014e303a)
+URGENT owner report: the Arena helper's region window was empty in rooms whose event-map key differs from the
+encounter region. Census of all 96 region fields, lookup moved onto B506's tracker; an unknown region picks nothing;
+the unfolded heading and 10 fiends are drawn on screen at the default size (card cap 220→140, final 90/420), with a
+drawn-bounds test in EditMode and the live self-test. muse-ember lane, muse-ember review: land with follow-ups, 4 fix
+commits; 416/418 (known GC flake passes alone, 1 skip); batch 198. Follow-ups: EnemyEditorView LiveMapId uses the same
+key; at the 260 px minimum height the list still scrolls; ~3 cards at default size (a taller default window is the
+lever). Owner check 480.
+
+## B519 ko-body-stays: LANDED deedd6d93 (lane da203aa47)
+A KO'd member's body is held from the KO to the revive, through an aeon's summon and dismissal (KoBodyDraw +
+RagdollDirector hold; StateView3D gate). Opus-high lane, muse-ember review: land with follow-ups, fix 4894a14d2 (a fall
+outside the arena no longer lowers the shared floor); 163/163, one-KO run 7/7, two-KO run 8/9 (the kick check missed by
+geometry); body proven present at the dismissal (clip2 upd 3519/3531/3565); batch 198. Follow-ups: F7 back to
+Remastered while the aeon is out brings no body back; aeon KO, Escape and Change have no live legs; the HoldInView log
+never fires; per-body floors; `--assume-focus`. Owner check 479.
+
+## B510 voice-line-missing: LANDED 8354d9899 (lane 8ac720f06)
+At ×2 and above a voice line bound to a window that closed before it started is released instead of playing late
+under the next subtitle (native voice_cue guard on six host seams; --voice-log census). glm54 lane, muse-ember review:
+land with follow-ups, no fixes; native voice_cue 18/18, EditMode 37/37; hiku08 ×2 24 reads / 23 starts, Cid voiced
+once; ×1 read/start order identical line by line; batch 198. Follow-ups: root cause open (the window closes one tick
+after it opens at ×2+), so a released line is subtitle-only; devsave 52's late cues 0x1ffba504/0x2002e5cb are never
+bound by the guard; Brother's "Sin!" is never read at ×2/×4; AtelExecSoftWareReset asks every tick; only
+Native_VoiceStandby_End standbys are watched. Owner check 478.
 ## B400 completionist: LANDED e4f17d38f (lane a3937489b)
 A bundled Completionist mod (API 49): an Esc › Mods checklist of seven groups (aeons, airship destinations, primers,
 celestial weapons, Dark Aeons, Jecht Spheres, arena captures) and a "what's left here" card on the airship

@@ -460,6 +460,7 @@ tools/xleft.sh fetch <stamp>/data/r5
   12 to 14 units clear of it. For the same bodies the rule now steps back 16 to 38 units, unwidened, and leaves
   them 2.25 units clear (`KoFramingMarginTests` keeps a copy of the old rule for that comparison). A `census:`
   line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
+- `--selftest-aeon-ko=body` (lanes B502, B519) KOs a party member for real (the party's own Attack aimed at it; `--aeon-ko-body-victim=N`, default the first that is not Yuna; `--aeon-ko-body-two` KOs a second member that is not Yuna too, and checks that both bodies stay drawn and opaque through the aeon, both lie with their actors when the party is back, and the second still lies after the first is revived (Yuna cures herself on her turns under 60% while the two go down; run it on a stage whose formation places all three, such as `--battle=34,0,0`: on 9,1,0 the third member `--party` adds has no place and stands at the origin); `--aeon-ko-body-place=X,Z` then carries the settled body, lying, to that ground point, for a run that must cross Yuna's summon run: no stage's formation puts a body on it), heals Yuna, summons, lets the aeon Attack until a hit while it is out pushes the body, dismisses it, waits for the party, then revives the body with Item › Phoenix Down. It checks: the lying body drawn at full opacity on every frame from the summon to the revive (frames counted; the game's own hiding or fading of the fighter is counted beside it), a runner's kick, the aeon's landing push, a hit's push while the aeon is out, the body still with its actor after the party is back and where the aeon fight left it, and the revive getting up from there. Each check logs `check ok:` or `check FAILED:`; the run ends with `PASS` or `FAIL`. Stills go to `--aeon-ko-shots=DIR` (`aeon-ko-body-1-ko` to `-9-up`). `--aeon-ko-clip=DIR` keeps every frame from the summon to the revive as JPEGs at 60 fps (`DIR/frames.csv`, `ffmpeg -framerate 60`). `--aeon-ko-cost` logs the frames while the aeon is out: main-thread work less its waits for present, render thread, GPU (mean, p95, p99) and the ragdolls' own time and physics steps. `--aeon-ko-f7` switches to Classic and back while the aeon is out (the bodies go, then fall again). `--ragdoll-aeon=before` runs the ragdolls as before B519 (red run and cost baseline). Example: `--devsave=12 --battle=9,1,0 --party=01000405ff020306 --selftest-aeon-ko=body --aeon-ko-body-place=-11.7,-90 --aeon-ko-shots=b519` (on 9,1,0 Yuna runs from (-20, -120) to about (-4, -64)) (a water stage; `--battle=34,0,0` is Omega's dry one).
 - Lane B488, `--ragdoll-afloat`'s hold in numbers: every 0.25 s it logs where the body's hips are drawn and how far
   they are turned from the start (`afloat trace <model> battler N: <s> s hips (x, y, z) turned <deg>° ..., asleep and
   swaying` or `simulated`, then what kept a simulated body so: still settling, its joints' limits easing, a wave coming
@@ -1099,6 +1100,21 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-keep-sea` keeps Besaid's own sea loop instead of the synthetic stand-in, so the ambience bus has something to carry in the field (developer save 7).
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/xleft.sh fetch STAMP/data/bus-dump`.
+
+### Voice cues of a run (lane B510)
+
+- `--voice-log` writes the voice cues to the player log, one `ffx voice:` line each: every cue the script's sound side
+  queued (`read id=`, `start id=`, `stop id=` with the line's id) and `show:` when a speech window's text or state
+  changes (the speaker, the first page of the line, each window's state). A line starts with the update, the event
+  frame and the story flag, and ends with `mix=`, the RMS of the game's mix since the previous line. The flag also
+  switches on the native notes of the sound side (`ffx-unity: audio command`, `ffxu fmod trace`).
+- `--mute-pull` goes with it in a muted headless run: the mix is still pulled, so the sound engine's clock follows
+  the game's speed as in an audible run. `--mute` alone leaves it at x1, and a voice line's start and end hang on it.
+- A line that was read and never started was dropped; a start whose read lies long before it played under another
+  subtitle. The voice cue guard (native `voice_cue.rs`, lane B510) releases a line whose window closes before its
+  start: the next line is read instead of being ignored, and the released line's late start is refused (it played
+  under another's subtitle, and the line on standby started twice). With `--voice-log` the guard notes what it saw,
+  one `ffxu voice-cue:` line per standby, window, start, release and refused late start.
 
 ### Room holds keep the sound playing (lanes B190, B279)
 
