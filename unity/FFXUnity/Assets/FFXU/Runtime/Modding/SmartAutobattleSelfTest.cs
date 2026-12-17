@@ -457,13 +457,40 @@ namespace FFXU.Modding
             if (path.Length < 2 || path[0] != "start")
             { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
             yield return CapturePng("editor_flow_rem.png");
+            // all three are open here: the stack still, after the cascade has stepped them apart
+            yield return CapturePng("editor_stack_rem.png");
 
-            // Classic stills of the same three windows
+            // Classic stills, each of its own window: close the flow and the editor, then step
+            // manager, then rules, then flow, so a later window is not covering the one named.
+            rt.Host.CloseByPlayer(flow);
+            rt.Host.CloseByPlayer(editorWin);
+            yield return WaitFrames(6);
+            if (rt.DrawnTitle("smart-autobattle", "flow") != null)
+            { Finish(false, "flow window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "editor") != null)
+            { Finish(false, "editor window did not close before the Classic stills"); yield break; }
+
             LiveLook.Set(true, "smart-autobattle");
             yield return WaitFrames(8);
-            yield return CapturePng("editor_flow_cla.png");
-            yield return CapturePng("editor_rules_cla.png");
             yield return CapturePng("editor_manager_cla.png");
+
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            if (manager == null) { Finish(false, "manager closed before the Classic stills"); yield break; }
+            editBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "edit") editBtn = i;
+            rt.Host.Click(manager, editBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "editor") == null)
+            { Finish(false, "editor window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_rules_cla.png");
+
+            flowBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "flow") flowBtn = i;
+            rt.Host.Click(manager, flowBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "flow") == null)
+            { Finish(false, "flow window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_flow_cla.png");
             LiveLook.Set(false, "smart-autobattle");
 
             Finish(true, $"manager+editor+flow ok; stepped route lit: {string.Join(">", path)}");
