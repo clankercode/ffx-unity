@@ -2250,6 +2250,15 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 - `--picker-closeup=MODEL` (lane B247), with `--selftest-party-picker --picker-shots=DIR`: in the pictures that member's
   cell is drawn close on the hips (a garment and the legs it hangs over) instead of the whole body; the rest of the
   picker as the player sees it.
+  That close-up is 2.4x the whole body and crops the head and shoulders, so it shows a garment, not how the member
+  is sized beside the others.
+- `--picker-yaw=DEG` (review B511), with `--selftest-party-picker --picker-shots=DIR`: every member's cell camera is turned DEG
+  degrees more about its figure in the pictures (180: from behind, where a dress's train hangs). The player's picker has no
+  such turn: the stage draws every figure from the front.
+- The chooser's figures are on one frame (review B511, the owner's report of 12-18 02:35): one camera distance for every
+  member and one floor line for their feet, so a short character is drawn shorter than a tall one, not as tall.
+  `--picker-models` checks it with a `frame` line (`ffx picker models: <step>: frame N figures, ...`): every figure on
+  that distance, none over 1.3x the median height, none with its feet or head outside its cell; the run fails otherwise.
 - `--picker-hurt` (optional `--picker-battle=F,G,N`, lane B285), with `--selftest-party-picker`: runs a quick battle at 4×
   to hurt one ally below 50% HP (`picker-hp-low`) and one at or below 25% HP (`picker-hp-critical`), returns via the game's
   win, opens the Status picker, captures both looks, and verifies the live HP classes on the cards.
