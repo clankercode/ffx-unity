@@ -191,6 +191,50 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        [Test]
+        public void Api45ARightAnchoredWindowGrowsLeftwardAndClampsByItsLayer()
+        {
+            Write("anchor45", @"
+                ffxu.ui.window('w', { title = 'W', anchor = 'top_right', width = 200, height = 100,
+                  resizable = true, min_width = 100, min_height = 80,
+                  items = { {'text', 'row'} } })
+            ", Toml("anchor45", 45));
+            var host = Load();
+            var m = host.Find("anchor45");
+            Assert.That(m.Running, Is.True, m.Error);
+            var win = m.OpenWindows[0];
+            using (var panel = new ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+                var root = views.RootOfForTest(win);
+                Assert.That((root.layout.width, root.layout.height), Is.EqualTo((200f, 100f)).Within(0.5f), "the spec's size");
+                float rightBefore = root.worldBound.xMax;
+
+                // B506: a right-anchored window grows leftward, so the room it may take lives on its free
+                // (left) side — the old rule counted only the room right of its own top-left corner and
+                // capped the width at the window's current width (the live Arena window stopped at winW+8)
+                Assert.That(views.ResizeWindowForTest(win, 460, 420), Is.True);
+                Assert.That((win.SizeW, win.SizeH), Is.EqualTo((460f, 420f)).Within(0.01f), "both axes reach the ask");
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+                panel.Layout();
+                Assert.That((root.layout.width, root.layout.height), Is.EqualTo((460f, 420f)).Within(0.5f), "laid out leftward");
+                Assert.That(root.worldBound.xMax, Is.EqualTo(rightBefore).Within(1.5f), "the right edge stays pinned while the window grows leftward");
+                Assert.That(root.worldBound.x, Is.GreaterThanOrEqualTo(8f), "still inside the layer's margin");
+
+                // beyond even the layer's room: the clamp is the layer itself (16 margin + 8 gap = width
+                // 1280-24=1256, height 720-16-8=696), not the old window-width cap
+                Assert.That(views.ResizeWindowForTest(win, 2000, 700), Is.True);
+                Assert.That((win.SizeW, win.SizeH), Is.EqualTo((1256f, 696f)).Within(2f), "clamped by the layer on both axes");
+            }
+            host.UnloadAll();
+        }
+
         // ---- 4. A grip drag through the pointer ---------------------------------------------------------------------------
 
         [Test]

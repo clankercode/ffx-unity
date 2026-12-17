@@ -943,17 +943,42 @@ namespace FFXU.Modding
             v.Root.style.height = size.y;
         }
 
-        /// <summary>The room the window still has in its layer: the layer minus its top-left corner and the margin.</summary>
+        /// <summary>The room the window still has in its layer, per axis from its pinned edge: a dragged (or
+        /// under-minimap) window grows right/down from its top-left corner; an anchored window's pinned side is
+        /// its anchor's, so a right/bottom anchor grows left/up (room from the layer's far edge to the pinned
+        /// edge) and a center anchor grows both ways. Lane B506: <c>ResizeAvail</c> counted only the room right
+        /// of the window's top-left corner, so a right-anchored resizable window (the Arena window) could not
+        /// grow wider than itself.</summary>
         private Vector2 ResizeAvail(View v)
         {
-            var layer = LayerFor(v.Window);
-            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
-            var wb = v.Root.worldBound;
-            if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && wb.width > 1f)
-                return WindowResize.Available(layerSize, layer.WorldToLocal(new Vector2(wb.x, wb.y)), 8f);
             var w = v.Window;
-            if (w != null && w.HasDragPos) return WindowResize.Available(layerSize, new Vector2(w.DragX, w.DragY), 8f);
-            return WindowResize.Available(layerSize, Vector2.zero, 8f);
+            var layer = LayerFor(w);
+            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+            const float m = 8f;
+            bool freeTopLeft = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
+            int col = freeTopLeft ? 0 : (int)w.Anchor % 3;
+            int row = freeTopLeft ? 0 : (int)w.Anchor / 3;
+            var wb = v.Root.worldBound;
+            if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && !float.IsNaN(wb.xMax) && !float.IsNaN(wb.yMax) && wb.width > 1f)
+            {
+                Vector2 tl = layer.WorldToLocal(new Vector2(wb.x, wb.y));
+                Vector2 br = layer.WorldToLocal(new Vector2(wb.xMax, wb.yMax));
+                float roomX = col switch
+                {
+                    2 => br.x - m,                                              // right-pinned: the free side is the layer's left edge
+                    1 => (br.x - tl.x) + 2f * Mathf.Min(tl.x - m, layerSize.x - br.x - m), // center: grows evenly both ways
+                    _ => layerSize.x - tl.x - m,                                // left-pinned: the free side is the layer's right edge
+                };
+                float roomY = row switch
+                {
+                    2 => br.y - m,
+                    1 => (br.y - tl.y) + 2f * Mathf.Min(tl.y - m, layerSize.y - br.y - m),
+                    _ => layerSize.y - tl.y - m,
+                };
+                return new Vector2(Mathf.Max(0f, roomX), Mathf.Max(0f, roomY));
+            }
+            if (w != null && w.HasDragPos) return WindowResize.Available(layerSize, new Vector2(w.DragX, w.DragY), m);
+            return WindowResize.Available(layerSize, Vector2.zero, m);
         }
 
         private void ClampDraggedOrHeight(View v)

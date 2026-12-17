@@ -2207,7 +2207,10 @@ The size is saved with the position (`remember = true`) and comes back when the 
 (`size_w` / `size_h`, like `drag_x` / `drag_y`) wins over the remembered one. The clamping is the same at every step:
 never smaller than `min`, never bigger than `max` or the screen, at the current UI scale; a screen that shrunk under a
 resized window keeps the whole window in view (its styles re-clamp) while the remembered size itself stays, so a bigger
-screen brings it back whole. Re-asking the window without `resizable` drops the player's size and returns it to its
+screen brings it back whole. The room a resize may take is counted from the window's pinned edge: a dragged (or
+under-minimap) window grows right and down from its top-left corner, a screen-anchored window grows away from its
+anchor's pinned side (a `top_right` window's right edge stays put and the window grows leftward), and a `center`
+anchor grows both ways. Re-asking the window without `resizable` drops the player's size and returns it to its
 spec's.
 
 ```lua
