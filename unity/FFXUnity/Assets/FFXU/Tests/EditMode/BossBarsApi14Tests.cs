@@ -2602,5 +2602,81 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
             Fit(float.NaN, 40f, out sx, out sy);
             Assert.That((sx, sy), Is.EqualTo((1f, 1f)), "a NaN width is not squeezed");
         }
+
+        // ---- 14. Lane B491: the plate name path allocates nothing per update ---------------------------------------------
+
+        // review B429 follow-up 9: no test watched the plate name path for allocations. The path is the fit (the name's
+        // width against its room beside the HP number, and the plate's grown width for a fiend it follows) and the draw
+        // (the name's label and its gradient slices): 0 B per update after the first, on every plate kind, with a short
+        // name, a long one that only squeezes and a very long one that squeezes past the floor and shrinks, and the width a
+        // plate grows to for a long name on a fiend it follows (that fit is called directly: a following plate is laid
+        // out from a head point the live runtime supplies, so this harness places none).
+        [Test]
+        public void PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst()
+        {
+            WriteMod("plate-alloc", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 1100, height = 180, visible = true, fade = 0 })
+ffxu.draw.plate('ink_short', { group = 'g', style = 'ink', x = 0, y = 0, width = 200, height = 26, name = 'Dingo', hp = 170, max_hp = 170, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_squeeze', { group = 'g', style = 'ink', x = 0, y = 40, width = 200, height = 26, name = 'Black Element', hp = 7600, max_hp = 7600, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('ink_shrink', { group = 'g', style = 'ink', x = 0, y = 80, width = 200, height = 26, name = 'Sinspawn Geneaux Tentacle West Guardian King', hp = 36000, max_hp = 36000, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_short', { group = 'g', style = 'tile', x = 260, y = 0, width = 200, height = 26, name = 'Water Flan', hp = 171, max_hp = 171, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('tile_shrink', { group = 'g', style = 'tile', x = 260, y = 40, width = 200, height = 26, name = 'Master Tonberry Guardian King', hp = 5400, max_hp = 5400, value = 1, name_size = 12.5, hp_size = 14.5 })
+ffxu.draw.plate('co_short', { group = 'g', style = 'co_boss', x = 520, y = 0, width = 400, height = 50, name = 'Bomb', hp = 173, max_hp = 173, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+ffxu.draw.plate('co_shrink', { group = 'g', style = 'co_boss', x = 520, y = 60, width = 400, height = 50, name = 'Sinspawn Echuilles Geneaux Flux Guardian King', hp = 2000, max_hp = 2000, value = 1, show_max_hp = true, name_size = 17, hp_size = 19 })
+");
+            SetBattleState(0u);
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            const string longUpper = "SINSPAWN GENEAUX TENTACLE WEST GUARDIAN KING";
+            const string coLong = "SINSPAWN ECHUILLES GENEAUX FLUX GUARDIAN KING"; // too wide for a 400 px plate at every scale
+
+            foreach (float h in new[] { 720f, 1080f })
+            {
+                float s = h / 1080f, w = h * 16f / 9f;
+                string at = $" (canvas {w:0}x{h:0})";
+                var host = CreateHost();
+                Assert.That(host.Find("plate-alloc").Running, Is.True, host.Find("plate-alloc").Error);
+                var view = new ModHudView(host);
+                view.AttachForTest(new VisualElement(), w, h);
+                var follow = Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f);
+                double t = 1.0;
+
+                // The first updates make the labels and their gradient slices
+                for (int f = 0; f < 12; f++) { t += 1.0 / 60.0; view.TickDrawForTest(t, w, h); }
+
+                // What is on screen: every name whole and clear of its HP number, the squeezed and the shrunk among them
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "DINGO", "170", null, s, "ink, Dingo" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "BLACK ELEMENT", "7,600", null, s, "ink, Black Element" + at, h < 1000f); // squeezed only where its size bottoms out at 10 px
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), longUpper, "36,000", null, s, "ink, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "WATER FLAN", "171", null, s, "tile, Water Flan" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "MASTER TONBERRY GUARDIAN KING", "5,400", null, s, "tile, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", " / 173", s, "co-boss, Bomb" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), coLong, "2,000", " / 2,000", s, "co-boss, very long name" + at, true);
+                Assert.That(view.TryGetActiveLabelForTest(longUpper, false, out _, out _, out var shrunkBox), Is.True, at);
+                Assert.That(shrunkBox.style.scale.value.value.y, Is.LessThan(1f - 1e-3f), "a name past the squeeze floor shrinks" + at);
+                Assert.That(view.TryGetActiveLabelForTest(coLong, false, out var coStroke, out var coFill, out var coBox), Is.True, at);
+                Assert.That(coBox.style.scale.value.value.x, Is.LessThan(1f - 1e-3f), "a long name squeezes" + at);
+                Assert.That(coFill.style.fontSize.value.value, Is.EqualTo(coStroke.style.fontSize.value.value).Within(0.01f), at);
+
+                // The measurement: 120 updates of the seven plates' names (fit + draw) and of the width a following plate
+                // grows to for its long name
+                float grown = 0f;
+                long alloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++)
+                    {
+                        t += 1.0 / 60.0;
+                        view.TickDrawForTest(t, w, h);
+                        grown += ModHudView.FollowPlateWidth(follow, longUpper, "36,000", 200f * s, s);
+                    }
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(grown, Is.GreaterThan(0f).And.Not.NaN, at);
+                Assert.That(alloc, Is.EqualTo(0),
+                    $"120 updates of seven plates' names (fit + draw) and a following plate's grown width must allocate 0 bytes (allocated {alloc} B)" + at);
+                Assert.That(view.TryGetActiveLabelForTest(longUpper, false, out _, out _, out _), Is.True, at);
+                view.Dispose();
+            }
+        }
     }
 }
