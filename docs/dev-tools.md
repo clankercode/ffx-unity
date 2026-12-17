@@ -1672,9 +1672,12 @@ tests never ran while the run was green.
   (`^Ns.Class$;!OneTest` runs the class without that test; `Class|!^Ns.Class$` still runs every test of it).
 - **What counts as a test class**: a `class` with `[Test]`, `[UnityTest]`, `[TestCase]` or `[TestCaseSource]` methods
   of its own whose lines (its attributes included) gained one. Strings and comments that look like test code do not
-  count. Known limits: a class that only takes its tests from a base class is listed only when the base changed,
-  and a `partial` class (`ModdingTests` has 24 parts) only by the parts that hold its test attributes.
-- **Its own test**: `python3 -I tools/tests/test_check_test_filter.py` (16 tests on a scratch git repo with
+  count. Only files under an Editor-only assembly definition count (`Tests/EditMode`): `unity.sh test EditMode` never
+  runs `Tests/PlayMode`. The user's git diff settings (prefixes, colour, quoted paths, renames) are overridden for its
+  own git calls, and a renamed or moved test file counts as new. Known limits: a class that only takes its tests
+  from a base class is listed only when the base changed, and a `partial` class (`ModdingTests` has 24 parts) only by
+  the parts that hold its test attributes.
+- **Its own test**: `python3 -I tools/tests/test_check_test_filter.py` (18 tests on a scratch git repo with
   synthetic C#, about a second; it never reads the game's own files).
 - **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
   where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
