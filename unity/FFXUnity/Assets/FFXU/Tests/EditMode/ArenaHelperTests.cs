@@ -271,6 +271,62 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        // The unfolded room's fiends must be on screen in the window as drawn, not below its fold: the
+        // Regions card list is capped so the heading and fiend rows under it fit the default height.
+        [Test]
+        public void ArenaHelperTheOpenedFiendsFitTheDrawnWindow()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(host.Find(ArenaHelper), "arena");
+            Assert.That(win, Is.Not.Null);
+            Assert.That(win.Items.Count, Is.GreaterThan(3), "the room's region opens unfolded");
+            float cardsCap = win.Items[1].MaxHeight;
+            Assert.That(cardsCap, Is.LessThanOrEqualTo(140),
+                "the card list must leave room for the heading and fiends under it in the 320px window");
+            host.UnloadAll();
+        }
+
+        // Following the room: a room change whose region is not read yet must not keep showing the previous
+        // room's region as picked, and a Species-tab card pick must not end the Regions following.
+        [Test]
+        public void ArenaHelperFollowDropsAStalePickWhileTheRegionReadsAndSurvivesSpeciesPicks()
+        {
+            _state = ArenaHelperState(); // the room's region is area 3 (Kilika)
+            var host = LoadArenaHelper(true);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(host.Find(ArenaHelper), "arena");
+            Assert.That(win.Items[2].Text, Does.Contain("Kilika"), "the room's region opens unfolded");
+
+            // the room changes but its read has not landed: no region may stay claimed as "here"
+            _state.ArenaRegionKnown = false;
+            _state.ArenaRegionArea = 0;
+            _state.ArenaRegionRows.Clear();
+            _state.ArenaRegionNames.Clear();
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(win.Items[1].Selected, Is.EqualTo(0), "no picked region while the new room's region is unknown");
+            Assert.That(win.Items.Count, Is.EqualTo(2), "nothing unfolded while the new room's region is unknown");
+
+            // the read lands (area 5): following picks it up unfolded, with no click
+            _state.ArenaRegionKnown = true;
+            _state.ArenaRegionArea = 5;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the room's region picked once read");
+            Assert.That(win.Items[2].Text, Does.Contain("Mid"));
+
+            // a Species-tab card pick is not a Regions pick: following continues there too
+            host.ClickTab(win, 0, "species");
+            host.ClickCard(win, 1, 1);
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "the Species fight card is marked");
+            host.ClickTab(win, 0, "regions");
+            Assert.That(win.Items[1].Selected, Is.EqualTo(1), "back on Regions, the room's region is picked again");
+            Assert.That(win.Items[2].Text, Does.Contain("Mid"), "and unfolded: the Species pick did not end following");
+            host.UnloadAll();
+        }
+
         // A fiend whose name has not been read yet falls back to its list row number.
         [Test]
         public void ArenaHelperAnUnreadNameFallsBackToItsRowNumber()
