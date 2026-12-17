@@ -488,8 +488,8 @@ namespace FFXU.Tests.EditMode
         [TestCase(float.NaN, true, 1f)]
         [TestCase(.001f, true, StateView3D.OwnModeNear)]
         [TestCase(1000f, true, 100f)]
-        [TestCase(1f, false, StateView3D.OwnModeNear)]
-        [TestCase(-1f, false, StateView3D.OwnModeNear)]
+        [TestCase(1f, false, 1f)] // B503: own modes draw with the scene's near too, never a fixed 0.5
+        [TestCase(-1f, false, 1f)]
         public void TheGameCameraDrawsWithTheGamesNearPlane(float gameNear, bool gameCamera, float expected) =>
             Assert.AreEqual(expected, StateView3D.NearFor(gameNear, gameCamera), 1e-6f);
 
