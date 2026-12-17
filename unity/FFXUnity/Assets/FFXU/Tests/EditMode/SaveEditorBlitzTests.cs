@@ -450,6 +450,62 @@ namespace FFXU.Tests
             Assert.That(mod.Running, Is.True, mod.Error);
         }
 
+        /// <summary>
+        /// Review B518: a redraw is a task that starts next frame, so the cards on screen are the old ones until it runs.
+        /// A click on them must act on the player and slot they were drawn for, not on what was picked since: Tidus's
+        /// "Jecht Shot: click to learn" card, clicked just after picking Wakka (who knows and wears it), must not make
+        /// Wakka forget it.
+        /// </summary>
+        [Test]
+        public void BlitzballClicksBeforeARedrawActOnTheDrawnPlayerAndSlot()
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.BlitzJson = SampleBlitz(level: 15, slots: 3);
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "blitzball", "blitzball"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            int players = CardsById(win, "players");
+            int techs = CardsById(win, "techs");
+            Assert.That(win.Items[techs].Cards[16].Sub, Is.EqualTo("click to learn"), "Tidus's Jecht Shot card");
+
+            // Learn view: pick Wakka, then click Tidus's still-shown card.
+            _host.ClickCard(win, players, 2);
+            int applied = _services.Applied.Count;
+            _host.ClickCard(win, techs, 17);
+            Assert.That(_services.Applied.Count, Is.EqualTo(applied + 1));
+            Assert.That(_services.Applied[applied], Is.EqualTo("{\"op\":\"set_blitz_tech_learned\",\"player\":0,\"tech\":17,\"learned\":true}"),
+                "the card was drawn for Tidus and said 'click to learn'");
+            _services.Answers[applied + 1] = "{\"ok\":true,\"op\":\"set_blitz_tech_learned\",\"player\":0,\"tech\":17,\"learned_before\":false,\"learned_after\":true,\"changed\":true,\"cleared_slots\":[]}";
+            _host.PollCheats();
+            Settle();
+            Assert.That(win.Items[CardsById(win, "players")].Cards[1].Highlight, Is.True, "Wakka is shown now");
+
+            // Equipped view (Wakka, slot 1): pick slot 2, then click the still-shown "click to equip in slot 1" card.
+            Click(win, "equipped");
+            int equip = CardsById(win, "equip");
+            Assert.That(win.Items[equip].Cards[2].Sub, Is.EqualTo("click to equip in slot 1"), "Wakka's tech 31 card");
+            _host.ClickTab(win, FindStrip(win, "s1"), "s1");
+            applied = _services.Applied.Count;
+            _host.ClickCard(win, equip, 3);
+            Assert.That(_services.Applied.Count, Is.EqualTo(applied + 1));
+            Assert.That(_services.Applied[applied], Is.EqualTo("{\"op\":\"set_blitz_equipped\",\"player\":2,\"slot\":0,\"tech\":31}"),
+                "the card was drawn for slot 1");
+            _services.Answers[applied + 1] = "{\"ok\":true,\"op\":\"set_blitz_equipped\",\"player\":2,\"slot\":0,\"tech_before\":1,\"tech_after\":31,\"changed\":true}";
+            _host.PollCheats();
+            Settle();
+
+            // Level steps: pick Tidus, then click +1 under Wakka's still-shown level row (12).
+            _host.ClickCard(win, CardsById(win, "players"), 1);
+            applied = _services.Applied.Count;
+            _host.ClickTab(win, FindStrip(win, "+1"), "+1");
+            Assert.That(_services.Applied.Count, Is.EqualTo(applied + 1));
+            Assert.That(_services.Applied[applied], Is.EqualTo("{\"op\":\"set_blitz_level\",\"player\":2,\"level\":13}"),
+                "the level row was drawn for Wakka");
+            Assert.That(_services.Logged, Has.None.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "save-editor" && l.Error), SaveEditorLogs());
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private string SaveEditorLogs()
