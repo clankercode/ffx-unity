@@ -946,6 +946,27 @@ namespace FFXU.Modding
 
         // ---- the state --------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// Lane B530 (lua-eval): refreshes <see cref="State"/> from the current snapshot even
+        /// while the mod loader is off (<c>--no-mods</c> / automated runs), so an eval call
+        /// reads the same state a mod would. Read-only cost only while eval is on.
+        /// </summary>
+        internal void ReadStateForEval()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
+            Read(game, s, Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Lane B530: a warp refusal for ffxu.dev.warp, or null when the jump was queued
+        /// (the same pre-check the operations menu's Warp row uses).</summary>
+        internal string RequestWarp(int map, int entrance)
+        {
+            if (GameHost.Instance?.Game is not { } game) return "the game is not running";
+            string refusal = game.MapJumpRefusal(map, entrance);
+            if (refusal != null) return refusal;
+            return game.RequestMapJump(map, entrance) ? null : (game.LastError is { Length: > 0 } why ? why : "warp refused");
+        }
+
         private void Read(FfxGame game, Snapshot s, double now)
         {
             var w = s.World;

@@ -272,6 +272,53 @@ pub extern "C" fn ffxu_enable_dev_battle_win() {
 pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.request_battle_win())) }
 }
+/// Development only (lane B530): enables Lua-eval memory access for the game the next
+/// `ffxu_start` creates (one-shot: that start takes it). Without it every eval memory
+/// read/write is refused, so release builds cannot probe or poke the game.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_enable_dev_eval() {
+    crate::game::enable_dev_eval();
+}
+/// Lua eval (lane B530): this game's image base, for rebasing `ffx.sym` addresses.
+/// 0 without dev eval (fail-closed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_eval_base(g: *mut Game) -> u32 {
+    unsafe {
+        with_game(g, |g| {
+            if g.dev_eval_enabled() {
+                ffx_bridge::IMAGE_BASE
+            } else {
+                0
+            }
+        })
+    }
+}
+/// Lua eval (lane B530): reads up to 4096 bytes at `addr` into `buf` (cap bytes).
+/// Returns the count copied (0 at an unmapped address), or -1 on refusal.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, cap: u32) -> i32 {
+    if g.is_null() || buf.is_null() {
+        return -1;
+    }
+    let n = (cap as usize).min(crate::game::EVAL_MAX_BYTES);
+    let out = unsafe { std::slice::from_raw_parts_mut(buf, n) };
+    match unsafe { with_game(g, |g| g.eval_memory_read(addr, out)) } {
+        Some(copied) => i32::try_from(copied).unwrap_or(-1),
+        None => -1,
+    }
+}
+/// Lua eval (lane B530): queues a write of `len` bytes at `addr` on the game thread at
+/// its frame boundary. Returns 1 when queued, 0 when refused (dev eval off, the length
+/// over 4096, or the address outside the game image). The outcome line lands in
+/// `ffxu_request_results`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_eval_write(g: *mut Game, addr: u32, data: *const u8, len: u32) -> i32 {
+    if g.is_null() || data.is_null() || (len as usize) > crate::game::EVAL_MAX_BYTES {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
+    unsafe { with_game(g, |g| i32::from(g.eval_memory_write(addr, bytes))) }
+}
 /// Lane B148 (load anywhere): ends the active battle as an escape through the
 /// game's own end-of-battle path, so that a load can follow in the field. The
 /// outcome arrives in `ffxu_request_results` ("battle leave: ...").

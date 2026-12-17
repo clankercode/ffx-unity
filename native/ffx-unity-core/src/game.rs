@@ -34,6 +34,77 @@ fn take_dev_battle_win() -> bool {
     DEV_BATTLE_WIN.swap(false, Ordering::SeqCst)
 }
 
+/// Lane B530: defaults false (fail-closed), exactly as DEV_BATTLE_WIN. Dev Unity builds
+/// enable Lua eval via `ffxu_enable_dev_eval` right before `ffxu_start`; `Game::start`
+/// takes it (one-shot), so an enable is spent by the start that follows it. Without it
+/// every eval memory read/write is refused.
+static DEV_EVAL: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn enable_dev_eval() {
+    DEV_EVAL.store(true, Ordering::SeqCst);
+}
+
+/// Reads and clears the Lua-eval permission (lane B530).
+fn take_dev_eval() -> bool {
+    DEV_EVAL.swap(false, Ordering::SeqCst)
+}
+
+/// Largest one eval read/write may touch (lane B530): the C# side caps at the same.
+pub(crate) const EVAL_MAX_BYTES: usize = 4096;
+
+/// Whether an eval address may be read/written (lane B530): the host image range,
+/// rebased from its `ffx.sym` address. Outside it is refused rather than read.
+pub(crate) fn eval_rebase(addr: u32) -> Option<u32> {
+    // Every guest address is IMAGE_BASE-relative upward (image, heap and
+    // stacks alike); below the image base is never a game address.
+    (addr >= ffx_bridge::IMAGE_BASE).then_some(addr)
+}
+
+/// Reads `len` bytes of game memory for Lua eval (lane B530), through the host arena
+/// (the same `ffx_bridge::Mem` path every port reads through). Returns how many bytes
+/// were copied (0 when the slice is unmapped: the arena reads zeros there, and the
+/// count says so). Fail-closed unless dev eval was enabled at start.
+pub(crate) fn eval_read(
+    shared: &Shared,
+    dev_eval: bool,
+    addr: u32,
+    out: &mut [u8],
+) -> Result<usize, &'static str> {
+    if !dev_eval {
+        return Err("eval memory refused: development builds only (no --lua-eval)");
+    }
+    if out.len() > EVAL_MAX_BYTES {
+        return Err("eval memory refused: length over 4096");
+    }
+    let Some(addr) = eval_rebase(addr) else {
+        return Err("eval memory refused: address outside the game image");
+    };
+    if shared.arena().is_mapped(addr, out.len()) {
+        shared.arena().read_bytes(addr, out);
+        Ok(out.len())
+    } else {
+        Ok(0)
+    }
+}
+
+/// Writes `data` at `addr` for Lua eval (lane B530) on the game thread at its frame
+/// boundary (the job runs inside `run_frame_jobs`). Fail-closed unless dev eval was
+/// enabled at start. The caller reads the old bytes first for its old-to-new log line.
+pub(crate) fn eval_write(exec: &mut Exec, dev_eval: bool, addr: u32, data: &[u8]) -> Result<String, String> {
+    if !dev_eval {
+        return Err("eval write refused: development builds only (no --lua-eval)".into());
+    }
+    if data.len() > EVAL_MAX_BYTES {
+        return Err("eval write refused: length over 4096".into());
+    }
+    let Some(addr) = eval_rebase(addr) else {
+        return Err("eval write refused: address outside the game image".into());
+    };
+    let mut mem = exec.mem();
+    mem.write_bytes(addr, data);
+    Ok(format!("eval write: {} bytes @0x{addr:08x}", data.len()))
+}
+
 enum Job {
     Party([u8; 8]),
     Request(Request),
@@ -292,6 +363,7 @@ pub(crate) struct Game {
     thread: Option<JoinHandle<()>>,
     started: Instant,
     dev_battle_win: bool,
+    dev_eval: bool,
 }
 
 fn prepare_documents(game_dir: &Path, documents: &Path) -> Result<PathBuf, String> {
@@ -469,6 +541,7 @@ impl Game {
             boundary,
             results,
             dev_battle_win,
+            dev_eval: take_dev_eval(),
         })
     }
 
@@ -892,6 +965,49 @@ impl Game {
             return self.fail(reason);
         }
         self.enqueue(Job::WinBattle)
+    }
+
+    /// Lua eval read (lane B530): bytes from the host arena at `addr` (rebased from its
+    /// `ffx.sym` address). Returns the count copied; `None` on refusal (see `self.error`).
+    /// Fail-closed unless dev eval was enabled at start (`ffxu_enable_dev_eval`).
+    pub(crate) fn dev_eval_enabled(&self) -> bool {
+        self.dev_eval
+    }
+
+    pub(crate) fn eval_memory_read(&mut self, addr: u32, out: &mut [u8]) -> Option<usize> {
+        if !self.dev_eval {
+            self.fail("eval memory refused: development builds only (no --lua-eval)");
+            return None;
+        }
+        let Some(shared) = self.shared() else {
+            self.fail(self.not_running_reason());
+            return None;
+        };
+        match eval_read(&shared, self.dev_eval, addr, out) {
+            Ok(n) => Some(n),
+            Err(reason) => {
+                self.fail(reason);
+                None
+            }
+        }
+    }
+
+    /// Lua eval write (lane B530): queues the write on the game thread at its frame
+    /// boundary; the line lands in `ffxu_request_results` ("eval write: ..."/"err ...").
+    /// Fail-closed unless dev eval was enabled at start.
+    pub(crate) fn eval_memory_write(&mut self, addr: u32, data: Vec<u8>) -> bool {
+        if !self.dev_eval {
+            eprintln!("ffx: eval write refused: development builds only (no --lua-eval)");
+            return self.fail("eval write refused: development builds only (no --lua-eval)");
+        }
+        if data.len() > EVAL_MAX_BYTES {
+            return self.fail("eval write refused: length over 4096");
+        }
+        if eval_rebase(addr).is_none() {
+            return self.fail("eval write refused: address outside the game image");
+        }
+        let dev_eval = self.dev_eval;
+        self.enqueue_boundary_job(move |exec| eval_write(exec, dev_eval, addr, &data))
     }
 
     /// Lane B326 (zombie-pulse): development self-test only; sets a battle
@@ -1425,6 +1541,7 @@ mod tests {
             boundary: Arc::default(),
             results: Arc::default(),
             dev_battle_win: false,
+            dev_eval: false,
         }
     }
 
@@ -1498,6 +1615,7 @@ mod tests {
             boundary: Arc::default(),
             results: Arc::default(),
             dev_battle_win: false,
+            dev_eval: false,
         });
         // Release even if a regression blocks stop indefinitely, so the test fails instead of hanging.
         let watchdog = thread::spawn(move || {
@@ -1525,6 +1643,22 @@ mod tests {
         enable_dev_battle_win();
         assert!(take_dev_battle_win(), "the start after an enable is allowed");
         assert!(!take_dev_battle_win(), "a later start without its own enable is refused");
+    }
+
+    #[test]
+    fn dev_eval_permission_is_one_shot_and_off_by_default() {
+        assert!(!take_dev_eval(), "fail-closed by default");
+        enable_dev_eval();
+        assert!(take_dev_eval(), "the start after an enable is allowed");
+        assert!(!take_dev_eval(), "a later start without its own enable is refused");
+    }
+
+    #[test]
+    fn eval_rebase_only_allows_the_game_image() {
+        assert_eq!(eval_rebase(ffx_bridge::IMAGE_BASE), Some(ffx_bridge::IMAGE_BASE));
+        assert_eq!(eval_rebase(0x4400_0000), Some(0x4400_0000));
+        assert_eq!(eval_rebase(0x003f_ffff), None);
+        assert_eq!(eval_rebase(0), None);
     }
 
     #[test]
@@ -1570,6 +1704,7 @@ mod tests {
             boundary: Arc::default(),
             results: Arc::default(),
             dev_battle_win: false,
+            dev_eval: false,
         };
         assert!(!g.request_battle_win(), "refused when dev_battle_win is false");
         assert!(g.error.contains("development builds only"), "{}", g.error);
