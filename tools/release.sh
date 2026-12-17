@@ -131,7 +131,8 @@ same_head() { [[ $(git rev-parse HEAD) == "$pinned" ]] || fail "HEAD moved durin
 native_dirty() { git status --porcelain --ignore-submodules=dirty -- native docs/upstream upstream/ffx-rust tools/native.sh tools/ffx-rust-source.sh; }
 # the smoke checks, run at once: name, host, the player's arguments
 checks=(
-    # x-left takes three hidden runs, x-boss two: three there, two here, all at once
+    # x-left takes three hidden runs at once, x-boss two: the release sends four there (the fourth waits for a slot)
+    # and two here
     "cameras|x-left|--selftest-ops-cameras=quick --devsave=7 --assume-focus"
     "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
@@ -141,6 +142,13 @@ checks=(
     # Retried once on failure, and report-only if both tries fail only the timing gate while x-boss is busy/held; on a
     # quiet box the gate is confirmed once on x-left --exclusive (menu_open_verdict, lane B493) and a pass is a flake.
     "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
+    # lane B490/B500: the late-save check on developer save 108 (all eighteen characters' stats; the boot rebuild).
+    # x-left: it is sixth to launch (4 s apart, so t=20), when all three x-left slots are taken. The smoke check's slot
+    # frees first (16-19 s after its own start at t=4: release-228 and 229); on x-boss the first free slot is the walk's
+    # (t=32-33). It took 22 s on x-boss headless --fresh (release-checks-2; not timed on x-left), so it ends near
+    # t=45, about where menu-open ends on x-boss (release-229: 33 s from t=16). A slot wait is tmc's own and doesn't
+    # count against --timeout (tm-ci-lease docs/lease-service-ops.md).
+    "save-editor|x-left|--selftest-save-editor-attributes --devsave=108 --mods --language=en --assume-focus"
 )
 # FFXU_RELEASE_BOX=x-boss (or x-left) runs every check on that one box, e.g. when the other box's run slots are all
 # taken by lane runs (the owner, 2026-12-08: building and checking on x-boss is fine). xleft.sh queues them there.
@@ -354,12 +362,59 @@ xboss_busy() {
 # the result lines of a run for a check's summary: those of its player log and of its xleft output, each cut and capped
 # (|| true: no match, or head closing the pipe, must not end the check under set -e)
 check_result_lines() {   # <player log> <xleft output>
-    grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
+    grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx selftest [A-Za-z0-9_-]+: (PASS|FAIL)([^A-Za-z0-9_]|$)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
         "$@" 2>/dev/null | cut -c1-400 | head -20 || true
 }
+# a run's verdict line: the standard `ffx selftest: PASS|FAIL (...)` or a named one, `ffx selftest NAME: PASS|FAIL (...)`
+# (SaveEditorAttributesSelfTest logs the named form; lane B500). The verdict word stands alone, as the player's own rule
+# has it (MovieView.IsFailVerdict): the next character is no letter, digit or underscore. A detail line that only begins
+# with one (`...: PASSING 3 of 9 steps`, `...: FAILED at step 3`) is none (review of B500).
+check_has_verdict() {   # <player log> <PASS|FAIL>
+    grep -a -q -E "^ffx selftest(: | [A-Za-z0-9_-]+: )$2([^A-Za-z0-9_]|$)" "${1:-/dev/null}" 2>/dev/null
+}
+# A check's final state (lane B500), in one place: $keep/NAME.state holds "STATE|short reason" (PASS|, FAIL| or
+# WARN|why). run_check writes it once the check's verdict (menu_open_verdict or a later one) is in; the summary's
+# verdict line (check_summary_verdict) and the end table (check_table_result / print_check_table) both read it, so
+# the table can never show a FAIL for a check a verdict turned into a WARN.
+set_check_state() {   # <name> <PASS|WARN|FAIL> [short reason]
+    printf '%s|%s\n' "$2" "${3:-}" > "$keep/$1.state"
+}
+check_state() {   # <name>: prints "STATE|reason" (a check with no state is a failure, never a silent pass)
+    cat -- "$keep/$1.state" 2>/dev/null || printf 'FAIL|no state recorded\n'
+}
+# the summary's verdict line: only a verdict that left a short reason writes one (menu_open_verdict's WARN, or its
+# FAIL); a plain pass or a check's own failure already has its result lines in the summary
+check_summary_verdict() {   # <name>
+    local name=$1 state reason
+    IFS='|' read -r state reason <<< "$(check_state "$name")"
+    case $state in
+        WARN) printf -- '-- %s: WARN (%s)\n' "$name" "$reason" ;;
+        FAIL) [[ -z $reason ]] || printf -- '-- %s: FAIL (%s): the release fails\n' "$name" "$reason" ;;
+    esac
+}
+# the end table's result text for one check, read from its final state: a WARN shows the WARN and its short reason
+# (never the player log's FAIL line); a FAIL its verdict's reason or the player's FAIL line; a PASS its result line
+check_table_result() {   # <name>
+    local name=$1 state reason line
+    IFS='|' read -r state reason <<< "$(check_state "$name")"
+    case $state in
+        WARN) printf 'WARN (%s)\n' "$reason" ;;
+        FAIL)
+            if [[ -n $reason ]]; then
+                printf 'FAIL (%s)\n' "$reason"
+            else
+                line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: )FAIL([^A-Za-z0-9_]|$)' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
+                printf '%s\n' "${line:-FAIL (no result line)}"
+            fi ;;
+        *)
+            line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: (PASS|FAIL)([^A-Za-z0-9_]|$))' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
+            printf '%s\n' "${line:-no result line}" ;;
+    esac
+}
 # menu-open failed its tries (lane B493): report-only, or a failed release. run_check calls it once its own summary
-# lines are written. It appends its lines to the check's summary (<run folder>/menu-open.summary), logs a passing
-# confirm in <run folder>/flakes.txt, and returns 0 when the release may go on, 1 to keep menu-open's failure.
+# lines are written. It appends its detail lines to the check's summary (<run folder>/menu-open.summary), sets the
+# check's final state (set_check_state; the summary's verdict line and the end table read it, lane B500), logs a
+# passing confirm in <run folder>/flakes.txt, and returns 0 when the release may go on, 1 to keep menu-open's failure.
 #  - anything but the open timing gate in the last try's FAIL line (a crash, a timeout, an idle heap/GC/UI gate): never
 #    excused;
 #  - only that gate while x-boss is busy, or was held by ffx-multiplayer or waiting: report-only, as before, and the
@@ -384,17 +439,16 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
     if [[ -n $fail_line ]] && printf '%s\n' "$fail_line" | grep -Eq 'open_(cold|warm) menu_ms=' \
         && ! printf '%s\n' "$fail_line" | grep -Eq 'idle_|navigate_|timed out|did not'; then
         if busy_why=$(xboss_busy); then
-            printf -- '-- menu-open: WARN (report-only: %s; confirm on x-left --exclusive)\n' "$busy_why" >> "$summary"
+            set_check_state menu-open WARN "report-only: $busy_why; confirm on x-left --exclusive"
             verdict=0
         elif grep -q -E 'Waiting for|ffx-multiplayer holds x-boss' "$out" "$keep/menu-open.try1.out" 2>/dev/null; then
-            printf -- '-- menu-open: WARN (report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive)\n' >> "$summary"
+            set_check_state menu-open WARN "report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive"
             verdict=0
         elif ! grep -a -m1 '^ffx selftest: FAIL (pc-menu-bench: ' "$keep/menu-open.try1.log" 2>/dev/null \
             | grep -E 'open_(cold|warm) menu_ms=' | grep -vqE 'idle_|navigate_|timed out|did not'; then
             # the confirm needs BOTH tries to have failed only the open gate (the brief): a first try that crashed,
             # stalled or failed an idle gate is not excused by a timing-only retry (review of B493)
-            printf -- '-- menu-open: FAIL (%s open gate failed on the retry, but the first try failed otherwise; no confirm): the release fails\n' \
-                "$host" >> "$summary"
+            set_check_state menu-open FAIL "$host open gate failed on the retry, but the first try failed otherwise; no confirm"
         elif (( synced )); then
             local cout=$keep/menu-open.confirm.out clog="" crc=0 scan_rc=0 ct=$SECONDS cold="" warm="" why="" passed=0
             rm -f -- "$cout" "$keep/menu-open.confirm.log" "$keep/menu-open.confirm.scan"
@@ -410,8 +464,9 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
             fi
             printf -- '-- menu-open: confirm on x-left --exclusive: exit %s after %ss (%s)\n' "$crc" $((SECONDS - ct)) "${clog:-no log}" >> "$summary"
             check_result_lines "${clog:-/dev/null}" "$cout" >> "$summary"
-            # exit 0 alone isn't a pass (as for every check), and neither is a PASS over a repeated exception
-            if [[ $crc == 0 && -n $clog ]] && grep -a -q '^ffx selftest: PASS' "$clog" && ! grep -a -q '^ffx selftest: FAIL' "$clog"; then
+            # exit 0 alone isn't a pass (as for every check: the same verdict rule, check_has_verdict), and neither is a
+            # PASS over a repeated exception
+            if [[ $crc == 0 && -n $clog ]] && check_has_verdict "$clog" PASS && ! check_has_verdict "$clog" FAIL; then
                 python3 -I tools/log-scan.py --quiet "$clog" > "$keep/menu-open.confirm.scan" 2>&1 || scan_rc=$?
                 cut -c1-400 "$keep/menu-open.confirm.scan" 2>/dev/null | head -8 >> "$summary" || true
                 passed=1
@@ -420,8 +475,7 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
             if (( passed )); then
                 cold=$(sed -n 's/^ffx pc-menu open_cold: .* menu_ms=\([0-9.]*\).*/\1/p' "$clog" | tail -1 || true)
                 warm=$(sed -n 's/^ffx pc-menu open_warm: .* menu_ms=\([0-9.]*\).*/\1/p' "$clog" | tail -1 || true)
-                printf -- '-- menu-open: WARN (%s open gate failed twice; confirmed on x-left --exclusive: PASS, cold %s ms, warm %s ms)\n' \
-                    "$host" "${cold:-?}" "${warm:-?}" >> "$summary"
+                set_check_state menu-open WARN "$host open gate failed twice; confirmed on x-left --exclusive: PASS, cold ${cold:-?} ms, warm ${warm:-?} ms"
                 printf '%s menu-open flake (the open gate failed twice on %s, passed alone on x-left --exclusive): %s: %s; x-left cold %s ms, warm %s ms\n' \
                     "$(date -Is)" "$host" "$host" "${fail_line#ffx selftest: FAIL }" "${cold:-?}" "${warm:-?}" >> "$keep/flakes.txt"
                 verdict=0
@@ -436,12 +490,10 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
                 fi
                 # no log came back: the runner's own last lines say why (the box can't be reached, there is no player, ...)
                 if [[ -z $clog ]]; then tail -n 3 "$cout" 2>/dev/null | cut -c1-400 >> "$summary" || true; fi
-                printf -- '-- menu-open: FAIL (%s open gate failed twice; not confirmed on x-left --exclusive: %s): the release fails\n' \
-                    "$host" "$why" >> "$summary"
+                set_check_state menu-open FAIL "$host open gate failed twice; not confirmed on x-left --exclusive: $why"
             fi
         else
-            printf -- '-- menu-open: FAIL (%s open gate failed twice; not confirmed on x-left --exclusive: this release synced no player there (FFXU_RELEASE_BOX=%s)): the release fails\n' \
-                "$host" "${FFXU_RELEASE_BOX:-}" >> "$summary"
+            set_check_state menu-open FAIL "$host open gate failed twice; not confirmed on x-left --exclusive: this release synced no player there (FFXU_RELEASE_BOX=${FFXU_RELEASE_BOX:-})"
         fi
     fi
     return "$verdict"
@@ -452,7 +504,7 @@ run_check() {
     if [[ $name == menu-open ]]; then timeout=120 max_attempts=2; fi
     out=$keep/$name.out
     # an earlier attempt at this build number leaves none behind (lane B493; try1: the confirm reads its log)
-    rm -f -- "$keep/$name".confirm.{out,log,scan} "$keep/$name".try1.{out,log}
+    rm -f -- "$keep/$name".confirm.{out,log,scan} "$keep/$name".try1.{out,log} "$keep/$name.state"
     while (( ++attempt <= max_attempts )); do
         # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
         # progress"): try again, for up to two minutes
@@ -470,8 +522,7 @@ run_check() {
         plog=$(sed -n 's/^Log: //p' "$out" | tail -1)
         if [[ -n $plog && -f $plog ]]; then mv -- "$plog" "$keep/$name.log"; plog=$keep/$name.log; else plog=""; fi
         # exit 0 alone isn't a pass: the player must have said so (a self-check that never started exits 0 too)
-        if [[ $rc == 0 ]] && { ! grep -a -q '^ffx selftest: PASS' "${plog:-/dev/null}" 2>/dev/null \
-            || grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; }; then
+        if [[ $rc == 0 ]] && { ! check_has_verdict "$plog" PASS || check_has_verdict "$plog" FAIL; }; then
             rc=1
         fi
         # lane B130: an exception or error repeated more than 10 times fails the check (tools/log-scan.py; its
@@ -497,7 +548,7 @@ run_check() {
     } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
     if [[ $rc != 0 ]] && grep -q '^log-scan: FAIL' "$keep/$name.scan" 2>/dev/null; then
         printf -- '-- %s: failed on repeated exceptions (log-scan; fix the cause, see docs/dev-tools.md "Log scan")\n' "$name" >> "$keep/$name.summary"
-    elif [[ $rc != 0 ]] && ! grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; then
+    elif [[ $rc != 0 ]] && ! check_has_verdict "$plog" FAIL; then
         printf -- '-- %s: failed without a "ffx selftest: FAIL" line (crash, timeout, or missing PASS)\n' "$name" >> "$keep/$name.summary"
     fi
     if [[ $name == menu-open && $rc != 0 ]]; then
@@ -507,9 +558,28 @@ run_check() {
         # unheld box is confirmed once on x-left --exclusive, and a pass there is logged as a flake (menu_open_verdict).
         menu_open_verdict "$host" "$plog" "$out" "$keep" "${hosts[@]}" && rc=0
     fi
+    # the check's final state, in one place (lane B500): a verdict that set WARN or FAIL keeps that state; otherwise
+    # rc decides. The summary's verdict line and the end table both read it.
+    local state=""
+    if [[ -f $keep/$name.state ]]; then IFS='|' read -r state _ < "$keep/$name.state"; fi
+    if [[ -z $state ]]; then
+        if [[ $rc == 0 ]]; then set_check_state "$name" PASS; else set_check_state "$name" FAIL; fi
+    fi
+    check_summary_verdict "$name" >> "$keep/$name.summary"
     printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"   # after a confirm, so the step table counts it
     cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
+}
+# the end-of-release table's result lines: one per check, from its final state (check_table_result); the caller's
+# `times` array collects the step-time rows too
+print_check_table() {
+    local c name host _ secs
+    for c in "${checks[@]}"; do
+        IFS='|' read -r name host _ <<<"$c"
+        secs=$(cat "$keep/$name.secs" 2>/dev/null || echo 0)
+        times+=("$(printf '  %-20s %2d:%02d  %s' "$name" $((secs / 60)) $((secs % 60)) "$host")")
+        printf '   %-9s %s\n' "$name" "$(check_table_result "$name")" | tee -a "$log"
+    done
 }
 # the checks all at once, each its own process, waited on by exact PID
 begin "checks (${#checks[@]} at once)"
@@ -517,7 +587,7 @@ begin "checks (${#checks[@]} at once)"
 names=() pids=()
 for c in "${checks[@]}"; do
     IFS='|' read -r name host pargs <<<"$c"
-    rm -f -- "$keep/$name".{out,log,secs,summary,scan}
+    rm -f -- "$keep/$name".{out,log,secs,summary,scan,state}
     run_check "$name" "$host" "$pargs" & pids+=($!) names+=("$name")
     step "started $name on $host (PID $!)"
     sleep 4   # tmc launches one at a time on a box
@@ -525,12 +595,7 @@ done
 failed=()
 for i in "${!pids[@]}"; do wait "${pids[i]}" || failed+=("${names[i]}"); done
 end
-for c in "${checks[@]}"; do
-    IFS='|' read -r name host _ <<<"$c"
-    secs=$(cat "$keep/$name.secs" 2>/dev/null || echo 0)
-    times+=("$(printf '  %-20s %2d:%02d  %s' "$name" $((secs / 60)) $((secs % 60)) "$host")")
-    printf '   %-9s %s\n' "$name" "$(grep -a -m1 -h '^ffx selftest: ' "$keep/$name.log" 2>/dev/null | cut -c1-160 || echo 'no result line')" | tee -a "$log"
-done
+print_check_table
 [[ ${#failed[@]} == 0 ]] || fail "checks: ${failed[*]} (logs in $keep)"
 for host in "${hosts[@]}"; do tools/xleft.sh --host "$host" clean --all >> "$log" 2>&1 || true; done
 printf '%s\n' "$commit" > "$scratch/release-$n.ok"

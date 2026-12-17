@@ -55,6 +55,11 @@
   - `--selftest-cloister-manual [--devsave=7 | --loadpack=PATH] [--cloister-site=kilika|macalania|djose] --language=en --assume-focus --mute` (lane B139): with `--devsave=7`, opens the Besaid Beach save sphere's ordinary choice window, navigates rows with arrow keys, cancels via keyboard, clicks the window and presses `LeftArrow`, then verifies zero hidden focusable UI Toolkit controls, no stale text focus, `Esc` (PC menu open/close), `M` (room map open/close), and pad `Start` (pause/unpause). It then warps to the cloister (default `kilika`, or starts directly there with `--loadpack`), chooses "Play it myself" at the cloister offer via arrow keys + `Enter`, interacts with a cloister sphere/pedestal choice window via arrow keys + `Enter`, presses `LeftArrow`, and verifies `Esc`, `M`, pad `Start`, zero hidden focusable controls, zero stale text focus, and zero Unity `"Layout update is struggling"` warnings. Fails after 5 s without game updates; the whole run gets 300 s (`--selftest-timeout=S`), and each line carries `[t=...s]` since start-up. Dev builds only.
   - **How each skip works**: [cloisters/](cloisters/README.md) — per cloister: script entries, save writes, checks.
   - `--selftest-cloister=skip --devsave=71 --cloister-walk=306 --cloister-expect-room=226 --cloister-unfocused` (lane B332) drops the window's focus when the skip starts and keeps it unfocused until it ends: the skip must run to the end with the host's auto-input held and its Confirm taps going (the PASS line says how long it ran unfocused and how many taps it sent), and the hold must be gone after it. `--cloister-plant-hold` refuses the hold, as before the lane, so the check must fail. Any `--selftest-cloister` mode takes both flags.
+  - `--selftest-sphere-grid=autofill --devsave=109 --assume-focus --sphere-shots=DIR` previews and runs
+    Auto-fill for the joined character with most S.Lv (or `--grid-chr=N`). Checks activations, S.Lv, every sphere
+    count and the landing against the preview. In the grid, click a node and choose Auto-fill or press G when
+    unbound. Confirm to start; Pause/Resume, Cancel or Esc during playback. Auto-fill skips missing activators
+    and only spends keys when a level has enough for all its locks and opening the lock adds gains.
   - `--selftest-sphere-grid=upgrade --devsave=N --grid-unfocused` (lane B332) does the same for the Sphere Grid's live Move & Sweep: the window loses the focus one tick after the sweep starts, before its first tap is sent and must stay unfocused to its end (the log says how long it ran and how many frames), with the host's auto-input held throughout and let go after; the sweep's own checks (nodes activated, locks unchanged) still apply. `--grid-plant-hold` refuses the hold, so the check must fail.
   - `--selftest-sphere-grid=upgrade --devsave=N --grid-long [--grid-hitch=MS:EVERY] --assume-focus` (lane B417): `--grid-long` runs the live Move & Sweep to the affordable target with the longest walk instead of a short one, so many cursor steps are exercised; `--grid-hitch=MS:EVERY` holds the main thread MS ms every EVERYth Unity frame while the sweep runs (every frame when EVERY is 1 or left out), as on a loaded machine at ×3: a frame of 67 ms or more keeps a tapped direction key down for 6 game updates, and the game's own repeat moves the cursor a second time. The log has every cursor step (`ffx sphere grid: step ...`) and how the goal ended (`ffx sphere grid: goal ended ...`); the sweep must finish in Browse with one confirm per stop whatever the load. A step logged `via #N (planned for a repeated key)` was planned two nodes long, because the game had just repeated a key; a step that lands off the route also says where two nodes on would have landed (`two nodes on would be #N`). When the repeated keys do not bring the cursor to the node (at x3 with an 80 ms hitch the game moves it two and three nodes, to nodes the board does not predict, and it can go back and forth between two nodes) the sweep stops in Browse with one notice that says the game repeats every cursor key, and never reopens the confirm card. The `upgrade sweep finished` line's `ran=`, `frames=` and `worstFrameMs=` say the load the sweep ran under, `confirmCards=N/M` counts the game's confirm-move cards against the sweep's move ops and `strayCards=K` those on a node no move goes to (any stray card fails the check; each card is logged with its node). The mid-sweep still `04-sweep-running.png` is taken while the game is on a cursor walk; when it never is, it is named for the screen it shows (`04-sweep-<screen>.png`), so the game's own yes/no card for a move's target is never titled a running sweep.
   - `--selftest-sphere-grid=labels --devsave=N --assume-focus --sphere-shots=DIR` (lane B348): opens the Sphere Grid from the field menu, navigates to a multi-unlocked node if needed, verifies no passive floating box appears without pointer hover while explicit pointer hover still displays the tooltip, and captures Remastered and Classic pictures (`01-footer-nofloat-remastered.png`, `02-hover-unlocked-remastered.png`, `03-footer-nofloat-classic.png`, `04-hover-unlocked-classic.png`).
@@ -1194,6 +1199,21 @@ tools/xleft.sh run --timeout 280 -- --devsave=7 --language=en --audio --selftest
   --selftest-timeout=240
 ```
 
+### Soundtrack toggle self-test (`--selftest-soundtrack-toggle`, lane B517)
+
+`--selftest-soundtrack-toggle --devsave=N [--battle=F,G,N]` (`Runtime/SelfTests/SoundtrackToggleTest.cs`) checks the
+Settings › Audio "Soundtrack: Arranged / Original" row and its native switch. The value is the save's
+`g_SaveData + 0x5ec` `soundtrack_type` (0 Arranged, 1 Original); a change writes that exact byte and calls the game's
+own `iMusicRefreshBgmType` (`0x008cc170`) once on the game thread at the frame boundary, the config menu's way
+(`MenuConfig_SetBgmType`). Calling it switches the music playing now: the game's switch (`MUSIC_SWITCH_BGM`, FMOD
+command `0x2e`) selects the other bank and restarts the track. Refused (row greyed, reason in its description) with
+no game, on the title screen, while loading, or during a movie; allowed in the field, in battle and in the Esc menu.
+The native audio log (`FFX_AUDIO_LOG=1`, or `--audio-log` for that run) adds a `ffx-unity: soundtrack bank arranged|original (type N)` line for each
+bank switch, and `ffxu_soundtrack_bank` returns it (`FfxGame.SoundtrackBank()`). The self-test waits for field control
+(or asks for the `--battle` and waits for the battle), switches to the other value and back, logging the save value
+and music bank before and after (`ffx soundtrack-toggle:` lines), then with the game held in the Esc menu on
+Settings › Audio checks that the row reads the save, steps it, and both the save and the bank follow.
+
 ## In the background (lanes B61, B69, B81)
 
 Settings › Display has three rows for background behaviour:
@@ -1333,7 +1353,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
 `--selftest-results-glass --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B50) fights a battle to the results screen and checks the Esc-style backdrop (`PcMenuBackdrop` over `ResultsBackdropCapture`'s pre-fade overworld or battle-end frame):
 
 - `--results-glass-shots=DIR` saves screenshots for Glass, Blur and Dim on the real results screen (plus a staged gear exchange in Remastered, and verifies Classic keeps the sea-glass gradient with `--look=classic`).
-- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
+- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Lane B504: it also writes `panel-alpha.csv` next to them — the results panel's glass fade, content fade, height, the view's frame ring and the backdrop (mode, fades, dim alpha) per frame; the results' filled frame is logged too.
 - `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on x-left with `--exclusive` for GPU times).
 
 `--selftest-results-smooth --devsave=79 --battle=17,0,1 --language=en --assume-focus` (lane B314, `ResultsSmoothSelfTest`) checks that the battle results screen animates every size, row and page change smoothly with `ResultsSizeAnimator` (no single-frame pop larger than 1/8 of a row's height outside an active curve), across both a live battle end and staged member join/leave, dense/tight, gil-counting, spoils-tray, and gear-exchange transitions (works in both Remastered and `--look=classic`):
@@ -1584,8 +1604,8 @@ with what will be skipped and why, without building; `--full` runs every step. T
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
   nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`, `120`
-  for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
-  save 7 and Swordplay in battle 6 on x-left (its three slots), and on x-boss the walk after a load
+  for `menu-open`), waited on by exact PID: on x-left (three hidden slots) the quick camera check
+  (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and Swordplay in battle 6; on x-boss the walk after a load
   (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
   gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
@@ -1602,12 +1622,22 @@ with what will be skipped and why, without building; `--full` runs every step. T
   EditMode test is logged too. A `FAIL`, a crash, a timeout or a run without a `PASS` line there fails the release, and
   the summary says which; with `FFXU_RELEASE_BOX=x-boss` there is no player on x-left to confirm with, so such a
   failure fails the release as before); release runs set `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane
-  players on x-boss while a hold is active. The release fails if any other check fails (or if `menu-open` crashes,
+  players on x-boss while a hold is active. Back on x-left, the late save on developer save 108
+  (`--selftest-save-editor-attributes --devsave=108 --mods --language=en`, lane B490/B500: the bundled save-editor
+  mod's whole slice-2 section — all eighteen characters' stats, the boot rebuild) is the sixth check to launch (4 s
+  apart). It waits for a slot: the smoke check's frees first (16-19 s after its own start, in release-228 and 229),
+  while on x-boss the first free slot is the walk's, about 10-13 s later. The check took 22 s on x-boss headless
+  (`--fresh`; it has not been timed on x-left), so it ends within seconds of the set's end on either box, and a slot
+  wait is tmc's own, not counted against `--timeout`. It needs `--mods`: an automated run loads mods only when asked
+  (`UserSettings.ModsForRun`). The release fails if any other check fails (or if `menu-open` crashes,
   times out, fails an idle heap/GC/UI gate, or fails twice on a quiet x-boss and again in its x-left confirm), or if a
   check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output
-  and player log are kept in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  and player log are kept in `.scratch/release-NNN/`. A check's final state is decided once, in
+  `.scratch/release-NNN/NAME.state`: a check a verdict turned into a WARN (a confirmed timing flake, or a report-only
+  busy/held x-boss) shows `WARN (same short reason)` in the end-of-release table — never the player log's FAIL line —
+  and a real failure stays a FAIL. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
   (`FFXU_RELEASE_BOX_DIR`), removed after a pass. The verdict's unit tests use a stand-in `tools/xleft.sh`, so no box
-  is touched: `bash tools/tests/test_release_menu_open.sh`.
+  is touched: `bash tools/tests/test_release_menu_open.sh` and `bash tools/tests/test_release_checks_table.sh`.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
