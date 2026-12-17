@@ -905,6 +905,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AutoFillStopsAndRefusalsAreNoticesAboutAutoFillNotSweep()
+        {
+            // The player started an Auto-fill: its toast says how far that got, not "Sweep stopped (N lit)".
+            var m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            var driver = new SphereGridDriver();
+            var plan = Auto(m.Board);
+            Assert.That(driver.StartSweep(plan), Is.True);
+            int first = plan.AllLights[0].Node;
+            for (int i = 0; i < 500 && driver.Active && !m.Board.Nodes[first].IsActivatedBy(0); i++) m.TickOnce(driver);
+            Assert.That(m.Board.Nodes[first].IsActivatedBy(0), Is.True, driver.LastNotice);
+            int step = driver.StepIndex;
+            for (int i = 0; i < 60 && driver.Active && driver.StepIndex == step; i++) m.TickOnce(driver);
+            Assert.That(driver.StepIndex, Is.GreaterThan(step), "the op that lit it is counted done: " + driver.LastNotice);
+            driver.StopAutoFill(m.Now);
+            m.Run(driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNotice, Does.StartWith("Auto-fill stopped (1 activated): "), driver.LastNotice);
+
+            // A refusal before anything was done is a failed Auto-fill.
+            m = new FakeSphereGridMachine();
+            BuildLoadBoard(m);
+            driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(Auto(m.Board)), Is.True);
+            m.Board.Spheres[0].Count--;
+            m.Run(driver);
+            Assert.That(driver.LastNotice, Is.EqualTo("Auto-fill failed: Grid changed since Auto-fill preview"));
+        }
+
+        [Test]
         public void PlanSweepRedeemsBasicNodesOnAndAdjacentInForwardOrderAndStrictlySkipsLocks()
         {
             var board = new SphereGridBoard();
