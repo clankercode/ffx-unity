@@ -186,6 +186,14 @@ namespace FFXU.Modding
             0.86f, 0.88f, 0.66f, 0.88f, 0.75f, 0.58f, 0.67f, 0.82f, 0.73f, 0.97f, 0.73f, 0.70f, 0.66f,
         };
 
+        /// <summary>
+        /// Lane B491: the measured advance (em) of a capital A..Z in the bundled Cinzel-Bold.ttf, or NaN for any other
+        /// character. <c>CinzelFontTests</c> reads the font's own <c>hmtx</c> and pins this table to it, so a font swapped
+        /// under the same name, or a retyped table, fails loudly.
+        /// </summary>
+        public static float CinzelMeasuredAdvanceEm(char upper) =>
+            upper >= 'A' && upper <= 'Z' ? CinzelUpperEm[upper - 'A'] : float.NaN;
+
         /// <summary>Cinzel Bold's width of one character in em (measured for A..Z, estimated for the rest).</summary>
         public static float CinzelAdvanceEm(char c)
         {
