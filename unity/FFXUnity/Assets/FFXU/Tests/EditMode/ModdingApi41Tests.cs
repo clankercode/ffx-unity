@@ -91,11 +91,17 @@ namespace FFXU.Tests
             /// <summary>The level name the tracker passed to the last read (lane B506).</summary>
             public string LastLevel = "";
 
-            public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language)
+            public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language, bool keyedByJumpMap = false)
             {
                 LastLevel = level;
+                LastKeyed = keyedByJumpMap;
+                LastKey = map;
                 return Answer(map, level);
             }
+
+            /// <summary>Whether the last read was keyed by the jump map, and the map it was asked for (review B506).</summary>
+            public bool LastKeyed;
+            public int LastKey;
         }
 
         /// <summary>Stands in for the thread: each read waits until the test lets its answer arrive.</summary>
@@ -320,6 +326,61 @@ namespace FFXU.Tests
             tracker.Reset(state);
             Assert.That(thread.Waiting, Is.Zero);
             Assert.That(state.ArenaRegionKnown, Is.False);
+        }
+
+        [Test]
+        public void Api41MapFieldsAreTheRowsOfOneMapNumber()
+        {
+            // rows carry their own map byte (the jump map's numbering); a room's field is every row with that map
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 62), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 7), Is.EqualTo(new[] { 9 }));
+            Assert.That(ArenaRegion.MapFields(Api41Fields, 999), Is.Empty);
+            Assert.That(ArenaRegion.MapFields("not json", 62), Is.Empty);
+            Assert.That(ArenaRegion.MapFields(null, 62), Is.Empty);
+        }
+
+        [Test]
+        public void Api41TheRegionIsKeyedByTheJumpMapNotTheEventMap()
+        {
+            // Review B506 over lane B535: mcfr04's event map is 221 (which keys a woods field the game never
+            // rolls there) while its jump map is 312, the mcfr02 field it actually rolls. The read must be
+            // asked for by 312; the level-name stand-in (event map) settles first, then the jump map replaces it.
+            var state = Api41ArenaState();
+            state.Map = 221;
+            state.Level = "/map/mcfr/mcfr04/";
+            var reader = new Api41Reader();
+            var thread = new Api41Thread();
+            var tracker = new ArenaRegionTracker(thread.Run);
+            const string Game = "game", Mods = "mods", En = "en";
+
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 } };
+            tracker.Read(state, reader, Game, Mods, En, 0, false);
+            Assert.That(thread.Waiting, Is.EqualTo(1), "the stand-in read is asked before control");
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En, 0, false);
+            Assert.That(reader.LastKeyed, Is.False, "the stand-in read is not keyed");
+            Assert.That(reader.LastKey, Is.EqualTo(221), "the stand-in asks by the event map");
+            Assert.That(state.ArenaRegionKnown, Is.True);
+            Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
+
+            // the jump map arrives at control: the stand-in answer is dropped and only the keyed read counts
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 107, 121 } };
+            tracker.Read(state, reader, Game, Mods, En, 312, true);
+            Assert.That(thread.Waiting, Is.EqualTo(1), "a keyed re-read is asked");
+            thread.Answer();
+            tracker.Read(state, reader, Game, Mods, En, 312, true);
+            Assert.That(reader.LastKeyed, Is.True, "the read is keyed by the jump map");
+            Assert.That(reader.LastKey, Is.EqualTo(312), "asked for the jump map, never the event map");
+            Assert.That(state.ArenaRegionArea, Is.EqualTo(2), "mcfr02's fiends, the ones the game rolls in mcfr04");
+            Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 8, 15, 27 }));
+
+            // asked and found no encounter field (a town): known and empty in this room, asked for nothing more
+            state.Map = 999;
+            tracker.Read(state, reader, Game, Mods, En, 0, true);
+            Assert.That(thread.Waiting, Is.Zero, "no read for a room with no encounter field");
+            Assert.That(state.ArenaRegionKnown, Is.True);
+            Assert.That(state.ArenaRegionArea, Is.Zero);
+            Assert.That(state.ArenaRegionRows, Is.Empty);
         }
 
         [Test]

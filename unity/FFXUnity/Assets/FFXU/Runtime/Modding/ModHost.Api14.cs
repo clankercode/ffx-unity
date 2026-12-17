@@ -881,7 +881,20 @@ namespace FFXU.Modding
             try
             {
                 Directory.CreateDirectory(SettingsFolder);
-                File.AppendAllText(to, "window = true\n"); // the file is created when it does not exist yet
+                // the file is created when it does not exist yet; a trailing line without its newline gets one
+                // first, so the migrated key never glues onto the player's last setting
+                string tail = "";
+                if (File.Exists(to))
+                {
+                    var info = new FileInfo(to);
+                    if (info.Length > 0)
+                    {
+                        using var fs = File.OpenRead(to);
+                        fs.Seek(-1, SeekOrigin.End);
+                        if (fs.ReadByte() != '\n') tail = "\n";
+                    }
+                }
+                File.AppendAllText(to, tail + "window = true\n");
                 _services.Log("arena-helper", "capture-helper's Region window migrated to the Arena window", false);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return; }

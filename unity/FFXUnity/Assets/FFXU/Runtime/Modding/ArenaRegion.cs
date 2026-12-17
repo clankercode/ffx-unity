@@ -1,7 +1,10 @@
 // FFXU (lane B473, mods-requests-2): mod API 41 — the arena fiends of the region the room lies in. A room's region
 // comes from its random encounters (the battle fields the enemy editor reads from the game folder) and from the
-// arena's own list (the running game's, once a save is loaded): the Area Conquest area of the lowest arena row among
-// the room's monsters, with every row of that area.
+// arena's own list (the running game's, once a save is loaded): the Area Conquest area holding most of the room's
+// own capturable fiends (lane B506's vote), with every row of that area. The encounters are asked for by the
+// map number the game's own encounter lookup rolls by — the later map in g_SaveData, read through
+// FfxGame.EncounterMaps — never the room's event map number, a different numbering (lane B535's
+// mcfr04: event map 221 keys a woods field the game never rolls there; its jump map 312 is the one it does).
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -65,6 +68,31 @@ namespace FFXU.Modding
                 }
                 if (found.Count > 0) return found.ToArray();
                 return CurrentFields(fieldsJson);
+            }
+            catch (Exception e) when (Bad(e)) { return None; }
+        }
+
+        /// <summary>
+        /// The battle fields of one map number: every btl.bin row whose own <c>map</c> byte is it (the real game's
+        /// numbering, the one the encounter lookup rolls by), in the table's order; empty when the JSON does not say.
+        /// This is the read the living game asks for (review B506): the level-name match cannot see rooms the game
+        /// rolls from a neighbour's field (mcfr04 rolls mcfr02's field 312), while the jump map is literally the
+        /// number the game looks its encounters up by, so a room with encounters always finds its field.
+        /// </summary>
+        public static int[] MapFields(string? fieldsJson, int map)
+        {
+            try
+            {
+                if (fieldsJson is null || JObject.Parse(fieldsJson)["rows"] is not JArray rows) return None;
+                var found = new List<int>();
+                foreach (JToken? t in rows)
+                {
+                    if (t is not JObject row || !(row["map"] is JValue m) || m.Type != JTokenType.Integer) continue;
+                    if ((int)Number(m) != map) continue;
+                    if (!(row["id"] is JValue i) || i.Type != JTokenType.Integer) continue;
+                    found.Add((int)Number(i));
+                }
+                return found.ToArray();
             }
             catch (Exception e) when (Bad(e)) { return None; }
         }
@@ -261,15 +289,20 @@ namespace FFXU.Modding
     {
         public interface IReader
         {
-            /// <summary>Reads the room's random encounters; <paramref name="level"/> is the room's level name
-            /// (the btl.bin field key's front — lane B506).</summary>
-            ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language);
+            /// <summary>Reads the room's random encounters. <paramref name="map"/> is the map number the game's own
+            /// encounter lookup rolls by in this room (the later map in g_SaveData; lane B535), never the room's
+            /// event map number. While that number was not read yet the read is asked for by the room's event map
+            /// and <paramref name="keyedByJumpMap"/> is false, so <paramref name="level"/> (the
+            /// room's level name, lane B506's name-front match) stands in, so the region still settles before the
+            /// player is handed control; once the lookup has been asked and found no field for this room the tracker
+            /// settles the room known and empty without asking (a town, a boss room).</summary>
+            ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language, bool keyedByJumpMap = false);
         }
 
         private readonly Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>> _run;
         private readonly List<int> _rows = new List<int>();
         private Task<ArenaRegionRead>? _task;
-        private int _roomMap = -1;
+        private int _roomMap = -1, _roomKey;
         private bool _roomKnown, _tried, _pending;
         private int[] _monsters = new int[0];
         private IDictionary<int, string>? _names;
@@ -297,7 +330,17 @@ namespace FFXU.Modding
         }
 
         /// <summary>Brings <paramref name="state"/>'s region up to date for its map. Call it every game update.</summary>
-        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language)
+        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language) =>
+            Read(state, reader, gameDir, modsDir, language, 0, false);
+
+        /// <summary>
+        /// <paramref name="encounterMap"/> is the map number the game's encounter lookup rolls by in this room
+        /// (review B506 over lane B535's finding), once the runtime read it; 0 = not read yet this room, and the
+        /// level-name read stands in. <paramref name="encounterMapKnown"/> says the runtime already asked and
+        /// found no encounter field here: the room settles known and empty and asks for nothing more. Once a
+        /// jump-map read has landed the level-name answer (if any) is dropped, never mixed in.
+        /// </summary>
+        public void Read(ModState state, IReader reader, string gameDir, string modsDir, string language, int encounterMap, bool encounterMapKnown)
         {
             int map = state.Map;
             if (map != _roomMap)
@@ -305,6 +348,7 @@ namespace FFXU.Modding
                 // another room: the old room's region is not this one's, and its answer (if still on its way) is not either
                 _task = null;
                 _roomMap = map;
+                _roomKey = 0;
                 _roomKnown = false;
                 _tried = false;
                 _monsters = new int[0];
@@ -313,17 +357,48 @@ namespace FFXU.Modding
                 _help = null;
                 _helpUsed = null;
             }
+            if (_roomKey == 0 && encounterMap > 0)
+            {
+                // the room's encounter map arrived: a level-name answer is no longer this room's answer. A
+                // stand-in read still in flight is dropped (its Map is the event map, never the jump map, so
+                // the acceptance below refuses it anyway); an already-landed stand-in region is replaced by
+                // re-asking keyed, so the room the game actually rolls in is the one shown.
+                _roomKey = encounterMap;
+                _task = null;
+                _tried = false;
+                _roomKnown = false;
+                _monsters = new int[0];
+                _names = null;
+            }
             if (map > 0 && !_roomKnown && !_tried && _task == null)
             {
-                _tried = true;
                 string level = state.Level;
-                try { _task = _run(() => reader.Read(map, level, gameDir, modsDir, language)); Observe(_task); }
-                catch (Exception) { _task = null; } // the read could not be started: unknown in this room
+                if (encounterMapKnown && _roomKey <= 0)
+                {
+                    // checked, and no encounter field in this room: known, empty, asked for nothing
+                    _roomKey = -1;
+                    _tried = true;
+                    _roomKnown = true;
+                    _monsters = new int[0];
+                    _names = null;
+                }
+                else
+                {
+                    _tried = true;
+                    // The read is asked for by the room's encounter (jump) map when the runtime read it — the
+                    // number the game's own encounter lookup rolls by — and by the room's level name before that
+                    // (state.Level, captured here). Before control arrives the jump map is unknown, so the
+                    // level-name stand-in settles the region first; when the jump map arrives mid-room the
+                    // stand-in answer is dropped and only the keyed read counts (see _roomKey above).
+                    int key = _roomKey > 0 ? _roomKey : map;
+                    try { _task = _run(() => reader.Read(key, level, gameDir, modsDir, language, _roomKey > 0)); Observe(_task); }
+                    catch (Exception) { _task = null; } // the read could not be started: unknown in this room
+                }
             }
             if (_task is { IsCompleted: true } task)
             {
                 _task = null;
-                if (task.Status == TaskStatus.RanToCompletion && task.Result is { Ok: true } read && read.Map == map)
+                if (task.Status == TaskStatus.RanToCompletion && task.Result is { Ok: true } read && read.Map == (_roomKey > 0 ? _roomKey : map))
                 {
                     _roomKnown = true;
                     _monsters = read.Monsters ?? new int[0];
@@ -417,6 +492,7 @@ namespace FFXU.Modding
             if (_roomMap < 0 && _task == null && !state.ArenaRegionKnown && state.ArenaRegionRows.Count == 0 && state.ArenaRegionNames.Count == 0) return;
             _task = null;
             _roomMap = -1;
+            _roomKey = 0;
             _roomKnown = false;
             _tried = false;
             _monsters = new int[0];
@@ -479,19 +555,37 @@ namespace FFXU.Modding
         private Dictionary<int, string>? _names;
         private string? _namesLanguage;
 
-        public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language)
+        /// <summary><paramref name="keyedByJumpMap"/>: <paramref name="map"/> is the number the game's encounter
+        /// lookup rolls by in this room (the tracker keyed the read), so the fields are that map's btl.bin rows.
+        /// Without it the read is the pre-control stand-in: the level name's front (lane B506), or with no level
+        /// the old map-byte <c>current_fields</c> read (a stubbed editor, tests).</summary>
+        public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language, bool keyedByJumpMap = false)
         {
             var read = new ArenaRegionRead { Map = map };
             try
             {
                 var monsters = new SortedSet<int>();
-                // Lane B506 root-cause fix: btl.bin keys its fields by the PS2 field name (the level name's front),
-                // not by the game's room id — the map byte only ever matched towns' coincidences. With a level name
-                // the room's fields come from the name match (the whole table, so towns get none); without one the
-                // old map-byte read stands (a stubbed editor, tests).
-                int[] fields = string.IsNullOrWhiteSpace(level)
-                    ? ArenaRegion.CurrentFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, map))
-                    : ArenaRegion.LevelFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, -1), level);
+                // Which fields this room rolls, in order of authority (review B506):
+                // 1. the map number the game's own encounter lookup rolls by (map != 0 here means the tracker
+                //    keyed the read by it): its btl.bin rows, by their own map byte. This is the game's literal
+                //    lookup number, so a room with encounters always finds its field — mcfr04 rolls mcfr02's
+                //    (jump map 312 = the mcfr02 field), which no name match can see from mcfr04's level.
+                // 2. before control hands that number over, the level name's front (lane B506): btl.bin's rows are
+                //    keyed by the PS2 field name, not by the game's room ids. Towns and other no-row levels get
+                //    none, because the whole table is read with an empty current set (editor -1).
+                // 3. with no level (a stubbed editor, tests): the old map-byte current_fields read.
+                // The event map number is never asked for: it is a different numbering that only ever matched
+                // towns' coincidences and one wrong woods field.
+                // The event map number is never the keyed lookup: it is a different numbering whose only hits were towns'
+                // coincidences and one wrong woods field (mcfr04's event map 221 keys kino01, which the game
+                // never rolls there). A keyed read asks by the jump map outright — the game's literal lookup
+                // number, so a room with encounters always finds its field (mcfr04 rolls mcfr02's field 312,
+                // which no level-name match can see from mcfr04's level).
+                int[] fields = keyedByJumpMap
+                    ? ArenaRegion.MapFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, -1), map)
+                    : string.IsNullOrWhiteSpace(level)
+                        ? ArenaRegion.CurrentFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, map))
+                        : ArenaRegion.LevelFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, -1), level);
                 foreach (int field in fields)
                     foreach (int id in ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir, modsDir, language, field))) monsters.Add(id);
                 var found = new int[monsters.Count];
