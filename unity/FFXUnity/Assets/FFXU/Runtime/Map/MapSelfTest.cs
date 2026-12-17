@@ -982,11 +982,13 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// Lane B501 (map-fog-walls): <c>--map-fog-walls=DIR</c> in a fogged room. Takes the minimap and the room map
         /// at the default tilt, at the steepest tilt (24°, plus a second yaw there), and top-down (88°) in both looks;
-        /// and runs the fog census at the steepest and top-down tilts: a census pass draws every room fragment and
-        /// marks the unrevealed ones magenta, then the normal render must hide all of those pixels behind the fog
-        /// volume (a nearer fog surface, or any nearer geometry). The visible share must be 0.
+        /// and runs the fog census at the steepest and top-down tilts, both directions: a census pass draws every
+        /// room fragment and marks the unrevealed ones magenta, then the normal render must hide all of those
+        /// pixels behind the fog volume (leaks, limit 0), and every revealed fragment the baseline drew must still
+        /// show at least half strength in the normal render (hidden, limit 0) — the corridor under YOU must
+        /// survive the fog volume.
         /// </summary>
-        private sealed class CensusResult { public int Baseline, Leaks; public string? SaveMask; }
+        private sealed class CensusResult { public int Baseline, Leaks, Revealed, Hidden; public string? SaveMask; }
 
         private IEnumerator FogWalls(MapView map, GameHost host, string dir, Func<bool> late)
         {
@@ -1005,9 +1007,11 @@ namespace FFXU.Runtime.RoomMap
             };
             bool ok = true;
             var censusNotes = new StringBuilder();
-            // the brief's target is 0: every unrevealed-geometry pixel must be behind the fog volume (no AA margin —
-            // the census pixel sets come from the same targets, so edges line up exactly)
+            // the brief's target is 0 in both directions: every unrevealed-geometry pixel must be behind the fog
+            // volume, and every revealed fragment must still show (no AA margin — the census pixel sets come from
+            // the same targets, so edges line up exactly)
             const int LeakLimit = 0;
+            const int HiddenLimit = 0;
             var failed = new List<string>();
             foreach (bool classic in new[] { false, true })
             {
@@ -1031,17 +1035,18 @@ namespace FFXU.Runtime.RoomMap
                     var census = new CensusResult { SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png" };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
-                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit}");
-                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}");
+                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit}");
+                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}");
                     if (census.Baseline <= 0) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} no census baseline"); }
                     else if (census.Leaks > LeakLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} leaks={census.Leaks}/{census.Baseline} (share {share:F4})"); }
+                    else if (census.Hidden > HiddenLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} hidden={census.Hidden}/{census.Revealed} revealed fragments covered by the fog volume"); }
                 }
                 map.ForcedProgress = null;
                 for (int k = 0; k < 4; k++) yield return null;
             }
             Looks.LiveLook.Set(false, "fog-walls");
             map.PollFog(game);
-            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limit={LeakLimit}"
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit}"
                 + (failed.Count > 0 ? " FAILED: " + string.Join("; ", failed) : $"; pictures in {dir}"));
         }
 
@@ -1062,6 +1067,15 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
+        /// The opposite census direction, testable: a baseline fragment that is REVEALED (non-magenta, finite aux
+        /// depth — the corridor under YOU, not the dark background) must still show at least half strength in the
+        /// normal render. The aux w is the winning fragment's own visibility ((1-fade) · fogVis): the fog volume
+        /// writes -1 there, so anything that painted over revealed ground reads below .5. This is the census gap
+        /// that let B501's wall faces bury the revealed corridor without a single leak.
+        /// </summary>
+        internal static bool CensusShows(float fogAlpha) => fogAlpha >= .5f;
+
+        /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)
         /// gives the visible unrevealed-geometry pixels and their depths; the normal render must then show something
         /// nearer at every one of those pixels (the fog volume, or geometry in front of it). Both passes read the same
@@ -1070,6 +1084,7 @@ namespace FFXU.Runtime.RoomMap
         private IEnumerator FogCensus(MapView map, CensusResult result, Func<bool> late)
         {
             result.Baseline = result.Leaks = 0;
+            result.Revealed = result.Hidden = 0;
             var renderer = map.RendererForChecks;
             if (renderer == null || !renderer.FogPassActive) yield break;
             renderer.FogCensus = true;
@@ -1093,11 +1108,25 @@ namespace FFXU.Runtime.RoomMap
                 var a1 = auxNow.GetPixels();
                 Color32[]? mask = result.SaveMask != null ? new Color32[px.Length] : null;
                 List<int>? leakIdx = null; // only on the first leak, so the passing path allocates nothing
-                int baseline = 0, leaks = 0;
+                int baseline = 0, leaks = 0, revealed = 0, hidden = 0;
                 for (int i = 0; i < px.Length; i++)
                 {
                     var c = px[i];
-                    if (c.r < 200 || c.g > 60 || c.b < 200) continue;
+                    if (c.r < 200 || c.g > 60 || c.b < 200)
+                    {
+                        // not census-marked: a revealed fragment if it has a finite depth (the aux clear writes
+                        // 60000), i.e. the corridor under YOU — it must still show at least half strength
+                        if (a0[i].b < 50000)
+                        {
+                            revealed++;
+                            if (!CensusShows(a1[i].a))
+                            {
+                                hidden++;
+                                if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
+                            }
+                        }
+                        continue;
+                    }
                     baseline++;
                     float d0 = a0[i].b; // the aux z (view depth) in the Colour's blue, the aux w in its alpha
                     if (CensusLeaks(a1[i].a, a1[i].b, d0))
@@ -1255,6 +1284,8 @@ namespace FFXU.Runtime.RoomMap
                 }
                 result.Baseline = baseline;
                 result.Leaks = leaks;
+                result.Revealed = revealed;
+                result.Hidden = hidden;
                 if (mask != null && leaks > 0)
                 {
                     var mtex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)
