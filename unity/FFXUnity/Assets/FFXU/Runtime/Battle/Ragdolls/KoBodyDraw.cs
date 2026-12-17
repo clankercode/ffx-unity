@@ -35,6 +35,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
             onField || aeonNow || updatesSinceAeon <= HandOffGrace;
 
         /// <summary>
+        /// One update of one lying body's hold (stub: today's rule, <see cref="Held"/> with its own count of updates).
+        /// </summary>
+        internal static bool Hold(bool onField, bool aeonNow, ref KoBodyHold hold)
+        {
+            if (aeonNow) { hold.Seen = true; hold.Since = 0; }
+            else if (hold.Seen && hold.Since < uint.MaxValue) hold.Since++;
+            hold.Held = Held(onField, aeonNow, hold.Seen ? hold.Since : uint.MaxValue);
+            return hold.Held;
+        }
+
+        /// <summary>
         /// How opaque a body is drawn: <paramref name="game"/> the game's actor alpha, <paramref name="vfx"/> the game's
         /// own dissolve of it (1 none), <paramref name="forced"/> a fallback death fade (-1 none). A held body ignores the
         /// game's alpha (the party's fade for an aeon) and keeps the other two; one not held takes the lowest of all.
@@ -84,5 +95,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// stood, by the bodies).
         /// </summary>
         internal static bool Splashes(bool aeonActs, int value, bool onAeon) => aeonActs || onAeon || value >= 1000;
+    }
+
+    /// <summary>Lane B519: one lying body's hold from update to update (<see cref="KoBodyDraw.Hold"/>).</summary>
+    internal struct KoBodyHold
+    {
+        /// <summary>Whether the body was held last update.</summary>
+        public bool Held;
+        public bool Seen;
+        public uint Since;
     }
 }
