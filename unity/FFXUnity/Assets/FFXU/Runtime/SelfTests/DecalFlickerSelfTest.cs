@@ -19,7 +19,7 @@
 //                                           pans ±degrees and dollies ±units around that pose, counting flicker
 //                                           only inside the glyph's own pixels and its overhang pixels
 //   --flicker-eye=x,y,z                     the owner camera's eye, Unity scene space
-//                                           (default -566.6,-292.4,496.8 for owner)
+//                                           (default -566.6,-292.4,496.8 for owner and third)
 //   --flicker-rot=x,y,z                     the owner camera's euler degrees (default 24.2,269.3,0)
 //   --flicker-fovy=F                        the owner camera's vertical fov, degrees (default 31)
 //   --flicker-pan=F                         the owner pan half-span, degrees (default 3)
@@ -48,6 +48,8 @@
 // to the nearest scenery ray hit, and whether either sits inside the near plane) and full frames to DIR/shots. It
 // passes only when every clip counted the frames it asked for — a clip the deadline or a camera-mode wait cut
 // short is a FAIL, never a PASS over 1-frame numbers (B503: the omeg00 runs ate a 240 s deadline and still said PASS).
+// Review 2026-12-17: a FAIL is final (no PASS line follows one), a run that counted no clip cannot PASS, and in third
+// mode every captured frame must be drawn from the orbit the probe poses (PinnedPoseVerdict).
 #nullable enable
 using System;
 using System.Collections;
@@ -155,6 +157,14 @@ namespace FFXU.Runtime
 
         private void Start() { _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 300); StartCoroutine(Run()); }
 
+        private void OnDestroy()
+        {
+            // review 2026-12-17: the player can be stopped or torn down with a probe half done; the two hooks are
+            // process-wide state and are not this object's to keep
+            EffectDrawView.TestHide = false;
+            if (CameraModes.Instance is { } modes) modes.PinOrbitForTest = false;
+        }
+
         private static bool Settled(GameHost host)
         {
             var s = host.View.Current;
@@ -241,6 +251,22 @@ namespace FFXU.Runtime
         {
             var modes = CameraModes.Instance;
             if (modes == null) { Fail("no camera modes"); yield break; }
+            modes.PinOrbitForTest = true;
+            try { yield return ThirdClipPinned(modes); }
+            finally
+            {
+                // review 2026-12-17: every way out — a FAIL, the end of the clips, an exception thrown inside — leaves
+                // the hooks off and gives the room back the game's view. Before, the FAILs after the pin and any
+                // exception left the pin set, and an exception between the two TestHide lines left it set for good.
+                modes.PinOrbitForTest = false;
+                EffectDrawView.TestHide = false;
+                _discMask = false;
+                modes.Ask(CameraMode.Game); // give the room back the game's view
+            }
+        }
+
+        private IEnumerator ThirdClipPinned(CameraModes modes)
+        {
             modes.Ask(CameraMode.Third);
             double until = Time.realtimeSinceStartupAsDouble + 30;
             while (!Late() && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < until) yield return null;
@@ -261,7 +287,7 @@ namespace FFXU.Runtime
             // follow step drifts the pivot back to the leader every LateUpdate, so every loop below re-poses it.
             var ownerDir = Quaternion.Euler(_ownerRot) * Vector3.forward;
             float pitch0 = _ownerRot.x, yaw0 = _ownerRot.y, boomGuess = 9.5f;
-            modes.PinOrbitForTest = true; // the boom exactly where posed: no follow drift, no scenery clamps
+            // the pin is on (ThirdClip): the boom exactly where posed — no follow drift, no scenery clamps
             for (int k = 0; k < 3 && !Late(); k++)
             {
                 modes.PlaceOrbitForTest(_eye + ownerDir * boomGuess, yaw0, pitch0);
@@ -283,6 +309,7 @@ namespace FFXU.Runtime
             // one-shot settle fade is over ~1 s after the warp, the boom needs longer), so the glyph's own
             // pixels are too dim for the teal test — verify geometrically instead and log the crop's
             // brightness so a mis-aim (empty rock/corridor crop) is still visible in the log.
+            yield return new WaitForEndOfFrame(); // read the frame just rendered, as every other grab does (review)
             var (vx, vw, vh) = GrabFrame();
             if (vx == null) { Fail("third verify grab failed"); yield break; }
             _screenW = vw; _screenH = vh;
@@ -302,14 +329,23 @@ namespace FFXU.Runtime
             // the effect draws held back for one frame: the mean |diff| inside the glyph's disc is the
             // decal's contrast against the wall — below the 8/255 flicker threshold a depth fight
             // between the decal and the wall is invisible to this run, and the zero is "cannot see".
+            // Review 2026-12-17: both frames are read after their own frame rendered (WaitForEndOfFrame, as every other
+            // grab here). The "hidden" one used to be read in the next frame's coroutine phase, before that frame's
+            // LateUpdate and render: what the back buffer holds there is the graphics API's to say (a flip model hands
+            // back the buffer of two frames ago), so "pixel-identical" did not prove the glyph is not an effect draw.
+            yield return new WaitForEndOfFrame();
             var (onPx, ow, oh) = GrabFrame();
-            modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+            int atOneParts = EffectsRuntime.Instance?.Draw?.AtOnePartCountForTest ?? 0;
+            Color32[]? offPx = null;
             EffectDrawView.TestHide = true;
-            yield return null; // the next frame renders with every effect draw held back, camera un-moved
-            modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
-            var (offPx, _, _) = GrabFrame();
-            EffectDrawView.TestHide = false;
-            yield return null; // normal drawing resumes before the clips start
+            try
+            {
+                yield return new WaitForEndOfFrame(); // this frame rendered with every effect draw held back, camera un-moved
+                modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+                (offPx, _, _) = GrabFrame();
+            }
+            finally { EffectDrawView.TestHide = false; }
+            yield return new WaitForEndOfFrame(); // normal drawing resumes before the clips start
             if (onPx != null && offPx != null && onPx.Length == offPx.Length && ow == vw && oh == vh)
             {
                 var tr = cam.transform;
@@ -327,9 +363,14 @@ namespace FFXU.Runtime
                     if (!InDisc(x + .5f - dcx, y + .5f - dcy, da, db)) continue;
                     psum += d; pn++; if (d > 4) pmoves++;
                 }
+                // the whole-frame count is the probe's own control (review 2026-12-17): when the hide changed no pixel
+                // anywhere it is not shown to have reached the two frames compared, and the disc figure proves nothing
                 if (pn > 0)
                     Log(FormattableString.Invariant(
-                        $"contrast decal-on vs decal-hidden: disc mean {psum / pn:F2}/255, {pmoves} px over 4 in disc, whole frame {anymoves} px over 4 (flicker threshold 8/255)"));
+                        $"contrast decal-on vs decal-hidden: disc mean {psum / pn:F2}/255, {pmoves} px over 4 in disc, whole frame {anymoves} px over 4 (flicker threshold 8/255)"
+                        + (anymoves == 0 ? " - inconclusive: the hide changed no pixel anywhere, so it is not shown to have reached these frames"
+                            : " - the hide changed pixels elsewhere in the frame, so it did reach them")
+                        + (atOneParts > 0 ? $" - {atOneParts} always-at-x1 parts draw outside the effect loop and are not held back" : "")));
             }
 
             var rows = new StringBuilder();
@@ -376,8 +417,6 @@ namespace FFXU.Runtime
                 }
             }
             _discMask = false;
-            modes.PinOrbitForTest = false;
-            modes.Ask(CameraMode.Game); // give the room back the game's view
             File.WriteAllText(Path.Combine(_dir, "third.tsv"), rows.ToString());
         }
 
@@ -470,9 +509,13 @@ namespace FFXU.Runtime
             // held back for one frame (the wall alone; the room and camera are static), mean |diff|
             // inside the glyph mask. Below the 8/255 flicker threshold zeros here are "cannot see".
             EffectDrawView.TestHide = true;
-            yield return new WaitForEndOfFrame();
-            var (hpx, hw, hh) = GrabFrame();
-            EffectDrawView.TestHide = false;
+            Color32[]? hpx; int hw, hh;
+            try
+            {
+                yield return new WaitForEndOfFrame();
+                (hpx, hw, hh) = GrabFrame();
+            }
+            finally { EffectDrawView.TestHide = false; } // review 2026-12-17: a failed grab or an exception never leaves it on
             yield return new WaitForEndOfFrame();
             if (hpx != null && hw == w && hh == h && hpx.Length == px.Length)
             {
@@ -519,9 +562,13 @@ namespace FFXU.Runtime
                 var r = cands[ci];
                 var prev = new List<(Renderer R, bool E)>();
                 foreach (var o in all) { prev.Add((o, o.enabled)); o.enabled = o == r; }
-                yield return new WaitForEndOfFrame();
-                var (spx, sw, sh) = GrabFrame();
-                foreach (var (o, e) in prev) o.enabled = e;
+                Color32[]? spx; int sw, sh;
+                try
+                {
+                    yield return new WaitForEndOfFrame();
+                    (spx, sw, sh) = GrabFrame();
+                }
+                finally { foreach (var (o, e) in prev) o.enabled = e; } // every renderer back, whatever happens to the grab
                 yield return new WaitForEndOfFrame();
                 if (spx == null) continue;
                 int cy = CountGlyph(spx, sw, sh);
@@ -597,16 +644,25 @@ namespace FFXU.Runtime
             if (game == null) { Fail("no FfxGame for the pulse measurement"); yield break; }
             var fallback = (MinX: minX, MinY: minY, MaxX: maxX, MaxY: maxY, Cells: cells);
             var pulses = new StringBuilder();
-            foreach (var (name, classic, speed) in new[] { ("rem1", false, 1.0), ("rem2", false, 2.0), ("cla1", true, 1.0), ("cla2", true, 2.0) })
+            bool lookBefore = LiveLook.Classic;
+            try
             {
-                if (LiveLook.Classic != classic && !LiveLook.Set(classic, "decal-flicker pulse"))
-                { Fail($"cannot switch the look to {(classic ? "Classic" : "Remastered")} for the pulse measurement"); yield break; }
-                if (Math.Abs(game.Speed - speed) > 1e-4) game.SetSpeed(speed);
-                for (int i = 0; i < 45 && !Late(); i++) yield return new WaitForEndOfFrame();
-                yield return PulsePhase(name, speed, fallback, pulseRows, pulses);
+                foreach (var (name, classic, speed) in new[] { ("rem1", false, 1.0), ("rem2", false, 2.0), ("cla1", true, 1.0), ("cla2", true, 2.0) })
+                {
+                    if (LiveLook.Classic != classic && !LiveLook.Set(classic, "decal-flicker pulse"))
+                    { Fail($"cannot switch the look to {(classic ? "Classic" : "Remastered")} for the pulse measurement"); yield break; }
+                    if (Math.Abs(game.Speed - speed) > 1e-4) game.SetSpeed(speed);
+                    for (int i = 0; i < 45 && !Late(); i++) yield return new WaitForEndOfFrame();
+                    yield return PulsePhase(name, speed, fallback, pulseRows, pulses);
+                }
             }
-            if (LiveLook.Classic) LiveLook.Set(false, "decal-flicker pulse restore");
-            if (Math.Abs(game.Speed - _speed) > 1e-4) game.SetSpeed(_speed); // back to the clip's speed (the owner played ×2)
+            finally
+            {
+                // review 2026-12-17: the look and the speed go back on every way out — and to the look the run had, which
+                // need not be Remastered (the old line always left it Remastered)
+                if (LiveLook.Classic != lookBefore) LiveLook.Set(lookBefore, "decal-flicker pulse restore");
+                if (Math.Abs(game.Speed - _speed) > 1e-4) game.SetSpeed(_speed); // back to the clip's speed (the owner played ×2)
+            }
             File.WriteAllText(Path.Combine(_dir, "pulse.tsv"), string.Join("\n", pulseRows) + "\n");
             Log(pulses.ToString().TrimEnd());
 
