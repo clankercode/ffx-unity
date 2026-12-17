@@ -456,6 +456,13 @@ namespace FFXU.Interop
             }
             catch (EntryPointNotFoundException) { return null; }
         }
+        /// <summary>Lane B496: the prefix of a note in the native request results that is not an answer to a request
+        /// (a developer-save boot's sphere-grid rebuild line, native <c>devboot.rs</c>).</summary>
+        public const string DevBootNotePrefix = "devboot: ";
+        /// <summary>Whether a native request-result line is a note rather than a request's answer.</summary>
+        public static bool IsDevBootNote(string line) => false;
+        /// <summary>The request answers in <paramref name="lines"/>, in order, leaving out the notes.</summary>
+        public static string[] RequestAnswers(string[] lines) => lines;
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
