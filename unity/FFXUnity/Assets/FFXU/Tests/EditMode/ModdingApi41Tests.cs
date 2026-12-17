@@ -155,6 +155,7 @@ namespace FFXU.Tests
             Assert.That(ArenaRegion.LevelFields(Rows, "mihn0400"), Is.EqualTo(new[] { 42 }));
             Assert.That(ArenaRegion.LevelFields(Rows, "MIHN0400"), Is.EqualTo(new[] { 42 }), "the names are ascii");
             Assert.That(ArenaRegion.LevelFields(Rows, "World/mihn0000"), Is.EqualTo(new[] { 41 }), "the name after any path");
+            Assert.That(ArenaRegion.LevelFields(Rows, "/map/mihn/mihn04/"), Is.EqualTo(new[] { 42 }), "trailing separators go before the split");
             Assert.That(ArenaRegion.LevelFields(Api41Fields, "kilika1000"), Is.EqualTo(new[] { 41 }), "kilika1's front matches, kilika2's does not");
 
             // a level that names no row (a town) or is too short for a row's name: the map-byte read stands behind it

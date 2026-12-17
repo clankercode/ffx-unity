@@ -48,8 +48,9 @@ namespace FFXU.Modding
             {
                 if (string.IsNullOrWhiteSpace(level)) return CurrentFields(fieldsJson);
                 if (fieldsJson is null || JObject.Parse(fieldsJson)["rows"] is not JArray rows) return None;
-                // the level name's front, as btl.bin stores it (lowercase ASCII, sometimes shorter than the level)
-                string name = level.Trim();
+                // the level name's front, as btl.bin stores it (lowercase ASCII, sometimes shorter than the level);
+                // the name carries trailing separators ('/map/mihn/mihn05/'), so they go before the split
+                string name = level.Trim().TrimEnd(PathSeparators);
                 int slash = name.LastIndexOfAny(PathSeparators);
                 if (slash >= 0) name = name.Substring(slash + 1);
                 var found = new List<int>();
