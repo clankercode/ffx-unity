@@ -3,6 +3,7 @@
     "rootNamespace": "FFXU.Modding",
     "references": [
         "FFXU.Api",
+        "FFXU.Gd",
         "FFXU.Interop",
         "FFXU.Runtime",
         "MoonSharp.Interpreter",

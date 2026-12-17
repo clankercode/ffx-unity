@@ -1,0 +1,164 @@
+// FFXU (lane B524, auto-run-until): mod API 51 — `ffxu.loop`, a field auto-run circle one mod drives
+// (`start([spec])`, `stop()`, `state()`), and the `loop_changed` event. The host owns the single run
+// (which mod, which radius) and its gates; the driver (FieldLoopDriver, in FFXU.Modding) does the
+// walking. A battle pauses a run (it resumes after); a menu, a cutscene, losing player control or a
+// room change ends it. Stopping because a Lua-side condition is met (or F4 went off) is the mod's own
+// job, via stop() from its event handlers.
+using System;
+using MoonSharp.Interpreter;
+
+namespace FFXU.Modding
+{
+    public sealed partial class ModHost
+    {
+        /// <summary>The smallest circle a mod may ask for (world units); smaller asks are raised to it.</summary>
+        public const double MinLoopRadius = 20;
+        /// <summary>The largest circle a mod may ask for (world units); larger asks are lowered to it.</summary>
+        public const double MaxLoopRadius = 120;
+        /// <summary>The circle when a mod gives no radius.</summary>
+        public const double DefaultLoopRadius = 60;
+
+        private string _loopOwner;
+        private double _loopRadius;
+
+        /// <summary>The mod id driving the field loop, or null when no loop runs.</summary>
+        public string LoopOwner => _loopOwner;
+        /// <summary>Whether some mod's field loop is running (a battle pauses it; it is still running).</summary>
+        public bool LoopActive => _loopOwner != null;
+        /// <summary>The asked-for radius of the running loop (world units), 0 while none runs.</summary>
+        public double LoopRadius => _loopOwner != null ? _loopRadius : 0;
+
+        private void Api51(Mod m, Table ffxu)
+        {
+            var loop = new Table(m.Script);
+            loop.Set("start", DynValue.NewCallback((c, a) => LoopStart(m, a), "start"));
+            loop.Set("stop", DynValue.NewCallback((c, a) => LoopStop(m), "stop"));
+            loop.Set("state", DynValue.NewCallback((c, a) => LoopReadState(m), "state"));
+            ffxu.Set("loop", ReadOnly(m, loop, "ffxu.loop"));
+        }
+
+        private DynValue LoopStart(Mod m, CallbackArguments a)
+        {
+            m.Budget.Charge(4);
+            if (_loopOwner != null && !string.Equals(_loopOwner, m.Id, StringComparison.Ordinal))
+                return Answer(_loopOwner + " is running the loop");
+            var s = _state;
+            if (s.Battle) return Answer("in battle");
+            if (s.Menu || s.Paused || s.Movie) return Answer("a menu or cutscene is open");
+            if (!s.Control || !s.HasLeader) return Answer("no player control");
+            double radius = DefaultLoopRadius;
+            if (a.Count > 0 && a[0].Type == DataType.Table)
+            {
+                var given = a[0].Table.Get("radius");
+                if (given.Type == DataType.Number) radius = given.Number;
+            }
+            if (double.IsNaN(radius) || double.IsInfinity(radius)) radius = DefaultLoopRadius;
+            if (radius < MinLoopRadius) radius = MinLoopRadius;
+            if (radius > MaxLoopRadius) radius = MaxLoopRadius;
+            string previous = _loopOwner;
+            _loopOwner = m.Id;
+            _loopRadius = radius;
+            if (previous == null) FireLoopChanged(true, "started");
+            return DynValue.True;
+        }
+
+        private DynValue LoopStop(Mod m)
+        {
+            m.Budget.Charge(4);
+            if (_loopOwner == null) return DynValue.True;
+            if (!string.Equals(_loopOwner, m.Id, StringComparison.Ordinal))
+                return Answer("the loop is not yours to stop (" + _loopOwner + " is running it)");
+            EndLoop("stopped");
+            return DynValue.True;
+        }
+
+        private DynValue LoopReadState(Mod m)
+        {
+            m.Budget.Charge(2);
+            var t = new Table(m.Script);
+            t.Set("running", _loopOwner != null ? DynValue.True : DynValue.False);
+            t.Set("owner", _loopOwner == null ? DynValue.Nil : DynValue.NewString(_loopOwner));
+            t.Set("radius", DynValue.NewNumber(_loopOwner != null ? _loopRadius : 0));
+            return DynValue.NewTable(t);
+        }
+
+        /// <summary>Ends the run and tells every mod that handles it (only on a real transition).</summary>
+        private void EndLoop(string why)
+        {
+            if (_loopOwner == null) return;
+            _loopOwner = null;
+            _loopRadius = 0;
+            FireLoopChanged(false, why);
+        }
+
+        // A start/stop called from a mod's own handler is inside that mod's budgeted call; firing the
+        // event there would reset its budget (Ask() Begins anew). Transitions are queued and drained
+        // from PollLoop (once a frame, outside any mod call) or, in the tests, by the next Fire.
+        private bool _loopEventPending;
+        private bool _loopEventOn;
+        private string _loopEventWhy;
+
+        private void FireLoopChanged(bool on, string why)
+        {
+            _loopEventPending = true;
+            _loopEventOn = on;
+            _loopEventWhy = why;
+        }
+
+        /// <summary>Fires a queued <c>loop_changed</c>, when one is owed. Called each frame by PollLoop.</summary>
+        private void DrainLoopEvent()
+        {
+            if (!_loopEventPending) return;
+            _loopEventPending = false;
+            Fire(ModEvent.LoopChanged, _loopEventOn ? DynValue.True : DynValue.False, DynValue.NewString(_loopEventWhy ?? ""), DynValue.Nil, 2);
+        }
+
+        /// <summary>
+        /// Lane B524, each frame (ModRuntime.Tick, beside PollLeader): a run a menu, a cutscene, lost
+        /// player control or a room change has made impossible ends here, whoever's it is. A battle only
+        /// pauses it (the driver stops steering; the run resumes after). No-op while nothing runs.
+        /// </summary>
+        public void PollLoop()
+        {
+            DrainLoopEvent();
+            if (_loopOwner == null) return;
+            var s = _state;
+            if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
+            if (!s.Control || !s.HasLeader) { EndLoop("no player control"); DrainLoopEvent(); }
+        }
+
+        /// <summary>A room change ends any run (the circle was planned for the old room's walk mesh).</summary>
+        public void LoopRoomChanged()
+        {
+            EndLoop("room change");
+        }
+
+        /// <summary>
+        /// The field driver (FieldLoopDriver) ends a run it cannot walk: no safe circle here, stuck, or
+        /// the player took the stick back. Only the run it is driving, and only once.
+        /// </summary>
+        public void LoopDriverStopped(string why)
+        {
+            EndLoop(why);
+        }
+
+        /// <summary>Stops a mod at test time (its handlers and windows go, as on a reload).</summary>
+        public void StopModForTest(string id)
+        {
+            var m = Find(id);
+            if (m == null) return;
+            Stop(m);
+            _mods.Remove(m);
+            Version++;
+        }
+
+        private void StopApi51(Mod m)
+        {
+            if (string.Equals(_loopOwner, m.Id, StringComparison.Ordinal))
+            {
+                _loopOwner = null;
+                _loopRadius = 0;
+            }
+        }
+    }
+}
