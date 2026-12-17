@@ -250,21 +250,37 @@ namespace FFXU.Runtime.UI.SphereGrid
             private bool ApplySweep(int target)
             {
                 var leg = PlanSweep(_sim, _chr, target, standOnTarget: true, leaveDark: true);
-                if (!leg.Reachable || !string.IsNullOrEmpty(leg.Refusal)) return false;
+                if (!leg.Reachable) return false;
+                // PlanSweep reports "Needs N S.Lv" when the whole leg costs more than is held. That
+                // is the case the affordable prefix below exists for, so its stops are kept. Any
+                // other refusal (e.g. "Game would not walk route") makes its stops untrustworthy:
+                // drop them and play the unsplit walk, the pre-B529 leg.
+                if (!string.IsNullOrEmpty(leg.Refusal) && !leg.Refusal.StartsWith("Needs ", StringComparison.Ordinal))
+                    leg = new SweepPlan { Reachable = true };
                 byte chrBit = (byte)(1 << _chr);
                 int spent = 0;
+                // Left is the sim's live SlvAvail and drops with every played segment, so price
+                // the leg against the levels held when it started, not against Left.
+                int start = Left;
+                int legCost = 0;
+                foreach (var stop in leg.Stops)
+                    if (stop.MovePath != null && stop.MovePath.Length > 1) legCost += stop.SlvCost;
+                // The greedy search chose this target for its value. When the sweep's segment
+                // price is more than is held but the game's unsplit walk fits, play the walk: a
+                // prefix would spend levels on a stop and strand the target it was chosen for.
+                if (legCost > start && PlayUnsplit(target)) return true;
                 bool played = false;
                 foreach (var stop in leg.Stops)
                 {
                     bool moved = stop.MovePath != null && stop.MovePath.Length > 1;
-                    if (moved && spent + stop.SlvCost > Left) break;
+                    if (moved && spent + stop.SlvCost > start) break;
                     if (moved)
                     {
                         _plan.Stops.Add(new SweepStop(stop.Node, stop.MovePath, stop.SlvCost));
                         _plan.TotalSlv += stop.SlvCost;
                         spent += stop.SlvCost;
                         _sim.Characters[_chr].Node = (ushort)stop.Node;
-                        _sim.Characters[_chr].SlvAvail = (byte)Math.Max(0, Left - spent);
+                        _sim.Characters[_chr].SlvAvail = (byte)Math.Max(0, start - spent);
                         foreach (int link in LegLinks(stop.MovePath))
                         {
                             _links.Add(link);
@@ -284,10 +300,13 @@ namespace FFXU.Runtime.UI.SphereGrid
                         played = true;
                     }
                 }
-                if (played) return true;
-                // No segment of the sweep leg fits: play the unsplit walk as a single move when
-                // the game prices that within the levels left (the pre-B529 leg), so the greedy
-                // choice still makes progress; the next iteration collects at the stand.
+                return played || PlayUnsplit(target);
+            }
+
+            // The pre-B529 leg: one move to the target at the game's own price, when it fits.
+            private bool PlayUnsplit(int target)
+            {
+                byte chrBit = (byte)(1 << _chr);
                 var move = PlanMove(_sim, _chr, target);
                 if (!move.Reachable || move.SlvCost > Left) return false;
                 _plan.Stops.Add(new SweepStop(target, move.Path, move.SlvCost));

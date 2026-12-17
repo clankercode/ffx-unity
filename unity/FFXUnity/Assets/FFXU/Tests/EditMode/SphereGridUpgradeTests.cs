@@ -768,6 +768,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AutoFillFallsBackToTheUnsplitWalkWhenTheSweepLegCostsMore()
+        {
+            // B529 review: the sweep splits the 0..8 walk at node 1 (1 + 2 levels) but the game's
+            // unsplit walk costs 2. With 2 held the full sweep is refused as "Needs 3 S.Lv"; the
+            // fill must still play the affordable walk and light the cluster, not stop at 0 lights.
+            var b = AutoBoard(2, 9, 0, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty, KindEmpty,
+                KindEmpty, KindEmpty, KindStr4, KindAbility, KindDef2, KindAgi2);
+            for (ushort n = 0; n < 8; n++) b.AddLink(n, (ushort)(n + 1), travelled: 1);
+            b.AddLink(1, 9, travelled: 1); b.AddLink(8, 10, travelled: 1); b.AddLink(8, 11, travelled: 1);
+            var plan = Auto(b);
+            Assert.That(plan.TotalSlv, Is.LessThanOrEqualTo(2), "never spends more than the levels held");
+            Assert.That(plan.AllLights.ConvertAll(l => l.Node), Has.Member(10).And.Member(11),
+                "the cluster is still reached: " + string.Join(",", plan.AllLights.ConvertAll(l => l.Node)));
+        }
+
+        [Test]
         public void AutoFillBranchGainBesideTheLegIsTaken()
         {
             // Same shape, two levels and the branch gain hanging off the first route node.
