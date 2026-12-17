@@ -117,10 +117,11 @@ namespace FFXU.Modding
         private readonly Rect[] _cascadeHolders = new Rect[CascadeMaxHolders];
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private readonly float[] _colWidths = new float[ModHost.MaxTableColumns];
-        private VisualElement _safe, _full, _overPassword, _overSphere, _overPc;
+        private VisualElement _safe, _full, _overPassword, _overSphere, _overPc, _overHud, _overHudFull;
         private int _version = -1;
         private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
         private bool _pcOpen, _pcOtherHidden, _pcActive;
+        private bool _overHudOn;
         private View _hover, _draggingView;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -189,6 +190,9 @@ namespace FFXU.Modding
             _overPc = new VisualElement { name = UiOrder.PcOverlayLayerName, pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_overPc, root);
             UiOrder.AddFront(root, _overPc);
+            // B464 review: in battle, a window the player is working in (it has things to click) draws over the battle HUD:
+            // the party panel used to paint over the rule editor's buttons. Out of battle no window is put there.
+            CreateOverHud(root);
             if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
@@ -243,6 +247,9 @@ namespace FFXU.Modding
             // Lane B422 (API 35): over FFXU's Esc menu alone (the pc layer sits right above the menu's own layer)
             _pcActive = _pcOpen && !_pcOtherHidden && !_nameEntryOpen && !_sphereOpen;
             if (_pcActive && _overPc != null && Ui.Instance?.Pause?.Layer is { } pauseLayer) UiOrder.PlaceAfter(_overPc, pauseLayer);
+            // B464 review: over the battle HUD in battle only (the results and the field's menus keep painting over mod windows)
+            _overHudOn = battle && (_overHud != null || MakeOverHudForTest());
+            if (_overHudOn) UiOrder.PlaceOverGameUi(_overHudFull, _overHud);
             if (_sphereActive && _overSphere != null) UiOrder.PlaceUnderFront(_overSphere);
             if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
@@ -385,7 +392,45 @@ namespace FFXU.Modding
         private VisualElement LayerFor(ModWindow w) =>
             _pcActive && _overPc != null && (w.Show & ModShow.PcMenu) != 0 ? _overPc
             : _sphereActive && _overSphere != null && (w.Show & ModShow.Sphere) != 0 ? _overSphere
-            : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
+            : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword
+            : OverHudLayerFor(w) ?? (w.Full ? _full : _safe);
+
+        /// <summary>B464 review: the layer over the battle HUD for a mod window the player is working in, in battle; null for
+        /// every other window and out of battle (those sit under the game's UI, where Scan, the battle HUD and the game's
+        /// menus paint over them, as UiOrderTests pins).</summary>
+        private VisualElement OverHudLayerFor(ModWindow w) =>
+            _overHudOn && PlayerWorksIn(w) ? (w.Full && _overHudFull != null ? _overHudFull : _overHud) : null;
+
+        /// <summary>B464 review: a framed, screen-anchored window with something to click in it (a button, a list with
+        /// <c>on_select</c>, a tab): one the player opens to work in, not a counter or a bar that merely sits on the HUD.</summary>
+        private static bool PlayerWorksIn(ModWindow w)
+        {
+            if (w.Follow >= 0 || w.Bare || !w.Interactive) return false;
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null) return true;
+            return false;
+        }
+
+        /// <summary>The two layers over the battle HUD (<see cref="UiOrder.OverHudFullLayerName"/>, then
+        /// <see cref="UiOrder.OverHudLayerName"/>), placed over the game's UI tier. They hold nothing out of battle.</summary>
+        private void CreateOverHud(VisualElement root)
+        {
+            _overHudFull = new VisualElement { name = UiOrder.OverHudFullLayerName, pickingMode = PickingMode.Ignore };
+            _overHudFull.style.position = Position.Absolute;
+            _overHudFull.style.left = 0; _overHudFull.style.top = 0; _overHudFull.style.right = 0; _overHudFull.style.bottom = 0;
+            root.Add(_overHudFull);
+            _overHud = new VisualElement { name = UiOrder.OverHudLayerName, pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_overHud, root);
+            UiOrder.PlaceOverGameUi(_overHudFull, _overHud);
+        }
+
+        /// <summary>An EditMode test that attaches its layer to a root built like the game's gets the same layers over the
+        /// battle HUD as the game's root gets; a test layer that stands alone gets none (its windows stay where they were).</summary>
+        private bool MakeOverHudForTest()
+        {
+            if (!_testAttached || _safe == null || !(_safe.parent is { } root) || _safe.panel != null) return false;
+            CreateOverHud(root);
+            return true;
+        }
 
         /// <summary>
         /// Lane B349: appends live keep-out rectangles of all shown screen-anchored mod windows in
@@ -2597,7 +2642,9 @@ namespace FFXU.Modding
             _overPassword?.RemoveFromHierarchy();
             _overSphere?.RemoveFromHierarchy();
             _overPc?.RemoveFromHierarchy();
-            _full = _safe = _overPassword = _overSphere = _overPc = null;
+            _overHud?.RemoveFromHierarchy();
+            _overHudFull?.RemoveFromHierarchy();
+            _full = _safe = _overPassword = _overSphere = _overPc = _overHud = _overHudFull = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;

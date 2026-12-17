@@ -7,7 +7,7 @@
 // frame with the editor open allocates nothing; a long profile is picked, edited and shown a slice a frame (one click
 // used to redraw everything in the click and stop the mod for its budget); a max-height window fits its layer
 // with its frame; a window that changes size is put again on its anchor; and a list in a mod window is its own
-// clipped scroll area with room for what follows it.
+// clipped scroll area with room for what follows it; and in battle a window the player works in draws over the HUD.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -1739,6 +1739,73 @@ ffxu.log(tostring(own) .. ' ' .. tostring(mine))
             }
         }
         // T1]]
+
+        // [[T2
+        // The lead's look at the 63-rule still, second point: the battle's party panel (Yuna, Auron, Rikku: HP and MP) painted
+        // over the rule editor and hid Move Up, Move Down and Delete Rule. Mod windows sit under the game's UI so that Scan and
+        // the HUD are never covered (UiOrderTests): right for counters and HP bars, wrong for a window the player is working in.
+        // In battle such a window (it has things to click) goes to a layer right over the game's UI tier, under Scan and the
+        // Esc menu; a window with nothing to click stays where it was; and every window is back under the game's UI out of
+        // battle (the results and the field's menus paint over mod windows, as before).
+        [Test]
+        public void ReviewB464HAWindowThePlayerWorksInDrawsOverTheBattleHudInBattle()
+        {
+            Write("hudwin",
+                "ffxu.ui.window('counter', { title = 'Count', anchor = 'top_left', show = 'always', items = { { 'row', 'HP', '120' } } })\n" +
+                "ffxu.ui.window('editor', { title = 'Edit', anchor = 'center', width = 300, show = 'always', closable = true, items = { { 'button', 'Add', on_click = function() end } } })\n" +
+                "ffxu.ui.window('sheet', { title = 'Sheet', anchor = 'center', area = 'full', show = 'always', items = { { 'list', { 'one', 'two' }, on_select = function(i) end } } })\n",
+                Toml("hudwin", 48));
+            var host = Load();
+            var mod = host.Find("hudwin");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            ModWindow counter = null, editor = null, sheet = null;
+            foreach (var open in mod.OpenWindows)
+            {
+                if (open.Id == "counter") counter = open;
+                if (open.Id == "editor") editor = open;
+                if (open.Id == "sheet") sheet = open;
+            }
+            // the game UI root as UiOrderTests builds it, with the mod windows' layer as ModWindows attaches it
+            var root = new VisualElement();
+            root.style.width = 1280;
+            root.style.height = 720;
+            var backdrop = new VisualElement { name = "battle-results-backdrop" };
+            var safe = new VisualElement { name = SafeArea.Name };
+            var scan = new VisualElement { name = UiOrder.ScanLayerName };
+            var menu = UiOrder.MarkFront(new VisualElement { name = "pause-layer" });
+            root.Add(backdrop); root.Add(safe); root.Add(scan); root.Add(menu);
+            var under = UiOrder.AddUnderGameUi(root, new VisualElement { name = "mod-windows-safe" });
+            var views = new ModWindows(host);
+            views.AttachForTest(under);
+            var snap = new Snapshot();
+            double now = 1.0;
+            void Tick(bool battle)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    now += 0.05;
+                    views.TickAnchored(snap, hidden: false, battle: battle, gameMenu: false, now, paused: false);
+                }
+            }
+            Tick(battle: true);
+            var over = root.Q(name: "mod-windows-over-hud");
+            var overFull = root.Q(name: "mod-windows-over-hud-full");
+            Assert.That(over, Is.Not.Null, "in battle there is a layer over the battle HUD for the windows the player works in");
+            Assert.That(views.RootOfForTest(editor).parent, Is.SameAs(over), "the window with a button is on it");
+            Assert.That(overFull, Is.Not.Null);
+            Assert.That(views.RootOfForTest(sheet).parent, Is.SameAs(overFull), "a full-screen one on its own layer there");
+            Assert.That(views.RootOfForTest(counter).parent, Is.SameAs(under), "a window with nothing to click (a counter) stays under the game's UI");
+            Assert.That(root.IndexOf(safe), Is.LessThan(root.IndexOf(overFull)), "over the game's safe area, where the battle HUD is");
+            Assert.That(root.IndexOf(backdrop), Is.LessThan(root.IndexOf(overFull)), "and over the battle results' backdrop");
+            Assert.That(root.IndexOf(overFull), Is.LessThan(root.IndexOf(over)), "the safe-area layer paints over the full-screen one");
+            Assert.That(root.IndexOf(over), Is.LessThan(root.IndexOf(scan)), "under Scan");
+            Assert.That(root.IndexOf(over), Is.LessThan(root.IndexOf(menu)), "under the Esc menu");
+            Tick(battle: false);
+            Assert.That(views.RootOfForTest(editor).parent, Is.SameAs(under), "out of battle the window is back under the game's UI");
+            Assert.That(views.RootOfForTest(sheet).parent, Is.SameAs(under));
+            Assert.That(over.childCount, Is.Zero, "and nothing is left on the layer over the HUD");
+        }
+        // T2]]
 
         // [[T3
         // The live still that settled the cap question showed a second fault (.scratch/autobattle-editor/still/grow-before/
