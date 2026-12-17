@@ -1004,11 +1004,6 @@ local function blitz_tech_label(id)
   return name or ("Tech " .. tostring(id))
 end
 
-local function current_blitz_player()
-  if blitz.player == nil then return nil end
-  return blitz.players[blitz.player]
-end
-
 local function blitz_edit(fn)
   if blitz_busy then return end
   blitz_busy = true
@@ -1038,8 +1033,9 @@ local function pick_blitz_player(id)
   draw_blitz()
 end
 
-local function step_blitz_level(step)
-  local p = current_blitz_player()
+-- Review B518: each handler gets the player (and slot) its cards were drawn for. A redraw is a task that starts next
+-- frame, so a click just after a player or slot pick lands on the old cards; it acts on what those cards showed.
+local function step_blitz_level(p, step)
   if p == nil or blitz_busy then return end
   local target
   if step == "min" then target = BLITZ_LEVEL_MIN
@@ -1051,8 +1047,7 @@ local function step_blitz_level(step)
   end)
 end
 
-local function toggle_blitz_tech(tech)
-  local p = current_blitz_player()
+local function toggle_blitz_tech(p, tech)
   if p == nil or blitz_busy then return end
   local learned = false
   for _, t in ipairs(p.learned) do
@@ -1063,20 +1058,16 @@ local function toggle_blitz_tech(tech)
   end)
 end
 
-local function equip_blitz_tech(tech)
-  local p = current_blitz_player()
+local function equip_blitz_tech(p, slot, tech)
   if p == nil or blitz_busy then return end
-  local slot = blitz.slot
   if p.equipped[slot + 1] == tech then return end
   blitz_edit(function()
     return ffxu.cheats.save_set_blitz_equipped(p.player, slot, tech, blitz_answered)
   end)
 end
 
-local function clear_blitz_slot()
-  local p = current_blitz_player()
+local function clear_blitz_slot(p, slot)
   if p == nil or blitz_busy then return end
-  local slot = blitz.slot
   if p.equipped[slot + 1] == 0 then return end
   blitz_edit(function()
     return ffxu.cheats.save_set_blitz_equipped(p.player, slot, 0, blitz_answered)
@@ -1187,7 +1178,7 @@ draw_blitz = function()
         items[#items + 1] = { "tabs", {
           { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
           { id = "+10", label = "+10" }, { id = "min", label = "Level 1" }, { id = "max", label = "Level 99" },
-        }, on_click = step_blitz_level }
+        }, on_click = function(id) step_blitz_level(player, id) end }
         items[#items + 1] = { "tabs", {
           { id = "learn", label = "Learn / Forget", active = view == "learn" },
           { id = "equipped", label = "Equipped", active = view == "equipped" },
@@ -1233,7 +1224,7 @@ draw_blitz = function()
             or string.format("%d learned. Click a tech to learn or forget it; forgetting one that is equipped clears its equipped slot.", #player.learned),
             size = 14, color = "muted" }
           items[#items + 1] = { "cards", tcards, id = "techs", max_height = 280, on_select = function(row)
-            toggle_blitz_tech(row) -- the card row is the tech id: cards are techs 1..60 in order
+            toggle_blitz_tech(player, row) -- the card row is the tech id: cards are techs 1..60 in order
           end }
         else -- Equipped: the five slots, one at a time
           local stabs = {}
@@ -1257,7 +1248,7 @@ draw_blitz = function()
           end
           items[#items + 1] = { "text", note, size = 14, color = "muted" }
           if current ~= 0 then
-            items[#items + 1] = { "button", "Clear Slot " .. (slot + 1), on_click = function() clear_blitz_slot() end }
+            items[#items + 1] = { "button", "Clear Slot " .. (slot + 1), on_click = function() clear_blitz_slot(player, slot) end }
           end
           if not past then
             local equipped_at = {}
@@ -1291,7 +1282,7 @@ draw_blitz = function()
             else
               items[#items + 1] = { "text", "Only learned techs can be equipped. Click one to put it in this slot.", size = 14, color = "muted" }
               items[#items + 1] = { "cards", ecards, id = "equip", max_height = 240, on_select = function(row)
-                if equip_ids[row] then equip_blitz_tech(equip_ids[row]) end
+                if equip_ids[row] then equip_blitz_tech(player, slot, equip_ids[row]) end
               end }
             end
           end
