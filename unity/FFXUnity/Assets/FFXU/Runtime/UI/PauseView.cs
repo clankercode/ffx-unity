@@ -1130,6 +1130,9 @@ namespace FFXU.Runtime.UI
             Shown(_dim, true); Shown(_box, true);
         }
 
+        /// <summary>Lane B505: the open menu on its Options page (no game needed), for the slider-entry key tests.</summary>
+        internal void OptionsPageForTest() => _page = Page.Options;
+
         /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
         internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null) =>
             Open(host, game, settings, pad, device, false);
