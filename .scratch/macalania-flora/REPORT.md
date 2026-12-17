@@ -1,50 +1,49 @@
-ready 93d6432e9
+ready 448656d76
 
-## Classifier and census
-`Look/Flora/SceneClassifier.cs` sorts each 3D-room material into one of 21 kinds (sky, water, ground types, wall,
-trunk, mound, canopy, crystal cards, undergrowth, prop...). It uses only the room's own facts: texture mean and
-pattern, normals, height above the walk mesh, card shape and stacked segments.
-`IsBank` (40+ welded metre-scale pieces) makes root banks mounds. `tools/scene-census.py` mirrors the rules over
-224 rooms and 14,088 materials (`docs/scene-census.md`).
+## Round 4 (lead look on round 3: flat, dark, untextured; vines gone)
+- **Textured.** Each piece (cover, spray, flower, shard) wears a window cut from the room's own crystal/leaf
+  textures (`TextureWindows`, up to 6 per texture). Cut-out texels take the texture's mean colour, so no face is
+  left flat. Every palette colour is textured (12/12, 10/10 and 9/9 rooms).
+- **Lit like the room's crystal.** Light is the ground's baked colour, raised toward the light baked into the
+  room's crystal cards (`Lift`: leaves 0.7, shards 0.3).
+  - Leaves, sprays and flowers tone against their texture's mean, so the lit windows glow.
+  - Shards tone against the windows they wear, so they average out to their ground.
+- **Vines back** as thin crystal strands with the room's texture and tint.
+- **More at the sides and in the distance**, still off the path: 10.5-12k → 14.2-15.7k pieces per room.
 
-## Set
-`FloraMacalania.cs` and `FloraCrystal.shader` add:
-- crystal-leaf rosettes, sprays, luminous flowers, edge shards and motes;
-- vines in the region's crystal tint.
+The tone took three builds. In mcfr12, changed pixels measured r4 1.98× as bright as before (lamps), r4b 0.70×
+(black blades) and r4c 1.28×.
 
-Colours come from the room's texture means and light from the ground's baked colour. Sway follows the room's wind.
-The set thins near the path and the camera. Story signal: none (geometry only).
+## Rooms (r4c; brightness of changed pixels after / before)
+| Room | Pixels changed | Brightness |
+|---|---|---|
+| mcfr00 | 1.3% | 0.88× |
+| mcfr00, owner camera | 7.0% (vines) | 1.27× |
+| mcfr03 | 0.6% | 1.11× |
+| mcfr04 | 2.9% | 0.75× |
+| mcfr12 | 2.4% | 1.28× |
+| mcfr13 | 6.6% (Kilika leaves gone) | 0.70× |
 
-## Rooms
-- Every outdoor Macalania room with a walk mesh; indoor rooms get none.
-- Judged: mcfr00 (game and owner camera), 03, 04, 12, 13.
-- Kilika klyt01 control: unchanged (same plant counts, 0 crystal pieces).
+Kilika klyt01 is unchanged: still 36,676 blades, no Macalania pieces, 1.01× (run noise).
 
-## Cost (x-left, exclusive, before ae4ecee6a `+detail` → after `+crystal`)
-| Room | GPU | Main-thread work | Render thread |
-|---|---|---|---|
-| mcfr00 (densest) | 2.451 → 2.568 ms | 2.14 → 2.20 ms | 0.96 → 0.97 ms |
-| mcfr03 | 2.364 → 2.447 ms | 2.01 → 2.02 ms | 1.04 → 1.08 ms |
+## Cost (x-left, exclusive; before = `+detail`, after = `+crystal`)
+| Room | GPU | Main-thread work | Render thread | Set's own GPU |
+|---|---|---|---|---|
+| mcfr00 (densest) | 2.451 → 2.660 ms | 2.14 → 2.26 ms | 0.96 → 1.05 ms | +0.230 ms |
+| mcfr03 | 2.364 → 2.575 ms | 2.01 → 2.08 ms | 1.04 → 1.19 ms | +0.217 ms |
 
-The set's own cost in the same run is +0.136 / +0.112 ms GPU, under the +1.0 ms target. The worker takes 58-155 ms
-per room, off the main thread.
+Within the +1.0 ms target. The worker takes 61-247 ms per room, off the main thread.
 
 ## Pictures
-http://x-boss:10435/ffxu/macalania-flora/index.html shows rounds 1-3 as Classic / before / after; it is in
-galleries.html. Raw shots are in `.scratch/macalania-flora/runs/r3-*`, composites in `view/`.
+http://x-boss:10435/ffxu/macalania-flora/index.html. Round 4 is first, with its cost table; the page is listed
+in galleries.html. Shots: `runs/r4c-*`. Composites: `view/r4c-*`.
 
-## Owner check
-Walk mcfr00 and the spring (mcfr03, 12, 13) in Remastered and press F7 to compare.
-- 0.5-2% of pixels change, away from the path.
-- The green vines are now crystal strands.
+## Open
+- mcfr04: the shards behind the save sphere are darker than the glowing ground behind them (0.75×), so a
+  comparison with Classic can still pick them out.
+- mcfr00: the sprays in front of the sphere's glow read dark, as Classic's roots do there.
 
-Still reads as added if you look for it, because the pieces are dark, flat and untextured:
-- mcfr03: star rosettes on the far bank;
-- mcfr04: thin blades behind the save sphere.
-
-It may now be too quiet for "dense, alive".
-
-## Follow-ups
-1. Texture the pieces from the room's own textures (per-item UV, as FloraCover does).
-2. Then add more presence at the sides and in the distance.
-3. Next regions: Baaj, then the Moonflow (their banks are already mounds).
+## Tests
+- Compile OK.
+- The lane filter passes 221/221 on the merged tree.
+- RealDataIsolation teardown: inconclusive, because the owner's live player was writing the real data folder.
