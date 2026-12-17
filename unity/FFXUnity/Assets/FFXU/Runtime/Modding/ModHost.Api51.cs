@@ -142,6 +142,17 @@ namespace FFXU.Modding
             EndLoop(why);
         }
 
+        /// <summary>
+        /// Fires a loop transition owed from a mod's own load chunk (Load() ends with the same drain): a
+        /// start/stop during a load queues its loop_changed, which no PollLoop or later Fire may ever come
+        /// for if the mod only ran at load. Lane B524's test (a watcher that starts and stops while loading)
+        /// needs the event to land before load returns.
+        /// </summary>
+        public void DrainLoopEventAfterLoad()
+        {
+            DrainLoopEvent();
+        }
+
         /// <summary>Stops a mod at test time (its handlers and windows go, as on a reload).</summary>
         public void StopModForTest(string id)
         {
