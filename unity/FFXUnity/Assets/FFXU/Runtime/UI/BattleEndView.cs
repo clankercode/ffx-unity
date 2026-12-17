@@ -909,14 +909,7 @@ namespace FFXU.Runtime.UI
             _lastView = view;
             _lastEnd = e;
             _lastSnapshotUpdate = s.Update;
-            if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State))
-            {
-                if (!_closing)
-                {
-                    _closing = true;
-                    _fadeOut = CloseFadeStart(_appearAnim.Value, _fadeOut);
-                }
-            }
+            if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State)) StartCloseFade();
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
             if (Staged != null) { _stagedResults.Update(Staged, view, StagedAllowLeave); r = _stagedResults; growth = true; }
@@ -3075,7 +3068,25 @@ namespace FFXU.Runtime.UI
             else anim.SetTarget(target, duration);
         }
 
-        /// <summary>Starting linear fade-out progress whose eased opacity matches <paramref name="appearOpacity"/> so closing mid-open never flashes brighter.</summary>
+        /// <summary>A closing results state arrived: begin the panel's fade-out, starting it from the root's real
+        /// drawn opacity so nothing on screen jumps darker — while the opening runs the root sits at 1 (B504: only
+        /// the content fades in), so a close that starts inside the fade-in descends from there instead of from the
+        /// content's appear value. The content keeps its own fade, so its drawn text only ever moves as the two
+        /// fades multiply. For the checks, <see cref="NotifyClosingForTest"/> reaches this same seam from a staged
+        /// results view (a staged snapshot has no native closing state of its own).</summary>
+        private void StartCloseFade()
+        {
+            if (_closing) return;
+            _closing = true;
+            _fadeOut = CloseFadeStart(DrawnOpacity(_root), _fadeOut);
+        }
+
+        /// <summary>Test seam for <see cref="StartCloseFade"/>.</summary>
+        internal void NotifyClosingForTest() => StartCloseFade();
+
+        /// <summary>Starting linear fade-out progress whose eased opacity matches <paramref name="appearOpacity"/> (the
+        /// opacity the panel is actually drawn at when the close starts, the root's own) so closing mid-open never
+        /// flashes brighter and never jumps darker.</summary>
         internal static float CloseFadeStart(float appearOpacity, float currentFadeOut)
         {
             float targetOp = Mathf.Clamp01(appearOpacity);

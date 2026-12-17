@@ -1980,6 +1980,65 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ACloseThatStartsInsideTheOpenFadeDoesNotJumpTheGlassOrTheText()
+        {
+            // Lane B504 lead review: the results close while the content is still fading in (fast skip, auto battle at
+            // x4). The root now sits at 1 during the opening, so the close fade must start from the root's real opacity
+            // — starting it from the content's appear value makes the glass (and the drawn text under it) pop darker
+            // in one frame. The brief's rule for that frame: neither the glass nor the text fades drops by more than
+            // one close-fade step.
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = StagedLikeTheSelfTest(7, 0, 0, out var end, out var bv);
+                end.State = 0x1c; end.GearFull = false;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                NameStagedItems(text);
+                // open, and stop the clock inside the content's fade-in, near the lead's appear 0.3
+                int at = -1;
+                float appear = 0f, glass = 0f;
+                for (int f = 0; f < 60; f++)
+                {
+                    Frame(host, view, s, text);
+                    appear = view.ContentFadeForTest;
+                    glass = view.PanelGlassFadeForTest;
+                    if (appear >= 0.3f) { at = f; break; }
+                }
+                Assert.That(at, Is.GreaterThanOrEqualTo(0), "the content fade passes 0.3 within a second of opening");
+                Assert.That(glass, Is.GreaterThanOrEqualTo(0.999f), "the glass is whole when the close starts");
+                // the close fade only runs over a backdrop this open (Remastered); the editor host runs no capture,
+                // so the check marks the backdrop as present, as the live TickBackdrop does
+                typeof(BattleEndView).GetField("_hadBackdropThisOpen", Any)!.SetValue(view, true);
+                // a closing state arrives mid-open; the next frame must not jump anything darker
+                view.NotifyClosingForTest();
+                Frame(host, view, s, text);
+                // one close-fade step at 60 Hz is dt / FadeSeconds = 1/12 of linear progress; the eased drop from a
+                // whole panel is at most 1.5x that (smoothstep's largest slope)
+                float oneStep = 1.5f * (1f / 60f) / PcMenuBackdrop.FadeSeconds + 0.01f;
+                float glassNow = view.PanelGlassFadeForTest, textNow = view.ContentFadeForTest;
+                Assert.That(glass - glassNow, Is.LessThanOrEqualTo(oneStep),
+                    $"the glass fades down by at most one close-fade step (was {glass:0.000}, now {glassNow:0.000},"
+                    + $" allowed {oneStep:0.000})");
+                Assert.That(appear - textNow, Is.LessThanOrEqualTo(oneStep),
+                    $"the text fades down by at most one close-fade step (was {appear:0.000}, now {textNow:0.000},"
+                    + $" allowed {oneStep:0.000})");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
         public void TheFrameRingIsWrittenOnlyWhileACheckReadsIt()
         {
             // Lane B492 (B461's follow-up 7): the ring cost four stores a tick in every battle's results, and only the
