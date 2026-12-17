@@ -1128,6 +1128,7 @@ namespace FFXU.Runtime.RoomMap
                                 hidden++;
                                 if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
                             }
+                            else if (mask != null) mask[i] = new Color32(0, 96, 255, 255); // revealed and shown
                         }
                         continue;
                     }
@@ -1290,7 +1291,7 @@ namespace FFXU.Runtime.RoomMap
                 result.Leaks = leaks;
                 result.Revealed = revealed;
                 result.Hidden = hidden;
-                if (mask != null && leaks > 0)
+                if (mask != null && (leaks > 0 || hidden > 0))
                 {
                     var mtex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)
                     { name = "Map fog census leak mask", hideFlags = HideFlags.HideAndDontSave };
