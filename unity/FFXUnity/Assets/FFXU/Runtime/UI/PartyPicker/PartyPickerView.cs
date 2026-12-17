@@ -32,6 +32,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal const string HpLowClass = "picker-hp-low";
         internal const string HpCriticalClass = "picker-hp-critical";
         internal const string HpKoClass = "picker-hp-ko";
+        // lane B509: a hint template (Ui.Hint names its keys for the player's device and draws each as a badge)
+        private const string PickerHint = "[←] / [→]  Select   •   Confirm   •   Click to choose";
         private static readonly Color RemasteredBack = new Color32(10, 30, 40, 255);
         private static readonly Color ClassicBack = new Color32(10, 14, 42, 255);
 
@@ -325,7 +327,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 Ui.Text(_title, "Status");
                 Ui.Text(_prompt, "Choose a member");
-                Ui.Text(_hint, "← / →  Select   •   Confirm   •   Click to choose");
+                Ui.Hint(_hint, PickerHint);
                 for (int i = 0; i < 7 && i < _slots.Length; i++)
                     _slots[i].BindWarmSample();
                 LayoutForCount(7);
@@ -510,7 +512,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             Ui.Text(_title, _model.Title);
             bool all = _state.Mode == PickerMode.Target && !_state.Single;
             Ui.Text(_prompt, all ? "All members" : "Choose a member");
-            Ui.Text(_hint, all ? "Confirm or click to use on all" : "← / →  Select   •   Confirm   •   Click to choose");
+            Ui.Hint(_hint, all ? "Confirm or click to use on all" : PickerHint);
             if (_state.Cursor != _lastCursor)
             {
                 _lastCursor = _state.Cursor;

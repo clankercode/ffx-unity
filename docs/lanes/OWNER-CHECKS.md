@@ -3200,7 +3200,10 @@ will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master,
 empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
 locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
 notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
-(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+(c) Pause and Resume. Owner 12-18: the Stop notice says "Stopped" (fixed in B529 autofill-sweep-legs, land
+5750cf211: Stop and Esc both toast "Stopped", the driver notice reads "Stopped by player input"). B529 also makes the
+route take every side gain Move & Sweep would: after a run, press Auto-fill again and nothing reachable beside the
+walked route should still be dark; with only a few S.Lv it walks to its cluster and lights it.
 
 ### 457. B516 magic-urn-helper: which Magic Urn is right
 Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
@@ -3245,6 +3248,19 @@ rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the
 skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
 through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
 moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
+### 464. B509 shop-lists: shop key badges, paging to both ends, faster Sell Marked
+Build: the first build with B509. In a shop's Sell list the hint shows [Enter] confirm, [Z] Sell Marked and [Esc]
+back as key badges. In a long list (shop, Equipment, the Items gear list) Page Up and Page Down go all the way: at
+the top the window shows rows 1-8, at the bottom the last full page. Mark many rows and Sell Marked: it no longer
+slows down when the walk has to scroll (about half a second a row). Press Page Down twice quickly: the second press
+extends the walk and nothing jumps in the game's own window.
+
+### 465. B515 sphere-grid-stats: what the Sphere Grid can still give
+Build: the first build with B515. Open the Sphere Grid and press T (or the Stats button). Expand HP and Strength;
+switch character with S/D and the summary follows; activate a node and the counts and "+N left" move. Wheel over the
+panel scrolls the panel (the grid does not zoom); wheel over the grid still zooms. At 720p, scrolling reaches the
+lock lines and the Sphere-made note, and the "(at most)" caveat is readable.
 
 ## Done
 
