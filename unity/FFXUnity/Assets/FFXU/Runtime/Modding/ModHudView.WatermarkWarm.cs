@@ -214,7 +214,7 @@ namespace FFXU.Modding
                 long b0 = ModFontRegistry.ManagedBytesAllocated();
                 long t0 = Stopwatch.GetTimestamp();
                 PlaceLabel(text, t.Font, drawSize, ls * textScale, t.Color, WatermarkPrepareOpacity, x,
-                    y - drawSize * (isCinzel ? 0.97f : 0.94f), t.Align, t.Outline, true, 1f, 1f, 0f, underLayer: true);
+                    y - drawSize * (isCinzel ? 0.97f : 0.94f), t.Align, t.Outline, true, 1f, 1f, 0f, underLayer: true, word: ts);
                 ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 long now = ModFontRegistry.ManagedBytesAllocated();
                 bytes = b0 >= 0 && now >= b0 ? now - b0 : -1;
