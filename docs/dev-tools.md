@@ -2104,6 +2104,14 @@ and checks:
   its line ends `after waiting N frames for a quiet one` when it waited. `--no-watermark-prepare` skips the
   preparations (the font is still warmed), so that the two frames can be compared without them; the first line then
   reads `watermark label not prepared (--no-watermark-prepare)`.
+- `--selftest-fiend-plate-entry --devsave=N --battle=F,G,N --mods --assume-focus [--plate-entry-shots=DIR]
+  [--plate-entry-seconds=S]` (lane B533, `Runtime/Modding/FiendPlateEntrySelfTest.cs`): copies the bundled
+  `boss-bars` mod into its own folder, enters the battle, and from the battle's first frames logs for every enemy
+  battler: whether the mods' head point exists, its screen point, the battle view's head info, whether the actor's
+  model is posed/drawn, and the fiend plate's drawn rect when shown. PASS when every fiend's first drawn plate
+  bottom is within 6 px (panel) of `headY - gap` (gap = 8 x scale) and no plate starts at the top inset away from
+  its head. The report is written to `fiend-plate-entry.txt` in the data folder; stills of the first shown frames
+  go to the shots folder for the lead. Owner battle (Macalania, build 236): `--devsave=58 --battle=40,0,1`.
 - `--selftest-number-ghost[=F,G,N[;F,G,N]] --devsave=N --battle=F,G,N --party=HEX16 --mods --assume-focus
   [--number-ghost-min=V] [--number-ghost-reload] [--number-ghost-shots=DIR]` (lane B472, `Runtime/Modding/NumberGhostSelfTest.cs`):
   two battles in one run (e.g. `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, second `34,0,1`). In the first the
