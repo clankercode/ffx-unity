@@ -2,8 +2,9 @@
 // from the running game at open time. Terrain is sampled from the world-map meshes the game itself
 // draws under map 382 (StateView3D.MapParts), never written to disk or git; when that read yields
 // no land the procedural fallback is used and logged (see METHOD.md).
-// The 9 discoverable places mirror the API-17 catalog (FFXU.Modding.ModAirshipDestinations, which
-// references this assembly, so it cannot be referenced back); AirshipMapTests pins the two equal.
+// The 9 discoverable places live here once (Destinations): the API-17 catalog
+// (FFXU.Modding.ModAirshipDestinations.All) is built from this table, so the Lua API and the 3D map
+// can never disagree (lead note: one place table, nothing duplicated).
 // Names come from game text through NameForBit, which the Modding assembly fills in at load.
 #nullable enable
 using System.Collections.Generic;
@@ -11,18 +12,35 @@ using UnityEngine;
 
 namespace FFXU.Runtime.AirshipMap
 {
-    /// <summary>One discoverable destination: the facts of <c>hiku2100.ebp</c> (no game text).</summary>
+    /// <summary>One discoverable destination: the facts of <c>hiku2100.ebp</c> (no game text, only where to find it).</summary>
     internal readonly struct AirshipDestinationFact
     {
         public readonly string Id;
         public readonly int Bit;
         public readonly bool IsPassword;
         public readonly int SearchX, SearchY, PasswordNum;
+        /// <summary>Search: message index in <c>scene:hiku2100</c> (14..19). Password: the password text's index (8..10).</summary>
+        public readonly int HikuMessageIndex;
+        /// <summary>Password: place-name key in <c>macro:macrodic</c>; null for Search.</summary>
+        public readonly string? MacroPlaceKey;
+        /// <summary>Disambiguator when two password places share a room (<c>" #1"</c>, <c>" #2"</c>); empty otherwise.</summary>
+        public readonly string Suffix;
 
-        public AirshipDestinationFact(string id, int bit, bool isPassword, int searchX, int searchY, int passwordNum)
+        private AirshipDestinationFact(string id, int bit, bool isPassword, int searchX, int searchY, int passwordNum,
+            int hikuMessageIndex, string? macroPlaceKey, string suffix)
         {
             Id = id; Bit = bit; IsPassword = isPassword; SearchX = searchX; SearchY = searchY; PasswordNum = passwordNum;
+            HikuMessageIndex = hikuMessageIndex; MacroPlaceKey = macroPlaceKey; Suffix = suffix;
         }
+
+        /// <summary>A Search place: its display X/Y and the discovery line's message index.</summary>
+        public static AirshipDestinationFact Search(string id, int bit, int searchX, int searchY, int hikuMessageIndex)
+            => new AirshipDestinationFact(id, bit, false, searchX, searchY, 0, hikuMessageIndex, null, "");
+
+        /// <summary>A password place: its number, the password text's index, its place-name key and suffix.</summary>
+        public static AirshipDestinationFact Password(string id, int bit, int passwordNum, int passwordMsgIndex,
+            string macroPlaceKey, string suffix)
+            => new AirshipDestinationFact(id, bit, true, 0, 0, passwordNum, passwordMsgIndex, macroPlaceKey, suffix ?? "");
     }
 
     /// <summary>Builds an <see cref="AirshipMapWorld"/> from the live game (or a synthetic test world).</summary>
@@ -35,18 +53,23 @@ namespace FFXU.Runtime.AirshipMap
         private const float MinPartExtent = 20f;
         private const float MaxPartExtent = 4000f;
 
-        /// <summary>The 9 discoverable places, same order, ids, bits and coordinates as the API-17 catalog.</summary>
+        /// <summary>
+        /// The 9 discoverable places of <c>hiku2100.ebp</c>, the one table: the API-17 catalog
+        /// (<c>ModAirshipDestinations.All</c>) is built from it in this order.
+        /// </summary>
         internal static readonly AirshipDestinationFact[] Destinations =
         {
-            new AirshipDestinationFact("search_1", 0, false, 14, 60, 0),
-            new AirshipDestinationFact("search_2", 2, false, 72, 36, 0),
-            new AirshipDestinationFact("search_3", 7, false, 31, 75, 0),
-            new AirshipDestinationFact("search_4", 8, false, 35, 58, 0),
-            new AirshipDestinationFact("search_5", 9, false, 41, 59, 0),
-            new AirshipDestinationFact("search_6", 10, false, 14, 43, 0),
-            new AirshipDestinationFact("password_1", 5, true, 0, 0, 1),
-            new AirshipDestinationFact("password_2", 4, true, 0, 0, 2),
-            new AirshipDestinationFact("password_3", 6, true, 0, 0, 3),
+            // 6 Search box triggers in hiku2100 (workers 34..39, display X = abs(x), Y = abs(z))
+            AirshipDestinationFact.Search("search_1", 0, 14, 60, 14),
+            AirshipDestinationFact.Search("search_2", 2, 72, 36, 15),
+            AirshipDestinationFact.Search("search_3", 7, 31, 75, 16),
+            AirshipDestinationFact.Search("search_4", 8, 35, 58, 17),
+            AirshipDestinationFact.Search("search_5", 9, 41, 59, 18),
+            AirshipDestinationFact.Search("search_6", 10, 14, 43, 19),
+            // 3 Password branches in hiku2100 (l347, l350, l353 -> msgs 8, 9, 10; v3 bits 5, 4, 6 + v5 bits)
+            AirshipDestinationFact.Password("password_1", 5, 1, 8, "11.128", ""),
+            AirshipDestinationFact.Password("password_2", 4, 2, 9, "11.31", " #1"),
+            AirshipDestinationFact.Password("password_3", 6, 3, 10, "11.31", " #2"),
         };
 
         /// <summary>Localized place name for a discoverable bit, read from game text at run time. Set by the
@@ -114,11 +137,18 @@ namespace FFXU.Runtime.AirshipMap
             // Only the NavMap room draws Spira; any other room's meshes would make a "map" of that room.
             int room = GameHost.Instance is { Started: true } h && h.View.Current is { } s ? s.World.Map : -1;
             var parts = room == NavMapRoom ? StateView3D.Instance?.MapParts : null;
+            int used = 0, points = 0, triangles = 0;
+            float boardY = float.NaN;
             if (parts != null && parts.Count > 0)
             {
-                var points = new List<Vector3>(8192);
-                CollectPartPoints(parts, points);
-                if (AirshipMapWorld.SampleHeightfield(points, GridN, SeaFrac, out float[] sampled, out float sampledSea))
+                var list = new List<Vector3>(16384);
+                var tris = new List<int>(65536);
+                used = CollectPartMesh(parts, list, tris, out boardY);
+                points = list.Count;
+                triangles = tris.Count / 3;
+                // The board square, not the points' own range: the places are laid out on it (FieldToUv). Triangles fill
+                // the cells between the vertices; the sea sits at the game's own board plane (step H).
+                if (AirshipMapWorld.SampleBoardMesh(list, tris, GridN, boardY, SeaFrac, out float[] sampled, out float sampledSea))
                 {
                     heights = sampled;
                     sea = sampledSea;
@@ -136,17 +166,57 @@ namespace FFXU.Runtime.AirshipMap
                 world.SeaLevel = SeaFrac;
                 world.FromGame = false;
             }
+            int onLand = SearchPlacesOnLand(world, out int searched);
             Debug.Log("ffx airship-map: terrain source=" + (world.FromGame ? "game" : "procedural-fallback")
-                + " room=" + room + " parts=" + (parts?.Count ?? 0)
+                + " room=" + room + " parts=" + (parts?.Count ?? 0) + " terrain-parts=" + used + " points=" + points
+                + " triangles=" + triangles
+                + " board-y=" + (float.IsNaN(boardY) ? "none" : boardY.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
+                + " sea=" + world.SeaLevel.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                + " land-cells=" + LandShare(world).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                + " frame=board x 0..80 z -80..0 search-places-on-land=" + onLand + "/" + searched
                 + " places=" + places.Length + " mask=0x" + mask.ToString("x3"));
             return world;
         }
 
-        /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage,
-        /// neither the sky dome/skirts nor the small ship/arrow pieces.</summary>
-        internal static void CollectPartPoints(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into)
+        /// <summary>The share of the grid above the sea (for the log: fragmented land reads low).</summary>
+        internal static float LandShare(AirshipMapWorld world)
+        {
+            if (world.Heights == null || world.Heights.Length == 0) return 0f;
+            int land = 0;
+            for (int i = 0; i < world.Heights.Length; i++) if (world.Heights[i] > world.SeaLevel) land++;
+            return land / (float)world.Heights.Length;
+        }
+
+        /// <summary>
+        /// How many of the Search places (the ones with a measured position; the password rows have stand-ins) sit
+        /// above the sea on this world's heights. On the game's terrain it shows that places and land share a frame:
+        /// a mirrored or shifted frame drops them into the sea.
+        /// </summary>
+        internal static int SearchPlacesOnLand(AirshipMapWorld world, out int searched)
+        {
+            searched = 0;
+            int onLand = 0;
+            var places = world.Places;
+            for (int i = 0; i < Destinations.Length && places != null && i < places.Length; i++)
+            {
+                if (Destinations[i].IsPassword) continue;
+                searched++;
+                Vector2 uv = places[i].Uv;
+                if (world.HeightAt(uv.x, uv.y) > world.SeaLevel) onLand++;
+            }
+            return onLand;
+        }
+
+        /// <summary>Gathers world-space vertices from plausible world-map parts: rendered, on stage, with relief
+        /// (<see cref="AirshipMapWorld.IsTerrainPart"/>: not the flat board or sea planes), neither the sky dome/skirts
+        /// nor the small ship/arrow pieces. Returns how many parts gave points.</summary>
+        internal static int CollectPartMesh(IReadOnlyList<ClassicLibrary.Part> parts, List<Vector3> into, List<int> trisInto,
+            out float boardY)
         {
             var verts = new List<Vector3>(1024);
+            var tris = new List<int>(4096);
+            var bounds = new List<Bounds>(parts.Count);
+            int used = 0;
             for (int i = 0; i < parts.Count; i++)
             {
                 ClassicLibrary.Part part = parts[i];
@@ -154,16 +224,27 @@ namespace FFXU.Runtime.AirshipMap
                 if (r == null || part.Mesh == null || !part.Mesh.isReadable || !r.enabled || !r.gameObject.activeInHierarchy)
                     continue;
                 Bounds b = r.bounds;
+                bounds.Add(b);
                 float extent = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (!float.IsFinite(extent) || extent < MinPartExtent || extent > MaxPartExtent) continue;
+                if (!AirshipMapWorld.IsTerrainPart(b)) continue;
                 verts.Clear();
                 part.Mesh.GetVertices(verts);
-                if (verts.Count == 0) continue;
+                if (verts.Count == 0 || verts.Count > 262144) continue;
+                int first = into.Count;
                 var m = r.transform.localToWorldMatrix;
-                int step = Mathf.Max(1, verts.Count / 4096);
-                for (int v = 0; v < verts.Count; v += step)
-                    into.Add(m.MultiplyPoint3x4(verts[v]));
+                for (int v = 0; v < verts.Count; v++) into.Add(m.MultiplyPoint3x4(verts[v]));
+                for (int s = 0; s < part.Mesh.subMeshCount; s++)
+                {
+                    if (part.Mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    tris.Clear();
+                    part.Mesh.GetTriangles(tris, s);
+                    for (int t = 0; t < tris.Count; t++) trisInto.Add(first + tris[t]);
+                }
+                used++;
             }
+            boardY = AirshipMapWorld.BoardPlaneY(bounds);
+            return used;
         }
 
         /// <summary>Step-2 probe: one log line per stage part (number, readable, enabled, vertex count, world bounds),

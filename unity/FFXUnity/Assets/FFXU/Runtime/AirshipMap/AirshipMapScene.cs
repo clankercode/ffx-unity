@@ -5,6 +5,7 @@
 #nullable enable
 using System;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace FFXU.Runtime.AirshipMap
@@ -270,6 +271,55 @@ namespace FFXU.Runtime.AirshipMap
             if (_root != null) _root.SetActive(on);
         }
 
+        private RenderTexture? _target;
+        public RenderTexture? Target => _target;
+
+        /// <summary>
+        /// Step H: the stage draws into a screen-sized texture the view shows as its opaque backdrop, not straight to the
+        /// back buffer. Drawn to the back buffer under a transparent UI layer, the game's own list screen (its help line
+        /// "Select airship destination list.") showed through over the map (B463a live 382). Made, or made again when the
+        /// size changes or the texture was lost; null without a camera or a size.
+        /// </summary>
+        public RenderTexture? EnsureTarget(int width, int height)
+        {
+            if (_camera == null || width <= 0 || height <= 0) return null;
+            if (_target != null && _target.width == width && _target.height == height && _target.IsCreated())
+            {
+                if (_camera.targetTexture != _target) _camera.targetTexture = _target;
+                return _target;
+            }
+            ReleaseTarget();
+            var format = SystemInfo.IsFormatSupported(GraphicsFormat.B10G11R11_UFloatPack32, GraphicsFormatUsage.Render)
+                ? GraphicsFormat.B10G11R11_UFloatPack32 : GraphicsFormat.R8G8B8A8_SRGB;
+            var desc = new RenderTextureDescriptor(width, height, format, 24) { msaaSamples = 4, useMipMap = false };
+            int samples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
+            desc.msaaSamples = samples > 0 ? samples : 1;
+            _target = new RenderTexture(desc)
+            {
+                name = "FFXU airship map stage", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            if (!_target.Create())
+            {
+                ReleaseTarget();
+                return null;
+            }
+            _camera.targetTexture = _target;
+            return _target;
+        }
+
+        /// <summary>Gives the camera back to no target and frees the texture (the view lets its picture go first).</summary>
+        public void ReleaseTarget()
+        {
+            if (_camera != null) _camera.targetTexture = null;
+            if (_target != null)
+            {
+                _target.Release();
+                UnityEngine.Object.Destroy(_target);
+            }
+            _target = null;
+        }
+
         /// <summary>Moves the eased camera state toward its targets and poses the camera. Real-time dt.</summary>
         public void StepCamera(float rate, float dt)
         {
@@ -280,6 +330,12 @@ namespace FFXU.Runtime.AirshipMap
             ElevationDeg += (ElevationTargetDeg - ElevationDeg) * k;
             PoseCamera();
         }
+
+        /// <summary>The eased pose has reached its targets: centre and distance within <paramref name="eps"/> units,
+        /// angles within <paramref name="eps"/> degrees.</summary>
+        public bool Settled(float eps)
+            => (CameraCentreTarget - CameraCentre).magnitude <= eps && Mathf.Abs(DistanceTarget - Distance) <= eps
+            && Mathf.Abs(Mathf.DeltaAngle(AzimuthDeg, AzimuthTargetDeg)) <= eps && Mathf.Abs(ElevationTargetDeg - ElevationDeg) <= eps;
 
         public void SnapCamera()
         {
@@ -293,17 +349,13 @@ namespace FFXU.Runtime.AirshipMap
         private void PoseCamera()
         {
             if (_camera == null) return;
-            float az = AzimuthDeg * Mathf.Deg2Rad, el = Mathf.Clamp(ElevationDeg, 5f, 85f) * Mathf.Deg2Rad;
-            var offset = new Vector3(
-                Mathf.Sin(az) * Mathf.Cos(el),
-                Mathf.Sin(el),
-                -Mathf.Cos(az) * Mathf.Cos(el)) * Mathf.Max(Distance, 5f);
-            _camera.transform.position = CameraCentre + offset;
+            _camera.transform.position = CameraCentre + AirshipMapMath.OrbitOffset(AzimuthDeg, ElevationDeg, Distance);
             _camera.transform.LookAt(CameraCentre, Vector3.up);
         }
 
         public void Dispose()
         {
+            ReleaseTarget();
             if (_root != null) UnityEngine.Object.Destroy(_root);
             _root = null;
             _camera = null;

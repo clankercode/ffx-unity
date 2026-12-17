@@ -70,40 +70,196 @@ namespace FFXU.Runtime.AirshipMap
         {
             heights = new float[0];
             seaLevel = seaFrac;
-            if (points == null || points.Count == 0 || gridN < 4) return false;
-            float minX = float.MaxValue, maxX = float.MinValue;
-            float minY = float.MaxValue, maxY = float.MinValue;
-            float minZ = float.MaxValue, maxZ = float.MinValue;
-            int usable = 0;
+            if (!PointsRange(points, out Rect range)) return false;
+            return SampleHeightfield(points, range, gridN, seaFrac, out heights, out seaLevel);
+        }
+
+        /// <summary>
+        /// The live read: Spira's land sampled on the game's 80-square board, the frame the places are laid out in
+        /// (<see cref="AirshipMapMath.SearchToUv"/>). Framing on the points' own range instead put the land in one corner
+        /// and the labels over the sea (B463a live run 382, before this fix).
+        /// </summary>
+        public static bool SampleBoard(IReadOnlyList<Vector3> points, int gridN, float seaFrac,
+            out float[] heights, out float seaLevel)
+            => SampleHeightfield(points, AirshipMapMath.BoardFrame, gridN, seaFrac, out heights, out seaLevel);
+
+        /// <summary>The x/z range of the finite points (Rect x = field x, Rect y = field z); false with none.</summary>
+        public static bool PointsRange(IReadOnlyList<Vector3>? points, out Rect range)
+        {
+            range = default;
+            if (points == null) return false;
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
             for (int i = 0; i < points.Count; i++)
             {
                 Vector3 p = points[i];
                 if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) continue;
-                usable++;
                 minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
-                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
                 minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z);
             }
-            float spanX = maxX - minX, spanY = maxY - minY, spanZ = maxZ - minZ;
-            if (usable < 8 || spanX < 1e-3f || spanZ < 1e-3f || spanY < 1e-3f) return false;
+            if (minX > maxX) return false;
+            range = Rect.MinMaxRect(minX, minZ, maxX, maxZ);
+            return true;
+        }
+
+        /// <summary>
+        /// As above, over a fixed field-space frame (x → u from <c>frame.xMin</c>, z → v from <c>frame.yMin</c>) instead
+        /// of the points' own range, so the heights share the frame the places are laid out in (the game's 80-square
+        /// board, <see cref="AirshipMapMath.FieldToUv"/>). Points outside the frame are left out.
+        /// </summary>
+        public static bool SampleHeightfield(IReadOnlyList<Vector3> points, Rect frame, int gridN, float seaFrac,
+            out float[] heights, out float seaLevel)
+            => SampleMesh(points, null, frame, gridN, float.NaN, seaFrac, out heights, out seaLevel);
+
+        private static bool InFrame(Vector3 p, Rect frame)
+            => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z)
+               && p.x >= frame.xMin && p.x <= frame.xMax && p.z >= frame.yMin && p.z <= frame.yMax;
+
+        /// <summary>
+        /// The live read (B463a step H): Spira's land mesh sampled on the board square from its triangles, not only its
+        /// vertices. The game's land is 14,595 vertices over 72 × 70 units with large flat triangles between them, so a
+        /// vertex-only read left most cells empty and two hole-filling passes could not close them: the land came out in
+        /// fragments with the sea between (live run 382, step G). Each cell takes the highest triangle over its centre (and
+        /// the highest vertex in it), heights normalized as <see cref="SampleHeightfield(IReadOnlyList{Vector3}, Rect, int, float, out float[], out float)"/>.
+        /// <paramref name="seaY"/> is the game's own sea: the flat board plane's height (<see cref="BoardPlaneY"/>), NaN when
+        /// there is none (then <paramref name="seaFrac"/>, as before).
+        /// </summary>
+        public static bool SampleBoardMesh(IReadOnlyList<Vector3> verts, IReadOnlyList<int>? tris, int gridN, float seaY,
+            float seaFrac, out float[] heights, out float seaLevel)
+            => SampleMesh(verts, tris, AirshipMapMath.BoardFrame, gridN, seaY, seaFrac, out heights, out seaLevel);
+
+        /// <summary>The one sampler behind the reads above: vertices (and triangles when given) over a field frame,
+        /// per-cell highest, normalized 0..1 over the in-frame vertices' heights, holes filled, sea from the board plane
+        /// (<see cref="SeaFromBoard"/>). False with no land above the sea.</summary>
+        internal static bool SampleMesh(IReadOnlyList<Vector3> verts, IReadOnlyList<int>? tris, Rect frame, int gridN,
+            float seaY, float seaFrac, out float[] heights, out float seaLevel)
+        {
+            heights = new float[0];
+            seaLevel = seaFrac;
+            if (verts == null || verts.Count == 0 || gridN < 4) return false;
+            float minX = frame.xMin, minZ = frame.yMin, spanX = frame.width, spanZ = frame.height;
+            if (!(spanX >= 1e-3f) || !(spanZ >= 1e-3f)) return false;
+            float minY = float.MaxValue, maxY = float.MinValue;
+            int usable = 0;
+            for (int i = 0; i < verts.Count; i++)
+            {
+                Vector3 p = verts[i];
+                if (!InFrame(p, frame)) continue;
+                usable++;
+                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+            }
+            float spanY = maxY - minY;
+            if (usable < 8 || spanY < 1e-3f) return false;
             var grid = new float[gridN * gridN];
             var seen = new bool[gridN * gridN];
-            for (int i = 0; i < points.Count; i++)
+            for (int i = 0; i < verts.Count; i++)
             {
-                Vector3 p = points[i];
-                if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) continue;
+                Vector3 p = verts[i];
+                if (!InFrame(p, frame)) continue;
                 int cx = Mathf.Clamp((int)((p.x - minX) / spanX * gridN), 0, gridN - 1);
                 int cy = Mathf.Clamp((int)((p.z - minZ) / spanZ * gridN), 0, gridN - 1);
-                int cell = cy * gridN + cx;
-                float h = (p.y - minY) / spanY;
-                if (!seen[cell] || h > grid[cell]) { grid[cell] = h; seen[cell] = true; }
+                Raise(grid, seen, cy * gridN + cx, (p.y - minY) / spanY);
+            }
+            if (tris != null)
+            {
+                for (int t = 0; t + 2 < tris.Count; t += 3)
+                {
+                    int ia = tris[t], ib = tris[t + 1], ic = tris[t + 2];
+                    if ((uint)ia >= (uint)verts.Count || (uint)ib >= (uint)verts.Count || (uint)ic >= (uint)verts.Count) continue;
+                    RasterTriangle(verts[ia], verts[ib], verts[ic], frame, gridN, minY, spanY, grid, seen);
+                }
             }
             FillHoles(grid, seen, gridN, 2);
-            seaLevel = seaFrac;
+            seaLevel = SeaFromBoard(seaY, minY, maxY, seaFrac);
             if (!HasLand(grid, seaLevel)) return false;
             heights = grid;
             return true;
         }
+
+        private static void Raise(float[] grid, bool[] seen, int cell, float h)
+        {
+            h = Mathf.Clamp01(h);
+            if (!seen[cell] || h > grid[cell]) { grid[cell] = h; seen[cell] = true; }
+        }
+
+        /// <summary>Writes the triangle's height at every cell centre it covers (seen from above, x/z), keeping the
+        /// highest. Cells outside the frame are never touched; edge-on (vertical) triangles cover no centre.</summary>
+        internal static void RasterTriangle(Vector3 a, Vector3 b, Vector3 c, Rect frame, int n, float minY, float spanY,
+            float[] grid, bool[] seen)
+        {
+            if (!Finite(a) || !Finite(b) || !Finite(c)) return;
+            float det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if (Mathf.Abs(det) < 1e-9f) return;
+            float cellX = frame.width / n, cellZ = frame.height / n;
+            // Cell i's centre is at frame.xMin + (i + 0.5) * cellX.
+            int i0 = Mathf.Max(0, Mathf.CeilToInt((Mathf.Min(a.x, Mathf.Min(b.x, c.x)) - frame.xMin) / cellX - 0.5f));
+            int i1 = Mathf.Min(n - 1, Mathf.FloorToInt((Mathf.Max(a.x, Mathf.Max(b.x, c.x)) - frame.xMin) / cellX - 0.5f));
+            int j0 = Mathf.Max(0, Mathf.CeilToInt((Mathf.Min(a.z, Mathf.Min(b.z, c.z)) - frame.yMin) / cellZ - 0.5f));
+            int j1 = Mathf.Min(n - 1, Mathf.FloorToInt((Mathf.Max(a.z, Mathf.Max(b.z, c.z)) - frame.yMin) / cellZ - 0.5f));
+            for (int j = j0; j <= j1; j++)
+            {
+                float z = frame.yMin + (j + 0.5f) * cellZ;
+                for (int i = i0; i <= i1; i++)
+                {
+                    float x = frame.xMin + (i + 0.5f) * cellX;
+                    float w1 = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det;
+                    float w2 = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det;
+                    float w3 = 1f - w1 - w2;
+                    if (w1 < -1e-4f || w2 < -1e-4f || w3 < -1e-4f) continue;
+                    float y = w1 * a.y + w2 * b.y + w3 * c.y;
+                    Raise(grid, seen, j * n + i, (y - minY) / spanY);
+                }
+            }
+        }
+
+        private static bool Finite(Vector3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
+
+        /// <summary>How far above the board plane the sea is drawn, as a share of the land's height: coast vertices lie on
+        /// the plane itself, and they are shore, not land.</summary>
+        public const float SeaLift = 0.02f;
+
+        /// <summary>
+        /// The sea level on the normalized 0..1 heights from the game's board plane height <paramref name="planeY"/>
+        /// (field units) and the land's own range; <paramref name="fallback"/> when there is no plane or no range.
+        /// Under map 382 the plane is at y 0 and the land spans 0..2 (B463a probe), so the sea is at the land's foot; the
+        /// fixed 12 % used before drowned every coast under a quarter unit (live: 3 of the 6 Search places in the sea).
+        /// </summary>
+        public static float SeaFromBoard(float planeY, float minY, float maxY, float fallback)
+        {
+            if (!float.IsFinite(planeY) || !float.IsFinite(minY) || !float.IsFinite(maxY) || maxY - minY < 1e-3f)
+                return fallback;
+            return Mathf.Min(0.95f, Mathf.Clamp01((planeY - minY) / (maxY - minY)) + SeaLift);
+        }
+
+        /// <summary>The height of the game's flat board plane among the stage parts' bounds: a part that is not terrain
+        /// (<see cref="IsTerrainPart"/>) and is the board's size on x and z (within 10 %). NaN when none is.</summary>
+        public static float BoardPlaneY(IReadOnlyList<Bounds> parts)
+        {
+            if (parts == null) return float.NaN;
+            float size = AirshipMapMath.BoardSize;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                Bounds b = parts[i];
+                if (!Finite(b.center) || !Finite(b.size) || IsTerrainPart(b)) continue;
+                if (Mathf.Abs(b.size.x - size) <= 0.1f * size && Mathf.Abs(b.size.z - size) <= 0.1f * size) return b.center.y;
+            }
+            return float.NaN;
+        }
+
+        /// <summary>
+        /// True for a part with relief (Spira's land), false for a flat plane: under map 382 the game draws the land
+        /// over two planes, the 80-square board and a wider sea at y = -2 (B463a probe: y extent 2 / 0 / 0). A plane
+        /// sampled as terrain would read as land at a fixed height, and the wider one would stretch the frame.
+        /// </summary>
+        public static bool IsTerrainPart(Bounds b)
+        {
+            Vector3 s = b.size;
+            if (!float.IsFinite(s.x) || !float.IsFinite(s.y) || !float.IsFinite(s.z)) return false;
+            float wide = Mathf.Max(s.x, s.z);
+            return wide > 0f && s.y >= FlatFrac * wide;
+        }
+
+        /// <summary>A part whose height is under this share of its width is a plane, not terrain.</summary>
+        public const float FlatFrac = 0.01f;
 
         /// <summary>
         /// Sparse vertices leave empty cells inside the land (a pit at every gap). Each pass fills an empty cell
@@ -396,9 +552,100 @@ namespace FFXU.Runtime.AirshipMap
         public static Vector2 WorldToUv(Vector3 p, float mapSize)
             => new Vector2(p.x / mapSize + 0.5f, p.z / mapSize + 0.5f);
 
-        /// <summary>Search display coordinate → unit-square uv. The game's display square is 0..80 on both axes
-        /// (measured bound used by the Search triggers; see METHOD.md open points).</summary>
-        public static Vector2 SearchToUv(int x, int y) => new Vector2(Mathf.Clamp01(x / 80f), Mathf.Clamp01(y / 80f));
+        /// <summary>Side of the game's world-map board under map 382, in field units: x 0..80, z -80..0
+        /// (B463a probe: the board plane's bounds; the Search display shows X = |x|, Y = |z|).</summary>
+        public const float BoardSize = 80f;
+
+        /// <summary>The board square in field x/z (Rect x = field x, Rect y = field z), the frame of every uv.</summary>
+        public static Rect BoardFrame => new Rect(0f, -BoardSize, BoardSize, BoardSize);
+
+        /// <summary>Field x/z on the board → unit-square uv: u east with x, v north with z (the heightfield's frame).</summary>
+        public static Vector2 FieldToUv(float x, float z)
+            => new Vector2(Mathf.Clamp01(x / BoardSize), Mathf.Clamp01((z + BoardSize) / BoardSize));
+
+        /// <summary>Search display coordinate → unit-square uv, in the same frame as the terrain: the display
+        /// shows X = |x| and Y = |z| of a board point (z is negative on the board), so Y grows southwards.</summary>
+        public static Vector2 SearchToUv(int x, int y) => FieldToUv(x, -y);
+
+        /// <summary>
+        /// A rect in screen pixels (y down) → the UI panel's units, which are not pixels: FFXU's panel scales with the
+        /// screen (reference 1280 × 720, interface scale), so at 1280 × 720 with scale 1.25 one panel unit is 1.25 px.
+        /// The view kept every label rect in screen pixels (anchors, overlaps, picking, the census) and wrote them into
+        /// panel styles unchanged: the labels drew at 0.8 of their places, away from their pins (B463a live 382).
+        /// </summary>
+        public static Rect ScreenToPanelRect(Rect screenPx, Vector2 panelSize, Vector2 screenSize)
+        {
+            if (!(screenSize.x > 0f) || !(screenSize.y > 0f) || !(panelSize.x > 0f) || !(panelSize.y > 0f)) return screenPx;
+            float sx = panelSize.x / screenSize.x, sy = panelSize.y / screenSize.y;
+            return new Rect(screenPx.x * sx, screenPx.y * sy, screenPx.width * sx, screenPx.height * sy);
+        }
+
+        /// <summary>The inverse of <see cref="ScreenToPanelRect"/> (a drawn element's panel rect back in screen px).</summary>
+        public static Rect PanelToScreenRect(Rect panel, Vector2 panelSize, Vector2 screenSize)
+            => ScreenToPanelRect(panel, screenSize, panelSize);
+
+        /// <summary>The stage camera's offset from the point it looks at: a polar orbit, azimuth 0 = from the south
+        /// (−z), elevation above the ground plane (clamped 5°..85°).</summary>
+        public static Vector3 OrbitOffset(float azimuthDeg, float elevationDeg, float distance)
+        {
+            float az = azimuthDeg * Mathf.Deg2Rad, el = Mathf.Clamp(elevationDeg, 5f, 85f) * Mathf.Deg2Rad;
+            return new Vector3(Mathf.Sin(az) * Mathf.Cos(el), Mathf.Sin(el), -Mathf.Cos(az) * Mathf.Cos(el))
+                * Mathf.Max(distance, 5f);
+        }
+
+        /// <summary>
+        /// The overview: the smallest orbit distance at which every used point and its label lie on screen, for a camera
+        /// looking at <paramref name="centre"/> from <see cref="OrbitOffset"/> with a vertical field of view
+        /// <paramref name="vFovDeg"/>. A label sits above its point (<paramref name="labelAbovePx"/>: its height and lift)
+        /// and spans <paramref name="halfWidthPx"/> each side; it may be pushed down by <paramref name="belowPx"/> to clear
+        /// another; <paramref name="edgePx"/> is kept clear on every side. Pixel sizes do not change with distance, so they
+        /// are margins in screen terms. Each point gives a lower bound per screen side (depth grows with distance); the
+        /// answer is the largest. 0 when no point is used.
+        /// </summary>
+        public static float FitDistance(Vector3[] points, bool[]? use, float[]? halfWidthPx, float labelAbovePx,
+            float belowPx, float edgePx, Vector3 centre, float azimuthDeg, float elevationDeg, float vFovDeg,
+            float screenW, float screenH)
+        {
+            if (points == null || !(screenW > 0f) || !(screenH > 0f)) return 0f;
+            Vector3 f = -OrbitOffset(azimuthDeg, elevationDeg, 1f).normalized;
+            Vector3 r = Vector3.Cross(Vector3.up, f).normalized;
+            Vector3 u = Vector3.Cross(f, r);
+            float tanV = Mathf.Tan(Mathf.Clamp(vFovDeg, 1f, 170f) * 0.5f * Mathf.Deg2Rad);
+            float tanH = tanV * screenW / screenH;
+            float halfW = screenW * 0.5f, halfH = screenH * 0.5f;
+            float top = tanV * Room(1f - (labelAbovePx + edgePx) / halfH);
+            float bottom = tanV * Room(1f - (belowPx + edgePx) / halfH);
+            float best = 0f;
+            bool any = false;
+            for (int i = 0; i < points.Length; i++)
+            {
+                if (use != null && (i >= use.Length || !use[i])) continue;
+                Vector3 q = points[i] - centre;
+                if (!float.IsFinite(q.x) || !float.IsFinite(q.y) || !float.IsFinite(q.z)) continue;
+                float x = Vector3.Dot(q, r), y = Vector3.Dot(q, u), z = Vector3.Dot(q, f);
+                float hw = halfWidthPx != null && i < halfWidthPx.Length ? halfWidthPx[i] : 0f;
+                float side = tanH * Room(1f - (hw + edgePx) / halfW);
+                float need = Mathf.Abs(x) / side - z;
+                need = Mathf.Max(need, y / top - z);
+                need = Mathf.Max(need, -y / bottom - z);
+                best = any ? Mathf.Max(best, need) : need;
+                any = true;
+            }
+            return any ? best : 0f;
+        }
+
+        /// <summary>The share of the half-screen left for points once a margin is taken (never under 5 %).</summary>
+        private static float Room(float share) => Mathf.Max(0.05f, share);
+
+        /// <summary>
+        /// Mouse hover: the place under the pointer, but only when the pointer has moved since the last frame. A
+        /// resting pointer keeps the hover the keys, the pad or a test gave, instead of snapping it back every frame.
+        /// </summary>
+        public static int PointerHover(Vector2 pointer, Vector2? lastPointer, int current, int underPointer)
+        {
+            if (lastPointer.HasValue && (pointer - lastPointer.Value).sqrMagnitude < 0.25f) return current;
+            return underPointer;
+        }
     }
 
     /// <summary>One label's eased runtime state (values approach their per-state targets, never pop).</summary>

@@ -230,14 +230,127 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void SearchToUvUsesThe80SquareAndClamps()
+        public void SearchToUvUsesTheBoardFrameAndClamps()
         {
-            Assert.That(AirshipMapMath.SearchToUv(0, 0), Is.EqualTo(Vector2.zero));
-            Assert.That(AirshipMapMath.SearchToUv(80, 80), Is.EqualTo(Vector2.one));
-            Assert.That(AirshipMapMath.SearchToUv(40, 20), Is.EqualTo(new Vector2(0.5f, 0.25f)));
+            // The Search display shows X = |x|, Y = |z| of a point on the board (x 0..80, z -80..0); the terrain's v runs
+            // north with z. Y = 0 is the board's north edge (z = 0, v = 1), Y = 80 its south edge (v = 0).
+            // Red: the old v = Y / 80 put Y = 0 at the south edge, mirroring every place against the land.
+            Assert.That(AirshipMapMath.SearchToUv(0, 0), Is.EqualTo(new Vector2(0f, 1f)));
+            Assert.That(AirshipMapMath.SearchToUv(80, 80), Is.EqualTo(new Vector2(1f, 0f)));
+            Assert.That(AirshipMapMath.SearchToUv(40, 20), Is.EqualTo(new Vector2(0.5f, 0.75f)));
             Vector2 over = AirshipMapMath.SearchToUv(200, -5);
             Assert.That(over.x, Is.EqualTo(1f), "beyond the display square clamps in");
-            Assert.That(over.y, Is.EqualTo(0f));
+            Assert.That(over.y, Is.EqualTo(1f));
+            Assert.That(AirshipMapMath.SearchToUv(14, 60), Is.EqualTo(AirshipMapMath.FieldToUv(14f, -60f)),
+                "a Search place and the board point it names share one uv");
+        }
+
+        /// <summary>A board-shaped scene like map 382's (B463a probe): the land inside x 4..76, z -77..-7 with relief,
+        /// a hill in the north-west quarter; a flat board plane at y 0 over the square; a wider flat sea at y -2.</summary>
+        private static List<Vector3> BoardScene(bool withPlanes)
+        {
+            var pts = new List<Vector3>();
+            for (int i = 0; i <= 36; i++)
+            for (int j = 0; j <= 35; j++)
+            {
+                float x = 4f + i * 2f, z = -77f + j * 2f;
+                float dx = x - 20f, dz = z + 20f;
+                pts.Add(new Vector3(x, Mathf.Max(0f, 2f - 0.01f * (dx * dx + dz * dz)), z));
+            }
+            if (withPlanes)
+            {
+                for (int i = 0; i <= 8; i++)
+                for (int j = 0; j <= 8; j++)
+                {
+                    pts.Add(new Vector3(i * 10f, 0f, -j * 10f));
+                    pts.Add(new Vector3(-80f + i * 30f, -2f, -160f + j * 30f));
+                }
+            }
+            return pts;
+        }
+
+        [Test]
+        public void TheLiveReadSamplesOnTheBoardFrameThePlacesUse()
+        {
+            // Red: framing on the points' own range (old SampleHeightfield; the 240-wide sea plane is among them) puts
+            // the land in the middle ninth, so the place at the hill (Search 20, 20 = field 20, -20) reads open sea;
+            // and the old v = Y / 80 puts that place at field (20, -60), far from the hill.
+            Assert.True(AirshipMapWorld.SampleBoard(BoardScene(true), 32, 0.12f, out var h, out var sea));
+            var world = new AirshipMapWorld { GridN = 32, Heights = h, SeaLevel = sea };
+            Vector2 hill = AirshipMapMath.SearchToUv(20, 20);
+            Assert.That(world.HeightAt(hill.x, hill.y), Is.GreaterThan(0.8f), "the hill is under the place that names it");
+            Assert.True(AirshipMapWorld.SampleBoard(BoardScene(false), 32, 0.12f, out var land, out _));
+            var landOnly = new AirshipMapWorld { GridN = 32, Heights = land, SeaLevel = sea };
+            Vector2 far = AirshipMapMath.SearchToUv(70, 70);
+            Assert.That(landOnly.HeightAt(far.x, far.y), Is.LessThan(sea), "the opposite corner is low ground");
+            Assert.That(landOnly.HeightAt(hill.x, hill.y), Is.GreaterThan(0.8f));
+        }
+
+        [Test]
+        public void PointsOutsideTheBoardDoNotMoveTheLand()
+        {
+            // The wider sea plane under map 382 spans x -80..160, z -160..80. Framed on all points (the live bug) the
+            // land shrank into one corner; framed on the board it stays put and the outside points are dropped.
+            var inside = BoardScene(false);
+            var all = BoardScene(true);
+            Assert.True(AirshipMapWorld.SampleBoard(inside, 32, 0.12f, out var a, out _));
+            Assert.True(AirshipMapWorld.SampleBoard(all, 32, 0.12f, out var b, out _));
+            var wa = new AirshipMapWorld { GridN = 32, Heights = a, SeaLevel = 0.12f };
+            var wb = new AirshipMapWorld { GridN = 32, Heights = b, SeaLevel = 0.12f };
+            Vector2 hill = AirshipMapMath.FieldToUv(20f, -20f);
+            Assert.That(wb.HeightAt(hill.x, hill.y), Is.EqualTo(wa.HeightAt(hill.x, hill.y)).Within(0.25f),
+                "the hill keeps its place and most of its height");
+            Assert.That(wb.HeightAt(hill.x, hill.y), Is.GreaterThan(0.5f));
+        }
+
+        [Test]
+        public void FlatPlanesAreNotTerrain()
+        {
+            // B463a probe, map 382: part 0 board 80 x 0 x 80, part 1 land 72 x 2 x 70, part 2 sea 240 x 0 x 240.
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, 0f, -40f), new Vector3(80f, 0f, 80f))), "board");
+            Assert.True(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, 1f, -42f), new Vector3(72f, 2f, 70f))), "land");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(new Vector3(40f, -2f, -40f), new Vector3(240f, 0f, 240f))), "sea");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(Vector3.zero, new Vector3(float.NaN, 1f, 1f))), "non-finite");
+            Assert.False(AirshipMapWorld.IsTerrainPart(new Bounds(Vector3.zero, Vector3.zero)), "empty");
+        }
+
+        [Test]
+        public void SearchPlacesOnLandCountsOnlyMeasuredPlaces()
+        {
+            var places = AirshipMapData.BuildPlaces(0x07f5, null);
+            var land = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new[] { 1f, 1f, 1f, 1f }, Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(land, out int n), Is.EqualTo(6));
+            Assert.That(n, Is.EqualTo(6), "the 3 password rows have no measured place");
+            var sea = new AirshipMapWorld { GridN = 2, SeaLevel = 0.1f, Heights = new float[4], Places = places };
+            Assert.That(AirshipMapData.SearchPlacesOnLand(sea, out _), Is.Zero);
+        }
+
+        // ---------- mouse hover ----------
+
+        [Test]
+        public void AStillPointerKeepsTheHoverTheKeysGave()
+        {
+            // Live run (B463a, local-box): the self-test set the hover on search_1, then the resting pointer took it back
+            // to "nothing under me" every frame, and the label never settled. Only a moving pointer hovers.
+            var p = new Vector2(400f, 300f);
+            Assert.That(AirshipMapMath.PointerHover(p, p, current: 3, underPointer: -1), Is.EqualTo(3), "still pointer");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(0.2f, 0.2f), p, 3, -1), Is.EqualTo(3), "sub-pixel jitter");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(5f, 0f), p, 3, -1), Is.EqualTo(-1), "moved off");
+            Assert.That(AirshipMapMath.PointerHover(p + new Vector2(5f, 0f), p, 3, 5), Is.EqualTo(5), "moved onto another");
+            Assert.That(AirshipMapMath.PointerHover(p, null, 3, 5), Is.EqualTo(5), "first frame open: the pointer's place counts");
+        }
+
+        [Test]
+        public void TheSelfTestMaskKeepsOnlyDiscoverableBits()
+        {
+            // --airship-map-mask gives the some-found still from developer save 108 (all found); a bit outside the
+            // nine discoverable ones would ask the cheat seam for a place the game never lets the player find.
+            Assert.That(AirshipMapSelfTest.ParseMask("0x385"), Is.EqualTo(0x385u & 0x7f5u));
+            Assert.That(AirshipMapSelfTest.ParseMask("7F5"), Is.EqualTo(0x7f5u));
+            Assert.That(AirshipMapSelfTest.ParseMask("0xffff"), Is.EqualTo(0x7f5u), "only the 9 discoverable bits");
+            Assert.That(AirshipMapSelfTest.ParseMask("0x0"), Is.EqualTo(0u), "none found is a real request");
+            Assert.That(AirshipMapSelfTest.ParseMask(null), Is.Null);
+            Assert.That(AirshipMapSelfTest.ParseMask("zz"), Is.Null, "unreadable keeps the save's own mask");
         }
 
         [Test]
@@ -262,24 +375,50 @@ namespace FFXU.Tests
             foreach (var p in none) Assert.False(p.Found, "mask -1 (no game) means nothing is found");
         }
 
+        // One place table (lead note): the API-17 catalog is built from AirshipMapData.Destinations, so this checks
+        // the build carries every field across, and the one table's facts that the Lua API's text lookups rely on.
         [Test]
-        public void PlaceFactsMatchTheApi17Catalog()
+        public void Api17CatalogIsBuiltFromTheOnePlaceTable()
         {
             var api = FFXU.Modding.ModAirshipDestinations.All;
             var mine = AirshipMapData.Destinations;
-            Assert.That(mine.Length, Is.EqualTo(api.Length), "same number of places as the Lua API catalog");
-            for (int i = 0; i < api.Length; i++)
+            Assert.That(api.Length, Is.EqualTo(mine.Length), "the Lua API catalog has every place of the one table");
+            for (int i = 0; i < mine.Length; i++)
             {
-                Assert.That(mine[i].Id, Is.EqualTo(api[i].Id), "id of place " + i);
-                Assert.That(mine[i].Bit, Is.EqualTo(api[i].Bit), "bit of " + api[i].Id);
-                Assert.That(mine[i].IsPassword, Is.EqualTo(api[i].IsPassword), "kind of " + api[i].Id);
-                Assert.That(mine[i].SearchX, Is.EqualTo(api[i].SearchX), "Search x of " + api[i].Id);
-                Assert.That(mine[i].SearchY, Is.EqualTo(api[i].SearchY), "Search y of " + api[i].Id);
-                Assert.That(mine[i].PasswordNum, Is.EqualTo(api[i].PasswordNum), "password of " + api[i].Id);
+                string id = mine[i].Id;
+                Assert.That(api[i].Id, Is.EqualTo(id), "id of place " + i);
+                Assert.That(api[i].Bit, Is.EqualTo(mine[i].Bit), "bit of " + id);
+                Assert.That(api[i].IsPassword, Is.EqualTo(mine[i].IsPassword), "kind of " + id);
+                Assert.That(api[i].SearchX, Is.EqualTo(mine[i].SearchX), "Search x of " + id);
+                Assert.That(api[i].SearchY, Is.EqualTo(mine[i].SearchY), "Search y of " + id);
+                Assert.That(api[i].PasswordNum, Is.EqualTo(mine[i].PasswordNum), "password of " + id);
+                Assert.That(api[i].HikuMessageIndex, Is.EqualTo(mine[i].HikuMessageIndex), "message index of " + id);
+                Assert.That(api[i].MacroPlaceKey, Is.EqualTo(mine[i].MacroPlaceKey), "place-name key of " + id);
+                Assert.That(api[i].Suffix, Is.EqualTo(mine[i].Suffix), "suffix of " + id);
             }
             int mask = 0;
             foreach (var d in mine) mask |= 1 << d.Bit;
             Assert.That((uint)mask, Is.EqualTo(FFXU.Modding.ModAirshipDestinations.AllMask), "bits cover the discoverable mask");
+            // hiku2100's message layout: discovery lines 14..19 for the 6 Search places, password text 8..10.
+            for (int i = 0; i < mine.Length; i++)
+            {
+                var d = mine[i];
+                if (d.IsPassword)
+                {
+                    Assert.That(d.HikuMessageIndex, Is.EqualTo(7 + d.PasswordNum), "password text index of " + d.Id);
+                    Assert.That(d.MacroPlaceKey, Is.Not.Null.And.Not.Empty, "place-name key of " + d.Id);
+                    Assert.That(d.SearchX + d.SearchY, Is.EqualTo(0), "no Search position for " + d.Id);
+                }
+                else
+                {
+                    Assert.That(d.HikuMessageIndex, Is.EqualTo(14 + i), "discovery line index of " + d.Id);
+                    Assert.That(d.MacroPlaceKey, Is.Null, "no place-name key for " + d.Id);
+                    Assert.That(d.Suffix, Is.Empty, "no suffix for " + d.Id);
+                }
+            }
+            // The two password places in the same room are told apart only by their suffix.
+            Assert.That(mine[7].MacroPlaceKey, Is.EqualTo(mine[8].MacroPlaceKey));
+            Assert.That(mine[7].Suffix, Is.Not.EqualTo(mine[8].Suffix), "password_2 and password_3 differ by suffix");
         }
 
         [Test]
@@ -377,6 +516,229 @@ namespace FFXU.Tests
                 "a low anchor past the ridge is hidden by it");
             Assert.False(AirshipMapMath.AnchorOccluded(world, new Vector3(50f, 30f, 0f), new Vector3(50f, 20f, 95f), ToUv, ToY),
                 "a high ray over the ridge sees its anchor");
+        }
+
+        // ---------- step H: panel units, the overview, the land's triangles, the sea from the board ----------
+
+        [Test]
+        public void LabelRectsAreWrittenInPanelUnitsNotPixels()
+        {
+            // Live run 382 (step G): 1280 x 720 screen, interface scale 1.25 -> the panel is 1024 x 576 units. A label laid
+            // out at screen (640, 360) 100 x 30 px must be styled at panel (512, 288) 80 x 24. Red (panel-units): the rect
+            // written unchanged drew every label at 1.25x its place, away from its pin.
+            var panel = new Vector2(1024f, 576f);
+            var screen = new Vector2(1280f, 720f);
+            Rect p = AirshipMapMath.ScreenToPanelRect(new Rect(640f, 360f, 100f, 30f), panel, screen);
+            Assert.That(p.x, Is.EqualTo(512f).Within(1e-3f));
+            Assert.That(p.y, Is.EqualTo(288f).Within(1e-3f));
+            Assert.That(p.width, Is.EqualTo(80f).Within(1e-3f));
+            Assert.That(p.height, Is.EqualTo(24f).Within(1e-3f));
+            Rect back = AirshipMapMath.PanelToScreenRect(p, panel, screen);
+            Assert.That(back.x, Is.EqualTo(640f).Within(1e-3f), "panel -> screen is the inverse");
+            Assert.That(back.height, Is.EqualTo(30f).Within(1e-3f));
+            Rect same = AirshipMapMath.ScreenToPanelRect(new Rect(1f, 2f, 3f, 4f), Vector2.zero, screen);
+            Assert.That(same, Is.EqualTo(new Rect(1f, 2f, 3f, 4f)), "an unlaid panel passes the rect through");
+        }
+
+        [Test]
+        public void OrbitOffsetLooksFromTheSouthAtItsElevation()
+        {
+            Vector3 o = AirshipMapMath.OrbitOffset(0f, 50f, 100f);
+            Assert.That(o.magnitude, Is.EqualTo(100f).Within(1e-3f));
+            Assert.That(o.x, Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(o.z, Is.LessThan(0f), "azimuth 0 is south of the target (-z)");
+            Assert.That(Mathf.Asin(o.y / 100f) * Mathf.Rad2Deg, Is.EqualTo(50f).Within(1e-2f));
+            Assert.That(AirshipMapMath.OrbitOffset(90f, 50f, 100f).x, Is.GreaterThan(0f), "azimuth 90 is east");
+            Assert.That(AirshipMapMath.OrbitOffset(0f, 89f, 100f).y, Is.EqualTo(100f * Mathf.Sin(85f * Mathf.Deg2Rad)).Within(1e-3f),
+                "elevation clamps to 85");
+        }
+
+        /// <summary>Projects <paramref name="p"/> for a camera at the orbit (what the stage's camera does) into screen px.</summary>
+        private static Vector2 Project(Vector3 p, Vector3 centre, float az, float el, float dist, float fov, float w, float h,
+            out float depth)
+        {
+            Vector3 cam = centre + AirshipMapMath.OrbitOffset(az, el, dist);
+            Vector3 f = (centre - cam).normalized;
+            Vector3 r = Vector3.Cross(Vector3.up, f).normalized;
+            Vector3 u = Vector3.Cross(f, r);
+            Vector3 q = p - cam;
+            depth = Vector3.Dot(q, f);
+            float tanV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad), tanH = tanV * w / h;
+            float sx = Vector3.Dot(q, r) / (depth * tanH), sy = Vector3.Dot(q, u) / (depth * tanV);
+            return new Vector2((sx * 0.5f + 0.5f) * w, (0.5f - sy * 0.5f) * h);
+        }
+
+        [Test]
+        public void TheOverviewFramesEveryPlaceAndItsLabel()
+        {
+            // Live run 382 (step G): the census ran at the active place's close camera (distance 72) and only 4 of 9 found
+            // labels were on screen. The overview distance puts every pin and its label inside the screen with the margins
+            // kept; a little nearer, one would leave. Red (fit-ignores-labels): margins left out, the labels' tops and
+            // sides run off the screen.
+            var pts = new[]
+            {
+                new Vector3(-30f, 2f, 28f), new Vector3(25f, 6f, 30f), new Vector3(32f, 1f, -26f),
+                new Vector3(-28f, 4f, -30f), new Vector3(0f, 8f, 0f), new Vector3(12f, 3f, -5f),
+            };
+            var half = new[] { 70f, 55f, 90f, 60f, 50f, 45f };
+            const float above = 40f, below = 80f, edge = 24f, fov = 42f, w = 1280f, h = 720f, az = 0f, el = 50f;
+            Vector3 centre = Vector3.zero;
+            float d = AirshipMapMath.FitDistance(pts, null, half, above, below, edge, centre, az, el, fov, w, h);
+            Assert.That(d, Is.GreaterThan(0f));
+            for (int i = 0; i < pts.Length; i++)
+            {
+                Vector2 s = Project(pts[i], centre, az, el, d, fov, w, h, out float depth);
+                Assert.That(depth, Is.GreaterThan(0f));
+                Assert.That(s.x - half[i], Is.GreaterThanOrEqualTo(edge - 0.5f), "label " + i + " clears the left edge");
+                Assert.That(s.x + half[i], Is.LessThanOrEqualTo(w - edge + 0.5f), "label " + i + " clears the right edge");
+                Assert.That(s.y - above, Is.GreaterThanOrEqualTo(edge - 0.5f), "label " + i + " clears the top");
+                Assert.That(s.y + below, Is.LessThanOrEqualTo(h - edge + 0.5f), "pin " + i + " clears the bottom");
+            }
+            bool someLeaves = false;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                Vector2 s = Project(pts[i], centre, az, el, d * 0.9f, fov, w, h, out _);
+                if (s.x - half[i] < edge - 0.5f || s.x + half[i] > w - edge + 0.5f
+                    || s.y - above < edge - 0.5f || s.y + below > h - edge + 0.5f) someLeaves = true;
+            }
+            Assert.True(someLeaves, "the fit is the nearest that holds: 10 % nearer, a label leaves the frame");
+            Assert.That(AirshipMapMath.FitDistance(pts, new bool[pts.Length], half, above, below, edge, centre, az, el, fov, w, h),
+                Is.EqualTo(0f), "no place used: no distance");
+        }
+
+        /// <summary>A coarse land like map 382's: a 9 x 9 vertex grid over x 4..76, z -77..-7 (9 units apart, far wider than a
+        /// 64-cell grid's 1.25), a ridge down the middle, the coast on the board plane (y 0).</summary>
+        private static void CoarseLand(out List<Vector3> verts, out List<int> tris)
+        {
+            verts = new List<Vector3>();
+            tris = new List<int>();
+            for (int j = 0; j < 9; j++)
+            for (int i = 0; i < 9; i++)
+            {
+                float x = 4f + i * 9f, z = -77f + j * 8.75f;
+                bool coast = i == 0 || j == 0 || i == 8 || j == 8;
+                verts.Add(new Vector3(x, coast ? 0f : 0.5f + 1.5f * (1f - Mathf.Abs(i - 4) / 4f), z));
+            }
+            for (int j = 0; j < 8; j++)
+            for (int i = 0; i < 8; i++)
+            {
+                int a = j * 9 + i, b = a + 1, c = a + 9, e = c + 1;
+                tris.Add(a); tris.Add(c); tris.Add(b);
+                tris.Add(b); tris.Add(c); tris.Add(e);
+            }
+        }
+
+        [Test]
+        public void TheLandIsReadFromItsTrianglesWithoutHoles()
+        {
+            // Live run 382 (step G): the land read from its vertices alone came out in fragments with the sea between, and
+            // 3 of the 6 Search places stood in the sea. Read from its triangles, every cell inside the coast is land.
+            // Red (no-triangles): the vertex-only read leaves most inland cells at the sea floor.
+            CoarseLand(out var verts, out var tris);
+            Assert.True(AirshipMapWorld.SampleBoardMesh(verts, tris, 64, 0f, 0.12f, out var h, out float sea));
+            var world = new AirshipMapWorld { GridN = 64, Heights = h, SeaLevel = sea };
+            int inland = 0, wet = 0;
+            for (int j = 0; j < 64; j++)
+            for (int i = 0; i < 64; i++)
+            {
+                // well inside the coast ring (one grid step of 9 units in from it)
+                float x = (i + 0.5f) * 80f / 64f, z = -80f + (j + 0.5f) * 80f / 64f;
+                if (x < 14f || x > 66f || z < -67f || z > -17f) continue;
+                inland++;
+                if (world.HeightAt((i + 0.5f) / 64f, (j + 0.5f) / 64f) <= sea) wet++;
+            }
+            Assert.That(inland, Is.GreaterThan(1000));
+            Assert.That(wet, Is.Zero, "no inland cell is under the sea");
+            Vector2 offshore = AirshipMapMath.FieldToUv(1f, -79f);
+            Assert.That(world.HeightAt(offshore.x, offshore.y), Is.LessThanOrEqualTo(sea), "off the coast is sea");
+        }
+
+        [Test]
+        public void ATriangleCoversTheCellCentresUnderItOnly()
+        {
+            var frame = new Rect(0f, 0f, 8f, 8f);
+            var grid = new float[64];
+            var seen = new bool[64];
+            // the lower-left half of the square, height 4 everywhere (min 0, span 8 -> 0.5)
+            AirshipMapWorld.RasterTriangle(new Vector3(0f, 4f, 0f), new Vector3(8f, 4f, 0f), new Vector3(0f, 4f, 8f),
+                frame, 8, 0f, 8f, grid, seen);
+            int covered = 0;
+            for (int j = 0; j < 8; j++)
+            for (int i = 0; i < 8; i++)
+            {
+                bool under = (i + 0.5f) + (j + 0.5f) <= 8f;
+                Assert.That(seen[j * 8 + i], Is.EqualTo(under), $"cell {i},{j}");
+                if (under) { covered++; Assert.That(grid[j * 8 + i], Is.EqualTo(0.5f).Within(1e-4f)); }
+            }
+            Assert.That(covered, Is.EqualTo(36));
+            var none = new bool[64];
+            AirshipMapWorld.RasterTriangle(new Vector3(0f, 1f, 0f), new Vector3(8f, 1f, 0f), new Vector3(4f, 9f, 0f),
+                frame, 8, 0f, 8f, new float[64], none);
+            Assert.That(System.Array.IndexOf(none, true), Is.EqualTo(-1), "an edge-on (vertical) triangle covers nothing");
+        }
+
+        [Test]
+        public void TheSeaIsTheBoardPlaneNotAFixedShare()
+        {
+            // Map 382: board plane at y 0, land 0..2. The sea sits at the land's foot (plus the shore lift); the fixed 12 %
+            // drowned every coast under a quarter unit. Red (sea-fixed): the fallback share is used with a plane present.
+            Assert.That(AirshipMapWorld.SeaFromBoard(0f, 0f, 2f, 0.12f), Is.EqualTo(AirshipMapWorld.SeaLift).Within(1e-5f));
+            Assert.That(AirshipMapWorld.SeaFromBoard(0.5f, 0f, 2f, 0.12f), Is.EqualTo(0.25f + AirshipMapWorld.SeaLift).Within(1e-5f));
+            Assert.That(AirshipMapWorld.SeaFromBoard(float.NaN, 0f, 2f, 0.12f), Is.EqualTo(0.12f), "no plane: the fallback");
+            Assert.That(AirshipMapWorld.SeaFromBoard(0f, 1f, 1f, 0.12f), Is.EqualTo(0.12f), "no range: the fallback");
+            Assert.That(AirshipMapWorld.SeaFromBoard(9f, 0f, 2f, 0.12f), Is.EqualTo(0.95f), "a plane over the land still leaves a peak");
+        }
+
+        [Test]
+        public void TheBoardPlaneIsFoundAmongTheStageParts()
+        {
+            // B463a probe, map 382: part 0 board 80 x 0 x 80 at y 0, part 1 land 72 x 2 x 70, part 2 sea 240 x 0 x 240 at
+            // y -2. Red (board-picks-sea): any flat part counts, and the wider sea under the board gives -2.
+            var parts = new List<Bounds>
+            {
+                new Bounds(new Vector3(40f, -2f, -40f), new Vector3(240f, 0f, 240f)),
+                new Bounds(new Vector3(40f, 1f, -42f), new Vector3(72f, 2f, 70f)),
+                new Bounds(new Vector3(40f, 0f, -40f), new Vector3(80f, 0f, 80f)),
+            };
+            Assert.That(AirshipMapWorld.BoardPlaneY(parts), Is.EqualTo(0f));
+            parts.RemoveAt(2);
+            Assert.That(float.IsNaN(AirshipMapWorld.BoardPlaneY(parts)), "no board-sized plane: none");
+        }
+
+        [Test]
+        public void TheMapLayerGoesOverTheGameUiAndUnderTheFrontTier()
+        {
+            // Live run 382 (step G): the game's own help line ("Select airship destination list.") drew over the map. The
+            // screen's layer must be above the game's safe area and below every FFXU front layer (Esc menu, toasts, bug
+            // report), and stay there when a newcomer is added to the root. Red (layer-forward): brought to the very front,
+            // it covers the Esc menu.
+            var root = new UnityEngine.UIElements.VisualElement();
+            var backdrop = new UnityEngine.UIElements.VisualElement { name = "field-backdrop" };
+            var safe = new UnityEngine.UIElements.VisualElement { name = FFXU.Runtime.UI.SafeArea.Name };
+            var hud = new UnityEngine.UIElements.VisualElement { name = "hud" };
+            var map = new UnityEngine.UIElements.VisualElement { name = "airship-map" };
+            var pause = FFXU.Runtime.UI.UiOrder.MarkFront(new UnityEngine.UIElements.VisualElement { name = "pause-layer" });
+            var toast = FFXU.Runtime.UI.UiOrder.MarkFront(new UnityEngine.UIElements.VisualElement { name = "save-notice-safe" });
+            root.Add(backdrop); root.Add(map); root.Add(safe); root.Add(hud); root.Add(pause); root.Add(toast);
+            Assert.True(AirshipMapView.PlaceOverGameUi(map));
+            Assert.That(root.IndexOf(map), Is.GreaterThan(root.IndexOf(safe)), "over the game's UI");
+            Assert.That(root.IndexOf(map), Is.EqualTo(root.IndexOf(pause) - 1), "right under the first front layer");
+            Assert.False(AirshipMapView.PlaceOverGameUi(map), "already in place: nothing moves");
+            var late = new UnityEngine.UIElements.VisualElement { name = "late" };
+            root.Add(late);
+            Assert.False(AirshipMapView.PlaceOverGameUi(map), "a latecomer after the front tier does not move the map");
+            root.Remove(pause); root.Remove(toast);
+            Assert.True(AirshipMapView.PlaceOverGameUi(map), "with no front tier the map goes last");
+            Assert.That(root.IndexOf(map), Is.EqualTo(root.childCount - 1));
+        }
+
+        [Test]
+        public void LabelSizesAreSharedByTheLayoutAndTheOverview()
+        {
+            Assert.That(AirshipMapView.LabelWidth("Besaid", 14f, 1f), Is.EqualTo(6 * 14f * 0.62f).Within(1e-4f));
+            Assert.That(AirshipMapView.LabelWidth("Ab", 14f, 1f), Is.EqualTo(40f), "at least 40 px wide");
+            Assert.That(AirshipMapView.LabelWidth(null, 14f, 1f), Is.EqualTo(40f));
+            Assert.That(AirshipMapView.LabelHeight(14f, 1.5f), Is.EqualTo(29f).Within(1e-4f));
         }
     }
 }
