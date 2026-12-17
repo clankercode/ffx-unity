@@ -1511,6 +1511,11 @@ namespace FFXU.Modding
 
         private bool _padL2Held, _padR2Held;
 
+        /// <summary>Test seam: the pad scroll's frame time, where an EditMode test has no frames (null: the game's
+        /// unscaled delta). Read once per scroll, boxed nowhere. Public like the other ForTest seams: this assembly
+        /// has no InternalsVisibleTo for the EditMode tests.</summary>
+        public static float? PadScrollFrameForTest;
+
         /// <summary>
         /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list without touching D-pad,
         /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
@@ -1563,7 +1568,7 @@ namespace FFXU.Modding
                 if (r2Edge) ScrollCardsBy(targetScroll, 140f);
                 else if (Mathf.Abs(rsy) >= 0.2f)
                 {
-                    float dt = Math.Min(0.05f, Time.unscaledDeltaTime);
+                    float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
                     ScrollCardsBy(targetScroll, -rsy * 360f * dt);
                 }
             }
