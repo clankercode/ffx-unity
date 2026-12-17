@@ -7,9 +7,12 @@
 //   --flicker-warp=MAP[:ENT]                jump there first (a map number or room code, e.g. omeg00)
 //   --flicker-at=x,y,z                      the decal point, Unity scene space
 //                                           (omeg00's glyph wall: -608,-323,492)
-//   --flicker-mode=third|closeup            third pans FFXU's own Third camera (the own-mode near rule); closeup
+//   --flicker-mode=third|closeup|boom       third pans FFXU's own Third camera (the own-mode near rule); closeup
 //                                           holds StateView3D.CloseUp at exact distances (which draws through the
-//                                           game camera, the game-near rule) — one run each
+//                                           game camera, the game-near rule); boom sweeps the Third camera at its
+//                                           tightest zoom and First person in a narrow room, recording each frame
+//                                           how close the nearest scenery sits to the camera against the near plane
+//                                           (the boom-clipping check) — one run each
 //   --flicker-dists=7,15,27                 the closeup sweep distances
 //   --flicker-seconds=S                     seconds per half-sweep (default 3)
 //   --flicker-zoom=F                        the third camera's zoom (default 1)
@@ -17,7 +20,9 @@
 // DIR/counts.tsv: one row per frame (clip, frame, game update, near and far plane of the drawn camera, the drawn
 // mode, the decal point's viewport position and view distance, flickering pixels in the crop). DIR/crops/ keeps
 // every 20th crop as a jpg. DIR/summary.tsv: per clip the frames counted, the mean and peak flickering pixels, and
-// the near planes seen. It passes when every clip finished (exit code 0); the numbers are the finding.
+// the near planes seen. boom instead writes DIR/booms.tsv (per frame the camera's distance to the leader's chest and
+// to the nearest scenery ray hit, and whether either sits inside the near plane) and full frames to DIR/shots. It
+// passes when every clip finished (exit code 0); the numbers are the finding.
 #nullable enable
 using System;
 using System.Collections;
@@ -45,14 +50,14 @@ namespace FFXU.Runtime
         private Vector3 _eye = new(-575.34f, -321.07f, 549.24f); // the owner's game eye, for the closeup direction
         private string _warp = "";
         private int _warpEnt;
-        private bool _closeup;
+        private bool _closeup, _boom;
         private float[] _dists = { 7f, 15f, 27f };
         private float _seconds = 3f;
         private float _zoom = 1f;
         private double _deadline;
         private bool _done;
-        private readonly StringBuilder _rows = new(), _summary = new();
-        private Texture2D? _tex;
+        private readonly StringBuilder _rows = new(), _summary = new(), _booms = new();
+        private Texture2D? _tex, _shotTex;
         private Color32[]? _previous, _current;
         private GameHost? _host;
 
@@ -69,7 +74,9 @@ namespace FFXU.Runtime
             t._warp = warpParts[0];
             if (GameSettings.Arg("flicker-at") is { } at && !ReadPoint(at, out t._at)) { Debug.Log("ffx selftest decal-flicker: FAIL (--flicker-at)"); return; }
             if (GameSettings.Arg("flicker-eye") is { } eye && !ReadPoint(eye, out t._eye)) { Debug.Log("ffx selftest decal-flicker: FAIL (--flicker-eye)"); return; }
-            t._closeup = string.Equals(GameSettings.Arg("flicker-mode"), "closeup", StringComparison.OrdinalIgnoreCase);
+            string mode = GameSettings.Arg("flicker-mode") ?? "";
+            t._closeup = string.Equals(mode, "closeup", StringComparison.OrdinalIgnoreCase);
+            t._boom = string.Equals(mode, "boom", StringComparison.OrdinalIgnoreCase);
             if (GameSettings.Arg("flicker-dists") is { } ds)
             {
                 var list = ds.Split(',').Select(s => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float d) && d >= 1f ? d : 0f).Where(d => d > 0f).ToArray();
@@ -141,12 +148,14 @@ namespace FFXU.Runtime
             Directory.CreateDirectory(_dir);
             Directory.CreateDirectory(Path.Combine(_dir, "crops"));
             _rows.AppendLine("clip,frame,update,mode,near,far,drawn,vpx,vpy,view_dist,flicker_px");
-            if (_closeup) yield return CloseUpClips();
+            if (_boom) yield return BoomClip();
+            else if (_closeup) yield return CloseUpClips();
             else yield return ThirdClip();
             _tex = null;
             FinishRows();
             File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString());
             File.WriteAllText(Path.Combine(_dir, "summary.tsv"), _summary.ToString());
+            if (_boom) File.WriteAllText(Path.Combine(_dir, "booms.tsv"), _booms.ToString());
             Log($"PASS ({_acc.Count} clips); counts in {_dir}");
             yield return QuitSoon(true);
         }
@@ -206,6 +215,88 @@ namespace FFXU.Runtime
                 }
             }
             world.CloseUp = null;
+        }
+
+        /// <summary>The boom clip: Third pulled to the tightest zoom and First person, sweeping yaw in a narrow
+        /// room. Each frame casts rays from the drawn camera (centre, the frustum corners and edge midpoints, and
+        /// straight down) against the room's scenery colliders — the same meshes the boom clamps against — and
+        /// records how close the nearest scenery sits against the near plane, and the camera's distance to the
+        /// leader's chest. Full frames land in DIR/shots for the before/after pictures.</summary>
+        private IEnumerator BoomClip()
+        {
+            var modes = CameraModes.Instance;
+            if (modes == null) { Fail("no camera modes"); yield break; }
+            Directory.CreateDirectory(Path.Combine(_dir, "shots"));
+            _booms.AppendLine("clip,frame,near,far,cam_to_chest,min_wall,wall_cut,chest_cut");
+            yield return BoomSweep(modes, CameraMode.Third);
+            yield return BoomSweep(modes, CameraMode.First);
+            modes.Ask(CameraMode.Game); // give the room back the game's view
+        }
+
+        private IEnumerator BoomSweep(CameraModes modes, CameraMode mode)
+        {
+            modes.Ask(mode);
+            double until = Time.realtimeSinceStartupAsDouble + 30;
+            while (!Late() && modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            if (modes.Drawn != mode) { Fail($"{mode} never drew"); yield break; }
+            if (mode == CameraMode.Third) modes.Zoom = Cameras.ThirdPersonView.MinZoom; // the tightest boom: the wall-closing case
+            for (int i = 0; i < 45 && !Late(); i++) yield return null; // the boom and pivot settle
+            var cam = Camera.main;
+            float yaw0 = cam != null ? cam.transform.eulerAngles.y : 0f;
+            const float span = 25f;
+            string tag = mode == CameraMode.Third ? "thirdboom" : "first";
+            for (int pass = 0; pass < 2 && !Late(); pass++)
+            {
+                int frames = Mathf.CeilToInt(_seconds * 60f);
+                float from = pass == 0 ? yaw0 - span : yaw0 + span, to = pass == 0 ? yaw0 + span : yaw0 - span;
+                for (int i = 0; i < frames && !Late(); i++)
+                {
+                    modes.OrbitYaw = Mathf.Lerp(from, to, i / (float)(frames - 1));
+                    yield return new WaitForEndOfFrame();
+                    ProbeClip(tag, i, modes, cam);
+                }
+            }
+        }
+
+        private static readonly Vector2[] ProbePoints =
+        {
+            new(.5f, .5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f),
+            new(.5f, 0f), new(.5f, 1f), new(0f, .5f), new(1f, .5f),
+        };
+
+        private void ProbeClip(string tag, int frame, CameraModes modes, Camera? cam)
+        {
+            if (cam == null) return;
+            float minWall = float.PositiveInfinity;
+            var origin = cam.transform.position;
+            foreach (var p in ProbePoints)
+            {
+                var ray = cam.ViewportPointToRay(p);
+                if (Physics.Raycast(ray, out var hit, 500f, Cameras.RoomColliders.Mask, QueryTriggerInteraction.Ignore))
+                    minWall = Mathf.Min(minWall, hit.distance);
+            }
+            if (Physics.Raycast(origin, Vector3.down, out var down, 500f, Cameras.RoomColliders.Mask, QueryTriggerInteraction.Ignore))
+                minWall = Mathf.Min(minWall, down.distance);
+            float chest = Vector3.Distance(origin, modes.LeaderPosition + Vector3.up * (modes.LeaderHeight * .6f));
+            float wall = float.IsFinite(minWall) ? minWall : -1f;
+            int wallCut = cam.nearClipPlane >= minWall ? 1 : 0, chestCut = cam.nearClipPlane >= chest ? 1 : 0;
+            _booms.AppendLine(FormattableString.Invariant(
+                $"{tag},{frame},{cam.nearClipPlane:F3},{cam.farClipPlane:F1},{chest:F2},{wall:F2},{wallCut},{chestCut}"));
+            if (frame % 45 != 0) return;
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            var before = RenderTexture.active;
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            RenderTexture.active = rt;
+            if (_shotTex == null || _shotTex.width != Screen.width || _shotTex.height != Screen.height)
+            {
+                if (_shotTex != null) Destroy(_shotTex);
+                _shotTex = new Texture2D(Screen.width, Screen.height, TextureFormat.RGBA32, false);
+            }
+            _shotTex.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
+            _shotTex.Apply(false);
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+            File.WriteAllBytes(Path.Combine(_dir, "shots", $"{tag}-{frame:0000}.jpg"), _shotTex.EncodeToJPG(90));
         }
 
         private void Capture(string tag, int frame, string mode)
@@ -291,7 +382,7 @@ namespace FFXU.Runtime
         {
             if (_done) return;
             _done = true;
-            try { FinishRows(); File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString()); File.WriteAllText(Path.Combine(_dir, "summary.tsv"), _summary.ToString()); }
+            try { FinishRows(); File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString()); File.WriteAllText(Path.Combine(_dir, "summary.tsv"), _summary.ToString()); if (_boom) File.WriteAllText(Path.Combine(_dir, "booms.tsv"), _booms.ToString()); }
             catch { /* the folders may not exist yet */ }
             Log($"FAIL ({why})");
             StartCoroutine(QuitSoon(false));
