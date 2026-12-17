@@ -4240,12 +4240,44 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B511, for menus (<see cref="UI.MenuFigure.PartsMask"/>): the game's hidden models of the character with game
-        /// model <paramref name="gameModel"/> as the field draws it (its first actor's), or null when none is in the room.
+        /// model <paramref name="gameModel"/> as the field draws it (its own actor's), or null when none is in the room.
         /// No allocation.
         /// </summary>
-        internal ulong? LiveHiddenMask(string gameModel)
+        internal ulong? LiveHiddenMask(string gameModel) =>
+            TryLiveActor(gameModel, out ushort slot, out _) ? (_noHiddenParts ? 0UL : _hidden.Mask(slot)) : (ulong?)null;
+
+        /// <summary>
+        /// Review B511, the picker's census (<see cref="UI.PartyPicker.PartyPickerStage.PartsCensus"/>): the character with
+        /// game model <paramref name="gameModel"/> as the field draws it: the game's hidden models (<paramref name="game"/>),
+        /// the model it is shown on (<paramref name="model"/>) and that instance, by the same choice
+        /// <see cref="LiveHiddenMask"/> makes. False when none is in the room. No allocation.
+        /// </summary>
+        internal bool TryHiddenParts(string gameModel, out ulong game, out string model, out ClassicLibrary.Instance? instance)
         {
-            if (_noHiddenParts) return 0UL;
+            if (TryLiveActor(gameModel, out ushort slot, out var n))
+            {
+                game = _noHiddenParts ? 0UL : _hidden.Mask(slot);
+                model = n.Model;
+                instance = n.Instance;
+                return true;
+            }
+            game = 0UL;
+            model = "";
+            instance = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B511, review B511: the field's actor of game model <paramref name="gameModel"/>: one drawn now (its root
+        /// active: on screen, kept for a portrait) before any other, so a second, hidden actor of the same model (a
+        /// stand-in) never answers for the character the player sees; else the first one staged. The hidden-parts switch
+        /// is not looked at here (<see cref="TryHiddenParts"/> answers the field's none then).
+        /// </summary>
+        private bool TryLiveActor(string gameModel, out ushort slot, out ActorNode n)
+        {
+            slot = 0;
+            n = null!;
+            ActorNode? staged = null;
             foreach (var kv in _actors)
             {
                 var a = kv.Value;
@@ -4253,7 +4285,9 @@ namespace FFXU.Runtime
                 if (a.Root is { activeInHierarchy: true }) { slot = kv.Key; n = a; return true; }
                 if (staged == null) { staged = a; slot = kv.Key; }
             }
-            return null;
+            if (staged == null) return false;
+            n = staged;
+            return true;
         }
 
         /// <summary>
