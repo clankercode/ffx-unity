@@ -237,6 +237,7 @@ namespace FFXU.Runtime
         /// <summary>The pad actions the game takes as Confirm, Cancel, L1 and R1.</summary>
         internal const int PadConfirmAction = 0x1000, PadCancelAction = 0x2000, PadL1Action = 0x100, PadR1Action = 0x200;
         internal const int L1Action = 0x1f, R1Action = 0x20;
+        internal const int L2Action = 0xc9, R2Action = 0xd1;
 
         /// <summary>Whether a keyboard action is one the game's menus take as Confirm (its Confirm key, C, or Enter, the
         /// scan the menu drivers tap).</summary>
@@ -320,6 +321,58 @@ namespace FFXU.Runtime
                     if (dir == 0) dir = target == PadL1Action ? -1 : 1;
                     if (withhold) WithholdPadButtonUntilReleased((ushort)source);
                 }
+            }
+            return dir;
+        }
+
+        private static byte _withholdTriggersPending;
+
+        /// <summary>
+        /// Lane B509: withholds the pad's L2 (left) and R2 (right) triggers from the game until each is released.
+        /// The game reads any non-zero trigger as L2 / R2, so a held trigger stays at 0 until it is fully let go.
+        /// </summary>
+        internal static void WithholdPadTriggers(bool left, bool right)
+        {
+            if (left) _withholdTriggersPending |= 1;
+            if (right) _withholdTriggersPending |= 2;
+        }
+
+        /// <summary>
+        /// Lane B509: -1 (L2) or +1 (R2) if the player pressed a page key this frame (0: none): a key bound to L2 or
+        /// R2, or the pad's triggers. <paramref name="withhold"/> keeps it from the game until released, for a page
+        /// that pages a list its own way. Zero allocation.
+        /// </summary>
+        internal static int ReadPagePress(bool withhold)
+        {
+            int dir = 0;
+            var prefs = UserSettings.Current;
+            var kb = Keyboard.current;
+            if (kb != null && !SpeedChord(kb))
+            {
+                foreach (var key in kb.allKeys)
+                {
+                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || IsOwnModeWalkKey(key.keyCode)
+                        || ScanCode.Of(key.keyCode) is not int source) continue;
+                    int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                    int action = own >= 0 ? own : ActionOf(prefs, source, false);
+                    if (action != L2Action && action != R2Action) continue;
+                    if (dir == 0) dir = action == L2Action ? -1 : 1;
+                    if (withhold) WithholdUntilReleased(source);
+                }
+            }
+            var pads = Gamepad.all;
+            bool left = false, right = false;
+            for (int p = 0; p < pads.Count; p++)
+            {
+                var pad = pads[p];
+                if (pad == null) continue;
+                left |= pad.leftTrigger.wasPressedThisFrame;
+                right |= pad.rightTrigger.wasPressedThisFrame;
+            }
+            if (left || right)
+            {
+                if (dir == 0) dir = left ? -1 : 1;
+                if (withhold) WithholdPadTriggers(left, right);
             }
             return dir;
         }
@@ -1546,6 +1599,7 @@ namespace FFXU.Runtime
                 }
             }
             ushort withholdPad = _withholdPadButtonsPending;
+            byte withholdTriggers = _withholdTriggersPending;
             for (int i = 0; i < _pads.Length; i++)
             {
                 if (_pads[i] == null) continue;
@@ -1569,6 +1623,9 @@ namespace FFXU.Runtime
                     // re-pressed before frame end), before applying this frame's new withholds.
                     _blockedPads[i].Buttons &= (ushort)~sawRel;
                     if (withholdPad != 0) _blockedPads[i].Buttons |= (ushort)(raw.Buttons & withholdPad);
+                    // lane B509: a trigger held back stays at 0 until it is released (FilterPad keeps the barrier)
+                    if ((withholdTriggers & 1) != 0 && raw.LeftTrigger != 0) _blockedPads[i].LeftTrigger = 1;
+                    if ((withholdTriggers & 2) != 0 && raw.RightTrigger != 0) _blockedPads[i].RightTrigger = 1;
                     next = FilterPad(raw, ref _blockedPads[i]);
                     ushort unblocked = (ushort)~(_blockedPads[i].Buttons | withholdPad);
                     ushort repressRaw = (ushort)(raw.Buttons & sawRel & sawPrs & unblocked);
@@ -1622,6 +1679,7 @@ namespace FFXU.Runtime
                 _sentPads[i] = next;
             }
             if (withholdPad != 0) _withholdPadButtonsPending = 0;
+            if (withholdTriggers != 0) _withholdTriggersPending = 0;
         }
 
         private static ushort RemapPadButtons(ushort rawMask)

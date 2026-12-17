@@ -773,7 +773,7 @@ namespace FFXU.Runtime.UI
             _footerLeft.Add(_footerUnlockedWrap);
             _footerChipRow = new UnlockedChipRow(_footerLeft, _footerUnlockedWrap, _footerUnlockChips, _footerUnlockedLabel);
 
-            _footerHints = new Label(FooterHints(choosing: false))
+            _footerHints = new Label("")
             {
                 pickingMode = PickingMode.Ignore,
             };
@@ -2373,17 +2373,14 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// The footer's hint line. Its game keys are named by <see cref="ButtonGlyphs"/> (lane B361), so they follow
-        /// the player's device and bindings; the other words are fixed.
+        /// The footer's hint line, a template (lane B509: <see cref="Ui.Hint"/> names its game keys by
+        /// <see cref="ButtonGlyphs"/> for the player's device and bindings, lane B361, and draws each as a badge);
+        /// the other words are fixed.
         /// </summary>
         private static string FooterHints(bool choosing) => choosing
-            ? "Confirm: Move  ·  " + ButtonGlyphs.Label(GameButton.Square)
-                + ": Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
-            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + (AutoKeyFree() ? "G: Auto-fill  ·  " : "") + FooterMemberKeys()
-                + ": Switch  ·  Esc: Back";
-
-        private static string FooterMemberKeys() =>
-            ButtonGlyphs.Label(GameButton.L1) + "/" + ButtonGlyphs.Label(GameButton.R1);
+            ? "Confirm: Move  ·  [Square]: Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  [Esc]: Cancel"
+            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + (AutoKeyFree() ? "[G]: Auto-fill  ·  " : "")
+            + "[L1]/[R1]: Switch  ·  [Esc]: Back";
 
         private void RenderFooter(Snapshot s, UiText text, int activeChr, int cursorNode, bool panelRead)
         {
@@ -2410,7 +2407,7 @@ namespace FFXU.Runtime.UI
                 PopulateUnlockedRow(_footerUnlockedWrap, _footerUnlockedLabel, null,
                     _footerUnlockChips, _footerChipRow, cursorNode, activeChr);
 
-                Ui.Text(_footerHints, FooterHints(_mode == SphereGridMode.ChooseMoveTarget));
+                Ui.Hint(_footerHints, FooterHints(_mode == SphereGridMode.ChooseMoveTarget));
             }
 
             if (panelRead)

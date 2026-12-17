@@ -36,6 +36,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             SwitchMember = 3,
             AnswerDialog = 4,
             Cancel = 5,
+            Page = 63,
         }
 
         private GoalKind _goal;
@@ -152,6 +153,28 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
+        private ListPager _pager;
+
+        /// <summary>Lane B509: whether a page walk is under way (the page keeps its window while the cursor walks).</summary>
+        public bool Paging => _goal == GoalKind.Page;
+
+        /// <summary>Lane B509: the row the page walk goes to (-1: none). A page key pressed while it walks pages on
+        /// from here, as the row the cursor is walking to is the one the page shows for it.</summary>
+        public int PageTarget => Paging ? _target : -1;
+
+        /// <summary>
+        /// Lane B509: walks the game's list cursor to <paramref name="target"/> with the fewest taps
+        /// (<see cref="ListPager"/>: the game's page keys where they save steps), confirming nothing.
+        /// </summary>
+        public bool Page(int target, EquipmentState state, double now)
+        {
+            if (state == null || !state.Open || !state.ListOpen || state.DialogOpen || state.ListCursor < 0) return false;
+            if (target < 0 || target >= state.Entries.Count || target == state.ListCursor) return false;
+            StartGoal(GoalKind.Page, target, state, now);
+            _pager.Begin(target);
+            return true;
+        }
+
         /// <summary>Answers the HP/MP drop Yes/No confirmation dialog.</summary>
         public bool AnswerDialog(bool yes, EquipmentState state, double now)
         {
@@ -257,7 +280,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitListOpen = state.ListOpen;
             _commitDialogOpen = state.DialogOpen;
             _commitAt = now;
-            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
+            // lane B509: the game's page key moves its cursor too, so a walk's page tap is quiet as its steps are
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan) || ListPager.IsPage(scan));
             return scan;
         }
 
@@ -293,6 +317,21 @@ namespace FFXU.Runtime.UI.FieldMenu
                     if (s.DialogCursor != 0) return ScanUp;
                     Clear();
                     return ScanConfirm;
+
+                case GoalKind.Page:
+                    if (!s.ListOpen || s.DialogOpen || s.AltMode != _originAltMode || s.PlayerPos != _originPlayerPos
+                        || s.ListCursor < 0 || (uint)s.ListCursor >= (uint)s.Entries.Count
+                        || (uint)_target >= (uint)s.Entries.Count)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.ListCursor == _target)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    return _pager.Step(s.ListCursor, s.ListFirst, s.ListVisible, s.Entries.Count);
 
                 case GoalKind.OpenSlot:
                     if (s.DialogOpen) { Clear(); return 0; }
