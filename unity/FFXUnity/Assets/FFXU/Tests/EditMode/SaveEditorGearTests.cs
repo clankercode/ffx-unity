@@ -398,6 +398,23 @@ namespace FFXU.Tests
             Assert.That(_services.Logged, Has.None.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "save-editor" && l.Error), SaveEditorLogs());
         }
 
+        [Test]
+        public void GearListNamesEveryAbilityPresentEvenAfterAHole()
+        {
+            // Review (B499): a Clear writes 0x00ff in place, so a piece can hold [empty, X]; the list must name X,
+            // not read the first `used` words (which would show the empty word and drop X).
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson.Replace("\"abilities\":[32768,0,255,255]", "\"abilities\":[255,32769,255,255]");
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            int cards = CardsIndex(win);
+            Assert.That(win.Items[cards].Cards[0].Sub, Does.Contain("Cmd-8001").And.Not.Contain("no auto-abilities"),
+                "ability slot 2's word is named although slot 1 is empty");
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private string SaveEditorLogs()
