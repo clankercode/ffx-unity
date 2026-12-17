@@ -61,7 +61,7 @@ namespace FFXU.Tests
         public void BundledMagicUrnHelperMarksTheRightUrnAndMovesItWhenThePickChanges()
         {
             var host = LoadMagicUrnHelper();
-            Assert.That(host.Handles(ModEvent.Update), Is.False, "event-driven: no per-update work (0 B when idle)");
+            Assert.That(host.Handles(ModEvent.Update), Is.True, "update polls the cursor's targeted flag (B522 item 3); it does nothing while no urn is targeted");
             Assert.That(host.Handles(ModEvent.Frame), Is.False, "no per-frame work: badges follow the head anchor themselves");
             Assert.That(host.Handles(ModEvent.MagicUrn), Is.True);
 
@@ -96,12 +96,14 @@ namespace FFXU.Tests
             Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null);
             Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Null);
 
-            // The right urn already hit this battle: a second hit is always Wrong!, so the badge
-            // clears (it does not move to a copy: only the real urn pays the rare prize table).
+            // The right urn already hit this battle: a second hit on it is always Wrong!, so it is spent
+            // and the badge moves to the best remaining un-hit non-trap urn (B522: the owner's log lines
+            // hit_mask 17/29/31 after hitting slot 20 must still show a right urn). Copies also pay Bingo!
+            // on a first hit (m255 e3), so the badge does not clear while a copy remains.
             _state.MagicUrnHitMask = 1;
             host.Fire(ModEvent.MagicUrn);
-            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Null, "slot 20 already hit: badge cleared, no second-hit invite");
-            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0));
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Null, "slot 20 already hit: badge off the spent urn");
+            Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Not.Null, "slot 20 spent: lowest un-hit copy 21 is right");
 
             // A copy already hit on pick 0: the next un-hit copy is right.
             _state.MagicUrnPick = 0;
@@ -124,6 +126,23 @@ namespace FFXU.Tests
             _state.MagicUrnHitMask = 0b11101;
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "every non-trap urn hit: no marker");
+
+            // Owner log lines (2026-12-17_2213): pick 4, hit_mask 29 (slots 20,22,23,24 hit; slot 24 is
+            // the trap) -> slot 21 is the last un-hit non-trap urn and must stay badged; hit_mask 31
+            // (everything hit) -> nothing. Replay the sequence through the mod.
+            UrnBattle(4);
+            _state.MagicUrnHitMask = 0b10000; // 16: slot 24 latched by the game's own rolls
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "owner line: pick 4 mask 16 -> slot 20");
+            _state.MagicUrnHitMask = 17; // slot 20 just hit
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Not.Null, "owner line: pick 4 mask 17 -> slot 21");
+            _state.MagicUrnHitMask = 29; // 0x1d: slots 20,22,23,24 hit
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn"), Is.Not.Null, "owner line: pick 4 mask 29 -> slot 21");
+            _state.MagicUrnHitMask = 31;
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "owner line: pick 4 mask 31 -> nothing left");
 
             // battle end clears the marker.
             _state.Battle = false;
@@ -194,6 +213,57 @@ namespace FFXU.Tests
             _state.BattleScene = 0;
             host.Fire(ModEvent.MagicUrn);
             Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0), "field: no marker");
+        }
+
+        [Test]
+        public void BundledMagicUrnHelperMarksTheUrnTheCursorIsOn()
+        {
+            var host = LoadMagicUrnHelper();
+            UrnBattle(2);
+            host.Fire(ModEvent.MagicUrn);
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "RIGHT badge on slot 20 first");
+
+            // Cursor on slot 23 (targeted): a TARGET marker follows it on update.
+            foreach (var b in _state.Battlers.ToArray())
+            {
+                var x = b;
+                x.Targeted = x.Index == 23;
+                _state.Battlers.Remove(b);
+                _state.Battlers.Add(x);
+            }
+            host.Fire(ModEvent.Update);
+            var tgt = host.Badges.Find("magic-urn-helper", 23, "urn-target");
+            Assert.That(tgt, Is.Not.Null, "the targeted urn gets the TARGET badge");
+            Assert.That(tgt.Text, Is.EqualTo("TARGET"));
+            Assert.That(host.Badges.Find("magic-urn-helper", 20, "urn"), Is.Not.Null, "RIGHT badge stays");
+
+            // Cursor moves to slot 21: marker moves, old one clears.
+            foreach (var b in _state.Battlers.ToArray())
+            {
+                var x = b;
+                x.Targeted = x.Index == 21;
+                _state.Battlers.Remove(b);
+                _state.Battlers.Add(x);
+            }
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.Find("magic-urn-helper", 23, "urn-target"), Is.Null, "old target marker cleared");
+            Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn-target"), Is.Not.Null, "marker follows the cursor");
+
+            // No urn targeted: marker clears.
+            foreach (var b in _state.Battlers.ToArray())
+            {
+                var x = b;
+                x.Targeted = false;
+                _state.Battlers.Remove(b);
+                _state.Battlers.Add(x);
+            }
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Badges.Find("magic-urn-helper", 21, "urn-target"), Is.Null, "no targeted urn: marker cleared");
+
+            // Battle end clears both badges.
+            _state.Battle = false;
+            host.Fire(ModEvent.BattleEnd, 12.0, "won");
+            Assert.That(host.Badges.CountForMod("magic-urn-helper"), Is.EqualTo(0));
         }
 
         [Test]
