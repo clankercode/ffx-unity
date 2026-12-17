@@ -1290,7 +1290,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private static float Median(List<float>? values)
         {
             if (values == null || values.Count == 0) return 0f;
-            values.Sort();
+            FFXU.Runtime.Effects.FloatSort.Sort(values); // no Mono comparer per call (lane B315; review B404)
             return values[values.Count / 2];
         }
 
