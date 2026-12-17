@@ -19,6 +19,7 @@ mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
+mod devboot; // lane B490 (devboot-sphere-totals): the sphere grid's totals rebuilt after the developers' boot loader
 mod dream; // lane B23 (screen-passes)
 mod fast_verify; // review of B195: --fast-paths-verify compares the fast paths with the game's functions
 mod editor_mod; // lane B138 (kernel-text-editor): the editor backend every editor shares
