@@ -389,6 +389,12 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
         elif grep -q -E 'Waiting for|ffx-multiplayer holds x-boss' "$out" "$keep/menu-open.try1.out" 2>/dev/null; then
             printf -- '-- menu-open: WARN (report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive)\n' >> "$summary"
             verdict=0
+        elif ! grep -a -m1 '^ffx selftest: FAIL (pc-menu-bench: ' "$keep/menu-open.try1.log" 2>/dev/null \
+            | grep -E 'open_(cold|warm) menu_ms=' | grep -vqE 'idle_|navigate_|timed out|did not'; then
+            # the confirm needs BOTH tries to have failed only the open gate (the brief): a first try that crashed,
+            # stalled or failed an idle gate is not excused by a timing-only retry (review of B493)
+            printf -- '-- menu-open: FAIL (%s open gate failed on the retry, but the first try failed otherwise; no confirm): the release fails\n' \
+                "$host" >> "$summary"
         elif (( synced )); then
             local cout=$keep/menu-open.confirm.out clog="" crc=0 scan_rc=0 ct=$SECONDS cold="" warm="" why="" passed=0
             rm -f -- "$cout" "$keep/menu-open.confirm.log" "$keep/menu-open.confirm.scan"
@@ -445,7 +451,8 @@ run_check() {
     local timeout=300 max_attempts=1 attempt=0 retried=0
     if [[ $name == menu-open ]]; then timeout=120 max_attempts=2; fi
     out=$keep/$name.out
-    rm -f -- "$keep/$name".confirm.{out,log,scan}   # an earlier attempt at this build number leaves none behind (lane B493)
+    # an earlier attempt at this build number leaves none behind (lane B493; try1: the confirm reads its log)
+    rm -f -- "$keep/$name".confirm.{out,log,scan} "$keep/$name".try1.{out,log}
     while (( ++attempt <= max_attempts )); do
         # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
         # progress"): try again, for up to two minutes
