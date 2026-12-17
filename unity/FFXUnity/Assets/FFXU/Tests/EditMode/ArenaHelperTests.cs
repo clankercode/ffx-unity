@@ -284,7 +284,7 @@ namespace FFXU.Tests
             Assert.That(win, Is.Not.Null);
             Assert.That(win.Items.Count, Is.GreaterThan(3), "the room's region opens unfolded");
             float cardsCap = win.Items[1].MaxHeight;
-            Assert.That(cardsCap, Is.LessThanOrEqualTo(110),
+            Assert.That(cardsCap, Is.LessThanOrEqualTo(90),
                 "the card list must leave room for the heading and fiends under it in the default-height window");
             // ...and drawn: at the default size the heading and the fiend rows sit inside the window,
             // not below its fold (review B535: the item list said unfolded, the screen showed none).

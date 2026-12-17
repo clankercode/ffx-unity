@@ -200,7 +200,7 @@ local function draw()
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = 110, selected = picked,
+    { "cards", cards, id = "list", max_height = 90, selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
@@ -241,7 +241,7 @@ local function draw()
   drawn = key
 
   ffxu.ui.window(ID, {
-    title = TITLE, anchor = "top_right", y = 56, width = 260, height = 380,
+    title = TITLE, anchor = "top_right", y = 56, width = 260, height = 420,
     show = "field", avoid_hud = true,
     draggable = true, remember = true, closable = true, collapsible = true,
     resizable = true, min_width = 200, min_height = 260, max_width = 520,
