@@ -1107,12 +1107,12 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// Lane B501 round 2, testable: when the fog stands in front of a revealed fragment
         /// (<paramref name="fogW"/> &lt; -.5), it is a burial only if the pixel's OWN ground xz is revealed
-        /// (<paramref name="groundReveal"/> &gt; .5 — the same threshold the fog shader's visibility uses).
+        /// (<paramref name="groundReveal"/> &gt; <see cref="MapFog.WallClearVisibility"/>, the shader's wall discard).
         /// A fog wall over ground that is still unrevealed legitimately hides the geometry behind it at an
         /// oblique pose: the fragment sits behind the fog's trench wall, which is exactly what the fog is
         /// for. Any w ≥ -.5 (depth, thin mist) is never a burial.
         /// </summary>
-        internal static bool CensusBuried(float fogW, float groundReveal) => fogW < -.5f && groundReveal > .5f;
+        internal static bool CensusBuried(float fogW, float groundReveal) => fogW < -.5f && groundReveal > MapFog.WallClearVisibility;
 
         /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)

@@ -104,7 +104,7 @@ Shader "Hidden/FFXU/Map/Fog"
             }
             // a wall: the same noisy fog shading, fading toward the bottom; gone wherever the ground beneath is
             // revealed, so its face can never bury the corridor from a tilted or side-on view
-            if (fogVis > .5) discard;
+            if (fogVis > MAP_FOG_WALL_CLEAR) discard;
             float noise = MapFogVeilNoise(groundXZ + float2(0, i.world.y * .11));
             float3 tone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise)) * lerp(.62, 1, i.v);
             o.colour = float4(tone, 1);

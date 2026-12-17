@@ -63,6 +63,10 @@ float MapFogReveal(float2 worldXZ)
         : SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_PointClamp, saturate(uv), 0).r;
     return mask;
 }
+// Lane B501: a fog wall fragment is dropped where its ground's visibility passes this (the reveal's half-way
+// point: Classic's hard step sits exactly there, Remastered's soft edge crosses it once), so a wall stands only at
+// the reveal edge and never over revealed ground. C# twin: MapFog.WallClearVisibility (the census's burial test).
+#define MAP_FOG_WALL_CLEAR .5
 float MapFogVisibility(float reveal)
 {
     return _MapFogStyle.x >= .5 ? smoothstep(.02, .90, reveal) : step(.5, reveal);

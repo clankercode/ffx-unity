@@ -1303,5 +1303,23 @@ ffxu.log('cached=' .. tostring(f1 == f2))
             Assert.That(code, Does.Not.Contain("noperspective"));
             Assert.That(code, Does.Not.Contain("o.ndc"));
         }
+
+        [Test]
+        public void FogWallClearThresholdIsOneNamedConstantSharedByShaderAndCensus()
+        {
+            // Review (B501): a wall fragment is dropped where its ground is at least this visible, and the census
+            // judges a burial by the same number. Six rounds tuned it by hand; it is now one named constant on
+            // each side (C# MapFog.WallClearVisibility, HLSL MAP_FOG_WALL_CLEAR) and this pins them together.
+            Assert.That(MapFog.WallClearVisibility, Is.EqualTo(.5f));
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            var m = System.Text.RegularExpressions.Regex.Match(hlsl, @"#define\s+MAP_FOG_WALL_CLEAR\s+([0-9.]+)");
+            Assert.That(m.Success, Is.True, "MapCommon.hlsl must #define MAP_FOG_WALL_CLEAR");
+            Assert.That(float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
+                Is.EqualTo(MapFog.WallClearVisibility), "the shader's wall threshold and the census's must be one number");
+            Assert.That(FogShaderCode(), Does.Contain("if(fogVis>MAP_FOG_WALL_CLEAR)discard;"),
+                "the wall's discard must use the named threshold");
+            Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility + .01f), Is.True);
+            Assert.That(MapSelfTest.CensusBuried(-1f, MapFog.WallClearVisibility), Is.False);
+        }
     }
 }
