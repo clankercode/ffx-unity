@@ -2123,6 +2123,54 @@ end)
             view.Dispose();
         }
 
+        // With its font warm, FINAL FORM's placed frame was still 15-19 ms (local-box, three runs): it also made the label
+        // (a container, a stroke and eight ring copies), laid their nine texts out and drew the blur filter for the
+        // first time. The view now draws each declared watermark once before it shows, at an opacity below what anyone
+        // can see; its first real draw then takes that label and makes nothing. Once per font and text.
+        [Test]
+        public void WatermarkLabelIsPreparedOnceAndItsFirstDrawMakesNothing()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-warm", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-warm").Running, Is.True, host.Find("wm-warm").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+            const float canvasW = 1280f, canvasH = 720f;
+            view.AttachForTest(root, canvasW, canvasH);
+            var wm = host.HudTexts[0];
+            wm.Opacity = 0f; // declared with the battle, as boss-bars does; shown forms later
+
+            double t = 1.0;
+            TickFrames(view, ref t, 40, canvasW, canvasH);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.False, "hidden: not shown");
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "the hidden watermark was drawn once, unseen");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "one label for it");
+            Assert.That(view.WatermarkRingSetsMade, Is.EqualTo(1), "with its ring of copies");
+            TickFrames(view, ref t, 120, canvasW, canvasH);
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "once per font and text");
+
+            // Shown: the first draw takes the prepared label and makes nothing.
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, canvasW, canvasH);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.True, "the watermark is drawn");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "the first draw reused the prepared label");
+            Assert.That(view.WatermarkRingSetsMade, Is.EqualTo(1), "and its ring");
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "a watermark that is drawn is not prepared again");
+            TickFrames(view, ref t, 60, canvasW, canvasH);
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1));
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1));
+
+            // Another word on the same font, hidden again: prepared once more, on that same label.
+            wm.Opacity = 0f;
+            wm.Text = "Final Shape";
+            TickFrames(view, ref t, 40, canvasW, canvasH);
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(2), "a new text is prepared once");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "on the label already made");
+            view.Dispose();
+        }
+
         [Test]
         public void WatermarkAtlasIsCachedAcrossBattlesAndLooksAndFreedOnDispose()
         {
