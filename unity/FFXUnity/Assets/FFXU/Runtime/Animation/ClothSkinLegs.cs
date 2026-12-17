@@ -1,0 +1,344 @@
+// FFXU (lane B507, x2-yuna): draped cloth's own skin kept out of the legs.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Animation
+{
+    internal sealed partial class ClothChainDriver
+    {
+        // Lane B507: the leg capsules keep each chain's joints out of the legs, but the cloth drawn between them is not a
+        // joint. FFX-2 Yuna's hem is skinned to the ends of two back panels (Cloth.3's 107 and Cloth.5's 120): each panel's
+        // end passes its own side of the shin, so the shin goes between them and through the hem (0.93 of the shin's
+        // radius walking). Rikku's side panel (152) is wider than its joint's capsule, so its far edge cuts the thigh
+        // (0.92). Every joint was outside; only the skin was in. So after the chains are solved, a sample of each drape
+        // chain's skinned vertices is skinned on the CPU and any that is deeper in a thigh or shin than it was authored is
+        // pushed out by turning the chain link that carries it.
+
+        private sealed class SkinBone
+        {
+            public Transform T = null!;
+            public Matrix4x4 Bind;
+            public Matrix4x4 Now;
+            /// <summary>The colliding chain and the link (a joint with a tip) that turning moves this bone's skin; -1 none.</summary>
+            public int Chain = -1, Link = -1;
+            /// <summary>The entry that carries this link's push (the first bone entry with the same chain and link).</summary>
+            public int Key = -1;
+            public Vector3 Push, PushAt;
+            public float PushLen;
+        }
+
+        private struct SkinSample
+        {
+            public Vector3 V;
+            public int B0, B1, B2, B3;
+            public float W0, W1, W2, W3;
+            /// <summary>The share of a leg radius the vertex may lie inside the leg (as deep as it was authored).</summary>
+            public float Inside;
+        }
+
+        private SkinBone[]? _skinBones;
+        private SkinSample[]? _skinSamples;
+        /// <summary>Skin bones that are chain links, by link index (top of each chain first).</summary>
+        private int[]? _skinOrder;
+        private bool[]? _skinStepped;
+        /// <summary>Leg skin radii in mesh units: left thigh, left shin, right thigh, right shin.</summary>
+        private readonly float[] _legSkinR = new float[4];
+
+        /// <summary>Lane B507: at most this many skin samples per driver (spread over the cloth).</summary>
+        internal const int MaxSkinSamples = 768;
+        /// <summary>Lane B507: samples are kept at least this share of the shin's skin radius apart.</summary>
+        internal const float SkinSampleSpacing = 0.25f;
+        /// <summary>Lane B507: a vertex is a chain's cloth when at least this much of its weight is on the chain.</summary>
+        internal const float SkinChainWeight = 0.5f;
+        private const float SkinMargin = 0.03f;
+        private const float SkinMaxTurnDeg = 60f;
+        private const int SkinPasses = 4;
+        /// <summary>Review B507: a link pushes only skin at least this share of its reach (pivot to chain tip) from its
+        /// pivot. Nearer, a small push needs a large turn that swings the whole chain (Auron's coat strip on another
+        /// member's motions, whose first link has no length: 30-123 degrees a pass, 62 side flips a minute walking).</summary>
+        internal static float SkinMinLever = 0.2f;
+
+        /// <summary>Lane B507: the skin pass (off only in tests that show the fault without it).</summary>
+        internal static bool SkinLegs = true;
+
+        /// <summary>For tests: skin samples taken (0: none, the pass is off).</summary>
+        internal int SkinSampleCount => _skinSamples?.Length ?? 0;
+        /// <summary>For tests and the census: link turns the skin pass made in the last tick.</summary>
+        internal int LastSkinPushes { get; private set; }
+
+        /// <summary>The leg skin radius of each segment: the 90th percentile of the distance from the bone of the
+        /// vertices mostly (0.6+) skinned to it, in mesh units.</summary>
+        private static float LegSkinRadius(List<float> d)
+        {
+            if (d.Count == 0) return 0f;
+            FFXU.Runtime.Effects.FloatSort.Sort(d);
+            return d[Mathf.Clamp(Mathf.CeilToInt(0.9f * d.Count) - 1, 0, d.Count - 1)];
+        }
+
+        private void SetSkinSamples(StateView3D.BoneDriver driver)
+        {
+            if (!_hasDrape || _leftUpperLeg == null || _leftLowerLeg == null || _leftFoot == null
+                || _rightUpperLeg == null || _rightLowerLeg == null || _rightFoot == null) return;
+            var chainOf = new Dictionary<Transform, (int Chain, int Link)>();
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!Collides(st.Spec) || st.LinkCount == 0) continue;
+                for (int j = 0; j < st.Spec.Bones.Length && j < st.Transforms.Length; j++)
+                {
+                    var t = st.Transforms[j];
+                    // A bone's skin lies about its own joint, so turning its own link barely moves it: the link above
+                    // (its parent's, turning about the parent joint) carries the bone and its skin with leverage. The
+                    // root bone has only its own.
+                    int link = j > 0 ? j - 1 : 0;
+                    if (t != null && link >= 0 && !chainOf.ContainsKey(t)) chainOf[t] = (c, link);
+                }
+            }
+            if (chainOf.Count == 0) return;
+            Transform[] legA = { _leftUpperLeg, _leftLowerLeg, _rightUpperLeg, _rightLowerLeg };
+            Transform[] legB = { _leftLowerLeg, _leftFoot, _rightLowerLeg, _rightFoot };
+
+            var bones = new List<SkinBone>();
+            var samples = new List<SkinSample>();
+            var legDist = new[] { new List<float>(), new List<float>(), new List<float>(), new List<float>() };
+            var renderers = driver.InstanceRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var meshData = new List<(SkinnedMeshRenderer R, Vector3[] V, BoneWeight[] W, int[] Entry, Vector3[] LegA, Vector3[] LegB)>();
+            foreach (var smr in renderers)
+            {
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                var w = mesh.boneWeights;
+                var binds = mesh.bindposes;
+                var sb = smr.bones;
+                if (w.Length == 0 || binds.Length != sb.Length) continue;
+                var v = mesh.vertices;
+                // The leg bones' bind places in mesh space (the skin's rest pose).
+                var a = new Vector3[4];
+                var b = new Vector3[4];
+                bool legs = true;
+                for (int k = 0; k < 4 && legs; k++)
+                {
+                    int ia = Array.IndexOf(sb, legA[k]), ib = Array.IndexOf(sb, legB[k]);
+                    if (ia < 0 || ib < 0) { legs = false; break; }
+                    a[k] = binds[ia].inverse.GetColumn(3);
+                    b[k] = binds[ib].inverse.GetColumn(3);
+                }
+                if (!legs) continue;
+                var entry = new int[sb.Length];
+                for (int i = 0; i < sb.Length; i++) entry[i] = -1;
+                var legBone = new int[4];
+                for (int k = 0; k < 4; k++) legBone[k] = Array.IndexOf(sb, legA[k]);
+                for (int vi = 0; vi < v.Length && vi < w.Length; vi++)
+                    for (int k = 0; k < 4; k++)
+                        if (WeightOn(w[vi], legBone[k]) >= 0.6f) legDist[k].Add(DistToSegment(v[vi], a[k], b[k]));
+                meshData.Add((smr, v, w, entry, a, b));
+            }
+            for (int k = 0; k < 4; k++) _legSkinR[k] = LegSkinRadius(legDist[k]);
+            if (_legSkinR[0] <= 0f || _legSkinR[1] <= 0f || _legSkinR[2] <= 0f || _legSkinR[3] <= 0f) return;
+            float spacing = SkinSampleSpacing * Mathf.Min(_legSkinR[1], _legSkinR[3]);
+            var taken = new HashSet<(int, int, int)>();
+
+            foreach (var (smr, v, w, entry, a, b) in meshData)
+            {
+                var sb = smr.bones;
+                var binds = smr.sharedMesh.bindposes;
+                int Entry(int bi)
+                {
+                    if (bi < 0 || bi >= sb.Length || sb[bi] == null) return -1;
+                    if (entry[bi] >= 0) return entry[bi];
+                    var e = new SkinBone { T = sb[bi], Bind = binds[bi] };
+                    if (chainOf.TryGetValue(sb[bi], out var cl)) { e.Chain = cl.Chain; e.Link = cl.Link; }
+                    bones.Add(e);
+                    return entry[bi] = bones.Count - 1;
+                }
+                for (int vi = 0; vi < v.Length && vi < w.Length; vi++)
+                {
+                    var bw = w[vi];
+                    float on = 0f;
+                    on += OnChain(bw.boneIndex0, bw.weight0); on += OnChain(bw.boneIndex1, bw.weight1);
+                    on += OnChain(bw.boneIndex2, bw.weight2); on += OnChain(bw.boneIndex3, bw.weight3);
+                    if (on < SkinChainWeight) continue;
+                    var cell = (Mathf.FloorToInt(v[vi].x / spacing), Mathf.FloorToInt(v[vi].y / spacing), Mathf.FloorToInt(v[vi].z / spacing));
+                    if (!taken.Add(cell)) continue;
+                    float inside = 0f;
+                    for (int k = 0; k < 4; k++)
+                        inside = Mathf.Max(inside, (_legSkinR[k] - DistToSegment(v[vi], a[k], b[k])) / _legSkinR[k]);
+                    // Authored deep inside a leg (a belt end round the thigh): not cloth the legs move through.
+                    if (inside > 0.9f) continue;
+                    samples.Add(new SkinSample
+                    {
+                        V = v[vi], Inside = inside,
+                        B0 = bw.weight0 > 0f ? Entry(bw.boneIndex0) : -1, W0 = bw.weight0,
+                        B1 = bw.weight1 > 0f ? Entry(bw.boneIndex1) : -1, W1 = bw.weight1,
+                        B2 = bw.weight2 > 0f ? Entry(bw.boneIndex2) : -1, W2 = bw.weight2,
+                        B3 = bw.weight3 > 0f ? Entry(bw.boneIndex3) : -1, W3 = bw.weight3,
+                    });
+                }
+                float OnChain(int bi, float weight) =>
+                    weight > 0f && bi >= 0 && bi < sb.Length && sb[bi] != null && chainOf.ContainsKey(sb[bi]) ? weight : 0f;
+            }
+            if (samples.Count == 0) return;
+            if (samples.Count > MaxSkinSamples)
+            {
+                // Spread the cap over the whole cloth.
+                var kept = new List<SkinSample>(MaxSkinSamples);
+                for (int i = 0; i < MaxSkinSamples; i++) kept.Add(samples[(int)((long)i * samples.Count / MaxSkinSamples)]);
+                samples = kept;
+            }
+            _skinBones = bones.ToArray();
+            _skinSamples = samples.ToArray();
+            _skinStepped = new bool[_chains.Length];
+            var order = new List<int>();
+            var keyOf = new Dictionary<(int, int), int>();
+            for (int e = 0; e < _skinBones.Length; e++)
+            {
+                var sb = _skinBones[e];
+                if (sb.Chain < 0) continue;
+                if (!keyOf.TryGetValue((sb.Chain, sb.Link), out int key)) { key = e; keyOf[(sb.Chain, sb.Link)] = e; order.Add(e); }
+                sb.Key = key;
+            }
+            var sorted = _skinBones;
+            order.Sort((x, y) => sorted[x].Link.CompareTo(sorted[y].Link));
+            _skinOrder = order.ToArray();
+            Debug.Log(FormattableString.Invariant(
+                $"ffx cloth skin: {_skinSamples.Length} samples on {_skinOrder.Length} links; leg skin radii {_legSkinR[0]:F2} {_legSkinR[1]:F2} {_legSkinR[2]:F2} {_legSkinR[3]:F2}"));
+        }
+
+        private static float WeightOn(BoneWeight w, int bone)
+        {
+            if (bone < 0) return 0f;
+            float s = 0f;
+            if (w.boneIndex0 == bone) s += w.weight0;
+            if (w.boneIndex1 == bone) s += w.weight1;
+            if (w.boneIndex2 == bone) s += w.weight2;
+            if (w.boneIndex3 == bone) s += w.weight3;
+            return s;
+        }
+
+        /// <summary>Lane B507: pushes sampled cloth skin out of the thighs and shins by turning the links that carry it.
+        /// Runs after the chains are stepped; no allocation.</summary>
+        private void CollideSkin()
+        {
+            LastSkinPushes = 0;
+            var bones = _skinBones;
+            var samples = _skinSamples;
+            var stepped = _skinStepped;
+            if (bones == null || samples == null || stepped == null) return;
+            for (int pass = 0; pass < SkinPasses; pass++)
+            {
+                for (int e = 0; e < bones.Length; e++)
+                {
+                    var sb = bones[e];
+                    sb.Now = sb.T != null ? sb.T.localToWorldMatrix * sb.Bind : Matrix4x4.identity;
+                    sb.PushLen = 0f;
+                }
+                // Leg segments in world space (the body was read at the start of the tick and the chains do not move it).
+                bool any = false;
+                for (int s = 0; s < samples.Length; s++)
+                {
+                    ref var sm = ref samples[s];
+                    if (sm.B0 < 0) continue;
+                    Vector3 p = Skin(bones, ref sm, sm.B0, sm.W0) + Skin(bones, ref sm, sm.B1, sm.W1)
+                        + Skin(bones, ref sm, sm.B2, sm.W2) + Skin(bones, ref sm, sm.B3, sm.W3);
+                    float scale = ((Vector3)bones[sm.B0].Now.GetColumn(0)).magnitude;
+                    float need = 0f;
+                    Vector3 normal = Vector3.zero;
+                    LegNeed(p, _pLUpper, _pLLower, _legSkinR[0] * scale, sm.Inside, ref need, ref normal);
+                    LegNeed(p, _pLLower, _pLFoot, _legSkinR[1] * scale, sm.Inside, ref need, ref normal);
+                    LegNeed(p, _pRUpper, _pRLower, _legSkinR[2] * scale, sm.Inside, ref need, ref normal);
+                    LegNeed(p, _pRLower, _pRFoot, _legSkinR[3] * scale, sm.Inside, ref need, ref normal);
+                    if (need <= 0f) continue;
+                    // Each chain's highest link among the vertex's bones carries the others with it: turn that one.
+                    float movable = 0f;
+                    int top0 = -1, top1 = -1;
+                    Top(bones, stepped, sm.B0, sm.W0, ref movable, ref top0, ref top1);
+                    Top(bones, stepped, sm.B1, sm.W1, ref movable, ref top0, ref top1);
+                    Top(bones, stepped, sm.B2, sm.W2, ref movable, ref top0, ref top1);
+                    Top(bones, stepped, sm.B3, sm.W3, ref movable, ref top0, ref top1);
+                    if (movable < 0.05f) continue;
+                    Vector3 d = normal * Mathf.Min(need / movable, 2f * need + 1e-4f);
+                    float dl = d.magnitude;
+                    if (top0 >= 0 && dl > bones[top0].PushLen && Levered(bones[top0], p))
+                    { bones[top0].Push = d; bones[top0].PushLen = dl; bones[top0].PushAt = p; any = true; }
+                    if (top1 >= 0 && dl > bones[top1].PushLen && Levered(bones[top1], p))
+                    { bones[top1].Push = d; bones[top1].PushLen = dl; bones[top1].PushAt = p; any = true; }
+                }
+                if (!any) return;
+                // Lowest links first: a link's turn about its own origin, then its parent's turn carrying it, compose
+                // exactly; the other way round the child's origin has moved under its push.
+                for (int e = _skinOrder!.Length - 1; e >= 0; e--)
+                {
+                    var sb = bones[_skinOrder[e]];
+                    if (sb.PushLen <= 0f) continue;
+                    var st = _chains[sb.Chain];
+                    var link = st.Transforms[sb.Link];
+                    if (link == null) continue;
+                    Vector3 o = link.position;
+                    Vector3 from = sb.PushAt - o;
+                    if (from.sqrMagnitude < 1e-8f) continue;
+                    Quaternion q = Quaternion.FromToRotation(from, from + sb.Push);
+                    float ang = Quaternion.Angle(Quaternion.identity, q);
+                    if (ang > SkinMaxTurnDeg) q = Quaternion.Slerp(Quaternion.identity, q, SkinMaxTurnDeg / ang);
+                    link.rotation = q * link.rotation;
+                    // The chain's own state turns with it, so the next step starts from where the cloth was put.
+                    for (int i = sb.Link; i < st.LinkCount; i++)
+                    {
+                        st.CurTip[i] = o + q * (st.CurTip[i] - o);
+                        st.PrevTip[i] = o + q * (st.PrevTip[i] - o);
+                    }
+                    LastSkinPushes++;
+                }
+            }
+        }
+
+        /// <summary>Review B507: whether turning <paramref name="sb"/>'s link can move skin at <paramref name="p"/>
+        /// without swinging the rest of the chain much further than the skin: the skin must lie at least
+        /// <see cref="SkinMinLever"/> of the link's reach (its pivot to the chain's tip) from the pivot.</summary>
+        private bool Levered(SkinBone sb, Vector3 p)
+        {
+            var st = _chains[sb.Chain];
+            var link = st.Transforms[sb.Link];
+            if (link == null || st.LinkCount == 0) return false;
+            Vector3 o = link.position;
+            float reach = (st.CurTip[st.LinkCount - 1] - o).magnitude;
+            return (p - o).sqrMagnitude >= SkinMinLever * SkinMinLever * reach * reach;
+        }
+
+        private static Vector3 Skin(SkinBone[] bones, ref SkinSample sm, int b, float w) =>
+            b >= 0 && w > 0f ? w * bones[b].Now.MultiplyPoint3x4(sm.V) : Vector3.zero;
+
+        /// <summary>The way out of a leg segment and how far, for the deepest segment the point is in past its authored
+        /// depth.</summary>
+        private static void LegNeed(Vector3 p, Vector3 a, Vector3 b, float r, float inside, ref float need, ref Vector3 normal)
+        {
+            if (r <= 0f) return;
+            Vector3 c = ClosestOnSegment(p, a, b);
+            Vector3 off = p - c;
+            float dist = off.magnitude;
+            float allowed = r * (1f - Mathf.Max(inside, 0f) + SkinMargin);
+            if (dist >= allowed) return;
+            float n = allowed - dist;
+            if (n <= need) return;
+            if (dist < 1e-5f) return;
+            need = n;
+            normal = off / dist;
+        }
+
+        private static void Top(SkinBone[] bones, bool[] stepped, int b, float w, ref float movable, ref int top0, ref int top1)
+        {
+            if (b < 0 || w <= 0f) return;
+            var sb = bones[b];
+            if (sb.Chain < 0 || !stepped[sb.Chain]) return;
+            movable += w;
+            ref int slot = ref top0;
+            if (top0 >= 0 && bones[top0].Chain != sb.Chain)
+            {
+                if (top1 >= 0 && bones[top1].Chain != sb.Chain) return; // a third chain: two are enough
+                slot = ref top1;
+            }
+            if (slot < 0 || sb.Link < bones[slot].Link) slot = sb.Key;
+        }
+    }
+}
