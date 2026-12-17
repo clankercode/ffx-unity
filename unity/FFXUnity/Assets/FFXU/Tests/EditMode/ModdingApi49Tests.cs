@@ -1,4 +1,4 @@
-// FFXU (lane B400, completionist): mod API 44 tests — ffxu.progress.read() (groups, counts, members, missables,
+// FFXU (lane B400, completionist): mod API 49 tests — ffxu.progress.read() (groups, counts, members, missables,
 // regions), ffxu.progress.navmap() (the cursor's row and destination, its region key), the cache (the same table
 // until the save or the cursor changes, nothing allocated while a window polls), and none of it for a mod at API 43.
 using System;
@@ -9,7 +9,7 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
-        /// <summary>The game behind API 44: one completion record and one NavMap selection the test fills itself.</summary>
+        /// <summary>The game behind API 49: one completion record and one NavMap selection the test fills itself.</summary>
         private class Api44Services : Services, IModProgress
         {
             public readonly byte[] Record = new byte[ModHost.CompletionRecordBytes];
@@ -104,7 +104,7 @@ namespace FFXU.Tests
             host.Fire(ModEvent.Update);
             Assert.That(LastLine(_services, "old43"), Is.EqualTo("nil"), "a mod at API 43 sees no table");
             Assert.That(LastLine(_services, "new44"), Is.EqualTo("function function false false"),
-                "API 44 gives the table, read-only");
+                "API 49 gives the table, read-only");
             host.UnloadAll();
         }
 

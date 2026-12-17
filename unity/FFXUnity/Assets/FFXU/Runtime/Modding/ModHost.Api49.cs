@@ -1,4 +1,4 @@
-// FFXU (lane B400, completionist): mod API 44 — ffxu.progress, the read-only completion state of the save, and the
+// FFXU (lane B400, completionist): mod API 49 — ffxu.progress, the read-only completion state of the save, and the
 // NavMap's selected destination. The reads are host work: a call charges the mod's budget only for the ask itself and
 // never allocates while the save (or the NavMap cursor) has not changed — the very same read-only tables come back
 // until the save's fingerprint moves or the cursor lands on another row.
@@ -7,7 +7,7 @@ using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
 {
-    /// <summary>Lane B400 (API 44): what a mod reads of the save's completion state and the NavMap's selection.</summary>
+    /// <summary>Lane B400 (API 49): what a mod reads of the save's completion state and the NavMap's selection.</summary>
     public interface IModProgress
     {
         /// <summary>
@@ -140,12 +140,12 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// Lane B400 (API 44): the save's completion state as read-only tables — one group per checklist set, each
+        /// Lane B400 (API 49): the save's completion state as read-only tables — one group per checklist set, each
         /// member with its <c>done</c>, its region key and its missable mark where one exists. Host work: the reads
         /// and the rebuild after a save change are not charged; a call charges only the ask itself. A save that has
         /// not changed gives back the very same table, so a window that polls every frame allocates nothing.
         /// </summary>
-        private void Api44(Mod m, Table ffxu)
+        private void Api49(Mod m, Table ffxu)
         {
             var progress = new Table(m.Script);
             progress.Set("read", DynValue.NewCallback((c, a) => ProgressReadCall(m), "read"));

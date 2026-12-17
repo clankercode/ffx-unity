@@ -1,5 +1,5 @@
 // FFXU (lane B400, completionist): the bundled completionist mod's own tests, on the real Lua — the mod loads by
-// default at API 44 and offers its Esc › Mods action at once; the checklist window (over the Esc menu) lists the
+// default at API 49 and offers its Esc › Mods action at once; the checklist window (over the Esc menu) lists the
 // eleven groups "Title (done/total)", folds members under a group's click, marks done ✓, to-do · and missable gold;
 // the NavMap window (map 382) lists only the selected destination's undone members, follows the cursor's region, and
 // shuts with the screen; and its bottom-right placement stays clear of Airship Helper's and Primer Helper's
@@ -14,7 +14,7 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
-        /// <summary>The completionist's game: the API 44 record plus place names in the player's language.</summary>
+        /// <summary>The completionist's game: the API 49 record plus place names in the player's language.</summary>
         private sealed class CompletionistServices : Api44Services, IModPlaces
         {
             public string PlaceName(int index) => $"Place{index} - Room{index}";

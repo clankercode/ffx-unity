@@ -1,11 +1,11 @@
--- Completionist (FFXU's own Lua mod, API 44): the save's completion checklist. Eleven groups from
+-- Completionist (FFXU's own Lua mod, API 49): the save's completion checklist. Eleven groups from
 -- ffxu.progress.read() — Al Bhed Primers, Celestial Weapons, Jecht Spheres, Aeons, Dark Aeons, Cloister Treasures,
 -- Lightning Dodger, Chocobo Courses, Cactuar Village, Monster Arena, Airship Destinations — as a collapsible list
 -- over the Esc menu ("Title (done/total)", one row a group, its members under it when opened: done ✓, to-do ·,
 -- missable in gold). On the airship's destination screen (the NavMap) a small "Left in <region>" window lists the
 -- undone members of the destination the cursor sits on, and follows it as the cursor moves.
 -- Event-driven: the windows are asked for again only when a count, the cursor's region or the language changed.
--- The polls themselves are host work and allocate nothing while nothing changes (API 44's cache).
+-- The polls themselves are host work and allocate nothing while nothing changes (API 49's cache).
 -- Names are the game's own where FFXU can read them: the primers' key-item names (ffxu.data.key_item_name), the
 -- party's and the aeons' names (ffxu.save.party), region labels from place names (ffxu.places.name). What the game
 -- does not expose a read for (the dark aeons' "Dark …" titles, the chocobo courses' names, the unnamed airship
@@ -18,7 +18,7 @@ local AIRSHIP_WIDTH = 368 -- Airship Helper's window on the NavMap (top right, y
 local PRIMER_TOP = 120 -- Primer Helper's window on the NavMap (top right, under its HELP bar)
 local NAV_WIDTH = 280
 
--- The groups in the API's order, with FFXU's own titles (docs/modding.md, API 44).
+-- The groups in the API's order, with FFXU's own titles (docs/modding.md, API 49).
 local GROUPS = {
   { id = "primers", title = "Al Bhed Primers" },
   { id = "celestials", title = "Celestial Weapons" },
