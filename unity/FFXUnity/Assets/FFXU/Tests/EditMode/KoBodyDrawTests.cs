@@ -218,5 +218,21 @@ namespace FFXU.Tests
             Assert.That(KoBodyDraw.Splashes(false, 1000, false), Is.True);
             Assert.That(KoBodyDraw.Splashes(true, 30, false), Is.True);
         }
+
+        // ---- the shared floor (lane B519 follow-up 2, review fix) ---------------------------------------------------
+
+        [Test]
+        public void ANewlyFallenBodyOutsideTheArenaDoesNotLowerTheSharedFloor()
+        {
+            // a fighter with no formation slot stands at (0,0,0) (the 9,1,0 test party member): its fall must not drag
+            // the floor down for every body already lying in the arena
+            var centre = new Vector3(0f, 108f, -100f);
+            Assert.That(RagdollDirector.ShouldLowerFloor(centre, 60f, new Vector3(0f, 0f, 0f), 108f), Is.False,
+                "far outside the arena: no shared lowering");
+            Assert.That(RagdollDirector.ShouldLowerFloor(centre, 60f, new Vector3(5f, 50f, -95f), 108f), Is.True,
+                "below the floor inside the arena: still lowers it");
+            Assert.That(RagdollDirector.ShouldLowerFloor(centre, 60f, new Vector3(5f, 120f, -95f), 108f), Is.False,
+                "inside the arena but not below: no lowering");
+        }
     }
 }
