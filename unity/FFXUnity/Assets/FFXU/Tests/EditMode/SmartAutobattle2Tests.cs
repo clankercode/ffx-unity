@@ -202,6 +202,7 @@ namespace FFXU.Tests
             Sab2Enemy(services, 20, "Dingo");
             var panel = SabWindow("panel");
             Assert.That(panel, Is.Not.Null, "the battle panel");
+            Assert.That(panel.Items.Count, Is.GreaterThan(0), "panel items: " + string.Join(",", panel.Items.Select(i => i.Id)));
             int box = ItemIndex(panel, "auto_revive");
             Assert.That(box, Is.GreaterThanOrEqualTo(0), "the panel has the Auto-revive checkbox: " +
                 string.Join(",", panel.Items.Select(i => i.Id)));
@@ -340,7 +341,7 @@ namespace FFXU.Tests
             Assert.That(services.Subs[0].CmdId, Is.EqualTo(0x2a01), "the profile verb revives");
             Assert.That(services.Subs[0].Target, Is.EqualTo(2));
             string logs = string.Join("\n", _services.Logs(Sab));
-            Assert.That(logs, Does.Not.Contain("unknown action"), logs);
+            Assert.That(logs.ToLowerInvariant(), Does.Not.Contain("unknown action"), logs);
         }
     }
 }
