@@ -121,7 +121,7 @@ namespace FFXU.Runtime
             // game reads nothing on Square there either
             new FfxuKeyInfo { Action = FfxuAction.AbilityAction, Id = "ability-action", Label = "Abilities page: mod action (Unlearn)", Default = Key.Z, Scope = FfxuScope.AbilitiesMenu, Pad = "West" },
             // lane B497 (free-cam-keys): F turns the free camera on and off as the operations menu's Camera row does (in a
-            // battle, with Settings › Game › Battle free camera on, it gives the camera's controls to the player and back);
+            // battle, with the battle camera controls on, it gives the camera's controls to the player and back; lane B528);
             // F (DIK 0x21) is in no action of the game's default table, so it is always FFXU's. P (DIK 0x19, also none of
             // the game's) pauses and resumes the game while Free is drawn (field or battle). F pauses the field
             // as it turns Free on, never a battle (owner, 2026-12-17).

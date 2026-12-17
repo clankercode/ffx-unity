@@ -170,8 +170,9 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// Lane B520 item 3: the Battle free camera row's description and the Controls page note name the Free camera
-        /// key as bound (not a hard-coded "F"), and follow a rebind while the panel stays open.
+        /// Lanes B520/B528 item 3: the Battle camera controls row's description (the separate "Battle free camera"
+        /// row is gone) and the Controls page note name the Free camera key as bound (not a hard-coded "F"), and
+        /// follow a rebind while the panel stays open.
         /// </summary>
         [Test]
         public void BattleFreeCameraStringsUseTheBoundKey()
@@ -181,7 +182,7 @@ namespace FFXU.Tests
             {
                 UserSettings.Current.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
                 _options.RefreshForTest(OptionsPanel.GamePage);
-                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle free camera", out string description, out Label label), Is.True);
+                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle camera controls", out string description, out Label label), Is.True);
                 Assert.That(description, Does.Contain("F in battle"), "with the default binding the row names F");
                 Assert.That(label.text, Is.EqualTo(description));
 
@@ -190,7 +191,7 @@ namespace FFXU.Tests
                 Assert.That(FfxuKeys.KeyOf(UserSettings.Current, FfxuAction.FreeCamera), Is.EqualTo(UnityEngine.InputSystem.Key.G), "the rebind took");
 
                 _options.RefreshForTest(OptionsPanel.GamePage);
-                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle free camera", out description, out label), Is.True);
+                Assert.That(_options.TryRowDescriptionForTest(OptionsPanel.GamePage, "Battle camera controls", out description, out label), Is.True);
                 Assert.That(description, Does.Contain("G in battle"), "the row's description follows the bound key");
                 Assert.That(description, Does.Contain("G again"), "the row's description follows the bound key a second time");
                 Assert.That(description, Does.Not.Contain("F in battle"), "no hard-coded F is left");
