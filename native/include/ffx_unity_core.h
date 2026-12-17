@@ -103,11 +103,19 @@ void ffxu_enable_dev_eval(void);
  * eval). Addresses at or above it are the game's; below it is refused. */
 uint32_t ffxu_eval_base(ffxu_game *g);
 /* Lane B530: copies up to 4096 bytes at addr into buf (cap bytes). Returns the
- * count copied (0 at an unmapped address), -1 on refusal. */
+ * count copied, -1 on a refusal (ffxu_last_error says which): a range that is
+ * not mapped is refused whole, never answered with zeros. */
 int32_t ffxu_eval_read(ffxu_game *g, uint32_t addr, uint8_t *buf, uint32_t cap);
-/* Lane B530: queues len (<=4096) bytes at addr on the game thread at its frame
- * boundary. 1 when queued, 0 when refused. Outcome in ffxu_request_results. */
+/* Lane B530: queues 1..4096 bytes at addr on the game thread at its frame
+ * boundary. 1 when queued, 0 when refused now. The outcome (an unmapped range
+ * refused included) comes from ffxu_eval_write_result, never ffxu_request_results. */
 int32_t ffxu_eval_write(ffxu_game *g, uint32_t addr, const uint8_t *data, uint32_t len);
+/* Lane B530: the outcome of the queued write once the game thread reached its
+ * frame boundary: "eval write: N bytes @0x... old=... new=..." or "eval write
+ * refused: ...". Empty until then. (Text convention: buf/cap, the length back; the
+ * outcome is handed over only when cap holds it whole, so a caller that got only
+ * the length and asks again still finds it.) */
+int32_t ffxu_eval_write_result(ffxu_game *g, char *buf, uint32_t cap);
 /* Lane B148 (load anywhere): ends the active battle as an escape through the
  * game's own end-of-battle path (END_FORCED 3), so that a load can follow in
  * the field. Result appears in ffxu_request_results ("battle leave: ..."). */

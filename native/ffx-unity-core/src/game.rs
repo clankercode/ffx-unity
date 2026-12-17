@@ -60,49 +60,112 @@ pub(crate) fn eval_rebase(addr: u32) -> Option<u32> {
     (addr >= ffx_bridge::IMAGE_BASE).then_some(addr)
 }
 
+/// Lane B530: the outcomes of eval writes. Only `ffxu_eval_write_result` takes them, never the shared results
+/// queue, whose answers belong to the request that asked for them (lane B456's rule).
+static EVAL_WRITE_OUTCOMES: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
 /// Reads `len` bytes of game memory for Lua eval (lane B530), through the host arena
-/// (the same `ffx_bridge::Mem` path every port reads through). Returns how many bytes
-/// were copied (0 when the slice is unmapped: the arena reads zeros there, and the
-/// count says so). Fail-closed unless dev eval was enabled at start.
+/// (the same `ffx_bridge::Mem` path every port reads through). Whole or not at all: a
+/// range that is not mapped is refused (the arena would answer zeros), so a caller never
+/// takes zeros for missing bytes. Fail-closed unless dev eval was enabled at start.
 pub(crate) fn eval_read(
     shared: &Shared,
     dev_eval: bool,
     addr: u32,
     out: &mut [u8],
-) -> Result<usize, &'static str> {
-    if !dev_eval {
-        return Err("eval memory refused: development builds only (no --lua-eval)");
-    }
-    if out.len() > EVAL_MAX_BYTES {
-        return Err("eval memory refused: length over 4096");
-    }
-    let Some(addr) = eval_rebase(addr) else {
-        return Err("eval memory refused: address outside the game image");
-    };
-    if shared.arena().is_mapped(addr, out.len()) {
-        shared.arena().read_bytes(addr, out);
-        Ok(out.len())
-    } else {
-        Ok(0)
-    }
+) -> Result<usize, String> {
+    eval_read_arena(shared.arena(), dev_eval, addr, out)
 }
 
-/// Writes `data` at `addr` for Lua eval (lane B530) on the game thread at its frame
-/// boundary (the job runs inside `run_frame_jobs`). Fail-closed unless dev eval was
-/// enabled at start. The caller reads the old bytes first for its old-to-new log line.
-pub(crate) fn eval_write(exec: &mut Exec, dev_eval: bool, addr: u32, data: &[u8]) -> Result<String, String> {
+/// [`eval_read`] on an arena (the unit tests' entry).
+pub(crate) fn eval_read_arena(
+    arena: &ffx_host::arena::Arena,
+    dev_eval: bool,
+    addr: u32,
+    out: &mut [u8],
+) -> Result<usize, String> {
+    if !dev_eval {
+        return Err("eval memory refused: development builds only (no --lua-eval)".into());
+    }
+    if out.len() > EVAL_MAX_BYTES {
+        return Err("eval memory refused: length over 4096".into());
+    }
+    let Some(addr) = eval_rebase(addr) else {
+        return Err("eval memory refused: address outside the game image".into());
+    };
+    if !arena.is_mapped(addr, out.len()) {
+        return Err(format!(
+            "eval memory refused: {} bytes at 0x{addr:08x} are not mapped (nothing read)",
+            out.len()
+        ));
+    }
+    arena.read_bytes(addr, out);
+    Ok(out.len())
+}
+
+/// Writes `data` at `addr` for Lua eval (lane B530), on the game thread at its frame
+/// boundary. Whole or not at all: an unmapped range is refused (the arena would drop the
+/// write silently). The line is the write's record, old and new bytes; a refusal starts
+/// with "eval write refused".
+pub(crate) fn eval_write(exec: &Exec, dev_eval: bool, addr: u32, data: &[u8]) -> Result<String, String> {
+    eval_write_arena(exec.mem().0, dev_eval, addr, data)
+}
+
+/// [`eval_write`] on an arena (the unit tests' entry).
+pub(crate) fn eval_write_arena(
+    arena: &ffx_host::arena::Arena,
+    dev_eval: bool,
+    addr: u32,
+    data: &[u8],
+) -> Result<String, String> {
     if !dev_eval {
         return Err("eval write refused: development builds only (no --lua-eval)".into());
     }
-    if data.len() > EVAL_MAX_BYTES {
-        return Err("eval write refused: length over 4096".into());
+    if data.is_empty() || data.len() > EVAL_MAX_BYTES {
+        return Err("eval write refused: the length must be 1 to 4096".into());
     }
     let Some(addr) = eval_rebase(addr) else {
         return Err("eval write refused: address outside the game image".into());
     };
-    let mut mem = exec.mem();
-    mem.write_bytes(addr, data);
-    Ok(format!("eval write: {} bytes @0x{addr:08x}", data.len()))
+    if !arena.is_mapped(addr, data.len()) {
+        return Err(format!(
+            "eval write refused: {} bytes at 0x{addr:08x} are not mapped (nothing written)",
+            data.len()
+        ));
+    }
+    let mut old = vec![0u8; data.len()];
+    arena.read_bytes(addr, &mut old);
+    arena.write_bytes(addr, data);
+    Ok(format!(
+        "eval write: {} bytes @0x{addr:08x} old={} new={}",
+        data.len(),
+        eval_hex(&old),
+        eval_hex(data)
+    ))
+}
+
+/// The first [`EVAL_HEX_SHOWN`] bytes in hex, then how many more there are: a 4096-byte
+/// write is one line of log, not 16 KB of it.
+fn eval_hex(bytes: &[u8]) -> String {
+    let shown = &bytes[..bytes.len().min(EVAL_HEX_SHOWN)];
+    let mut hex: String = shown.iter().map(|b| format!("{b:02x}")).collect();
+    if bytes.len() > EVAL_HEX_SHOWN {
+        hex.push_str(&format!("..({} more)", bytes.len() - EVAL_HEX_SHOWN));
+    }
+    hex
+}
+
+const EVAL_HEX_SHOWN: usize = 64;
+
+/// The front of `pending`, taken only when `cap` bytes hold it whole (`write_text` needs one
+/// more than the text for its terminator); otherwise a copy, and it stays for the next ask.
+pub(crate) fn take_if_fits(pending: &mut std::collections::VecDeque<String>, cap: usize) -> String {
+    match pending.front() {
+        None => String::new(),
+        Some(line) if cap > line.len() => pending.pop_front().unwrap_or_default(),
+        Some(line) => line.clone(),
+    }
 }
 
 enum Job {
@@ -298,8 +361,19 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
-            if let Ok(mut results) = results.lock() {
-                results.push(outcome.unwrap_or_else(|e| format!("err {e}")));
+            match outcome {
+                // lane B530: a job that answers Ok("") reported its own outcome elsewhere
+                Ok(line) if line.is_empty() => {}
+                Ok(line) => {
+                    if let Ok(mut results) = results.lock() {
+                        results.push(line);
+                    }
+                }
+                Err(e) => {
+                    if let Ok(mut results) = results.lock() {
+                        results.push(format!("err {e}"));
+                    }
+                }
             }
         }
         crate::cloister::observe(exec);
@@ -986,28 +1060,52 @@ impl Game {
         match eval_read(&shared, self.dev_eval, addr, out) {
             Ok(n) => Some(n),
             Err(reason) => {
-                self.fail(reason);
+                self.fail(&reason);
                 None
             }
         }
     }
 
     /// Lua eval write (lane B530): queues the write on the game thread at its frame
-    /// boundary; the line lands in `ffxu_request_results` ("eval write: ..."/"err ...").
-    /// Fail-closed unless dev eval was enabled at start.
+    /// boundary. Refused here (nothing queued) without dev eval, for a length over 4096
+    /// or an address outside the game image; an unmapped range is refused by the job.
+    /// The outcome waits in the eval slot for [`Self::take_eval_write_result`], never in
+    /// `ffxu_request_results`.
     pub(crate) fn eval_memory_write(&mut self, addr: u32, data: Vec<u8>) -> bool {
         if !self.dev_eval {
-            eprintln!("ffx: eval write refused: development builds only (no --lua-eval)");
             return self.fail("eval write refused: development builds only (no --lua-eval)");
         }
-        if data.len() > EVAL_MAX_BYTES {
-            return self.fail("eval write refused: length over 4096");
+        if data.is_empty() || data.len() > EVAL_MAX_BYTES {
+            return self.fail("eval write refused: the length must be 1 to 4096");
         }
         if eval_rebase(addr).is_none() {
             return self.fail("eval write refused: address outside the game image");
         }
+        if let Ok(mut pending) = EVAL_WRITE_OUTCOMES.lock() {
+            pending.clear(); // an outcome nobody waited for (a call that was ended early)
+        }
         let dev_eval = self.dev_eval;
-        self.enqueue_boundary_job(move |exec| eval_write(exec, dev_eval, addr, &data))
+        self.enqueue_boundary_job(move |exec| {
+            let line = eval_write(exec, dev_eval, addr, &data).unwrap_or_else(|reason| reason);
+            eprintln!("ffx: {line}");
+            if let Ok(mut pending) = EVAL_WRITE_OUTCOMES.lock() {
+                pending.push_back(line);
+            }
+            Ok(String::new()) // reported above: nothing for the shared results queue
+        })
+    }
+
+    /// Lua eval (lane B530): the outcome of the queued write, or an empty string until
+    /// the game thread has reached its frame boundary. The eval pump reads it once a
+    /// frame; nothing else does. Handed over only when `cap` bytes hold all of it: the
+    /// text convention answers a short buffer with the full length and the caller asks
+    /// again, so an outcome that did not fit must still be there ([`take_if_fits`]).
+    pub(crate) fn take_eval_write_result(&self, cap: u32) -> String {
+        EVAL_WRITE_OUTCOMES
+            .lock()
+            .ok()
+            .map(|mut pending| take_if_fits(&mut pending, cap as usize))
+            .unwrap_or_default()
     }
 
     /// Lane B326 (zombie-pulse): development self-test only; sets a battle
@@ -1654,11 +1752,65 @@ mod tests {
     }
 
     #[test]
+    fn an_outcome_is_taken_only_when_it_fits_the_callers_buffer() {
+        let mut pending = std::collections::VecDeque::new();
+        assert_eq!(take_if_fits(&mut pending, 1024), "");
+        pending.push_back("eval write: 4 bytes @0x00401000 old=00000000 new=01020304".into());
+        // A short buffer gets the text's length and asks again: the outcome must still be there.
+        let short = take_if_fits(&mut pending, 8);
+        assert_eq!(short, "eval write: 4 bytes @0x00401000 old=00000000 new=01020304");
+        assert_eq!(pending.len(), 1, "not taken through a short buffer");
+        let exact = take_if_fits(&mut pending, short.len()); // no room for the terminator
+        assert_eq!(pending.len(), 1, "still there: one byte short");
+        assert_eq!(take_if_fits(&mut pending, short.len() + 1), exact);
+        assert!(pending.is_empty(), "taken once");
+        assert_eq!(take_if_fits(&mut pending, 4096), "");
+        // A long write shows its first bytes, then how many more there are.
+        assert_eq!(eval_hex(&vec![0xabu8; EVAL_HEX_SHOWN + 5]), format!("{}..(5 more)", "ab".repeat(EVAL_HEX_SHOWN)));
+        assert_eq!(eval_hex(&[1, 2, 3, 4]), "01020304");
+    }
+
     fn eval_rebase_only_allows_the_game_image() {
         assert_eq!(eval_rebase(ffx_bridge::IMAGE_BASE), Some(ffx_bridge::IMAGE_BASE));
         assert_eq!(eval_rebase(0x4400_0000), Some(0x4400_0000));
         assert_eq!(eval_rebase(0x003f_ffff), None);
         assert_eq!(eval_rebase(0), None);
+    }
+
+    #[test]
+    fn eval_read_and_write_are_whole_or_refused() {
+        let arena = ffx_host::arena::Arena::new().expect("an arena");
+        let mut out = [0u8; 4];
+        // Nothing is mapped: a read is refused whole (never zeros for missing bytes) and writes nothing.
+        let refused = eval_read_arena(&arena, true, 0x0040_1000, &mut out).unwrap_err();
+        assert!(refused.contains("not mapped"), "{refused}");
+        let refused = eval_write_arena(&arena, true, 0x0040_1000, &[1, 2, 3, 4]).unwrap_err();
+        assert!(refused.starts_with("eval write refused"), "{refused}");
+
+        arena.map(0x0040_1000, 0x1000, "eval-test").expect("one page");
+        let line = eval_write_arena(&arena, true, 0x0040_1000, &[1, 2, 3, 4]).expect("a mapped write");
+        assert_eq!(line, "eval write: 4 bytes @0x00401000 old=00000000 new=01020304");
+        assert_eq!(eval_read_arena(&arena, true, 0x0040_1000, &mut out), Ok(4));
+        assert_eq!(out, [1, 2, 3, 4]);
+        let again = eval_write_arena(&arena, true, 0x0040_1002, &[9, 9]).expect("a mapped write");
+        assert!(again.ends_with("old=0304 new=0909"), "{again}");
+
+        // A range that runs off the mapped page is refused whole, on both sides.
+        out.fill(0xff);
+        assert!(eval_read_arena(&arena, true, 0x0040_1ffe, &mut out).is_err());
+        assert_eq!(out, [0xff; 4], "a refused read leaves the caller's buffer alone");
+        assert!(eval_write_arena(&arena, true, 0x0040_1ffe, &[7, 7, 7, 7]).is_err());
+        assert_eq!(eval_read_arena(&arena, true, 0x0040_1ffe, &mut out[..2]), Ok(2));
+        assert_eq!(out[..2], [0, 0], "the refused write wrote nothing");
+
+        // The gates: no dev eval, too long, outside the image, an empty write.
+        assert!(eval_read_arena(&arena, false, 0x0040_1000, &mut out).unwrap_err().contains("development builds"));
+        assert!(eval_write_arena(&arena, false, 0x0040_1000, &[1]).is_err());
+        assert!(eval_read_arena(&arena, true, 0x0040_1000, &mut [0u8; EVAL_MAX_BYTES + 1]).is_err());
+        assert!(eval_write_arena(&arena, true, 0x0040_1000, &vec![0u8; EVAL_MAX_BYTES + 1]).is_err());
+        assert!(eval_write_arena(&arena, true, 0x0040_1000, &[]).is_err());
+        assert!(eval_read_arena(&arena, true, 0x003f_ffff, &mut out).unwrap_err().contains("outside the game image"));
+        assert!(eval_write_arena(&arena, true, 0, &[1]).unwrap_err().contains("outside the game image"));
     }
 
     #[test]

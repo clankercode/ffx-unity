@@ -294,7 +294,8 @@ pub unsafe extern "C" fn ffxu_eval_base(g: *mut Game) -> u32 {
     }
 }
 /// Lua eval (lane B530): reads up to 4096 bytes at `addr` into `buf` (cap bytes).
-/// Returns the count copied (0 at an unmapped address), or -1 on refusal.
+/// Returns the count copied, or -1 on a refusal (the reason is `ffxu_last_error`): no
+/// dev eval, over 4096 bytes, outside the game image, or a range that is not mapped.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, cap: u32) -> i32 {
     if g.is_null() || buf.is_null() {
@@ -307,10 +308,10 @@ pub unsafe extern "C" fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, c
         None => -1,
     }
 }
-/// Lua eval (lane B530): queues a write of `len` bytes at `addr` on the game thread at
-/// its frame boundary. Returns 1 when queued, 0 when refused (dev eval off, the length
-/// over 4096, or the address outside the game image). The outcome line lands in
-/// `ffxu_request_results`.
+/// Lua eval (lane B530): queues a write of 1..4096 bytes at `addr` on the game thread
+/// at its frame boundary. Returns 1 when queued, 0 when refused now (dev eval off, the
+/// length, or the address outside the game image; see `ffxu_last_error`). The outcome,
+/// a refusal of an unmapped range included, is read with `ffxu_eval_write_result`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_eval_write(g: *mut Game, addr: u32, data: *const u8, len: u32) -> i32 {
     if g.is_null() || data.is_null() || (len as usize) > crate::game::EVAL_MAX_BYTES {
@@ -318,6 +319,18 @@ pub unsafe extern "C" fn ffxu_eval_write(g: *mut Game, addr: u32, data: *const u
     }
     let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
     unsafe { with_game(g, |g| i32::from(g.eval_memory_write(addr, bytes))) }
+}
+// Lua eval (lane B530): the outcome of the write `ffxu_eval_write` queued, once the game
+// thread reached its frame boundary: "eval write: N bytes @0x... old=... new=..." or "eval
+// write refused: ...". Empty until then, and for no write at all. Text convention, as
+// ffxu_last_error, except that the outcome is taken only when `cap` holds it whole: a caller
+// answered with a longer length asks again, and must find it still there.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_eval_write_result(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
+    unsafe { with_game(g, |g| write_text(buf, cap, &g.take_eval_write_result(cap))) }
 }
 /// Lane B148 (load anywhere): ends the active battle as an escape through the
 /// game's own end-of-battle path, so that a load can follow in the field. The
