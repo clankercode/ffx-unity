@@ -448,6 +448,24 @@ namespace FFXU.Runtime.UI.Battle
                 yield return new WaitForSecondsRealtime(1.5f);
                 if (view.StolenRowsShown != 3) problems.Add($"three thieves' steals list {view.StolenRowsShown} rows, not 3");
                 yield return CaptureShot($"06-results-three-thieves-{look}-{aspect}");
+
+                // Lane B536: a battle's exchange (full gear, a steal in it) — the Stolen card hides like gil and
+                // items; only Equipment held and Equipment won stand. Staged on the same fight, gear full.
+                var fightFull = new BattleEnd { Open = true, State = 0x20, GearFull = true, GearList = data.View.GearCount, Ap = new byte[4 * BattleView.MaxCharacters] };
+                foreach (var row in fight.Rows) fightFull.Rows.Add(row);
+                view.Staged = fightFull;
+                view.StagedView = fightView;
+                yield return new WaitForSecondsRealtime(1.5f);
+                var stolenEl = view.StolenElement;
+                bool stolenHidden = stolenEl.resolvedStyle.display == DisplayStyle.None
+                    && !ExchangeCards.ShownInExchange(stolenEl)
+                    && ExchangeCards.ShownInExchange(view.HeldColumnElement)
+                    && ExchangeCards.ShownInExchange(view.GearColumn);
+                if (!stolenHidden)
+                    problems.Add($"a battle's exchange still shows the Stolen card (display {stolenEl.resolvedStyle.display}, rect {stolenEl.worldBound})");
+                Debug.Log($"ffx gear-exchange: a battle's exchange with steals: Stolen display={stolenEl.resolvedStyle.display} "
+                    + $"rect={stolenEl.worldBound} held rect={view.HeldColumnElement.worldBound} won rect={view.GearColumn.worldBound} fit={view.SpoilsFit}");
+                yield return CaptureShot($"08-exchange-with-steals-{look}-{aspect}");
                 Debug.Log($"ffx gear-exchange: staged a chest's exchange after a steal: title='{chestTitle}' stolen rows={chestRows}; "
                     + $"one thief's results: title='{oneTitle}' stolen rows={oneRows}; "
                     + $"three thieves' results: title='{view.TitleText}' stolen rows={view.StolenRowsShown}; "
