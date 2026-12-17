@@ -403,7 +403,14 @@ namespace FFXU.Tests.EditMode
                 Assert.That(view.ExchangeOpen, Is.True, $"{width}x{height}: the exchange state shows its badge");
                 Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None),
                     $"{width}x{height}: the Stolen card hides in the exchange even before the held list reads");
-                Assert.That(view.GilSectionElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None).Or.EqualTo(DisplayStyle.None));
+                // normalCols never cross-faded either (no exchange columns to ride), so both its cards read at
+                // opacity 1: display is the same either way, opacity is what kept them visible on stage 08's still
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.GilSectionElement), Is.False,
+                    $"{width}x{height}: the gil card is not part of the exchange (one rule, ExchangeCards)");
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.ItemsColumn), Is.False,
+                    $"{width}x{height}: the items card is not part of the exchange (one rule, ExchangeCards)");
+                Assert.That(ExchangeCards.Shows(view.ExchangeOpen, view.StolenElement), Is.False,
+                    $"{width}x{height}: the Stolen card is not part of the exchange (one rule, ExchangeCards)");
             }
             finally
             {
