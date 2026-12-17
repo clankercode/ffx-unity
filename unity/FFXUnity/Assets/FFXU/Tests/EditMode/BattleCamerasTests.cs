@@ -156,6 +156,45 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// Lane B528 item 3: the Free button's cap names the Free camera key as bound, and follows a rebind at once
+        /// (Render reads it each update the bar is drawn).
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonFollowsARebind()
+        {
+            var saved = UserSettings.Current.FfxuKeyBindings;
+            bool wasOn = UserSettings.Current.BattleCameras;
+            try
+            {
+                UserSettings.Current.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+                FfxuKeys.Changed();
+                var cams = new BattleCameras();
+                byte[] record = Record();
+                Assert.IsTrue(cams.Parse(record, record.Length));
+                var bar = new BattleCameraBar(new VisualElement(), cams);
+                var snap = new Snapshot();
+                snap.World.Battle = true;
+                UserSettings.Current.BattleCameras = true;
+                CameraModes.ForcedBattleFree = null;
+                bar.Render(snap, null, false);
+                Assert.That(bar.Drawn, Is.True, "drawn with the controls on");
+                Assert.That(bar.FreeText, Is.EqualTo("Free F"), "the default binding's key");
+
+                Assert.That(FfxuKeys.Bind(UserSettings.Current, FfxuAction.FreeCamera, UnityEngine.InputSystem.Key.G, out var conflict), Is.True, conflict);
+                FfxuKeys.Changed();
+                bar.Render(snap, null, false);
+                Assert.That(bar.FreeText, Is.EqualTo("Free G"), "the cap follows the rebind while the bar is drawn");
+            }
+            finally
+            {
+                UserSettings.Current.FfxuKeyBindings = saved;
+                FfxuKeys.Changed();
+                UserSettings.Current.BattleCameras = wasOn;
+                CameraModes.ResetForTest();
+            }
+        }
+
+        /// <summary>
         /// Lane B528 item 3: with the Free button on it, the bar fits the screen at 1280x720 and at the owner's
         /// 2738x1338 with UI scale 85%, in both looks: every button is laid out whole inside the root, the Free
         /// button not clipped, and the bar stays on screen.
