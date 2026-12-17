@@ -1585,8 +1585,8 @@ with what will be skipped and why, without building; `--full` runs every step. T
   nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/test-box.sh (not published) run --headless --fresh --timeout 300`, `120`
   for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
-  save 7 and Swordplay in battle 6 on test-box (its three slots), and on local-box the walk after a load
-  (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
+  save 7 and Swordplay in battle 6 on test-box, the walk after a load (`--selftest-resume-control`) and the Esc menu's
+  open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms test-box bench
   gate because local-box's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
@@ -1602,12 +1602,21 @@ with what will be skipped and why, without building; `--full` runs every step. T
   EditMode test is logged too. A `FAIL`, a crash, a timeout or a run without a `PASS` line there fails the release, and
   the summary says which; with `FFXU_RELEASE_BOX=local-box` there is no player on test-box to confirm with, so such a
   failure fails the release as before); release runs set `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane
-  players on local-box while a hold is active. The release fails if any other check fails (or if `menu-open` crashes,
+  players on local-box while a hold is active. Back on test-box, the late save on developer save 108
+  (`--selftest-save-editor-attributes --devsave=108 --mods --language=en`, lane B490/B500: the bundled save-editor
+  mod's whole slice-2 section — all eighteen characters' stats, the boot rebuild) is the sixth check to launch (4 s
+  apart): on test-box its slot frees when the smoke check ends (~16 s in release-228) instead of local-box's walk slot
+  (~32 s), and the check took 22 s measured on local-box headless (`--fresh`, release-checks-2), so test-box adds nothing
+  to the set's longest run. It needs `--mods`: an automated run loads mods only when asked
+  (`UserSettings.ModsForRun`). The release fails if any other check fails (or if `menu-open` crashes,
   times out, fails an idle heap/GC/UI gate, or fails twice on a quiet local-box and again in its test-box confirm), or if a
   check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output
-  and player log are kept in `.scratch/release-NNN/`. The boxes' run folder is `<runs>/release-NNN`
+  and player log are kept in `.scratch/release-NNN/`. A check's final state is decided once, in
+  `.scratch/release-NNN/NAME.state`: a check a verdict turned into a WARN (a confirmed timing flake, or a report-only
+  busy/held local-box) shows `WARN (same short reason)` in the end-of-release table — never the player log's FAIL line —
+  and a real failure stays a FAIL. The boxes' run folder is `<runs>/release-NNN`
   (`FFXU_RELEASE_BOX_DIR`), removed after a pass. The verdict's unit tests use a stand-in `tools/test-box.sh (not published)`, so no box
-  is touched: `bash tools/tests/test_release_menu_open.sh`.
+  is touched: `bash tools/tests/test_release_menu_open.sh` and `bash tools/tests/test_release_checks_table.sh`.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
