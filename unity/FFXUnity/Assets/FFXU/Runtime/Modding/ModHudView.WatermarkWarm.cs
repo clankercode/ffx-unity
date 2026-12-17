@@ -352,7 +352,7 @@ namespace FFXU.Modding
             var ci = CultureInfo.InvariantCulture;
             var sb = new System.Text.StringBuilder(640);
             sb.Append("ffx mod-hud: frame ").Append(p.Frame.ToString(ci)).Append(": watermark label ").Append(p.What)
-                .Append(": \\").Append(p.Text).Append('"');
+                .Append(": \"").Append(p.Text).Append('"');
             if (p.PlaceMs >= 0)
                 sb.Append(": ").Append(p.PlaceMs.ToString("F2", ci)).Append(" ms in the HUD's own code, ").Append(BytesText(p.Bytes));
             sb.Append("; the main-thread recorder's next ").Append(ProbeRows.ToString(ci)).Append(" rows (a few frames behind): ")
