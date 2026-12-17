@@ -12,7 +12,7 @@ namespace FFXU.Runtime
         //
         // The one list of self-ending run prefixes. FpsHud, GameHost and SetupDiscovery read it through
         // IsSelfEndingArg; GameHost alone excludes --selftest-firstrun, because that check deliberately drives setup.
-        internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
+        internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times", "--lua-eval" };
 
         /// <summary>Whether one command-line argument starts a self-ending run (prefix match, so values may follow '=').</summary>
         internal static bool IsSelfEndingArg(string arg)

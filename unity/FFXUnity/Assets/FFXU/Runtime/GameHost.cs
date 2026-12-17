@@ -249,7 +249,10 @@ namespace FFXU.Runtime
                     if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage, gameDir,
                         fallbackLanguage) is { } settingsError)
                         Debug.LogError($"ffx: GameSetting.ini: {settingsError}");
-                    Game = new FfxGame(BuildFlavor.IsDev);
+                    // Lane B530 (lua-eval): memory stays fail-closed native-side unless this run asked
+                    // for it with --lua-eval in a dev build (the one-shot enable in FfxGame.Start).
+                    Game = new FfxGame(BuildFlavor.IsDev,
+                        allowDevEval: BuildFlavor.IsDev && GameSettings.Flag("lua-eval")); // = Modding LuaEvalGate (Runtime cannot reference Modding)
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.

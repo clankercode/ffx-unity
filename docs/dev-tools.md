@@ -2159,6 +2159,57 @@ tools/xleft.sh --host x-boss run --headless --fresh --timeout 200 -- --devsave=5
   --selftest-follow-smooth --battle=34,0,4
 ```
 
+
+## Lua eval (lane B530): one throwaway script in a running player
+
+`tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
+(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
+exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
+kept after the reply except one explicitly named session table (memory only). The chunk runs once on
+the main thread at a frame boundary in a fresh throwaway environment with the full current
+`ffxu.*` API (no new API number), plus eval-only `ffxu.dev.*` helpers; `print`/`ffxu.log` come back
+in `log`. A script may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
+`--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
+`--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
+stopping anything else.
+
+```
+tools/lua.sh start [--host x-boss|x-left] [--idle SEC] [--devsave N] [-- player-args...]
+tools/lua.sh [--host H] [--run DIR] [--budget MS] [--timeout MS] [--session NAME] 'code'
+tools/lua.sh -f probe.lua        # or: cat probe.lua | tools/lua.sh
+tools/lua.sh once [--host H] 'code'   # boot, eval, quit (one-off probes)
+tools/lua.sh stop                # quit request, then the recorded PID
+```
+
+`start` syncs the player and launches it hidden through `tools/xleft.sh run --headless` with
+`--lua-eval [--lua-eval-idle=SEC]`, waiting for the run folder's `lua-eval/ready.json`; the session is
+recorded in `.scratch/lua-eval/client-session.json` (exact launcher PID, host, run dir). The player
+side is dev builds only: `LuaEvalServer` is not even installed without `--lua-eval` (0 ms a frame,
+no file channel), a release build compiles the install out under `FFXU_RELEASE` exactly as
+`--battle-win` (lane B310) does — a release player given `--lua-eval` logs that it is refused and
+does nothing — and the native memory path is fail-closed unless the one-shot `ffxu_enable_dev_eval`
+was armed at start in a dev build with the flag. The channel is a file pair in the run folder
+(`lua-eval/req.json` → `lua-eval/resp-<id>.json`, tmp+rename, mode 0600), reached locally on x-boss
+or over ssh on x-left; it carries no secrets and no paths outside the run folder.
+
+`ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
+native arena path (`ffxu_eval_read`/`ffxu_eval_write`, writes queued on the game thread at its frame
+boundary and each logged with its old → new value): `u8/u16/u32/i32/f32(bytes)` reads (≤4096 bytes),
+`dump` hex dump, `write_u8/u16/u32/i32/f32/write_bytes` writes; and shortcuts reusing the
+operations-menu/F12 code: `warp(map, entrance)`, `win_battle()`, `speed(x)`, `pause(on)`, `step(n)`,
+`tap("enter")`, `shot("name.png")` into the run folder. Writes outside the eval slice's frame
+boundary are refused.
+
+Worked examples (no game-derived output shown):
+
+- Read the party's HP: `tools/lua.sh 'return ffxu.state.party'` (or `{hp = ffxu.state.party[1].hp, max_hp = ffxu.state.party[1].max_hp}`).
+- Read a memory range: `tools/lua.sh 'return ffxu.dev.dump(0x400000, 64)'` — or one typed word with
+  `ffxu.dev.u32(addr)`. A write like `ffxu.dev.write_u32(addr, 1)` is logged `old -> new` in the reply's `log`.
+- Press, wait, read (one call): `tools/lua.sh 'ffxu.dev.tap("enter"); ffxu.dev.wait_until(function() return ffxu.state.update > 0 end); ffxu.dev.wait(30); return ffxu.state.room'`.
+
+Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
+in `docs/lanes/RULES.md` ("Probe with lua.sh").
+
 ## Atel scripts viewer & live debugger
 
 The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:

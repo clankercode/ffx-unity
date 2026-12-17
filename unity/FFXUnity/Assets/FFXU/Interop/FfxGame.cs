@@ -40,6 +40,7 @@ namespace FFXU.Interop
 #endif
         private IntPtr _game;
         private readonly bool _allowDevBattleWin;
+        private readonly bool _allowDevEval;
         private readonly object _audioGate = new();
         private string _startError = "";
         private bool _disposed;
@@ -47,9 +48,10 @@ namespace FFXU.Interop
         private readonly TextResult _snapshotResult;
         private NativeMethods.Buffer _prev, _curr;
 
-        public FfxGame(bool allowDevBattleWin = IsDevBuild)
+        public FfxGame(bool allowDevBattleWin = IsDevBuild, bool allowDevEval = false)
         {
             _allowDevBattleWin = IsDevBuild && allowDevBattleWin;
+            _allowDevEval = IsDevBuild && allowDevEval;
             uint abi;
             try { abi = ffxu_abi_version(); }
             catch (DllNotFoundException e)
@@ -70,6 +72,8 @@ namespace FFXU.Interop
 
         /// <summary>Whether forced battle wins are allowed on this instance (dev builds only, lane B310).</summary>
         public bool AllowDevBattleWin => _allowDevBattleWin;
+        /// <summary>Whether Lua-eval memory access is allowed on this instance (dev builds only, lane B530).</summary>
+        public bool AllowDevEval => _allowDevEval;
 
 #if UNITY_EDITOR
         /// <summary>The editor's session owner records this pointer while the wrapper is attached.</summary>
@@ -163,6 +167,11 @@ namespace FFXU.Interop
             if (_allowDevBattleWin)
             {
                 try { ffxu_enable_dev_battle_win(); }
+                catch (EntryPointNotFoundException) { }
+            }
+            if (_allowDevEval)
+            {
+                try { ffxu_enable_dev_eval(); }
                 catch (EntryPointNotFoundException) { }
             }
 #endif
@@ -416,6 +425,50 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException) { return false; }
         }
 #endif
+        /// <summary>
+        /// Lua-eval memory (lane B530, dev builds only through the one-shot native enable at
+        /// start): typed reads copy from the host arena; writes queue on the game thread at
+        /// its frame boundary and land in <see cref="RequestResults"/>. Release builds (or a
+        /// game started without the enable) refuse without touching native memory paths:
+        /// reads return 0 bytes, writes return false. These are the native half of
+        /// <c>ffxu.dev.*</c>; the C# boundary rule lives in <c>EvalMemory</c>.
+        /// </summary>
+        public int EvalRead(uint addr, byte[] buf)
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            return 0;
+#else
+            if (_game == IntPtr.Zero || !_allowDevEval || buf == null || buf.Length == 0) return 0;
+            try { return ffxu_eval_read(_game, addr, buf, (uint)buf.Length); }
+            catch (EntryPointNotFoundException) { return 0; }
+#endif
+        }
+
+        public bool EvalWrite(uint addr, byte[] data)
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            return false;
+#else
+            if (_game == IntPtr.Zero || !_allowDevEval || data == null || data.Length == 0 || data.Length > 4096) return false;
+            try { return ffxu_eval_write(_game, addr, data, (uint)data.Length) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+#endif
+        }
+
+        public uint EvalBase
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            get { return 0; }
+#else
+            get
+            {
+                if (_game == IntPtr.Zero || !_allowDevEval) return 0;
+                try { return ffxu_eval_base(_game); }
+                catch (EntryPointNotFoundException) { return 0; }
+            }
+#endif
+        }
+
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>
