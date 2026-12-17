@@ -1,12 +1,20 @@
 // FFXU (lane B404, macalania-flora): the Macalania set's faceted crystal pieces (leaf rosettes, sprays, luminous
-// flowers, edge shards, drifting motes). Each piece takes one of the room's own texture colours and the baked light of
-// the ground it stands on, so it sits in the room's light like the ground does; crystal facets catch the room's light
-// direction as a slow glint, leaf tips, petals and motes carry a soft light of their own, and leaves sway in the room's
-// wind. Drawn instanced from a structured buffer, grouped by kind.
+// flowers, edge shards, drifting motes). Each piece wears a window of one of the room's own crystal textures (the
+// draw's _Tex, the source material's own colour, UV scroll and emissiveness) lit by the room's baked light, as the
+// room's own surfaces draw it: leaves and sprays take the light the room gives its crystal cards, so they sit in the
+// blue light and never as silhouettes. Light through the crystal (a translucent rim, a slow glint where a facet turns
+// the room's light to the eye, and the leaf tips' own soft light) takes the texture's brightest colour. Leaves sway in
+// the room's wind. Drawn instanced from a structured buffer, one draw per kind and texture.
 Shader "Hidden/FFXU/Look/FloraCrystal"
 {
     Properties
     {
+        _Tex("Room texture", 2D) = "white" {}
+        _MaterialColour("Material colour", Vector) = (1,1,1,1)
+        _UvOffset("UV offset", Vector) = (0,0,0,0)
+        _SkinMean("Texture mean colour", Vector) = (1,1,1,1)
+        _SkinGlow("Texture glow colour", Vector) = (1,1,1,1)
+        _Textured("Textured", Float) = 0
         _FogEffect("Fog", Float) = 1
         _MaxDistance("Fade distance", Float) = 720
     }
@@ -14,17 +22,21 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     #include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
     #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
 
-    struct CrystalItem { float3 position; float seed; float4 colour; float scale; float kind; float2 extra; float4 light; };
+    struct CrystalItem { float3 position; float seed; float4 colour; float scale; float kind; float2 extra; float4 light; float4 window; };
     StructuredBuffer<CrystalItem> _CrystalItems;
     int _InstanceBase;
     float _MaxDistance;
+    float4 _SkinMean, _SkinGlow;
+    float _Textured;
 
-    struct CrystalAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; };
+    struct CrystalAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; float2 uv : TEXCOORD0; };
     struct CrystalVaryings
     {
         float4 clip : SV_POSITION;
         float3 world : TEXCOORD0;
-        float3 colour : TEXCOORD1;
+        float3 shade : TEXCOORD1; // multiplies the texel (the room's light on the piece)
+        float3 add : TEXCOORD2;   // light through the crystal, scaled by the texel's brightness
+        float2 uv : TEXCOORD3;
     };
 
     CrystalVaryings CrystalVert(CrystalAttributes i, uint svInstanceID : SV_InstanceID)
@@ -73,29 +85,38 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         if (!mote && !shard) // crystal leaves are stiff: a slow sway, never a flutter
             world += FoliageWindOffsetEx(world, weight * weight, b.seed, sc * (b.kind < .5 ? .35 : .55), .3);
 
-        // the ground's baked light on the room's own colour, darker in the crowded base
-        float3 rgb = b.colour.rgb * b.light.rgb * lerp(.55, 1.0, i.c.g);
+        // the piece's own shade of its texture: its colour over the texture's mean (hue kept), the texture alone when
+        // the room's texture is not to hand
+        bool textured = _Textured > .5;
+        // the piece's colour as a ratio to the mean of the windows it wears: on average it shows its room colour
+        float3 tone = textured ? clamp(b.colour.rgb / max(_SkinMean.rgb, .03), .2, 1.8) : b.colour.rgb;
         float3 L = normalize(_FoliageLight.xyz + float3(0, 1e-4, 0));
         float3 eye = normalize(world - GetCameraPositionWS());
         float facing = saturate(dot(n, L) * .5 + .5);
-        rgb *= lerp(.72, 1.22, facing);
-        if (!mote)
-            rgb = FoliageShade(rgb, world, n, weight, b.seed, 1, shard ? .35 : .62, .45);
-        // Every added light follows the light where the piece stands (the ground's baked colour, as the room's own
-        // surfaces multiply it): a piece in a dark hollow glows as little as its ground is lit, never brighter than its place.
+        // the room's baked light, as its own surfaces take it; a little darker in the crowded base
+        float3 shade = tone * b.light.rgb * lerp(.62, 1.0, i.c.g) * lerp(.80, 1.16, facing);
+        // Every added light follows the light where the piece stands: a piece in a dark hollow glows as little as its
+        // ground is lit, never brighter than its place.
         float3 here = saturate(b.light.rgb);
-        // a slow glint where a facet turns the room's light towards the eye, and a cool rim on the crystal's edges
-        float glint = pow(saturate(dot(reflect(eye, n), L)), 24.0) * (.55 + .45 * sin(t * (180 * FOLIAGE_W) + ph * 3.0));
-        float rim = pow(1 - abs(dot(n, eye)), 3.0);
         float level = saturate(_FoliageLight.w + .35);
-        rgb += b.colour.rgb * here * (glint * (shard ? .8 : .6) + rim * .14) * level;
-        // own light: leaf tips a little, petals most, breathing slowly; a mote is a faint spark in the room's own colour
+        float glint = pow(saturate(dot(reflect(eye, n), L)), 24.0) * (.55 + .45 * sin(t * (180 * FOLIAGE_W) + ph * 3.0));
+        float edge = 1 - abs(dot(n, eye));
+        float rim = pow(edge, 2.5);
+        float back = pow(saturate(dot(eye, L)), 3.0) * 1.2 + pow(saturate(dot(eye, L) * .55 + .45), 2.0) * .35;
         float breath = .8 + .2 * sin(t * (64 * FOLIAGE_W) + ph * 2.0);
-        if (mote) rgb = b.colour.rgb * lerp(.22, .4, i.c.b * breath);
-        else rgb += b.colour.rgb * here * i.c.b * .45 * breath;
+        float3 glowColour = _SkinGlow.rgb * (textured ? 1.0 : tone / max(_SkinMean.rgb, .03));
+        // light through the crystal (translucent rim, back light), the facet glint and the tips' own soft light
+        float through = shard ? (rim * .22 + glint * .8) : (rim * .34 + back * (.18 + .3 * weight) + glint * .55);
+        through += i.c.b * (shard ? .25 : .45) * breath;
+        float3 add = glowColour * here * through * level;
+        if (mote) { shade = 0; add = b.colour.rgb * lerp(.22, .4, i.c.b * breath); }
 
+        float2 uv = i.uv;
+        if (FoliageHash2(b.seed, 31.0) > .5) uv.x = 1 - uv.x;
+        o.uv = b.window.xy + uv * b.window.zw + _UvOffset.xy;
         o.world = world;
-        o.colour = rgb;
+        o.shade = shade;
+        o.add = add;
         o.clip = TransformWorldToHClip(world);
         if (sc <= 0) o.clip = float4(2, 2, 2, 1);
         return o;
@@ -105,7 +126,16 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     {
         RoomSceneryClip(i.clip);
         float depth = -TransformWorldToView(i.world).z;
-        float3 c = i.colour;
+        float3 texel = 1;
+        float bright = 1;
+        if (_Textured > .5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_Tex, sampler_Tex, i.uv);
+            // a cut-out texel (a leaf card's gap) takes the texture's mean, so the facet stays whole
+            texel = lerp(_SkinMean.rgb / max(_MaterialColour.rgb, .03), t.rgb, saturate(t.a * 2.0));
+            bright = saturate(dot(texel, float3(.299, .587, .114)) * 1.6 + .25);
+        }
+        float3 c = texel * _MaterialColour.rgb * (1 + _Emissiveness.rgb) * i.shade + i.add * bright;
         c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);

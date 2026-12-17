@@ -17,10 +17,13 @@ namespace FFXU.Runtime.Looks.Flora
     internal sealed class FloraMacalania : IDisposable
     {
         internal const int Cover = 0, Spray = 1, Flower = 2, Shard = 3, Mote = 4, Kinds = 5;
-        internal const int HighMaxItems = 12000, LowMaxItems = 4500;
+        internal const int HighMaxItems = 16000, LowMaxItems = 6000;
         /// <summary>Low quality grows this share of high's rates (and is capped at <see cref="LowMaxItems"/>).</summary>
         internal const float LowRateScale = .42f;
-        internal const int Stride = 64;
+        internal const int Stride = 80;
+        /// <summary>A texture window's side as a share of the texture, and the most windows kept per texture.</summary>
+        internal const float WindowShare = .375f;
+        internal const int MaxWindows = 6;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Item
@@ -33,8 +36,11 @@ namespace FFXU.Runtime.Looks.Flora
             public float Kind;
             /// <summary>Motes: x drift radius, y bob height (world units). Rooted pieces: 0, 0.</summary>
             public Vector2 Extra;
-            /// <summary>The room's baked light where the piece stands (the ground's vertex colour), a 1.</summary>
+            /// <summary>The room's baked light on the piece (the ground's vertex colour, raised towards the light the room
+            /// gives its own crystal cards for crystal leaves), a 1.</summary>
             public Vector4 Light;
+            /// <summary>The square of its texture the piece wears: u, v of the corner and the side in u, v (0..1).</summary>
+            public Vector4 Window;
         }
 
         /// <summary>A surface the set may grow on (or float motes over): a submesh with its classified kind.</summary>
@@ -49,23 +55,48 @@ namespace FFXU.Runtime.Looks.Flora
             public SceneKind Kind;
         }
 
-        /// <summary>One material's colour for the palette: its classified kind, texture mean colour and size.</summary>
+        /// <summary>One material's colour for the palette: its classified kind, texture mean colour and size; with its
+        /// texture read, the material, the opaque windows of its texture, its brightest colour and the room's baked
+        /// light on it (the mean vertex colour; a 0 when unknown).</summary>
         internal struct PaletteSource
         {
             public SceneKind Kind;
             public Color Mean;
             public int Triangles;
+            public int MaterialIndex;
+            public Vector4[]? Windows;
+            public Color Glow;
+            /// <summary>The mean colour of the windows the pieces wear (texture × material colour); a piece's colour
+            /// is its ratio to this, so a piece averages to the room's own colour, never to the texture's bright
+            /// veins.</summary>
+            public Color Worn;
+            public Color Light;
+        }
+
+        /// <summary>One of the room's textures as the set wears it: the material (-1 none: the mean colour alone), its
+        /// mean colour, the windows the pieces take, its brightest colour (the glow) and the room's light on it.</summary>
+        internal sealed class Skin
+        {
+            public int MaterialIndex = -1;
+            public Color Mean, Glow, Light;
+            /// <summary>The mean colour of the windows it wears (<see cref="PaletteSource.Worn"/>), else the mean.</summary>
+            public Color Worn;
+            public bool HasLight;
+            public Vector4[] Windows = Array.Empty<Vector4>();
         }
 
         /// <summary>
         /// The room's own colours: its crystal leaves and trees (most used first) and its crystal and ice ground; the glow
         /// is the leading colour at full value. Empty without crystal or ice textures (then the set grows nothing).
+        /// Each colour has its skin (the same index in <see cref="LeafSkins"/> / <see cref="GroundSkins"/>).
         /// </summary>
         internal sealed class Palette
         {
             public const int MaxColours = 6;
             public readonly List<Color> Leaves = new List<Color>();
             public readonly List<Color> Grounds = new List<Color>();
+            public readonly List<Skin> LeafSkins = new List<Skin>();
+            public readonly List<Skin> GroundSkins = new List<Skin>();
             public Color Glow;
             public bool IsEmpty => Leaves.Count == 0 && Grounds.Count == 0;
             public bool HasLeaves => Leaves.Count > 0;
@@ -88,8 +119,8 @@ namespace FFXU.Runtime.Looks.Flora
                     a.S.Triangles != b.S.Triangles ? b.S.Triangles.CompareTo(a.S.Triangles) : a.Order.CompareTo(b.Order);
                 leaves.Sort(mostUsed);
                 grounds.Sort(mostUsed);
-                for (int i = 0; i < leaves.Count && i < MaxColours; i++) p.Leaves.Add(leaves[i].S.Mean);
-                for (int i = 0; i < grounds.Count && i < MaxColours; i++) p.Grounds.Add(grounds[i].S.Mean);
+                for (int i = 0; i < leaves.Count && i < MaxColours; i++) { p.Leaves.Add(leaves[i].S.Mean); p.LeafSkins.Add(SkinOf(leaves[i].S)); }
+                for (int i = 0; i < grounds.Count && i < MaxColours; i++) { p.Grounds.Add(grounds[i].S.Mean); p.GroundSkins.Add(SkinOf(grounds[i].S)); }
                 if (!p.IsEmpty)
                 {
                     var lead = p.HasLeaves ? p.Leaves[0] : p.Grounds[0];
@@ -98,6 +129,29 @@ namespace FFXU.Runtime.Looks.Flora
                 }
                 return p;
             }
+
+            private static Skin SkinOf(in PaletteSource s)
+            {
+                bool textured = s.Windows != null && s.Windows.Length > 0;
+                return new Skin
+                {
+                    MaterialIndex = textured ? s.MaterialIndex : -1,
+                    Mean = s.Mean,
+                    Glow = textured && s.Glow.maxColorComponent > 0f ? s.Glow : s.Mean,
+                    Worn = textured && s.Worn.maxColorComponent > 0f ? s.Worn : s.Mean,
+                    Light = s.Light,
+                    HasLight = s.Light.a > .5f,
+                    Windows = textured ? s.Windows! : Array.Empty<Vector4>(),
+                };
+            }
+        }
+
+        /// <summary>One draw: the pieces of a kind that wear one texture (<see cref="Skin.MaterialIndex"/>; -1 the mean
+        /// colour alone), its mean colour and its glow.</summary>
+        internal struct Group
+        {
+            public int Kind, MaterialIndex, Start, Count;
+            public Vector4 Mean, Glow;
         }
 
         internal sealed class BuiltData
@@ -105,19 +159,125 @@ namespace FFXU.Runtime.Looks.Flora
             public readonly List<Item> AllItems = new List<Item>();
             public readonly int[] KindStart = new int[Kinds];
             public readonly int[] KindCount = new int[Kinds];
+            /// <summary>Each kind's items, texture by texture (within a kind's range, in skin order).</summary>
+            public readonly List<Group> Groups = new List<Group>();
             /// <summary>The anchor material that took the most pieces (its fog setting is the set's), -1 none.</summary>
             public int FogMaterialIndex = -1;
             /// <summary>The worker's estimate before the cap, and the rate scale the cap asked for (the log).</summary>
             public float Expected, CapScale = 1f;
         }
 
-        /// <summary>A piece's mesh: colour r = bend weight (0 rooted .. 1 free tip), g = ambient occlusion, b = own glow.</summary>
+        /// <summary>A piece's mesh: colour r = bend weight (0 rooted .. 1 free tip), g = ambient occlusion, b = own glow;
+        /// every face carries texture coordinates across its texture window (0..1, <see cref="ProjectUvs"/>).</summary>
         internal sealed class PieceData
         {
             public readonly List<Vector3> Vertices = new List<Vector3>();
             public readonly List<Vector3> Normals = new List<Vector3>();
             public readonly List<Color> Colours = new List<Color>();
+            public readonly List<Vector2> Uvs = new List<Vector2>();
             public readonly List<int> Indices = new List<int>();
+        }
+
+        // ---- the room's textures as the set wears them --------------------------------------------------------------
+
+        /// <summary>
+        /// The windows of a room texture the pieces wear, from the worker's small copy of it (<paramref name="size"/>²
+        /// texels, row 0 at v 0): up to <see cref="MaxWindows"/> squares <see cref="WindowShare"/> of the texture wide,
+        /// the most opaque first and, among the opaque, the brightest (the crystal's lit veins over its dark gaps); and
+        /// the texture's glow, the mean of its brightest tenth; and <paramref name="worn"/>, the mean colour of the kept
+        /// texels inside the windows picked (what the pieces show on average). <paramref name="cutoff"/> is the alpha
+        /// the material's cut keeps (0: every texel counts).
+        /// </summary>
+        internal static Vector4[] TextureWindows(Color32[]? texels, int size, float cutoff, out Color glow, out Color worn)
+        {
+            glow = default;
+            worn = default;
+            int n = size * size;
+            if (texels == null || size < 4 || texels.Length < n) return Array.Empty<Vector4>();
+            int cut = cutoff <= 0f ? 0 : Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
+            var hist = new int[256];
+            var luma = new byte[n];
+            var kept = new bool[n];
+            int keptCount = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var c = texels[i];
+                if (c.a < cut) continue;
+                kept[i] = true;
+                keptCount++;
+                int l = Mathf.Clamp((299 * c.r + 587 * c.g + 114 * c.b) / 1000, 0, 255);
+                luma[i] = (byte)l;
+                hist[l]++;
+            }
+            if (keptCount == 0) return Array.Empty<Vector4>();
+            int need = Math.Max(1, keptCount / 10), acc = 0, top = 255;
+            for (; top > 0; top--) { acc += hist[top]; if (acc >= need) break; }
+            float gr = 0, gg = 0, gb = 0;
+            int gc = 0;
+            for (int i = 0; i < n; i++)
+                if (kept[i] && luma[i] >= top) { gr += texels[i].r; gg += texels[i].g; gb += texels[i].b; gc++; }
+            glow = new Color(gr / gc / 255f, gg / gc / 255f, gb / gc / 255f, 1f);
+
+            int w = Mathf.Clamp(Mathf.RoundToInt(size * WindowShare), 2, size);
+            int step = Math.Max(1, w / 3);
+            int per = (size - w) / step + 1;
+            var score = new float[per * per];
+            var at = new Vector2Int[per * per];
+            int count = 0;
+            for (int y = 0; y + w <= size; y += step)
+                for (int x = 0; x + w <= size; x += step)
+                {
+                    int k = 0, lsum = 0;
+                    for (int yy = y; yy < y + w; yy++)
+                        for (int xx = x; xx < x + w; xx++)
+                        {
+                            int i = yy * size + xx;
+                            if (!kept[i]) continue;
+                            k++;
+                            lsum += luma[i];
+                        }
+                    float opaque = k / (float)(w * w);
+                    float bright = k > 0 ? lsum / (float)k / 255f : 0f;
+                    score[count] = (opaque >= .9f ? 2f : opaque) + .5f * bright;
+                    at[count++] = new Vector2Int(x, y);
+                }
+            // the best few by repeated choice (no float sort on a worker path); a window needs half its texels kept
+            var picked = new List<Vector4>(MaxWindows);
+            var used = new bool[count];
+            for (int p = 0; p < MaxWindows; p++)
+            {
+                int best = -1;
+                for (int i = 0; i < count; i++)
+                    if (!used[i] && score[i] >= .5f && (best < 0 || score[i] > score[best])) best = i;
+                if (best < 0) break;
+                used[best] = true;
+                float inv = 1f / size;
+                picked.Add(new Vector4(at[best].x * inv, at[best].y * inv, w * inv, w * inv));
+            }
+            // what the pieces show on average: every kept texel of every window picked (each window worn as often)
+            float wr = 0, wg = 0, wb = 0;
+            int wc = 0;
+            foreach (var r in picked)
+            {
+                int x0 = Mathf.RoundToInt(r.x * size), y0 = Mathf.RoundToInt(r.y * size);
+                for (int yy = y0; yy < y0 + w && yy < size; yy++)
+                    for (int xx = x0; xx < x0 + w && xx < size; xx++)
+                    {
+                        int i = yy * size + xx;
+                        if (!kept[i]) continue;
+                        wr += texels[i].r; wg += texels[i].g; wb += texels[i].b; wc++;
+                    }
+            }
+            if (wc > 0) worn = new Color(wr / wc / 255f, wg / wc / 255f, wb / wc / 255f, 1f);
+            return picked.ToArray();
+        }
+
+        /// <summary>The vines' restyle skin for the region: the leading crystal leaf texture (its first window), or none.</summary>
+        internal static Skin? VineSkin(FloraSet set, Palette palette)
+        {
+            if (set != FloraSet.Macalania || palette == null || palette.IsEmpty) return null;
+            var skins = palette.HasLeaves ? palette.LeafSkins : palette.GroundSkins;
+            return skins.Count > 0 ? skins[0] : null;
         }
 
         // ---- placement rules ----------------------------------------------------------------------------------------
@@ -157,8 +317,9 @@ namespace FFXU.Runtime.Looks.Flora
         internal static bool InReach(in ScenePatch p) =>
             p.AboveWalk <= Mathf.Min(6f, 2f + .25f * p.FromWalk) && p.AboveWalk >= -25f;
 
-        /// <summary>Far ground (a wide valley seen across) keeps a quarter: the budget goes where the eye is.</summary>
-        private static float Far(float fromWalk) => 1f - .75f * Smooth(22f, 50f, fromWalk);
+        /// <summary>Far ground (a wide valley seen across) keeps nearly half: the budget goes where the eye is, but the
+        /// distance still reads as grown over.</summary>
+        private static float Far(float fromWalk) => 1f - .55f * Smooth(22f, 50f, fromWalk);
 
         /// <summary>Ground well below the walk floor (a lower forest floor seen from the paths above) keeps a third: from
         /// above the pieces read small, and a wide floor down there would take the budget from the path's sides.</summary>
@@ -169,7 +330,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         // per kind: pieces per m² at density 1 (high quality), and the most the density can reach (for thinning).
         // Fewer, larger pieces: a carpet of small ones is lost at the game camera's distance and fills the cap first.
-        private static readonly float[] Rates = { .80f, .30f, .16f, .16f, .22f };
+        private static readonly float[] Rates = { .95f, .36f, .16f, .16f, .22f };
         private const float ShardBand = 5f, WaterMoteRate = .45f;
         private static readonly float[] Peaks = { 1.6f, 1.6f, 3.2f, 1.6f + ShardBand, 1.6f };
 
@@ -247,7 +408,8 @@ namespace FFXU.Runtime.Looks.Flora
 
             // pass 2: per kind, candidates at the kind's peak density thinned to the density at each place
             var lists = new List<Item>[Kinds];
-            for (int k = 0; k < Kinds; k++) lists[k] = new List<Item>();
+            var mats = new List<int>[Kinds]; // the texture each piece wears (its draw), beside it
+            for (int k = 0; k < Kinds; k++) { lists[k] = new List<Item>(); mats[k] = new List<int>(); }
             var perMaterial = new Dictionary<int, int>();
             for (int ai = 0; ai < anchors.Count; ai++)
             {
@@ -285,7 +447,8 @@ namespace FFXU.Runtime.Looks.Flora
                                 var col = an.Colours![i0] * wa + an.Colours[i1] * wb + an.Colours[i2] * wc;
                                 light = new Vector4(col.r, col.g, col.b, 1f);
                             }
-                            lists[k].Add(MakeItem(k, pos, patch, palette, light, ref state));
+                            lists[k].Add(MakeItem(k, pos, patch, palette, light, ref state, out int wears));
+                            mats[k].Add(wears);
                             perMaterial[an.MaterialIndex] = perMaterial.TryGetValue(an.MaterialIndex, out int pm) ? pm + 1 : 1;
                         }
                     }
@@ -301,10 +464,16 @@ namespace FFXU.Runtime.Looks.Flora
                 for (int k = 0; k < Kinds; k++)
                 {
                     var l = lists[k];
+                    var lm = mats[k];
                     int w = 0;
                     for (int i = 0; i < l.Count; i++)
-                        if ((FloraRng.Hash((uint)(i * 2654435761u) ^ (uint)(l[i].Seed * 16777216f)) >> 8) * (1f / 16777216f) < keepShare) l[w++] = l[i];
+                        if ((FloraRng.Hash((uint)(i * 2654435761u) ^ (uint)(l[i].Seed * 16777216f)) >> 8) * (1f / 16777216f) < keepShare)
+                        {
+                            l[w] = l[i];
+                            lm[w++] = lm[i];
+                        }
                     l.RemoveRange(w, l.Count - w);
+                    lm.RemoveRange(w, lm.Count - w);
                 }
                 total = 0;
                 for (int k = 0; k < Kinds; k++) total += lists[k].Count;
@@ -312,15 +481,41 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     int drop = Math.Min(total - cap, lists[k].Count);
                     lists[k].RemoveRange(lists[k].Count - drop, drop);
+                    mats[k].RemoveRange(mats[k].Count - drop, drop);
                     total -= drop;
                 }
             }
 
+            // each kind's pieces texture by texture (one draw each), the textures in the palette's order, untextured last
+            var order = new List<Skin>();
+            order.AddRange(palette.LeafSkins);
+            order.AddRange(palette.GroundSkins);
             for (int k = 0; k < Kinds; k++)
             {
                 result.KindStart[k] = result.AllItems.Count;
                 result.KindCount[k] = lists[k].Count;
-                result.AllItems.AddRange(lists[k]);
+                var done = new HashSet<int>();
+                for (int si = 0; si <= order.Count; si++)
+                {
+                    int mat = si < order.Count ? order[si].MaterialIndex : -1;
+                    if (si < order.Count && mat < 0) continue;
+                    if (!done.Add(mat)) continue;
+                    int start = result.AllItems.Count;
+                    for (int i = 0; i < lists[k].Count; i++)
+                        if (mats[k][i] == mat) result.AllItems.Add(lists[k][i]);
+                    int n = result.AllItems.Count - start;
+                    if (n == 0) continue;
+                    var skin = si < order.Count ? order[si] : null;
+                    result.Groups.Add(new Group
+                    {
+                        Kind = k,
+                        MaterialIndex = mat,
+                        Start = start,
+                        Count = n,
+                        Mean = skin != null ? (Vector4)skin.Worn : Vector4.one,
+                        Glow = skin != null ? (Vector4)skin.Glow : (Vector4)palette.Glow,
+                    });
+                }
             }
             int best = 0;
             foreach (var kv in perMaterial)
@@ -328,31 +523,60 @@ namespace FFXU.Runtime.Looks.Flora
             return result;
         }
 
-        private static Item MakeItem(int kind, Vector3 pos, in ScenePatch patch, Palette palette, Vector4 light, ref uint state)
+        private static Item MakeItem(int kind, Vector3 pos, in ScenePatch patch, Palette palette, Vector4 light, ref uint state,
+            out int material)
         {
-            var it = new Item { Position = pos, Seed = FloraRng.Next(ref state), Kind = kind, Light = light };
+            var it = new Item { Position = pos, Seed = FloraRng.Next(ref state), Kind = kind, Light = light, Window = new Vector4(0, 0, 1, 1) };
             float u = FloraRng.Next(ref state), v = FloraRng.Next(ref state), w = FloraRng.Next(ref state);
-            var leaves = palette.HasLeaves ? palette.Leaves : palette.Grounds;
-            var grounds = palette.Grounds.Count > 0 ? palette.Grounds : palette.Leaves;
+            bool leafy = palette.HasLeaves;
+            var leaves = leafy ? palette.Leaves : palette.Grounds;
+            var leafSkins = leafy ? palette.LeafSkins : palette.GroundSkins;
+            bool hasGround = palette.Grounds.Count > 0;
+            var grounds = hasGround ? palette.Grounds : palette.Leaves;
+            var groundSkins = hasGround ? palette.GroundSkins : palette.LeafSkins;
+            Skin? skin = null;
+            float lift = 0f;
             switch (kind)
             {
                 case Cover:
-                    it.Scale = Mathf.Lerp(1.3f, 2.3f, u) * (1f + .35f * Smooth(3f, 18f, patch.FromWalk));
-                    it.Colour = Vary(Pick(leaves, w), Mathf.Lerp(.85f, 1.15f, v), Mathf.Lerp(.72f, 1.08f, FloraRng.Next(ref state)));
+                {
+                    int i = PickIndex(leaves.Count, w);
+                    skin = SkinAt(leafSkins, i);
+                    it.Scale = Mathf.Lerp(1.3f, 2.3f, u) * (1f + .5f * Smooth(3f, 22f, patch.FromWalk));
+                    it.Colour = Vary(leaves[i], Mathf.Lerp(.85f, 1.15f, v), Mathf.Lerp(.72f, 1.08f, FloraRng.Next(ref state)));
+                    lift = .7f;
                     break;
+                }
                 case Spray:
-                    it.Scale = Mathf.Lerp(1.1f, 1.9f, u) * (1f + .3f * Smooth(5f, 22f, patch.FromWalk));
-                    it.Colour = Vary(Pick(leaves, w), Mathf.Lerp(.9f, 1.2f, v), Mathf.Lerp(.8f, 1.1f, FloraRng.Next(ref state)));
+                {
+                    int i = PickIndex(leaves.Count, w);
+                    skin = SkinAt(leafSkins, i);
+                    it.Scale = Mathf.Lerp(1.1f, 1.9f, u) * (1f + .45f * Smooth(5f, 26f, patch.FromWalk));
+                    it.Colour = Vary(leaves[i], Mathf.Lerp(.9f, 1.2f, v), Mathf.Lerp(.8f, 1.1f, FloraRng.Next(ref state)));
+                    lift = .7f;
                     break;
+                }
                 case Flower:
+                {
+                    int i = PickIndex(leaves.Count, w);
+                    skin = SkinAt(leafSkins, i);
                     it.Scale = Mathf.Lerp(1.1f, 1.6f, u);
-                    it.Colour = Vary(palette.Glow, Mathf.Lerp(.65f, 1f, v), 1f);
+                    // petals in the texture's own brightest colour (or the palette's glow without a read texture)
+                    var c = skin is { MaterialIndex: >= 0 } ? skin.Glow : palette.Glow;
+                    it.Colour = Vary(c, Mathf.Lerp(.65f, 1f, v), 1f);
+                    lift = .7f;
                     break;
+                }
                 case Shard:
+                {
+                    int i = PickIndex(grounds.Count, w);
+                    skin = SkinAt(groundSkins, i);
                     it.Scale = Mathf.Lerp(.9f, 2.0f, u) * (1f + .2f * EdgeBand(patch.FromWalk));
                     // never lighter than the ground it breaks from (a lighter shard reads as added)
-                    it.Colour = Vary(Pick(grounds, w), Mathf.Lerp(.8f, 1.1f, v), Mathf.Lerp(.75f, 1.0f, FloraRng.Next(ref state)));
+                    it.Colour = Vary(grounds[i], Mathf.Lerp(.8f, 1.1f, v), Mathf.Lerp(.75f, 1.0f, FloraRng.Next(ref state)));
+                    lift = 0f; // a shard keeps its ground's light: never lighter than the ground it breaks from
                     break;
+                }
                 default:
                     it.Position = pos + Vector3.up * Mathf.Lerp(6f, 28f, u);
                     it.Extra = new Vector2(Mathf.Lerp(2.5f, 8f, v), Mathf.Lerp(1f, 3f, w));
@@ -360,14 +584,37 @@ namespace FFXU.Runtime.Looks.Flora
                     it.Colour = Vary(palette.Glow, Mathf.Lerp(.45f, .85f, FloraRng.Next(ref state)), 1f);
                     break;
             }
+            material = -1;
+            if (skin != null && skin.MaterialIndex >= 0 && skin.Windows.Length > 0)
+            {
+                material = skin.MaterialIndex;
+                int wi = Math.Min((int)(FloraRng.Next(ref state) * skin.Windows.Length), skin.Windows.Length - 1);
+                it.Window = skin.Windows[wi];
+            }
+            it.Light = Lift(light, skin, lift);
             return it;
         }
 
+        private static Skin? SkinAt(List<Skin> skins, int i) => i >= 0 && i < skins.Count ? skins[i] : null;
+
+        /// <summary>
+        /// Crystal leaves carry the light the room gives its own crystal cards (their baked vertex colour), never less
+        /// than the ground's where they stand: the game's luminous leaves sit in the blue light, not as silhouettes
+        /// against it. <paramref name="share"/> 0 keeps the ground's light.
+        /// </summary>
+        internal static Vector4 Lift(Vector4 ground, Skin? skin, float share)
+        {
+            if (skin == null || !skin.HasLight || share <= 0f) return ground;
+            var l = skin.Light;
+            return new Vector4(Mathf.Max(ground.x, Mathf.Lerp(ground.x, l.r, share)), Mathf.Max(ground.y, Mathf.Lerp(ground.y, l.g, share)),
+                Mathf.Max(ground.z, Mathf.Lerp(ground.z, l.b, share)), 1f);
+        }
+
         /// <summary>The leading colour most often, the others less.</summary>
-        private static Color Pick(List<Color> colours, float u)
+        private static int PickIndex(int count, float u)
         {
             int i = u < .55f ? 0 : u < .8f ? 1 : u < .92f ? 2 : 3;
-            return colours[Math.Min(i, colours.Count - 1)];
+            return Math.Min(i, count - 1);
         }
 
         /// <summary>The same hue: only saturation and value change (a grey stays grey).</summary>
@@ -437,7 +684,34 @@ namespace FFXU.Runtime.Looks.Flora
                 case Shard: ShardCluster(d); break;
                 default: MoteGem(d); break;
             }
+            ProjectUvs(d);
             return d;
+        }
+
+        /// <summary>
+        /// Texture coordinates for every face (0..1 across the piece's texture window): each facet takes the plane it
+        /// faces most (a leaf's top from above, a blade or shard side from the side), scaled by the piece's largest
+        /// extent so the texture keeps its proportions and a leaf shows one continuous patch of the crystal.
+        /// </summary>
+        internal static void ProjectUvs(PieceData d)
+        {
+            d.Uvs.Clear();
+            if (d.Vertices.Count == 0) return;
+            var lo = d.Vertices[0];
+            var hi = lo;
+            foreach (var v in d.Vertices) { lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v); }
+            var size = hi - lo;
+            float extent = Mathf.Max(1e-4f, Mathf.Max(size.x, Mathf.Max(size.y, size.z)));
+            for (int f = 0; f + 2 < d.Vertices.Count; f += 3)
+            {
+                var n = d.Normals[f];
+                float ax = Mathf.Abs(n.x), ay = Mathf.Abs(n.y), az = Mathf.Abs(n.z);
+                for (int j = 0; j < 3; j++)
+                {
+                    var q = (d.Vertices[f + j] - lo) / extent;
+                    d.Uvs.Add(ay >= ax && ay >= az ? new Vector2(q.x, q.z) : ax >= az ? new Vector2(q.z, q.y) : new Vector2(q.x, q.y));
+                }
+            }
         }
 
         private static Color W(float weight, float ao, float glow) => new Color(weight, ao, glow, 1f);
@@ -614,17 +888,37 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int FogEffectId = Shader.PropertyToID("_FogEffect");
+        private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private static readonly int UvOffsetId = Shader.PropertyToID("_UvOffset");
+        private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
+        private static readonly int SkinMeanId = Shader.PropertyToID("_SkinMean");
+        private static readonly int SkinGlowId = Shader.PropertyToID("_SkinGlow");
+        private static readonly int TexturedId = Shader.PropertyToID("_Textured");
+        private static readonly int EmissivenessId = Shader.PropertyToID("_Emissiveness");
+
+        private sealed class Draw
+        {
+            public int Kind, Start, Count;
+            public Material? Source;
+            public Vector4 Mean, Glow;
+            public readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        }
 
         private readonly Material? _material;
         private readonly Mesh?[] _meshes = new Mesh?[Kinds];
-        private readonly MaterialPropertyBlock[] _blocks = new MaterialPropertyBlock[Kinds];
-        private readonly int[] _start = new int[Kinds], _count = new int[Kinds];
+        private readonly List<Draw> _draws = new List<Draw>();
+        private readonly Stack<Draw> _spare = new Stack<Draw>();
+        private readonly int[] _count = new int[Kinds];
         private GraphicsBuffer? _buffer;
         private float _fog = 1f;
 
         public float MaxDistance { get; set; } = 720f;
         public int Total { get; private set; }
         public int CountOf(int kind) => kind >= 0 && kind < Kinds ? _count[kind] : 0;
+        /// <summary>Draws queued per frame (kinds × the textures they wear).</summary>
+        public int DrawCount => _draws.Count;
+        /// <summary>Pieces wearing one of the room's textures (the rest wear their mean colour alone).</summary>
+        public int TexturedCount { get; private set; }
 
         public FloraMacalania()
         {
@@ -632,11 +926,7 @@ namespace FFXU.Runtime.Looks.Flora
             if (shader != null && shader.isSupported && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
                 _material = new Material(shader) { name = "FloraCrystal", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-            for (int k = 0; k < Kinds; k++)
-            {
-                _blocks[k] = new MaterialPropertyBlock();
-                _meshes[k] = BuildMesh(Piece(k), k);
-            }
+            for (int k = 0; k < Kinds; k++) _meshes[k] = BuildMesh(Piece(k), k);
         }
 
         private static Mesh BuildMesh(PieceData p, int kind)
@@ -645,23 +935,39 @@ namespace FFXU.Runtime.Looks.Flora
             m.SetVertices(p.Vertices);
             m.SetNormals(p.Normals);
             m.SetColors(p.Colours);
+            m.SetUVs(0, p.Uvs);
             m.SetTriangles(p.Indices, 0);
             m.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
             m.UploadMeshData(true);
             return m;
         }
 
-        /// <summary>Main-thread GPU upload of the worker's pieces; the fog follows the ground they took most from.</summary>
+        /// <summary>Main-thread GPU upload of the worker's pieces; each group draws with its texture's material, and the
+        /// fog follows the ground they took most from.</summary>
         internal void ApplyData(BuiltData? data, IReadOnlyList<Material> materials)
         {
             Clear();
             if (data == null || data.AllItems.Count == 0 || _material == null) return;
-            for (int k = 0; k < Kinds; k++) { _start[k] = data.KindStart[k]; _count[k] = data.KindCount[k]; }
+            for (int k = 0; k < Kinds; k++) _count[k] = data.KindCount[k];
             Total = data.AllItems.Count;
             _fog = 1f;
             int fi = data.FogMaterialIndex;
             if (fi >= 0 && fi < materials.Count && materials[fi] is { } src)
                 _fog = src.IsKeywordEnabled("FFX_FOG") ? (src.HasProperty(FogEffectId) ? src.GetFloat(FogEffectId) : 1f) : 0f;
+            foreach (var g in data.Groups)
+            {
+                if (g.Count <= 0) continue;
+                var d = _spare.Count > 0 ? _spare.Pop() : new Draw();
+                d.Kind = g.Kind;
+                d.Start = g.Start;
+                d.Count = g.Count;
+                d.Mean = g.Mean;
+                d.Glow = g.Glow;
+                d.Source = g.MaterialIndex >= 0 && g.MaterialIndex < materials.Count ? materials[g.MaterialIndex] : null;
+                if (d.Source != null && d.Source.HasProperty(TexId) && d.Source.GetTexture(TexId) != null) TexturedCount += g.Count;
+                d.Block.Clear();
+                _draws.Add(d);
+            }
             _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraCrystal" };
             _buffer.SetData(data.AllItems);
         }
@@ -669,16 +975,27 @@ namespace FFXU.Runtime.Looks.Flora
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
-            for (int k = 0; k < Kinds; k++)
+            for (int i = 0; i < _draws.Count; i++)
             {
-                var mesh = _meshes[k];
-                if (_count[k] <= 0 || mesh == null) continue;
-                var block = _blocks[k];
+                var d = _draws[i];
+                var mesh = _meshes[d.Kind];
+                if (d.Count <= 0 || mesh == null) continue;
+                var block = d.Block;
                 block.SetBuffer(ItemsId, _buffer);
-                block.SetInteger(BaseId, _start[k]);
+                block.SetInteger(BaseId, d.Start);
                 block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
                 block.SetFloat(FogEffectId, _fog);
-                pass.Add(mesh, _material, _count[k], block);
+                block.SetVector(SkinMeanId, d.Mean);
+                block.SetVector(SkinGlowId, d.Glow);
+                var src = d.Source;
+                var tex = src != null && src.HasProperty(TexId) ? src.GetTexture(TexId) : null;
+                block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
+                block.SetFloat(TexturedId, tex != null ? 1f : 0f);
+                block.SetVector(MaterialColourId, src != null && src.HasProperty(MaterialColourId) ? src.GetVector(MaterialColourId) : Vector4.one);
+                block.SetVector(UvOffsetId, src != null && src.IsKeywordEnabled("FFX_UV_SCROLL") && src.HasProperty(UvOffsetId)
+                    ? src.GetVector(UvOffsetId) : Vector4.zero);
+                block.SetVector(EmissivenessId, src != null && src.HasProperty(EmissivenessId) ? src.GetVector(EmissivenessId) : Vector4.zero);
+                pass.Add(mesh, _material, d.Count, block);
             }
         }
 
@@ -687,7 +1004,9 @@ namespace FFXU.Runtime.Looks.Flora
             _buffer?.Release();
             _buffer = null;
             Total = 0;
-            Array.Clear(_start, 0, Kinds);
+            TexturedCount = 0;
+            foreach (var d in _draws) { d.Source = null; _spare.Push(d); }
+            _draws.Clear();
             Array.Clear(_count, 0, Kinds);
         }
 

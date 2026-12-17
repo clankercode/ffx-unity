@@ -133,13 +133,19 @@ mounds), never on the walked floor. Density falls off near the path and the came
 distance; ground far below the walk (mcfr00's lower forest floor, 10 m down) gets about a third. Towards the camera
 each rooted piece leaves once it would cover 12-24% of the view's height (its own share, by seed), so the foreground
 keeps a few small pieces and none stands between the camera and the path; a mote never grows past a spark of about 1%
-of the view and keeps 3-8 m clear of the lens. Colours come only from the room's own crystal and ground texture means
-(hue kept; a shard is never lighter than its ground); light from the ground's baked vertex colour, and every added
-light (glint, rim, tip glow) is scaled by that same baked light, so a piece in a dark hollow is never brighter than its
-place; sway from the room's wind (`FoliageWindTable`, calm in `mcfr`). The vines
-(`FloraVine.shader`) take the region's crystal tint (`_VineTint`): slender blades lit in luma only, never green, and
-a strand that would fill the view fades (`FloraViewFade`); Kilika's vines keep their look. Story rooms use no flag:
-the set reads only the room's geometry, so every visit to a room looks the same.
+of the view and keeps 3-8 m clear of the lens. Every piece wears a window of one of the room's own textures (round
+4): the worker's 64² probe tile of each crystal and ground texture gives up to six square windows, 3/8 of the
+texture wide, the most opaque and brightest first (`TextureWindows`), and the texture's glow (the mean of its
+brightest tenth). Each piece projects its faces onto its window (`PieceData.Uvs`); draws go per kind and texture
+(`BuiltData.Groups`), each with the material's own `_Tex`, colour, emissiveness and scroll. The piece's colour tints
+the texel by its ratio to the texture mean (hue kept; a shard is never lighter than its ground). Light comes from the
+ground's baked vertex colour, raised toward the light the room bakes into its own crystal cards (`Lift`, never
+darker), and the rim, back light, glint and tip glow take the texture's own glow colour, scaled by that light, so a
+piece in a dark hollow is never brighter than its place. Sway comes from the room's wind (`FoliageWindTable`, calm in
+`mcfr`). The vines (`FloraVine.shader`) take the region's leading crystal texture: the atlas gives the leaf's shape
+and a soft vein shading, the room texture (`_Tex` window) its surface, and its glow shines toward the tip; a strand
+that would fill the view fades (`FloraViewFade`); Kilika's vines keep their look. Story rooms use no flag: the set
+reads only the room's geometry, so every visit to a room looks the same.
 
 Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-set=default` (the general flora
 in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per

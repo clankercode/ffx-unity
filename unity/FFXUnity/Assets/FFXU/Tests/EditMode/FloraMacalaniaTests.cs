@@ -289,6 +289,8 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(p.Vertices.Count, p.Normals.Count);
             Assert.AreEqual(p.Vertices.Count, p.Colours.Count);
             Assert.IsTrue(p.Indices.All(i => i >= 0 && i < p.Vertices.Count));
+            Assert.AreEqual(p.Vertices.Count, p.Uvs.Count, "every corner wears its texture");
+            Assert.IsTrue(p.Uvs.All(t => t.x >= -1e-4f && t.x <= 1.0001f && t.y >= -1e-4f && t.y <= 1.0001f), "inside its window");
             if (kind <= FloraMacalania.Flower)
             {
                 Assert.AreEqual(0f, p.Colours.Min(c => c.r), 1e-4f, "rooted at weight 0");
@@ -297,6 +299,125 @@ namespace FFXU.Tests.EditMode
             }
             if (kind == FloraMacalania.Flower || kind == FloraMacalania.Mote)
                 Assert.AreEqual(1f, p.Colours.Max(c => c.b), 1e-4f, "petals and motes carry their own light");
+        }
+
+        // ---- round 4: the pieces wear the room's own textures ------------------------------------------------------
+
+        private const int Tile = 16;
+
+        /// <summary>A probe tile: the left half lit crystal (bright veins on mid blue), the right half cut away.</summary>
+        private static Color32[] HalfCut()
+        {
+            var t = new Color32[Tile * Tile];
+            for (int y = 0; y < Tile; y++)
+                for (int x = 0; x < Tile; x++)
+                    t[y * Tile + x] = x >= Tile / 2 ? new Color32(250, 250, 250, 0)
+                        : (x + y) % 5 == 0 ? new Color32(200, 235, 255, 255) : new Color32(40, 90, 150, 255);
+            return t;
+        }
+
+        private static readonly Color LeafWorn = new Color(.4f, .7f, .9f);
+        private static readonly Vector4[] LeafWindows = { new Vector4(0, 0, .375f, .375f), new Vector4(.125f, .25f, .375f, .375f) };
+        private static readonly Vector4[] GroundWindows = { new Vector4(.5f, .5f, .375f, .375f) };
+
+        private static FloraMacalania.Palette Textured() => FloraMacalania.Palette.From(new[]
+        {
+            new FloraMacalania.PaletteSource { Kind = SceneKind.CrystalFoliage, Mean = Leaf, Triangles = 900, MaterialIndex = 5,
+                Windows = LeafWindows, Glow = new Color(.7f, .9f, 1f), Worn = LeafWorn, Light = new Color(.8f, .85f, .9f, 1f) },
+            new FloraMacalania.PaletteSource { Kind = SceneKind.GroundCrystal, Mean = Ground, Triangles = 1200, MaterialIndex = 7,
+                Windows = GroundWindows, Glow = new Color(.6f, .8f, .9f) },
+        });
+
+        [Test]
+        public void WindowsTakeTheOpaqueLitPartOfATexture()
+        {
+            var w = FloraMacalania.TextureWindows(HalfCut(), Tile, .5f, out var glow, out var worn);
+            Assert.Greater(w.Length, 0);
+            Assert.LessOrEqual(w.Length, FloraMacalania.MaxWindows);
+            foreach (var r in w)
+            {
+                Assert.LessOrEqual(r.x + r.z, .5f + 1e-4f, "never over the cut-away half");
+                Assert.AreEqual(FloraMacalania.WindowShare, r.z, 1f / Tile);
+                Assert.AreEqual(r.z, r.w, 1e-6f);
+            }
+            Assert.Greater(glow.b, .9f, "the glow is the brightest texels' colour");
+            Assert.Greater(glow.g, .85f);
+            // the worn mean is the kept texels' own mean (mid blue with some veins): below the glow, never the cut white
+            Assert.Less(worn.b, glow.b);
+            Assert.Greater(worn.b, 150f / 255f);
+            Assert.Less(worn.r, .4f, "the cut-away white is never counted");
+            Assert.AreEqual(0, FloraMacalania.TextureWindows(null, Tile, 0f, out _, out _).Length);
+            var none = new Color32[Tile * Tile];
+            Assert.AreEqual(0, FloraMacalania.TextureWindows(none, Tile, .5f, out _, out _).Length, "a texture cut away entirely gives none");
+        }
+
+        [Test]
+        public void LeavesTakeTheCardsLightAndNeverGetDarker()
+        {
+            var ground = new Vector4(.3f, .4f, .9f, 1f);
+            var skin = new FloraMacalania.Skin { Light = new Color(.8f, .6f, .5f, 1f), HasLight = true };
+            var lifted = FloraMacalania.Lift(ground, skin, .7f);
+            Assert.Greater(lifted.x, ground.x, "raised toward the card's light");
+            Assert.Greater(lifted.y, ground.y);
+            Assert.AreEqual(ground.z, lifted.z, 1e-6f, "never darker than the ground's light");
+            Assert.AreEqual(ground, FloraMacalania.Lift(ground, null, .7f));
+            Assert.AreEqual(ground, FloraMacalania.Lift(ground, new FloraMacalania.Skin(), .7f), "no known light: the ground's");
+        }
+
+        [Test]
+        public void EveryPieceWearsAWindowOfItsRoomTextureOneDrawPerTexture()
+        {
+            var d = Build(palette: Textured());
+            Assert.Greater(d.AllItems.Count, 0);
+            var all = LeafWindows.Concat(GroundWindows).ToList();
+            foreach (var it in Rooted(d))
+                Assert.IsTrue(all.Contains(it.Window), "a window of one of the room's own textures");
+            for (int k = 0; k < FloraMacalania.Mote; k++) // motes are points of light, untextured
+            {
+                var groups = d.Groups.Where(g => g.Kind == k).ToList();
+                int at = d.KindStart[k];
+                foreach (var g in groups)
+                {
+                    Assert.AreEqual(at, g.Start, "a kind's draws tile its range");
+                    Assert.Greater(g.Count, 0);
+                    Assert.IsTrue(g.MaterialIndex == 5 || g.MaterialIndex == 7, "textured from the room's own materials");
+                    if (g.MaterialIndex == 5)
+                        Assert.AreEqual((Vector4)LeafWorn, g.Mean, "a piece's colour is a ratio to the windows it wears");
+                    for (int i = g.Start; i < g.Start + g.Count; i++)
+                        Assert.IsTrue((g.MaterialIndex == 5 ? LeafWindows : GroundWindows).Contains(d.AllItems[i].Window),
+                            "each draw's pieces wear its texture");
+                    at += g.Count;
+                }
+                Assert.AreEqual(d.KindStart[k] + d.KindCount[k], at);
+                Assert.AreEqual(groups.Count, groups.Select(g => g.MaterialIndex).Distinct().Count(), "one draw per texture");
+            }
+        }
+
+        [Test]
+        public void UntexturedColoursStillDrawInOneGroup()
+        {
+            var d = Build();
+            Assert.Greater(d.AllItems.Count, 0);
+            Assert.IsTrue(d.Groups.All(g => g.MaterialIndex == -1));
+            Assert.AreEqual(d.AllItems.Count, d.Groups.Sum(g => g.Count));
+            Assert.IsTrue(d.AllItems.All(i => i.Window == new Vector4(0, 0, 1, 1)));
+        }
+
+        [Test]
+        public void ItemLayoutMatchesTheShader()
+        {
+            Assert.AreEqual(FloraMacalania.Stride, System.Runtime.InteropServices.Marshal.SizeOf<FloraMacalania.Item>());
+        }
+
+        [Test]
+        public void VinesWearTheLeadingCrystalTextureInTheRegionOnly()
+        {
+            Assert.IsNull(FloraMacalania.VineSkin(FloraSet.Default, Textured()), "Kilika's vines keep their own");
+            var s = FloraMacalania.VineSkin(FloraSet.Macalania, Textured());
+            Assert.IsNotNull(s);
+            Assert.AreEqual(5, s!.MaterialIndex);
+            Assert.AreEqual(LeafWindows[0], s.Windows[0]);
+            Assert.Greater(s.Glow.b, .9f);
         }
 
         [Test]
