@@ -170,7 +170,6 @@ namespace FFXU.Runtime.UI
             internal double Ms, MaxSliceMs;
             internal double AssetMs;
             internal long AssetBytes = AllocCounter.Unavailable;
-            internal bool Reported;
         }
 
         private static readonly Dictionary<string, WatermarkWarmStat> WatermarkWarm = new Dictionary<string, WatermarkWarmStat>(StringComparer.Ordinal);
@@ -307,19 +306,24 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B494: what the warm-up of <paramref name="name"/>'s font cost, as one log line, once per font that
-        /// anything was added to (null before and after): characters, slices, glyph time, the largest slice, the
-        /// asset's making, and the characters draws had to add themselves. The HUD view logs it when a warm-up ends.
+        /// Lane B494: what the warm-up of <paramref name="name"/>'s font has cost since the cache was last cleared, as
+        /// one log line (null when nothing was added): characters, slices, glyph time, the largest slice, the asset's
+        /// making, and the characters draws had to add themselves. The HUD view logs it when a warm-up has gone quiet.
         /// </summary>
         public static string WatermarkWarmReport(string name)
         {
             string resource = ResourceName(string.IsNullOrEmpty(name) ? "default" : name) ?? "Lato-Regular";
-            if (!WatermarkWarm.TryGetValue(resource, out var stat) || stat.Reported || (stat.Added == 0 && stat.Drawn == 0)) return null;
-            stat.Reported = true;
+            if (!WatermarkWarm.TryGetValue(resource, out var stat) || (stat.Added == 0 && stat.Drawn == 0)) return null;
             return string.Format(CultureInfo.InvariantCulture,
                 "watermark font warmed: {0}: {1} characters in {2} slices ({3:F2} ms of glyphs, largest slice {4:F2} ms); the asset took {5:F2} ms and {6} B; draws added {7}",
                 resource, stat.Added, stat.Slices, stat.Ms, stat.MaxSliceMs, stat.AssetMs, stat.AssetBytes, stat.Drawn);
         }
+
+        /// <summary>
+        /// Bytes the managed heap has been given so far in this player (-1: not measurable here), for FFXU.Modding to
+        /// bracket what else a watermark's warm-up makes (its label).
+        /// </summary>
+        public static long ManagedBytesAllocated() => AllocCounter.TotalBytes();
 
         private static FontAsset LoadWatermarkAsset(string resource)
         {

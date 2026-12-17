@@ -41,7 +41,7 @@ namespace FFXU.Tests.EditMode
             var bytes = new List<double> { 1120, 1120, 143080, 1600 };
             string line = BossBarsHitchLine.PlacedFrames(work, gap, bytes, placedAt: 1, count: 3);
             Assert.That(line, Is.EqualTo("+0 work 20.4 gap 21.2 alloc 143080; +1 work 6.4 gap 6.3 alloc 1600; +2 work n/a gap n/a alloc n/a"));
-            Assert.That(BossBarsHitchLine.PlacedFrames(work, gap, bytes, placedAt: 0, count: 1), Is.EqualTo("+0 work 5 gap 6.2 alloc 1120"));
+            Assert.That(BossBarsHitchLine.PlacedFrames(work, gap, bytes, placedAt: 0, count: 1), Is.EqualTo("+0 work 5.0 gap 6.2 alloc 1120"));
         }
     }
 }

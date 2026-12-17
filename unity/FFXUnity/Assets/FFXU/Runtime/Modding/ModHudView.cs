@@ -101,6 +101,10 @@ namespace FFXU.Modding
             internal float SuffixMeasuredWidth;
             // Lane B494: the watermark warm-up's cached upper- and lower-case forms of the text
             internal string WarmUpperSrc, WarmUpper, WarmLowerSrc, WarmLower;
+            // Lane B494: the watermark text and font its label was prepared for, and the warm-up tick it was last placed on
+            internal string PreparedSrc, PreparedFont;
+            internal bool PreparedUpper;
+            internal int WmPlacedTick = -1;
         }
 
         private sealed class GradSlice
@@ -618,6 +622,7 @@ namespace FFXU.Modding
                 {
                     var gs = _followGroups[_followOut[i].Slot];
                     DrawGroup(gs, animNow, dt, gs.Alpha * gs.FollowAlpha, ref anyGlass, ref shownBars, ref shownPlates);
+                    PrepareWatermarkLabel(gs);
                 }
             }
 
@@ -627,6 +632,7 @@ namespace FFXU.Modding
                 var g = groups[i];
                 if (g.Follow >= 0 || !_groups.TryGetValue(g, out var gs) || !gs.Shown) continue;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+                PrepareWatermarkLabel(gs);
             }
 
             // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
@@ -1528,14 +1534,8 @@ namespace FFXU.Modding
 
             if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(t.Suffix)) return;
 
-            float fontSize = Mathf.Max(10f, t.Size * s);
-            float ls = t.LetterSpacing * s;
-            bool isCinzel = IsCinzelFont(t.Font);
+            TextMetrics(t, gs, out float fontSize, out float ls, out bool isCinzel, out float x, out float y);
             float baseRatio = isCinzel ? 0.97f : 0.94f;
-            float x = t.Align == 1 ? gr.x + gr.width * 0.5f + t.X * s
-                    : t.Align == 2 ? gr.xMax + t.X * s
-                    : gr.x + t.X * s;
-            float y = gr.y + t.Y * s;
 
             // Right-aligned suffix (e.g. " / 33,000")
             float suffixW = 0f;
@@ -1601,6 +1601,7 @@ namespace FFXU.Modding
                     drawX, y - drawSize * baseRatio + textDy, t.Align, t.Outline, t.Watermark, 1f, 1f, 0f,
                     useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark);
                 if (mw > 1f) ts.MeasuredWidth = mw;
+                if (t.Watermark) ts.WmPlacedTick = _warmTick; // lane B494: a watermark drawn this frame is not prepared
             }
 
             // Optional flanking tapered rules with diamonds and quadratic Bezier curls
@@ -2005,11 +2006,28 @@ namespace FFXU.Modding
             var pool = underLayer ? _underLabels : _labels;
             var layer = underLayer ? _underLabelLayer : _labelLayer;
             PooledLabel pl = null;
-            for (int i = 0; i < pool.Count; i++)
-                if (!pool[i].Used) { pl = pool[i]; break; }
+            if (watermark)
+            {
+                // Lane B494: the label prepared for this word (WarmWatermarkFonts) is the one its draws take, so its
+                // first draw makes nothing; any free label otherwise
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    var candidate = pool[i];
+                    if (!candidate.Used && candidate.Watermark && string.Equals(candidate.Text, text, StringComparison.Ordinal)
+                        && string.Equals(candidate.Font, font, StringComparison.Ordinal))
+                    {
+                        pl = candidate;
+                        break;
+                    }
+                }
+            }
+            if (pl == null)
+                for (int i = 0; i < pool.Count; i++)
+                    if (!pool[i].Used) { pl = pool[i]; break; }
             if (pl == null)
             {
                 if (pool.Count >= MaxPooledLabels) return 0f;
+                if (watermark) WatermarkLabelsMade++;
                 var c = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
                 c.style.position = Position.Absolute;
                 c.style.left = 0; c.style.top = 0;
@@ -2045,7 +2063,7 @@ namespace FFXU.Modding
             // Lane B494: a watermark new to this label draws with every glyph in place: the warm-up (WarmWatermarkFonts)
             // added them frames ago, and what it had not finished is added here, at once.
             if (watermark && (needFont || textChanged) && ModFontRegistry.WarmWatermark(font, text, 0, onDraw: true) > 0)
-                _warmReportFont = font;
+                NoteWarmFont(font);
             if (textChanged) pl.Text = text;
             if (sizeChanged) pl.Size = size;
             if (lsChanged) pl.Ls = ls;
@@ -2155,6 +2173,7 @@ namespace FFXU.Modding
                         pl.WatermarkCopies[ri] = rl;
                     }
                     wmCreated = true;
+                    WatermarkRingSetsMade++;
                 }
                 bool wmFull = wmCreated || watermarkChanged;
                 // Lane B429: the text shader draws a glyph's face crisp, so the SDF shadows only soften its edges;
@@ -2453,6 +2472,24 @@ namespace FFXU.Modding
         private static bool IsCinzelFont(string font) =>
             string.Equals(font, "cinzel", StringComparison.OrdinalIgnoreCase)
             || string.Equals(font, "cinzel-bold", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// How large a text draws at its full size and where: DrawText and (lane B494) the warm-up's preparation of a
+        /// watermark both take it from here, so a prepared label has the place and size of its first real draw.
+        /// </summary>
+        private static void TextMetrics(ModHudText t, GroupState gs, out float fontSize, out float ls, out bool isCinzel,
+            out float x, out float y)
+        {
+            float s = gs.Scale;
+            Rect gr = gs.DrawnRect;
+            fontSize = Mathf.Max(10f, t.Size * s);
+            ls = t.LetterSpacing * s;
+            isCinzel = IsCinzelFont(t.Font);
+            x = t.Align == 1 ? gr.x + gr.width * 0.5f + t.X * s
+                : t.Align == 2 ? gr.xMax + t.X * s
+                : gr.x + t.X * s;
+            y = gr.y + t.Y * s;
+        }
 
         private static float ComputeTextScale(ModHudText t, Rect gr, float s, string str, float fontSize, float ls, bool isCinzel, out float estW)
         {
@@ -3295,6 +3332,7 @@ namespace FFXU.Modding
                 gs.DrawnRect = target;
                 gs.Shown = true;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+                PrepareWatermarkLabel(gs);
             }
             DrawFloatWords(false, scale, animNow, dt);
             for (int i = 0; i < _labels.Count; i++)
