@@ -263,7 +263,7 @@ namespace FFXU.Runtime.RoomMap
             bool mapSelfTest = BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") != null;
             foreach (var flag in MapSelfTest.CheckArgs)
                 if (GameSettings.Arg(flag) != null) mapSelfTest = true;
-            if (MapSelfTest.UnknownArgError(args) is { } bad) { Debug.LogError(bad); Application.Quit(1); }
+            if (MapSelfTest.UnknownArgError(args) is { } bad) { Debug.LogError(bad); SelfTestExit.Quit(1); }
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
