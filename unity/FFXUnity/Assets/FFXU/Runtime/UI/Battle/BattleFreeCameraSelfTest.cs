@@ -246,18 +246,26 @@ namespace FFXU.Runtime.UI.Battle
             if (_finish) yield break;
 
             // ---- lane B528: the bar's Free button (lit/unlit shots) and the refused-F toast ----
+            // Fix (lead 1): CaptureScreenshot lands at the end of the frame it is called in, so the
+            // unlit shot must not be followed in the same frame by ToggleFree: yield a frame first,
+            // and assert the button is really unlit (no cam-on) before the shot.
             bar.OpenBar(true);
             yield return new WaitForSecondsRealtime(0.4f);
-            Shot("bar-free-unlit");
+            yield return null;
             var freeBtn = bar.Tool.Q<Button>("battle-cameras-free");
-            Verdict(freeBtn != null && freeBtn.focusable,
-                $"the bar: Free button present ({freeBtn != null}), focusable ({freeBtn?.focusable})");
+            Verdict(freeBtn != null && freeBtn.focusable && !freeBtn.ClassListContains("cam-on")
+                && modes.Drawn == CameraMode.Game && bar.Indicator != BattleCameraBar.FreeIndicator,
+                $"the bar: Free button present ({freeBtn != null}), focusable ({freeBtn?.focusable}), unlit ({freeBtn != null && !freeBtn.ClassListContains("cam-on")})");
             if (_finish) yield break;
+            Shot("bar-free-unlit");
+            yield return null;
             bar.ToggleFree();
             yield return Until(() => modes.BattleFree && modes.BattleControl, "the bar's Free button: controls on", StallSeconds);
             if (_finish) yield break;
             yield return new WaitForSecondsRealtime(0.4f);
+            yield return null;
             Shot("bar-free-lit");
+            yield return null;
             Verdict(freeBtn != null && freeBtn.ClassListContains("cam-on")
                 && modes.Drawn == CameraMode.Free && !Host.Game!.IsPaused,
                 $"the bar's Free button: controls on, lit ({freeBtn?.ClassListContains("cam-on")}), Free drawn, battle not held");
