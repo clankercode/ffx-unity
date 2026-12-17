@@ -163,13 +163,17 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             _lines = true;
             for (int k = 0; k < Lines; k++, at += 9)
             {
-                Sx[k] = Float(Word(b, at)); Sy[k] = Float(Word(b, at + 1));
-                Ex[k] = Float(Word(b, at + 2)); Ey[k] = Float(Word(b, at + 3));
-                Head[k] = Float(Word(b, at + 4));
-                HeadStep[k] = Float(Word(b, at + 5));
-                Fade[k] = Float(Word(b, at + 6));
-                FadeStep[k] = Float(Word(b, at + 7));
-                FadeByte[k] = Float(Word(b, at + 8));
+                // a line's place is the game's screen units: NaN, infinite or absurd values collapse the line
+                // to the screen's middle (no length, so no quad), whatever they would have done to the mesh
+                float sx = Float(Word(b, at)), sy = Float(Word(b, at + 1)), ex = Float(Word(b, at + 2)), ey = Float(Word(b, at + 3));
+                bool ok = Usable(sx) && Usable(sy) && Usable(ex) && Usable(ey);
+                Sx[k] = ok ? sx : Middle.x; Sy[k] = ok ? sy : Middle.y;
+                Ex[k] = ok ? ex : Middle.x; Ey[k] = ok ? ey : Middle.y;
+                Head[k] = Bounded(Float(Word(b, at + 4)));
+                HeadStep[k] = Bounded(Float(Word(b, at + 5)));
+                Fade[k] = Bounded(Float(Word(b, at + 6)));
+                FadeStep[k] = Bounded(Float(Word(b, at + 7)));
+                FadeByte[k] = Number(Float(Word(b, at + 8)));
             }
             return true;
         }
@@ -180,6 +184,14 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         /// <summary>A float the picture can work with: not a number is 0, the infinite is its largest.</summary>
         private static float Number(float v) => float.IsNaN(v) ? 0f : float.IsInfinity(v) ? Mathf.Sign(v) * float.MaxValue : v;
+
+        /// <summary>Whether a screen-unit value is one the picture can use: finite and in [-2, 3] (the game's
+        /// screen is 1.0 by 0.8125, with the head and fade in 0..1).</summary>
+        private static bool Usable(float v) => !float.IsNaN(v) && !float.IsInfinity(v) && v >= -2f && v <= 3f;
+
+        /// <summary>A head, fade or step as the picture can use it: outside [-2, 3] it is 0.5 (a texture
+        /// coordinate's mid), so TexInner/TexOuter stay finite.</summary>
+        private static float Bounded(float v) => Usable(v) ? v : 0.5f;
 
         /// <summary>A zoom about the middle as the blur's pass takes it: none when it is not a number near 1.</summary>
         private static Vector2 Zoom(float x, float y)
