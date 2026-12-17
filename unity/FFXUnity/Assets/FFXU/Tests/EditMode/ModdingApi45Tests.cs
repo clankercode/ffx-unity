@@ -393,7 +393,7 @@ namespace FFXU.Tests
             // the region is left (a room whose encounters hold no arena fiend): one event, the names keep (they are
             // the list's, not the room's)
             state.Map = 63;
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0], Names = null };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0], Names = null };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
             tracker.Read(state, reader, Game, Mods, En);
@@ -406,7 +406,7 @@ namespace FFXU.Tests
 
             // re-enter a fiend room while the name table is missing: the rows are there, named by their fallback
             state.Map = 64;
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 } };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 } };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
             tracker.Read(state, reader, Game, Mods, En);
@@ -418,7 +418,7 @@ namespace FFXU.Tests
 
             // the table arrives (the reader finished, say): the rows' fallbacks become the names, even though the
             // list's rows had them already — the region's own columns were the stale ones
-            reader.Answer = map => new ArenaRegionRead
+            reader.Answer = (map, level) => new ArenaRegionRead
             {
                 Map = map, Ok = true, Monsters = new[] { 123, 240 },
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" },
@@ -534,7 +534,7 @@ namespace FFXU.Tests
             var help = Api45Help();
 
             // one read with the keeper labels: the areas are named, one event for the fill
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 },
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123, 240 },
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" }, Help = help };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
@@ -551,7 +551,7 @@ namespace FFXU.Tests
 
             // a read whose help failed: the names keep (they are the list's, not the room's)
             state.Map = 63;
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0] };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new int[0] };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
             tracker.Read(state, reader, Game, Mods, En);
@@ -561,7 +561,7 @@ namespace FFXU.Tests
 
             // the help comes back (a fresh table, same names): the join runs, no name moved, no version
             state.Map = 64;
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 }, Help = Api45Help() };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 123 }, Help = Api45Help() };
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();
             tracker.Read(state, reader, Game, Mods, En);

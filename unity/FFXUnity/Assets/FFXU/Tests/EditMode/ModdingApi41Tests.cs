@@ -82,13 +82,20 @@ namespace FFXU.Tests
 
         private sealed class Api41Reader : ArenaRegionTracker.IReader
         {
-            public Func<int, ArenaRegionRead> Answer = map => new ArenaRegionRead
+            public Func<int, string, ArenaRegionRead> Answer = (map, level) => new ArenaRegionRead
             {
                 Map = map, Ok = true, Monsters = new[] { 123, 240 },
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" },
             };
 
-            public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language) => Answer(map);
+            /// <summary>The level name the tracker passed to the last read (lane B506).</summary>
+            public string LastLevel = "";
+
+            public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language)
+            {
+                LastLevel = level;
+                return Answer(map, level);
+            }
         }
 
         /// <summary>Stands in for the thread: each read waits until the test lets its answer arrive.</summary>
@@ -133,6 +140,32 @@ namespace FFXU.Tests
             Assert.That(ArenaRegion.FieldMonsters(Api41Field), Is.EqualTo(new[] { 121, 122, 123 }));
             Assert.That(ArenaRegion.FieldMonsters("{\"groups\": []}"), Is.Empty);
             Assert.That(ArenaRegion.FieldMonsters("not json"), Is.Empty);
+        }
+
+        [Test]
+        public void Api41ARoomsFieldsResolveByItsLevelName()
+        {
+            // btl.bin keys its rows by the PS2 field name (the level name's front), and its own map bytes are
+            // a different numbering than the game's room ids — Mi'ihen Highroad's, as dumped from the table
+            const string Rows = "{\"rows\": [" +
+                "{\"id\": 41, \"map\": 210, \"name\": \"mihn00\"}," +
+                "{\"id\": 42, \"map\": 217, \"name\": \"mihn04\"}]}";
+
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0000"), Is.EqualTo(new[] { 41 }));
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0400"), Is.EqualTo(new[] { 42 }));
+            Assert.That(ArenaRegion.LevelFields(Rows, "MIHN0400"), Is.EqualTo(new[] { 42 }), "the names are ascii");
+            Assert.That(ArenaRegion.LevelFields(Rows, "World/mihn0000"), Is.EqualTo(new[] { 41 }), "the name after any path");
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, "kilika1000"), Is.EqualTo(new[] { 41 }), "kilika1's front matches, kilika2's does not");
+
+            // a level that names no row (a town) or is too short for a row's name: the map-byte read stands behind it
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, "luca0200"), Is.EqualTo(new[] { 41, 42 }), "no row names the town: the current_fields fall-back");
+            Assert.That(ArenaRegion.LevelFields(Rows, "luca0200"), Is.Empty, "no row and no current_fields: nothing");
+            Assert.That(ArenaRegion.LevelFields(Rows, "mihn0"), Is.Empty, "a row's name longer than the level is no prefix of it");
+
+            // no level (the editor stub): the old read
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, null), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.LevelFields(Api41Fields, " "), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(ArenaRegion.LevelFields("not json", "mihn0000"), Is.Empty);
         }
 
         [Test]
@@ -193,6 +226,7 @@ namespace FFXU.Tests
             var thread = new Api41Thread();
             var tracker = new ArenaRegionTracker(thread.Run);
             const string Game = "game", Mods = "mods", En = "en";
+            state.Level = "World/kilika1000";
 
             // the room's first read is asked for once, and the region waits for it
             tracker.Read(state, reader, Game, Mods, En);
@@ -201,6 +235,7 @@ namespace FFXU.Tests
             tracker.Read(state, reader, Game, Mods, En);
             Assert.That(thread.Waiting, Is.EqualTo(1), "one read a room");
             thread.Answer();
+            Assert.That(reader.LastLevel, Is.EqualTo("World/kilika1000"), "the read gets the room's level name");
             tracker.Read(state, reader, Game, Mods, En);
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
@@ -253,7 +288,7 @@ namespace FFXU.Tests
             Assert.That(state.ArenaRegionRows, Is.EqualTo(new[] { 31, 40 }));
 
             // a room outside such regions: known, and empty
-            reader.Answer = map => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 240 } };
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 240 } };
             state.Map = 65;
             tracker.Read(state, reader, Game, Mods, En);
             thread.Answer();

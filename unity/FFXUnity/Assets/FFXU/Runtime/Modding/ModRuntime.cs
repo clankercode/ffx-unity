@@ -820,7 +820,7 @@ namespace FFXU.Modding
                 return;
             }
             var st = _state;
-            var read = _regionReader.Read(map, gameDir, Folder, lang);
+            var read = _regionReader.Read(map, st.Level, gameDir, Folder, lang);
             var roomIds = new StringBuilder();
             for (int i = 0; i < read.Monsters.Length && i < 10; i++) { if (i > 0) roomIds.Append(','); roomIds.Append(read.Monsters[i]); }
             int fiendRows = 0, areaRows = 0;
@@ -861,7 +861,7 @@ namespace FFXU.Modding
                 btl = $"btl rows={(rows?.Count ?? 0)} current=[{curS}] distinctMap={distinct} first=[{maps}] {counts}";
             }
             catch (Exception e) { btl = "btl read threw " + e.GetType().Name; }
-            Debug.Log($"ffx arena probe: map {map} roomOk={read.Ok} roomMonsters={read.Monsters.Length} roomIds=[{roomIds}] " +
+            Debug.Log($"ffx arena probe: map {map} level='{st.Level}' roomOk={read.Ok} roomMonsters={read.Monsters.Length} roomIds=[{roomIds}] " +
                       $"fiendRows={fiendRows} areaRows={areaRows} arenaIds=[{arenaIds}] known={st.ArenaRegionKnown} " +
                       $"area={st.ArenaRegionArea} monstersKnown={st.ArenaMonstersKnown} | {btl}");
         }

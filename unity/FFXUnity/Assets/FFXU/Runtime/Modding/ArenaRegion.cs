@@ -36,6 +36,42 @@ namespace FFXU.Modding
         }
 
         /// <summary>
+        /// The battle fields of the room <paramref name="level"/> names, from the whole btl.bin table (lane B506).
+        /// btl.bin keys its field rows by the PS2 field name — e.g. <c>mihn00</c>, the front of Mi'ihen Highroad's
+        /// level name <c>mihn0000</c> — and its own <c>map</c> bytes are a different numbering than the game's room
+        /// ids, so the room is found by name front, never by the map byte. A level that names no row (a town, an
+        /// unknown name) or an empty level falls back to <see cref="CurrentFields"/>; empty when the JSON does not say.
+        /// </summary>
+        public static int[] LevelFields(string? fieldsJson, string? level)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(level)) return CurrentFields(fieldsJson);
+                if (fieldsJson is null || JObject.Parse(fieldsJson)["rows"] is not JArray rows) return None;
+                // the level name's front, as btl.bin stores it (lowercase ASCII, sometimes shorter than the level)
+                string name = level.Trim();
+                int slash = name.LastIndexOfAny(PathSeparators);
+                if (slash >= 0) name = name.Substring(slash + 1);
+                var found = new List<int>();
+                foreach (JToken? t in rows)
+                {
+                    if (t is not JObject row || !(row["name"] is JValue n) || n.Type != JTokenType.String) continue;
+                    string field = (n.Value as string ?? "").Trim();
+                    if (field.Length == 0 || field.Length > name.Length) continue;
+                    if (!name.StartsWith(field, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!(row["id"] is JValue i) || i.Type != JTokenType.Integer) continue;
+                    found.Add((int)Number(i));
+                }
+                if (found.Count > 0) return found.ToArray();
+                return CurrentFields(fieldsJson);
+            }
+            catch (Exception e) when (Bad(e)) { return None; }
+        }
+
+        /// <summary>Directory separators of the level names (the same characters <c>Path</c> splits on).</summary>
+        private static readonly char[] PathSeparators = { '/', '\\' };
+
+        /// <summary>
         /// The monsters (their numbers in the kernel's list) a field's random encounters can hold: every monster of
         /// every formation that has a weight, in every group that has a rate, each once and ascending; empty when the
         /// JSON does not say.
@@ -212,7 +248,9 @@ namespace FFXU.Modding
     {
         public interface IReader
         {
-            ArenaRegionRead Read(int map, string gameDir, string modsDir, string language);
+            /// <summary>Reads the room's random encounters; <paramref name="level"/> is the room's level name
+            /// (the btl.bin field key's front — lane B506).</summary>
+            ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language);
         }
 
         private readonly Func<Func<ArenaRegionRead>, Task<ArenaRegionRead>> _run;
@@ -265,7 +303,8 @@ namespace FFXU.Modding
             if (map > 0 && !_roomKnown && !_tried && _task == null)
             {
                 _tried = true;
-                try { _task = _run(() => reader.Read(map, gameDir, modsDir, language)); Observe(_task); }
+                string level = state.Level;
+                try { _task = _run(() => reader.Read(map, level, gameDir, modsDir, language)); Observe(_task); }
                 catch (Exception) { _task = null; } // the read could not be started: unknown in this room
             }
             if (_task is { IsCompleted: true } task)
@@ -427,13 +466,20 @@ namespace FFXU.Modding
         private Dictionary<int, string>? _names;
         private string? _namesLanguage;
 
-        public ArenaRegionRead Read(int map, string gameDir, string modsDir, string language)
+        public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language)
         {
             var read = new ArenaRegionRead { Map = map };
             try
             {
                 var monsters = new SortedSet<int>();
-                foreach (int field in ArenaRegion.CurrentFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, map)))
+                // Lane B506 root-cause fix: btl.bin keys its fields by the PS2 field name (the level name's front),
+                // not by the game's room id — the map byte only ever matched towns' coincidences. With a level name
+                // the room's fields come from the name match (the whole table, so towns get none); without one the
+                // old map-byte read stands (a stubbed editor, tests).
+                int[] fields = string.IsNullOrWhiteSpace(level)
+                    ? ArenaRegion.CurrentFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, map))
+                    : ArenaRegion.LevelFields(FfxGame.EditorFieldsList(gameDir, modsDir, language, -1), level);
+                foreach (int field in fields)
                     foreach (int id in ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir, modsDir, language, field))) monsters.Add(id);
                 var found = new int[monsters.Count];
                 monsters.CopyTo(found);
