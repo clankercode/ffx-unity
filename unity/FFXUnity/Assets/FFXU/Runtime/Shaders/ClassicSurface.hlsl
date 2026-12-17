@@ -68,6 +68,13 @@ float3 FfxuStrandRow(int r, float3 p) { float4 p4=float4(p,1); return float3(dot
 // review (B305): a direction (normal, tangent) turns with the segment's rotation only
 float3 FfxuStrandDir(int r, float3 v) { return float3(dot(_FfxuStrand[r].xyz,v),dot(_FfxuStrand[r+1].xyz,v),dot(_FfxuStrand[r+2].xyz,v)); }
 #endif
+#if FFX_MAP
+// lane B503 (decal-flicker): per-renderer depth offset toward the camera (rank x 1 mm) that keeps
+// near-coplanar decal layers in the game's layer order whatever the depth precision. Outside the
+// per-material buffer on purpose (_FfxuStrand precedent): set per renderer with a property block,
+// not a material property, so the shader stays SRP-batcher compatible.
+float _CoplanarBias;
+#endif
 #if FFX_CLOTH
 TEXTURE2D(_ffx_cloth);
 float _ffx_cloth_alpha, _ffx_cloth_debug;
@@ -172,6 +179,11 @@ Varyings Vert(Attributes i) {
             }
         }
     }
+#endif
+#if FFX_MAP && !defined(FFXU_SHADOW_CASTER) && !defined(FFXU_TARGET_MASK) && !defined(FFXU_TARGET_ID)
+    // lane B503: the depth-tested passes (forward, depth-only, depth-normals) pull ranked coplanar
+    // layers toward the camera; shadows and target passes keep the true geometry.
+    o.world += normalize(_WorldSpaceCameraPos - o.world) * _CoplanarBias;
 #endif
     o.clip=TransformWorldToHClip(o.world);
     o.normal=nW; o.tangent=tW;

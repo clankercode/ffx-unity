@@ -609,6 +609,7 @@ namespace FFXU.Runtime
                         }
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
                             await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, waitHair, cancel);
+                        if (_kind == "map") CoplanarBias.Apply(result); // lane B503: ranked coplanar layers keep the game's order at any depth precision
                         if (!_disposed && !cancel.IsCancellationRequested) return result;
                     }
                 }
