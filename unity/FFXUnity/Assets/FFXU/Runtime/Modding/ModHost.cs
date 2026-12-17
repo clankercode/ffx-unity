@@ -1030,12 +1030,27 @@ end";
                 if (modCount > 1) args[1] = b;
                 if (modCount > 2) args[2] = c;
                 int n = list.Count; // handlers added during the dispatch run from the next one
+                bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                    else emptied = true;
+                DropEmptied(m, list, emptied);
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
             EventFired?.Invoke(e);
+        }
+
+        /// <summary>
+        /// Drops the slots <c>ffxu.off</c> emptied in this event's handler list. A handler that removes itself does so
+        /// behind the dispatch loop (the mod's <c>HandlersDirty</c> flag says so). A handler of another event that
+        /// removes one of this event's handlers leaves a null the loop steps over: that is what
+        /// <paramref name="emptied"/> counts. (B522 review: the flag is the mod's, not the list's. The other event's
+        /// dispatch reset it while the null stayed, so the host went on answering <see cref="Handles"/> with true and
+        /// pushing the state to the mod on every update, with no handler to call.)
+        /// </summary>
+        private static void DropEmptied(Mod m, List<DynValue> list, bool emptied)
+        {
+            if (emptied || m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
