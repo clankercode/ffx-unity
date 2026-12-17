@@ -1,0 +1,301 @@
+using System.Collections.Generic;
+using System.Linq;
+using FFXU.Runtime.Looks.Flora;
+using FFXU.Runtime.RoomMap;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>
+    /// Lane B404: the Macalania set. Crystal undergrowth, luminous flowers, edge shards and drifting motes grow on the
+    /// room's own crystal and ice ground, never on the walked floor, thinning near the path and the camera and fuller at
+    /// the sides and in the distance; every colour is one of the room's own texture colours.
+    /// </summary>
+    public sealed class FloraMacalaniaTests
+    {
+        private const float Width = 400f; // 40 m of room
+
+        /// <summary>A walk field over 40 m x 40 m whose walkable floor is the strip x &lt; <paramref name="floorEnd"/> units.</summary>
+        private static WalkGeometry Field(float floorEnd = 40f, int size = 80)
+        {
+            var g = new WalkGeometry { FieldSize = size, FieldRect = new Vector4(0, 0, Width, Width), Field = new float[size * size * 2] };
+            for (int z = 0; z < size; z++)
+                for (int x = 0; x < size; x++)
+                {
+                    float cx = (x + .5f) / size * Width;
+                    int i = (z * size + x) * 2;
+                    g.Field[i] = Mathf.Max(0, cx - floorEnd);
+                    g.Field[i + 1] = 0;
+                }
+            return g;
+        }
+
+        /// <summary>A level ground quad at height 0, facing up, white baked light.</summary>
+        private static FloraMacalania.Anchor Plane(float x0, float x1, float z0, float z1, SceneKind kind = SceneKind.GroundCrystal)
+        {
+            return new FloraMacalania.Anchor
+            {
+                Vertices = new[] { new Vector3(x0, 0, z0), new Vector3(x0, 0, z1), new Vector3(x1, 0, z1), new Vector3(x1, 0, z0) },
+                Normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Colours = null,
+                Triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                LocalToWorld = Matrix4x4.identity,
+                MaterialIndex = 3,
+                Kind = kind,
+            };
+        }
+
+        private static FloraMacalania.PaletteSource Source(SceneKind kind, Color mean, int tris) =>
+            new FloraMacalania.PaletteSource { Kind = kind, Mean = mean, Triangles = tris };
+
+        private static readonly Color Leaf = new Color(.22f, .55f, .78f), Ground = new Color(.30f, .48f, .62f);
+
+        private static FloraMacalania.Palette Blue() => FloraMacalania.Palette.From(new[]
+        {
+            Source(SceneKind.CrystalFoliage, Leaf, 900), Source(SceneKind.GroundCrystal, Ground, 1200),
+        });
+
+        private static FloraMacalania.BuiltData Build(FloraSet set = FloraSet.Macalania, FloraMacalania.Palette? palette = null,
+            SceneKind kind = SceneKind.GroundCrystal, bool high = true, float floorEnd = 40f) =>
+            FloraMacalania.ComputeData(set, new[] { Plane(0, Width, 0, Width, kind) }, palette ?? Blue(), Field(floorEnd), null, high);
+
+        private static IEnumerable<FloraMacalania.Item> Rooted(FloraMacalania.BuiltData d) =>
+            d.AllItems.Where(i => i.Kind < FloraMacalania.Mote);
+
+        [Test]
+        public void OnlyARegionSetBuildsAnything()
+        {
+            Assert.AreEqual(0, Build(FloraSet.Default).AllItems.Count, "the general set (Kilika and every other region) gets nothing");
+            Assert.Greater(Build().AllItems.Count, 500);
+        }
+
+        [Test]
+        public void NothingGrowsOnTheWalkedFloor()
+        {
+            // the whole quad lies on the walkable strip
+            var d = FloraMacalania.ComputeData(FloraSet.Macalania, new[] { Plane(0, 38, 0, Width) }, Blue(), Field(), null, true);
+            Assert.AreEqual(0, d.AllItems.Count);
+            var all = Build();
+            Assert.IsFalse(all.AllItems.Any(i => i.Kind < FloraMacalania.Mote && i.Position.x < 40f), "nothing rooted on the walk strip");
+        }
+
+        [Test]
+        public void GrowthRisesPastTheEdgeAndIsFullestAtTheSidesAndInTheDistance()
+        {
+            var d = Build();
+            float Per(float a, float b) => Rooted(d).Count(i => i.Position.x >= a && i.Position.x < b) / (b - a);
+            float edge = Per(40, 60), near = Per(80, 120), far = Per(220, 400);
+            Assert.Greater(edge, 0f, "something already frames the path's edge");
+            Assert.Less(edge, near, "thinner right at the path than a few metres out");
+            Assert.Less(near, far, "fullest at the sides and in the distance");
+        }
+
+        [Test]
+        public void ShardsGatherAtThePathsEdge()
+        {
+            var d = Build();
+            float Per(float a, float b) =>
+                d.AllItems.Count(i => i.Kind == FloraMacalania.Shard && i.Position.x >= a && i.Position.x < b) / (float)Rooted(d).Count(i => i.Position.x >= a && i.Position.x < b);
+            Assert.Greater(Per(50, 90), 2f * Per(220, 400), "a larger share of shards at the edge (2-5 m) than far out");
+        }
+
+        [Test]
+        public void EveryPieceKindAppearsInACrystalRoom()
+        {
+            var d = Build();
+            for (int k = 0; k < FloraMacalania.Kinds; k++)
+                Assert.Greater(d.KindCount[k], 0, $"kind {k}");
+            Assert.AreEqual(d.AllItems.Count, d.KindCount.Sum());
+            for (int k = 0; k < FloraMacalania.Kinds; k++)
+                for (int i = d.KindStart[k]; i < d.KindStart[k] + d.KindCount[k]; i++)
+                    Assert.AreEqual((float)k, d.AllItems[i].Kind, "items are grouped by kind for one draw each");
+        }
+
+        [Test]
+        public void MotesFloatAboveTheGroundAndDrift()
+        {
+            var motes = Build().AllItems.Where(i => i.Kind == FloraMacalania.Mote).ToList();
+            Assert.IsNotEmpty(motes);
+            Assert.IsTrue(motes.All(m => m.Position.y >= 6f), "every mote floats at least 0.6 m up");
+            Assert.IsTrue(motes.All(m => m.Extra.y > 0f), "motes drift");
+            Assert.IsTrue(Rooted(Build()).All(i => i.Extra.y == 0f), "rooted pieces stay put");
+        }
+
+        [Test]
+        public void ColoursComeOnlyFromTheRoomsOwnTextures()
+        {
+            var magenta = new Color(.70f, .15f, .60f);
+            var palette = FloraMacalania.Palette.From(new[] { Source(SceneKind.CrystalFoliage, magenta, 500) });
+            Color.RGBToHSV(magenta, out float hue, out _, out _);
+            var d = Build(palette: palette);
+            Assert.Greater(d.AllItems.Count, 0);
+            foreach (var it in d.AllItems)
+            {
+                Color.RGBToHSV(new Color(it.Colour.x, it.Colour.y, it.Colour.z), out float h, out _, out _);
+                float diff = Mathf.Abs(h - hue);
+                Assert.Less(Mathf.Min(diff, 1 - diff) * 360f, 2f, $"kind {it.Kind}: a colour of the room's own texture");
+            }
+            Color.RGBToHSV(palette.Glow, out float glowHue, out _, out float glowV);
+            Assert.AreEqual(hue, glowHue, .005f, "the glow is the room's colour made bright");
+            Assert.AreEqual(1f, glowV, 1e-4f);
+        }
+
+        [Test]
+        public void NoCrystalTexturesNoSet()
+        {
+            var green = FloraMacalania.Palette.From(new[]
+            {
+                Source(SceneKind.Undergrowth, new Color(.2f, .6f, .2f), 800), Source(SceneKind.GroundGrass, new Color(.3f, .5f, .2f), 400),
+            });
+            Assert.IsTrue(green.IsEmpty, "green woods and grass are not the crystal palette");
+            Assert.AreEqual(0, Build(palette: green).AllItems.Count);
+            Assert.IsTrue(FloraMacalania.Palette.From(null).IsEmpty);
+        }
+
+        [Test]
+        public void PaletteTakesTheMostUsedCrystalColoursFirst()
+        {
+            var a = new Color(.2f, .5f, .8f);
+            var b = new Color(.3f, .7f, .8f);
+            var p = FloraMacalania.Palette.From(new[]
+            {
+                Source(SceneKind.CrystalFoliage, a, 100), Source(SceneKind.CrystalTree, b, 900), Source(SceneKind.Undergrowth, Color.green, 5000),
+            });
+            Assert.AreEqual(2, p.Leaves.Count);
+            Assert.AreEqual(b, p.Leaves[0]);
+            Assert.AreEqual(a, p.Leaves[1]);
+        }
+
+        [Test]
+        public void AnIceRoomGrowsShardsAndMotesOnly()
+        {
+            var ice = FloraMacalania.Palette.From(new[] { Source(SceneKind.GroundIce, new Color(.70f, .78f, .84f), 2000) });
+            Assert.IsFalse(ice.IsEmpty);
+            Assert.IsFalse(ice.HasLeaves);
+            var d = Build(palette: ice, kind: SceneKind.GroundIce);
+            Assert.AreEqual(0, d.KindCount[FloraMacalania.Cover] + d.KindCount[FloraMacalania.Spray] + d.KindCount[FloraMacalania.Flower]);
+            Assert.Greater(d.KindCount[FloraMacalania.Shard], 0);
+            Assert.Greater(d.KindCount[FloraMacalania.Mote], 0);
+        }
+
+        [Test]
+        public void LeavesNeverGrowOnIceEvenInALeafyRoom()
+        {
+            var d = Build(kind: SceneKind.GroundIce);
+            Assert.AreEqual(0, d.KindCount[FloraMacalania.Cover] + d.KindCount[FloraMacalania.Spray] + d.KindCount[FloraMacalania.Flower]);
+            Assert.Greater(d.KindCount[FloraMacalania.Shard], 0);
+        }
+
+        [Test]
+        public void TheSameRoomGrowsTheSameFlora()
+        {
+            var a = Build();
+            var b = Build();
+            Assert.AreEqual(a.AllItems.Count, b.AllItems.Count);
+            for (int i = 0; i < a.AllItems.Count; i++)
+            {
+                Assert.AreEqual(a.AllItems[i].Position, b.AllItems[i].Position);
+                Assert.AreEqual(a.AllItems[i].Kind, b.AllItems[i].Kind);
+            }
+        }
+
+        [Test]
+        public void LowQualityKeepsUnderItsCap()
+        {
+            var low = Build(high: false);
+            var high = Build();
+            Assert.LessOrEqual(low.AllItems.Count, FloraMacalania.LowMaxItems);
+            Assert.LessOrEqual(high.AllItems.Count, FloraMacalania.HighMaxItems);
+            Assert.Less(low.AllItems.Count, high.AllItems.Count);
+        }
+
+        [Test]
+        public void OnlyNaturalGroundTakesGrowth()
+        {
+            Assert.IsTrue(FloraMacalania.GrowsOn(SceneKind.GroundCrystal));
+            Assert.IsTrue(FloraMacalania.GrowsOn(SceneKind.GroundIce));
+            Assert.IsTrue(FloraMacalania.GrowsOn(SceneKind.GroundSoil));
+            Assert.IsTrue(FloraMacalania.GrowsOn(SceneKind.GroundRock));
+            Assert.IsTrue(FloraMacalania.GrowsOn(SceneKind.Mound));
+            Assert.IsFalse(FloraMacalania.GrowsOn(SceneKind.GroundPaving), "the temple road's paving stays clear");
+            Assert.IsFalse(FloraMacalania.GrowsOn(SceneKind.GroundWood));
+            Assert.IsFalse(FloraMacalania.GrowsOn(SceneKind.Wall));
+            Assert.IsFalse(FloraMacalania.GrowsOn(SceneKind.Sky));
+            Assert.IsFalse(FloraMacalania.GrowsOn(SceneKind.Prop));
+        }
+
+        [Test]
+        public void PatchReadsTheWalkFieldInMetres()
+        {
+            var g = Field();
+            var p = FloraMacalania.PatchAt(g, new Vector3(140, 20, 200), Vector3.up);
+            Assert.AreEqual(10f, p.FromWalk, .3f);
+            Assert.AreEqual(2f, p.AboveWalk, 1e-4f);
+            Assert.AreEqual(0f, p.Slope, 1e-4f);
+            Assert.AreEqual(p.FromWalk, p.FromCamera, "the camera follows the walk path");
+            var outside = FloraMacalania.PatchAt(g, new Vector3(Width + 100, 0, 200), Vector3.up);
+            Assert.AreEqual((Width - 2.5f - 40f + 100f) / 10f, outside.FromWalk, .3f, "beyond the field the distance keeps growing");
+            var steep = FloraMacalania.PatchAt(g, new Vector3(140, 0, 200), new Vector3(0, .5f, .866f));
+            Assert.AreEqual(.5f, steep.Slope, 1e-3f);
+        }
+
+        [Test]
+        public void NothingGrowsHighAboveTheFloorNorOnSteepFaces()
+        {
+            var high = new FloraMacalania.Anchor
+            {
+                Vertices = new[] { new Vector3(100, 300, 0), new Vector3(100, 300, Width), new Vector3(Width, 300, Width), new Vector3(Width, 300, 0) },
+                Triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                LocalToWorld = Matrix4x4.identity,
+                Kind = SceneKind.GroundCrystal,
+            };
+            Assert.AreEqual(0, FloraMacalania.ComputeData(FloraSet.Macalania, new[] { high }, Blue(), Field(), null, true).AllItems.Count,
+                "a deck or canopy top 30 m over the floor is not ground");
+            var wall = new FloraMacalania.Anchor
+            {
+                Vertices = new[] { new Vector3(200, 0, 0), new Vector3(200, 200, 0), new Vector3(200, 200, Width), new Vector3(200, 0, Width) },
+                Triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                LocalToWorld = Matrix4x4.identity,
+                Kind = SceneKind.GroundCrystal,
+            };
+            Assert.AreEqual(0, FloraMacalania.ComputeData(FloraSet.Macalania, new[] { wall }, Blue(), Field(), null, true).AllItems.Count);
+        }
+
+        [Test]
+        public void VineTintIsTheRegionsPaletteAndOffElsewhere()
+        {
+            Assert.AreEqual(0f, FloraMacalania.VineTint(FloraSet.Default, Blue()).w, "Kilika's vines stay green");
+            Assert.AreEqual(0f, FloraMacalania.VineTint(FloraSet.Macalania, FloraMacalania.Palette.From(null)).w);
+            var t = FloraMacalania.VineTint(FloraSet.Macalania, Blue());
+            Assert.AreEqual(1f, t.w);
+            Color.RGBToHSV(new Color(t.x, t.y, t.z), out float h, out _, out _);
+            Color.RGBToHSV(Leaf, out float leafHue, out _, out _);
+            Assert.AreEqual(leafHue, h, .01f);
+        }
+
+        [TestCase(FloraMacalania.Cover)]
+        [TestCase(FloraMacalania.Spray)]
+        [TestCase(FloraMacalania.Flower)]
+        [TestCase(FloraMacalania.Shard)]
+        [TestCase(FloraMacalania.Mote)]
+        public void PiecesAreSmallOriginalMeshes(int kind)
+        {
+            var p = FloraMacalania.Piece(kind);
+            int tris = p.Indices.Count / 3;
+            Assert.Greater(tris, 0);
+            Assert.LessOrEqual(tris, 48, "cheap enough to draw thousands");
+            Assert.AreEqual(p.Vertices.Count, p.Normals.Count);
+            Assert.AreEqual(p.Vertices.Count, p.Colours.Count);
+            Assert.IsTrue(p.Indices.All(i => i >= 0 && i < p.Vertices.Count));
+            if (kind <= FloraMacalania.Flower)
+            {
+                Assert.AreEqual(0f, p.Colours.Min(c => c.r), 1e-4f, "rooted at weight 0");
+                Assert.AreEqual(1f, p.Colours.Max(c => c.r), 1e-4f, "free tips at weight 1");
+                Assert.GreaterOrEqual(p.Vertices.Min(v => v.y), -1e-4f, "grows up from the ground");
+            }
+            if (kind == FloraMacalania.Flower || kind == FloraMacalania.Mote)
+                Assert.AreEqual(1f, p.Colours.Max(c => c.b), 1e-4f, "petals and motes carry their own light");
+        }
+    }
+}

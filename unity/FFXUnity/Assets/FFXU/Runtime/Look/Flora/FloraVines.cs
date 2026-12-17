@@ -98,6 +98,7 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int VineAtlasId = Shader.PropertyToID("_FloraVineAtlas");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int AlphaToMaskId = Shader.PropertyToID("_AlphaToMask");
+        private static readonly int VineTintId = Shader.PropertyToID("_VineTint");
 
         private readonly Material? _material;
         private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
@@ -113,6 +114,8 @@ namespace FFXU.Runtime.Looks.Flora
         public int Triangles { get; private set; }
         public float MaxDistance { get; set; } = 380f;
         public double BuildMs { get; private set; }
+        /// <summary>Lane B404: the region's restyle (rgb the room's crystal colour, w 1), or zero for the general green vines.</summary>
+        public Vector4 Tint { get; set; }
 
         public FloraVines()
         {
@@ -765,6 +768,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (_mesh == null || _material == null || Total == 0) return;
             _block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+            _block.SetVector(VineTintId, Tint);
             pass.AddMesh(_mesh, _material, _block);
         }
 

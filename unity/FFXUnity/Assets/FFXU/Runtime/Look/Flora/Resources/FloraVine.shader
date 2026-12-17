@@ -14,6 +14,9 @@ Shader "Hidden/FFXU/Look/FloraVine"
 
     TEXTURE2D(_FloraVineAtlas); SAMPLER(sampler_FloraVineAtlas);
     float _MaxDistance;
+    // lane B404: a region's restyle (Macalania: crystal strands in the room's own crystal colour); w 0 = off
+    float4 _VineTint;
+    float3 VineTintHue() { return _VineTint.rgb / max(max(_VineTint.r, max(_VineTint.g, _VineTint.b)), 1e-3); }
 
     struct VineAttributes
     {
@@ -51,6 +54,8 @@ Shader "Hidden/FFXU/Look/FloraVine"
         float3 baseRgb = i.c.rgb * i.c.a * lerp(.78, 1.16, sunWrap);
         if (isStem < .5)
             baseRgb = FoliageShade(baseRgb, world, n, i.wind.x, i.wind.y, 1, .52, .65);
+        else if (_VineTint.w > .5)
+            baseRgb *= VineTintHue() * .62; // lane B404: a crystal strand in the room's own colour
         else
             baseRgb *= float3(.36, .42, .20); // dark olive-woody vine stem
 
@@ -71,7 +76,10 @@ Shader "Hidden/FFXU/Look/FloraVine"
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
             clip(t.a * i.fade - .40);
-            c *= t.rgb * 1.24;
+            if (_VineTint.w > .5) // lane B404: the leaf's shading in the room's crystal colour, never the atlas green
+                c *= dot(t.rgb, float3(.299, .587, .114)) * 1.55 * VineTintHue();
+            else
+                c *= t.rgb * 1.24;
         }
         else
         {
