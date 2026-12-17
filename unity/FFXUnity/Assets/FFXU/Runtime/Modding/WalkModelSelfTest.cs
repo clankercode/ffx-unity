@@ -31,7 +31,8 @@ namespace FFXU.Modding
     /// <item><c>wall</c> (lane B514; a save with control, e.g. 67 on the airship, and <c>--walk-jump=375,1</c>, the
     /// cabin): Yuna in her wedding dress (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each
     /// frame logs how far the leader really moved and how far the dress's draped chains swing from hanging; a run is
-    /// "blocked" while the stick is held and the leader moves under 15% of its free speed. <c>--walk-wall-max=DEG</c>
+    /// "blocked" while the stick is held and the leader moves under 15% of its free speed (<see cref="WallRunMeter"/>: a
+    /// snap faster than any run is skipped, and a direction that covers under 2 units fails). <c>--walk-wall-max=DEG</c>
     /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip;
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
     /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
@@ -391,6 +392,7 @@ namespace FFXU.Modding
             double rest = Mathf.Clamp(GameSettings.Float("walk-rest", 0.8f), 0.2f, 10f);
             var dirs = new[] { ("up", new Vector2(0, 1)), ("right", new Vector2(1, 0)), ("down", new Vector2(0, -1)), ("left", new Vector2(-1, 0)) };
             float worstBlocked = 0f;
+            string? stuck = null;
             try
             {
                 foreach (var (name, stick) in dirs)
@@ -398,7 +400,7 @@ namespace FFXU.Modding
                     var free = new List<float>(256); var blocked = new List<float>(256);
                     var freeMean = new List<float>(256); var blockedMean = new List<float>(256);
                     int floorFrames = 0;
-                    float freeSpeed = 0f, travelled = 0f;
+                    var meter = new WallRunMeter();
                     Vector3 last = Leader()?.Position ?? Vector3.zero;
                     double end = Time.realtimeSinceStartupAsDouble + 2.5;
                     GameInput.SyntheticStick = stick * strength;
@@ -410,14 +412,12 @@ namespace FFXU.Modding
                         Vector3 now = Leader()?.Position ?? last;
                         Vector3 step = now - last; step.y = 0f;
                         last = now;
-                        float speed = step.magnitude / dt;
-                        travelled += step.magnitude;
-                        freeSpeed = Mathf.Max(freeSpeed, speed);
+                        var kind = meter.Step(step.magnitude, dt);
                         float angle = world.WalkerDrapeAngleDeg();
-                        if (angle < 0f) continue;
+                        if (angle < 0f || kind == WallRunMeter.Kind.Jump) continue;
                         float mean = world.WalkerDrapeMeanDeg(out int onFloor);
                         if (onFloor > 0) floorFrames++;
-                        if (freeSpeed > 0f && speed < freeSpeed * 0.15f) { blocked.Add(angle); blockedMean.Add(mean); }
+                        if (kind == WallRunMeter.Kind.Blocked) { blocked.Add(angle); blockedMean.Add(mean); }
                         else { free.Add(angle); freeMean.Add(mean); }
                     }
                     GameInput.SyntheticStick = Vector2.zero;
@@ -431,10 +431,12 @@ namespace FFXU.Modding
                     string line = string.Format(CultureInfo.InvariantCulture,
                         "wall {0}: travelled {1:0.0} units (top speed {2:0.0}/s); drape swing from hanging free frames {3} max {4:0.0} deg, "
                         + "blocked frames {5} max {6:0.0} deg; mean over the links free {7:0.0} deg, blocked {8:0.0} deg (p95 {9:0.0}); "
-                        + "frames on the floor {10}", name, travelled, freeSpeed, free.Count, free.Count > 0 ? Max(free) : 0f,
-                        blocked.Count, worst, Average(freeMean), Average(blockedMean), P95(blockedMean), floorFrames);
+                        + "frames on the floor {10}; jumps skipped {11}", name, meter.Travelled, meter.FreeSpeed, free.Count,
+                        free.Count > 0 ? Max(free) : 0f, blocked.Count, worst, Average(freeMean), Average(blockedMean),
+                        P95(blockedMean), floorFrames, meter.Jumps);
                     _lines.Add(line);
                     Debug.Log("ffx selftest walk-model: " + line);
+                    if (!meter.Moved) stuck ??= name;
                 }
             }
             finally
@@ -454,6 +456,12 @@ namespace FFXU.Modding
                 Debug.Log($"ffx selftest walk-model: wall clip {clip.Frames} frames ({clip.Skipped} skipped) in {clipDir}");
             }
             yield return Shot("wall-end");
+            if (stuck != null)
+            {
+                Finish(false, string.Join("; ", _lines) + $": the leader never moved {WallRunMeter.MinTravel:0} units going {stuck} "
+                    + "(stick inside the dead zone, no control, or a wall at the start)");
+                yield break;
+            }
             if (max > 0f && worstBlocked > max)
             { Finish(false, string.Join("; ", _lines) + $": a blocked frame swung {worstBlocked:0.0} deg (limit {max:0.0})"); yield break; }
             Finish(true, string.Join("; ", _lines));
