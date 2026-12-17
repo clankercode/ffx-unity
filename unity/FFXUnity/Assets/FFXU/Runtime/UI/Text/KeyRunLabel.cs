@@ -35,6 +35,7 @@ namespace FFXU.Runtime.UI.Text
         private Action<MeshGenerationContext> _textDraw;
         private bool _active, _richBefore, _wraps, _classic;
         private string _source, _rich, _laid;
+        private int[] _spans = Array.Empty<int>();
         private int _count;
         private float _height, _block, _probe;
         // what the last layout was made for: the lines are broken and the badges placed again when one changes
@@ -82,9 +83,39 @@ namespace FFXU.Runtime.UI.Text
             return true;
         }
 
+        /// <summary>
+        /// Lane B509: the same for a text of FFXU's own that names its keys at <paramref name="keySpans"/> (a hint line:
+        /// <see cref="HintLine"/>), which needs no remembered game text. No spans: as <see cref="Show(Label, string)"/>.
+        /// </summary>
+        internal static bool Show(Label label, string text, int[] keySpans)
+        {
+            if (keySpans == null || keySpans.Length < 2) return Show(label, text);
+            Attached.TryGetValue(label, out var state);
+            bool classic = FFXU.Runtime.Looks.LiveLook.Classic;
+            if (state != null && state._active && state._classic == classic && SameSpans(state._spans, keySpans)
+                && (ReferenceEquals(text, state._source) || string.Equals(text, state._source, StringComparison.Ordinal)))
+                return true;
+            if (state == null)
+            {
+                state = new KeyRunLabel(label);
+                Attached.Add(label, state);
+            }
+            state.Set(text, keySpans, classic);
+            return true;
+        }
+
+        private static bool SameSpans(int[] a, int[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
         private void Set(string text, int[] spans, bool classic)
         {
             _source = text;
+            _spans = spans;
             _classic = classic;
             _rich = KeyRunText.Rich(text, spans, classic);
             if (!_active)
