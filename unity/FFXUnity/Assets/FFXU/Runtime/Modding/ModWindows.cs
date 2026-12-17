@@ -74,9 +74,6 @@ namespace FFXU.Modding
             internal Vector2 CascadeOff;
             internal uint CascadeSig;
             internal bool CascadeCached;
-            /// <summary>B464 review: the frame of a max-height window outside the content that max-height limits (its
-            /// padding and border), as the window's last layout resolved it (<see cref="CapFor"/>).</summary>
-            internal float CapChrome;
             /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
             internal Vector2 UnderMinimapMemory;
             internal bool HasUnderMinimapMemory;
@@ -1104,15 +1101,6 @@ namespace FFXU.Modding
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
-        /// <summary>
-        /// B464 review: what the content of a max-height window may be. UI Toolkit's max-height is the content box: the
-        /// frame's padding and border come on top, so a window capped at "its layer − 24" was taller than that by its
-        /// frame (the rule-flow chart stood 717 px in a 720 px layer, 3 px from its bottom edge). The frame's height, as
-        /// the last layout resolved it (<see cref="ClampDraggedOrHeight"/>), comes off the room first: the window whole
-        /// is at most the room.
-        /// </summary>
-        private static float CapFor(View v, float room) => Math.Max(40f, Math.Max(40f, room) - v.CapChrome);
-
         // ---- resize (lane B506, API 50) --------------------------------------------------------------------------------
 
         /// <summary>The grip's faint corner mark, so a mouse player sees where to grab.</summary>
@@ -1266,11 +1254,12 @@ namespace FFXU.Modding
             }
             if (w.MaxHeight > 0f)
             {
-                // B464 review: the frame this layout resolved, and the cap as the room less it (the frame changes with
-                // the look: 22 px in Remastered, 20 in Classic)
-                var rs = v.Root.resolvedStyle;
-                v.CapChrome = rs.paddingTop + rs.paddingBottom + rs.borderTopWidth + rs.borderBottomWidth;
-                float cap = CapFor(v, Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f)));
+                // B464 review: the cap is put on again whenever the layer's or the window's size changed, not only when
+                // the layer did (the lane's rule): on the lane's code a 760 px window stood in a 720 px layer. max_height
+                // is the whole window (UI Toolkit sizes a window with its frame in it), so nothing comes off it; a window
+                // the player resized keeps its minimum, as in Layout
+                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
+                if (w.HasSize) cap = Math.Max(cap, w.MinHeight);
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
             }
             if (layerChanged && w.MaxHeight > 0f)

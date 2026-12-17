@@ -1033,8 +1033,10 @@ ffxu.ui.window('many', { title = 'Many', show = 'always', items = { { 'flow', { 
 
         // ---- the height cap -------------------------------------------------------------------------------------
 
-        // max_height is the content box in UI Toolkit: the frame's padding and border come on top, so a window capped
-        // at "its layer − 24" overran the layer by its frame (the rule-flow chart stood 717 px in a 720 px layer).
+        // A window whose max_height is taller than its layer's room is cut to the room ("the layer - 24") on its first
+        // layout. max_height is the whole window: UI Toolkit sizes a window with its frame in it (a 180x90 window with
+        // a 22 px frame lays out 180x90; its content rect is 150x68). The lane put the cap on only when the layer
+        // changed, so a 760 px window stood 760 px tall in a 720 px layer.
         [Test]
         public void ReviewB464AMaxHeightWindowFitsItsLayerFrameIncluded()
         {
@@ -1075,19 +1077,19 @@ ffxu.ui.window('many', { title = 'Many', show = 'always', items = { { 'flow', { 
                             + " pad " + (root.resolvedStyle.paddingTop + root.resolvedStyle.paddingBottom).ToString("0")
                             + " border " + (root.resolvedStyle.borderTopWidth + root.resolvedStyle.borderBottomWidth).ToString("0");
                         TestContext.Out.WriteLine("max_height 760 in a 720 px layer: " + box);
-                        // UI Toolkit's max-height limits the content box: the window whole is that and its frame
-                        float Frame() => root.resolvedStyle.paddingTop + root.resolvedStyle.paddingBottom
-                            + root.resolvedStyle.borderTopWidth + root.resolvedStyle.borderBottomWidth;
-                        float whole = root.layout.height + Frame();
-                        Assert.That(root.layout.height, Is.GreaterThan(600f), look + ": a long list, capped");
-                        Assert.That(whole, Is.LessThanOrEqualTo(696.5f), look + ": the window is at most its layer less the 24 px margin, frame included, " + whole.ToString("0") + " px (" + box + ")");
+                        // UI Toolkit's box has the frame in it: layout is the window whole, the content rect that less the frame
+                        Assert.That(root.layout.height - root.contentRect.height, Is.GreaterThan(0f), look + ": the frame is inside the window's size, not on top of it (" + box + ")");
+                        float whole = root.layout.height;
+                        Assert.That(whole, Is.GreaterThan(600f), look + ": a long list, capped");
+                        Assert.That(whole, Is.InRange(695.5f, 696.5f), look + ": the window is its layer less the 24 px margin, frame included, " + whole.ToString("0") + " px (" + box + ")");
                         Assert.That(root.worldBound.yMax, Is.LessThanOrEqualTo(708.5f), look + ": its bottom edge is inside the margin");
+                        Assert.That(root.worldBound.yMin, Is.GreaterThanOrEqualTo(11.5f), look + ": its top edge is inside the margin");
 
-                        // a taller layer lets it grow, to max_height itself
+                        // a taller layer lets it grow, to max_height itself: the whole window, not that less its frame
                         panel.Root.style.width = 1920;
                         panel.Root.style.height = 1080;
                         Tick(6);
-                        whole = root.layout.height + Frame();
+                        whole = root.layout.height;
                         Assert.That(whole, Is.InRange(759.5f, 760.5f), look + ": max_height is the window's most, frame included, " + whole.ToString("0") + " px (" + box + ")");
                     }
                 }
