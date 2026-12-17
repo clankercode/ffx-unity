@@ -1,0 +1,83 @@
+// FFXU (lane B533, fiend-plate-entry): a followed HUD plate must not be drawn until its target has a valid
+// screen point, and the first valid point snaps there (owner build 236: the Ice Flan plate appeared at the top
+// of the screen for a few seconds before floating down).
+using FFXU.Modding;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public class FiendPlateEntryTests
+    {
+        private const float W = 1920f, H = 1080f, Gap = 8f, Inset = 8f;
+
+        private static HudFollowLayout.Input Input(float x, float y, float depth = 10f, bool wasPlaced = false, float prevOffset = 0f)
+            => new HudFollowLayout.Input
+            {
+                Slot = 0, HeadX = x, HeadY = y, Width = 200f, Height = 26f, Depth = depth,
+                PrevOffset = prevOffset, PrevOffsetX = 0f, WasPlaced = wasPlaced,
+            };
+
+        private static int PlaceOnce(HudFollowLayout.Input input, HudFollowLayout.Output[] outputs)
+            => HudFollowLayout.Place(new[] { input }, 1, (Rect[])null, 0, false, default, W, H, Gap, Inset,
+                ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, HudFollowLayout.EaseAlpha(1.0 / 60.0), outputs);
+
+        // Frames 0..N with no valid point (NaN head, behind the camera, or a non-finite depth) must draw
+        // nothing at all - never a plate clamped to the top inset.
+        [Test]
+        public void AFollowGroupWithNoValidPointDrawsNothing()
+        {
+            var outputs = new HudFollowLayout.Output[1];
+            float[][] bad =
+            {
+                new[] { float.NaN, 500f, 10f },
+                new[] { 960f, float.NaN, 10f },
+                new[] { float.PositiveInfinity, 500f, 10f },
+                new[] { 960f, float.NegativeInfinity, 10f },
+                new[] { 960f, 500f, 0f },
+                new[] { 960f, 500f, -3f },
+                new[] { 960f, 500f, float.NaN },
+            };
+            foreach (var b in bad)
+            {
+                var input = Input(b[0], b[1], b[2]);
+                int n = PlaceOnce(input, outputs);
+                Assert.AreEqual(0, n, $"head ({b[0]},{b[1]}) depth {b[2]}: nothing may be placed");
+            }
+        }
+
+        // After frames with no valid point, the first valid point snaps the plate straight above the head:
+        // no travel from any fallback position, and WasPlaced=false even after the gap.
+        [Test]
+        public void FirstValidPointAfterNoPointFramesSnapsAboveTheHead()
+        {
+            var outputs = new HudFollowLayout.Output[1];
+            for (int f = 0; f < 5; f++)
+                Assert.AreEqual(0, PlaceOnce(Input(float.NaN, float.NaN), outputs), $"frame {f}: no point, no plate");
+
+            int n = PlaceOnce(Input(960f, 600f), outputs);
+            Assert.AreEqual(1, n, "the first valid point must place the plate");
+            Assert.IsTrue(outputs[0].Placed);
+            // gap above the head, plate bottom exactly gap above HeadY
+            Assert.AreEqual(600f - Gap, outputs[0].Rect.yMax, 0.01f, "plate bottom sits the gap above the head");
+            Assert.AreEqual(600f - Gap - 26f, outputs[0].Rect.y, 0.01f, "first drawn plate is already at the head, not travelling");
+
+            // a wave change / leave-view gap then reappearance: WasPlaced stays false, so the offset snaps too
+            Assert.AreEqual(0, PlaceOnce(Input(float.NaN, 600f), outputs));
+            n = PlaceOnce(Input(400f, 300f), outputs);
+            Assert.AreEqual(1, n);
+            Assert.AreEqual(300f - Gap, outputs[0].Rect.yMax, 0.01f, "reappearance snaps to the new head point");
+        }
+
+        // A valid head near the top still places inside the layer (not skipped, not off-screen).
+        [Test]
+        public void AValidHeadNearTheTopStillPlacesInsideTheLayer()
+        {
+            var outputs = new HudFollowLayout.Output[1];
+            int n = PlaceOnce(Input(960f, 20f), outputs);
+            Assert.AreEqual(1, n);
+            Assert.GreaterOrEqual(outputs[0].Rect.y, Inset - 0.01f);
+            Assert.LessOrEqual(outputs[0].Rect.yMax, H - Inset + 0.01f);
+        }
+    }
+}
