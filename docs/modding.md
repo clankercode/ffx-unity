@@ -2014,11 +2014,13 @@ The rules:
 
 - **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
   is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
-- **When.** While the player has control. When control goes (a talk, a chest, a cutscene's start) the walker stays
-  until the room's camera cuts: then the story's Tidus is back, under the cut, for the rest of the scene. Control back
-  brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot, chocobo and
-  other timed games, the conveyor, the lightning dodge) always draw the game's own party. When the walker goes, it
-  stays drawn until the story's Tidus is ready (a few frames at most), so the leader never vanishes.
+- **When.** While the player has control. When control goes (a talk, a chest, a lift ride) the walker stays: at
+  those beats the game hides the leader, so nothing shows but the walker waiting. Only a scripted scene — the leader
+  present, animated by its script (not its field moves) with a window up — puts the story's Tidus back, and control
+  back brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot,
+  chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
+  is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
+  Tidus is ready (a few frames at most), so the leader never vanishes.
 - **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
   field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
 - **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
@@ -2308,7 +2310,7 @@ end)
   reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
   `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
-  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
   turning it off put Tidus back. Live: `--selftest-walk-model`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
@@ -2837,7 +2839,7 @@ end)
   reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
   `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
-  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
   turning it off put Tidus back. Live: `--selftest-walk-model`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests

@@ -392,12 +392,45 @@ namespace FFXU.Runtime
         public static bool KeepsWalker(bool battle, bool walkerOnSlot, bool storyReady, bool storyFailed, int heldFrames) =>
             !battle && walkerOnSlot && !storyReady && !storyFailed && heldFrames < MaxHandBackFrames;
 
+        /// <summary>The native mini-game reason that is not a game the player plays: the lightning dodge (10).</summary>
+        public const uint LightningReason = 10;
+
         /// <summary>
-        /// Review (B483): a mini-game runs (the low byte of <c>ffxu_minigame_state</c> is not 0: the Jecht Shot,
-        /// blitzball's and the booster's maps, game clocks, challenge loops, patrols, the conveyor, the lightning dodge).
-        /// The choice is not drawn there, as in battle.
+        /// Lane B525: whether a mini-game <paramref name="state"/> keeps the story's leader. Every timed game does
+        /// (the Jecht Shot, the booster's maps, game clocks, challenge loops, patrols, the conveyor), except the
+        /// lightning dodge: its raw-pad loop runs for the whole Thunder Plains room in the background, so treating it
+        /// as a game made the walk model never apply on the plains (owner, 2026-12-17). The dodge is plain field
+        /// walking with the pad polled, so the walker stays drawn there as in any field room.
         /// </summary>
-        public static bool IsMinigame(uint state) => (state & 0xff) != 0;
+        public static bool IsMinigame(uint state)
+        {
+            uint reason = state & 0xff;
+            return reason != 0 && reason != LightningReason;
+        }
+
+        /// <summary>
+        /// Lane B525: whether losing control to a scripted scene (a cutscene that hand-animates the leader by
+        /// worker) must put the story's Tidus back. The owner (2026-12-17: "when opening chests and travelling on
+        /// moving platforms ... the character model changes back to tidus") keeps the walker through chests,
+        /// lifts, talks and platform rides. Live event numbers settled the shape (devsave 6, bsil00): at a chest
+        /// or talk beat the game takes control, HIDES the leader (motion 0) and opens a message window, with no
+        /// camera cut — so a window alone cannot mean "scene" (every chest would revert), and a hidden leader
+        /// infers nothing. A scene needs BOTH: a window open AND a present leader playing a scripted motion (not
+        /// its field moves, <see cref="MoveOf"/>): a leader the script animates must be the story's own, because
+        /// the script addresses it by worker. The bsil00 idle motion (0x10b8) is not in the field table, so it
+        /// reads as scripted by <see cref="MoveOf"/> alone — but it idles under the player's control, and the AND
+        /// keeps it from ever ending the walker.
+        /// </summary>
+        public static bool IsScene(uint leaderMotion, bool messagesOpen) =>
+            messagesOpen && leaderMotion != 0 && MoveOf(leaderMotion) == Move.None;
+
+        /// <summary>
+        /// Lane B525: one scripted-scene step's verdict for <see cref="Gate.Step"/>: the scene ends the walker only
+        /// while the player has no control, the room did not change and it is not a map change; anything else (a
+        /// chest, a platform, a talk with no window yet, a room change) keeps it.
+        /// </summary>
+        public static bool EndsWalker(bool playerControl, bool mapChange, bool sameRoom, bool scene) =>
+            !playerControl && !mapChange && sameRoom && scene;
 
         private static readonly Dictionary<string, Dictionary<string, string>> Keys = BuildKeys();
 
@@ -461,16 +494,25 @@ namespace FFXU.Runtime
             /// <summary>
             /// One drawn frame: returns whether the choice applies to the leader now. A mini-game
             /// (<paramref name="minigame"/>) is treated as battle: never drawn, and the state is kept for after it.
+            /// Lane B525: the B483 camera-cut trigger is replaced by the scripted-scene verdict
+            /// (<see cref="EndsWalker"/> over <see cref="IsScene"/>): a chest, a lift, a talk or a platform ride
+            /// keeps the walker; only a scene that hand-animates the present leader puts Tidus back. The cut
+            /// parameter of the old signature is gone (its last caller was the walk decision in StateView3D.Walk).
             /// </summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, bool cut, string level, bool minigame = false)
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame = false,
+                bool messagesOpen = false, uint leaderMotion = 0)
             {
                 bool sameRoom = level == _level;
                 _level = level;
                 if (battle || minigame) return false;
                 if (playerControl && !mapChange) _on = true;
-                else if (!playerControl && cut && sameRoom && !mapChange) _on = false;
+                else if (EndsWalker(playerControl, mapChange, sameRoom, IsScene(leaderMotion, messagesOpen))) _on = false;
                 return _on;
             }
+
+            /// <summary>Backwards-compatible step without a scene reading (a beat that cannot be a scene).</summary>
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame) =>
+                Step(playerControl, battle, mapChange, level, minigame, messagesOpen: false, leaderMotion: 0);
 
             public void Reset() { _on = false; _level = ""; }
         }

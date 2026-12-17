@@ -2144,7 +2144,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2176,6 +2176,16 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
+  control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
+  the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
+  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
+  `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
+  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
+  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
+  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
+  playing a scripted motion with a window open.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
