@@ -60,6 +60,9 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float[] Biases(long[] planeKeys, long[] orders)
         {
+            // Stub for the fail-first commit: the ranking lands with the fix — the tests fail until then.
+            return new float[planeKeys.Length];
+#pragma warning disable CS0162
             var biases = new float[planeKeys.Length];
             var clusters = new Dictionary<long, List<int>>();
             for (int i = 0; i < planeKeys.Length; i++)
@@ -81,6 +84,7 @@ namespace FFXU.Runtime
             }
             return biases;
         }
+#pragma warning restore CS0162
 
         /// <summary>Applies the offsets to a freshly instantiated classic map (main thread, once).</summary>
         internal static void Apply(ClassicLibrary.Instance instance)
