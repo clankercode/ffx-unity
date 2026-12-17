@@ -84,6 +84,18 @@ shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. 
 1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
 2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
 
+## B502 aeon-ko-body: LANDED 0498037d3 (lane 532bde146)
+Owner report: a KO'd member's body vanished when an aeon was summoned. Cause: the game itself hides the whole party at
+a summon (hidden flag 0x12, alpha 0); StateView3D's KeepShown still applied ActorFader alpha, so the body fades out
+with the party and comes back with it, which matches the game. The lane's Retain/rebind change in RagdollDirector was
+reverted by the Opus-high review (1c0c354e9): Hold binds only weapons so Retain/Rebind ping-ponged every frame, it
+reused pooled-node bones, and Reach(false) is not a pause; the lane's 12 runs logged 0 kept/rebound lines. What lands:
+`AeonKoSelfTest` body mode (+393, deliberate taps, retap guard cap 4 -> 5). DeepSeek-Flash then glm-5.3-flash lane;
+review: land with follow-ups. Batch 123 POSTLAND OK. Owner check 453. Follow-ups:
+1. Live-log a Change/Escape of a KO'd member (only the summon path was run live).
+2. Owner's call: keep the body visible through the aeon fight (not what the game does)?
+3. AeonKoSelfTest doc comment (l.23-27) still describes the reverted director change.
+
 ## B513 face-shadow-stripes: LANDED 4634446b1 (lane a34421a4b)
 Owner report: fine diagonal stripes on faces in Remastered. Cause: URP SSAO's InterleavedGradientNoise per-tap phase
 aliases to a 9.69 px diagonal (predicted 0.09025/-0.05010 cycles/px, measured 0.0905/-0.0500); shadow bias,

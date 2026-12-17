@@ -3173,6 +3173,12 @@ Build: the first build with B513. Remastered, ambient occlusion on (the default)
 Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
 exact shot.
 
+### 453. B502 aeon-ko-body: a KO'd member's body during a summon
+Build: the first build with B502. In a battle, let a party member be KO'd (body on the floor), then summon an aeon:
+the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
+leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
+through the whole aeon fight (a design choice, not what the game does).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
