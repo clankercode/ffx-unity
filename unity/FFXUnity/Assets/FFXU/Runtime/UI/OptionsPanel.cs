@@ -1294,10 +1294,10 @@ namespace FFXU.Runtime.UI
         {
             if (_soundtrackTicket > 0)
             {
-                if (_soundtrackPending) return; // one queued step at a time
-                // Lane B517: a second step while the first switch is still running. The row has already advanced its
-                // marked button from the optimistic value, so queue this choice: TickSoundtrack applies it as soon as
-                // the first ticket answers (the save and bank settle on the last choice, as a rapid double-step means).
+                // Lane B517 (review): a step while the first switch is still running. The row has already
+                // advanced its marked button from the optimistic value, so remember this choice and let
+                // TickSoundtrack apply it when the ticket answers — overwriting any earlier queued step, so
+                // rapid steps settle on the LAST choice (TickSoundtrack skips it when it equals the answer).
                 _soundtrackPending = true;
                 _soundtrackPendingIndex = index;
                 return;

@@ -391,7 +391,6 @@ fn setting(e: &Exec, off: u32) -> u32 {
     }
 }
 
-/// The music volume command and the settings' offset of its value.
 /// The music bank the game's last `MUSIC_SWITCH_BGM` (0x2e) asked for: 0 arranged, 1 original, -1 none yet.
 static MUSIC_BANK: AtomicI32 = AtomicI32::new(-1);
 
