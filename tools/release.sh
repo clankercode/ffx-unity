@@ -138,7 +138,8 @@ checks=(
     "walk|x-boss|--selftest-resume-control --devsave=7 --assume-focus"
     # lane B123: the Esc menu's cold and warm open (~20 s); the gate, 6 ms of the menu's own share of the open, is wider
     # than x-left's 1 ms for x-boss's hidden runs; a big layer moved at the open (the B123 regression) cost 14-33 ms there.
-    # Retried once on failure, and report-only if both tries fail only the timing gate while x-boss is busy/held.
+    # Retried once on failure, and report-only if both tries fail only the timing gate while x-boss is busy/held; on a
+    # quiet box the gate is confirmed once on x-left --exclusive (menu_open_verdict, lane B493) and a pass is a flake.
     "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
 )
 # FFXU_RELEASE_BOX=x-boss (or x-left) runs every check on that one box, e.g. when the other box's run slots are all
@@ -350,11 +351,101 @@ xboss_busy() {
     fi
     return 1
 }
+# the result lines of a run for a check's summary: those of its player log and of its xleft output, each cut and capped
+# (|| true: no match, or head closing the pipe, must not end the check under set -e)
+check_result_lines() {   # <player log> <xleft output>
+    grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
+        "$@" 2>/dev/null | cut -c1-400 | head -20 || true
+}
+# menu-open failed its tries (lane B493): report-only, or a failed release. run_check calls it once its own summary
+# lines are written. It appends its lines to the check's summary (<run folder>/menu-open.summary), logs a passing
+# confirm in <run folder>/flakes.txt, and returns 0 when the release may go on, 1 to keep menu-open's failure.
+#  - anything but the open timing gate in the last try's FAIL line (a crash, a timeout, an idle heap/GC/UI gate): never
+#    excused;
+#  - only that gate while x-boss is busy, or was held by ffx-multiplayer or waiting: report-only, as before, and the
+#    lead confirms by hand;
+#  - only that gate on a quiet, unheld x-boss (build 227: 6.37 ms on both tries while lanes' live runs loaded the box,
+#    then 3.71 ms alone; the owner, 2026-12-16: flaky tests never block a progress build): the same bench once more on
+#    x-left, alone on its GPU, on the player this release synced there. It passes as any check's run must (exit 0, a
+#    PASS line, no FAIL line, no repeated exception in its log, lane B130), and then it is a flake: one WARN line, one
+#    flakes.txt line, and the release goes on. A FAIL, a crash or a timeout there fails the release, and the summary
+#    says which. Its output and log are kept as menu-open.confirm.out and menu-open.confirm.log.
+# Safe under set -e either way: run_check calls it in a && list, where set -e is off inside it.
+menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synced hosts...>
+    local host=$1 plog=$2 out=$3 keep=$4 verdict=1
+    shift 4
+    local summary=$keep/menu-open.summary fail_line busy_why="" h synced=0
+    for h in "$@"; do
+        if [[ $h == x-left ]]; then synced=1; fi
+    done
+    fail_line=$(grep -a -m1 '^ffx selftest: FAIL (pc-menu-bench: ' "${plog:-/dev/null}" 2>/dev/null || true)
+    # If both tries failed ONLY the open timing gate (open_cold/open_warm menu_ms), the box's noise may be the cause;
+    # crashes, timeouts and idle heap/GC/UI failures have another line, or none, and always fail.
+    if [[ -n $fail_line ]] && printf '%s\n' "$fail_line" | grep -Eq 'open_(cold|warm) menu_ms=' \
+        && ! printf '%s\n' "$fail_line" | grep -Eq 'idle_|navigate_|timed out|did not'; then
+        if busy_why=$(xboss_busy); then
+            printf -- '-- menu-open: WARN (report-only: %s; confirm on x-left --exclusive)\n' "$busy_why" >> "$summary"
+            verdict=0
+        elif grep -q -E 'Waiting for|ffx-multiplayer holds x-boss' "$out" "$keep/menu-open.try1.out" 2>/dev/null; then
+            printf -- '-- menu-open: WARN (report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive)\n' >> "$summary"
+            verdict=0
+        elif (( synced )); then
+            local cout=$keep/menu-open.confirm.out clog="" crc=0 scan_rc=0 ct=$SECONDS cold="" warm="" why="" passed=0
+            rm -f -- "$cout" "$keep/menu-open.confirm.log" "$keep/menu-open.confirm.scan"
+            printf -- '-- menu-open: only the open gate failed twice on %s: confirming on x-left --exclusive\n' "$host" >> "$summary"
+            FFXU_LOG_SCAN=off tools/xleft.sh --host x-left run --exclusive --timeout 150 -- \
+                --selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6 --pc-menu-alloc-trace > "$cout" 2>&1 || crc=$?
+            clog=$(sed -n 's/^Log: //p' "$cout" 2>/dev/null | tail -1 || true)
+            if [[ -n $clog && -f $clog ]]; then
+                mv -- "$clog" "$keep/menu-open.confirm.log" || true
+                clog=$keep/menu-open.confirm.log
+            else
+                clog=""
+            fi
+            printf -- '-- menu-open: confirm on x-left --exclusive: exit %s after %ss (%s)\n' "$crc" $((SECONDS - ct)) "${clog:-no log}" >> "$summary"
+            check_result_lines "${clog:-/dev/null}" "$cout" >> "$summary"
+            # exit 0 alone isn't a pass (as for every check), and neither is a PASS over a repeated exception
+            if [[ $crc == 0 && -n $clog ]] && grep -a -q '^ffx selftest: PASS' "$clog" && ! grep -a -q '^ffx selftest: FAIL' "$clog"; then
+                python3 -I tools/log-scan.py --quiet "$clog" > "$keep/menu-open.confirm.scan" 2>&1 || scan_rc=$?
+                cut -c1-400 "$keep/menu-open.confirm.scan" 2>/dev/null | head -8 >> "$summary" || true
+                passed=1
+                if [[ $scan_rc == 1 ]]; then passed=0; why='PASS, but its log repeats an exception (log-scan FAIL)'; fi
+            fi
+            if (( passed )); then
+                cold=$(sed -n 's/^ffx pc-menu open_cold: .* menu_ms=\([0-9.]*\).*/\1/p' "$clog" | tail -1 || true)
+                warm=$(sed -n 's/^ffx pc-menu open_warm: .* menu_ms=\([0-9.]*\).*/\1/p' "$clog" | tail -1 || true)
+                printf -- '-- menu-open: WARN (%s open gate failed twice; confirmed on x-left --exclusive: PASS, cold %s ms, warm %s ms)\n' \
+                    "$host" "${cold:-?}" "${warm:-?}" >> "$summary"
+                printf '%s menu-open flake (the open gate failed twice on %s, passed alone on x-left --exclusive): %s: %s; x-left cold %s ms, warm %s ms\n' \
+                    "$(date -Is)" "$host" "$host" "${fail_line#ffx selftest: FAIL }" "${cold:-?}" "${warm:-?}" >> "$keep/flakes.txt"
+                verdict=0
+            else
+                if [[ -z $why ]]; then
+                    if [[ -n $clog ]] && grep -a -q '^ffx selftest: FAIL' "$clog"; then
+                        why=$(grep -a -m1 '^ffx selftest: FAIL' "$clog" | cut -c1-300 || true)
+                        why=${why#ffx selftest: }
+                    else
+                        why="exit $crc without a \"ffx selftest: PASS\" line (a crash, a timeout, or the run never started)"
+                    fi
+                fi
+                # no log came back: the runner's own last lines say why (the box can't be reached, there is no player, ...)
+                if [[ -z $clog ]]; then tail -n 3 "$cout" 2>/dev/null | cut -c1-400 >> "$summary" || true; fi
+                printf -- '-- menu-open: FAIL (%s open gate failed twice; not confirmed on x-left --exclusive: %s): the release fails\n' \
+                    "$host" "$why" >> "$summary"
+            fi
+        else
+            printf -- '-- menu-open: FAIL (%s open gate failed twice; not confirmed on x-left --exclusive: this release synced no player there (FFXU_RELEASE_BOX=%s)): the release fails\n' \
+                "$host" "${FFXU_RELEASE_BOX:-}" >> "$summary"
+        fi
+    fi
+    return "$verdict"
+}
 run_check() {
     local name=$1 host=$2 pargs=$3 out rc=0 plog="" t=$SECONDS
     local timeout=300 max_attempts=1 attempt=0 retried=0
     if [[ $name == menu-open ]]; then timeout=120 max_attempts=2; fi
     out=$keep/$name.out
+    rm -f -- "$keep/$name".confirm.{out,log,scan}   # an earlier attempt at this build number leaves none behind (lane B493)
     while (( ++attempt <= max_attempts )); do
         # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
         # progress"): try again, for up to two minutes
@@ -391,12 +482,10 @@ run_check() {
             cp -f -- "$out" "$keep/$name.try${attempt}.out"
         fi
     done
-    printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"
     {
         printf -- '-- %s on %s: exit %s after %ss%s (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) \
             "$( (( retried )) && printf ' (retried once)' || true )" "${plog:-no log}"
-        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
-            "${plog:-/dev/null}" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
+        check_result_lines "${plog:-/dev/null}" "$out"
         if [[ -f $keep/$name.scan ]]; then cut -c1-400 "$keep/$name.scan" | head -8 || true; fi
     } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
     if [[ $rc != 0 ]] && grep -q '^log-scan: FAIL' "$keep/$name.scan" 2>/dev/null; then
@@ -407,21 +496,11 @@ run_check() {
     if [[ $name == menu-open && $rc != 0 ]]; then
         printf -- '-- menu-open: inspect open_cold/open_warm (UiOrder, PcMenuJit, PauseInfoView) or idle_* (heap/UI); confirm on x-left --exclusive with --selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-alloc-trace\n' \
             >> "$keep/$name.summary"
-        local fail_line busy_why=""
-        fail_line=$(grep -a -m1 '^ffx selftest: FAIL (pc-menu-bench: ' "${plog:-/dev/null}" 2>/dev/null || true)
-        # If both tries failed ONLY the open timing gate (open_cold/open_warm menu_ms) while x-boss was contended, warn
-        # rather than failing the release on box noise; crashes, timeouts and idle heap/GC/UI failures always fail.
-        if [[ -n $fail_line ]] && printf '%s\n' "$fail_line" | grep -Eq 'open_(cold|warm) menu_ms=' \
-            && ! printf '%s\n' "$fail_line" | grep -Eq 'idle_|navigate_|timed out|did not'; then
-            if busy_why=$(xboss_busy); then
-                printf -- '-- menu-open: WARN (report-only: %s; confirm on x-left --exclusive)\n' "$busy_why" >> "$keep/$name.summary"
-                rc=0
-            elif grep -q -E 'Waiting for|ffx-multiplayer holds x-boss' "$out" "$keep/$name.try1.out" 2>/dev/null; then
-                printf -- '-- menu-open: WARN (report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive)\n' >> "$keep/$name.summary"
-                rc=0
-            fi
-        fi
+        # A flaky open gate must not hold up a progress build (the owner, 2026-12-16): a timing-only failure on a quiet,
+        # unheld box is confirmed once on x-left --exclusive, and a pass there is logged as a flake (menu_open_verdict).
+        menu_open_verdict "$host" "$plog" "$out" "$keep" "${hosts[@]}" && rc=0
     fi
+    printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"   # after a confirm, so the step table counts it
     cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
 }
