@@ -123,10 +123,11 @@ namespace FFXU.Runtime
                     if (host.View.Current is { } cs && cs.World.PlayerControl)
                     {
                         string? refusal = host.Game!.MapJumpRefusal(target, _warpEnt);
+                        if (string.IsNullOrEmpty(refusal)) break; // the jump is allowed
                         bool transient = refusal == FFXU.Interop.FfxGame.MapJumpChecking
-                            || refusal!.IndexOf("paused", StringComparison.OrdinalIgnoreCase) >= 0
+                            || refusal.IndexOf("paused", StringComparison.OrdinalIgnoreCase) >= 0
                             || refusal.IndexOf("fade", StringComparison.OrdinalIgnoreCase) >= 0;
-                        if (!transient) { if (!string.IsNullOrEmpty(refusal)) { Fail($"warp refused: {refusal}"); yield break; } break; }
+                        if (!transient) { Fail($"warp refused: {refusal}"); yield break; }
                     }
                     yield return null;
                 }
