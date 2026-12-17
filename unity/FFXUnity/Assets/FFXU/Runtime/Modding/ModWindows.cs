@@ -60,6 +60,9 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
+            /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
+            internal Vector2 UnderMinimapMemory;
+            internal bool HasUnderMinimapMemory;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -109,6 +112,12 @@ namespace FFXU.Modding
 
         /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
         public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
+
+        /// <summary>EditMode tests: feed the place a minimap at local (<paramref name="x"/>, <paramref name="y"/>) would give.</summary>
+        public void PlaceUnderMinimapForTest(ModWindow w, float x, float y)
+        {
+            if (_views.TryGetValue(w, out var v)) { v.UnderMinimapMemory = new Vector2(x, y + UnderGap); v.HasUnderMinimapMemory = true; }
+        }
 
         private bool Attach()
         {
@@ -522,7 +531,11 @@ namespace FFXU.Modding
             var layer = w.Full ? _full : _safe;
             if (layer == null) return;
             const float margin = 16f;
-            float x = margin, y = margin;
+            // review B526: a minimap the player turned off is not coming back: no place to remember
+            if (Runtime.RoomMap.MapView.MinimapSettingOff) v.HasUnderMinimapMemory = false;
+            // Lane B526: no minimap this frame → the last place it gave (never a jump to top-left after placement)
+            float x = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.x : margin;
+            float y = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.y : margin;
             var corner = Runtime.RoomMap.MapView.MinimapShown ? Runtime.RoomMap.MapView.Corner : null;
             if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
             {
@@ -535,6 +548,8 @@ namespace FFXU.Modding
                 Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, bottom));
                 x = at.x;
                 y = at.y + UnderGap;
+                v.UnderMinimapMemory = new Vector2(x, y);
+                v.HasUnderMinimapMemory = true;
             }
             x += w.X;
             y += w.Y;
