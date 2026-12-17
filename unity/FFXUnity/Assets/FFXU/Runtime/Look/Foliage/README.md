@@ -103,7 +103,8 @@ region's flora: it sorts each material of a room into a kind of surface from wha
 texture looks like and where its geometry sits against the walk mesh, never from a list of rooms:
 
 - **Kinds**: sky, painted backdrop, water, light; ground by type (soil, grass, sand, rock, crystal, ice, wood, paving);
-  wall, trunk, roots, canopy, crystal tree, crystal foliage, undergrowth, prop.
+  wall, trunk, mound (low lumps with an unpatterned texture: roots, root mounds, boulders; straight bands or a
+  mirrored motif mean built trim, which is a prop), canopy, crystal tree, crystal foliage, undergrowth, prop.
 - **Facts per material** (metres): height range and width, upright share, level area, welded islands (count and the
   median height, width and triangles of a piece), the median height above and distance from the walk mesh, the
   texture's mean colour, hue and saturation, cut share and raggedness, and the material's effects (water, additive,
@@ -114,8 +115,8 @@ texture looks like and where its geometry sits against the walk mesh, never from
 
 `tools/scene-census.py` applies the same rules to every 3D room offline (`docs/scene-census.md`: counts per kind per
 region and per room; contact sheets with `--sheets`). What a look over the sheets found: Macalania's woods now read
-as crystal ground, roots, crystal-wood trunks (stacked segments), crystal trees and crystal foliage; the lake and road
-(`maca`) as ice ground and roots; the leftover large props there are the bark walkways and crystal arches (built
+as crystal ground, mounds (roots), crystal-wood trunks (stacked segments), crystal trees and crystal foliage; the lake and road
+(`maca`) as ice ground and mounds; the leftover large props there are the bark walkways and crystal arches (built
 things, correctly not ground or plants). Kilika, Besaid and the Moonflow keep their green kinds. Two yellow-green
 ground textures (`djyt00`, `mihn05`) sit on the green rule's edge (hue 55) and read as grass.
 `FloraRegions` picks a region's flora set from the room's region (`RoomGraphRegions`); only Macalania has one so far.
