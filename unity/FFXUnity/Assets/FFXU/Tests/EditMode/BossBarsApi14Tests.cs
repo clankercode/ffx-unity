@@ -2190,6 +2190,14 @@ ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, he
 ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size = 54, letter_spacing = 14, align = 'center', watermark = true, visible = true, opacity = 0.28 })
 ";
 
+        private static string Distinct(string text)
+        {
+            var seen = new HashSet<char>();
+            var unique = new System.Text.StringBuilder(text.Length);
+            foreach (char c in text) if (seen.Add(c)) unique.Append(c);
+            return unique.ToString();
+        }
+
         private static void TickFrames(ModHudView view, ref double t, int frames, float w, float h)
         {
             for (int f = 0; f < frames; f++) { t += 1.0 / 60.0; view.TickDrawForTest(t, w, h); }
@@ -2205,7 +2213,7 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
             try
             {
                 int missing = 0;
-                foreach (char c in "FINAL FORM")
+                foreach (char c in Distinct("FINAL FORM"))
                     if (!ModFontRegistry.WatermarkCharacterReady("cinzel", c)) missing++;
                 Assert.That(missing, Is.GreaterThanOrEqualTo(8), "FINAL FORM's letters are the Cinzel file's own");
                 Assert.That(ModFontRegistry.WarmWatermark("cinzel", "FINAL FORM"), Is.EqualTo(missing), "every missing character is added");
@@ -2217,7 +2225,7 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
                 // Sliced: at most the characters asked for per call; the lower-case word is another set of glyphs.
                 Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "final form"), Is.False, "lower case is not upper case");
                 int lowerMissing = 0;
-                foreach (char c in "final form")
+                foreach (char c in Distinct("final form"))
                     if (!ModFontRegistry.WatermarkCharacterReady("cinzel", c)) lowerMissing++;
                 int total = 0, calls = 0;
                 for (int guard = 0; guard < 32; guard++)

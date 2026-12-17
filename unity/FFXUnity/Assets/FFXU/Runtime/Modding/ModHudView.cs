@@ -99,6 +99,10 @@ namespace FFXU.Modding
             internal string CachedUpperSrc, CachedUpper;
             internal float MeasuredWidth;
             internal float SuffixMeasuredWidth;
+            // Lane B494: the watermark warm-up's cached forms of the text, the font its missing characters are for,
+            // and the characters that font's own file lacks (never tried again until the font changes)
+            internal string WarmUpperSrc, WarmUpper, WarmLowerSrc, WarmLower;
+            internal string WarmFont, WarmMissing = string.Empty;
         }
 
         private sealed class GradSlice
@@ -419,6 +423,7 @@ namespace FFXU.Modding
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
+            WarmWatermarkFonts(); // lane B494: before anything is placed, a few glyphs per frame
 
             _canvasW = _rootLayer.layout.width;
             _canvasH = _rootLayer.layout.height;
@@ -2039,6 +2044,10 @@ namespace FFXU.Modding
                 pl.Font = font;
                 fontDef = watermark ? ModFontRegistry.ResolveWatermark(font) : ModFontRegistry.Resolve(font);
             }
+            // Lane B494: a watermark new to this label draws with every glyph in place: the warm-up (WarmWatermarkFonts)
+            // added them frames ago, and what it had not finished is added here, at once.
+            if (watermark && (needFont || textChanged) && ModFontRegistry.WarmWatermark(font, text, 0, onDraw: true) > 0)
+                _warmReportFont = font;
             if (textChanged) pl.Text = text;
             if (sizeChanged) pl.Size = size;
             if (lsChanged) pl.Ls = ls;
@@ -3253,6 +3262,7 @@ namespace FFXU.Modding
             double animNow = AdvanceClock(now, false, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
+            WarmWatermarkFonts();
             ConsumeFloats(animNow, battle);
             ConsumeFloatWords(animNow, battle);
             if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);

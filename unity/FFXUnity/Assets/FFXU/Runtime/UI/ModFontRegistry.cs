@@ -165,7 +165,7 @@ namespace FFXU.Runtime.UI
 
         private sealed class WatermarkWarmStat
         {
-            internal int Added, Slices;
+            internal int Added, Slices, Drawn;
             internal double Ms, MaxSliceMs;
             internal double AssetMs;
             internal long AssetBytes = AllocCounter.Unavailable;
@@ -282,6 +282,7 @@ namespace FFXU.Runtime.UI
             if (onDraw)
             {
                 WatermarkCharactersAddedOnDraw += added;
+                stat.Drawn += added;
                 return;
             }
             stat.Slices++;
@@ -290,17 +291,18 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B494: logs once per font what its warm-up cost (characters, slices, glyph time, the largest slice, and
-        /// the asset's making). The HUD view calls it when a watermark text's warm-up ends.
+        /// Lane B494: what the warm-up of <paramref name="name"/>'s font cost, as one log line, once per font that
+        /// anything was added to (null before and after): characters, slices, glyph time, the largest slice, the
+        /// asset's making, and the characters draws had to add themselves. The HUD view logs it when a warm-up ends.
         /// </summary>
-        public static void ReportWatermarkWarm(string name)
+        public static string WatermarkWarmReport(string name)
         {
             string resource = ResourceName(string.IsNullOrEmpty(name) ? "default" : name) ?? "Lato-Regular";
-            if (!WatermarkWarm.TryGetValue(resource, out var stat) || stat.Reported) return;
+            if (!WatermarkWarm.TryGetValue(resource, out var stat) || stat.Reported || (stat.Added == 0 && stat.Drawn == 0)) return null;
             stat.Reported = true;
-            UnityEngine.Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx mod-hud: watermark font warmed: {0}: {1} characters in {2} slices ({3:F2} ms of glyphs, largest slice {4:F2} ms); the asset took {5:F2} ms and {6} B",
-                resource, stat.Added, stat.Slices, stat.Ms, stat.MaxSliceMs, stat.AssetMs, stat.AssetBytes));
+            return string.Format(CultureInfo.InvariantCulture,
+                "watermark font warmed: {0}: {1} characters in {2} slices ({3:F2} ms of glyphs, largest slice {4:F2} ms); the asset took {5:F2} ms and {6} B; draws added {7}",
+                resource, stat.Added, stat.Slices, stat.Ms, stat.MaxSliceMs, stat.AssetMs, stat.AssetBytes, stat.Drawn);
         }
 
         private static FontAsset LoadWatermarkAsset(string resource)
