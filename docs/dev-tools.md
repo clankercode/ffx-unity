@@ -1651,10 +1651,6 @@ lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it 
   stream ...` for the battle font pages the PC data lacks, twice per battle map; `[Fmod Error] ...` for a missing
   language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
   headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
-- **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
-  where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
-  destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
-  (`ffx cached-draws: OWNER: ... built again`). The battle avatars and the loading screen's showcase use it.
 
 ## An IL2CPP player (lane B78, a trial)
 
@@ -2685,7 +2681,10 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
   `ffmpeg -framerate 60 -i DIR/%04d.jpg` encodes it. `--pages-ui-scale` (a percent or a factor) is the run's Interface
   scale, as `--ui-scale` is for other checks. The mark itself: `MessageView` bakes it from the message text's own style
   (its colour and half its outline; a shadow only where the text has one, and no sheet gives the message text one) at
-  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`).
+  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`). The fade's phase is each
+  window's own count from the frame its mark showed: it comes in from the 20% floor, and a mark that appears
+  mid-cycle never starts half faded (lane B492; `AMarkFadesInFromItsOwnPhaseWheneverItShows`). The baked texture is
+  released when the view is torn down (`MessageView.Dispose`, lane B492; `TheMarksTextureIsReleasedWhenTheViewIsTornDown`).
 - Working clip run (2026-12-17): `--selftest-msg-pages --devsave=82 --language=en --assume-focus --pages-talk=11,13,14
   --pages-seconds=200 --pages-read-ms=2600 --pages-mark-dir=mark100 [--pages-ui-scale=150] [--look=classic]` (workers 11
   and 13 open `{01}` lines, "I have a message from Cid. He says: …"; that day devsave 7's workers opened single-page
