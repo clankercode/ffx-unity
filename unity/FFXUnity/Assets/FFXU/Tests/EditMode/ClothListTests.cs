@@ -129,9 +129,12 @@ namespace FFXU.Tests.EditMode
             private readonly List<GameObject> _made = new();
             private Mesh _mesh;
             private int _frame = 100;
+            private readonly string _lowModel;
 
-            public Rig(ushort slot, string model, bool swapped = false, Retarget.DisplacementGroup group = null, bool drivable = false)
+            public Rig(ushort slot, string model, bool swapped = false, Retarget.DisplacementGroup group = null, bool drivable = false,
+                string lowModel = null)
             {
+                _lowModel = lowModel;
                 ClassicLibrary.Instance instance = Model(model, swapped, group, drivable);
                 World.Models[slot] = instance;
                 if (swapped) World.Swapped.Add(slot);
@@ -146,14 +149,15 @@ namespace FFXU.Tests.EditMode
                 ClassicLibrary.Instance instance;
                 if (swapped)
                 {
-                    var high = new ClothView.Surface(High, 1, 0, 2, 2);
+                    // a drivable swapped surface spans the drivable mesh's 4 slots (2 of them free), as a C# cloth needs
+                    int count = drivable ? Points : 2;
+                    var high = new ClothView.Surface(High, 1, 0, count, 2);
                     var low = new ClothView.Surface(Low, Piece, 0, Points, 2);
-                    var map = new Retarget(name, "c101");
-                    map.Surfaces[(High, 1, 2)] = new Retarget.SurfaceTransfer(high, low, new[]
-                    {
-                        new Retarget.TriBind(0, 1, 2, 1f, 0f, 0f, 0f),   // the low segment's point 0
-                        new Retarget.TriBind(1, 0, 0, 1f, 0f, 0f, 0f),   // its point 1
-                    });
+                    var map = new Retarget(_lowModel ?? name, "c101");
+                    var binds = new Retarget.TriBind[count];
+                    binds[0] = new Retarget.TriBind(0, 1, 2, 1f, 0f, 0f, 0f);   // the low segment's point 0
+                    for (int i = 1; i < count; i++) binds[i] = new Retarget.TriBind(i, 0, 0, 1f, 0f, 0f, 0f);   // its point i
+                    map.Surfaces[(High, 1, count)] = new Retarget.SurfaceTransfer(high, low, binds);
                     instance = new ClassicLibrary.Instance(root, null, false, map);
                     var item = new ClothView.Binding { Renderer = renderer, Instance = Instance, Surface = high };
                     instance.Cloth.Add(item);
@@ -549,6 +553,31 @@ namespace FFXU.Tests.EditMode
             Assert.That(rig.Tick(), Is.True);
             Assert.That(rig.Texel(first, 0), Is.EqualTo(Point(70)), "a cut shows the new update alone");
             Assert.That(rig.Texel(first, 1), Is.EqualTo(Point(70)));
+        }
+
+        [Test]
+        public void AnotherCharactersSwappedSurfaceIsDrivenByTheCSharpCloth()
+        {
+            // Lane B534: the walking model draws Yuna's HD model (c102) on Tidus's actor (c001). Her sleeves' transfers come from
+            // her own low-poly model (c002), whose cloth the game never simulates for Tidus's actor: they stayed skinned (rigid
+            // sleeves). The C# cloth drives them, as it drives a part with no transfer, and keeps its place over a plain update.
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f, piece: Piece + 5));   // Tidus's own cloth: another model's segment
+            frames.Add(2, At(Tidus, 20f, piece: Piece + 5));
+            Use(frames);
+            using var rig = new Rig(Tidus, "c001", swapped: true, drivable: true, lowModel: "c002");
+            var one = Snap(1, Character(Tidus, "c001"));
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            int place = rig.Surfaces[0].Base;
+            Assert.That(place, Is.GreaterThanOrEqualTo(0), "the C# cloth drives the other character's sleeve");
+            rig.Show(one, Snap(2, Character(Tidus, "c001")));
+            var before = Counts;
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 0, "a plain update keeps it");
+            Assert.That(rig.Surfaces[0].Base, Is.EqualTo(place), "in its place");
         }
 
         [Test]

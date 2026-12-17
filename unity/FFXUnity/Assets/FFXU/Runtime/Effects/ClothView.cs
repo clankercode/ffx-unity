@@ -1852,7 +1852,11 @@ namespace FFXU.Runtime.Effects
             // lane B194: the game's cloth drives a high-detail surface through its c00x counterpart; a part with none
             // (cr has no transfer for it), and every part of a character the game did not draw, is driven by the C# cloth
             bool forced = key.Forced;
-            bool gameRuns = !forced && cur != null && cr != null;
+            // lane B534: another character's model on this actor (the walking model: Yuna's c102 on Tidus's c001). Its transfers
+            // come from that character's low-poly cloth, which the game never simulates for this actor: the C# cloth drives every
+            // part, with the other character's own cloth parameters
+            bool foreign = cr != null && WalkModel.IsCrossCharacter(a.Model, cr.LowModel);
+            bool gameRuns = !forced && !foreign && cur != null && cr != null;
             string visual = key.Visual;
 
             bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
@@ -1924,9 +1928,9 @@ namespace FFXU.Runtime.Effects
                     segments++;
                     vertices += binds;
                 }
-                else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
+                else if ((forced || foreign || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
                     item, model, a.Model, a.Slot, ref next, out dirOffset, game,
-                    transfers ? a.Model : (visual != "" ? visual : a.Model),
+                    transfers ? (foreign ? cr.LowModel : a.Model) : (visual != "" ? visual : a.Model),
                     transfers ? xfer.LowSurface.Model : item.Surface.Model,
                     transfers ? xfer.LowSurface.Piece : item.Surface.Piece))
                 {
@@ -1939,7 +1943,7 @@ namespace FFXU.Runtime.Effects
                         Measure(_fallback.Count - 1, cur, gi, gp >= 0 ? prev : null, gp, xfer);
                     }
                     e.Source = Source.Fallback; e.At = dirOffset + item.Surface.First; e.Count = item.Fallback.Topo.Count; e.Base = dirOffset;
-                    e.Xfer = transfers ? xfer : null; e.Check = !forced && transfers; e.Forced = forced;
+                    e.Xfer = transfers ? xfer : null; e.Check = !forced && !foreign && transfers; e.Forced = forced;
                     _entries.Add(e);
                 }
                 else
