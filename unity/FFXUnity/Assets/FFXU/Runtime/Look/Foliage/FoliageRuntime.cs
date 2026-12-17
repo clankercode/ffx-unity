@@ -1244,11 +1244,13 @@ namespace FFXU.Runtime.Looks.Foliage
                     }
                 }
                 ct.ThrowIfCancellationRequested();
-                output.Crystal = FloraMacalania.ComputeData(setup.RegionSet, anchors, palette, floor, setup.WaterLevel, setup.High, accept);
+                output.Crystal = FloraMacalania.ComputeData(setup.RegionSet, anchors, palette, floor, setup.WaterLevel, setup.High, accept,
+                    FloraMacalania.Look);
             }
 
             var line = new System.Text.StringBuilder();
             line.Append("ffx flora set: ").Append(setup.Room).Append(": ").Append(setup.RegionSet)
+                .Append(" (look ").Append(FloraMacalania.Look).Append(')')
                 .Append(", palette ").Append(palette.Leaves.Count).Append(" leaf + ").Append(palette.Grounds.Count).Append(" ground colour(s)")
                 .Append(", vines ").Append(output.VineTint.w > .5f ? "crystal" : "general").Append(", kinds [");
             bool first = true;

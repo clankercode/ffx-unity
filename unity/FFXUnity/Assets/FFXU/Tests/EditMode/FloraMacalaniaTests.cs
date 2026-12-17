@@ -466,5 +466,71 @@ namespace FFXU.Tests.EditMode
             Assert.That(count, Is.GreaterThan(2), "the crystal shader's pows were read");
             Assert.That(unclamped, Is.Empty, "a pow base that can fall below 0 gives NaN: wrap it in saturate() or max(0, ...)");
         }
+
+        // ---- lane B532: the crystal looks ---------------------------------------------------------------------------
+
+        private static FloraMacalania.BuiltData BuildLook(FloraMacalania.CrystalLook look) =>
+            FloraMacalania.ComputeData(FloraSet.Macalania, new[] { Plane(0, Width, 0, Width) }, Blue(), Field(), null, true, null, look);
+
+        [Test]
+        public void TheLookIsReadFromItsArgumentAndDefaultsToCurrent()
+        {
+            Assert.AreEqual(FloraMacalania.CrystalLook.Current, FloraMacalania.ParseLook(null));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Current, FloraMacalania.ParseLook("nonsense"));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Frost, FloraMacalania.ParseLook(" Frost "));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Rooted, FloraMacalania.ParseLook("rooted"));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Accents, FloraMacalania.ParseLook("ACCENTS"));
+        }
+
+        [Test]
+        public void FrostPlacesTheSamePiecesAsCurrent()
+        {
+            var a = BuildLook(FloraMacalania.CrystalLook.Current);
+            var b = BuildLook(FloraMacalania.CrystalLook.Frost);
+            Assert.AreEqual(a.AllItems.Count, b.AllItems.Count, "frost changes only how the pieces are drawn");
+            for (int i = 0; i < a.AllItems.Count; i++) Assert.AreEqual(a.AllItems[i].Position, b.AllItems[i].Position);
+        }
+
+        [Test]
+        public void RootedGrowsNoLeafCarpetAndFewerLargerClusters()
+        {
+            var cur = BuildLook(FloraMacalania.CrystalLook.Current);
+            var rooted = BuildLook(FloraMacalania.CrystalLook.Rooted);
+            Assert.AreEqual(0, rooted.KindCount[FloraMacalania.Cover], "no leaf carpet");
+            Assert.Greater(rooted.KindCount[FloraMacalania.Shard], 0);
+            Assert.Less(rooted.AllItems.Count, cur.AllItems.Count / 2, "far fewer pieces");
+            float MeanShard(FloraMacalania.BuiltData d) => d.AllItems.Where(i => i.Kind == FloraMacalania.Shard).Average(i => i.Scale);
+            Assert.Greater(MeanShard(rooted), MeanShard(cur) * 1.3f, "larger clusters");
+            Assert.IsTrue(rooted.AllItems.Where(i => i.Kind == FloraMacalania.Shard).All(i => i.Position.y < 0f),
+                "clusters are bedded into the ground, never standing on it");
+        }
+
+        [Test]
+        public void RootedClustersGatherInGroupsWithOpenGroundBetween()
+        {
+            var shards = BuildLook(FloraMacalania.CrystalLook.Rooted).AllItems.Where(i => i.Kind == FloraMacalania.Shard).ToList();
+            // 4 m cells over the far ground: many empty cells and some full ones (groups), not an even sprinkle
+            var cells = new Dictionary<(int, int), int>();
+            foreach (var s in shards.Where(s => s.Position.x > 120f))
+            {
+                var key = ((int)(s.Position.x / 40f), (int)(s.Position.z / 40f));
+                cells[key] = cells.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
+            int total = (int)((Width - 120f) / 40f) * (int)(Width / 40f);
+            Assert.Greater(total - cells.Count, total / 5, "open ground between the groups");
+            Assert.Greater(cells.Values.Max(), 3, "some cells hold a group");
+        }
+
+        [Test]
+        public void AccentsKeepTheRoomsOwnCrystalAndAddOnlySmallPieces()
+        {
+            var cur = BuildLook(FloraMacalania.CrystalLook.Current);
+            var acc = BuildLook(FloraMacalania.CrystalLook.Accents);
+            Assert.AreEqual(0, acc.KindCount[FloraMacalania.Cover]);
+            Assert.AreEqual(0, acc.KindCount[FloraMacalania.Spray]);
+            Assert.Greater(acc.KindCount[FloraMacalania.Flower] + acc.KindCount[FloraMacalania.Shard], 0);
+            Assert.Less(acc.AllItems.Count, cur.AllItems.Count / 4);
+            Assert.IsTrue(acc.AllItems.Where(i => i.Kind == FloraMacalania.Shard).All(i => i.Scale <= .85f), "accent shards are small");
+        }
     }
 }

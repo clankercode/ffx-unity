@@ -15,6 +15,7 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         _SkinMean("Texture mean colour", Vector) = (1,1,1,1)
         _SkinGlow("Texture glow colour", Vector) = (1,1,1,1)
         _Textured("Textured", Float) = 0
+        _CrystalLook("Look (0 windows, 1 frost, 2 rooted, 3 accents)", Float) = 0
         _FogEffect("Fog", Float) = 1
         _MaxDistance("Fade distance", Float) = 720
     }
@@ -28,6 +29,7 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
     float _MaxDistance;
     float4 _SkinMean, _SkinGlow;
     float _Textured;
+    float _CrystalLook;
 
     struct CrystalAttributes { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR; float2 uv : TEXCOORD0; };
     struct CrystalVaryings
@@ -101,6 +103,29 @@ Shader "Hidden/FFXU/Look/FloraCrystal"
         float through = shard ? (rim * .22 + glint * .8) : (rim * .34 + back * (.18 + .3 * weight) + glint * .55);
         through += i.c.b * (shard ? .25 : .45) * breath;
         float3 add = glowColour * here * through * level;
+        // Lane B532: the frosted looks (no texture). Each piece is smooth ice: its normal leans to the piece's own round
+        // shape (no flat paper facets). Ice takes its colour from its depth, so the body is the room's hue made deeper
+        // and more saturated at the root, rising to a pale lit tip that holds a little light; a soft rim of light runs
+        // round its edge where the eye looks through the thinnest ice. No speckle, no bands: there is no texture.
+        if (_CrystalLook > .5 && !mote)
+        {
+            float3 lumW = float3(.299, .587, .114);
+            float3 round = normalize(float3(lp.x, 0, lp.z) + float3(0, length(lp.xz) * .6 + 1e-3, 0));
+            float3 ns = normalize(lerp(n, round, .55));
+            float rise = shard ? saturate(i.p.y / 4.0) : saturate(weight);
+            rise = rise * rise * (3.0 - 2.0 * rise);
+            float3 hue = b.colour.rgb;
+            float3 deep = max(lerp(dot(hue, lumW).xxx, hue, 2.0), 0) * .5;
+            float3 glowHue = max(lerp(dot(_SkinGlow.rgb, lumW).xxx, _SkinGlow.rgb, 1.6), 0);
+            float3 tipColour = lerp(hue, max(glowHue, hue), .6);
+            float3 body = lerp(deep, tipColour, rise);
+            float softFacing = saturate(dot(ns, L) * .3 + .7);
+            shade = body * b.light.rgb * lerp(.8, 1.0, i.c.g) * softFacing;
+            float frostRim = pow(saturate(1 - abs(dot(ns, eye))), 2.2);
+            float sheen = pow(saturate(dot(reflect(eye, ns), L)), 16.0) * .35;
+            float held = rise * rise * .3 * breath;
+            add = tipColour * here * level * (frostRim * .7 + sheen + held + i.c.b * .2 * breath);
+        }
         if (mote) { shade = 0; add = b.colour.rgb * lerp(.22, .4, i.c.b * breath); }
 
         float2 uv = i.uv;
