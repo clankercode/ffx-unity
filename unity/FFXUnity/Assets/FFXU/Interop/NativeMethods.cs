@@ -166,6 +166,9 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_eval_write(IntPtr g, uint addr, [In] byte[] data, uint len);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_eval_write_result(IntPtr g, [Out] byte[] buf, uint cap);
 #endif
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -428,10 +428,11 @@ namespace FFXU.Interop
         /// <summary>
         /// Lua-eval memory (lane B530, dev builds only through the one-shot native enable at
         /// start): typed reads copy from the host arena; writes queue on the game thread at
-        /// its frame boundary and land in <see cref="RequestResults"/>. Release builds (or a
-        /// game started without the enable) refuse without touching native memory paths:
-        /// reads return 0 bytes, writes return false. These are the native half of
-        /// <c>ffxu.dev.*</c>; the C# boundary rule lives in <c>EvalMemory</c>.
+        /// its frame boundary and their outcome comes from <see cref="EvalWriteResult"/>, never
+        /// from <see cref="RequestResults"/> (those answers belong to their own request). Release
+        /// builds (or a game started without the enable) refuse without touching native memory
+        /// paths: reads return 0 bytes, writes return false, the outcome is empty. These are the
+        /// native half of <c>ffxu.dev.*</c>; the C# boundary rule lives in <c>EvalMemory</c>.
         /// </summary>
         public int EvalRead(uint addr, byte[] buf)
         {
@@ -439,6 +440,7 @@ namespace FFXU.Interop
             return 0;
 #else
             if (_game == IntPtr.Zero || !_allowDevEval || buf == null || buf.Length == 0) return 0;
+            // A range native refuses (not mapped, outside the game image) comes back as -1, the reason in LastError.
             try { return ffxu_eval_read(_game, addr, buf, (uint)buf.Length); }
             catch (EntryPointNotFoundException) { return 0; }
 #endif
@@ -452,6 +454,22 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero || !_allowDevEval || data == null || data.Length == 0 || data.Length > 4096) return false;
             try { return ffxu_eval_write(_game, addr, data, (uint)data.Length) != 0; }
             catch (EntryPointNotFoundException) { return false; }
+#endif
+        }
+
+        /// <summary>Lane B530: the outcome of the last <see cref="EvalWrite"/> once the game thread reached its
+        /// frame boundary ("eval write: N bytes @0x... old=... new=..." or "eval write refused: ..."), or an empty
+        /// string until then. The eval session reads it while a write call waits for its outcome; <see cref="RequestResults"/> is
+        /// not involved.
+        /// Native hands it over only whole: a longer outcome stays for the second call <see cref="ReadText"/> makes.</summary>
+        public string EvalWriteResult()
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            return "";
+#else
+            if (_game == IntPtr.Zero || !_allowDevEval) return "";
+            try { return ReadText((b, n) => ffxu_eval_write_result(_game, b, n)); }
+            catch (EntryPointNotFoundException) { return ""; }
 #endif
         }
 
