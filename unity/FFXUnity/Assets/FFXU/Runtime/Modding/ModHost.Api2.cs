@@ -133,7 +133,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table", "flow" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -375,7 +375,7 @@ namespace FFXU.Modding
                 ReadItem(m, w, item, it.Table, i + 1);
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
                     || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards
-                    || item.Kind == ModItemKind.Table;
+                    || item.Kind == ModItemKind.Table || item.Kind == ModItemKind.Flow;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
@@ -400,6 +400,8 @@ namespace FFXU.Modding
             var kind = (ModItemKind)k;
             if (kind == ModItemKind.Table && m.Manifest.Api < 35)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
+            if (kind == ModItemKind.Flow && m.Manifest.Api < 48)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 48 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
@@ -463,6 +465,10 @@ namespace FFXU.Modding
                     break;
                 case ModItemKind.Table:
                     changed |= ReadTableItem(m, item, t, where);
+                    break;
+                case ModItemKind.Flow:
+                    changed |= ReadFlowItem(m, item, t, where);
+                    handler = item.Handler;
                     break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
@@ -596,6 +602,14 @@ namespace FFXU.Modding
                         break;
                     }
                     case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
+                    case ModItemKind.Flow:
+                    {
+                        // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
+                        var holder = new Table(null);
+                        holder.Set(2, value);
+                        changed = ReadFlowItem(m, item, holder, where);
+                        break;
+                    }
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
@@ -684,7 +698,12 @@ namespace FFXU.Modding
             string refused = _services.BindKey(m.Id, m.Name, name, key, label);
             if (refused != null) return DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
             if (!m.Keys.Contains(name)) m.Keys.Add(name);
-            return DynValue.True;
+            // B464 review: and the key that was bound, by its Input System name (the name a window's on_key gets).
+            // The player's own key from settings.toml replaces the one asked for, so a mod with more than one
+            // choice for a key (the first is FFXU's) cannot know what it has unless the host says.
+            var bound = FFXU.Runtime.ModKeys.Parse(key);
+            return DynValue.NewTuple(DynValue.True,
+                DynValue.NewString(bound == UnityEngine.InputSystem.Key.None ? key : bound.ToString()));
         }
 
         // ---- ffxu.state, API 2 ----------------------------------------------------------------------------------------
