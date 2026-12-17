@@ -360,13 +360,15 @@ xboss_busy() {
 # the result lines of a run for a check's summary: those of its player log and of its xleft output, each cut and capped
 # (|| true: no match, or head closing the pipe, must not end the check under set -e)
 check_result_lines() {   # <player log> <xleft output>
-    grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx selftest [A-Za-z0-9_-]+: (PASS|FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
+    grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx selftest [A-Za-z0-9_-]+: (PASS|FAIL)([^A-Za-z0-9_]|$)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
         "$@" 2>/dev/null | cut -c1-400 | head -20 || true
 }
 # a run's verdict line: the standard `ffx selftest: PASS|FAIL (...)` or a named one, `ffx selftest NAME: PASS|FAIL (...)`
-# (SaveEditorAttributesSelfTest logs the named form; lane B500)
+# (SaveEditorAttributesSelfTest logs the named form; lane B500). The verdict word stands alone, as the player's own rule
+# has it (MovieView.IsFailVerdict): the next character is no letter, digit or underscore. A detail line that only begins
+# with one (`...: PASSING 3 of 9 steps`, `...: FAILED at step 3`) is none (review of B500).
 check_has_verdict() {   # <player log> <PASS|FAIL>
-    grep -a -q -E "^ffx selftest(: | [A-Za-z0-9_-]+: )$2" "${1:-/dev/null}" 2>/dev/null
+    grep -a -q -E "^ffx selftest(: | [A-Za-z0-9_-]+: )$2([^A-Za-z0-9_]|$)" "${1:-/dev/null}" 2>/dev/null
 }
 # A check's final state (lane B500), in one place: $keep/NAME.state holds "STATE|short reason" (PASS|, FAIL| or
 # WARN|why). run_check writes it once the check's verdict (menu_open_verdict or a later one) is in; the summary's
@@ -399,11 +401,11 @@ check_table_result() {   # <name>
             if [[ -n $reason ]]; then
                 printf 'FAIL (%s)\n' "$reason"
             else
-                line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: )FAIL' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
+                line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: )FAIL([^A-Za-z0-9_]|$)' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
                 printf '%s\n' "${line:-FAIL (no result line)}"
             fi ;;
         *)
-            line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: (PASS|FAIL))' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
+            line=$(grep -a -m1 -h -E '^ffx selftest(: | [A-Za-z0-9_-]+: (PASS|FAIL)([^A-Za-z0-9_]|$))' "$keep/$name.log" 2>/dev/null | cut -c1-160 || true)
             printf '%s\n' "${line:-no result line}" ;;
     esac
 }
@@ -460,8 +462,9 @@ menu_open_verdict() {   # <host> <player log> <xleft output> <run folder> <synce
             fi
             printf -- '-- menu-open: confirm on x-left --exclusive: exit %s after %ss (%s)\n' "$crc" $((SECONDS - ct)) "${clog:-no log}" >> "$summary"
             check_result_lines "${clog:-/dev/null}" "$cout" >> "$summary"
-            # exit 0 alone isn't a pass (as for every check), and neither is a PASS over a repeated exception
-            if [[ $crc == 0 && -n $clog ]] && grep -a -q '^ffx selftest: PASS' "$clog" && ! grep -a -q '^ffx selftest: FAIL' "$clog"; then
+            # exit 0 alone isn't a pass (as for every check: the same verdict rule, check_has_verdict), and neither is a
+            # PASS over a repeated exception
+            if [[ $crc == 0 && -n $clog ]] && check_has_verdict "$clog" PASS && ! check_has_verdict "$clog" FAIL; then
                 python3 -I tools/log-scan.py --quiet "$clog" > "$keep/menu-open.confirm.scan" 2>&1 || scan_rc=$?
                 cut -c1-400 "$keep/menu-open.confirm.scan" 2>/dev/null | head -8 >> "$summary" || true
                 passed=1
