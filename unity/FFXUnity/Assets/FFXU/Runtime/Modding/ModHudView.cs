@@ -106,6 +106,12 @@ namespace FFXU.Modding
             // placed on
             internal string PreparedSrc, PreparedFont;
             internal bool PreparedUpper, PreparedDrawn;
+            // Lane B521 (items 2, 6): the count a count-watermark was prepared for; the warm text's flag.
+            internal int PreparedCount = int.MinValue;
+            internal bool WarmDone;
+            internal int WarmGen;
+            internal string WarmDoneFont, WarmDoneText;
+            internal bool WarmDoneCount;
             internal int WmPlacedTick = -1;
             // Lane B494 (its review): the pooled label made for this word by its preparation, which its draws take
             internal PooledLabel PreparedLabel;
@@ -297,16 +303,23 @@ namespace FFXU.Modding
 
         public ModHudView(ModHost host) => _host = host;
 
-        private bool Attach()
+        // Lane B521 (item 1): Attach split so a test can re-attach. FindHudRoot finds the live document's safe area;
+        // BuildLayers builds the view's layers on a root.
+        private bool FindHudRoot(out VisualElement root, out VisualElement safeArea)
         {
-            if (_rootLayer != null && _rootLayer.panel != null) return true;
-            if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
-            if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) < 0) return false;
+            root = null; safeArea = null;
+            if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } r) return false;
+            if (ui.SafeArea is not { } sa || r.IndexOf(sa) < 0) return false;
+            root = r; safeArea = sa;
+            return true;
+        }
+
+        private void BuildLayers(VisualElement parent)
+        {
+            _rootLayer?.RemoveFromHierarchy();
             _rootLayer = new VisualElement { name = "mod-hud-root", pickingMode = PickingMode.Ignore };
             _rootLayer.style.position = Position.Absolute;
             _rootLayer.style.left = 0; _rootLayer.style.top = 0; _rootLayer.style.right = 0; _rootLayer.style.bottom = 0;
-            UiOrder.AddUnderGameUi(root, _rootLayer);
-            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
             _canvas = new HudMeshCanvas();
             _rootLayer.Add(_canvas);
             _underLabelLayer = new VisualElement { name = "mod-hud-under-labels", pickingMode = PickingMode.Ignore };
@@ -320,6 +333,7 @@ namespace FFXU.Modding
             _rootLayer.Add(_labelLayer);
             _frontCanvas = new HudOverlayCanvas();
             _rootLayer.Add(_frontCanvas);
+            if (parent != null) parent.Add(_rootLayer);
             _labels.Clear();
             _underLabels.Clear();
             // Lane B494 (its review): the pools are new, so no word has a prepared label any more: each is prepared
@@ -330,6 +344,23 @@ namespace FFXU.Modding
                 pair.Value.PreparedSrc = null;
             }
             _hudVersion = -1;
+        }
+
+        private bool Attach()
+        {
+            if (_rootLayer != null && _rootLayer.panel != null) return true;
+            if (!FindHudRoot(out var root, out _)) return false;
+            BuildLayers(null);
+            UiOrder.AddUnderGameUi(root, _rootLayer);
+            _overResults = false; // lane B478: a layer built here is under the game's UI; a word still playing asks for the results again
+            return true;
+        }
+
+        /// <summary>Lane B521 (item 1): rebuilds the view's layers the way Attach does, for an EditMode test of a re-attach.</summary>
+        public bool ReattachForTest()
+        {
+            BuildLayers(null);
+            _overResults = false;
             return true;
         }
 
@@ -3310,18 +3341,8 @@ namespace FFXU.Modding
         /// <summary>EditMode-safe attachment to a synthetic root VisualElement without needing a UIDocument.</summary>
         public void AttachForTest(VisualElement root, float canvasW, float canvasH)
         {
-            Dispose();
-            _rootLayer = new VisualElement { name = "mod-hud-root-test", pickingMode = PickingMode.Ignore };
-            _canvas = new HudMeshCanvas();
-            _rootLayer.Add(_canvas);
-            _underLabelLayer = new VisualElement { name = "mod-hud-under-labels-test", pickingMode = PickingMode.Ignore };
-            _rootLayer.Add(_underLabelLayer);
-            AttachBadgeLayer();
-            _labelLayer = new VisualElement { name = "mod-hud-labels-test", pickingMode = PickingMode.Ignore };
-            _rootLayer.Add(_labelLayer);
-            _frontCanvas = new HudOverlayCanvas();
-            _rootLayer.Add(_frontCanvas);
-            root?.Add(_rootLayer);
+            BuildLayers(root);
+            _overResults = false;
             _canvasW = canvasW;
             _canvasH = canvasH;
             _hudVersion = -1;

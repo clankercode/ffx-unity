@@ -2559,7 +2559,7 @@ ffxu.draw.text('wm2', { group = 'g2', text = 'Final Form', font = 'cinzel', size
 
         // A watermark that counts (use_count = true) draws a number, never its text. The preparation drew a label for
         // that text: a frame of the blur's first draw and a label nothing draws. The digits a count draws are warmed
-        // all the same; the count's own label is left to its first draw.
+        // all the same; lane B521 (item 2) prepares the count's own label for its number.
         [Test]
         public void ACountWatermarkIsNotPreparedAsItsTextButItsDigitsAreWarmed()
         {
@@ -2579,10 +2579,22 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
             Assert.That(wm.UseCount, Is.True, "the test mod's text counts");
 
             double t = 1.0;
-            TickFrames(view, ref t, 60, canvasW, canvasH);
+            VisualElement countBox = null;
+            for (int f = 0; f < 120 && countBox == null; f++)
+            {
+                t += 1.0 / 60.0;
+                view.TickDrawForTest(t, canvasW, canvasH);
+                if (view.WatermarkLabelsPrepared == 1)
+                {
+                    Assert.That(view.TryGetActiveLabelForTest("HP", true, out _, out _, out _), Is.False, "never for its text");
+                    Assert.That(view.TryGetActiveLabelForTest("24,000", true, out _, out _, out countBox), Is.True, "for its count");
+                }
+            }
             Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "0123456789,"), Is.True, "the digits a count draws are warm");
-            Assert.That(view.WatermarkLabelsPrepared, Is.Zero, "no label is prepared for text that is never drawn");
-            Assert.That(view.WatermarkLabelsMade, Is.Zero, "and none is made while the count is not shown");
+            // Lane B521 (item 2): the count's own label is prepared for the number it draws, never for its text.
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "the count's label is prepared once, unseen");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "on a label of its own");
+            Assert.That(countBox, Is.Not.Null, "prepared on its frame, and put away after");
             view.Dispose();
         }
 
@@ -2915,6 +2927,195 @@ end)";
                 AssertWatermarkFilter(ovBox, 30f * s, false, "OVERKILL letter on a reused watermark label" + at);
                 view.Dispose();
             }
+        }
+
+        // ---- Lane B521 (watermark-nits): the B494 review's follow-ups 1-6 -------------------------------------------
+
+        // Item 1: after the player's layers are rebuilt (Attach again), a word is prepared again before it next shows,
+        // on a label of the new layers. The player's Attach is split so a test can re-attach: FindHudRoot finds the
+        // live document's safe area, BuildLayers builds the view's layers on a root.
+        [Test]
+        public void AReattachedViewPreparesItsWatermarksAgain()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-warm", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-warm").Running, Is.True, host.Find("wm-warm").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Opacity = 0f; // declared with the battle; shown later
+            double t = 1.0;
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "prepared on the first layers");
+            int made = view.WatermarkLabelsMade;
+            Assert.That(made, Is.EqualTo(1));
+
+            // The player's layer is rebuilt (the UI document came back): the word's prepared label is gone with the old
+            // layers, so it is prepared again, on a label of the new ones.
+            Assert.That(view.ReattachForTest(), Is.True, "the re-attach builds the layers again");
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(2), "prepared again after the re-attach");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "on a label of the new layers");
+
+            // Shown: its first draw takes that label and makes nothing.
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("Final Form", out _), Is.True, "the watermark is drawn");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(made + 1), "no first draw made a label");
+            view.Dispose();
+        }
+
+        // Item 2: a watermark that counts gets a prepared label too, for the number it draws ("24,000"), never for its
+        // text. Its digits are already warm (WarmCountChars).
+        [Test]
+        public void ACountWatermarkGetsItsCountLabelPrepared()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-count", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
+ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
+");
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-count").Running, Is.True, host.Find("wm-count").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            Assert.That(wm.UseCount, Is.True, "the test mod's text counts");
+
+            double t = 1.0;
+            VisualElement box = null;
+            for (int f = 0; f < 120 && box == null; f++)
+            {
+                t += 1.0 / 60.0;
+                view.TickDrawForTest(t, 1280f, 720f);
+                if (view.WatermarkLabelsPrepared == 1)
+                {
+                    Assert.That(view.TryGetActiveLabelForTest("HP", true, out _, out _, out _), Is.False, "never for its text");
+                    Assert.That(view.TryGetActiveLabelForTest("24,000", true, out _, out _, out box), Is.True, "for its count");
+                }
+            }
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "the count's label is prepared once, unseen");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "on a label of its own");
+            Assert.That(box, Is.Not.Null, "the label the preparation drew once");
+            Assert.That(box.style.opacity.value, Is.EqualTo(ModHudView.WatermarkPrepareOpacity).Within(1e-6),
+                "drawn at the prepare opacity");
+
+            // Shown: its first draw takes that label and makes nothing.
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("24,000", out _), Is.True, "the count is drawn");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "no first draw made a label");
+            view.Dispose();
+        }
+
+        // Item 4: a watermark with a suffix is drawn left of its suffix; its preparation must place it there too, so
+        // the first real draw does not move it.
+        [Test]
+        public void AWatermarkWithASuffixIsPreparedWhereItIsDrawn()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-suffix", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
+ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size = 54, letter_spacing = 14, align = 'center', watermark = true, visible = true, opacity = 0 })
+");
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-suffix").Running, Is.True, host.Find("wm-suffix").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Suffix = " / 33,000";
+            wm.SuffixSize = 30f;
+
+            double t = 1.0;
+            VisualElement box = null;
+            for (int f = 0; f < 120 && box == null; f++)
+            {
+                t += 1.0 / 60.0;
+                view.TickDrawForTest(t, 1280f, 720f);
+                if (view.WatermarkLabelsPrepared == 1)
+                    Assert.That(view.TryGetActiveLabelForTest("Final Form", true, out _, out _, out box), Is.True, "a prepared label");
+            }
+            Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(1), "prepared once");
+            Assert.That(box, Is.Not.Null);
+            float prepTx = box.style.translate.value.x.value;
+
+            // Shown: the first real draw puts the label where the preparation did.
+            wm.Opacity = 0.28f;
+            TickFrames(view, ref t, 1, 1280f, 720f);
+            Assert.That(view.TryGetActiveLabelForTest("Final Form", true, out _, out _, out var drawn), Is.True, "the watermark is drawn");
+            float drawTx = drawn.style.translate.value.x.value;
+            Assert.That(drawTx, Is.EqualTo(prepTx).Within(0.01f), "the first real draw does not move the label");
+            Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), "no first draw made a label");
+            view.Dispose();
+        }
+
+        // Item 3: the probes and the per-watermark log lines are diagnostics; off by default, behind --watermark-probe.
+        [Test]
+        public void TheWatermarkProbesExistOnlyWhenAskedFor()
+        {
+            Assert.That(ModHudView.WatermarkProbeFlag, Is.EqualTo("watermark-probe"));
+            Assert.That(ModHudView.WatermarkProbeEnabled, Is.False, "off by default: no recorders, no log lines in the player");
+            Assert.That(ModHudView.WatermarkProbeEnabledForTest(true), Is.True, "on with the flag");
+            Assert.That(ModHudView.WatermarkProbeEnabledForTest(false), Is.False, "off without it");
+        }
+
+        // Item 5: the gate's patience is bounded by frames since a word first asked, even if it asks on and off in a
+        // game that never has three quiet frames.
+        [Test]
+        public void TheGatesPatienceIsBoundedSinceTheFirstAsk()
+        {
+            const double slow = 33.3; // a 30 fps game is never quiet
+            var gate = new WatermarkPrepareGate();
+            for (int i = 0; i < WatermarkPrepareGate.QuietFrames; i++) gate.Note(slow, waiting: false);
+            gate.Arm(); // a word asks
+            Assert.That(gate.Waited, Is.EqualTo(0));
+            for (int i = 0; i < WatermarkPrepareGate.PatienceFrames; i++)
+            {
+                // It asks on and off: every other frame nobody waits. The bound still runs from its first ask.
+                gate.Note(slow, waiting: i % 2 == 0);
+                if (i < WatermarkPrepareGate.PatienceFrames - 1)
+                    Assert.That(gate.Open, Is.False, $"still waiting on frame {i}");
+                gate.Arm(); // the word asks again, as PrepareWatermarkLabel does each frame it waits
+            }
+            Assert.That(gate.Open, Is.True, "open once the frames since the first ask reach the bound, though it asked only half the frames");
+            Assert.That(gate.Waited, Is.Zero, "nobody waits on the last frame; the bound is on the age, not the asking count");
+        }
+
+        // Item 6: once a text is warm, the per-frame scan of it stops: a warm text's frame asks for no table lookup.
+        // (Asserted through the view's per-text warm flag.)
+        [Test]
+        public void AWarmWatermarkTextIsNotScannedAgain()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-warm", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-warm").Running, Is.True, host.Find("wm-warm").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Visible = false; // declared, not drawn
+
+            double t = 1.0;
+            TickFrames(view, ref t, 60, 1280f, 720f);
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL FORM"), Is.True, "the word is warm");
+            Assert.That(view.WatermarkWarmScansForTest, Is.GreaterThan(0L), "the scan ran while warming");
+            long scans = view.WatermarkWarmScansForTest;
+            TickFrames(view, ref t, 120, 1280f, 720f);
+            Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "a warm text is not scanned again");
+
+            // A new text on the same font is scanned until warm, then not again.
+            wm.Text = "Final Shape";
+            TickFrames(view, ref t, 120, 1280f, 720f);
+            Assert.That(ModFontRegistry.WatermarkHasCharacters("cinzel", "FINAL SHAPE"), Is.True, "the new text is warm");
+            scans = view.WatermarkWarmScansForTest;
+            TickFrames(view, ref t, 120, 1280f, 720f);
+            Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "and then not again");
+            view.Dispose();
         }
 
         // ---- 13. Lane B429: long plate names squeeze, then the plate widens; never an ellipsis ---------------------
