@@ -63,7 +63,13 @@ namespace FFXU.Modding
             for (int area = 0; area < now.Length && area < pushed.Length; area++)
             {
                 string name = now[area] ?? "";
-                if (name.Length == 0) continue; // no keeper screen: the key stays nil
+                if (name.Length == 0)
+                {
+                    if (string.IsNullOrEmpty(pushed[area])) continue; // no keeper screen: the key stays nil
+                    pushed[area] = ""; // a name that went away (an unnamed area in this language) clears, never goes stale
+                    t.Set(area, DynValue.Nil);
+                    continue;
+                }
                 if (!all && pushed[area] == name) continue;
                 pushed[area] = name;
                 t.Set(area, DynValue.NewString(name));

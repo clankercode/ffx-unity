@@ -659,6 +659,13 @@ namespace FFXU.Tests
             Assert.That(_services.Logs("old44"), Does.Contain("nil"), "a mod at API 44 has no area names");
             Assert.That(OwnLogs(_services, "new50"),
                 Does.Contain("true | nil | nil | Kilika | false"), "keyed by area id, nil where the keeper has no screen, read-only");
+
+            // a name that goes away (a language whose keeper screens do not name that area) clears its key
+            _state.ArenaAreaNames[3] = "";
+            _state.ArenaAreaNamesVersion++;
+            host.Fire(ModEvent.Update);
+            Assert.That(OwnLogs(_services, "new50"),
+                Does.Contain("true | nil | nil | nil | false"), "the cleared area reads nil again, never the old label");
             host.UnloadAll();
         }
     }

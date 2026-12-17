@@ -246,6 +246,10 @@ namespace FFXU.Modding
         /// </summary>
         public bool ArenaRegionKnown;
         public int ArenaRegionArea, ArenaRegionVersion;
+        /// <summary>The map number the game's encounter lookup rolls by in this room (the later map in g_SaveData;
+        /// review B506 over lane B535), once read; 0 while it was not read yet (not in the field, or no mod asks for
+        /// API 41). Never the event map, which keys fields the game does not roll in this room.</summary>
+        public int ArenaJumpMap;
         public readonly List<int> ArenaRegionRows = new List<int>();
         public readonly List<string> ArenaRegionNames = new List<string>();
         /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>
