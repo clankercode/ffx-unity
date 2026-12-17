@@ -204,23 +204,32 @@ namespace FFXU.Tests
         {
             var host = LoadCompletionist(out var mod, out var svc);
             svc.NavActive = true;
-            // Kimahri's weapon and crest are on Mt. Gagazet (list row 22), his sigil in the desert (row 18)
-            svc.SetNav(22, 24, 14, 278);
+            // Kimahri's weapon is in the Thunder Plains (list row 15), his crest on Mt. Gagazet (row 22)
+            svc.SetNav(15, 24, 9, 263);
             EnterNavMap(host);
-            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
             Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the weapon's row");
 
+            svc.SetNav(22, 24, 14, 278);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Mt. Gagazet"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the crest's row, through also");
+
+            // the desert (row 18): none of Kimahri's or Lulu's pieces, but Rikku's crest and sigil
             svc.SetNav(18, 24, 11, 216);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Bikanel Island"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Kimahri"), "the sigil's row, through also");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Rikku"), "the crest's and the sigil's row");
 
-            // the Thunder Plains (row 15): none of Kimahri's pieces, but one of Lulu's
+            // the storm plains again: Lulu's sigil's row, through also; her weapon's own row is Baaj (row 1)
             svc.SetNav(15, 24, 9, 263);
             host.Fire(ModEvent.Update);
-            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Thunder Plains"));
-            Assert.That(Texts(mod.OpenWindows[0]), Does.Not.Contain("Kimahri"));
             Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the sigil's row, through also");
+            svc.SetNav(1, 24, 1, 321);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Baaj Temple"));
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("· Lulu"), "the weapon's row");
         }
 
         /// <summary>The groups whose state is more than their members say it in a note row: Penance is the save's

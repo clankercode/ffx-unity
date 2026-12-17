@@ -267,21 +267,22 @@ namespace FFXU.Tests
         [Test]
         public void Api49CelestialPiecesAndDarkAeonsSitUnderTheRightRows()
         {
-            // The lane's tables were written from memory: two celestial weapons sat under rows none of their pieces
-            // lies in, each weapon had one row only (a crest or sigil in another region was never listed there), and
-            // Dark Shiva and Anima were fought on Mt. Gagazet. The reviewed lists, pinned here: each weapon's own row,
-            // then the rows its crest and sigil lie in; and where each Dark Aeon is fought (the cavern and Remiem
-            // Temple are reached from the Calm Lands).
+            // The lane's tables gave each celestial weapon one row (its crest's, and Yuna's the wrong one), so a
+            // weapon or sigil kept in another region was never listed there, and Dark Shiva was fought on Mt.
+            // Gagazet. The reviewed lists, from ff33's playthrough notes, pinned here: each weapon's own row, then
+            // the rows its crest and sigil lie in; and where each Dark Aeon is fought (the cavern is reached from
+            // the Calm Lands).
             string[,] weapons =
             {
                 { "tidus", "calm", "zanarkand" }, { "yuna", "calm", "besaid" }, { "rikku", "mushroom", "bikanel" },
-                { "kimahri", "gagazet", "bikanel" }, { "auron", "calm", "miihen" },
-                { "lulu", "baaj", "gagazet,thunder" }, { "wakka", "luca", "" },
+                { "kimahri", "thunder", "gagazet,macalania" }, { "auron", "calm", "miihen" },
+                { "lulu", "baaj", "guadosalam,thunder" }, { "wakka", "luca", "" },
             };
             string[,] dark =
             {
-                { "valefor", "besaid" }, { "ifrit", "bikanel" }, { "ixion", "thunder" }, { "shiva", "calm" },
-                { "bahamut", "zanarkand" }, { "yojimbo", "calm" }, { "anima", "baaj" }, { "magus_sisters", "calm" },
+                { "valefor", "besaid" }, { "ifrit", "bikanel" }, { "ixion", "thunder" }, { "shiva", "macalania" },
+                { "bahamut", "zanarkand" }, { "yojimbo", "calm" }, { "anima", "gagazet" },
+                { "magus_sisters", "mushroom" },
             };
 
             Write("p49", @"

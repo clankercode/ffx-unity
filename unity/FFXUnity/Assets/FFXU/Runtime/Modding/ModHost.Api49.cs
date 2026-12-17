@@ -112,23 +112,26 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B400: where each celestial weapon's pieces lie, as NavMap rows: the weapon's row first (it is the
         /// member's <c>region</c>), then in <c>also</c> the rows its crest and sigil lie in when they differ. The
-        /// lane's table was written from memory (two weapons under rows none of their pieces lies in), so the NavMap
-        /// card sent players to rows with nothing of theirs.
+        /// lane's table gave each weapon one row, its crest's, and Yuna's the wrong one, so the NavMap card never
+        /// listed a weapon or a sigil kept in another region. The rows follow ff33's playthrough notes (its players
+        /// found each piece), not memory.
         /// </summary>
         private static readonly (string Id, string[] Spots)[] Celestials =
         {
             // the weapon and the sigil: the gorge and the chocobo race; the crest: Zanarkand Dome
             ("tidus", new[] { "calm", "zanarkand" }),
-            // the weapon: the gorge's floor; the crest and the sigil: Besaid's shore and falls
+            // the weapon: by the arena; the crest: Besaid's shore; the sigil: the summoner's last duel at Remiem
             ("yuna", new[] { "calm", "besaid" }),
             // the weapon: the ravine an airship password opens; the crest and the sigil: the desert
             ("rikku", new[] { "mushroom", "bikanel" }),
-            // the weapon and the crest: the mountain; the sigil: the desert's cactuar game
-            ("kimahri", new[] { "gagazet", "bikanel" }),
-            // the weapon and the sigil: the Cavern of the Stolen Fayth; the crest: the old road
+            // the weapon: the storm plains' tower the stone spirits lead to; the crest: the mountain; the sigil:
+            // the woods' butterfly hunt
+            ("kimahri", new[] { "thunder", "gagazet", "macalania" }),
+            // the weapon: the gorge's floor (the sword is shown at a statue on the old road); the crest: the old
+            // road's south; the sigil: the arena's tenth creation
             ("auron", new[] { "calm", "miihen" }),
-            // the weapon: the fayths' hall; the crest: the mountain cave; the sigil: the storm's bolts
-            ("lulu", new[] { "baaj", "gagazet", "thunder" }),
+            // the weapon: the fayths' hall at Baaj; the crest: the Farplane; the sigil: the storm's bolts
+            ("lulu", new[] { "baaj", "guadosalam", "thunder" }),
             // the weapon, the crest and the sigil: the stadium and its league
             ("wakka", new[] { "luca" }),
         };
@@ -146,12 +149,14 @@ namespace FFXU.Modding
             ("bahamut", "bevelle"), ("anima", "baaj"), ("yojimbo", "calm"), ("magus_sisters", "calm"),
         };
 
-        // Where each is fought. The cavern and Remiem Temple have no row of their own: the player flies to the Calm
-        // Lands for both. (The lane's table fought Shiva and Anima on Mt. Gagazet.)
+        // Where each is fought, from ff33's playthrough notes and the guides they cite: the village gate, the
+        // desert, the north of the storm plains, the temple's approach, the dome, the cavern's end, the mountain
+        // gate's trial again, the old road's entrance. The cavern has no row of its own: the player flies to the
+        // Calm Lands for it. (The lane's table fought Shiva on Mt. Gagazet.)
         private static readonly (string Id, string Region)[] DarkAeons =
         {
-            ("valefor", "besaid"), ("ifrit", "bikanel"), ("ixion", "thunder"), ("shiva", "calm"),
-            ("bahamut", "zanarkand"), ("yojimbo", "calm"), ("anima", "baaj"), ("magus_sisters", "calm"),
+            ("valefor", "besaid"), ("ifrit", "bikanel"), ("ixion", "thunder"), ("shiva", "macalania"),
+            ("bahamut", "zanarkand"), ("yojimbo", "calm"), ("anima", "gagazet"), ("magus_sisters", "mushroom"),
         };
 
         private static readonly (string Id, string Region)[] Cloisters =
