@@ -111,6 +111,17 @@ namespace FFXU.Tests
                 Assert.That(CameraModes.PauseKeyCounts(mode), Is.False, mode.ToString());
         }
 
+        /// <summary>Lane B520 item 2: while Free is drawn the pause key is withheld from the game in the field and in
+        /// a battle (with its controls on or off), so a press never reaches both; elsewhere it is the game's.</summary>
+        [Test]
+        public void ThePauseKeyIsWithheldOnlyWhileFreeIsDrawn()
+        {
+            Assert.That(CameraModes.WithholdsPauseKey(CameraMode.Free), Is.True, "Free drawn: P is FFXU's alone");
+            foreach (var mode in new[] { CameraMode.Game, CameraMode.Third, CameraMode.First })
+                Assert.That(CameraModes.WithholdsPauseKey(mode), Is.False, mode.ToString());
+            Assert.That(FfxuKeys.Withheld(Key.P), Is.False, "P is not withheld outright: outside Free it belongs to the game");
+        }
+
         /// <summary>The owner's rule (2026-12-17): F pauses in the field, as P would; in a battle it doesn't.</summary>
         [Test]
         public void FPausesInTheFieldButNotInABattle()

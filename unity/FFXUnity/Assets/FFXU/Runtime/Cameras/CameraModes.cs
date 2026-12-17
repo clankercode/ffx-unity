@@ -372,6 +372,8 @@ namespace FFXU.Runtime.Cameras
             // (the field's Free and the battle's are entered apart: F holds the field, never a battle)
             if (effective != _was || effective == CameraMode.Free && _battleFree != _enteredBattleFree) { Leave(effective); Enter(effective, wasBypass); }
             Drawn = effective;
+            // lane B520 item 2: the pause key is FFXU's alone while Free is drawn (the next Poll withholds it)
+            if (WithholdsPauseKey(Drawn)) GameInput.WithholdPauseKeyNow();
             // lane B497: P (as bound) holds the game in Free (field or battle) and lets it run on
             if (PauseKeyCounts(Drawn) && KeyWentDown(FfxuAction.PauseGame) && HasInput(host)
                 && FfxuKeys.PressedFree(host, FfxuAction.PauseGame))
@@ -394,6 +396,11 @@ namespace FFXU.Runtime.Cameras
         /// <summary>P (as bound) counts only while Free is drawn: the field's Free or a battle's free camera (the
         /// owner, 2026-12-17: P pauses and resumes in both).</summary>
         internal static bool PauseKeyCounts(CameraMode drawn) => drawn == CameraMode.Free;
+
+        /// <summary>Lane B520 item 2: while Free is drawn (field or battle, controls on or off) the pause key is
+        /// withheld from the game, so a press reaches FFXU's pause or the game's action, never both. The cameras
+        /// ask after Poll (their Update), so the next Poll withholds a still-held key until let go.</summary>
+        internal static bool WithholdsPauseKey(CameraMode drawn) => PauseKeyCounts(drawn);
 
         /// <summary>
         /// Whether F turning Free on also pauses the game (the owner, 2026-12-17): in the field yes, as P would; in a
