@@ -104,5 +104,36 @@ Shader "FFXU/Rooms3D/Floor"
             }
             ENDHLSL
         }
+        Pass
+        {
+            // lane B514: drawn only by RoomUnderFloor into its private texture (its tag is in none of the pipeline's
+            // lists): the floor's eye depth, nearest kept. Characters and cloth behind it are not drawn (ClassicSurface).
+            // The whole floor counts, skirt included, inside the painting's bounds.
+            Name "UnderFloorDepth"
+            Tags { "LightMode"="FFXU_UnderFloorDepth" }
+            ZTest Always
+            ZWrite Off
+            Cull Off
+            Blend One One
+            BlendOp Min
+            ColorMask R
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            CBUFFER_START(UnityPerMaterial)
+            float _FloorPull, _FloorLit, _DepthCut;
+            CBUFFER_END
+            #include "RoomFloorCommon.hlsl"
+            float Frag(V i) : SV_Target
+            {
+                InPainting(i);
+                // the fading outer ring is where the walk mesh's edge is not sure: only its inner part hides
+                clip(i.edgeAlpha - .5);
+                return -TransformWorldToView(i.world).z;
+            }
+            ENDHLSL
+        }
     }
 }

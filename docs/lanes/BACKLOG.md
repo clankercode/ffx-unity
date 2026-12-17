@@ -1,5 +1,36 @@
 
 
+## B514 walk-model-yuna: LANDED 2567e6dbf (lane af0fea199)
+Owner reports (build 229): Yuna as the walking model walked with Tidus's gait and idle legs, her hair didn't move with
+the wedding skin, and her dress went through the floor in 2D rooms. A walking model now plays its own character's
+walk, run and turn moves when it has them (party c001-c007; Rikku has no turns, so she keeps the retarget), else the
+leader's motion through the retarget rig; hair springs on every model with hair; cloth chains feel the body's motion
+(body damping, air drag, origin-speed cap), so skirts and belts trail when running; a floor pass hides the parts below
+a rebuilt 2D room's walk floor. Flags switch each part off (`--no-walk-own-moves` and others). Opus lane; Opus-high
+review: land with follow-ups, 1 fix (8115da3c2: the wall self-test passed a leader that never moved; new WallRunMeter
+with a 2-unit travel floor and jump filter, 5 tests from the lane's own logs). Full EditMode 5945, 0 failed; sweep
+7/15/27 3/3 exact; 3D room cost within noise. Batch 185 POSTLAND OK 337/363 (26 skip). Owner check 463. Follow-ups:
+1. The floor pass hides with the 0.5-alpha skirt, about 5.8 units past the walk mesh: hide with the core or inner
+   collar only, or check one ledge room.
+2. `WalkFloor.TryPlaneUnder` is an O(n) triangle scan per drape actor per Tick; add a grid for big walk meshes.
+3. `RetargetClipPose.TryCreate` is retried every frame for a pair that can't be made; remember the failure.
+4. Watch the FFX-2 skirt (B507) walking with body damping live (tests pass on the merge).
+
+## B503 decal-flicker: LANDED 8ba1bc959 (lane 9c86a8e4f)
+Owner report (build 219, Remastered): an Omega Ruins wall glyph flickers and clips as the Third camera moves. This
+round lands the probe only: `--selftest-decal-flicker` with an owner-pose mode and a third mode, two test hooks
+(`EffectDrawView.TestHide`, `CameraModes.PinOrbitForTest`; one bool read per draw / two per Third frame when off) and
+the near-plane rule tests; the near-for-coplanar branch stays parked on `lane/decal-flicker-nearfor-coplanar`.
+Opus lane; glm54-medium review: land with follow-ups, 13 fixes, 12 tests (hooks cleared on destroy, isolation reset
+in RealDataIsolation, dead DepthBufferStep removed). Lead resolved the RealDataIsolation conflict with B497 (both
+resets kept). Batch 184 POSTLAND OK 5992/6035 (43 skip). No owner check (nothing player-visible). Follow-ups:
+1. Live run: the contrast probe's positive control (third-mode line must come back inconclusive or with a real
+   whole-frame change); until then what draws the omeg00 glyph is open and the parked branch undecided.
+2. Live run: third mode on the landed tree; if the 0.25-unit posed-orbit tolerance is too tight the run FAILs on the pin.
+3. Live run: the owner's state with the glyph glow on.
+4. Third mode has no brightness gate; calibrate one from the logged disc glyph px.
+5. Move the lane's census scripts into tools/.
+
 ## B507 x2-yuna: LANDED 343408ada (lane 61ae7c2e4)
 Owner reports (12-17): FFX-2 Gunner Yuna (x2_c001) had a lump on her crown, her skirt and rope passed through her
 legs when walking, and her hair tail snapped to the other shoulder in idle. General rules for every swapped model: a

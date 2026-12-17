@@ -2082,7 +2082,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2102,6 +2102,38 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   control comes the leader must turn into Auron within 15 s (`cutscene-control.png`). Saves 6 and 15 give control at
   once (save 6 after the arrival movie), so they judge nothing. Save 72 plays the wedding scene with no actor flagged
   as the player (nothing to swap) and outlasts the 240 s wait.
+- `wall` (lane B514; developer save 67 with `--walk-jump=375,1`, the airship cabin): Yuna in her wedding dress
+  (Remastered) runs 2.5 s each way along both axes, into the room's walls. Each frame logs how far the leader really
+  moved and how far the dress's draped chains swing from hanging (the largest link, and the mean over all draped links,
+  with its p95: the largest is often one link the legs or the floor push past its cone for a frame, the mean is how far
+  the dress as a whole streams), and how many frames a link rests on the walk floor; a frame is "blocked" while the stick
+  is held and the leader moves under 15% of its free speed. `--walk-wall-max=DEG` fails the run when a blocked frame swings further than
+  DEG; `--walk-clip=DIR` records a 60 fps clip. `--walk-choice=NAME` walks another choice (`yuna`, `auron`, ...),
+  `--walk-stick=F` holds the stick at F (0.55 walks at about half speed, 1 runs; under about 0.38 the game's own
+  stick dead zone keeps the leader standing) and `--walk-rest=S` stands S seconds after each direction,
+  so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
+  the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
+  8 s later (the airship cabin's script sometimes drops it).
+
+Lane B514 also changed what the walker does, with switches for before pictures:
+- **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
+  `WalkModel.MoveSets`, read from each model's move table), mapped from the leader's move with the leader's timing:
+  Yuna takes her Via Purifico set. A character without a set keeps the leader's retargeted motion.
+  `--no-walk-own-moves` keeps the leader's motion for every walker.
+- **Cloth braked against the body.** A draped cloth link's damper brakes it against the motion of the point it hangs
+  from, with a small air drag (`ClothChains.AirDrag`), not against its whole world speed; a running or wall-blocked body
+  no longer flings the train out flat. `--no-body-damping` brakes against the air as before (the wall before picture).
+- **Floor in 2D rooms.** A rebuilt 2D room publishes its walk mesh (`Rooms3D.WalkFloor`). Hanging cloth chains rest on
+  it (a tip never goes under the floor plane below the actor), and `RoomUnderFloor` draws the floor's eye depth into a
+  private texture before the opaques, so character and cloth fragments more than 0.4 units under it are not drawn
+  (feet on it are kept; shadows and target picking are not affected; the scene's depth is untouched).
+  `--no-under-floor` turns both off.
+- **Cloth against walls.** Hanging cloth chains damp against the body's real motion, not the world (a run into a wall
+  stops the body, so the dress stops swinging forward), with a little air drag.
+- **Hair that hangs on any model.** A model whose hair sheets give no hanging strand takes its strands from its own
+  hair mesh, pinned where B185 holds the hair still (`HairStrands.SolveOwnHair`): the FFX-2 wedding Yuna (c121) has
+  her nape and side locks in the hair mesh with no cloth sheet. The `ffx hair strands:` log line now appears for c121;
+  models whose sheets hang (c002, c043, c102, ...) keep their sheets' strands.
 
 ### Followers on the drawn model (lane B146)
 
