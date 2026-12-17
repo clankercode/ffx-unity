@@ -1929,15 +1929,17 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
   from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
-`--selftest-arena-helper=window|counter --devsave=108 --mods --assume-focus [--arena-shots=DIR]
+`--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
 [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
-(copied with `enabled = true`) and checks it from the airship NavMap. `window`: turns *Arena window* on, warps to Besaid
-village (map 17), and checks the resizable window drawn, the host resize path at 460x420 and 220x160 (over its 200x140
-minimum), the Species and Creations tabs switching, and a Regions card opening the room's area's fiend list (pictures
-`window-small/-large/-small2/-species/-creations/-region`). `counter`: turns *Region counter* on, checks it hidden on the
-NavMap, drawn at Besaid, and its title changed after a warp to Mi'ihen Highroad (map 120) (pictures
-`counter-hidden/-besaid/-mihen`). `--arena-cost=S` (either mode, at Besaid): S seconds each of the mode's setting off, on,
-off, on with the usual work/render/GPU stats. Both modes end with a PASS line naming the sizes and the counter's titles.
+(copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
+dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the Species and Creations tabs switching, and the
+first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
+Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
+Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
+first room's checks): S seconds each of the mode's setting off, on, off, on with the usual work/render/GPU stats. Both
+modes end with a PASS line naming the sizes and the counter's titles.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
