@@ -10,7 +10,7 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>The game behind API 49: one completion record and one NavMap selection the test fills itself.</summary>
-        private class Api44Services : Services, IModProgress
+        private class Api49Services : Services, IModProgress
         {
             public readonly byte[] Record = new byte[ModHost.CompletionRecordBytes];
             public readonly byte[] Nav = new byte[ModHost.CompletionNavMapBytes];
@@ -53,9 +53,9 @@ namespace FFXU.Tests
         /// <summary>A record with one known answer per group: primers I+III, Tidus+Yuna held (Tidus full, Yuna half),
         /// Anima+Magus Sisters, Penance beaten, Besaid+Kilika cloisters, the cactuar village, Dodger+Catcher chocobo
         /// courses, all nine airship destinations, Jecht spheres 1/3/9, a 210 lightning streak, one maxed capture.</summary>
-        private static Api44Services Api44Record()
+        private static Api49Services Api49Record()
         {
-            var s = new Api44Services();
+            var s = new Api49Services();
             s.SetU32(16, 0b0000_0101); // primers mask: I and III
             s.SetByte(20, 2); // primers_count
             s.SetByte(22, 0b0000_0011); // celestials held: Tidus, Yuna
@@ -84,7 +84,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44OnlyAModAtApi44OrLaterSeesProgress()
+        public void Api49OnlyAModAtApi49OrLaterSeesProgress()
         {
             Write("old43", @"ffxu.on('update', function() ffxu.log(tostring(ffxu.progress)) end)", Toml("old43", 43));
 
@@ -97,7 +97,7 @@ namespace FFXU.Tests
                 end)
             ", Toml("new44", 44));
 
-            _services = new Api44Services();
+            _services = new Api49Services();
             var host = Load();
             Assert.That(host.Find("old43").Running, Is.True, host.Find("old43").Error);
             Assert.That(host.Find("new44").Running, Is.True, host.Find("new44").Error);
@@ -109,14 +109,14 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44ReadCountsMatchTheSyntheticSave()
+        public void Api49ReadCountsMatchTheSyntheticSave()
         {
             Write("p44", @"
                 local st = ffxu.progress.read()
                 for _, gr in ipairs(st.groups) do ffxu.log(gr.id .. ' ' .. gr.done .. ' ' .. gr.total) end
             ", Toml("p44", 44));
 
-            var s = Api44Record();
+            var s = Api49Record();
             _services = s;
             var host = Load();
             var mod = host.Find("p44");
@@ -138,7 +138,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44ReadGivesMembersMissablesAndRegions()
+        public void Api49ReadGivesMembersMissablesAndRegions()
         {
             Write("p44", @"
                 local st = ffxu.progress.read()
@@ -168,7 +168,7 @@ namespace FFXU.Tests
                 ffxu.log('ro2 ' .. tostring(ok2) .. ' ' .. tostring(why2))
             ", Toml("p44", 44));
 
-            _services = Api44Record();
+            _services = Api49Record();
             var host = Load();
             var mod = host.Find("p44");
             Assert.That(mod.Running, Is.True, mod.Error);
@@ -187,7 +187,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44ReadIsCachedUntilTheSaveChanges()
+        public void Api49ReadIsCachedUntilTheSaveChanges()
         {
             Write("p44", @"
                 local last
@@ -198,7 +198,7 @@ namespace FFXU.Tests
                 end)
             ", Toml("p44", 44));
 
-            var s = Api44Record();
+            var s = Api49Record();
             _services = s;
             var host = Load();
             var mod = host.Find("p44");
@@ -219,14 +219,14 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44NoSaveRefuses()
+        public void Api49NoSaveRefuses()
         {
             Write("p44", @"
                 local st, why = ffxu.progress.read()
                 ffxu.log(tostring(st) .. ' ' .. why)
             ", Toml("p44", 44));
 
-            _services = new Api44Services { HasSave = false };
+            _services = new Api49Services { HasSave = false };
             var host = Load();
             var mod = host.Find("p44");
             Assert.That(mod.Running, Is.True, mod.Error);
@@ -236,7 +236,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44NavMapReadsTheCursorAndItsRegion()
+        public void Api49NavMapReadsTheCursorAndItsRegion()
         {
             Write("p44", @"
                 local last
@@ -253,7 +253,7 @@ namespace FFXU.Tests
                 end)
             ", Toml("p44", 44));
 
-            var s = new Api44Services { NavActive = true };
+            var s = new Api49Services { NavActive = true };
             s.SetNav(3, 24, 9, 263); // destination 9 (Thunder Plains) selected
             _services = s;
             var host = Load();
@@ -273,7 +273,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api44PollingAllocatesNothingWhileNothingChanges()
+        public void Api49PollingAllocatesNothingWhileNothingChanges()
         {
             Write("p44", @"
                 ffxu.on('update', function()
@@ -282,7 +282,7 @@ namespace FFXU.Tests
                 end)
             ", Toml("p44", 44));
 
-            var s = Api44Record();
+            var s = Api49Record();
             s.NavActive = true;
             s.SetNav(0, 24, 2, 19);
             _services = s;

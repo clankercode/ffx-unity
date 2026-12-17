@@ -15,16 +15,16 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>The completionist's game: the API 49 record plus place names in the player's language.</summary>
-        private sealed class CompletionistServices : Api44Services, IModPlaces
+        private sealed class CompletionistServices : Api49Services, IModPlaces
         {
             public string PlaceName(int index) => $"Place{index} - Room{index}";
             public string PlaceLanguage => "us";
         }
 
-        /// <summary>A record like Api44Record's, in a service that also answers place names.</summary>
+        /// <summary>A record like Api49Record's, in a service that also answers place names.</summary>
         private CompletionistServices CompletionistRecord()
         {
-            var from = Api44Record();
+            var from = Api49Record();
             var s = new CompletionistServices();
             Array.Copy(from.Record, s.Record, from.Record.Length);
             return s;
