@@ -816,7 +816,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 bool outside = Mathf.Abs(fallenPos.x - cur.x) > halfSpan || Mathf.Abs(fallenPos.z - cur.z) > halfSpan;
                 bool below = fallenPos.y < _baseFloorY - .5f;
                 if (!outside && !below) return;
-                if (below)
+                // lane B519 review (follow-up 2): only a fall below the floor inside the arena lowers the shared
+                // floor; a faller outside the arena (no formation slot, at (0,0,0)) keeps its own FloorAt floor and
+                // only recentres the box, so it cannot drag every lying body down with it
+                if (below && ShouldLowerFloor(_arenaCentre, _arenaRadius, fallenPos, _baseFloorY))
                 {
                     _baseFloorY = fallenPos.y;
                     LowerFloor(_bodies, _baseFloorY);
@@ -1008,6 +1011,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             body.Wakes++;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B519 review (follow-up 2): whether a newly fallen fighter lowers the shared floor for every body.
+        /// Only a fall below the floor inside the arena does; a fighter with no formation slot stands at (0,0,0)
+        /// (the 9,1,0 test party member) and must not drag the floor down for bodies lying in the arena. Its own
+        /// body still gets its own floor from <see cref="FloorAt"/>; only the shared lowering is refused.
+        /// </summary>
+        internal static bool ShouldLowerFloor(Vector3 arenaCentre, float arenaRadius, Vector3 fallenPos, float baseFloorY)
+        {
+            if (!(fallenPos.y < baseFloorY - .5f)) return false;
+            var flat = new Vector2(fallenPos.x - arenaCentre.x, fallenPos.z - arenaCentre.z);
+            return flat.sqrMagnitude <= arenaRadius * arenaRadius;
         }
 
         /// <summary>
