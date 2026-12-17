@@ -28,6 +28,7 @@ local ACTIONS = {
   "fallback", "defend", "steal_chest", "steal_prefer_mug", "swap:thief",
   "cmd:Attack", "cmd:Steal", "cmd:Mug", "cmd:Cure", "cmd:Cura", "cmd:Potion",
   "cmd:Hi-Potion", "cmd:X-Potion", "cmd:Pray",
+  "auto_revive", "swap_has:Provoke", "cmd:Provoke", "cmd:Silence Buster", "cmd:Hastega",
 }
 local WHENS = {
   "always", "chest_stealable", "chest_needs_thief", "chest_last_fiend",
@@ -35,10 +36,11 @@ local WHENS = {
   "enemy_sealable", "ally_hp_below:35", "ally_hp_below:50", "ally_hp_below:75",
   "turn == 1", "turn == 2", "turn == 3",
   "cmd_available:Mug", "cmd_available:Steal",
+  "ally_ko", "enemy:malboro", "enemy:demonolith", "enemy:qactuar", "enemy:qactuar+3",
 }
 local TARGETS = {
   "default", "first", "lowest_hp", "highest_hp", "flyer", "armored", "stealable",
-  "chest", "ally_lowest_hp", "ally_first",
+  "chest", "ally_lowest_hp", "ally_first", "ko",
 }
 
 local function profile_path(name) return "profiles/" .. name .. ".txt" end
