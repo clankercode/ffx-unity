@@ -817,14 +817,30 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>
         /// Lane B501 (map-fog-walls): fills the fog volume's meshes from <paramref name="bitmap"/> — the vertical
         /// walls on the revealed/unrevealed cell edges (4 verts / 2 tris each) and the room-top quad covering the
-        /// whole grid at <see cref="_fogTopY"/>. The scratch lists and meshes are reused, so settled rooms cost
-        /// nothing per frame.
+        /// whole grid at <see cref="_fogTopY"/>. The volume grows past the grid to the room's geometry bounds
+        /// (walk shell included): geometry such as an exit corridor can poke past the grid's edge, the reveal
+        /// lookup clamps to the nearest grid edge, and the grown volume keeps hiding it while unexplored. The
+        /// scratch lists and meshes are reused, so settled rooms cost nothing per frame.
         /// </summary>
         private void RebuildFogVolume(byte[] bitmap, Vector4 rect)
         {
             float cellSize = 1f / (MapFog.GridSize * rect.z);
+            float size = MapFog.GridSize * cellSize;
+            // the volume's footprint: the grid grown to the room's geometry bounds (xz; the walk shell and the
+            // room shell both count — "walk or wall geometry")
+            float x0 = rect.x, x1 = rect.x + size, z0 = rect.y - size, z1 = rect.y;
+            foreach (var bounds in new[] { _walkBounds, RoomShell })
+            {
+                if (!bounds.HasValue || !float.IsFinite(bounds.Value.size.x) || !float.IsFinite(bounds.Value.size.z)) continue;
+                x0 = Mathf.Min(x0, bounds.Value.min.x); x1 = Mathf.Max(x1, bounds.Value.max.x);
+                z0 = Mathf.Min(z0, bounds.Value.min.z); z1 = Mathf.Max(z1, bounds.Value.max.z);
+            }
             MapFog.BuildVolumeWalls(bitmap, rect.x, rect.y, cellSize, _fogBottomY, _fogTopY, _fogWalls);
+            MapFog.BuildVolumeRim(bitmap, rect.x, rect.y, cellSize, x0, x1, z0, z1, _fogBottomY, _fogTopY, _fogWalls);
             _fogWallsRect = rect;
+            if (x0 < rect.x - 1e-3f || x1 > rect.x + size + 1e-3f || z0 < rect.y - size - 1e-3f || z1 > rect.y + 1e-3f)
+                Debug.Log($"ffx map fog volume: geometry extends past the grid by west={rect.x - x0:F0} east={x1 - (rect.x + size):F0} "
+                    + $"south={(rect.y - size) - z0:F0} north={z1 - rect.y:F0} (grown to the room's bounds)");
 
             _fogVerts.Clear(); _fogNormals.Clear(); _fogUvs.Clear(); _fogIndices.Clear();
             for (int i = 0; i < _fogWalls.Count; i++)
@@ -851,13 +867,18 @@ namespace FFXU.Runtime.RoomMap
                 _fogWallMesh.RecalculateBounds();
             }
 
-            float size = MapFog.GridSize * cellSize;
+            // the top quad over the grown footprint; the reveal lookup reads world xz, so the uv stays the grid span
             _fogVerts.Clear(); _fogNormals.Clear(); _fogUvs.Clear(); _fogIndices.Clear();
-            _fogVerts.Add(new Vector3(rect.x, _fogTopY, rect.y - size));
-            _fogVerts.Add(new Vector3(rect.x + size, _fogTopY, rect.y - size));
-            _fogVerts.Add(new Vector3(rect.x + size, _fogTopY, rect.y));
-            _fogVerts.Add(new Vector3(rect.x, _fogTopY, rect.y));
-            for (int k = 0; k < 4; k++) { _fogNormals.Add(Vector3.up); _fogUvs.Add(new Vector2((k == 1 || k == 2) ? 1f : 0f, (k == 2 || k == 3) ? 1f : 0f)); }
+            _fogVerts.Add(new Vector3(x0, _fogTopY, z0));
+            _fogVerts.Add(new Vector3(x1, _fogTopY, z0));
+            _fogVerts.Add(new Vector3(x1, _fogTopY, z1));
+            _fogVerts.Add(new Vector3(x0, _fogTopY, z1));
+            for (int k = 0; k < 4; k++)
+            {
+                _fogNormals.Add(Vector3.up);
+                float vx = _fogVerts[k].x, vz = _fogVerts[k].z;
+                _fogUvs.Add(new Vector2((vx - rect.x) * rect.z, (rect.y - vz) * rect.z));
+            }
             _fogIndices.Clear();
             _fogIndices.Add(0); _fogIndices.Add(1); _fogIndices.Add(2);
             _fogIndices.Add(0); _fogIndices.Add(2); _fogIndices.Add(3);

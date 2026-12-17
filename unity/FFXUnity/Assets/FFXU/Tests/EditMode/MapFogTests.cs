@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.RoomMap;
@@ -857,6 +858,60 @@ namespace FFXU.Tests.EditMode
             RevealCell(more, 4, 5);
             Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, more, true), Is.True);
             Assert.That(renderer.FogVolumeWalls, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void VolumeRimWallsOnlyOverUnrevealedBorderCellsOnExtendedSides()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 63, 31); // east grid border
+            RevealCell(bmp, 31, 63); // south grid border
+            var walls = new List<MapFog.FogWall>();
+            // the footprint extends past every side of the grid (origin 0,0, cell 40: x 0..2560, z -2560..0)
+            int n = MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -332f, 39.2f, walls);
+            Assert.That(n, Is.EqualTo(63 + 63 + 64 + 64), "one wall per unrevealed border cell per extended side");
+            Assert.That(CountWallsOnEdge(walls, -40f, -40f, -40f, 0f), Is.EqualTo(1), "west rim at x0, cell row 0");
+            Assert.That(CountWallsOnEdge(walls, -40f, -2520f, -40f, -2560f), Is.EqualTo(1), "west rim at x0, cell row 63");
+            Assert.That(CountWallsOnEdge(walls, 2600f, -1280f, 2600f, -1240f), Is.EqualTo(0), "east rim skips the revealed border cell (63, 31)");
+            Assert.That(CountWallsOnEdge(walls, 2600f, -1240f, 2600f, -1200f), Is.EqualTo(1), "east rim cell (63, 30)");
+            Assert.That(CountWallsOnEdge(walls, 1240f, -2600f, 1280f, -2600f), Is.EqualTo(0), "south rim skips the revealed border cell (31, 63)");
+            Assert.That(CountWallsOnEdge(walls, 1200f, -2600f, 1240f, -2600f), Is.EqualTo(1), "south rim cell (30, 63)");
+            Assert.That(CountWallsOnEdge(walls, 1200f, 40f, 1240f, 40f), Is.EqualTo(1), "north rim at z1");
+            // normals point outward (away from the grid)
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(-40f, w.BottomA.y, w.BottomA.z))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(-1, 0, 0)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(2600f, w.BottomA.y, w.BottomA.z))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(1, 0, 0)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(w.BottomA.x, w.BottomA.y, -2600f))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(0, 0, -1)));
+            Assert.That(walls.Where(w => SamePoint(w.BottomA, new Vector3(w.BottomA.x, w.BottomA.y, 40f))).Select(w => w.Normal),
+                Has.All.EqualTo(new Vector3(0, 0, 1)));
+            foreach (var w in walls)
+            {
+                Assert.That(w.BottomA.y, Is.EqualTo(-332f).Within(1e-3f), "rim bottom y");
+                Assert.That(w.TopA.y, Is.EqualTo(39.2f).Within(1e-3f), "rim top y");
+            }
+        }
+
+        [Test]
+        public void VolumeRimNoWallsWhenFootprintInsideTheGrid()
+        {
+            var bmp = new byte[MapFog.BitmapBytes]; // nothing revealed at all
+            var walls = new List<MapFog.FogWall>();
+            // exactly the grid's own span: nothing extends past it, so no rim walls
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, 0f, 2560f, -2560f, 0f, -40f, 0f, walls), Is.EqualTo(0));
+            Assert.That(walls, Is.Empty);
+        }
+
+        [Test]
+        public void VolumeRimGuards()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeRim(null, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "null bitmap");
+            Assert.That(MapFog.BuildVolumeRim(new byte[8], 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "short bitmap");
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 0f, -40f, 2600f, -2600f, 40f, -40f, 0f, walls), Is.EqualTo(0), "zero cell size");
+            Assert.That(MapFog.BuildVolumeRim(bmp, 0f, 0f, 40f, -40f, 2600f, -2600f, 40f, 0f, 0f, walls), Is.EqualTo(0), "empty height range");
         }
 
         private sealed class FakeMapServices : IModServices, IModMap

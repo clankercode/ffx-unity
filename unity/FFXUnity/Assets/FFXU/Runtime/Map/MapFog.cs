@@ -363,6 +363,41 @@ namespace FFXU.Runtime.RoomMap
             count++;
         }
 
+        /// <summary>
+        /// Lane B501 follow-up: rim walls for a fog volume grown past the fog grid to the room's bounds (geometry
+        /// such as an exit corridor can poke past the grid's edge, and the reveal lookup clamps to the nearest grid
+        /// edge). One wall segment per unrevealed grid-border cell along each extended side, at the side's outer
+        /// edge, spanning <paramref name="bottomY"/>..<paramref name="topY"/> and facing outward — the walls are
+        /// opaque mist, so none is built where the adjacent border cell is revealed. Appends to
+        /// <paramref name="walls"/>; returns the added count. Allocates nothing.
+        /// </summary>
+        public static int BuildVolumeRim(byte[]? bitmap, float originX, float originZ, float cellSize,
+            float x0, float x1, float z0, float z1, float bottomY, float topY, List<FogWall> walls)
+        {
+            if (walls == null || bitmap == null || bitmap.Length < BitmapBytes || cellSize <= 0f || topY <= bottomY)
+                return 0;
+            float gridX1 = originX + GridSize * cellSize;
+            float gridZ0 = originZ - GridSize * cellSize;
+            int n = 0;
+            if (x0 < originX - 1e-3f) // west of the grid
+                for (int cz = 0; cz < GridSize; cz++)
+                    if (!IsCellRevealed(bitmap, 0, cz))
+                        AddWall(walls, x0, originZ - (cz + 1) * cellSize, x0, originZ - cz * cellSize, -1f, 0f, bottomY, topY, ref n);
+            if (x1 > gridX1 + 1e-3f) // east
+                for (int cz = 0; cz < GridSize; cz++)
+                    if (!IsCellRevealed(bitmap, GridSize - 1, cz))
+                        AddWall(walls, x1, originZ - (cz + 1) * cellSize, x1, originZ - cz * cellSize, 1f, 0f, bottomY, topY, ref n);
+            if (z0 < gridZ0 - 1e-3f) // south
+                for (int cx = 0; cx < GridSize; cx++)
+                    if (!IsCellRevealed(bitmap, cx, GridSize - 1))
+                        AddWall(walls, originX + cx * cellSize, z0, originX + (cx + 1) * cellSize, z0, 0f, -1f, bottomY, topY, ref n);
+            if (z1 > originZ + 1e-3f) // north
+                for (int cx = 0; cx < GridSize; cx++)
+                    if (!IsCellRevealed(bitmap, cx, 0))
+                        AddWall(walls, originX + cx * cellSize, z1, originX + (cx + 1) * cellSize, z1, 0f, 1f, bottomY, topY, ref n);
+            return n;
+        }
+
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
         /// <summary>
