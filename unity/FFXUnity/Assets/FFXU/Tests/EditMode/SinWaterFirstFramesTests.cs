@@ -64,6 +64,59 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFailedSynchronousDecodeIsNotRetriedForever()
+        {
+            var view = new EffectDrawView();
+            try
+            {
+                // a texture that cannot be decoded (no game here, so TextureNow can never succeed) is
+                // remembered after its first attempt instead of being re-asked every capture
+                Assert.That(view.TryImmediateTextureForTest("fp/tex/trxtex_9"), Is.False);
+                Assert.That(view.TryImmediateTextureForTest("fp/tex/trxtex_9"), Is.False);
+                Assert.That(view.ImmediateAttemptsForTest("fp/tex/trxtex_9"), Is.EqualTo(1));
+            }
+            finally
+            {
+                view.DisposeForTest();
+            }
+        }
+
+        [Test]
+        public void DecodingTwiceInOneFrameCannotDoubleTheBudget()
+        {
+            // the 12 ms synchronous decode budget is per drawn frame, not per call site: a frame that
+            // warms sequences and then builds a capture shares one deadline
+            var view = new EffectDrawView();
+            try
+            {
+                Assert.That(view.FrameDecodeDeadline(1.0), Is.EqualTo(view.FrameDecodeDeadline(1.5)));
+                Assert.That(view.FrameDecodeDeadline(1.0), Is.EqualTo(1.0 + EffectDrawView.SyncDecodeBudgetSeconds));
+            }
+            finally { view.DisposeForTest(); }
+        }
+
+        [Test]
+        public void FamilyWarmingIsBoundedAndStopsAtTheDeadline()
+        {
+            var view = new EffectDrawView();
+            try
+            {
+                for (int i = 0; i < 200; i++)
+                    view.NoteTextureFrameForTest($"fp/tex/trxtex_{i}_128_128.dds.phyre");
+                // an already-expired deadline warms nothing, however large the noted family has grown
+var warmed = view.WarmMissingTextureSequencesForTest(0.0);
+                Assert.That(warmed, Is.EqualTo(0));
+                // and the noted family itself is capped: frames past the cap are not kept to warm
+                Assert.That(view.FamilyMemberCountForTest("fp/tex/trxtex_#_128_128.dds.phyre"),
+                    Is.LessThanOrEqualTo(EffectDrawView.MaxFamilyFrames));
+            }
+            finally
+            {
+                view.DisposeForTest();
+            }
+        }
+
+        [Test]
         public void NotingFramesKeepsEachFrameOnce()
         {
             var view = new EffectDrawView();
