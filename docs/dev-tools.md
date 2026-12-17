@@ -2190,13 +2190,17 @@ tools/test-box.sh (not published) --host local-box run --headless --fresh --time
 `tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
 (`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
 exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
-kept after the reply except one explicitly named session table (memory only). The chunk runs once on
-the main thread at a frame boundary in a fresh throwaway environment with the full current
+kept after the reply except one explicitly named session table (memory only). The chunk runs on
+the main thread in a fresh throwaway environment with the full current
 `ffxu.*` API (no new API number), plus eval-only `ffxu.dev.*` helpers; `print`/`ffxu.log` come back
-in `log`. A script may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
+in `log` (500 lines at most, 4096 characters each: the rest is counted in the last line). A script
+may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
 `--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
 `--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
-stopping anything else.
+stopping anything else. `frames` counts the slices a call used, one a frame: a script without a
+wait is 1 and `ffxu.dev.wait(30)` is 31. A waiting script never holds a frame (input, room loads
+and drawing go on under it, so a tap it queued is delivered before its next slice) and a wait
+never advances a paused game (`ffxu.dev.step(n)` does, on request).
 
 ```
 tools/lua.sh start [--host local-box|test-box] [--idle SEC] [--devsave N] [-- player-args...]
@@ -2215,21 +2219,38 @@ no file channel), a release build compiles the install out under `FFXU_RELEASE` 
 does nothing — and the native memory path is fail-closed unless the one-shot `ffxu_enable_dev_eval`
 was armed at start in a dev build with the flag. The channel is a file pair in the run folder
 (`lua-eval/req.json` → `lua-eval/resp-<id>.json`, tmp+rename, mode 0600), reached locally on local-box
-or over ssh on test-box; it carries no secrets and no paths outside the run folder.
+or over ssh on test-box; it carries no secrets and no paths outside the run folder. The folder is
+0700 and its files are 0600 from their first byte; a symlinked `req.json` is deleted unread, a
+reply's name is letters, digits, `-` and `_`, and replies nobody took are removed after 10 minutes.
+A request is taken the moment it is read, so it runs once whatever follows; one that cannot be
+removed after that stops the channel (a warning line in the player's log, nothing more is read),
+and a channel folder that is itself a symlink keeps the channel off.
+
+A session is an automated run: mods, the bundled ones included, are off unless `start` gets
+`-- --mods`. `ffxu.dev.pause(true)` holds the pause across calls until `pause(false)` or exit; a
+`ffxu.request.pause(true)` lasts its call (a call ends as a stopped mod ends: what its script asked
+the host for is released). Eval scripts have no events: `ffxu.on`, `ffxu.off` and `ffxu.task`
+raise, and so does a `wait_until` that times out with an erroring condition (the message names the
+error). A chunk that returns nothing answers `value: null`. A named session table is small data: its
+copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table).
 
 `ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
-native arena path (`ffxu_eval_read`/`ffxu_eval_write`, writes queued on the game thread at its frame
-boundary and each logged with its old → new value): `u8/u16/u32/i32/f32(bytes)` reads (≤4096 bytes),
-`dump` hex dump, `write_u8/u16/u32/i32/f32/write_bytes` writes; and shortcuts reusing the
-operations-menu/F12 code: `warp(map, entrance)`, `win_battle()`, `speed(x)`, `pause(on)`, `step(n)`,
-`tap("enter")`, `shot("name.png")` into the run folder. Writes outside the eval slice's frame
-boundary are refused.
+native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
+mapped, or lies outside the game image, raises an error and nothing is read as zeros or written.
+`u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
+(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
+and the call waits for its outcome (usually one frame); the reply's `log` then holds
+`eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
+ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
+`win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
+folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
+applies to it too.
 
 Worked examples (no game-derived output shown):
 
 - Read the party's HP: `tools/lua.sh 'return ffxu.state.party'` (or `{hp = ffxu.state.party[1].hp, max_hp = ffxu.state.party[1].max_hp}`).
 - Read a memory range: `tools/lua.sh 'return ffxu.dev.dump(0x400000, 64)'` — or one typed word with
-  `ffxu.dev.u32(addr)`. A write like `ffxu.dev.write_u32(addr, 1)` is logged `old -> new` in the reply's `log`.
+  `ffxu.dev.u32(addr)`. A write like `ffxu.dev.write_u32(addr, 1)` puts `old=... new=...` in `log`.
 - Press, wait, read (one call): `tools/lua.sh 'ffxu.dev.tap("enter"); ffxu.dev.wait_until(function() return ffxu.state.update > 0 end); ffxu.dev.wait(30); return ffxu.state.room'`.
 
 Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
