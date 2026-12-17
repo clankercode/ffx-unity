@@ -107,6 +107,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private bool _aeonSeen;
         /// <summary>A runner moving faster than this (game units a second) was put somewhere, not run there: no kick.</summary>
         private const float WarpSpeed = 400f;
+        /// <summary>Lane B519: <c>--ragdoll-aeon=before</c>, the bodies at a summon as before B519 (a dev switch, not a setting).</summary>
+        internal static bool BeforeKoBodyStays;
         // a hand-back just made: the bones as drawn on the frame before, measured against the next frame
         private Transform[]? _handedBones;
         private Vector3[] _handedDrawn = Array.Empty<Vector3>();
@@ -276,6 +278,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // lane B345 dev switches: the medium (air, water; else the battle's own flag) and the joints' rest (fall: before B345)
             _forcedMedium = GameSettings.Arg("ragdoll-medium") is "air" or "water" ? GameSettings.Arg("ragdoll-medium") : null;
             RagdollRig.LegacyFallRest = GameSettings.Arg("ragdoll-rest") == "fall";
+            // lane B519 dev switch: the bodies at a summon as before B519 (faded with the party, no run kicks, no splash
+            // from small hits on the aeon), for the before/after cost and the self-test's red run
+            BeforeKoBodyStays = GameSettings.Arg("ragdoll-aeon") == "before";
             ConfigurePhysics();
         }
 
@@ -401,6 +406,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         private void HoldInView(Snapshot s)
         {
+            if (BeforeKoBodyStays) return;
             bool aeonNow = false;
             foreach (var b in s.Battlers)
                 if (b.Index >= UI.Battle.AeonPreviewPane.FirstAeon && b.Index < BattlerInfo.FirstMonster && b.Exists) { aeonNow = true; break; }
@@ -1074,9 +1080,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                         if (away.sqrMagnitude > 1e-6f) from = targetPos - away;
                     }
                     Blast(targetPos, 90f, directSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}",
-                        directBattler: n.Battler, attackerPos: from, splashSpeed: KoBodyDraw.Splashes(aeonActs, n.Value, target.Kind == 3) && !catchupLethal ? HitPushSpeed(n.Value, maxHp, physical, directHit: false) : 0f);
+                        directBattler: n.Battler, attackerPos: from, splashSpeed: KoBodyDraw.Splashes(aeonActs, n.Value, target.Kind == 3 && !BeforeKoBodyStays) && !catchupLethal ? HitPushSpeed(n.Value, maxHp, physical, directHit: false) : 0f);
                 }
-                else if (!catchupLethal && KoBodyDraw.Splashes(aeonActs, n.Value, onAeon: target.Kind == 3))
+                else if (!catchupLethal && KoBodyDraw.Splashes(aeonActs, n.Value, onAeon: target.Kind == 3 && !BeforeKoBodyStays))
                 {
                     float splashSpeed = HitPushSpeed(n.Value, maxHp, physical, directHit: false);
                     Blast(targetPos, 90f, splashSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}");
@@ -2001,7 +2007,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         private void RunKicks(GameStateView view, Snapshot s)
         {
-            if (view.Previous is not { } prev || s.GameTime <= prev.GameTime) return;
+            if (BeforeKoBodyStays || view.Previous is not { } prev || s.GameTime <= prev.GameTime) return;
             float seconds = UpdateSeconds(s, prev);
             foreach (var a in s.Actors)
             {
