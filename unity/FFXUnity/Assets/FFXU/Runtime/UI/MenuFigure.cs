@@ -81,7 +81,9 @@ namespace FFXU.Runtime.UI
         /// A menu figure on a driver that exists: the party chooser's (<see cref="Build"/>) or a battle holder's own, posed
         /// by <paramref name="retarget"/> (<paramref name="rig"/>) for its reserve portrait. <paramref name="hang"/> are the
         /// chains to hang when the field has no rule for the figure; <paramref name="fieldChains"/> is the field's own driver
-        /// of the holder, which the world keeps moving.
+        /// of the holder: this figure steps it (<see cref="AfterPose"/>, review B511), the world never steps a reserve
+        /// holder's (StateView3D.TickReplacementCloth passes a holder whose figure has chains over), so no chain moves
+        /// twice a frame.
         /// </summary>
         internal static MenuFigure OnRig(string gameModel, string model, ClassicLibrary.Instance instance, StateView3D.BoneDriver bones,
             Animation.RetargetClipPose? retarget, Animation.RetargetRig? rig, Animation.RigMap? shownMap,

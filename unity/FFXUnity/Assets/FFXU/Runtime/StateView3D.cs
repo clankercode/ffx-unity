@@ -2656,6 +2656,12 @@ namespace FFXU.Runtime
             {
                 var n = kv.Value;
                 if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
+                // review (B511): a reserve portrait's chains are its figure's, stepped by the pose clock (MenuFigure.AfterPose).
+                // The holder has no frame of its own here, and the world only ran while another actor had chains, so the
+                // chains stepped twice a frame or once by what else was in the battle. A holder without a figure (the
+                // identity rig seam) keeps the world's step, as before the lane.
+                if (_reserveHolderNodes.Contains(kv.Key)
+                    && _reserveHolderCache.TryGetValue(kv.Key, out var reserve) && reserve.Figure?.Chains != null) continue;
                 n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
             }
         }
@@ -4209,7 +4215,8 @@ namespace FFXU.Runtime
                 if (retargetClip != null && _library != null)
                 {
                     var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
-                    // lane B511: by the menus' one rule; the world already moves a holder that has the field's own driver
+                    // lane B511: by the menus' one rule; the holder's own field driver is stepped by the figure (AfterPose),
+                    // review B511: the world passes this holder over (TickReplacementCloth), so its chains move once a frame
                     cache.Figure = UI.MenuFigure.OnRig(holder.GameModel, holder.Model, holder.Instance, holder.Bones!, retargetClip,
                         rig, shownMap, Array.Empty<Transform[]>(), holder.ClothChains);
                 }
@@ -4240,9 +4247,10 @@ namespace FFXU.Runtime
             if (_noHiddenParts) return 0UL;
             foreach (var kv in _actors)
             {
-                var n = kv.Value;
-                if (n.Instance != null && string.Equals(n.GameModel, gameModel, StringComparison.OrdinalIgnoreCase))
-                    return _hidden.Mask(kv.Key);
+                var a = kv.Value;
+                if (a.Instance == null || !string.Equals(a.GameModel, gameModel, StringComparison.OrdinalIgnoreCase)) continue;
+                if (a.Root is { activeInHierarchy: true }) { slot = kv.Key; n = a; return true; }
+                if (staged == null) { staged = a; slot = kv.Key; }
             }
             return null;
         }
