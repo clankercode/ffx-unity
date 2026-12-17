@@ -2878,7 +2878,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
-     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     menu. Top left shows where you are ("FFX|Unity" alone at the root page, "FFX|U › Settings › Display" further in); click a higher level to go back up. Top
      right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
      something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
      page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
