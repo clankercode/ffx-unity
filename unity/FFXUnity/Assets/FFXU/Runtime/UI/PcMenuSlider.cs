@@ -273,6 +273,16 @@ namespace FFXU.Runtime.UI
             AddToClassList("pc-slider-editing");
             FfxuKeys.FocusField(_entry);
             _entry.SelectRange(0, text.Length);
+            // A focus set while the opening pointer-down is still dispatching does not stick in a player
+            // (x-boss live, focusedElement null right after): take the keys again once the dispatch is over.
+            schedule.Execute(FocusEntryAgain);
+        }
+
+        private void FocusEntryAgain()
+        {
+            if (!_editing || _entry == null) return;
+            FfxuKeys.FocusField(_entry);
+            _entry.SelectRange(0, _entry.text.Length);
         }
 
         /// <summary>Enter: hands the typed text to the row (which parses, clamps, snaps and refreshes).</summary>
