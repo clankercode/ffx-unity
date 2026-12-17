@@ -23,6 +23,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// </summary>
     internal sealed class RagdollRig
     {
+        /// <summary>
+        /// Lane B488: why a rig is checked when it wakes. Fields, not literals in <see cref="Rouse"/> and <see cref="Roused"/>: Mono
+        /// makes a method's string literals when it first compiles the method, on the thread that first calls it, and the first
+        /// call of <c>Roused</c> is a step of the self-test's cost phase (64 bytes into that frame).
+        /// </summary>
+        private static readonly string WokenFromItsSway = "woken from its sway", WokenByATouch = "woken by a touch";
+
         internal struct Part
         {
             public Rigidbody Body;
@@ -56,9 +63,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
             /// Read again only when the bone's size changes.
             /// </summary>
             public float Raw, Grow;
+            /// <summary>
+            /// Lane B488: the capsule's radius, and half the length of its axis between its hemispheres, in the world (units):
+            /// what its footprint covers, level (<see cref="RagdollRig.Gap"/>).
+            /// </summary>
+            public float Radius, Half;
         }
 
         public readonly Part[] Parts;
+        /// <summary>Lane B488: both ends of every capsule's axis, level, as last read for <see cref="Gap"/> (no allocation).</summary>
+        private readonly Vector3[] _ends;
         public readonly RagdollPlan Plan;
         public readonly bool Pusher;
         public readonly GameObject Root;
@@ -162,6 +176,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Root = new GameObject(pusher ? "R5 pusher" : "R5 ragdoll");
             Root.transform.SetParent(parent, false);
             Parts = new Part[plan.Bodies.Length];
+            _ends = new Vector3[2 * Parts.Length];
             float worldSize = 0;
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -211,6 +226,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rb.mass = Mathf.Max(.04f, body.Share) * mass;
                 rb.interpolation = RigidbodyInterpolation.None;
                 part.Body = rb; part.At = go.transform;
+                part.Radius = radius; part.Half = Mathf.Max(0, height / 2 - radius);
                 if (!pusher) go.AddComponent<RagdollContact>().Rig = this;
             }
             Size = RagdollGuard.Finite(worldSize) && worldSize > 0 ? worldSize : plan.Size;
@@ -761,7 +777,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 ref var part = ref Parts[b];
                 sway.Place(part.Body.position, part.Body.rotation, out var at, out var turn);
-                if (!Check(b, at, turn, "woken from its sway")) return;
+                if (!Check(b, at, turn, WokenFromItsSway)) return;
                 part.Now = at; part.NowTurn = turn;
             }
             var hips = sway.Pivot + sway.Offset;
@@ -796,10 +812,98 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 ref var part = ref Parts[b];
                 var rb = part.Body;
                 sway.Place(rb.position, rb.rotation, out var at, out var turn);
-                if (!Check(b, at, turn, "woken by a touch")) return;
+                if (!Check(b, at, turn, WokenByATouch)) return;
                 rb.position = at; rb.rotation = turn;
                 part.Was = part.Now = at; part.WasTurn = part.NowTurn = turn;
             }
+        }
+
+        // ---- lane B488: what the capsules cover, level -------------------------------------------------------------------
+
+        /// <summary>
+        /// Lane B488: both ends of every capsule's axis, level, where the rig is: a pusher's where its bones have put it for
+        /// the next step, a body awake where its bodies are, a body asleep and swaying where it is drawn. No allocation.
+        /// </summary>
+        private void Footprint()
+        {
+            var sway = Sway;
+            bool drawn = sway.Asleep && !Pusher;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                Vector3 at;
+                Quaternion turn;
+                if (Pusher) { at = part.Target; turn = part.TargetTurn; }
+                else if (drawn) sway.Place(part.Now, part.NowTurn, out at, out turn);
+                else { at = part.Body.position; turn = part.Body.rotation; }
+                var axis = turn * Vector3.up;
+                _ends[2 * b] = new Vector3(at.x + axis.x * part.Half, 0, at.z + axis.z * part.Half);
+                _ends[2 * b + 1] = new Vector3(at.x - axis.x * part.Half, 0, at.z - axis.z * part.Half);
+            }
+        }
+
+        /// <summary>
+        /// Lane B488: the way, in units and level, from this rig's capsules to <paramref name="other"/>'s: between the
+        /// nearest two of them as they stand (each capsule's footprint on the ground: its axis, widened by its radius), less
+        /// their radii: 0 when they touch, below it when they overlap. With <paramref name="under"/> it stops at the first
+        /// pair nearer than that and returns their way (so <c>Gap(other, reach) &lt; reach</c> asks whether anything of one is
+        /// within <c>reach</c> of the other). No allocation.
+        /// </summary>
+        internal float Gap(RagdollRig other, float under = float.MaxValue)
+        {
+            if (Parts.Length == 0 || other.Parts.Length == 0) return under;
+            Footprint(); other.Footprint();
+            var theirs = other.Parts;
+            bool once = under != float.MaxValue;
+            float least = under;
+            for (int a = 0; a < Parts.Length; a++)
+            {
+                ref var mine = ref Parts[a];
+                float ax = (_ends[2 * a].x + _ends[2 * a + 1].x) * .5f, az = (_ends[2 * a].z + _ends[2 * a + 1].z) * .5f;
+                float around = mine.Radius + mine.Half;
+                for (int b = 0; b < theirs.Length; b++)
+                {
+                    // the cheap test first (once some pair has set the pace): each capsule lies within its own half-length and radius of its centre
+                    float span = least + mine.Radius + theirs[b].Radius;
+                    float wide = around + theirs[b].Radius + theirs[b].Half + span;
+                    if (wide < 1e9f)
+                    {
+                        float dx = ax - (other._ends[2 * b].x + other._ends[2 * b + 1].x) * .5f, dz = az - (other._ends[2 * b].z + other._ends[2 * b + 1].z) * .5f;
+                        if (dx * dx + dz * dz > wide * wide) continue;
+                    }
+                    float way = Mathf.Sqrt(SqWay(_ends[2 * a], _ends[2 * a + 1], other._ends[2 * b], other._ends[2 * b + 1])) - mine.Radius - theirs[b].Radius;
+                    if (way < least)
+                    {
+                        if (once) return way;
+                        least = way;
+                    }
+                }
+            }
+            return least;
+        }
+
+        /// <summary>The squared distance, level, between the nearest points of the segments <c>p1-q1</c> and <c>p2-q2</c> (their y is nothing).</summary>
+        private static float SqWay(Vector3 p1, Vector3 q1, Vector3 p2, Vector3 q2)
+        {
+            float d1x = q1.x - p1.x, d1z = q1.z - p1.z, d2x = q2.x - p2.x, d2z = q2.z - p2.z, rx = p1.x - p2.x, rz = p1.z - p2.z;
+            float a = d1x * d1x + d1z * d1z, e = d2x * d2x + d2z * d2z, f = d2x * rx + d2z * rz, s, t;
+            if (a < 1e-6f && e < 1e-6f) { s = t = 0f; }
+            else if (a < 1e-6f) { s = 0f; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = d1x * rx + d1z * rz;
+                if (e < 1e-6f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                else
+                {
+                    float b = d1x * d2x + d1z * d2z, under = a * e - b * b;
+                    s = under > 1e-6f ? Mathf.Clamp01((b * f - c * e) / under) : 0f;
+                    t = (b * s + f) / e;
+                    if (t < 0f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                    else if (t > 1f) { t = 1f; s = Mathf.Clamp01((b - c) / a); }
+                }
+            }
+            float dx = (p1.x + d1x * s) - (p2.x + d2x * t), dz = (p1.z + d1z * s) - (p2.z + d2z * t);
+            return dx * dx + dz * dz;
         }
 
         /// <summary>The lowest point of any body's capsule.</summary>

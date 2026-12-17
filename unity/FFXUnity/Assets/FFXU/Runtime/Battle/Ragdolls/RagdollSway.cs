@@ -30,6 +30,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool Asleep;
         /// <summary>Game seconds the body has floated about its rest height (0: it left the band).</summary>
         public float Calm;
+        /// <summary>
+        /// Lane B488: why the body was kept simulated on its last step, as the director steps it (for the self-test):
+        /// <see cref="HeldStill"/> (not yet a calm second at its rest height), <see cref="HeldEasing"/> (its joints' limits
+        /// are still easing), <see cref="HeldWave"/> (a wave front is coming for it), <see cref="HeldPusher"/> (a pusher's
+        /// capsules are within reach of its).
+        /// </summary>
+        public int Held;
+        public const int HeldStill = 0, HeldEasing = 1, HeldWave = 2, HeldPusher = 3, HeldNone = -1;
         /// <summary>The hips' place when the body fell asleep: what it sways about and turns about.</summary>
         public Vector3 Pivot;
         /// <summary>Where the hips are drawn from the pivot and how they are turned: now, and at the end of the update before.</summary>

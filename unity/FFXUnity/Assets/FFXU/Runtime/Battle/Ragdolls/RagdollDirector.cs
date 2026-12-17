@@ -122,6 +122,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         // lane B488: of the floating bodies' steps in a measured frame, how many were asleep (nothing simulated for them)
         private int _frameAsleep, _frameLimp;
         private long _hookAsleep, _hookLimp;
+        // ... and of the steps that were simulated, why each was (RagdollSway.HeldStill .. HeldPusher)
+        private readonly int[] _frameHeld = new int[4];
+        private readonly long[] _hookHeld = new long[4];
         /// <summary>Lane B488: the pushers in reach (awake), for what reaches a sleeping body. Refilled each update; no allocation once made.</summary>
         private readonly List<RagdollRig> _awake = new();
         /// <summary>Lane B488: whether the step being made has anything to simulate (a body awake, or on its way back).</summary>
@@ -316,6 +319,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = _frameDriftTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
             _frameAsleep = _frameLimp = 0;
+            System.Array.Clear(_frameHeld, 0, 4);
             _frameBytesUnknown = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
@@ -345,6 +349,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
             _hookAsleep += _frameAsleep; _hookLimp += _frameLimp;
+            for (int i = 0; i < 4; i++) _hookHeld[i] += _frameHeld[i];
             if (_driftFrames < _driftMs.Length) _driftMs[_driftFrames++] = _frameDriftTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // B133 review: a build that cannot count makes the phase's bytes -1 ("not measurable"), never a fake 0
             if (_frameBytesUnknown || HookBytes < 0) HookBytes = HookBytesMost = -1;
@@ -563,12 +568,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Lane B488, for the checks: since the last call, of the steps the floating bodies were given, how many found each
-        /// asleep and swaying, and how many there were; then counted afresh. No allocation.
+        /// asleep and swaying, how many there were, and of the rest why each was simulated (still settling, its joints'
+        /// limits easing, a wave coming, a pusher's capsules in reach); then counted afresh. No allocation.
         /// </summary>
-        public (long Asleep, long Steps) TakeAsleep()
+        public (long Asleep, long Steps, long Still, long Easing, long Wave, long Pusher) TakeAsleep()
         {
-            var r = (_hookAsleep, _hookLimp);
+            var r = (_hookAsleep, _hookLimp, _hookHeld[0], _hookHeld[1], _hookHeld[2], _hookHeld[3]);
             _hookAsleep = _hookLimp = 0;
+            System.Array.Clear(_hookHeld, 0, 4);
             return r;
         }
 
@@ -671,9 +678,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!world.SetOverride(a.Slot, body.Over)) { rig.Destroy(); return false; }
             Hold(view, s, a, body, world);
             _bodies.Add(body);
-            // lane B488: a body asleep and swaying near where this one fell is woken where it is drawn, before it can land on it
+            // lane B488: a body asleep and swaying near where this one fell (its capsules within reach of its) is woken where it
+            // is drawn, before it can land on it
+            float falling = Reach * rig.Size;
             foreach (var other in _bodies)
-                if (!other.Returning && other.Rig is { Asleep: true } sleeper && Reaches(rig, sleeper.HipsNow, sleeper.Size)) sleeper.Rouse();
+                if (!other.Returning && other.Rig is { Asleep: true } sleeper && rig.Gap(sleeper, falling) < falling) sleeper.Rouse();
             _justFell = true;
             Falls++;
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
@@ -864,6 +873,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                         _frameDriftTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tf;
                         _frameLimp++;
                         if (!awake) _frameAsleep++;
+                        else { int held = rig.Sway.Held; if ((uint)held < 4u) _frameHeld[held]++; }
                     }
                 }
                 // lane B488: a body awake is simulated; nothing is given to a sleeping body
@@ -1049,55 +1059,67 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (SimulatedSway) { Float(body, rig, medium, hips.y - floor, clock, waves, now); return true; }
             if (rig.Sway.Asleep) return !Rest(body, rig, medium, floor, clock, waves, now, pushers);
             Float(body, rig, medium, hips.y - floor, clock, waves, now);
-            if (rig.Sway.Calm >= RagdollSway.CalmSeconds && !rig.Easing && !Stirred(body.Seed, hips, rig.Size, now, waves, pushers)) rig.Sleep();
-            return !rig.Sway.Asleep;
+            int held = RagdollSway.HeldStill;
+            if (rig.Sway.Calm >= RagdollSway.CalmSeconds)
+            {
+                held = rig.Easing ? RagdollSway.HeldEasing : Stirred(body.Seed, rig, hips, now, waves, pushers);
+                if (held < 0) { rig.Sleep(); return false; }
+            }
+            rig.Sway.Held = held;
+            return true;
         }
 
         /// <summary>
-        /// Lane B488: whether anything reaches a body whose hips are at <paramref name="hips"/>: the front of a wave within
-        /// <see cref="RagdollWaves.Lead"/> of it, or a pusher's capsules' reach (<see cref="Reaches"/>). No allocation.
+        /// Lane B488: what reaches a body whose hips are at <paramref name="hips"/>: the front of a wave within
+        /// <see cref="RagdollWaves.Lead"/> of it (<see cref="RagdollSway.HeldWave"/>) or a pusher's capsules within reach of
+        /// its (<see cref="Reaches"/>, <see cref="RagdollSway.HeldPusher"/>), else <see cref="RagdollSway.HeldNone"/>. No allocation.
         /// </summary>
-        internal static bool Stirred(int seed, Vector3 hips, float size, double now, RagdollWaves? waves, List<RagdollRig>? pushers)
+        internal static int Stirred(int seed, RagdollRig rig, Vector3 hips, double now, RagdollWaves? waves, List<RagdollRig>? pushers)
         {
-            if (waves != null && waves.Coming(hips, seed, now, RagdollWaves.Lead)) return true;
-            if (pushers == null) return false;
-            for (int i = 0; i < pushers.Count; i++) if (Reaches(pushers[i], hips, size)) return true;
-            return false;
+            if (waves != null && waves.Coming(hips, seed, now, RagdollWaves.Lead)) return RagdollSway.HeldWave;
+            if (pushers == null) return RagdollSway.HeldNone;
+            for (int i = 0; i < pushers.Count; i++) if (Reaches(pushers[i], rig, hips)) return RagdollSway.HeldPusher;
+            return RagdollSway.HeldNone;
         }
 
         /// <summary>
-        /// Lane B488: how far apart a pusher's and a body's hips may be, as a share of their sizes added, for the body to be
-        /// kept awake. Their capsules can touch only within the sizes added (a model's size covers all its parts, from its
-        /// hips at worst); the quarter more is for what a step brings (a quarter of the sizes added in a step: 9 units,
-        /// 540 units/s, for two 18-unit models). Beyond it a body sleeps even with enemies standing in their places
-        /// across the field.
+        /// Lane B488: how far a pusher's capsules may be from a floating body's, as a share of the pusher's size, for the body
+        /// to be kept awake: what two steps of a quick swing bring (four and a half body sizes a second: 81 units/s for an
+        /// 18-unit model), so the body is simulated where it is drawn before anything touches it. Measured between the
+        /// capsules as they stand (<see cref="RagdollRig.Gap"/>): the party's neighbours in its formation, and fiends a
+        /// little way off, keep no body awake. The hips are a cheap first test.
         /// </summary>
-        internal const float Reach = 1.25f;
+        internal const float Reach = .15f;
 
         /// <summary>
-        /// Lane B488: whether a rig in reach (a pusher following its bones, a body just let go) comes close enough to a body
-        /// whose hips are at <paramref name="hips"/> to touch it in a step or two (<see cref="Reach"/>), level.
+        /// Lane B488: whether a pusher in reach (following its bones) has any capsule within <see cref="Reach"/> of its size
+        /// of a floating body's (<paramref name="rig"/>'s) capsules, level: as the body is (<paramref name="hips"/>: its hips
+        /// as drawn). No allocation.
         /// </summary>
-        internal static bool Reaches(RagdollRig other, Vector3 hips, float size)
+        internal static bool Reaches(RagdollRig other, RagdollRig rig, Vector3 hips)
         {
-            if (!other.Awake || other.Parts.Length == 0) return false;
+            if (!other.Awake || other.Parts.Length == 0 || rig.Parts.Length == 0) return false;
+            float reach = Reach * other.Size;
+            // the cheap test first: a model's size covers all its parts from its hips, so farther apart than the two sizes
+            // added and the reach, no capsule of one can be near the other's
             var d = other.Parts[0].Target - hips;
             d.y = 0;
-            float reach = Reach * (other.Size + size);
-            return d.sqrMagnitude < reach * reach;
+            float apart = other.Size + rig.Size + reach;
+            return d.sqrMagnitude <= apart * apart && other.Gap(rig, reach) < reach;
         }
 
         /// <summary>
         /// Lane B488: one step for a body asleep where it floats: swayed by the same water Float would give it (<see cref="Forces"/>
-        /// at the hips as they are drawn), unless it must wake: a pusher in reach of it, a wave coming for it, its joints' limits
-        /// still easing, or no water. Then it wakes where it is drawn (<see cref="RagdollRig.Rouse"/>). True when it stayed asleep.
+        /// at the hips as they are drawn), unless it must wake: a pusher's capsules within reach of its, a wave coming for it,
+        /// its joints' limits still easing, or no water. Then it wakes where it is drawn (<see cref="RagdollRig.Rouse"/>).
+        /// True when it stayed asleep.
         /// </summary>
         internal static bool Rest(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float floor, double clock, RagdollWaves? waves, double now,
             List<RagdollRig>? pushers)
         {
             var sway = rig.Sway;
             var hips = sway.Pivot + sway.Offset;
-            if (!medium.Water || rig.Easing || Stirred(body.Seed, hips, rig.Size, now, waves, pushers))
+            if (!medium.Water || rig.Easing || Stirred(body.Seed, rig, hips, now, waves, pushers) >= 0)
             {
                 rig.Rouse();
                 return false;
