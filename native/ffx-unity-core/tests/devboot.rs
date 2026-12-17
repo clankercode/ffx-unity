@@ -7,7 +7,8 @@
 //! Strength before gear is the bonus on top of the grid's from then on, where
 //! it read as the bonus alone before the lane (15 where the game's own load
 //! gives 55, max HP 520 where it gives 4,420: the file's stored maximum is 100
-//! over its bonus and grid), and the line is among the request results. The
+//! over its bonus and grid), and the line is among the request results, prefixed
+//! `devboot:` so it is not mistaken for the request's own answer (lane B496). The
 //! save editor's Abilities pages agree with the grid: an ability it teaches is
 //! learned and stays (before the lane every grid-taught ability looked
 //! forgettable at a developer save's boot). Skipped without `FFX_GAME_DIR`. Its own test binary: the host
@@ -157,10 +158,14 @@ fn a_developer_saves_boot_reads_the_grid_in_the_stats() {
     let line = rebuilt[0];
     assert!(
         line.starts_with(
-            "developer save 108: the sphere grid's totals rebuilt after the developers' loader: Tidus Strength 15 -> 55, \
-             max HP 520 -> 4420;"
+            "devboot: developer save 108: the sphere grid's totals rebuilt after the developers' loader: Tidus \
+             Strength 15 -> 55, max HP 520 -> 4420;"
         ),
         "{line}"
+    );
+    assert!(
+        !line.starts_with("developer save"),
+        "the rebuild's note carries devboot: so it is not read as the request's answer: {line}"
     );
     // The save block is the save's from that frame on. The page reads wait for the field of its map: the jump the
     // request queued names the map at once, drops the current map while the room loads, and the save editor

@@ -271,7 +271,7 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
-            // lane B453: the breadcrumb is the rail's head (where the wordmark was: "FFX Unity" is its first crumb); Back and
+            // lane B453: the breadcrumb is the rail's head (where the wordmark was: "FFX|Unity" is its first crumb); Back and
             // Close sit in the box's top right corner, the same place on every page
             _shell = new ShellHeader(_rail, _box);
             _shell.CrumbRow.AddToClassList("pc-wordmark");
@@ -1491,20 +1491,19 @@ namespace FFXU.Runtime.UI
         /// <summary>The breadcrumb and Back for the page: the levels it is in, the last one where it is.</summary>
         private void PresentShell()
         {
-            const string H = ShellHeader.Home;
             switch (_page)
             {
-                case Page.Home: _shell.Crumbs(0, H); break;
-                case Page.Options: _shell.Crumbs(2, H, "Settings", OptionsPanel.Categories[_options.Category]); break;
-                case Page.Features: _shell.Crumbs(1, H, "Special features"); break;
-                case Page.Parameters: _shell.Crumbs(1, H, "Change parameters"); break;
-                case Page.Confirm: _shell.Crumbs(2, H, "Change parameters"); break;
-                case Page.Quit: _shell.Crumbs(1, H, "Quit"); break;
+                case Page.Home: _shell.Crumbs(0); break;
+                case Page.Options: _shell.Crumbs(2, "Settings", OptionsPanel.Categories[_options.Category]); break;
+                case Page.Features: _shell.Crumbs(1, "Special features"); break;
+                case Page.Parameters: _shell.Crumbs(1, "Change parameters"); break;
+                case Page.Confirm: _shell.Crumbs(2, "Change parameters"); break;
+                case Page.Quit: _shell.Crumbs(1, "Quit"); break;
                 case Page.Mods:
                     // the level further in names itself: the mod's name, "Filter" or "Logs"
                     string? deeper = _mods.Current == ModActionsView.Level.Mods ? null : _mods.Crumb;
-                    if (_modsFromOptions) _shell.Crumbs(deeper != null ? 3 : 2, H, "Settings", "Mods", deeper);
-                    else _shell.Crumbs(deeper != null ? 2 : 1, H, "Mods", deeper);
+                    if (_modsFromOptions) _shell.Crumbs(deeper != null ? 3 : 2, "Settings", "Mods", deeper);
+                    else _shell.Crumbs(deeper != null ? 2 : 1, "Mods", deeper);
                     break;
             }
             _shell.ShowBack(_page != Page.Home);

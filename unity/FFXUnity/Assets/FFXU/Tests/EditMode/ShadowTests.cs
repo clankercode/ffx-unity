@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Text;
 using FFXU.Api;
 using FFXU.Game.Saves;
+using FFXU.Interop;
 using FFXU.Runtime.DebugTools;
 using FFXU.Shadow;
 using NUnit.Framework;
@@ -191,6 +192,81 @@ public sealed class ShadowTests
         Assert.That(r.Missing, Is.EqualTo(0));
     }
 
+    /// <summary>A developer save's block as its file holds it on a late save: Tidus's stored maximum HP 4520 (100
+    /// over his bonus, 520, and the grid's, 3900), current HP 4520.</summary>
+    private static byte[] RebuiltBlock(out int tidus)
+    {
+        tidus = 1;
+        var block = Block();
+        int ply = SaveState.PlyOffset + SaveState.PlySize * tidus;
+        BinaryPrimitives.WriteUInt32LittleEndian(block.AsSpan(ply + 0x1c), 4520);
+        BinaryPrimitives.WriteUInt32LittleEndian(block.AsSpan(ply + 0x24), 4520);
+        return block;
+    }
+
+    /// <summary>The matching snapshot after B490's rebuild of a developer save: max HP from bonus, grid and gear
+    /// (4,420), current HP clamped to it, Strength from the grid (55), and the commands MsSetSaveParam merged.</summary>
+    private static Snapshot RebuiltLive(byte[] block, int tidus)
+    {
+        var s = Matching(block);
+        s.Save.Members[tidus].MaxHp = 4420;
+        s.Save.Members[tidus].Hp = 4420;
+        s.Save.Members[tidus].Stats[0] = 55;
+        s.Save.Members[tidus].Commands[0] ^= 0xff;
+        return s;
+    }
+
+    [Test]
+    public void ARebuiltDeveloperSaveDoesNotCompareWhatTheRebuildWorksOut()
+    {
+        var block = RebuiltBlock(out int tidus);
+        var live = RebuiltLive(block, tidus);
+        var at = new ShadowSample(120, "saveLoad", "savesforviewer/108");
+        // The rebuilt fields differ from the file: not a mismatch, not compared (each with its reason).
+        var r = new ShadowReport();
+        SaveLoadCheckpoint.CompareParty(r, at, new SaveState(block), live.Save, rebuilt: true);
+        Assert.That(r.Mismatches, Is.EqualTo(0), r.ToJson());
+        Assert.That(r.Checks, Is.GreaterThan(0), "the other party fields are still compared");
+        foreach (string field in new[] { "party.hp", "party.mp", "party.maxHp", "party.maxMp", "party.stats", "party.commands" })
+            Assert.That(r.Fields.ContainsKey("saveLoad." + field), Is.False, field + " is not compared after a rebuild");
+        Assert.That(r.Unsupported, Is.EqualTo(6));
+        Assert.That(r.ToJson(), Does.Contain("\"saveLoad.party.maxHp\":{\"count\":1,\"reason\":\"the rebuild"));
+        // A field the rebuild does not write is still compared: a wrong AP is a mismatch, and the rest still match.
+        live.Save.Members[tidus].Ap = 7;
+        var bad = new ShadowReport();
+        SaveLoadCheckpoint.CompareParty(bad, at, new SaveState(block), live.Save, rebuilt: true);
+        Assert.That(bad.Fields["saveLoad.party.ap"].FirstMismatch!.Field, Is.EqualTo("saveLoad.party[1].ap"));
+        Assert.That(bad.Mismatches, Is.EqualTo(1), bad.ToJson());
+        // Without the rebuild the same file and snapshot still mismatch on the derived fields (the old rule).
+        var plain = new ShadowReport();
+        SaveLoadCheckpoint.CompareBlock(plain, at, new SaveState(block), RebuiltLive(block, tidus));
+        Assert.That(plain.Fields.ContainsKey("saveLoad.party.maxHp"), Is.True);
+        Assert.That(plain.Fields["saveLoad.party.maxHp"].Mismatches, Is.EqualTo(1));
+        Assert.That(plain.Fields["saveLoad.party.stats"].Mismatches, Is.EqualTo(1));
+        Assert.That(plain.Fields["saveLoad.party.hp"].Mismatches, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TheSaveCheckpointTreatsADeveloperBootAsRebuilt()
+    {
+        var block = RebuiltBlock(out int tidus);
+        var file = new byte[ViewerSave.FileSize];
+        block.CopyTo(file, SaveFile.StateOffset);
+        var r = new ShadowReport();
+        var c = new ShadowContext(r, new ShadowSources(p => p == ViewerSave.ArchivePath(7) ? file : throw new Exception(p)), null)
+        {
+            DevSave = 7, RequestResult = "developer save 7 map 132 entrance 0 scenario 272", RequestResultUpdate = 119,
+        };
+        c.Snapshot = RebuiltLive(block, tidus);
+        c.Snapshot.Update = 120;
+        var cp = new SaveLoadCheckpoint();
+        Assert.That(cp.Observe(c), Is.True);
+        Assert.That(r.Mismatches, Is.EqualTo(0), r.ToJson());
+        Assert.That(r.Fields.ContainsKey("saveLoad.party.maxHp"), Is.False);
+        Assert.That(r.Fields.ContainsKey("saveLoad.party.ap"), Is.True);
+        Assert.That(r.Unsupported, Is.EqualTo(8), "six rebuilt party fields and the block's two known ones");
+    }
+
     [Test]
     public void ARefusedSaveIsMissingNotMismatched()
     {
@@ -202,6 +278,38 @@ public sealed class ShadowTests
         c.Snapshot = new Snapshot { Update = 11 };
         new SaveLoadCheckpoint().Observe(c);
         Assert.That((r.Mismatches, r.Missing), Is.EqualTo((0, 1)));
+    }
+
+    [Test]
+    public void ADevBootNoteIsNotARequestAnswer()
+    {
+        // lane B496: the dev-save rebuild line follows the request's answer in the native request results and
+        // carries the devboot: prefix, so a reader that picks its own answer skips it.
+        const string load = "developer save 108 map 322 entrance 0 scenario 272";
+        const string rebuilt = "devboot: developer save 108: the sphere grid's totals rebuilt after the developers' loader: Tidus Strength 15 -> 55, max HP 520 -> 4420";
+        const string refused = "devboot: developer save 108: the sphere grid's totals were not rebuilt: the game refused the call";
+        Assert.That(FfxGame.IsDevBootNote(load), Is.False);
+        Assert.That(FfxGame.IsDevBootNote(rebuilt), Is.True);
+        Assert.That(FfxGame.IsDevBootNote(refused), Is.True);
+        Assert.That(FfxGame.RequestAnswers(new[] { load, rebuilt }), Is.EqualTo(new[] { load }),
+            "a drainer gets the request's own answer, not the note after it");
+        Assert.That(FfxGame.RequestAnswers(new[] { rebuilt, refused }), Is.Empty);
+        string? last = null;
+        foreach (string r in FfxGame.RequestAnswers(new[] { load, rebuilt })) last = r;
+        Assert.That(last, Is.EqualTo(load), "a reader keeping the last line still keeps the answer");
+    }
+
+    [Test]
+    public void RequestResultsReturnsAnswersWithoutDevBootNotes()
+    {
+        // The filter is in FfxGame.RequestResults itself, so every drainer (GameHost, StateOverlay,
+        // RoomWarpSelfTest, the self-tests) only ever sees answers.
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+            "FFXU/Interop/FfxGame.cs"));
+        int at = source.IndexOf("public string[] RequestResults()", StringComparison.Ordinal);
+        Assert.That(at, Is.GreaterThan(0));
+        int end = source.IndexOf(';', at);
+        Assert.That(source.Substring(at, end - at), Does.Contain("RequestAnswers("));
     }
 
     private static AtelScriptData Native(params (int Kind, uint[] Entries, uint[] Labels, int Instructions)[] workers)
