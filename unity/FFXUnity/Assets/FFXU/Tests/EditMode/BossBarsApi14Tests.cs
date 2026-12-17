@@ -3368,6 +3368,57 @@ end)";
             view.Dispose();
         }
 
+        // The new per-frame paths allocate nothing (lane B133's counter): a declared watermark that is warm costs 0 B
+        // on a frame of the warm-up's check (the flag ends the scan B494 measured), and the gate's note and arm, asked
+        // on and off for longer than its patience, 0 B a frame.
+        [Test]
+        public void AWarmWatermarkFlagAndTheGateAllocateNothingPerFrame()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-alloc", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-alloc").Running, Is.True, host.Find("wm-alloc").Error);
+            var view = new ModHudView(host);
+            view.AttachForTest(new VisualElement(), 1280f, 720f);
+            var wm = host.HudTexts[0];
+            wm.Visible = false; // declared, not drawn
+            try
+            {
+                if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+                double t = 1.0;
+                TickFrames(view, ref t, 60, 1280f, 720f);
+                long scans = view.WatermarkWarmScansForTest;
+                TickFrames(view, ref t, 10, 1280f, 720f);
+                Assert.That(view.WatermarkWarmScansForTest, Is.EqualTo(scans), "warm: the flag ends the scan");
+
+                long alloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++) view.WarmWatermarkFonts();
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(alloc, Is.EqualTo(0),
+                    $"120 warm-up checks of a warm watermark text must allocate 0 bytes (allocated {alloc} B)");
+
+                var gate = new WatermarkPrepareGate();
+                long gateAlloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < WatermarkPrepareGate.PatienceFrames * 4; f++)
+                    {
+                        gate.Note(33.3, f % 2 == 0);
+                        if (gate.Open) gate.Disarm();
+                        else gate.Arm();
+                    }
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(gateAlloc, Is.EqualTo(0),
+                    $"the gate's note, arm and disarm over four patiences must allocate 0 bytes (allocated {gateAlloc} B)");
+            }
+            finally { view.Dispose(); }
+        }
+
         private const string CountWatermarkMod = @"
 ffxu.draw.group('g', { anchor = 'top', show = 'battle', y = 120, width = 600, height = 160, visible = true, fade = 0 })
 ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use_count = true, count = 24000, watermark = true, visible = true, opacity = 0 })
