@@ -267,6 +267,33 @@ class CheckTestFilterTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("no test class gained lines", result.stdout)
 
+    def test_the_users_diff_settings_do_not_hide_a_changed_class(self):
+        # review (lane B492): `diff.noprefix`, `diff.mnemonicPrefix`, `color.diff=always` or a non-ASCII path
+        # (`core.quotePath`) changed the `+++ b/` line the parser keys on, so every file was skipped and a filter that
+        # missed them all passed
+        for key, value in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.diff", "always"),
+                           ("color.ui", "always"), ("diff.renames", "copies"), ("core.quotePath", "true")):
+            git(self.repo, "config", key, value)
+        (self.repo / TESTS / "Ünï Tests.cs").write_text(
+            "namespace N { public class UniTests { [Test] public void U() { } } }\n")
+        result = run(self.repo, ALL)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("leaves out 1 of 5: N.UniTests", result.stdout)
+        result = run(self.repo, ALL + "|UniTests")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_play_mode_classes_are_not_counted_against_an_edit_mode_filter(self):
+        # review (lane B492): `tools/unity.sh test EditMode` never runs Tests/PlayMode; a lane's new PlayMode class
+        # must not fail its EditMode filter (nor pass for one)
+        folder = self.repo / "Assets/FFXU/Tests/PlayMode"
+        folder.mkdir(parents=True)
+        (folder / "N.Play.asmdef").write_text('{"name": "N.Play", "includePlatforms": []}\n')
+        (folder / "PlayTests.cs").write_text(
+            "namespace N { public class PlayTests { [UnityTest] public IEnumerator P() { yield break; } } }\n")
+        result = run(self.repo, ALL)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("PlayTests", result.stdout)
+
     def test_an_unknown_base_is_a_usage_error(self):
         result = run(self.repo, "--base", "no-such-ref", ALL)
         self.assertEqual(result.returncode, 2, result.stderr)

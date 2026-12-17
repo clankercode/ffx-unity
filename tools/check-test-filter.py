@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import json
 import re
 import subprocess
 import sys
@@ -218,12 +219,16 @@ def test_classes(path: str, text: str, added: set[int], new_file: bool) -> list[
 def gained_lines(repo: Path, base: str) -> dict[str, tuple[set[int], bool]]:
     """Per changed C# file since the merge-base: the line numbers added, and whether the file is new."""
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+        # review (lane B492): the user's diff settings (noprefix, mnemonicPrefix, colour, quoted paths, renames)
+        # changed the `+++ b/` line parsed below, so files were skipped and a filter passed; pin them here
+        return subprocess.run(["git", "-C", str(repo), "-c", "core.quotePath=false", *args], check=True,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
     merge_base = git("merge-base", base, "HEAD").strip()
     changed: dict[str, tuple[set[int], bool]] = {}
     path, pending, number, was_empty = None, None, 0, False
-    for line in git("diff", "-U0", merge_base, "--", "*.cs").split("\n"):
+    for line in git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/",
+                         "--dst-prefix=b/", merge_base, "--", "*.cs").split("\n"):
         if pending is not None:  # a hunk's body: [old lines left, new lines left]
             if not line.startswith("\\"):  # "\ No newline at end of file" is neither side's line
                 if line.startswith("-"):
@@ -242,7 +247,9 @@ def gained_lines(repo: Path, base: str) -> dict[str, tuple[set[int], bool]]:
         elif line.startswith("--- "):
             was_empty = line.strip() == "--- /dev/null"
         elif line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") and not line.startswith('+++ b/"') else None
+            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
+            if path is not None and path.startswith('"'):  # a name git still quotes (a quote, a control character)
+                path = unquote(path[1:-1])
             if path is not None:
                 changed[path] = (set(), was_empty)
         else:
@@ -250,14 +257,49 @@ def gained_lines(repo: Path, base: str) -> dict[str, tuple[set[int], bool]]:
             if hunk and path is not None:
                 old, old_count, new, new_count = (int(g) if g else 1 for g in hunk.groups())
                 pending, number = [old_count, new_count], new - 1
-    for path in git("ls-files", "--others", "--exclude-standard", "--", "*.cs").split("\n"):
+    for path in git("ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs").split("\0"):
         if path:  # a file not in the index yet: every line is new
             try:
                 count = (repo / path).read_text(encoding="utf-8-sig", errors="replace").count("\n")
             except OSError:
                 continue
             changed[path] = (set(range(count + 1)), True)
-    return {path: lines for path, lines in changed.items() if lines[0]}
+    return {path: lines for path, lines in changed.items() if lines[0] and edit_mode(repo, path)}
+
+
+def unquote(quoted: str) -> str:
+    """A path as git quotes it (C escapes, octal bytes) back to its UTF-8 text."""
+    raw, i = bytearray(), 0
+    while i < len(quoted):
+        if quoted[i] == "\\" and i + 1 < len(quoted):
+            if quoted[i + 1] in "01234567":
+                raw.append(int(quoted[i + 1:i + 4], 8))
+                i += 4
+                continue
+            raw += {"n": b"\n", "t": b"\t", "a": b"\a", "b": b"\b", "f": b"\f", "r": b"\r", "v": b"\v"}.get(
+                quoted[i + 1], quoted[i + 1].encode())
+            i += 2
+            continue
+        raw += quoted[i].encode()
+        i += 1
+    return raw.decode("utf-8", "replace")
+
+
+def edit_mode(repo: Path, path: str) -> bool:
+    """Whether `tools/unity.sh test EditMode` can run the file's tests (review, lane B492): its nearest assembly
+    definition is Editor-only. A PlayMode assembly's tests never run there, so they are not counted for or against an
+    EditMode filter. A file under no assembly definition counts (it is checked rather than skipped)."""
+    folder = (repo / path).parent
+    while True:
+        for asmdef in sorted(folder.glob("*.asmdef")):
+            try:
+                platforms = json.loads(asmdef.read_text(encoding="utf-8-sig")).get("includePlatforms") or []
+            except (OSError, ValueError, AttributeError):
+                return True
+            return "Editor" in platforms
+        if folder == repo or folder.parent == folder:
+            return True
+        folder = folder.parent
 
 
 def selected(cls: TestClass, includes: list[Rule], excludes: list[Rule]) -> tuple[bool, list[str]]:
@@ -276,7 +318,8 @@ def selected(cls: TestClass, includes: list[Rule], excludes: list[Rule]) -> tupl
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check that an EditMode filter selects every test class the lane changed.")
+    parser = argparse.ArgumentParser(
+        description="Check that an EditMode filter selects every test class the lane changed.")
     parser.add_argument("filter", nargs="?", help='as given to tools/unity.sh test EditMode "<filter>"')
     parser.add_argument("--base", default="ffxu-dev", help="the branch this one is to land on (default ffxu-dev)")
     parser.add_argument("--repo", default=".", help="the git repository to read (default the current folder)")
