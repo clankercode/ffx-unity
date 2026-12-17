@@ -302,10 +302,9 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
-        // lane B497 (free-cam-keys): "Battle free camera" on the Game page, next to the battle camera controls (it counts
-        // only with them on). True: F in a battle gives the camera's controls to the player and back. Command line:
-        // --battle-free-camera=on|off.
-        public bool BattleFreeCamera;
+        // Lane B528: there is no separate "Battle free camera" setting any more: F in a battle works whenever
+        // "Battle camera controls" is on (the bar is the way back; --battle-free-camera=on|off still forces it
+        // for a run). A settings.json saved before holds the old BattleFreeCamera field; it is simply unread.
 
         // lane B425 (ko-body): "Keep KO'd fighters in view" on the Game page. True (the default): while a KO'd fighter's
         // body lies out of frame and the battle shows its own idle shot, the camera steps back or widens (within limits)
@@ -579,7 +578,6 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
-            run.BattleFreeCamera = Switch(arg("battle-free-camera"), BattleFreeCamera);
             run.KoFraming = Switch(arg("ko-framing"), KoFraming);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;
