@@ -372,7 +372,7 @@ namespace FFXU.Runtime.UI.Formation
             }
 
             Ui.Text(_help, _model.HelpLine);
-            Ui.Text(_hint, _model.Hint);
+            Ui.Hint(_hint, _model.Hint);
             if (_backButton.text != _model.BackLabel) _backButton.text = _model.BackLabel;
         }
 

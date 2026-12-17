@@ -19,12 +19,20 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The line shown now ("" when none), for the self-check.</summary>
         internal static string Shown => _instance != null && _instance.enabled ? _instance._text : "";
 
+        /// <summary>Lane B528: a test forgets any line a refusal showed in this session.</summary>
+        internal static void ResetForTest()
+        {
+            if (_instance != null) { _instance._text = ""; _instance.enabled = false; _instance._until = 0f; }
+        }
+
         internal static void Show(string text)
         {
             if (_instance == null)
             {
+                // Lane B528: in the editor there is no play mode to persist into (DontDestroyOnLoad throws);
+                // the line is kept on a plain object the checks can read, never drawn.
                 var go = new GameObject("FFXU camera notice") { hideFlags = HideFlags.DontSave };
-                DontDestroyOnLoad(go);
+                if (Application.isPlaying) DontDestroyOnLoad(go);
                 _instance = go.AddComponent<CameraNotice>();
             }
             _instance._text = text;

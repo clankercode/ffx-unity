@@ -1,4 +1,5 @@
-// FFXU (lane B282, subtitle-scale): Settings › Interface "Subtitle size" slider row (50%-200% on top of Interface scale).
+// FFXU (lane B282, subtitle-scale, lane B505 slider-control): Settings › Interface "Subtitle size" slider row (50%-200%
+// on top of Interface scale) on the shared PcMenuSlider.
 #nullable enable
 using System;
 using UnityEngine;
@@ -9,14 +10,16 @@ namespace FFXU.Runtime.UI
     /// <summary>
     /// One line: the name, a semi-logarithmic slider over <see cref="SubtitleScale.ToPosition"/> (50%-200%, 100% at
     /// the exact middle), a Reset button (returns to the default, <see cref="SubtitleScale.Default"/>), and the value
-    /// label. Left/Right, the pad, the mouse wheel and dragging step <see cref="SubtitleScale.Stops"/> and apply live at
-    /// once; Confirm (Enter/pad A) resets to the default too. When <c>--subtitle-scale</c> pins the run, the row is greyed
-    /// and read-only and shows <c>(command line)</c>.
+    /// label. Left/Right, the pad and dragging step <see cref="SubtitleScale.Stops"/> and apply live at
+    /// once; Confirm (Enter/pad A) resets to the default too. A click anywhere on the track sets the value there and
+    /// starts a drag; Ctrl+click (or a click on the value) opens the value field, and Enter applies the typed percent
+    /// (snapped to a stop) live at once. When <c>--subtitle-scale</c> pins the run, the row is greyed and read-only and
+    /// shows <c>(command line)</c>.
     /// </summary>
     internal sealed class PcMenuSubtitleScaleRow
     {
         internal readonly VisualElement Root;
-        private readonly Slider _slider;
+        private readonly PcMenuSlider _slider;
         private readonly Button _reset;
         private readonly Label _value;
         private readonly Func<float> _read;
@@ -28,9 +31,11 @@ namespace FFXU.Runtime.UI
         internal string Name { get; }
         internal bool Pinned => _pinned;
         internal string ValueText => _value.text;
-        internal float Position => _slider.value;
+        internal float Position => _slider.Position;
         /// <summary>Tests (lane B322): whether the Reset button can be pressed (it has nothing to do at the default).</summary>
         internal bool ResetEnabledForTest => _reset.enabledSelf;
+        /// <summary>The row's shared slider (tests and the live self-test).</summary>
+        internal PcMenuSlider Slider => _slider;
 
         internal PcMenuSubtitleScaleRow(
             VisualElement parent, string name, Func<float> read, Func<float> readUiScale, Action<float> write, bool pinned)
@@ -46,23 +51,21 @@ namespace FFXU.Runtime.UI
             var label = new Label(name) { enableRichText = false, pickingMode = PickingMode.Ignore };
             label.AddToClassList("pc-audio-name");
             Root.Add(label);
-            _slider = new Slider(0, 1) { pageSize = 0 };
+            _slider = new PcMenuSlider();
             _slider.AddToClassList("pc-audio-slider");
-            _slider.RegisterValueChangedCallback(e => Dragged(e.newValue));
+            _slider.Dragged = Dragged;
+            _slider.ReadEntryText = () => SubtitleScale.Percent(SubtitleScale.Clamp(_read()));
+            _slider.CommitEntryText = CommitEntryText;
+            _slider.CancelledEntry = Refresh;
             Root.Add(_slider);
             _reset = new Button(Reset) { text = "Reset", tooltip = "Reset to " + SubtitleScale.Percent(SubtitleScale.Default) };
             _reset.AddToClassList("pc-scale-reset");
             Root.Add(_reset);
-            _value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+            _value = new Label { enableRichText = false };
             _value.AddToClassList("pc-audio-value");
             Root.Add(_value);
-            Root.RegisterCallback<WheelEvent>(e =>
-            {
-                int d = PcMenuAudioRow.WheelStep(e.delta.y);
-                if (d == 0) return;
-                Step(d);
-                e.StopPropagation();
-            });
+            _slider.BindValueLabel(_value);
+            // Lane B526: no wheel handler — the wheel scrolls the page, never the slider.
             if (_pinned)
             {
                 Root.AddToClassList("pc-binding-fixed");
@@ -75,7 +78,7 @@ namespace FFXU.Runtime.UI
             Refresh();
         }
 
-        /// <summary>Left/Right on keyboard/pad or mouse wheel: next stop, applied live. Confirm (0) resets to the default.</summary>
+        /// <summary>Left/Right on keyboard/pad: next stop, applied live. Confirm (0) resets to the default.</summary>
         internal void Step(int direction)
         {
             if (_pinned) return;
@@ -91,6 +94,16 @@ namespace FFXU.Runtime.UI
             if (_pinned) { Refresh(); return; }
             float setting = SubtitleScale.SnapPosition(position);
             if (Mathf.Abs(setting - _read()) > 1e-4f) _write(setting);
+            Refresh();
+        }
+
+        /// <summary>Enter in the value field: the typed percent (or factor, <see cref="SubtitleScale.Parse"/>) snapped
+        /// to a stop and applied live at once. Text the row cannot parse leaves the value as it was.</summary>
+        private void CommitEntryText(string text)
+        {
+            if (_pinned) { Refresh(); return; }
+            float? setting = SubtitleScale.Parse(text);
+            if (setting != null && Mathf.Abs(setting.Value - _read()) > 1e-4f) _write(SubtitleScale.Snap(setting.Value));
             Refresh();
         }
 
@@ -119,7 +132,7 @@ namespace FFXU.Runtime.UI
             _lastUiScale = ui;
             _lastWidth = w;
             _lastHeight = h;
-            _slider.SetValueWithoutNotify(SubtitleScale.ToPosition(setting));
+            _slider.SetPosition(SubtitleScale.ToPosition(setting));
             _reset.SetEnabled(!_pinned && !SubtitleScale.IsDefault(setting));
             Ui.Text(_value, Label(setting, ui, w, h, _pinned));
         }

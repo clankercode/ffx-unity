@@ -146,7 +146,6 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "mod.toml"),
                 File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
             File.WriteAllText(Path.Combine(dir, "main.lua"), File.ReadAllText(Path.Combine(bundled, "main.lua")) + "\n" + tail);
-            File.Copy(Path.Combine(bundled, "region.lua"), Path.Combine(dir, "region.lua"), true); // lane B473: main.lua requires it
             return CreateHost();
         }
 
@@ -202,7 +201,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(42));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50)); // 50 is arena-helper (B506); 48 B464 and 49 B400 are in flight
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 

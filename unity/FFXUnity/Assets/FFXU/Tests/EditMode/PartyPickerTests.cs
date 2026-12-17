@@ -1580,6 +1580,157 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>
+        /// Review B511: a test figure standing <paramref name="height"/> tall from its feet to its head. Its train hangs as cloth:
+        /// with <paramref name="train"/>, 3 below the hem (as far as the wedding feathers hang); else just below the soles.
+        /// </summary>
+        private static (string Model, ClassicLibrary.Instance Instance, GameObject Root, Mesh Mesh)
+            StandingFigure(string model, float height, bool train)
+        {
+            var (root, inst, mesh, head, _) = DressedFigure(model + "_test", clothDress: true);
+            head.position = new Vector3(0f, 1f - height, 0f); // the feet stand at y -1
+            var trainNode = root.transform.Find("SkeletonNode_5/SkeletonNode_3/SkeletonNode_4");
+            Assert.That(trainNode, Is.Not.Null, "the fixture's train node");
+            if (!train) trainNode.position = new Vector3(0f, 1.2f, 0f);
+            return (model, inst, root, mesh);
+        }
+
+        private static void StageAndFrame(PartyPickerStage stage,
+            (string Model, ClassicLibrary.Instance Instance, GameObject Root, Mesh Mesh)[] party)
+        {
+            var members = new (string Model, ClassicLibrary.Instance Instance)[party.Length];
+            for (int i = 0; i < party.Length; i++) members[i] = (party[i].Model, party[i].Instance);
+            stage.StageMembersForTest(members);
+            for (int c = 0; c < party.Length; c++) stage.FrameForTest(c);
+        }
+
+        private static void Destroy((string Model, ClassicLibrary.Instance Instance, GameObject Root, Mesh Mesh)[] party)
+        {
+            foreach (var f in party)
+            {
+                UnityEngine.Object.DestroyImmediate(f.Mesh);
+                if (f.Root != null) UnityEngine.Object.DestroyImmediate(f.Root);
+            }
+        }
+
+        [Test]
+        public void EveryFigureIsSizedByTheSameRuleAndNoneIsClippedByItsCell()
+        {
+            // Review B511. The owner (12-18 02:35): "show all the party on the same scale ... wakka's head is like 2x yuna's
+            // and aurons ... the characters are all the same distance from the camera". Each figure used to fill its cell,
+            // so a short one was drawn as tall as a tall one. The party has one frame now: one half-height (the most any
+            // member needs alone) and so one camera distance for every member, the feet of all on the floor of their cells.
+            // So a figure is drawn in proportion to its height, no figure's height is more than 1.3x the median of the
+            // staged figures, and none is clipped, under the cursor or not. A train that hangs 3 below the hem (as far as
+            // the wedding feathers) changes nothing.
+            Rig.RigMaps.ResetForTest();
+            var party = new[]
+            {
+                StandingFigure("c911", 2.0f, train: false),
+                StandingFigure("c912", 2.0f, train: true),
+                StandingFigure("c913", 1.4f, train: false),
+                StandingFigure("c914", 2.5f, train: false),
+            };
+            var stage = new PartyPickerStage();
+            try
+            {
+                StageAndFrame(stage, party);
+                string report = stage.FrameCensus(out int figures, out int sized, out int whole, out int shared, out string differ);
+                Assert.That((figures, sized, whole, shared), Is.EqualTo((4, 4, 4, 4)), report + (differ.Length > 0 ? " | " + differ : ""));
+                Assert.That(differ, Is.Empty);
+
+                // one frame: the tallest figure's own (2.5 tall, 42 per cent of room), for all four
+                float tallest = 0.5f * 2.5f * (1f + PickerFraming.Top + PickerFraming.Bottom);
+                float[] feet = new float[4], head = new float[4], halfOf = new float[4];
+                for (int c = 0; c < 4; c++)
+                {
+                    var (_, half, floorV) = stage.FrameForTest(c);
+                    halfOf[c] = half;
+                    Assert.That(half, Is.EqualTo(tallest).Within(3e-3f), party[c].Model + " is on the party's half-height");
+                    Assert.That(floorV, Is.EqualTo(PickerFraming.Feet).Within(1e-3f), party[c].Model + " stands on the floor");
+                    stage.FitBoxOf(c, 0f, out feet[c], out head[c], out float u0, out float u1);
+                    Assert.That(u0, Is.GreaterThanOrEqualTo(0f), party[c].Model + " inside its cell");
+                    Assert.That(u1, Is.LessThanOrEqualTo(1f), party[c].Model + " inside its cell");
+                }
+                Assert.That(halfOf[2] - halfOf[3], Is.EqualTo(0f).Within(1e-5f), "the party's half-height is one number");
+                Assert.That(halfOf[3] - 0.5f * 2.5f * (1f + PickerFraming.Top + PickerFraming.Bottom), Is.EqualTo(0f).Within(2e-3f),
+                    "the tallest figure's own");
+                Assert.That(feet[1] - feet[3], Is.EqualTo(0f).Within(1e-4f), "the feet of all are on one floor line");
+                Assert.That(feet[2] - feet[3], Is.EqualTo(0f).Within(1e-4f), "the feet of all are on one floor line");
+                Assert.That(head[0] - feet[0], Is.GreaterThan(0.5f).And.LessThan(0.62f), "a 2.0 figure fills about the cell's figure room");
+                // in proportion to within the cell camera's small downward pitch (0.7 per cent here)
+                Assert.That((head[2] - feet[2]) / (head[3] - feet[3]), Is.EqualTo(1.4f / 2.5f).Within(1e-2f),
+                    "a figure is drawn in proportion to its height");
+                Assert.That((head[0] - feet[0]) / (head[3] - feet[3]), Is.EqualTo(2.0f / 2.5f).Within(1e-2f));
+                StringAssert.Contains("c912 fit 2.00 x1.00 of the median", report, "the long train does not change her height");
+                StringAssert.Contains("c913 fit 1.40 x0.70 of the median", report);
+            }
+            finally
+            {
+                stage.Dispose();
+                Destroy(party);
+                Rig.RigMaps.ResetForTest();
+            }
+        }
+
+        [Test]
+        public void TheFrameCensusNamesAFigureTooTallForTheOthersAndOneClippedByItsCell()
+        {
+            Rig.RigMaps.ResetForTest();
+            var party = new[]
+            {
+                StandingFigure("c921", 2.0f, train: false),
+                StandingFigure("c922", 2.0f, train: true),
+                StandingFigure("c923", 4.0f, train: false), // twice the others: a figure sized by every bone of a long dress
+                StandingFigure("c924", 2.0f, train: false),
+            };
+            var stage = new PartyPickerStage();
+            try
+            {
+                StageAndFrame(stage, party);
+                // the checks' own hips framing is not judged
+                stage.CloseUpForTest = "c922";
+                stage.FrameCensus(out int figures, out int sized, out int whole, out int shared, out string differ);
+                Assert.That((figures, sized, whole, shared), Is.EqualTo((3, 2, 3, 3)), differ);
+                stage.CloseUpForTest = null;
+                stage.FrameCensus(out figures, out sized, out whole, out shared, out differ);
+                Assert.That((figures, sized, whole, shared), Is.EqualTo((4, 3, 4, 4)), differ);
+                StringAssert.Contains("c923 is x2.00 the median height 2.00", differ);
+                Assert.That(differ, Does.Not.Contain("c922"));
+
+                // a figure drawn from 0.42 of its distance, as the checks' close-up draws it: its head leaves the cell
+                var cells = (System.Array)typeof(PartyPickerStage)
+                    .GetField("_cells", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stage)!;
+                object member = cells.GetValue(1)!;
+                var half = member.GetType().GetField("HalfHeight")!;
+                half.SetValue(member, (float)half.GetValue(member)! * 0.42f);
+                stage.FrameCensus(out figures, out sized, out whole, out shared, out differ);
+                Assert.That((figures, sized, whole, shared), Is.EqualTo((4, 3, 3, 3)), differ);
+                StringAssert.Contains("c922 is not on the party's one camera distance, has its feet or head outside its cell", differ);
+                Assert.That(differ, Does.Not.Contain("c923 has"), "the tall figure is whole, only out of proportion");
+            }
+            finally
+            {
+                stage.Dispose();
+                Destroy(party);
+                Rig.RigMaps.ResetForTest();
+            }
+        }
+
+        [Test]
+        public void ACellCameraTurnedByTheChecksYawSeesTheFigureFromBehind()
+        {
+            // --picker-yaw=180 takes the stills from behind, where a dress's train hangs; the player's own view has no such turn
+            var front = PartyPickerStage.CellViewDirForTest(3, 7, 0f, false);
+            PartyPickerStage.CellExtraYawForTest = 180f;
+            try
+            {
+                var back = PartyPickerStage.CellViewDirForTest(3, 7, 0f, false);
+                Assert.That(front.x * back.x + front.z * back.z, Is.LessThan(-0.99f), "the other way round");
+            }
+            finally { PartyPickerStage.CellExtraYawForTest = 0f; }
+        }
+
         [Test]
         public void AtlasCellHeightMeetsOrExceedsDrawnSizeAt2394By1347()
         {

@@ -109,7 +109,7 @@ namespace FFXU.Runtime.UI.SphereGrid
     }
 
     /// <summary>Full plan for sweeping along a route and activating basic gains without ever crossing or opening locks.</summary>
-    internal sealed class SweepPlan
+    internal class SweepPlan
     {
         internal bool Reachable;
         internal bool CanAfford;
@@ -224,7 +224,7 @@ namespace FFXU.Runtime.UI.SphereGrid
     /// (<c>AbmapFindNextConnectingNode</c>), joint stop DP (<c>PlanStopsPriced</c>), lock-skipping basic-gain sweep
     /// planner (<c>PlanSweep</c>), local one-click activation check, and exact f32 cursor predictor + 4/8-dir tap router.
     /// </summary>
-    internal static class SphereGridPlanner
+    internal static partial class SphereGridPlanner
     {
         /// <summary>Maximum multi-run combinations tried by <see cref="PlanStopsPriced"/>.</summary>
         internal const int RunCombosMax = 64;
@@ -273,6 +273,33 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (kind == 0xffff || kind == 0xff) return true;
             if (board.KindCount > 0 && board.TryGetKind(kind, out BoardKind info) && info.IsLock) return true;
             return false;
+        }
+
+        /// <summary>
+        /// Shared lock/key census (lane B508, extracted for lane B515): remaining locks per level
+        /// (1..4) in <paramref name="locks"/> and Key Spheres held per level in <paramref name="held"/>.
+        /// Arrays are indexed 1..4 (slot 0 unused); both are fully overwritten.
+        /// </summary>
+        internal static void CountLocksAndKeys(SphereGridBoard board, out int[] locks, out int[] held)
+        {
+            locks = new int[5];
+            held = new int[5];
+            if (board == null) return;
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                var sp = board.Spheres[i];
+                if (sp.IsKeySphere) held[sp.Special] += sp.Count;
+            }
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                if (!board.Nodes[i].Valid) continue;
+                if (!board.TryGetExactKind(board.Nodes[i].Kind, out var info)) continue;
+                if (info.IsLock)
+                {
+                    int level = info.LockLevel;
+                    if (level > 0) locks[level]++;
+                }
+            }
         }
 
         /// <summary>True for ordinary basic activators (Power, Mana, Speed, Ability, Fortune — never Keys/Warp/Clear/Master/Creation).</summary>

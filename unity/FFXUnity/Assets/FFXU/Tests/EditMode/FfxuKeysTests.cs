@@ -49,6 +49,8 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnCancel), Is.EqualTo(Key.Q));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnMenu), Is.EqualTo(Key.R));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeUp), Is.EqualTo(Key.E));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeCamera), Is.EqualTo(Key.F)); // lane B497
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.PauseGame), Is.EqualTo(Key.P));
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeDown), Is.EqualTo(Key.Q));
             Assert.That(FfxuKeys.Info(FfxuAction.FrameTimes).Rebindable, Is.False, "F9 is a developer key");
             Assert.That(FfxuKeys.Info(FfxuAction.DeveloperPanel).Rebindable, Is.False, "F12 is a developer key");
@@ -117,6 +119,8 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.GameConflict(prefs, 0x0c), Is.EqualTo("FFXU: FPS display"), "Minus");
             Assert.That(FfxuKeys.GameConflict(prefs, 0x58), Does.Contain("reserved"), "F12");
             Assert.That(FfxuKeys.GameConflict(prefs, 0x25), Is.Null, "K is free");
+            // lane B520 item 2: the pause key is FFXU's while Free is drawn, so no game action may take it either
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x19), Is.EqualTo("FFXU: Pause game (free camera)"), "P is the pause key's DIK");
             // a game action moved off C frees it for FFXU
             GameInput.Bind(prefs, 0x2e, 0x25, false); // Confirm onto K
             Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.C), Is.Null);
