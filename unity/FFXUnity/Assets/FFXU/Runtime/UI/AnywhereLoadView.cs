@@ -146,7 +146,7 @@ namespace FFXU.Runtime.UI
             _panel.style.maxHeight = Length.Percent(95);
 
             // Title + top-right [X] close button (leaves the page directly; never dual-use for cancelling a confirm).
-            // Lane B453: the window shell's header: in menu mode the breadcrumb ("FFX Unity › Saves") stands where the
+            // Lane B453: the window shell's header: in menu mode the breadcrumb ("FFX|U › Saves") stands where the
             // title is, and Back (←) sits beside Close (×) at the top right, as on every Esc menu page.
             var head = new VisualElement { name = "save-head", pickingMode = PickingMode.Ignore };
             head.AddToClassList("save-head");
@@ -556,7 +556,7 @@ namespace FFXU.Runtime.UI
             Show(_menuBar, _menu); Show(_keys.Root, _menu);
             // lane B453: menu mode shows the breadcrumb and Back in the title's place; the game's own screens keep it
             Show(_title, !_menu); Show(_shell.CrumbRow, _menu); _shell.ShowBack(_menu);
-            _shell.Crumbs(1, ShellHeader.Home, "Saves");
+            _shell.Crumbs(1, "Saves");
             Show(_copy, !_saving && !_menu);
             Show(_keepAs, _menu); Show(_rename, _menu); Show(_note, _menu);
             Show(_keep, !_saving); Show(_delete, !_saving);

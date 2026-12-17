@@ -1590,13 +1590,24 @@ with what will be skipped and why, without building; `--full` runs every step. T
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
   gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
-  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer); release runs set
-  `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane players on x-boss while a hold is active. The release fails if
-  any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
-  x-boss), or if a check's player log repeats an exception (see "Log scan" below); each one's result line ends the
-  log, and its output and player log are kept
-  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
-  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer. When x-boss was quiet
+  and unheld, the release confirms such a failure itself (lane B493; build 227 failed twice at 6.37 ms while lanes'
+  live runs loaded the box, then passed alone at 3.71 ms): the same bench once more on x-left, alone on its GPU
+  (`tools/xleft.sh --host x-left run --exclusive --timeout 150 -- --selftest-pc-menu-bench --devsave=7 --language=en
+  --assume-focus --pc-menu-gate-ms=6 --pc-menu-alloc-trace`, on the player this release synced there), its output and
+  log kept as `menu-open.confirm.out` and `menu-open.confirm.log`. A run that passes as any check's run must (exit 0, a
+  `PASS` line, no repeated exception in its log) is a flake, and the release goes on: one
+  `-- menu-open: WARN (x-boss open gate failed twice; confirmed on x-left --exclusive: PASS, cold X ms, warm Y ms)`
+  line in the summary and one line in `.scratch/release-NNN/flakes.txt`, where a passing rerun of a failed native or
+  EditMode test is logged too. A `FAIL`, a crash, a timeout or a run without a `PASS` line there fails the release, and
+  the summary says which; with `FFXU_RELEASE_BOX=x-boss` there is no player on x-left to confirm with, so such a
+  failure fails the release as before); release runs set `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane
+  players on x-boss while a hold is active. The release fails if any other check fails (or if `menu-open` crashes,
+  times out, fails an idle heap/GC/UI gate, or fails twice on a quiet x-boss and again in its x-left confirm), or if a
+  check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output
+  and player log are kept in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass. The verdict's unit tests use a stand-in `tools/xleft.sh`, so no box
+  is touched: `bash tools/tests/test_release_menu_open.sh`.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.

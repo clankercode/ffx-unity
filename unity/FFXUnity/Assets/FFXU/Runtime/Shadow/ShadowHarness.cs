@@ -79,12 +79,16 @@ namespace FFXU.Shadow
             _archive?.Dispose();
         }
 
-        // GameHost logs every answer it drains from the native request queue; the developer save's is the one we need.
+        // GameHost logs every answer it drains from the native request queue; the developer save's is the one we
+        // need (the first answer: a devboot note is not one, and RequestResults leaves those out already).
         private void OnLog(string line, string stack, LogType type)
         {
             const string prefix = "ffx: request: ";
-            if (line.StartsWith(prefix, StringComparison.Ordinal) && _context is { RequestResultUpdate: < 0 })
-                _pendingResult = line.Substring(prefix.Length);
+            if (!line.StartsWith(prefix, StringComparison.Ordinal) || _context is not { RequestResultUpdate: < 0 }
+                || _pendingResult != null) return;
+            string result = line.Substring(prefix.Length);
+            if (FfxGame.IsDevBootNote(result)) return;
+            _pendingResult = result;
         }
 
         private void Update()

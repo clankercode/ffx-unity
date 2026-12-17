@@ -54,3 +54,37 @@ live x-boss devsave 108 + devsave 7 smoke PASS. Follow-ups:
 2. A dev-save request now gives two RequestResults lines (load + rebuilt); tag the second or log it only
    (RoomWarpSelfTest keeps the last line).
 3. Add `--selftest-save-editor-attributes --devsave=108` to release.sh's checks (a late-save check).
+
+
+## B493 menu-open-confirm: LANDED 0aaf95cc4 (lane 945c29d43)
+B491 follow-up. tools/release.sh `menu_open_verdict`: when both x-boss menu-open tries failed only the open timing gate
+(and x-boss was neither busy nor held), the brief's bench runs once on `x-left --exclusive`; a pass is a WARN line with
+cold/warm ms, one flakes.txt line and rc 0; FAIL/crash/timeout/no PASS line keeps rc 1 and says why. Busy/held WARN
+paths unchanged. New tools/tests/test_release_menu_open.sh (7 cases). Opus-medium review: land with follow-ups, fix
+e0ce0db6c (confirm only when BOTH tries failed only the open gate; stale try-1 log dropped; 2 new tests, mutations
+14/14 + 2). Follow-ups:
+1. No confirm has run live yet: read the first such release's `menu-open.summary`.
+2. After a menu-open WARN the end-of-release table still prints x-boss's FAIL line.
+3. A confirm can wait on x-left's GPU lock (slower release, not a failure).
+
+## B495 brand-crumb: LANDED fc7f59276 (lane acf977818)
+Owner request 12-17: the project's name stylized, `FFX|Unity` alone on the Esc/Settings root page, `FFX|U` when more
+crumbs follow (decided inside ShellHeader.Crumbs, so every shell page gets it); setup wordmark long form. MiniMax-flash
+lane; lead review: land with follow-ups, no fixes (119/119, live esc-shell PASS, lead looked at the pictures, including
+the first-run setup screen's FFX|Unity wordmark). Owner check 449. No open follow-ups.
+
+## B496 devboot-followups: LANDED 44e626106 (lane c918a95ed)
+B490 follow-ups 1 and 2 (closes them; 3 is B500 release-checks-2). (A) `--shadow` saveLoad on a developer-save boot
+no longer compares the six party fields the rebuild writes (max HP/MP, stats, merged commands, current HP/MP clamped):
+they are unsupported with a MsSetSaveParam reason; every other party field is still compared. (B) The rebuild's three
+native lines start `devboot: ` and `FfxGame.RequestResults()` drops them centrally, so every reader gets request
+answers only (RoomWarpSelfTest, ShadowHarness, ...). Red tests first (native + EditMode). glm-5.3-flash lane (moved
+from DeepSeek-Flash); lead review: land with follow-ups, no fixes. Native 1058/0/4, EditMode 143/143; live devsave 108
+shadow 72919/72919 match (saveLoad 366/366), attributes + devsave 7 smoke PASS. Follow-ups:
+1. `docs/dev-tools.md` may still quote the un-prefixed rebuild line.
+2. Log greps for the rebuild line: it is now `ffx: devboot: ...`, not an `ffx: request:` line.
+
+## B498 subtitle-speaker-badge: LANDED 0e99e1cd3 (lane 3e8cde3a2)
+Owner request 12-17: "Subtitle speaker" default Badge (MessageView.SubtitleNameStyleDefault, also the out-of-range
+fallback); SubtitleNameStyleVersion migration moves an old file's 0 (Tinted) to Badge once, other picks kept.
+5 tests (SubtitleNameStyleTests), 215/215. DeepSeek-Flash lane (trial), lead review: land, no fixes. Owner check 450.
