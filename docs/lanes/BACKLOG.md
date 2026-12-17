@@ -1,5 +1,21 @@
 
 
+## B507 x2-yuna: LANDED 343408ada (lane 61ae7c2e4)
+Owner reports (12-17): FFX-2 Gunner Yuna (x2_c001) had a lump on her crown, her skirt and rope passed through her
+legs when walking, and her hair tail snapped to the other shoulder in idle. General rules for every swapped model: a
+skull rule drops chain links inside 1.2 skull radii (crown error x2_c001 0.291 -> 0.017, x2_c201/c026/c202 too),
+unmapped runs keep real cloth, and a skin pass pushes skin samples out of the legs (<=768 samples, 0 B/frame). Opus
+lane; Opus-high review: land with follow-ups, 1 fix (3c20696e9: a link pushes only skin it has leverage on, so skin at
+a chain's pivot no longer swings Auron's coat; red test first) and the census now covers c002/c003/c006/c007 on
+Tidus's walk. Cost +0.04 ms main, GPU flat. Batch 182 POSTLAND OK 296/320 (24 skip). Owner check 462. Follow-ups:
+1. Lulu (c006) on Tidus's walk: walk depth 0.665 -> 0.938 (belt skin past the shin's axis pushed out the near side).
+   Push along the side the sample came from; then lower the c006 WalkDepthLimit ratchet from 0.96 to about 0.70.
+2. The skull rule drops c007's braid joints 80-83, so the Hair.0.1 strand swings less; keep joints below the skull's
+   lower half.
+3. x2_c026's ponytail keeps the rigid 97->98 segment.
+4. No Tick allocation test covers the skin pass (add one to AllocationWindowsRuleTests or the cloth tests).
+5. Add an explicit NaN guard on skin points (safe today only because the comparison fails on NaN).
+
 ## B404 macalania-flora: LANDED d657b0095 (lane b91b611d7)
 Owner reports (builds 195-201): Macalania's vines didn't fit, and Baaj underwater and Moonflow needed their own flora.
 Per-region flora sets picked by a reusable scene classifier (region, not room). Macalania gets crystal leaves, sprays,
