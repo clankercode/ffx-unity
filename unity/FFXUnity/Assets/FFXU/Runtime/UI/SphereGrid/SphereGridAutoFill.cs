@@ -16,12 +16,12 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal readonly List<ulong> Checkpoints = new List<ulong>();
 
         // Stable state only: cursor, camera, menu, VFX and selection flags change during a tap.
-        internal static ulong Stamp(SphereGridBoard b, int chr, int? origin = null)
+        internal static ulong Stamp(SphereGridBoard b, int chr, int pendingCost = 0)
         {
             ulong h = 14695981039346656037UL;
             void Add(int value) => h = unchecked((h ^ (uint)value) * 1099511628211UL);
             Add(b.GridKind); Add(b.JoinedMask); Add(b.NodeCount); Add(b.LinkCount); Add(b.SphereCount);
-            Add(origin ?? b.Characters[chr].Node); Add(b.Characters[chr].SlvAvail);
+            Add(b.Characters[chr].Node); Add(b.Characters[chr].SlvAvail - pendingCost);
             for (int i = 0; i < b.NodeCount; i++) Add(b.Nodes[i].Kind | b.Nodes[i].ActMask << 16);
             for (int i = 0; i < b.LinkCount; i++)
             {
