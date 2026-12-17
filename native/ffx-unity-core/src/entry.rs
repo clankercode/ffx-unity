@@ -17,11 +17,14 @@
 //! screen's middle to its border, each drawn each update with the way it has come (`+0x48`, its
 //! step `+0x4c`), the way back (`+0x50`, its step `+0x54`) and a fade byte (`+0x2f`); each draw
 //! also hands the radial line effect its hold flag, colour and depths
-//! (`graphicUpdateRadialLineLogic` `0x006449d0`). ffx-rust's map: `ffx-vfx` `opus.rs` / `et.rs`,
-//! `ffx-glue-other` `l8_vfx.rs`, `ffx-prender` `m5r_p.rs` / `m5r_c.rs`.
+//! (`graphicUpdateRadialLineLogic` `0x006449d0`). The HD game's `BlurEffect` blurs the picture
+//! (`BlurEffect_update` `0x006c3d40`: its time, weights and zooms are kept with each update), and
+//! the make holds the battle's read for `g_BtlReadHold` updates. ffx-rust's map: `ffx-vfx`
+//! `opus.rs` / `et.rs`, `ffx-glue-other` `l8_vfx.rs` / `h4_k1.rs`, `ffx-prender` `m5r_p.rs` /
+//! `m5r_c.rs`.
 //!
-//! Chained hooks note, per update, which part started and every swirl draw as the game left it
-//! ([`Frame`]). Nothing is written to the game, bar the checks' switch (`--battle-entry=KIND`,
+//! Chained hooks note, per update, which part started, every swirl draw and the blur as the game
+//! left them ([`Frame`]). Nothing is written to the game, bar the checks' switch (`--battle-entry=KIND`,
 //! which sets the kind a requested battle starts with). `FFXU_ENTRY_TRACE=1` or `--entry-trace`
 //! prints the notes to stderr for study.
 
@@ -47,7 +50,7 @@ const RADIAL_BLUR: u32 = 0x0063_9140;
 const EFFECT_ON: u32 = 0x007f_c590;
 /// `MsBattleExe(mode)` (cdecl): reads the encounter kind (`--battle-entry` writes it first).
 const BATTLE_EXE: u32 = 0x0078_1020;
-/// `BlurEffect_update(this; time)`: the blur's owner, updated once a frame (traced).
+/// `BlurEffect_update(this; dt)`: the HD blur's owner, updated by the game while it runs.
 const BLUR_UPDATE: u32 = 0x006c_3d40;
 /// The encounter kind byte (`MsBattleExe` asks its effect).
 const KIND: u32 = 0x0112_a9d5;
@@ -68,8 +71,9 @@ const STATE: u32 = 0x48;
 pub const MAGIC: [u8; 4] = *b"BENL";
 /// The encoding's words before the lines: the update, the battle's status, the part that started,
 /// its effect id, the draws, the hold flag, the lines' colour (three), the radial line effect's
-/// colour (four), its depths (two), the centre (two) and a spare.
-pub const WORDS: usize = 18;
+/// colour (four), its depths (two), the centre (two), the battle's read hold, and the blur (on,
+/// its time, its two weights, its two zooms: eight).
+pub const WORDS: usize = 26;
 /// One line's words: its start and end (two each), the head, its step, the fade, its step, the
 /// fade byte.
 pub const LINE_WORDS: usize = 9;
@@ -90,8 +94,22 @@ pub struct Frame {
     /// How many swirl draws the update had, and the last one's state.
     pub draws: u32,
     pub swirl: Option<Swirl>,
-    /// The blur effect's words as its update left them (the trace prints them).
-    pub blur: Option<Vec<u32>>,
+    /// `g_BtlReadHold` at the update's end: the updates the battle's read is held for.
+    pub read_hold: u32,
+    /// The HD blur effect as its last update in (or just before) this one left it, while it is on.
+    pub blur: Option<Blur>,
+}
+
+/// The HD blur effect (`BlurEffect`) as its last update left it: its time (`+0x84`, 0.098 an
+/// update), the weights its first and third passes blend with (`+0x48`, `+0x68`) and the zooms
+/// about the screen's middle they resample with (`+0x6c`, `+0x70` and `+0x7c`, `+0x80`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Blur {
+    pub time: f32,
+    pub weight_a: f32,
+    pub weight_b: f32,
+    pub zoom_a: [f32; 2],
+    pub zoom_b: [f32; 2],
 }
 
 /// The swirl as the last draw of an update left it.
@@ -117,18 +135,32 @@ pub struct Swirl {
 thread_local! {
     /// What this update drew so far.
     static PENDING: RefCell<Frame> = RefCell::new(Frame::default());
-    /// The blur's updates since the effect started (the trace prints every fourth).
-    static BLUR_TICKS: Cell<u32> = const { Cell::new(u32::MAX) };
+    /// The blur as its last update left it, and the update boundaries since that call.
+    static BLUR: Cell<(Option<Blur>, u32)> = const { Cell::new((None, u32::MAX)) };
+    /// The swirl's records as the last draw left them (one read for them all).
+    static RECORDS: RefCell<Box<[u8]>> = RefCell::new(vec![0u8; LINES * RECORD].into_boxed_slice());
+}
+
+/// The game's blur is still the effect's while it is updated every few updates at most (a call
+/// each rendered frame: four updates at x4).
+const BLUR_STALE: u32 = 8;
+
+/// The blur an update's frame keeps: the last state while the game still updates the effect
+/// (each call to this is an update boundary).
+fn kept_blur(cell: &Cell<(Option<Blur>, u32)>) -> Option<Blur> {
+    let (last, age) = cell.get();
+    cell.set((last, age.saturating_add(1)));
+    last.filter(|_| age <= BLUR_STALE)
 }
 
 pub fn register(table: &mut Table) {
     assert!(table.chain(OPU_ENCOUNT, Link::Rust(on_command)));
     assert!(table.chain(EFFECT_ON, Link::Rust(on_effect)));
     assert!(table.chain(DRAW, Link::Rust(on_draw)));
+    assert!(table.chain(BLUR_UPDATE, Link::Rust(on_blur_update)));
     if trace_on() {
         assert!(table.chain(RADIAL_LINE, Link::Rust(on_radial_line)));
         assert!(table.chain(RADIAL_BLUR, Link::Rust(on_radial_blur)));
-        assert!(table.chain(BLUR_UPDATE, Link::Rust(on_blur_update)));
     }
     if forced_kind().is_some() {
         assert!(table.chain(BATTLE_EXE, Link::Rust(on_battle_exe)));
@@ -278,25 +310,20 @@ fn on_radial_blur(e: &mut Exec, args: &Args, next: Next) -> Ret {
 fn on_blur_update(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if e.is_main() {
-        PENDING.with_borrow_mut(|p| {
-            let ticks = BLUR_TICKS.with(|t| {
-                let before = t.get();
-                let now = if p.started.is_some() {
-                    0
-                } else if before == u32::MAX {
-                    before
-                } else {
-                    (before + 1).min(900)
-                };
-                t.set(now);
-                now
-            });
-            if ticks < 900 && ticks.is_multiple_of(4) {
-                p.blur = read::<0x80>(e, args.ecx).map(|b| {
-                    b.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
-                });
-            }
+        // the effect's words as its update left them (0x88 bytes from `this`)
+        let state = read::<0x88>(e, args.ecx).and_then(|b| {
+            (b[0xc] != 0).then(|| {
+                let f = |o: usize| f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+                Blur {
+                    time: f(0x84),
+                    weight_a: f(0x48),
+                    weight_b: f(0x68),
+                    zoom_a: [f(0x6c), f(0x70)],
+                    zoom_b: [f(0x7c), f(0x80)],
+                }
+            })
         });
+        BLUR.set((state, 0));
     }
     ret
 }
@@ -342,15 +369,37 @@ fn swirl(e: &Exec, work: u32, obj: u32, recs: u32, offset: u32) -> Option<Swirl>
     let scaled = |v: u32| (v as f32) * (1.0 / 128.0);
     let far = f32_at(e, obj + 0x4c).unwrap_or(0.0);
     let near = f32_at(e, obj + 0x48).unwrap_or(0.0);
-    let mut lines = Vec::with_capacity(LINES);
-    for k in 0..LINES {
-        let rec = recs.wrapping_add(0x20).wrapping_add((RECORD * k) as u32);
-        let (sx, sy, ex, ey) = (f32_at(e, rec + START)?, f32_at(e, rec + START + 4)?, f32_at(e, rec + END)?, f32_at(e, rec + END + 4)?);
-        let p = rec + STATE;
-        let (head, head_step, fade, fade_step) = (f32_at(e, p)?, f32_at(e, p + 4)?, f32_at(e, p + 8)?, f32_at(e, p + 0xc)?);
-        let fade_byte = f32::from(read::<1>(e, rec + 0x2f)?[0]);
-        lines.push([sx, sy, ex, ey, head, head_step, fade, fade_step, fade_byte]);
-    }
+    // one read for all the records (0x2b800 bytes) on the game's thread
+    let lines = RECORDS.with_borrow_mut(|buf| {
+        let at = recs.wrapping_add(0x20);
+        if !e.arena().is_mapped(at, buf.len()) {
+            return None;
+        }
+        e.mem().read_bytes(at, buf);
+        let f = |o: u32| {
+            let o = o as usize;
+            f32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]])
+        };
+        let byte = |o: u32| f32::from(buf[o as usize]);
+        Some(
+            (0..LINES)
+                .map(|k| {
+                    let r = (RECORD * k) as u32;
+                    [
+                        f(r + START),
+                        f(r + START + 4),
+                        f(r + END),
+                        f(r + END + 4),
+                        f(r + STATE),
+                        f(r + STATE + 4),
+                        f(r + STATE + 8),
+                        f(r + STATE + 0xc),
+                        byte(r + 0x2f),
+                    ]
+                })
+                .collect(),
+        )
+    })?;
     Some(Swirl {
         hold,
         colour: [c8 as i8 as i32, c9 as i8 as i32, ca as i8 as i32],
@@ -430,20 +479,31 @@ pub fn observe(shared: &Arc<Shared>) {
         let mem = ArenaMem { arena };
         PENDING.with_borrow_mut(|p| {
             p.battle = u32::from(mem.read::<u8>(BTL_STATUS));
-            if trace_on() && (p.drawn() || p.started.is_some() || !p.ops.is_empty()) {
-                let hold = mem.read::<u32>(READ_HOLD);
+            p.read_hold = mem.read::<u32>(READ_HOLD);
+            p.blur = BLUR.with(kept_blur);
+            if trace_on() && (p.drawn() || p.started.is_some() || !p.ops.is_empty() || p.blur.is_some()) {
                 eprintln!(
-                    "ffxu entry trace: update {} battle {} hold {hold} draws {} started {:?} ops {:?}",
+                    "ffxu entry trace: update {} battle {} hold {} draws {} started {:?} ops {:?}",
                     snap.update,
                     p.battle,
+                    p.read_hold,
                     p.draws,
                     p.started,
                     p.ops.iter().map(|(op, _)| *op).collect::<Vec<_>>()
                 );
             }
-            if let Some(words) = &p.blur {
-                let text: Vec<String> = words.iter().map(|w| format!("{w:08x}")).collect();
-                eprintln!("ffxu entry trace: blur at update {}: {}", snap.update, text.join(" "));
+            if let Some(b) = &p.blur {
+                eprintln!(
+                    "ffxu entry trace: blur at update {}: time {:.4} weights {:.4} {:.4} zoom a {:.5} {:.5} b {:.5} {:.5}",
+                    snap.update,
+                    b.time,
+                    b.weight_a,
+                    b.weight_b,
+                    b.zoom_a[0],
+                    b.zoom_a[1],
+                    b.zoom_b[0],
+                    b.zoom_b[1]
+                );
             }
             if p.draws == 0 {
                 p.swirl = None;
@@ -479,8 +539,9 @@ impl Frame {
     /// `"BENL"` and [`WORDS`] words (floats as their bits): the update, the battle's status, the
     /// part that started (255: none), its effect id, the draws, the hold flag, the lines' colour
     /// (three signed bytes), the radial line effect's colour (four), its depths (far, near), the
-    /// centre (x, y) and a spare word; then each line's [`LINE_WORDS`] words. Without a swirl the
-    /// encoding stops after the words (the rest reads as no lines).
+    /// centre (x, y), the read hold, the blur (on, its time, its weights, its zooms); then each
+    /// line's [`LINE_WORDS`] words. Without a swirl or a blur the encoding has zeros where their
+    /// words would be; without a swirl it stops after the words (the rest reads as no lines).
     pub fn encode_into(&self, update: u32, out: &mut Vec<u8>) {
         out.clear();
         out.extend_from_slice(&MAGIC);
@@ -490,18 +551,38 @@ impl Frame {
         word(u32::from(self.started.map_or(255, |s| s.0)));
         word(self.started.map_or(0, |s| s.1));
         word(self.draws);
+        if let Some(s) = &self.swirl {
+            word(u32::from(s.hold));
+            for c in s.colour {
+                word(c.cast_unsigned());
+            }
+            for v in s.radial.iter().chain(s.depths.iter()).chain(s.centre.iter()) {
+                word(v.to_bits());
+            }
+        } else {
+            for _ in 0..12 {
+                word(0);
+            }
+        }
+        word(self.read_hold);
+        if let Some(b) = &self.blur {
+            word(1);
+            word(b.time.to_bits());
+            word(b.weight_a.to_bits());
+            word(b.weight_b.to_bits());
+            for v in b.zoom_a.iter().chain(b.zoom_b.iter()) {
+                word(v.to_bits());
+            }
+        } else {
+            for _ in 0..8 {
+                word(0);
+            }
+        }
+        // no swirl: the head only (its zeros stand for the swirl's, the blur's and the lines' words)
         let Some(s) = &self.swirl else {
-            out.resize(HEAD_BYTES, 0);
+            out.truncate(HEAD_BYTES);
             return;
         };
-        word(u32::from(s.hold));
-        for c in s.colour {
-            word(c.cast_unsigned());
-        }
-        for v in s.radial.iter().chain(s.depths.iter()).chain(s.centre.iter()) {
-            word(v.to_bits());
-        }
-        word(0);
         for line in &s.lines {
             for v in line {
                 word(v.to_bits());
@@ -532,7 +613,14 @@ mod tests {
                 centre: [0.0, 0.0],
                 lines,
             }),
-            blur: None,
+            read_hold: 90,
+            blur: Some(Blur {
+                time: 1.96,
+                weight_a: 0.99,
+                weight_b: 0.99,
+                zoom_a: [1.0147; 2],
+                zoom_b: [1.0245; 2],
+            }),
         };
         let mut out = Vec::new();
         frame.encode_into(77, &mut out);
@@ -554,7 +642,15 @@ mod tests {
         assert_eq!(word(52), 1.0f32.to_bits(), "its alpha");
         assert_eq!(word(56), 1.0f32.to_bits(), "the far depth");
         assert_eq!(word(60), 0.5f32.to_bits(), "the near depth");
+        assert_eq!(word(64), 0, "the centre x");
+        assert_eq!(word(72), 90, "the read hold");
+        assert_eq!(word(76), 1, "the blur is on");
+        assert_eq!(word(80), 1.96f32.to_bits(), "its time");
+        assert_eq!(word(84), 0.99f32.to_bits(), "its first weight");
+        assert_eq!(word(92), 1.0147f32.to_bits(), "its first zoom");
+        assert_eq!(word(100), 1.0245f32.to_bits(), "its second zoom");
         let h = HEAD_BYTES;
+        assert_eq!(h, 108);
         assert_eq!(word(h), 0.5f32.to_bits(), "the first line's start x");
         assert_eq!(float(h + 12), 0.0, "its end y");
         assert_eq!(float(h + 28), 0.0028, "its fade step");
@@ -566,12 +662,30 @@ mod tests {
     fn an_update_without_a_draw_keeps_no_swirl() {
         let frame = Frame {
             draws: 1,
+            read_hold: 0x5a,
             ..Frame::default()
         };
         let mut out = Vec::new();
         frame.encode_into(1, &mut out);
         assert_eq!(out.len(), HEAD_BYTES);
-        assert_eq!(u32::from_le_bytes(out[20..24].try_into().unwrap()), 1);
-        assert!(out[24..].iter().all(|&b| b == 0));
+        let word = |i: usize| u32::from_le_bytes(out[i..i + 4].try_into().unwrap());
+        assert_eq!(word(20), 1);
+        assert_eq!(word(72), 0x5a, "the read hold is kept without a swirl");
+        assert!(out[24..72].iter().all(|&b| b == 0), "no swirl words");
+        assert!(out[76..].iter().all(|&b| b == 0), "no blur, no lines");
+    }
+
+    #[test]
+    fn the_blur_is_kept_while_the_game_updates_it() {
+        let cell = Cell::new((Some(Blur::default()), u32::MAX));
+        assert_eq!(kept_blur(&cell), None, "nothing before its first update");
+        cell.set((Some(Blur { time: 0.098, ..Blur::default() }), 0));
+        assert_eq!(kept_blur(&cell), Some(Blur { time: 0.098, ..Blur::default() }), "the update's");
+        for _ in 0..BLUR_STALE {
+            assert!(kept_blur(&cell).is_some(), "the game updates it each frame, four updates at most");
+        }
+        assert_eq!(kept_blur(&cell), None, "stale: the game has stopped updating it");
+        cell.set((None, 0));
+        assert_eq!(kept_blur(&cell), None, "off as the game left it");
     }
 }
