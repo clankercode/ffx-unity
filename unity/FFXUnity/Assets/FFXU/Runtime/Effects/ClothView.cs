@@ -1305,7 +1305,7 @@ namespace FFXU.Runtime.Effects
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
-            var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece);
+            var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece, model.Parts);
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
