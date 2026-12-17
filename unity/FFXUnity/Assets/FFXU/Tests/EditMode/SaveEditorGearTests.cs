@@ -493,6 +493,33 @@ namespace FFXU.Tests
             Assert.That(_host.Windows, Has.Count.EqualTo(0), "Close stays closed");
         }
 
+        [Test]
+        public void AnOpenIdleGearWindowAllocatesNothingPerFrame()
+        {
+            // Review (B499) item 5: the gear window draws only on events (open, a click, an answered edit, a load);
+            // open and idle, a frame of the mod (Update, Frame, the cheat poll, task resumes) allocates nothing.
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.GearJson = SampleGearJson;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "gear", "gear"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickCard(win, CardsIndex(win), 1);
+            Settle();
+            Assert.That(DrawnAbilityRow(win), Is.EqualTo("Ability slot 1"));
+            Allocations.None("save-editor gear window open and idle", () =>
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    _host.ResumeTasks();
+                    _host.Fire(ModEvent.Update);
+                    _host.Fire(ModEvent.Frame);
+                    _host.PollCheats();
+                }
+            });
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private static string DrawnAbilityRow(ModWindow win)
