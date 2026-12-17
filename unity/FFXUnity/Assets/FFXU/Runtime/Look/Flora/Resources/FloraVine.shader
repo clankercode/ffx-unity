@@ -57,6 +57,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
         float2 uv : TEXCOORD1;
         float4 colour : TEXCOORD2; // rgb lit colour, a isStem
         float fade : TEXCOORD3;
+        float nearKeep : TEXCOORD4;
     };
 
     VineVaryings VineVert(VineAttributes i)
@@ -66,9 +67,9 @@ Shader "Hidden/FFXU/Look/FloraVine"
         float far = length(world - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
-        // lane B404: a restyled crystal strand never fills the camera's view (leaf cards <= 4.6 long); Kilika's
-        // vines keep their look
-        if (_VineTint.w > .5) fade *= FloraViewFade(world, 4.0);
+        // Lane B531: a restyled strand never shrinks near the camera; it only dithers out at the near plane
+        // (leaf cards <= 4.6 long). Kilika's vines keep their look (no near dither either).
+        float nearKeep = _VineTint.w > .5 ? FloraNearKeep(world, 4.0) : 1.0;
 
         // Hanging vines & catenary arcs sway slowly (stiffness 0.72); in Kilika woods (_FoliageWind.z=0.10, calm=1)
         // this produces a subtle, serene sheltered-canopy drift with zero flutter.
@@ -89,6 +90,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
         o.uv = i.uv;
         o.colour = float4(baseRgb, isStem);
         o.fade = fade;
+        o.nearKeep = nearKeep;
         o.clip = TransformWorldToHClip(world);
         if (fade <= .01) o.clip = float4(2, 2, 2, 1);
         return o;
@@ -97,6 +99,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
     float4 VineFrag(VineVaryings i) : SV_Target
     {
         SeeThroughClip(i.world, i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         float3 c = i.colour.rgb;
         if (i.colour.a < .5)
         {
@@ -128,6 +131,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
     float4 VineDepthFrag(VineVaryings i) : SV_Target
     {
         SeeThroughClip(i.world, i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.colour.a < .5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, VineLeafUv(i.uv));
@@ -142,6 +146,7 @@ Shader "Hidden/FFXU/Look/FloraVine"
     float4 VineDepthNormalsFrag(VineVaryings i) : SV_Target
     {
         SeeThroughClip(i.world, i.clip);
+        FloraNearDitherClip(i.nearKeep, i.clip);
         if (i.colour.a < .5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, VineLeafUv(i.uv));

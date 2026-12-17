@@ -174,9 +174,11 @@ namespace FFXU.Modding
                 ev.Set("reason", DynValue.NewString(EquipmentMarkText.ReasonName(reason)));
                 m.Args1[0] = ReadOnly(m, ev, "equip_mark_changed");
                 int n = list.Count;
+                bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, m.Args1, EventBudgetMs, "equip_mark_changed");
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+                    else emptied = true;
+                DropEmptied(m, list, emptied);
             }
         }
     }

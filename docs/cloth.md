@@ -214,3 +214,59 @@ Lessons:
   goes.
 - Run every check at ×0.25, ×1 and ×4: speed bugs hide at ×1.
 - Look at the model's own bones (a branching joint carries more than one strand) before tuning a spring.
+
+## Menus: one figure path (lane B511)
+
+Owner reports hiku05 (build 229): the party chooser showed Auron with two right arms (both looks) and wedding Yuna's
+back feathers "rotated wrongly and clipping through her". The chooser and the battle's reserve portraits each staged
+their own figure, with rules of their own. Both now build it through `Runtime/UI/MenuFigure.cs`, by the field's rules.
+
+- Party chooser and formation (`PartyPickerStage`): parts by `MenuFigure.PartsMask`; a retargeted model gets the
+  field's chain driver (`ClothChainDriver.CreateRetargeted`), a model on its own skeleton is hung; idle clip.
+- Battle reserve portraits (`StateView3D.ReserveHolderCache`): the same parts rule, from the battle's own actor; the
+  holder's field driver when it has one, else the same builder; idle clip.
+- Loading showcase (`LoadingView`), party pool: a member staged whole on its own skeleton gets the same cuts
+  (`MenuFigure.StageParts`) and is whole again when it goes back to its pool; no chain rule; `BoneDriver.Play`.
+- Loading showcase's aeons and gear, aeon pages (`AeonPreviewPane`), enemy editor previews: no party model, so no
+  character parts to cut and no retargeted chains; `BoneDriver.Play`.
+
+Parts: while the character's actor is in the room, a menu shows what the field shows (`StateView3D.LiveHiddenMask`:
+the character as drawn now answers before a second, hidden actor of the same model);
+outside the room it gets the game's rule for a menu character (`HiddenParts.MenuDefault`: `TkCh_Allocate` hides
+Auron's model 1 and shows Rikku's). Rikku's claw hides her forearm on top of either. The cut is the instance's state,
+so it is written again when an instance is re-staged or gets new detail meshes.
+
+Chains step by the pose clock's game time: a pause holds them, a jump re-seeds them. The idle clock wraps at
+its loop's end: that is one step across the seam, not a jump (review B511: the chains snapped back at every
+turn before). A reserve portrait's chains are stepped by its figure alone: the world's cloth pass
+(`StateView3D.TickReplacementCloth`) passes a holder whose figure has chains over, so they move once a frame, by one clock.
+
+Numbers (developer save 82, the census above, before the fix). The chooser's c003 drew all 17 submeshes whole, the 5
+of model 1 among them (1613 triangles on bones 39, 40, 48 and 84): one arm outside the coat and one inside. Wedding
+Yuna (c121 standing in for c002): the feather spray is chain `Cloth.0`, 3 links, authored 91 degrees off straight
+down; the chooser hung it at 21 degrees, through her back, while the 6 skirt and veil chains (authored 0) hung right.
+After the fix the same two lines read (chooser, then the field's character): Auron's 5 submeshes of model 1 cut,
+as the field's Auron in the room has them (`hidden 1 applied 1`); the feather spray at 89 degrees in the chooser
+and 90 in the field; `Cloth.1` to `Cloth.6` at 104, 11, 13, 8, 12 and 7 degrees in the chooser, at 107, 8,
+12, 8, 12 and 6 in the field. A model on its own skeleton keeps
+the hang rule: the field moves those chains with the game's cloth, which does not run for a menu figure.
+
+Census (`--selftest-party-picker --devsave=N --picker-models`, developers' saves): `ffx picker models:` lines list
+each figure's submeshes by model id (`id:triangles`, `/cut` while clipped away, `@` the bones they follow) and each
+chain's angle from straight down as authored and as posed. The `world` line (`StateView3D.HiddenPartsReport`) lists
+the field's characters in the room with their masks, submeshes and the same chain angles, to compare number by
+number. Review B511 made it a check: the `census` line counts the figures (`PartyPickerStage.PartsCensus`) and
+the run fails when one cuts other parts than its character in the field has hidden (or, for a character outside
+the room, than the game's menu rule says); Rikku's forearm under her claw is the one cut it leaves out. Tests:
+`MenuFigureTests` (the rule over all eight party models, the outfits, the census),
+`ClothSideTests.AMenuFigureKeepsTheWeddingFeathersAsTheFieldDoes` and
+`ClothSideTests.AWrappedIdleClockStepsTheSpraysAcrossTheSeam`.
+Nothing here is exposed to Lua: a figure rule is engine behaviour, not mod data.
+Frame (`--picker-models`, review B511): the chooser's figures share one frame (`PartyPickerStage.PlaceParty`, the
+owner's report of 12-18 02:35): one camera distance for every member, the most the party needs, and one floor line for
+their feet, so each figure keeps its height against the others; a member is never scaled, whatever it wears. The
+`frame` line (`PartyPickerStage.FrameCensus`) checks it: every figure on that distance, no figure's height (feet to
+head) more than 1.3x the median (`MaxFitOverMedian`), and each figure's feet and head inside its cell, drawn as the
+player sees a member under the cursor and not. The run fails when any is broken. A member drawn by
+`--picker-closeup` is left out: that framing is 2.4x the whole body with the head cropped, a check's view of a
+garment, not of the rule.
