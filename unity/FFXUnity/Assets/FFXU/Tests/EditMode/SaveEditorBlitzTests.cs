@@ -60,7 +60,7 @@ namespace FFXU.Tests
                 + " .. type(ffxu.cheats.save_set_blitz_tech_learned) .. ',' .. type(ffxu.cheats.save_set_blitz_equipped) .. ','"
                 + " .. type(ffxu.data.blitz_player_name) .. ',' .. type(ffxu.data.blitz_team_name) .. ',' .. type(ffxu.data.blitz_tech_name))\n",
                 47, cheats: true);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(47), "API 47 is save-editor-5 (B518)");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50), "50 is arena-helper (B506); 47 is save-editor-5 (B518)");
 
             var host = Load();
             foreach (string id in new[] { "old46", "new47" })
