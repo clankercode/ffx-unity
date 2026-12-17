@@ -35,10 +35,18 @@ pad changed at the same place kept the old offset) and f981b32f2 (dropped the la
 filter shaders: it warmed only no-keyword variants, cost 1.1-13.6 ms at boot and bought nothing; first frames
 18-33 ms with or without). Review 90/90; batch 114 post-land compile ok, EditMode 89/90 with one inconclusive (TextCoreTestFonts: the owner's
 live player saved its settings mid-test), which passed alone 7/7. Owner check 448. Follow-ups:
-1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work) is most likely
-   `ModFontRegistry.ResolveWatermark("cinzel")` creating a 1024x1024 SDFAA font asset and rasterising its glyphs on
-   first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
-   re-measure with the hitch line.
+1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work): measured and
+   fixed in lane B494. The hitch line's recorders ran 5 frames late, so the "4th frame" was the frame the word was
+   placed on, and it paid two first uses: the font's glyphs (the smaller part) and the label's first layout and draw
+   (the larger). The 4.98 MB is not the watermark's: a ~64 KB allocation that is not the watermark's either (its draw
+   takes 0 B) lands 0 to 8 frames after the word in all ten runs with frame-by-frame rows, and the 4.98 MB lands the
+   frame after it in the two whose rows reach it.
+   The HUD now warms the font from the declaration and, on a quiet frame, draws
+   the label once unseen while the battle loads: the placed frame went from 20.4-22.6 to 6.6-14.3 ms of main work and
+   from 137-143 to 67-132 KB (x-boss headless, 3 runs each), of which the watermark's own draw is 0.05 ms and 0 B;
+   with only the font warmed it is 18.0 ms. The preparation's own frame at battle start took 21.0 / 26.2 / 71.6 ms of
+   main work (2.3-2.9 ms and 61 KB the HUD's own), where the same moment without it takes 35.3 / 42.3 / 56.9 ms: the
+   game loads in those frames. Left: the first visible frame's other 67 KB, which is not the watermark's draw.
 2. The blur's cost while the watermark shows was not measured.
 
 ## B490 devboot-sphere-totals: LANDED 144b28285 (lane f80f3ff11)

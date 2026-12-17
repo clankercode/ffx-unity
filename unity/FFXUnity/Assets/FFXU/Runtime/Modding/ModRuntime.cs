@@ -28,7 +28,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
         IModPartyProgress, IModJechtSpheres
 {
         public static ModRuntime Instance { get; private set; }
@@ -2007,6 +2007,7 @@ namespace FFXU.Modding
         private string _blitzNameLang;
         private readonly string[] _blitzPlayerNames = new string[64];
         private readonly string[] _blitzTeamNames = new string[8];
+        private readonly string[] _blitzTechNames = new string[64];
         private readonly byte[] _compScorersBuffer = new byte[FFXU.Runtime.UI.Blitz.BlitzScorers.WireBytes];
         private readonly FFXU.Runtime.UI.Blitz.BlitzScorers _compScorers = new FFXU.Runtime.UI.Blitz.BlitzScorers();
 
@@ -2070,6 +2071,26 @@ namespace FFXU.Modding
             return name;
         }
 
+        /// <summary>API 47 (lane B518): the game's name of blitzball tech <paramref name="techId"/> (1..60), or empty
+        /// when no game is loaded or it has none. The same reader as the tech menu's and the tech copy's.</summary>
+        public string ResolveBlitzTechName(int techId)
+        {
+            if (techId < 1 || techId > 60) return "";
+            var text = Ui.Instance?.GameText;
+            if (text?.Game == null) return "";
+            SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
+            if (_blitzTechNames[techId] is { Length: > 0 } cached) return cached;
+            var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzTechs, techId);
+            string name = bytes != null ? MessageView.Clean(text.Raw(bytes)) : "";
+            if (name.Length == 0)
+            {
+                string msg = ReadMessage("macro:macrodic", (Interop.FfxGame.BlitzTechs - 19) + "." + techId, out _);
+                if (!string.IsNullOrEmpty(msg)) name = AirshipDestinationText.StripTags(msg).Trim();
+            }
+            if (name.Length > 0) _blitzTechNames[techId] = name;
+            return name;
+        }
+
         private void SyncBlitzNameCache(string lang, FFXU.Runtime.UI.Blitz.BlitzScorers scorers)
         {
             if (string.Equals(_blitzNameLang, lang, StringComparison.Ordinal)) return;
@@ -2077,6 +2098,7 @@ namespace FFXU.Modding
             _blitzNameLang = lang;
             Array.Clear(_blitzPlayerNames, 0, _blitzPlayerNames.Length);
             Array.Clear(_blitzTeamNames, 0, _blitzTeamNames.Length);
+            Array.Clear(_blitzTechNames, 0, _blitzTechNames.Length);
             if (hadLang) scorers?.BumpVersion();
         }
 

@@ -209,6 +209,7 @@ public sealed class RealDataIsolation
         BackgroundPower.TestCommandLinePauseMinimized = null;
         BackgroundPower.TestCommandLineUnfocusedFps = null;
         CameraModes.ForcedTurn = null;
+        CameraModes.ResetForTest(); // lane B497: the asked mode, the mode before Free, the battle free camera's override
         ClickToMoveController.Forced = null;
         RagdollDirector.Forced = null;
         SaveLibrary.StepForTest = null;
