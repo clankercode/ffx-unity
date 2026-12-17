@@ -75,6 +75,14 @@ Normalization: display space → our map's unit square `(u, v) = (x/80, y/80)` w
 is drawn in that square. The design lane's island must be authored in the same square; the seam hands them `uv` per
 place, never game units.
 
+**Spira's real shape (lead, 2026-12-17).** The island is not invented: the game's own 3D world map is already drawn
+under map 382 (`StateView3D.MapParts`, `ClassicLibrary` parts). At open, the core samples those parts' world-space
+vertices into a heightfield in the same unit square (`AirshipMapWorldSample.TrySampleFromParts`: per-cell max
+height, x/z → u/v over the parts' bounds) and hands it to the look as `AirshipMapWorld` (`Heights`, `SeaLevel`,
+`FromGame`, plus the places with their `uv`s). Read at run time from the player's own install, never written to git
+or disk. The procedural greybox relief is only the fallback when that read yields no land (`FromGame = false`), and
+the view logs which source it used (`ffx airship-map: terrain source=game|procedural-fallback …`).
+
 ## Scene, camera, labels (the greybox)
 
 - **Where it lives.** `Runtime/AirshipMap/` (core) + `Runtime/AirshipMap/Look/` (design lane only). Built in code at
@@ -86,10 +94,12 @@ place, never game units.
   50°, distance fitting the unit square at 16:9 with margin); eased move to a place pose (same angles, centre on the
   place, distance ×0.55) when a place becomes active. All motion on real time (`Time.unscaledDeltaTime`), never game
   speed (B380's class rule). Zoom: wheel/triggers/PageUp/PageDown scale distance in a clamped band.
-- **Terrain (greybox).** One procedurally built mesh in code: a low-relief island (radial heightfield with a north
-  mountain massif) + a flat sea quad, plain lambert-ish grey materials, no textures. It exists so the design lane's
-  looks have a shared silhouette and the seam's terrain renderer has a default. Place pins are small grey discs at
-  each `uv`; the route from the airship's current point to the active place is a thin line mesh.
+- **Terrain (greybox).** Built from `AirshipMapWorld.Heights` (the game's Spira, see above): one heightfield mesh +
+  a flat sea quad, plain lambert-ish grey materials, no textures. When the run-time read fails, the same builder
+  takes the procedural fallback heightfield (radial island, north massif). Either way the looks have Spira's
+  silhouette to stylise (contour layers, inked coastline, relief) and the seam's terrain builder has a default.
+  Place pins are small grey discs at each `uv`; the route from the airship's current point to the active place is a
+  thin line mesh.
 - **Labels.** Screen-space UIElements panels (Ui's `UIDocument`), one per place, positioned each frame by projecting
   the place anchor (pin + height offset) with the stage camera. Screen-space (not world sprites) because text must
   stay crisp at any zoom and the whole font stack (Ui's bundled faces + CJK fallbacks) already works in UIElements.
@@ -131,15 +141,20 @@ A plain C# class (no ScriptableObject authoring needed; one default greybox inst
 from `Look/`):
 
 ```csharp
+public sealed class AirshipMapWorld {          // built by the core at open, handed to the look
+    public float[] Heights; public int GridN;  // heights in the unit square (u,v), row-major, v north
+    public float SeaLevel; public bool FromGame;   // false = procedural fallback (logged)
+    public AirshipMapPlace[] Places;           // every destination: Id, Name (game text), Uv, Found, Row, Bit
+}
 public sealed class AirshipMapLook {
     public string Id;                              // "greybox", "papercraft", ...
-    public IAirshipMapTerrain Terrain;             // builds island+sea meshes/materials for the unit square
+    public IAirshipMapTerrain Terrain;             // Build(AirshipMapWorld world) -> island+sea under a parent
     public IAirshipMapPins Pins;                   // pin/flag/marker meshes per place state
     public IAirshipMapRoutes Routes;               // airship→active route line rendering
     public LabelStyle Idle, Hover, Active, Selected, Locked;   // size px, colour, bg colour, alpha
     public float LabelEaseRate, CameraEaseRate;    // per-second approach rates
     public float OccludedAlpha, CrowdedAlpha;      // label mechanics, look-tuned
-    public Color Sky, Fog; public float SeaLevel;  // stage ambience
+    public Color Sky, Fog;                          // stage ambience
 }
 ```
 
