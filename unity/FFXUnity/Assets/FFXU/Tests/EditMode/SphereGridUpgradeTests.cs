@@ -1657,17 +1657,14 @@ namespace FFXU.Tests
                 else if (scan == SphereGridDriver.ScanConfirm)
                 {
                     int chr = Board.CurrentChr;
-                    Board.Characters[chr].Node = _moveOrigin;
-                    if (Panel.Cursor == 0)
+                    if (Panel.Cursor == 1)
                     {
-                        int home = Board.Characters[chr].Node;
+                        Board.Characters[chr].Node = _moveOrigin;
+                        foreach (int link in _provisionalLinks) Board.Links[link].Travelled &= (byte)~(1 << chr);
+                    }
+                    else
+                    {
                         int target = Board.CursorNode;
-                        if (SphereGridPlanner.TryReconstructGameMovePath(Board, home, target, out _, out int[] links))
-                        {
-                            byte bit = (byte)(1 << chr);
-                            for (int i = 0; i < links.Length; i++)
-                                Board.Links[links[i]].Travelled |= bit;
-                        }
                         int slvCost = Board.Nodes[target].MoveCostSlv;
                         if (slvCost > 0)
                         {
@@ -1757,13 +1754,23 @@ namespace FFXU.Tests
                 Board.StateRva = SphereGridBoard.RvaHelp;
             }
 
+            private readonly List<int> _provisionalLinks = new List<int>();
             private ushort _moveOrigin;
             private void OpenConfirmMove()
             {
-                // During the real Yes/No prompt the character already stands at the proposed
-                // destination. Only Yes commits the cost and links; No restores the origin.
-                _moveOrigin = Board.Characters[Board.CurrentChr].Node;
-                Board.Characters[Board.CurrentChr].Node = Board.CursorNode;
+                // At Yes/No the game has moved the character and marked new links, but
+                // hasn't charged levels. No undoes only this move's new travel marks.
+                int chr = Board.CurrentChr;
+                _moveOrigin = Board.Characters[chr].Node;
+                _provisionalLinks.Clear();
+                if (SphereGridPlanner.TryReconstructGameMovePath(Board, _moveOrigin, Board.CursorNode, out _, out int[] links))
+                    foreach (int link in links)
+                        if (!Board.Links[link].IsTravelledBy(chr))
+                        {
+                            _provisionalLinks.Add(link);
+                            Board.Links[link].Travelled |= (byte)(1 << chr);
+                        }
+                Board.Characters[chr].Node = Board.CursorNode;
                 Panel.Open = true;
                 Panel.Shown = true;
                 Panel.Panel = SphereGridPanel.ConfirmPanel;
