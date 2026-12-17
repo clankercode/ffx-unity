@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.Looks.Foliage;
 using NUnit.Framework;
@@ -377,5 +380,105 @@ namespace FFXU.Tests.EditMode
             Assert.That(ScenePatchRules.Density(new ScenePatch { FromWalk = 20, FromCamera = 20, Slope = .45f }),
                 Is.LessThan(full));
         }
+
+#nullable enable
+        // ---- the census, recomputed ---------------------------------------------------------------------------------
+
+#pragma warning disable 0649 // filled by JsonUtility
+        [Serializable] private sealed class CensusTexture
+        {
+            public float cut_share, ragged, yellow_green_share, sand_share, mean_lum, dark_crevice_share, dark_tail_ratio;
+            public float axis_structure, mirror_symmetry, band_share;
+            public int[]? mean_rgb;
+        }
+        [Serializable] private sealed class CensusMaterial
+        {
+            public int material, triangles, islands;
+            public string? foliage, kind;
+            public bool cut, water, blended, additive, uv_scroll, ice_shader, sky_flag;
+            public float saturation, hue, walk_area, upright, level_area, min_y, max_y, width, above_walk, from_walk;
+            public float island_height, island_width, island_tris;
+            public CensusTexture? texture;
+        }
+        [Serializable] private sealed class CensusRoom { public string? key, region; public CensusMaterial[]? materials; }
+#pragma warning restore 0649
+
+        private static SceneMaterialFacts FactsOf(CensusMaterial c)
+        {
+            var t = c.texture;
+            bool measured = t != null && t.mean_rgb != null && t.mean_rgb.Length == 3; // JsonUtility fills a null object
+            var m = new FoliageMeasures { Cut = c.cut, Triangles = c.triangles, UprightShare = c.upright, LevelArea = c.level_area };
+            if (measured)
+            {
+                m.TextureMeasured = true;
+                m.MeanR = t!.mean_rgb![0] / 255f; m.MeanG = t.mean_rgb[1] / 255f; m.MeanB = t.mean_rgb[2] / 255f;
+                m.Saturation = c.saturation; m.MeanLum = t.mean_lum; m.CutShare = t.cut_share; m.Ragged = t.ragged;
+                m.YellowGreenShare = t.yellow_green_share; m.SandShare = t.sand_share; m.DarkCreviceShare = t.dark_crevice_share;
+                m.DarkTailRatio = t.dark_tail_ratio; m.AxisStructure = t.axis_structure; m.MirrorSymmetry = t.mirror_symmetry;
+                m.BandShare = t.band_share;
+            }
+            var foliage = c.foliage switch
+            {
+                "Leaf" => FoliageKind.Leaf, "Grass" => FoliageKind.Grass, "Frond" => FoliageKind.Frond,
+                "SeaPlant" => FoliageKind.SeaPlant, "Ground" => FoliageKind.Ground, _ => FoliageKind.None,
+            };
+            return new SceneMaterialFacts
+            {
+                Measures = m, Foliage = foliage, Water = c.water, Additive = c.additive, Blended = c.blended,
+                UvScroll = c.uv_scroll, IceShader = c.ice_shader, SkyFlag = c.sky_flag, MinY = c.min_y, MaxY = c.max_y,
+                Width = c.width, FromWalk = c.from_walk, AboveWalk = c.above_walk, WalkArea = c.walk_area, LevelArea = c.level_area,
+                Islands = c.islands, IslandHeight = c.island_height, IslandWidth = c.island_width, IslandTris = c.island_tris,
+            };
+        }
+
+        private static readonly float[] HueEdges =
+        {
+            SceneClassifier.CrystalHueMin, SceneClassifier.CrystalHueMax, SceneClassifier.WoodHueMin, SceneClassifier.WoodHueMax,
+            SceneClassifier.GreenHueMin, SceneClassifier.GreenHueMax,
+        };
+
+        /// <summary>
+        /// Review B404: the census (tools/scene-census.py over every room the game has, kept as JSON) is recomputed from
+        /// the C# classifier that ships: every material of every region, not only Macalania, takes the kind the census
+        /// wrote. The only difference allowed is a material whose hue sits on a rule's edge, where the census's stored
+        /// hue (rounded to 0.1°) and the hue C# takes from the mean colour fall on either side. Needs
+        /// FFXU_SCENE_CENSUS_DIR (a folder of the census's room JSON, e.g. tools/scene-census.py --out ... rooms/).
+        /// </summary>
+        [Test]
+        public void TheCensusOfEveryRoomIsRecomputedByTheClassifier()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_SCENE_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_SCENE_CENSUS_DIR to the scene census's rooms/ folder (tools/scene-census.py)");
+
+            int rooms = 0, materials = 0, onEdge = 0;
+            var regions = new HashSet<string>();
+            var wrong = new List<string>();
+            foreach (string file in Directory.GetFiles(dir!, "*.json"))
+            {
+                var room = JsonUtility.FromJson<CensusRoom>(File.ReadAllText(file));
+                if (room?.materials == null) continue;
+                rooms++;
+                if (room.region != null) regions.Add(room.region);
+                foreach (var c in room.materials)
+                {
+                    materials++;
+                    var f = FactsOf(c);
+                    string kind = SceneClassifier.Classify(f).ToString();
+                    if (kind == c.kind) continue;
+                    float hue = SceneClassifier.Hue(f.Measures);
+                    bool edge = false;
+                    foreach (float e in HueEdges)
+                        if ((c.hue - e) * (hue - e) <= 0 && Mathf.Abs(c.hue - hue) < .1f) edge = true;
+                    if (edge) onEdge++;
+                    else wrong.Add($"{room.key} material {c.material}: census {c.kind}, C# {kind}");
+                }
+            }
+            Assert.That(rooms, Is.GreaterThan(100), "the census covers the game's rooms");
+            Assert.That(regions.Count, Is.GreaterThan(10), "and many regions, not only Macalania");
+            Assert.That(wrong, Is.Empty, $"{wrong.Count} of {materials} materials read differently in C# than in the census");
+            Assert.That(onEdge, Is.LessThanOrEqualTo(materials / 1000), "only a handful sit on a hue edge");
+        }
+#nullable restore
     }
 }
