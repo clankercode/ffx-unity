@@ -2170,6 +2170,7 @@ namespace FFXU.Modding
                     pl.BoxPad = pad;
                     pl.Stroke.style.left = pad;
                     pl.Stroke.style.top = pad;
+                    pl.Tx = float.NaN; // the box's translate is the word's place minus the pad: place it again
                 }
                 bool wmMetrics = wmFull || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
                 bool wmStyle = wmCreated || strokeStyleDirty || padChanged;
