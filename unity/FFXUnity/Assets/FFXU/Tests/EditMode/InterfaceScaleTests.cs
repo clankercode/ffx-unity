@@ -292,7 +292,7 @@ namespace FFXU.Tests
                 UserSettings.Current.UiScale = 1f;
                 var options = OpenOptions();
                 var row = options.ScaleRowForTest;
-                Assert.That(row.Root.Q<Slider>(), Is.Not.Null, "the row is a slider");
+                Assert.That(row.Root.Q<PcMenuSlider>(), Is.Not.Null, "the row is the shared slider");
                 Assert.That(row.ResetButton, Is.Not.Null, "with a 100% button");
                 Assert.That(row.ResetButton.enabledSelf, Is.False, "nothing to reset at 100%");
                 Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Interface scale", out string text),

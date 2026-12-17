@@ -1085,6 +1085,15 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (close || i.Settings && _page == Page.Options) { Resume(); return; }
             if (_page == Page.Mods) { ModsInput(i); return; } // lane B290
+            // lane B505: a slider value field owns the keys while it is open (Enter or pad South applies, Esc or pad B
+            // cancels; Backspace, Space and C are typed and must not go back or apply); the close and Settings keys
+            // above still work.
+            if (_page == Page.Options && _options.EntryEditing)
+            {
+                if (i.Enter || i.Pad == 4096) _options.CommitEntry();
+                else if (i.Escape || i.Pad == 8192) _options.CancelEntry();
+                return;
+            }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
             if (_page == Page.Options)
@@ -1121,6 +1130,9 @@ namespace FFXU.Runtime.UI
             _warm = true; _open = true; _page = Page.Home; _cursor = 0; _dirty = true;
             Shown(_dim, true); Shown(_box, true);
         }
+
+        /// <summary>Lane B505: the open menu on its Options page (no game needed), for the slider-entry key tests.</summary>
+        internal void OptionsPageForTest() => _page = Page.Options;
 
         /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
         internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null) =>
