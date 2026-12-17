@@ -417,9 +417,9 @@ function M:refresh_flow()
     show = "always", max_height = 760, closable = true,
     on_close = function() self.flow_open = false end,
     items = {
-      { "text", "A turn walks the rules top to bottom; the first match is the move. "
-        .. "Click a rule to edit it.", size = 12, color = "muted" },
-      { "flow", graph, id = "chart", max_height = 640 },
+      { "text", "First matching rule wins. Click a rule to edit it.", size = 12, color = "muted" },
+      -- no item cap: the chart scrolls inside the window, so a long profile never clips its end
+      { "flow", graph, id = "chart" },
     },
   })
 end
