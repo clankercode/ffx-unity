@@ -727,6 +727,138 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // ---- Lane B501 (map-fog-walls): the fog volume's side walls ----
+
+        private static void RevealCell(byte[] bitmap, int cx, int cz)
+        {
+            int bit = cz * MapFog.GridSize + cx;
+            bitmap[bit >> 3] |= (byte)(1 << (bit & 7));
+        }
+
+        private static bool SamePoint(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 1e-4f;
+
+        private static int CountWallsOnEdge(List<MapFog.FogWall> walls, float x1, float z1, float x2, float z2)
+        {
+            // One cell edge: a wall counts when its bottom endpoints are this edge's two corners (either order).
+            // Matching whole corners, not a line, is what keeps the perpendicular edge's wall out (a line through
+            // the edge's corner would count both).
+            int n = 0;
+            foreach (var w in walls)
+            {
+                bool ab = SamePoint(w.BottomA, new Vector3(x1, w.BottomA.y, z1)) && SamePoint(w.BottomB, new Vector3(x2, w.BottomB.y, z2));
+                bool ba = SamePoint(w.BottomA, new Vector3(x2, w.BottomA.y, z2)) && SamePoint(w.BottomB, new Vector3(x1, w.BottomB.y, z1));
+                if (ab || ba) n++;
+            }
+            return n;
+        }
+
+        [Test]
+        public void VolumeWallsSingleRevealedCellGetsFourWallsDownToRoomBottom()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            var walls = new List<MapFog.FogWall>();
+            int n = MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -332f, 39.2f, walls);
+            Assert.That(n, Is.EqualTo(4));
+            // the cell spans x 120..160, z -240..-200; each of its four edges gets one wall
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 120f, -200f), Is.EqualTo(1), "west edge");
+            Assert.That(CountWallsOnEdge(walls, 160f, -240f, 160f, -200f), Is.EqualTo(1), "east edge");
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 160f, -240f), Is.EqualTo(1), "south edge");
+            Assert.That(CountWallsOnEdge(walls, 120f, -200f, 160f, -200f), Is.EqualTo(1), "north edge");
+            // walls reach the room's bottom and its top
+            foreach (var w in walls)
+            {
+                Assert.That(w.BottomA.y, Is.EqualTo(-332f).Within(1e-3f), "bottom vertex y");
+                Assert.That(w.TopA.y, Is.EqualTo(39.2f).Within(1e-3f), "top vertex y");
+            }
+        }
+
+        [Test]
+        public void VolumeWallsAdjacentRevealedCellsShareNoWallBetweenThem()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            RevealCell(bmp, 4, 5);
+            var walls = new List<MapFog.FogWall>();
+            int n = MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -40f, 0f, walls);
+            // 2 cells x 4 edges - 1 shared edge = 6
+            Assert.That(n, Is.EqualTo(6));
+            Assert.That(CountWallsOnEdge(walls, 160f, -240f, 160f, -200f), Is.EqualTo(0), "shared inside edge must have no wall");
+            Assert.That(CountWallsOnEdge(walls, 120f, -240f, 120f, -200f), Is.EqualTo(1));
+            Assert.That(CountWallsOnEdge(walls, 200f, -240f, 200f, -200f), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void VolumeWallsAllUnrevealedAndAllRevealedOnlyPerimeter()
+        {
+            var none = new byte[MapFog.BitmapBytes];
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeWalls(none, 0f, 0f, 40f, -40f, 0f, walls), Is.EqualTo(0),
+                "nothing revealed -> nothing to wall off; the top quad covers the room");
+
+            var all = new byte[MapFog.BitmapBytes];
+            for (int i = 0; i < MapFog.BitmapBytes; i++) all[i] = 0xff;
+            int n = MapFog.BuildVolumeWalls(all, 0f, 0f, 40f, -40f, 0f, walls);
+            Assert.That(n, Is.EqualTo(64 * 4), "the grid border counts as unrevealed outside");
+        }
+
+        [Test]
+        public void VolumeWallsCornerCellNormalsPointFromUnrevealedTowardRevealed()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 0, 0);
+            var walls = new List<MapFog.FogWall>();
+            MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, -40f, 0f, walls);
+            Assert.That(walls.Count, Is.EqualTo(4));
+            var normals = new List<Vector3>();
+            foreach (var w in walls) normals.Add(w.Normal);
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(1, 0, 0)), "east neighbour revealed -> east normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(0, 0, 1)), "north neighbour revealed -> north normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(-1, 0, 0)), "west grid border unrevealed -> west normal");
+            Assert.That(normals, Has.Exactly(1).EqualTo(new Vector3(0, 0, -1)), "south grid border unrevealed -> south normal");
+        }
+
+        [Test]
+        public void VolumeWallsGuardsAndVolumeRange()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 1, 1);
+            var walls = new List<MapFog.FogWall>();
+            Assert.That(MapFog.BuildVolumeWalls(null, 0f, 0f, 40f, -40f, 0f, walls), Is.EqualTo(0));
+            Assert.That(MapFog.BuildVolumeWalls(bmp, 0f, 0f, 0f, -40f, 0f, walls), Is.EqualTo(0), "zero cell size");
+            Assert.That(MapFog.BuildVolumeWalls(bmp, 0f, 0f, 40f, 0f, 0f, walls), Is.EqualTo(0), "empty height range");
+
+            var walk = new Bounds(new Vector3(10f, -20f, -30f), new Vector3(100f, 90f, 110f));
+            var shell = new Bounds(new Vector3(5f, 0f, -5f), new Vector3(200f, 30f, 220f));
+            Assert.That(MapFog.VolumeRange(walk, shell, out float bottom, out float top), Is.True);
+            Assert.That(bottom, Is.EqualTo(-65f).Within(1e-3f));
+            Assert.That(top, Is.EqualTo(25f).Within(1e-3f));
+
+            Assert.That(MapFog.VolumeRange(null, shell, out bottom, out top), Is.True);
+            Assert.That(bottom, Is.EqualTo(-15f).Within(1e-3f));
+            Assert.That(top, Is.EqualTo(15f).Within(1e-3f));
+
+            Assert.That(MapFog.VolumeRange(null, null, out _, out _), Is.False, "no bounds at all");
+        }
+
+        [Test]
+        public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true), Is.True);
+            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(4), "one revealed cell -> 4 walls");
+            Assert.That(renderer.FogVolumeBottomY, Is.EqualTo(-40f).Within(1e-3f), "no walk/shell yet -> default bottom");
+            Assert.That(renderer.FogVolumeTopY, Is.EqualTo(0f).Within(1e-3f), "no walk/shell yet -> default top");
+
+            // revealing the neighbour grows the walls by exactly the two new edge walls
+            var more = (byte[])bmp;
+            RevealCell(more, 4, 5);
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, more, true), Is.True);
+            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(6));
+        }
+
         private sealed class FakeMapServices : IModServices, IModMap
         {
             public readonly List<string> Logs = new();

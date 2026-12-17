@@ -247,6 +247,19 @@ namespace FFXU.Runtime.RoomMap
         private bool _fogActive, _fogClassicLook, _fogClassicReady, _fogSmoothReady;
         private Vector4 _fogRect;
         private int _fogVersion;
+        // Lane B501 (map-fog-walls): the fog volume — one top quad at the room's top y plus vertical walls on every
+        // revealed/unrevealed cell edge, spanning the walk/shell bounds so a tilted map can't see past the flat mask.
+        // Meshes and scratch lists fill on rebuilds only (bitmap or rect changed), not per frame.
+        private Material? _fogTop, _fogWall;
+        private Mesh? _fogTopMesh, _fogWallMesh;
+        private readonly List<MapFog.FogWall> _fogWalls = new();
+        private readonly List<Vector3> _fogVerts = new(), _fogNormals = new();
+        private readonly List<Vector2> _fogUvs = new();
+        private readonly List<int> _fogIndices = new();
+        private Bounds? _walkBounds;
+        private float _fogBottomY = -40f, _fogTopY = 0f;
+        private Vector4 _fogWallsRect;
+        private bool _fogWallsReady;
         /// <summary>For the checks' before-and-after clips: skip the Remastered fog reveal fade (instant pop, pre-B397).</summary>
         internal static bool InstantFogForChecks { get; set; }
         /// <summary>Lane B501 census (--map-fog-walls): while on, the room draws every fragment and marks the
@@ -265,6 +278,11 @@ namespace FFXU.Runtime.RoomMap
         internal bool FogPassActive => _fogActive;
         internal bool FogAnimating => _fogActive && !_fogClassicLook && _fogReveal != null && _fogReveal.IsAnimating;
         internal int FogPassDraws { get; private set; }
+        /// <summary>Lane B501 (map-fog-walls): how many vertical fog walls the current bitmap builds, and the
+        /// height range they span (walk/shell bounds, or the -40..0 default before the room's meshes arrive).</summary>
+        internal int FogVolumeWalls => _fogWalls.Count;
+        internal float FogVolumeBottomY => _fogBottomY;
+        internal float FogVolumeTopY => _fogTopY;
         public readonly MarkerMesh Markers = new();
         public RenderTexture? Picture => _live.Final;
         /// <summary>Lane B471: the still's picture, the texture the Esc menu's rail is given (freed, and made again, whenever the
@@ -310,7 +328,8 @@ namespace FFXU.Runtime.RoomMap
             var slab = Resources.Load<Shader>("MapSlab");
             var composite = Resources.Load<Shader>("MapComposite");
             var markers = Resources.Load<Shader>("MapMarkers");
-            Ready = _surfaceShader != null && walk != null && slab != null && composite != null && markers != null;
+            var fog = Resources.Load<Shader>("MapFog");
+            Ready = _surfaceShader != null && walk != null && slab != null && composite != null && markers != null && fog != null;
             var fallback = Ready ? null : Shader.Find("Hidden/InternalErrorShader");
             _composite = Make(composite != null ? composite : fallback!);
             _markers = Make(markers != null ? markers : fallback!);
@@ -319,6 +338,10 @@ namespace FFXU.Runtime.RoomMap
             _gate = Make(walk != null ? walk : fallback!);
             _slabTop = Make(slab != null ? slab : fallback!);
             _slabSide = Make(slab != null ? slab : fallback!);
+            _fogTop = Make(fog != null ? fog : fallback!);
+            _fogTop.SetFloat("_Side", 0);
+            _fogWall = Make(fog != null ? fog : fallback!);
+            _fogWall.SetFloat("_Side", 1);
             if (Ready)
             {
                 _floor.SetFloat("_Kind", 0);
@@ -663,6 +686,8 @@ namespace FFXU.Runtime.RoomMap
             if (_field != null) { DestroyObject(_field); _field = null; }
             _hasField = false; FloorTriangles = 0; _live.HasBase = _still.HasBase = _still.HasPicture = false;
             _fade = new Vector4(1e6f, 1e6f, 2e6f, 1e6f);
+            _walkBounds = g?.Bounds; // lane B501: the fog volume's height range follows the walk mesh
+            _fogWallsReady = false;
             if (g == null || g.FloorIndices.Length == 0) return;
             FloorTriangles = g.FloorIndices.Length / 3;
             _floorMesh = new Mesh { name = "Map floor", hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
@@ -726,7 +751,8 @@ namespace FFXU.Runtime.RoomMap
             if (bitmapChanged) { _fogClassicReady = false; _fogSmoothReady = false; }
             bool needBuild = classicLook ? !_fogClassicReady : !_fogSmoothReady;
             bool stateChanged = !_fogActive || _fogClassicLook != classicLook || _fogRect != rect;
-            if (!stateChanged && !needBuild) return false;
+            bool wallsStale = !_fogWallsReady || _fogWallsRect != rect || bitmapChanged;
+            if (!stateChanged && !needBuild && !wallsStale) return false;
 
             bool invalidate = stateChanged;
             if (classicLook)
@@ -774,12 +800,77 @@ namespace FFXU.Runtime.RoomMap
             _fogActive = true;
             _fogClassicLook = classicLook;
             _fogRect = rect;
+            if (MapFog.VolumeRange(_walkBounds, RoomShell, out var rangeBottom, out var rangeTop))
+            {
+                _fogBottomY = rangeBottom;
+                _fogTopY = rangeTop;
+            }
+            if (wallsStale) RebuildFogVolume(bitmap, rect);
             if (invalidate)
             {
                 _fogVersion++;
                 _live.HasBase = _still.HasBase = false;
             }
             return invalidate || FogAnimating;
+        }
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): fills the fog volume's meshes from <paramref name="bitmap"/> — the vertical
+        /// walls on the revealed/unrevealed cell edges (4 verts / 2 tris each) and the room-top quad covering the
+        /// whole grid at <see cref="_fogTopY"/>. The scratch lists and meshes are reused, so settled rooms cost
+        /// nothing per frame.
+        /// </summary>
+        private void RebuildFogVolume(byte[] bitmap, Vector4 rect)
+        {
+            float cellSize = 1f / (MapFog.GridSize * rect.z);
+            MapFog.BuildVolumeWalls(bitmap, rect.x, rect.y, cellSize, _fogBottomY, _fogTopY, _fogWalls);
+            _fogWallsRect = rect;
+
+            _fogVerts.Clear(); _fogNormals.Clear(); _fogUvs.Clear(); _fogIndices.Clear();
+            for (int i = 0; i < _fogWalls.Count; i++)
+            {
+                var w = _fogWalls[i];
+                int b = _fogVerts.Count;
+                _fogVerts.Add(w.BottomA); _fogVerts.Add(w.BottomB); _fogVerts.Add(w.TopA); _fogVerts.Add(w.TopB);
+                for (int k = 0; k < 4; k++) { _fogNormals.Add(w.Normal); _fogUvs.Add(new Vector2(0f, k >> 1)); }
+                _fogIndices.Add(b); _fogIndices.Add(b + 1); _fogIndices.Add(b + 2);
+                _fogIndices.Add(b + 2); _fogIndices.Add(b + 1); _fogIndices.Add(b + 3);
+            }
+            if (_fogWallMesh == null)
+                _fogWallMesh = new Mesh { name = "Map fog walls", hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
+            // a reused mesh keeps its old triangle array: assigning fewer vertices while it does throws, and an
+            // empty rebuild must not leave the previous walls drawn — clear (keeping buffer capacity) first
+            _fogWallMesh.Clear(false);
+            _fogWallMesh.indexFormat = IndexFormat.UInt32;
+            if (_fogIndices.Count > 0)
+            {
+                _fogWallMesh.SetVertices(_fogVerts);
+                _fogWallMesh.SetNormals(_fogNormals);
+                _fogWallMesh.SetUVs(0, _fogUvs);
+                _fogWallMesh.SetIndices(_fogIndices, MeshTopology.Triangles, 0, false);
+                _fogWallMesh.RecalculateBounds();
+            }
+
+            float size = MapFog.GridSize * cellSize;
+            _fogVerts.Clear(); _fogNormals.Clear(); _fogUvs.Clear(); _fogIndices.Clear();
+            _fogVerts.Add(new Vector3(rect.x, _fogTopY, rect.y - size));
+            _fogVerts.Add(new Vector3(rect.x + size, _fogTopY, rect.y - size));
+            _fogVerts.Add(new Vector3(rect.x + size, _fogTopY, rect.y));
+            _fogVerts.Add(new Vector3(rect.x, _fogTopY, rect.y));
+            for (int k = 0; k < 4; k++) { _fogNormals.Add(Vector3.up); _fogUvs.Add(new Vector2((k == 1 || k == 2) ? 1f : 0f, (k == 2 || k == 3) ? 1f : 0f)); }
+            _fogIndices.Clear();
+            _fogIndices.Add(0); _fogIndices.Add(1); _fogIndices.Add(2);
+            _fogIndices.Add(0); _fogIndices.Add(2); _fogIndices.Add(3);
+            if (_fogTopMesh == null)
+                _fogTopMesh = new Mesh { name = "Map fog top", hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
+            _fogTopMesh.Clear(false);
+            _fogTopMesh.indexFormat = IndexFormat.UInt32;
+            _fogTopMesh.SetVertices(_fogVerts);
+            _fogTopMesh.SetNormals(_fogNormals);
+            _fogTopMesh.SetUVs(0, _fogUvs);
+            _fogTopMesh.SetIndices(_fogIndices, MeshTopology.Triangles, 0, false);
+            _fogTopMesh.RecalculateBounds();
+            _fogWallsReady = true;
         }
 
         /// <summary>
@@ -1009,6 +1100,13 @@ namespace FFXU.Runtime.RoomMap
                 if (layer.SourceTex != null && (!_films.TryGetValue(layer.SourceTex, out bool isFilm) || isFilm)) continue;
                 cmd.DrawRenderer(layer.Renderer, layer.Material, layer.Sub, 1);
             }
+            // lane B501: the fog volume — walls down the revealed/unrevealed cell edges and the room-top quad,
+            // after the room's surfaces and layers so it can depth-hide the unrevealed geometry behind them
+            if (fogDraw && !_fogCensus)
+            {
+                if (_fogWallMesh != null && _fogWall != null) cmd.DrawMesh(_fogWallMesh, Matrix4x4.identity, _fogWall);
+                if (_fogTopMesh != null && _fogTop != null) cmd.DrawMesh(_fogTopMesh, Matrix4x4.identity, _fogTop);
+            }
 
             cmd.SetRenderTarget(t.Base, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
             cmd.SetViewport(viewport);
@@ -1146,6 +1244,9 @@ namespace FFXU.Runtime.RoomMap
             if (_probe != null) DestroyObject(_probe);
             if (_fogClassicTex != null) { DestroyObject(_fogClassicTex); _fogClassicTex = null; }
             if (_fogSmoothTex != null) { DestroyObject(_fogSmoothTex); _fogSmoothTex = null; }
+            Destroy(ref _fogWallMesh); Destroy(ref _fogTopMesh); // lane B501
+            if (_fogTop != null) { DestroyObject(_fogTop); _fogTop = null; }
+            if (_fogWall != null) { DestroyObject(_fogWall); _fogWall = null; }
             _cmd.Release();
             foreach (var m in new[] { _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide }) DestroyObject(m);
             DestroyObject(_quad);
