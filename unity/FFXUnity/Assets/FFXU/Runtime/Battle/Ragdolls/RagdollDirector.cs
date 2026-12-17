@@ -80,6 +80,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Mesh? _terrainMesh;
         private PhysicsMaterial? _material;
         private bool _floorSet, _pushersAwake, _justFell;
+        /// <summary>Lane B519: which human party members (battlers 0..7, one bit each) were on the field last update.</summary>
+        private int _onFieldMask;
+        /// <summary>Lane B519: the update a human party member last came onto the field (0 none yet).</summary>
+        private uint _cameInUpdate;
         private float _baseFloorY;
         private string _floorLevel = "";
         private readonly List<Vector3> _partyFeet = new(8), _fighterPos = new(16), _floorVerts = new(512);
@@ -428,19 +432,28 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             if (BeforeKoBodyStays) return;
             bool aeonNow = false;
+            int onFieldMask = 0;
             foreach (var b in s.Battlers)
-                if (b.Index >= UI.Battle.AeonPreviewPane.FirstAeon && b.Index < BattlerInfo.FirstMonster && b.Exists) { aeonNow = true; break; }
+            {
+                if (b.Index >= UI.Battle.AeonPreviewPane.FirstAeon && b.Index < BattlerInfo.FirstMonster && b.Exists) aeonNow = true;
+                if (b.Index < UI.Battle.AeonPreviewPane.FirstAeon && b.Exists) onFieldMask |= 1 << b.Index;
+            }
             if (!aeonNow) foreach (var a in s.Actors) if (a.Kind == 3) { aeonNow = true; break; }
+            // a human member came onto the field (a Change brings one on for the member going off, on the same update
+            // or a few before it)
+            if ((onFieldMask & ~_onFieldMask) != 0) _cameInUpdate = s.Update;
+            _onFieldMask = onFieldMask;
+            bool cameIn = _cameInUpdate != 0 && s.Update - _cameInUpdate <= KoBodyDraw.ChangeSlack;
             foreach (var body in _bodies)
             {
                 if (body.Returning) continue;
                 bool onField = false;
                 foreach (var b in s.Battlers) if (b.Index == body.Battler) { onField = b.Exists; break; }
                 bool was = body.InView.Held;
-                bool held = KoBodyDraw.Hold(onField, aeonNow, ref body.InView);
+                bool held = KoBodyDraw.Hold(onField, aeonNow, cameIn, ref body.InView);
                 if (held != was)
                     Debug.Log($"ffx ragdolls: {body.Model.Name}#{body.Slot} (battler {body.Battler}) {(held ? "kept in view again" : "left to the game's hiding")} "
-                        + $"at update {s.Update} (on the field {onField}, aeon out {aeonNow}, kept for an aeon {body.InView.Kept}, off the field {body.InView.Off} update(s))");
+                        + $"at update {s.Update} (on the field {onField}, aeon out {aeonNow}, kept for an aeon {body.InView.Kept}, changed out {body.InView.Replaced}, off the field {body.InView.Off} update(s))");
                 body.Over.KeepShown = held;
                 body.Over.HoldOpaque = held;
                 for (int i = 0; i < body.WeaponCount; i++)
@@ -2191,6 +2204,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _floorLevel = "";
             _justFell = false;
             _pushersAwake = false;
+            _onFieldMask = 0;
+            _cameInUpdate = 0;
             if (_floor != null) _floor.gameObject.SetActive(false);
             if (_terrainFloor != null) { _terrainFloor.enabled = false; _terrainFloor.sharedMesh = null; }
             if (_terrainMesh != null)
