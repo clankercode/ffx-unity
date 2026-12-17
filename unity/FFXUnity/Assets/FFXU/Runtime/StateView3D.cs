@@ -2268,9 +2268,11 @@ namespace FFXU.Runtime
                 {
                     // The game's actor alpha is the body's own fade. Only interpolate it between two snapshots of
                     // the same actor; at a cut or a new actor the current update is the truth.
-                    float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
-                    if (!_noVfxActors) opacity = Mathf.Min(opacity, vfxOpacity);
-                    if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
+                    // lane B519: a body its owner holds on the field (a KO'd fighter lying through a summon) ignores the
+                    // game's alpha (the party's fade out for an aeon and back in after it); the game's own dissolve and a
+                    // fallback death fade still apply (Battle.Ragdolls.KoBodyDraw.Opacity)
+                    float opacity = Battle.Ragdolls.KoBodyDraw.Opacity(over is { HoldOpaque: true },
+                        ActorFader.Opacity(a, previous, f.Alpha, view.Cut), _noVfxActors ? 1f : vfxOpacity, forced);
                     ApplyActorFade(ref n.Fader, n.MirrorCull, n.Instance.Root, opacity);
                 }
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
@@ -2505,6 +2507,11 @@ namespace FFXU.Runtime
             public bool OwnsRoot;
             /// <summary>The body stays drawn while the game hides the character.</summary>
             public bool KeepShown;
+            /// <summary>
+            /// Lane B519: the body is drawn opaque whatever the game's alpha for the character (the game's own dissolve and
+            /// a fallback death fade still apply): set by its owner while the body is an object on the field.
+            /// </summary>
+            public bool HoldOpaque;
             public Vector3 RootPosition;
             public Quaternion RootRotation = Quaternion.identity;
             /// <summary>Where what is drawn on the character goes (a target marker, a damage number): the body's place on the ground.</summary>

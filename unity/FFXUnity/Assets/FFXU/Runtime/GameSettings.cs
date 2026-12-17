@@ -97,6 +97,37 @@ namespace FFXU.Runtime
         /// <summary><see cref="SpeedUpEnv(string[])"/> for this process's command line.</summary>
         internal static (string Name, string Value)[] SpeedUpEnv() => SpeedUpEnv(Args);
 
+        /// <summary>
+        /// Lane B510 (<c>--voice-log</c>, <c>VoiceLog.cs</c>): the native sound notes that say what the sound side did
+        /// with each voice cue: <c>FFX_AUDIO_LOG</c> every command the game queued (<c>media.rs</c>),
+        /// <c>FFXU_FMOD_TRACE</c> the FMOD thread's read and start of a line, with the event's state
+        /// (<c>fmod_trace.rs</c>), <c>FFX_HOST_NOTES</c> to print them, and <c>FFXU_VOICE_LOG</c> what the voice cue
+        /// guard saw and did (<c>voice_cue.rs</c>). Each is read by the native library, and a player can't be given
+        /// environment variables through <c>tools/test-box.sh (not published)</c>, so the flag sets them before the game starts. Empty
+        /// without the flag.
+        /// </summary>
+        internal static (string Name, string Value)[] VoiceLogEnv(string[] args) => HasFlag(args, "voice-log")
+            ? new[]
+            {
+                ("FFX_AUDIO_LOG", "1"), ("FFXU_FMOD_TRACE", "1"), ("FFX_HOST_NOTES", "1"), ("FFXU_VOICE_LOG", "1"),
+            }
+            : Array.Empty<(string, string)>();
+
+        /// <summary><see cref="VoiceLogEnv(string[])"/> for this process's command line.</summary>
+        internal static (string Name, string Value)[] VoiceLogEnv() => VoiceLogEnv(Args);
+
+        /// <summary>
+        /// Lane B510 (<c>--mute-pull</c>): a <c>--mute</c> run that still pulls the game's mix, as a normal run does.
+        /// <c>--mute</c> alone runs without the mix's player at all: the core's feeder follows the wall clock, so the
+        /// sound engine runs at x1 whatever the game's speed. With the mix pulled it follows the game's speed (the
+        /// time-stretch), as in the owner's runs, and a voice line's start and end hang on that clock. Nothing reaches
+        /// the device either way (<see cref="AudioPolicy"/>).
+        /// </summary>
+        internal static bool PullsMutedMix(string[] args) => HasFlag(args, "mute-pull");
+
+        /// <summary><see cref="PullsMutedMix(string[])"/> for this process's command line.</summary>
+        internal static bool PullsMutedMix() => PullsMutedMix(Args);
+
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
         /// <summary>A command line's <c>--name=value</c> as a number with a decimal point (invariant; the fallback when absent or not a number).</summary>

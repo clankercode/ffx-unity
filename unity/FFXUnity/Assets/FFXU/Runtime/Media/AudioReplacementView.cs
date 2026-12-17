@@ -105,6 +105,8 @@ namespace FFXU.Runtime.Media
             if (tick == _update) return;
             _update = tick;
             var events = game.AudioEvents();
+            // lane B510: the voice cues of the run, when --voice-log asks (the stream is drained here, once per update)
+            if (VoiceLog.On) VoiceLog.Observe(events, tick);
             for (int i = 0; i + 7 < events.Length; i += 8)
                 Event(events[i], events[i + 1], events[i + 2], events[i + 3], events[i + 4], events[i + 5], events[i + 7] != 0, tick);
             bool anyActive = false;
