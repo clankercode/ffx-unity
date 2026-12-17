@@ -924,8 +924,15 @@ namespace FFXU.Runtime.UI.SphereGrid
         private static string GoalName(GoalKind goal) =>
             goal == GoalKind.Move ? "move" : goal == GoalKind.UseSphere ? "activation" : "character switch";
 
-        private string SweepStopPrefix() =>
-            _sweepMovesDone > 0 || _sweepLightsDone > 0
+        /// <summary>
+        /// The start of a stopped goal's toast: how far the run got, under the name the player started it by
+        /// (an Auto-fill is a sweep to the driver, not to the player).
+        /// </summary>
+        private string SweepStopPrefix() => _autoFill != null
+            ? _sweepMovesDone > 0 || _sweepLightsDone > 0
+                ? string.Format(CultureInfo.InvariantCulture, "Auto-fill stopped ({0} activated): ", _sweepLightsDone)
+                : "Auto-fill failed: "
+            : _sweepMovesDone > 0 || _sweepLightsDone > 0
                 ? string.Format(CultureInfo.InvariantCulture, "Sweep stopped ({0} lit): ", _sweepLightsDone)
                 : "Sweep failed: ";
 
@@ -939,9 +946,9 @@ namespace FFXU.Runtime.UI.SphereGrid
                 return;
             }
             Tracer(string.Format(CultureInfo.InvariantCulture,
-                "sweep {0} after {1:0.0} s: moves {2}, lights {3}, cursor taps {4} (skipped {5}, re-planned {6}, retried {7}){8}",
-                isError ? "stopped" : "finished", now - _sweepStartedAt, _sweepMovesDone, _sweepLightsDone,
-                _sweepCursorTaps, _sweepSkips, _sweepReplans, _sweepRetries,
+                "{0} {1} after {2:0.0} s: moves {3}, lights {4}, cursor taps {5} (skipped {6}, re-planned {7}, retried {8}){9}",
+                _autoFill == null ? "sweep" : "auto-fill", isError ? "stopped" : "finished", now - _sweepStartedAt, _sweepMovesDone,
+                _sweepLightsDone, _sweepCursorTaps, _sweepSkips, _sweepReplans, _sweepRetries,
                 isError ? "; " + notice : ""));
         }
 
