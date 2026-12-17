@@ -2878,7 +2878,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
-     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     menu. Top left shows where you are ("FFX|Unity" alone at the root page, "FFX|U › Settings › Display" further in); click a higher level to go back up. Top
      right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
      something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
      page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
@@ -3066,13 +3066,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      until you turn the setting on again.
      Result:
 
-439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
-     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
-     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
-     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
-     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
-     Result:
-
 440. **No grey leftover damage number under an enemy bar** (B472 gray-damage-ghost, 5ae9cb443). With boss bars on,
      fight the Bevelle Warrior Monks again at ×3, with a 9,999 hit or a kill in the fight before. No grey "-9,999"
      or other number under a monster nobody has hit, neither when a battle begins nor after a kill when the next
@@ -3139,7 +3132,69 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        sit on the same line as the name, like Foliage and Vines.
      Result:
 
+446. **Sin's clouds no longer flash at speed** (B405 sin-clouds-flash, 918871823; the fix itself is B479, first in
+     build 221).
+     - sins02 (the airship deck with Sin's clouds) at ×4, then ×1: the clouds drift and fade with no bright,
+       straight-edged square popping in for a frame or two.
+     - Look at the clouds' colour beside your build-195 video: here they render dark red/maroon, in your video they
+       were bright tan. Say which is right in your build (a look-parity follow-up).
+     Result:
+
+447. **Next-page mark fades in from when it appears** (B492 message-mark-nits, 0c26a8102).
+     - A multi-page message (Calm Lands arena, nagi07): each time the small next-page triangle appears it starts
+       faint and fades in, never popping in mid-pulse; turning a page under a mark that stays keeps its pulse
+       going without a blink.
+     Result:
+
+448. **FINAL FORM glow fades out on every side** (B491 boss-bars-nits, d260d0539). With boss bars on, fight a boss
+     with a final form (Yunalesca's third form, or any boss whose bar shows the large "FINAL FORM" word behind it):
+     the red glow around the word fades out evenly on all four sides, with no straight edge cutting it off at the
+     top, bottom or ends.
+     Result:
+
+### 449. B495 brand-crumb: the menus' name is FFX|Unity / FFX|U
+Build: the first build with B495. Press Esc: the menu's top left reads **FFX|Unity**. Open Settings (or Saves, Special
+features): the path reads **FFX|U › Settings › …**. Clicking FFX|U goes back to the first page. Also look at the
+first-run setup screen's title (FFX|Unity). Say if you want a different style (spacing, a thin bar, colours).
+
+### 450. B498 subtitle-speaker-badge: "Subtitle speaker" defaults to Badge
+Build: the first build with B498. Talk to someone: the speaker's name on subtitles is a **Badge**. Settings ›
+Interface › Subtitle speaker reads Badge (your old saved Tinted, the old default, moved to Badge once; a style you
+pick from now on stays).
+
+### 451. B504 results-open-glass: the results panel's glass is there from its first frame
+Build: the first build with B504. Win a battle (Remastered, then Classic): the results panel's glass and background
+are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
+auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
+
+### 452. B513 face-shadow-stripes: no diagonal stripes on faces in Remastered
+Build: the first build with B513. Remastered, ambient occlusion on (the default). Replay the cutscene you reported
+(close-ups of faces) and look at cheeks and foreheads: the fine diagonal stripes that moved with the camera are gone.
+Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
+exact shot.
+
+### 453. B502 aeon-ko-body: a KO'd member's body during a summon
+Build: the first build with B502. In a battle, let a party member be KO'd (body on the floor), then summon an aeon:
+the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
+leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
+through the whole aeon fight (a design choice, not what the game does).
+
+### 454. B505 slider-control: every Settings slider is easier to use
+Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
+and the value jumps there, then drag; the knob is bigger and easier to grab, the bar is half its height with the
+filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
+(clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
+type into the field, not apply it.
+
 ## Done
+
+439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
+     c73ffc2c0). Nothing changed: in genk06 (Moonflow south wharf) the NPC in yellow trousers stands in front of the
+     stall's counter, as in the original game in this camera (the counter is painted into the far backdrop). Answer yes
+     if Remastered should hide actors behind painted counters using invisible cut-outs from the room's other camera
+     (outlines within about 5 px; would affect 20 rooms, most hiku00/hiku20/hiku05 and ikai01). No keeps the game's look.
+     Result: no, keep the original look (the owner, 2026-12-17): option B (hiding actors behind painted
+     counters in 20 rooms) is not wanted.
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
      Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":

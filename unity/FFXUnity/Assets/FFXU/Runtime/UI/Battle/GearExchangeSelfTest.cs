@@ -48,6 +48,8 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Awake()
         {
+            // lane B492: the view logs its frames only while a check reads them (the panel's motion, below)
+            BattleEndView.LogFrames = true;
             _started = Time.realtimeSinceStartupAsDouble;
             _limit = GameSettings.Int("selftest-timeout", 260);
             string[] parts = (GameSettings.Arg("battle") ?? "17,0,1").Split(',');
@@ -214,22 +216,26 @@ namespace FFXU.Runtime.UI.Battle
             while (Now() < still && view.IsAnimatingForTest) yield return null;
 
             var panelProblems = new System.Collections.Generic.List<string>(); // for `problems`, which this method names later
-            // Lane B461 review: the panel's height frame by frame (the view logs its last frames): it does not change
-            // once the results are whole on screen, nor from the frame the held column is whole on
+            // Lane B461 review, B504: the panel's height frame by frame (the view logs its last frames). The results'
+            // text fades in from the panel's first frame while the party rows may still join under it (the brief allows
+            // that), so "whole on screen" counts from the last frame something still changed the panel's height; from
+            // there, and from the frame the held column is whole on, the panel does not change.
             {
                 int frames = view.LoggedFrames;
-                int openWhole = -1, exchangeAt = -1, heldWhole = -1;
+                int openWhole = -1, exchangeAt = -1, heldWhole = -1, lastMoving = -1;
                 float openPanel = 0f, heldPanel = 0f, openWorst = 0f, heldWorst = 0f;
                 float lastPanel = float.NaN, lastResults = float.NaN, lastHeld = float.NaN;
                 var changes = new System.Text.StringBuilder();
                 for (int i = 0; i < frames; i++)
+                    if (view.LoggedFrame(i).phase > 0f) { exchangeAt = i; break; }
+                if (exchangeAt < 0) exchangeAt = frames;
+                for (int i = 0; i < exchangeAt; i++)
+                    if (view.LoggedHeightMoving(i)) lastMoving = i;
+                for (int i = 0; i < exchangeAt; i++)
                 {
                     var fr = view.LoggedFrame(i);
-                    if (openWhole < 0 && fr.results >= 0.999f) { openWhole = i; openPanel = fr.panel; }
-                    if (exchangeAt < 0 && openWhole >= 0 && fr.phase > 0f) exchangeAt = i;
-                    if (openWhole >= 0 && exchangeAt < 0) openWorst = Mathf.Max(openWorst, Mathf.Abs(fr.panel - openPanel));
-                    if (exchangeAt >= 0 && heldWhole < 0 && fr.held >= 0.999f) { heldWhole = i; heldPanel = fr.panel; }
-                    if (heldWhole >= 0) heldWorst = Mathf.Max(heldWorst, Mathf.Abs(fr.panel - heldPanel));
+                    if (openWhole < 0 && i >= lastMoving && fr.results >= 0.999f) { openWhole = i; openPanel = fr.panel; }
+                    if (openWhole >= 0) openWorst = Mathf.Max(openWorst, Mathf.Abs(fr.panel - openPanel));
                     if (changes.Length < 7000 && (float.IsNaN(lastPanel) || Mathf.Abs(fr.panel - lastPanel) > 0.05f
                         || Mathf.Abs(fr.results - lastResults) > 0.02f || Mathf.Abs(fr.held - lastHeld) > 0.01f))
                     {
@@ -237,16 +243,23 @@ namespace FFXU.Runtime.UI.Battle
                         lastPanel = fr.panel; lastResults = fr.results; lastHeld = fr.held;
                     }
                 }
-                if (openWhole < 0) panelProblems.Add("the results never came to be whole on screen");
+                for (int i = exchangeAt; i < frames; i++)
+                {
+                    var fr = view.LoggedFrame(i);
+                    if (heldWhole < 0 && fr.held >= 0.999f) { heldWhole = i; heldPanel = fr.panel; }
+                    if (heldWhole >= 0) heldWorst = Mathf.Max(heldWorst, Mathf.Abs(fr.panel - heldPanel));
+                }
+                if (openWhole < 0) panelProblems.Add("the results never came to be whole on screen after the panel's heights settled");
                 else if (openWorst > 0.5f)
                     panelProblems.Add($"the panel changed {openWorst:0.0} px while the results were whole on screen, before the exchange ({openPanel:0.0} px)");
-                if (exchangeAt >= 0 && heldWhole < 0) panelProblems.Add("the held column never came to be whole on screen");
+                if (exchangeAt >= frames) panelProblems.Add("the exchange never started in the logged frames");
+                if (exchangeAt < frames && heldWhole < 0) panelProblems.Add("the held column never came to be whole on screen");
                 else if (heldWhole >= 0 && heldWorst > 0.5f)
                     panelProblems.Add($"the panel changed {heldWorst:0.0} px after the held column was whole on screen ({heldPanel:0.0} px)");
                 Debug.Log($"ffx gear-exchange: panel frames: {frames} logged; results whole on screen from frame {openWhole} ({openPanel:0.0} px),"
                     + $" worst change until the exchange (frame {exchangeAt}) {openWorst:0.0} px; held column whole from frame {heldWhole}"
                     + $" ({heldPanel:0.0} px), worst change after it {heldWorst:0.0} px. Frames where something moved"
-                    + $" [frame: panel px, results' opacity, held column's opacity, cross-fade phase]:{changes}");
+                    + $" [frame: panel px, content's fade, held column's opacity, cross-fade phase]:{changes}");
             }
 
             // 4. Verify live Gear exchange invariants.
@@ -635,6 +648,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_finished) return;
             _finished = true;
+            BattleEndView.LogFrames = false; // lane B492: nothing reads the ring after this
             string line = $"ffx gear-exchange: {(ok ? "PASS" : "FAIL")} ({detail})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             SelfTestExit.Quit(ok ? 0 : 1);

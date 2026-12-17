@@ -28,7 +28,7 @@ Starts after B399 primer-guide (shares the primer data and the NavMap window pla
 
 ## Do
 
-1. **Native + Lua API (read-only, versioned API bump):** one `ffxu.progress` (or similar) call returning each group's
+1. **Native + Lua API (read-only, versioned API bump: ffxu-dev is at API 42; take **44** (another lane takes 43)):** one `ffxu.progress` (or similar) call returning each group's
    members and done state from the save, cached until the save changes, no per-frame allocation; plus the NavMap's
    currently selected destination. Bounded host work (B396's rule: host work isn't charged to the mod's budget).
 2. **Bundled mod `completionist`** (on by default, Esc › Mods): a window listing each group as one collapsible row

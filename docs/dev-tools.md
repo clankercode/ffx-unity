@@ -1333,7 +1333,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
 `--selftest-results-glass --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B50) fights a battle to the results screen and checks the Esc-style backdrop (`PcMenuBackdrop` over `ResultsBackdropCapture`'s pre-fade overworld or battle-end frame):
 
 - `--results-glass-shots=DIR` saves screenshots for Glass, Blur and Dim on the real results screen (plus a staged gear exchange in Remastered, and verifies Classic keeps the sea-glass gradient with `--look=classic`).
-- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
+- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Lane B504: it also writes `panel-alpha.csv` next to them — the results panel's glass fade, content fade, height, the view's frame ring and the backdrop (mode, fades, dim alpha) per frame; the results' filled frame is logged too.
 - `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on x-left with `--exclusive` for GPU times).
 
 `--selftest-results-smooth --devsave=79 --battle=17,0,1 --language=en --assume-focus` (lane B314, `ResultsSmoothSelfTest`) checks that the battle results screen animates every size, row and page change smoothly with `ResultsSizeAnimator` (no single-frame pop larger than 1/8 of a row's height outside an active curve), across both a live battle end and staged member join/leave, dense/tight, gil-counting, spoils-tray, and gear-exchange transitions (works in both Remastered and `--look=classic`):
@@ -1609,19 +1609,40 @@ with what will be skipped and why, without building; `--full` runs every step. T
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
   nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`, `120`
-  for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
-  save 7 and Swordplay in battle 6 on x-left (its three slots), and on x-boss the walk after a load
+  for `menu-open`), waited on by exact PID: on x-left (three hidden slots) the quick camera check
+  (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and Swordplay in battle 6; on x-boss the walk after a load
   (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
   walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
   gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
-  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer); release runs set
-  `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane players on x-boss while a hold is active. The release fails if
-  any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
-  x-boss), or if a check's player log repeats an exception (see "Log scan" below); each one's result line ends the
-  log, and its output and player log are kept
-  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
-  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer. When x-boss was quiet
+  and unheld, the release confirms such a failure itself (lane B493; build 227 failed twice at 6.37 ms while lanes'
+  live runs loaded the box, then passed alone at 3.71 ms): the same bench once more on x-left, alone on its GPU
+  (`tools/xleft.sh --host x-left run --exclusive --timeout 150 -- --selftest-pc-menu-bench --devsave=7 --language=en
+  --assume-focus --pc-menu-gate-ms=6 --pc-menu-alloc-trace`, on the player this release synced there), its output and
+  log kept as `menu-open.confirm.out` and `menu-open.confirm.log`. A run that passes as any check's run must (exit 0, a
+  `PASS` line, no repeated exception in its log) is a flake, and the release goes on: one
+  `-- menu-open: WARN (x-boss open gate failed twice; confirmed on x-left --exclusive: PASS, cold X ms, warm Y ms)`
+  line in the summary and one line in `.scratch/release-NNN/flakes.txt`, where a passing rerun of a failed native or
+  EditMode test is logged too. A `FAIL`, a crash, a timeout or a run without a `PASS` line there fails the release, and
+  the summary says which; with `FFXU_RELEASE_BOX=x-boss` there is no player on x-left to confirm with, so such a
+  failure fails the release as before); release runs set `FFXU_XBOSS_PRIORITY=release` so they queue ahead of lane
+  players on x-boss while a hold is active. Back on x-left, the late save on developer save 108
+  (`--selftest-save-editor-attributes --devsave=108 --mods --language=en`, lane B490/B500: the bundled save-editor
+  mod's whole slice-2 section — all eighteen characters' stats, the boot rebuild) is the sixth check to launch (4 s
+  apart). It waits for a slot: the smoke check's frees first (16-19 s after its own start, in release-228 and 229),
+  while on x-boss the first free slot is the walk's, about 10-13 s later. The check took 22 s on x-boss headless
+  (`--fresh`; it has not been timed on x-left), so it ends within seconds of the set's end on either box, and a slot
+  wait is tmc's own, not counted against `--timeout`. It needs `--mods`: an automated run loads mods only when asked
+  (`UserSettings.ModsForRun`). The release fails if any other check fails (or if `menu-open` crashes,
+  times out, fails an idle heap/GC/UI gate, or fails twice on a quiet x-boss and again in its x-left confirm), or if a
+  check's player log repeats an exception (see "Log scan" below); each one's result line ends the log, and its output
+  and player log are kept in `.scratch/release-NNN/`. A check's final state is decided once, in
+  `.scratch/release-NNN/NAME.state`: a check a verdict turned into a WARN (a confirmed timing flake, or a report-only
+  busy/held x-boss) shows `WARN (same short reason)` in the end-of-release table — never the player log's FAIL line —
+  and a real failure stays a FAIL. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass. The verdict's unit tests use a stand-in `tools/xleft.sh`, so no box
+  is touched: `bash tools/tests/test_release_menu_open.sh` and `bash tools/tests/test_release_checks_table.sh`.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
@@ -1676,6 +1697,34 @@ lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it 
   stream ...` for the battle font pages the PC data lacks, twice per battle map; `[Fmod Error] ...` for a missing
   language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
   headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
+
+## Test filter check (lane B492)
+
+`tools/check-test-filter.py "FILTER"` lists every C# test class that gained lines on this branch since `--base`
+(default `ffxu-dev`): a new file (staged or not yet added), or an existing test file that grew. Given a filter, it
+says of each whether `tools/unity.sh test EditMode "FILTER"` runs it, and **fails when the filter leaves any of them
+out**. Lane B461's filter named its other new classes and left out one of its own test files, so four of its five new
+tests never ran while the run was green.
+
+- **Run it before the lane's EditMode check**, with the same filter:
+  `python3 -I tools/check-test-filter.py "A|B|C" || { echo STEP FAIL; exit 1; }`. Exit 0: every changed test class
+  is selected. Exit 1: some are left out, each on a `MISSED` line with the tests it leaves out. Exit 2: a filter Unity
+  could not read (a broken regular expression), an unknown `--base`, or git failing. Without a filter it only lists.
+- **How it reads a filter**, as Unity's Test Framework does (checked in the editor): the whole string is one value
+  (Unity splits values on `;`, never on `|`). A value `^name$` of plain characters is one exact full name; anything
+  else (a dot counts) is a regular expression that has to be contained in a name, so `MessagePages` runs
+  `FFXU.Tests.MessagePagesTests`. Every test is asked on its own: an inclusion reaches it by its own full name or by
+  the full name of a class it is nested in, and `!` in front drops it by its own full name only
+  (`^Ns.Class$;!OneTest` runs the class without that test; `Class|!^Ns.Class$` still runs every test of it).
+- **What counts as a test class**: a `class` with `[Test]`, `[UnityTest]`, `[TestCase]` or `[TestCaseSource]` methods
+  of its own whose lines (its attributes included) gained one. Strings and comments that look like test code do not
+  count. Only files under an Editor-only assembly definition count (`Tests/EditMode`): `unity.sh test EditMode` never
+  runs `Tests/PlayMode`. The user's git diff settings (prefixes, colour, quoted paths, renames) are overridden for its
+  own git calls, and a renamed or moved test file counts as new. Known limits: a class that only takes its tests
+  from a base class is listed only when the base changed, and a `partial` class (`ModdingTests` has 24 parts) only by
+  the parts that hold its test attributes.
+- **Its own test**: `python3 -I tools/tests/test_check_test_filter.py` (18 tests on a scratch git repo with
+  synthetic C#, about a second; it never reads the game's own files).
 - **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
   where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
   destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
@@ -2036,7 +2085,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
 - `--selftest-shop=cursor-sound --devsave=55 --shop-warp=221 --shop-actor=8410 --shop-choice=0 --assume-focus` (lane B476; O'aka XXIII on the Mushroom Rock road, his weapon shop; any other weapon shop with `--shop-warp`/`--shop-actor`/`--shop-choice` works the same): marks every third sellable piece of the weapon Sell list a Favourite (so one D-pad step is several of the game's rows), presses Down and Up on a virtual gamepad, and logs per press the rows, the taps FFXU fed and the game's cursor sounds queued and dropped (`ffx selftest shop cursor-sound: press ...`). PASS when every press that moved the list queued exactly one cursor sound, and the player's own presses still sound once with the marks cleared. Add `--cursor-sound-trace` (or `FFXU_CURSOR_SOUND_TRACE=1`) to log every cursor sound the game queues, with the game's update and whether it was kept or dropped, and every quiet window.
 - `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
-- `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots[=DIR]]` (lane B386; `DIR` is absolute or a name under the run's data folder): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`. Lane B461 adds: the held list is scrolled to its bottom and the run fails if the panel or the list changed height on the way (log `held height top= middle= bottom=`, shot `04-exchange-bottom-*`); staged like the game's own screens, a chest's gear exchange while the native side still holds a steal (it must be titled "Gear exchange" and list no stolen row; `04-exchange-chest-*`) and the results of a battle with one thief (`05-results-one-thief-*`) and of one with three thieves (`06-results-three-thieves-*`). The live rules are read once the view's own animations have ended, and a row is judged by what is shown of it (the list box clips the rest).
+- `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots[=DIR]]` (lane B386; `DIR` is absolute or a name under the run's data folder): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`. Lane B461 adds: the held list is scrolled to its bottom and the run fails if the panel or the list changed height on the way (log `held height top= middle= bottom=`, shot `04-exchange-bottom-*`); staged like the game's own screens, a chest's gear exchange while the native side still holds a steal (it must be titled "Gear exchange" and list no stolen row; `04-exchange-chest-*`) and the results of a battle with one thief (`05-results-one-thief-*`) and of one with three thieves (`06-results-three-thieves-*`). The live rules are read once the view's own animations have ended, and a row is judged by what is shown of it (the list box clips the rest). The panel's motion (lane B461) is read from the view's frame log, which is written only while a check has `BattleEndView.LogFrames` on: this self-test turns it on while it runs, and a game's own results never write it (lane B492; EditMode: `TheFrameRingIsWrittenOnlyWhileACheckReadsIt`).
 
 ## Monster Arena (lane B289)
 
@@ -2710,7 +2759,10 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
   `ffmpeg -framerate 60 -i DIR/%04d.jpg` encodes it. `--pages-ui-scale` (a percent or a factor) is the run's Interface
   scale, as `--ui-scale` is for other checks. The mark itself: `MessageView` bakes it from the message text's own style
   (its colour and half its outline; a shadow only where the text has one, and no sheet gives the message text one) at
-  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`).
+  the text's pixel size, so it follows the UI scale (EditMode: `MessagePagesTests`). The fade's phase is each
+  window's own count from the frame its mark showed: it comes in from the 20% floor, and a mark that appears
+  mid-cycle never starts half faded (lane B492; `AMarkFadesInFromItsOwnPhaseWheneverItShows`). The baked texture is
+  released when the view is torn down (`MessageView.Dispose`, lane B492; `TheMarksTextureIsReleasedWhenTheViewIsTornDown`).
 - Working clip run (2026-12-17): `--selftest-msg-pages --devsave=82 --language=en --assume-focus --pages-talk=11,13,14
   --pages-seconds=200 --pages-read-ms=2600 --pages-mark-dir=mark100 [--pages-ui-scale=150] [--look=classic]` (workers 11
   and 13 open `{01}` lines, "I have a message from Cid. He says: …"; that day devsave 7's workers opened single-page
