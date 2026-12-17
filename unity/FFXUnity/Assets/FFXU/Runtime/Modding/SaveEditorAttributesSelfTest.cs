@@ -1,7 +1,7 @@
 // FFXU (lane B484, save-editor-2): live self-check for mod API 39 and the bundled save-editor mod's slice 2 section on
 // a developer save: the Attributes / Abilities / Overdrive window over the field (Strength +1 and back, HP -1 and back,
-// max HP raised, an aeon's page, an ability forgotten and learned again, the Overdrive modes), then saved in game,
-// reloaded from that save and checked. Saves step stills for the lead.
+// max HP raised, an aeon's page, an ability taught, forgotten and taught again, the Overdrive modes), then saved in
+// game, reloaded from that save and checked. Saves step stills for the lead.
 using System;
 using System.Collections;
 using System.Globalization;
@@ -119,8 +119,13 @@ namespace FFXU.Modding
                 yield break;
             }
             var ab0 = Abilities(host, Chr);
-            // The first learned ability the game lets go, with the page and the row it is on. The counters stop at the
-            // match (the first live run of this step read the last row of the last page for an ability on page 1).
+            // An ability of Tidus's pages that is his to learn, and to let go again once learned: not learned, not one
+            // he starts with and not one the sphere grid teaches (those stay: the game adds them back at every load),
+            // on a page where another one is learned (the last one on a page stays). Since lane B490 a developer save
+            // at boot is the game's own record, where all Tidus has learned came from the grid: nothing learned can be
+            // forgotten, so the steps teach one first. Before that lane the boot's records had the grid teach nothing,
+            // and every grid-taught ability looked forgettable. The page and the row it is on; the counters stop at
+            // the match (the first live run of this step read the last row of the last page for an ability on page 1).
             int forgetCmd = -1, forgetTab = 0, forgetRow = 0;
             int pageNo = 0, rowNo = 0;
             foreach (var tab in ab0["tabs"])
@@ -130,7 +135,8 @@ namespace FFXU.Modding
                 foreach (var a in tab["abilities"])
                 {
                     rowNo++;
-                    if (forgetCmd < 0 && (bool?)a["learned"] == true && (bool?)a["can_forget"] == true)
+                    if (forgetCmd < 0 && (bool?)a["learned"] == false && (bool?)a["starting"] == false
+                        && (bool?)a["grid"] == false && ((int?)tab["learned"] ?? 0) >= 1)
                     {
                         forgetCmd = (int)a["cmd"];
                         forgetTab = pageNo;
@@ -138,8 +144,8 @@ namespace FFXU.Modding
                     }
                 }
             }
-            if (forgetCmd < 0) { Finish(false, "no learned ability of Tidus's can be forgotten on this save"); yield break; }
-            Log($"Tidus before: HP {hp0}/{hpMax0}, Strength (before gear) {str0}, base max HP {mhp0}; the ability to forget is 0x{forgetCmd:x4}"
+            if (forgetCmd < 0) { Finish(false, "no ability of Tidus's pages is his to learn and let go again on this save"); yield break; }
+            Log($"Tidus before: HP {hp0}/{hpMax0}, Strength (before gear) {str0}, base max HP {mhp0}; the ability to teach, forget and teach again is 0x{forgetCmd:x4}"
                 + $" '{mods.ItemName((uint)forgetCmd)}' (page {forgetTab}, row {forgetRow})");
 
             // 2. Esc › Mods: the new section is collapsed and greyed while cheat mods are off, open once they are on.
@@ -193,9 +199,9 @@ namespace FFXU.Modding
             yield return Shot("04-strength-plus-one");
             Log($"Tidus Strength (before gear): {str0} -> {str1}; the window shows '{Row(win, "value")}'");
             if (str1 != str0 + 1) { Finish(false, $"Strength +1: got {str1}, expected {str0 + 1}"); yield break; }
-            // the edit moved Strength only: HP and the maximum are as they were (after the developers' loader at boot the
-            // sphere grid's totals are missing, so the record keeps the values it holds; the first live run of this check
-            // found a Strength edit bringing Tidus's HP down)
+            // the edit moved Strength only: HP and the maximum are as they were (a developer save at boot is the game's own
+            // record: lane B490 rebuilds the sphere grid's totals the frame the save is copied in; while they were missing,
+            // the first live run of this check found a Strength edit bringing Tidus's HP down)
             if (Hp(host) != hp0 || MaxHp(host) != hpMax0)
             { Finish(false, $"the Strength edit moved HP: {hp0}/{hpMax0} -> {Hp(host)}/{MaxHp(host)}"); yield break; }
             Log($"after Strength +1: HP {Hp(host)}/{MaxHp(host)} (was {hp0}/{hpMax0}), Strength as the game holds it {(int?)Stats(host, Chr)["strength"]}");
@@ -251,7 +257,8 @@ namespace FFXU.Modding
             string tRow = Comma(Hp(host)) + " of " + Comma(MaxHp(host)); // HP is the value chosen now
             yield return Wait(() => Strip(win, "ap") >= 0 && Row(win, "value") == tRow, 8.0);
 
-            // 7. Abilities: the game's pages in the game's names; forget one and learn it again.
+            // 7. Abilities: the game's pages in the game's names; teach one, forget it, and teach it again. What is
+            // learned here came from the grid and stays, so the one the steps let go is one they taught first.
             string openError = lua.RunActionButton(ModId, "attributes", "abilities");
             yield return Wait(() => CardsIndex(win) >= 0, 8.0);
             int cards = CardsIndex(win);
@@ -272,10 +279,19 @@ namespace FFXU.Modding
             }
             yield return Shot("07-abilities");
             lua.ClickCard(win, cards, forgetRow);
+            yield return Wait(() => Learned(host, forgetCmd) == true, 6.0);
+            if (Learned(host, forgetCmd) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not taught"); yield break; }
+            yield return WaitCard(win, cards, forgetRow, "Learned");
+            bool? canForget = CanForget(host, forgetCmd);
+            Log($"ability '{ability}' (0x{forgetCmd:x4}): taught -> learned={Learned(host, forgetCmd)}; the game lets it go: {canForget}");
+            // The game keeps an Overdrive and a starting ability; neither is on these pages unlearned, and the first
+            // would be left taught here, so it is named if the game's data ever has one.
+            if (canForget != true) { Finish(false, $"the game keeps the taught ability 0x{forgetCmd:x4}: {KeptBecause(host, forgetCmd)}"); yield break; }
+            lua.ClickCard(win, cards, forgetRow);
             yield return Wait(() => Learned(host, forgetCmd) == false, 6.0);
             yield return WaitCard(win, cards, forgetRow, "-");
             yield return Shot("08-ability-forgotten");
-            Log($"ability '{ability}' (0x{forgetCmd:x4}): forgotten -> learned={Learned(host, forgetCmd)}");
+            Log($"ability '{ability}': forgotten -> learned={Learned(host, forgetCmd)}");
             if (Learned(host, forgetCmd) != false) { Finish(false, $"ability 0x{forgetCmd:x4} was not forgotten"); yield break; }
             lua.ClickCard(win, cards, forgetRow);
             yield return Wait(() => Learned(host, forgetCmd) == true, 6.0);
@@ -314,12 +330,14 @@ namespace FFXU.Modding
             yield return WaitFieldReady(host, deadline);
             if (_done) yield break;
             // The game's own record keeps its values before gear across the load (the bonus is what the edit wrote, and
-            // the load's MsSetSaveParamAll works the same out of it). A developer save read at boot is not the game's own
-            // record yet: the developers' loader copies the save block without the sphere grid's totals (g_BtlAbilityMap),
-            // so the window reads the bonus alone before gear (devsave 108: Strength 15, base max HP 620) where the game
-            // holds 55 and 4,520. The in-game load runs the menus' path, which rebuilds the totals: what was asked for is
-            // then on top of the grid's. So here what is checked is what the game holds, and that the value before gear
-            // is still at least what was left; section 10 edits the game's own record.
+            // the load's MsSetSaveParamAll works the same out of it). A developer save at boot is the game's own record
+            // too since lane B490: the frame the developers' loader copies the save block in, the menus' path's rebuild of
+            // the sphere grid's totals (g_BtlAbilityMap) runs, so the window reads Strength 55 and base max HP 4,420 on
+            // devsave 108 from the start, as an in-game load leaves them (before that lane 15 and 520, the bonus
+            // alone; the save file stores a maximum of 4,520, 100 over its bonus and grid, which the game's own
+            // load gives as 4,420 too). So here what is checked is what the game holds, and that the value before
+            // gear is still at least what was left (the check was written while the boot values were the bonus
+            // alone); section 10 edits the game's own record a second time.
             int strEnd = Held(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp"), maxEnd = MaxHp(host);
             bool? abEnd = Learned(host, forgetCmd);
             Log($"after save+reload: Strength {strEnd} as the game holds it (was {strHeld}; before gear {Base(host, "strength")}, was {str0}),"
@@ -344,9 +362,9 @@ namespace FFXU.Modding
             yield return WaitFrames(12);
             yield return Shot("11-after-reload");
 
-            // 10. The record is the game's own now (the load rebuilt the sphere grid's totals and ran the game's routine
-            // for everyone). An edit on it keeps exactly what was left across a second save and load: Strength +1 before
-            // gear, and everything as the game holds it.
+            // 10. The record is the game's own (the load rebuilt the sphere grid's totals and ran the game's routine for
+            // everyone, as the boot load already had since lane B490). An edit on it keeps exactly what was left across a
+            // second save and load: Strength +1 before gear, and everything as the game holds it.
             int strB = Base(host, "strength"), mhpB = Base(host, "max_hp");
             win = mods.Window(ModId, WindowId);
             if (win == null) { Finish(false, "the window did not stay open across the load"); yield break; }
@@ -385,7 +403,7 @@ namespace FFXU.Modding
             yield return WaitFrames(12);
             yield return Shot("12-second-reload");
             UserSettings.Current.AllowCheatMods = savedAllow;
-            Finish(true, "Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability forgotten and learned again, the Overdrive modes, save+reload, an edit on the reloaded record kept");
+            Finish(true, "Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability taught, forgotten and taught again, the Overdrive modes, save+reload, an edit on the reloaded record kept");
         }
 
         private static JObject Stats(GameHost host, int chr) => Read(host, "stats:" + chr.ToString(CultureInfo.InvariantCulture));
@@ -410,6 +428,24 @@ namespace FFXU.Modding
             foreach (var tab in Abilities(host, Chr)["tabs"])
                 foreach (var a in tab["abilities"])
                     if ((int?)a["cmd"] == cmd) return (bool?)a["learned"];
+            return null;
+        }
+
+        /// <summary>Whether the game lets a learned ability go, null when the ability is not on Tidus's pages.</summary>
+        private static bool? CanForget(GameHost host, int cmd)
+        {
+            var flag = RowOf(host, cmd)?["can_forget"];
+            return flag != null && flag.Type != JTokenType.Null ? (bool?)flag : null;
+        }
+
+        /// <summary>Why the game keeps a learned ability; null when it lets it go or the ability is not on Tidus's pages.</summary>
+        private static string KeptBecause(GameHost host, int cmd) => (string)RowOf(host, cmd)?["refuse"];
+
+        private static JToken RowOf(GameHost host, int cmd)
+        {
+            foreach (var tab in Abilities(host, Chr)["tabs"])
+                foreach (var a in tab["abilities"])
+                    if ((int?)a["cmd"] == cmd) return a;
             return null;
         }
 

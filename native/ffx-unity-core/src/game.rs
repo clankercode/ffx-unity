@@ -211,6 +211,14 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
                 std::mem::take(&mut state.ready)
             }
         };
+        // lane B490: a developer save copied in at this frame's boundary gets the sphere grid's totals rebuilt
+        // first, before any other observer reads the records
+        if let Some(line) = crate::devboot::observe(exec) {
+            eprintln!("ffx: {line}");
+            if let Ok(mut results) = results.lock() {
+                results.push(line);
+            }
+        }
         crate::abi::saves::observe(exec);
         crate::abi::pause::observe(exec);
         crate::abi::name_entry::observe(exec);
@@ -1136,10 +1144,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     if matches!(request, Request::DevSave(_)) {
                         crate::atel_breaks::note_devsave_request();
                     }
+                    // lane B490: a developer save, once its request is answered, has the sphere grid's totals
+                    // rebuilt straight after the frame boundary its reply arrives at (crate::devboot)
+                    let devsave = match request {
+                        Request::DevSave(n) => u32::try_from(n).ok(),
+                        _ => None,
+                    };
                     let results = Arc::clone(&results);
                     shared.requests.push(
                         request,
                         Box::new(move |r| {
+                            if r.is_ok() && let Some(n) = devsave {
+                                crate::devboot::loaded(n);
+                            }
                             if let Ok(mut v) = results.lock() {
                                 v.push(r.unwrap_or_else(|e| format!("err {e}")));
                             }
@@ -1200,6 +1217,7 @@ fn run_game(
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
+    crate::devboot::reset(); // lane B490: no developer save's rebuild waits at a new run
     census.track("mix", &mut table, crate::mix::register); // lane B421: observe Rikku's Mix execution
     crate::input_timing::reset(); // lane B333: fresh real-time input clock and TOGetPadStatus tracker
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
