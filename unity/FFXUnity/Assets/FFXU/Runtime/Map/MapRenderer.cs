@@ -301,6 +301,32 @@ namespace FFXU.Runtime.RoomMap
         internal (byte[]? Smooth, byte[]? Classic, Vector4 Rect, bool ClassicLook) FogMaskForChecks
             => (_fogSmoothBytes, _fogClassicBytes, _fogRect, _fogClassicLook);
 
+        // lane B501 census-leak diagnostic: a preallocated ring of the fog state each mask build and each
+        // scene render used (rect, look, active, mask version, bytes hash), so a leak can be matched to the
+        // exact mask state the census pass and the normal pass each sampled; written by the fog code only,
+        // zero allocations, and read by the self-test only on a failing room
+        internal struct FogStateEvent { public char Kind; public Vector4 Rect; public bool Classic, Active; public int Version; public uint Hash; }
+        static readonly FogStateEvent[] _fogStateRing = new FogStateEvent[16];
+        static int _fogStateNext;
+        void FogStatePush(char kind)
+        {
+            _fogStateRing[_fogStateNext] = new FogStateEvent
+            {
+                Kind = kind, Rect = _fogRect, Classic = _fogClassicLook, Active = _fogActive,
+                Version = _fogVersion, Hash = FogBytesHash(_fogSmoothBytes),
+            };
+            _fogStateNext = (_fogStateNext + 1) % _fogStateRing.Length;
+        }
+        static uint FogBytesHash(byte[]? bytes)
+        {
+            if (bytes == null) return 0;
+            uint h = 2166136261;
+            for (int i = 0; i < bytes.Length; i++) h = (h ^ bytes[i]) * 16777619;
+            return h;
+        }
+        internal static FogStateEvent[] FogStateHistoryForChecks => (FogStateEvent[])_fogStateRing.Clone();
+        internal static int FogStateNextForChecks => _fogStateNext;
+
         internal string? CensusPartAt(Vector3 world)
         {
             string? names = null;
@@ -879,6 +905,7 @@ namespace FFXU.Runtime.RoomMap
             _fogActive = true;
             _fogClassicLook = classicLook;
             _fogRect = rect;
+            FogStatePush('u');
             if (MapFog.VolumeRange(_walkBounds, RoomShell, out var rangeBottom, out var rangeTop))
             {
                 _fogBottomY = rangeBottom;
@@ -990,6 +1017,7 @@ namespace FFXU.Runtime.RoomMap
             _fogSmoothTex.SetPixelData(_fogSmoothBytes, 0);
             _fogSmoothTex.Apply(false, false);
             _fogVersion++;
+            FogStatePush('t');
             _live.HasBase = _still.HasBase = false;
             return true;
         }
@@ -1176,6 +1204,7 @@ namespace FFXU.Runtime.RoomMap
                 cmd.SetGlobalTexture(FogTex, fogTex);
                 cmd.SetGlobalVector(FogRect, _fogRect);
                 cmd.SetGlobalVector(FogStyle, new Vector4(_fogClassicLook ? 0f : 1f, 0f, 0f, 0f));
+                FogStatePush('r');
                 var gpuVp = GL.GetGPUProjectionMatrix(projection, true) * view;
                 cmd.SetGlobalMatrix(FogClipToPlane, PlaneToClip(gpuVp, f.Pose.Target.y).inverse);
                 FogPassDraws++;
@@ -1183,6 +1212,7 @@ namespace FFXU.Runtime.RoomMap
             else
             {
                 cmd.DisableKeyword(FogKeyword);
+                FogStatePush('-');
             }
             cmd.SetGlobalFloat(FogCensusId, _fogCensus ? 1f : 0f);
             _slab = RoomParts == 0;
