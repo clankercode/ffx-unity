@@ -2204,7 +2204,8 @@ namespace FFXU.Runtime
                             if (cache.RetargetClip != null)
                             {
                                 posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
-                                cache.Figure!.AfterPose(seconds);
+                                // review B511: the idle clock wraps at the loop's end: one step across the seam, not a cut
+                                cache.Figure!.AfterPose(seconds, (float)idle.Length);
                             }
                             else
                             {

@@ -348,6 +348,46 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+                [Test]
+        public void AWrappedIdleClockStepsTheSpraysAcrossTheSeam()
+        {
+            // Review B511: the chooser poses a member on its idle's clock taken modulo the loop's length, so at every
+            // turn of the loop the clock goes back. AfterPose took that for a cut and re-seeded the chains at their
+            // authored rest: a spray that had settled a few degrees under its own weight jumped back and swung out again,
+            // once per loop. A pose across the seam is one ordinary step, the same as the next frame's step from the same
+            // state; the same pose without the loop's length is a cut, and that is visible.
+            var (b, map) = WeddingBody();
+            try
+            {
+                var figure = FFXU.Runtime.UI.MenuFigure.OnRig("c002", "c121", new ClassicLibrary.Instance(b.Root), b.Driver,
+                    null, b.Rig, map, System.Array.Empty<Transform[]>(), null)!;
+                Transform spray = b.ByName["sprayL"], tip = b.ByName["sprayL1"];
+                Transform root = b.Root.transform;
+                Vector3 Aim() => root.InverseTransformDirection(tip.position - spray.position).normalized;
+                const float dt = 1f / 60f;
+                // Nearly a second still (the chains settle on their rest), the pose clock at the loop's last frame.
+                void Settle()
+                {
+                    root.position = Vector3.zero;
+                    root.rotation = Quaternion.identity;
+                    figure.AfterPose(0f);
+                    for (int f = 1; f <= 59; f++) figure.AfterPose(f * dt);
+                }
+                Settle();
+                figure.AfterPose(1f); // an ordinary step on
+                Vector3 stepped = Aim();
+                Settle();
+                figure.AfterPose(0f, 1f); // the loop's first frame: across the seam
+                float seam = Vector3.Angle(stepped, Aim());
+                Assert.Less(seam, 0.05f, $"a step across the seam is the same step as any other (differs by {seam:F3})");
+                Settle();
+                figure.AfterPose(0f); // the same pose without the loop's length: a cut
+                float cut = Vector3.Angle(stepped, Aim());
+                Assert.Greater(cut, 0.5f, $"a cut re-seeds the spray at its rest, {cut:F2} degrees from where it had settled");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         /// <summary>The rig map the importer writes for c121: one chain per feather spray, rooted at the waist joint.</summary>
         private static (Body Body, RigMap Map) WeddingBothSprays()
         {

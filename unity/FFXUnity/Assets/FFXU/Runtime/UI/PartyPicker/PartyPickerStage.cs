@@ -114,6 +114,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public Animation.ClothChainDriver? Chains;
             /// <summary>Lane B511: the hidden models last applied to <see cref="Instance"/>: the cut state belongs to the instance.</summary>
             public ulong HiddenApplied;
+            /// <summary>Review B511 (the census): the last parts rule ran with Rikku's claw on this figure (her forearm hidden).</summary>
+            public bool ClawOn;
             public ReserveIdle.Clip? Clip;
             public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive;
             /// <summary>Lane B511: the instance's parts may not be as <see cref="HiddenApplied"/> says (staged, re-staged, new detail meshes).</summary>
@@ -885,7 +887,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     if (m.Clip != null)
                     {
-                        PlayPose(m, poseSeconds);
+                        PlayPose(m, poseSeconds, m.Clip.Length);
                         Poses++;
                     }
                     else
@@ -1310,8 +1312,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
-            // lane B511: bones, retarget and chains by the one rule every menu shares (MenuFigure)
-            var figure = MenuFigure.Build(m.GameModel, m.Model, model, library, m.AllBones, m.IsSwapped);
+            // lane B511: bones, retarget and chains by the one rule every menu shares (MenuFigure); review B511: on the
+            // driver made above (the all-bones index was taken with it), not a second one
+            var figure = MenuFigure.Build(m.GameModel, m.Model, model, library, m.AllBones, m.IsSwapped, m.Bones);
             m.Figure = figure;
             m.Bones = figure.Bones;
             m.Retarget = figure.Retarget;
@@ -1765,7 +1768,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
-        private void PlayPose(Member m, float seconds)
+        /// <summary>
+        /// Poses <paramref name="m"/> at <paramref name="seconds"/> of its idle and places its gear. <paramref name="loopSeconds"/>
+        /// (review B511): the loop's length when <paramref name="seconds"/> is taken modulo it, so the chains step across
+        /// the seam where the clock wraps; 0 for a pose that is not on that clock (framing, an extent's samples), which cuts.
+        /// </summary>
+        private void PlayPose(Member m, float seconds, float loopSeconds = 0f)
         {
             if (m.Bones != null && m.Clip != null)
             {
@@ -1787,7 +1795,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     }
                 }
             }
-            if (m.Bones != null && m.Instance != null) m.Figure?.AfterPose(seconds);
+            if (m.Bones != null && m.Instance != null) m.Figure?.AfterPose(seconds, loopSeconds);
             PoseGear(m);
             if (m.Instance != null)
             {
@@ -2339,6 +2347,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void ApplyParts(Member m, bool clawOn)
         {
             if (m.Instance == null) return;
+            m.ClawOn = clawOn;
             ulong mask = MenuFigure.PartsMask(m.GameModel, m.Model, clawOn);
             m.HiddenApplied = _hidden.Apply(m.Instance, mask, m.PartsDirty ? ~mask : m.HiddenApplied);
             m.PartsDirty = false;
