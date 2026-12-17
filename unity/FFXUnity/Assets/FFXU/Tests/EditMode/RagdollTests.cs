@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace FFXU.Tests
 {
-    public sealed class RagdollTests
+    public sealed partial class RagdollTests
     {
         // ---- a test skeleton: a humanoid 18 units tall, with fingers, a bone at its parent's place and a bare root ----
 

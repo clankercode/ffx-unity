@@ -726,6 +726,35 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("args").HandlerCount, Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// B522 review: a handler of one event may remove a handler of another (here battle_end removes the update
+        /// poll). ffxu.off empties the slot and sets the mod's "dirty" flag, but the flag was cleared at the end of
+        /// the battle_end dispatch while the empty slot stayed in the update list. So Handles(update) answered true
+        /// for good and every game update pushed the state to a mod that had no handler to call.
+        /// </summary>
+        [Test]
+        public void AHandlerRemovedFromAnotherEventsHandlerIsDroppedOnTheNextDispatch()
+        {
+            Write("off-cross", @"
+                local function tick() ffxu.log('tick') end
+                ffxu.on('update', tick)
+                ffxu.on('battle_end', function() ffxu.log('off ' .. tostring(ffxu.off('update', tick))) end)
+            ", Toml("off-cross", 46));
+            var host = Load();
+            var mod = host.Find("off-cross");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.BattleEnd, 12.0, "won");
+            host.Fire(ModEvent.Update); // the dispatch that steps over the emptied slot drops it
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the slot emptied from battle_end is gone");
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.BattleEnd, 3.0, "won");
+            var logs = _services.Logs("off-cross");
+            Assert.That(logs.FindAll(l => l == "tick"), Is.EqualTo(new[] { "tick" }), "one tick: the updates after the removal ran nothing");
+            Assert.That(logs, Does.Contain("off true"));
+            Assert.That(logs, Does.Contain("off false"), "a second removal finds nothing");
+        }
+
         [Test]
         public void TheStateFollowsTheGame()
         {

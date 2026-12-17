@@ -2527,22 +2527,44 @@ reads the same memory the game's own hit scripts read.
 - `outcome`: the transient outcome at shared storage 1 `+0x28`: 100 at rest, `0..7` a Bingo! prize, 8 Wrong!.
 - `hit_mask`: bits 0..4; bit `k` set means urn slot `20 + k` was already hit this battle. A second hit on an
   already-hit urn is always Wrong! (m202 `e3` `l28` on latch `v4` = storage3 `+0x10`; m255 `e3` `l28` on latch
-  `v8` = storage3 `+0xc`), so a latched urn is spent. Read live per urn worker exactly as `AtelGetRealVarAdrs`
-  resolves storage 3; 0 outside an urn battle.
+  `v8` = storage3 `+0xc`), so a latched urn is spent. Read live per urn, each latch from the one worker of the urn
+  that owns it (m202's worker 1, each m255's worker 0), exactly as `AtelGetRealVarAdrs` resolves storage 3; 0
+  outside an urn battle. (B522 review: both workers of an urn carry its slot byte, but the other one has no
+  private data, so its slice pointer is the next worker's, or the end of the area for the last urn. Read there,
+  slot 24 counted as hit from the start of every battle.)
 
 The event `magic_urn` (`ffxu.on("magic_urn", fn)`) fires only when `known`, `scene`, `pick`, `outcome` or `hit_mask`
-changed, so
-a mod that marks the right urn does no per-update work (0 B of GC a frame while waiting). A mod below API 46 cannot see
-the table (`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stops it with `'magic_urn' is mod API 46
-(mod.toml says api = 45)`.
+changed, so the RIGHT badge is pure event: it costs nothing per update. The TARGET badge has no event (nothing
+fires when the cursor moves), so the bundled mod polls `targeted` on `update`, but only while an urn battle runs:
+it registers that handler when it first sees the fight and removes it when the fight ends, so on the field and in
+every other battle the mod runs no Lua per update. Inside the fight the poll is five fixed row reads, no loop and
+no call: about 23 GC blocks per update in this host, where each Lua value a table read produces is a heap
+object (the lane's scan of the enemy list cost 68, on every update of the whole game). Zero would need an event
+for the cursor, which the API does not have.
+EditMode `BundledMagicUrnHelperTargetPollOnlyRunsInAnUrnBattleAndStaysSmall` holds both halves. A mod below API
+46 cannot see the table
+(`ffxu.state.magic_urn` is `nil`) and `ffxu.on("magic_urn", ...)` stops it with `'magic_urn' is mod API 46
+(mod.toml says api = 45)`; an FFXU older than API 46 refuses the mod at load with `the mod needs mod API 46; this FFXU
+runs API 45`, and runs nothing of it.
 
-The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies: the right urn is the real urn (slot 20)
-when `pick ~= 0`; when `pick == 0` the real urn is the trap, so the lowest living un-hit copy (21..24) is right.
-Once the right urn is hit it is spent: on `pick ~= 0` the badge clears (it does not move to a copy — only the real
-urn pays the rare prize table, so a copy is a strictly worse bet); on `pick == 0` it moves to the next un-hit copy.
-A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`)
-over that battler, which follows the drawn head smoothly at any speed, and logs the pick, trap slot, real slot, right
-slot and outcome once per change.
+`ffxu.off` empties the handler's slot. A handler that removes one of another event's handlers (a `battle_end`
+handler removing an `update` poll) leaves that slot to be dropped on that event's next dispatch; until then
+`ModHost.Handles` still answers true for it (EditMode
+`AHandlerRemovedFromAnotherEventsHandlerIsDroppedOnTheNextDispatch`).
+
+The rule the bundled `magic-urn-helper` mod (a cheat, off by default) applies (B522): the right urn is the best
+still-un-hit non-trap urn — the real urn (slot 20) first (it alone pays the rare prize table), then the lowest
+living un-hit copy (21..24). A first hit on any un-hit non-trap urn is 75% Bingo! (`m202` `e3` l31, `m255` `e3`
+l32: `Random16() % 4 == 0` is Wrong!, else a prize — rare for slot 20, common 0..7 for a copy), and a second hit
+on an already-hit urn is always Wrong!, so once the badged urn is hit the badge walks down that order to the next
+urn, until every non-trap urn has been hit (B522 owner lines: `pick 4, hit_mask 17` → slot 21; `hit_mask 29` →
+slot 21 still; `hit_mask 31` → nothing). `pick` is rolled once per battle (`m202` worker1 `e2`, `v3` latch) and
+never re-picked. A pick outside `0..4`, every non-trap urn already hit, or no living right urn shows nothing. The
+mod registers a gold `RIGHT` badge (API 20, `ffxu.badges.set`) over that battler, which follows the drawn head
+smoothly at any speed, and logs the pick, trap slot, real slot, right slot and outcome once per change. It also
+registers a `TARGET` badge over the urn the target cursor is on, read from the battler's `targeted` flag (API 14;
+no event fires when the cursor moves, so the mod polls it on `update` while the urn battle runs). Both badges are
+drawn from the load on when the mod is switched on mid-fight: the host pushes the state before the mod's chunk runs.
 
 ## API version 47
 
