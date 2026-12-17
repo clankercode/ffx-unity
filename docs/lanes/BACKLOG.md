@@ -40,3 +40,17 @@ live player saved its settings mid-test), which passed alone 7/7. Owner check 44
    first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
    re-measure with the hitch line.
 2. The blur's cost while the watermark shows was not measured.
+
+## B490 devboot-sphere-totals: LANDED 144b28285 (lane f80f3ff11)
+B484 follow-up 1 (closes it). A developer save's boot (`--devsave=N`) runs the game's own load-path rebuild
+(`eiAbmParaGet`: ability map, node sums, `MsSetSaveParam` for all eighteen) on the frame after the developers' loader
+copies the block, as the first frame-job observer (native devboot.rs, 3 calls in game.rs); in battle it waits up to
+600 frames then gives up with a line. Devsave 108: Tidus Strength before gear 15 -> 55, max HP 520 -> 4420 (same as
+an in-game load). SaveEditorAttributesSelfTest now teaches a non-grid ability before forgetting it (grid-taught ones
+correctly can't be forgotten now). Opus-high review: land with follow-ups, no fixes; native 1057/0/4, EditMode 55/55,
+live x-boss devsave 108 + devsave 7 smoke PASS. Follow-ups:
+1. `--shadow` CompareParty compares the save file's max HP/stats with the live party: after the rebuild saves like
+   108 differ (4420 live vs 4520 file); compare after the same rebuild or skip derived stats.
+2. A dev-save request now gives two RequestResults lines (load + rebuilt); tag the second or log it only
+   (RoomWarpSelfTest keeps the last line).
+3. Add `--selftest-save-editor-attributes --devsave=108` to release.sh's checks (a late-save check).
