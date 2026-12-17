@@ -1,4 +1,4 @@
-// FFXU (lane B464, autobattle-editor): draws a "flow" window item (API 47): the edge lines first, then one
+// FFXU (lane B464, autobattle-editor): draws a "flow" window item (API 48): the edge lines first, then one
 // box a node at its laid-out place, in the window's own palette. The reusable part: any mod hands plain
 // graph data (nodes, edges) plus the live route (path) and gets a chart that lights that route; a click on
 // a box is the mod's on_click. Cost: the canvas builds once a graph; after that a frame in which nothing

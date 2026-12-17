@@ -42,7 +42,7 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal readonly List<int> CardScrollVersions = new List<int>();
-            /// <summary>API 47 (lane B464): one flow renderer a flow item, kept beside the others (null elsewhere).</summary>
+            /// <summary>API 48 (lane B464): one flow renderer a flow item, kept beside the others (null elsewhere).</summary>
             internal readonly List<FlowView> FlowViews = new List<FlowView>();
             internal bool Shown;
             internal bool FrameClassic;
@@ -112,7 +112,7 @@ namespace FFXU.Modding
         /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
         public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
 
-        /// <summary>EditMode tests (API 47): how often a flow item's kept boxes were restyled for a new path.</summary>
+        /// <summary>EditMode tests (API 48): how often a flow item's kept boxes were restyled for a new path.</summary>
         public int FlowRedrawsForTest(ModWindow w)
         {
             if (!_views.TryGetValue(w, out var v)) return 0;
@@ -120,7 +120,7 @@ namespace FFXU.Modding
             return 0;
         }
 
-        /// <summary>EditMode tests and the live self-test (API 47): a click on one node of a flow item, as the player's pointer would make it.</summary>
+        /// <summary>EditMode tests and the live self-test (API 48): a click on one node of a flow item, as the player's pointer would make it.</summary>
         public void ClickFlowNodeForTest(ModWindow w, int index, string nodeId)
         {
             if (!_views.TryGetValue(w, out var v) || index < 0 || index >= v.FlowViews.Count) return;

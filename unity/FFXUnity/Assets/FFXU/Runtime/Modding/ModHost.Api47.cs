@@ -1,146 +1,304 @@
-// FFXU (lane B464, autobattle-editor): mod API 47 — the "flow" window item: a rule-flow chart drawn by the
-// reusable <see cref="FlowView"/> from plain data ({ nodes, edges, path }), lighting the route a decision
-// took, and reporting a click on a node to the mod. The graph and its layout are <see cref="FlowGraph"/> /
-// <see cref="FlowLayout"/>; this file only turns Lua tables into them, and back.
-// Mod API numbers: 43-45 other lanes, 46 B516 (magic-urn-helper), 47 B464.
+// FFXU (lane B518, save-editor-5): mod API 47 — the save editor's blitzball players: a read-only ffxu.save.blitzball
+// (the six teams with the Aurochs first, each player's level, tech slots in use/available, the five equipped techs and
+// the learned techs, then the free agents), the game's player, team and tech names in ffxu.data
+// (blitz_player_name, blitz_team_name, blitz_tech_name), and cheat-gated edits in ffxu.cheats (save_set_blitz_level,
+// save_set_blitz_tech_learned, save_set_blitz_equipped) through API 26's queue (ModHost.Api26.cs). The native side
+// owns every rule (native/ffx-unity-core/src/save_editor/blitz.rs): this file parses Lua arguments, queues typed edits
+// and turns native JSON into Lua tables. Names are the game's own text.
 using System;
+using System.Globalization;
 using MoonSharp.Interpreter;
+using Newtonsoft.Json.Linq;
 
 namespace FFXU.Modding
 {
+    /// <summary>
+    /// API 47: the game's blitzball technique names. A service of its own so the API 21 fakes
+    /// (<see cref="IModBlitzScorers"/>) keep compiling unchanged. Main thread only.
+    /// </summary>
+    public interface IModBlitzTechNames
+    {
+        /// <summary>The game's name of tech <paramref name="techId"/> (1..60) in the player's language, or empty when
+        /// no game is loaded or it has none.</summary>
+        string ResolveBlitzTechName(int techId);
+    }
+
     public sealed partial class ModHost
     {
-        public const int MaxFlowNodes = 48, MaxFlowEdges = 64;
+        /// <summary>The blitzball players the save holds (ids <c>0..59</c>) and the techs (<c>1..60</c>).</summary>
+        private const int SaveBlitzPlayers = 60, SaveBlitzTeams = 6, SaveBlitzTechFirst = 1, SaveBlitzTechLast = 60;
+        private const int SaveBlitzEquippedSlots = 5, SaveBlitzFreeAgentTeam = 0xff, SaveBlitzLevelMin = 1, SaveBlitzLevelMax = 99;
 
-        private static readonly string[] FlowShapeNames = { "start", "box", "diamond", "end" };
-        private static readonly string[] FlowToneNames = { "plain", "good", "bad", "gold" };
-
-        /// <summary>
-        /// Reads a flow item's second value (<c>{ width, height, nodes, edges, path, on_click }</c>) into the item.
-        /// Re-reading the same graph costs no layout and marks nothing dirty; a changed one does both.
-        /// </summary>
-        private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where)
+        /// <summary>Adds API 47 (<c>ffxu.save.blitzball</c>) to an API 47+ mod's <c>ffxu.save</c> (built by
+        /// <see cref="Api26"/>).</summary>
+        private void Api47Save(Mod m, Table save)
         {
-            var specValue = t.Get(2);
-            if (specValue.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: a flow's second value must be its graph, a table");
-            var spec = specValue.Table;
-            int width = (int)Clamp(Number(spec, "width", 300), 120, 900);
-            int height = (int)Clamp(Number(spec, "height", 0), 0, 1200);
-            var handler = Function(spec, "on_click", where);
+            save.Set("blitzball", DynValue.NewCallback((c, a) => SaveReadBlitzball(m), "blitzball"));
+        }
 
-            var nodesValue = spec.Get("nodes");
-            if (nodesValue.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: a flow needs its nodes, a table");
-            var edgesValue = spec.Get("edges");
-            if (!edgesValue.IsNil() && edgesValue.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: a flow's edges must be a table");
+        /// <summary>Adds API 47 (<c>ffxu.cheats.save_set_blitz_level</c>, <c>save_set_blitz_tech_learned</c>,
+        /// <c>save_set_blitz_equipped</c>) to an API 47+ mod's <c>ffxu.cheats</c> (built by
+        /// <see cref="Api26Cheats"/>).</summary>
+        private void Api47Cheats(Mod m, Table cheats)
+        {
+            cheats.Set("save_set_blitz_level", DynValue.NewCallback((c, a) => SaveSetBlitzLevel(m, a), "save_set_blitz_level"));
+            cheats.Set("save_set_blitz_tech_learned", DynValue.NewCallback((c, a) => SaveSetBlitzTechLearned(m, a), "save_set_blitz_tech_learned"));
+            cheats.Set("save_set_blitz_equipped", DynValue.NewCallback((c, a) => SaveSetBlitzEquipped(m, a), "save_set_blitz_equipped"));
+        }
 
-            int nodeCount = Math.Min(nodesValue.Table.Length, MaxFlowNodes);
-            int edgeCount = edgesValue.IsNil() ? 0 : Math.Min(edgesValue.Table.Length, MaxFlowEdges);
-            m.Budget.Charge((nodeCount + edgeCount) * 12L);
+        /// <summary>Adds API 47 (<c>ffxu.data.blitz_player_name</c>, <c>blitz_team_name</c>,
+        /// <c>blitz_tech_name</c>) to an API 47+ mod's <c>ffxu.data</c> (built by <see cref="Api3"/>).</summary>
+        private void Api47Data(Mod m, Table data)
+        {
+            data.Set("blitz_player_name", DynValue.NewCallback((c, a) => DataBlitzPlayerName(m, a), "blitz_player_name"));
+            data.Set("blitz_team_name", DynValue.NewCallback((c, a) => DataBlitzTeamName(m, a), "blitz_team_name"));
+            data.Set("blitz_tech_name", DynValue.NewCallback((c, a) => DataBlitzTechName(m, a), "blitz_tech_name"));
+        }
 
-            var graph = new FlowGraph();
-            for (int i = 0; i < nodeCount; i++)
+        // ---- ffxu.save.blitzball (API 47, read-only, nil when no game is loaded) ------------------------------------
+
+        private DynValue SaveReadBlitzball(Mod m)
+        {
+            if (_services is not IModSaveEditor svc || !svc.SaveEditorState("blitzball", out string json) || string.IsNullOrEmpty(json))
+                return DynValue.Nil;
+            JObject root;
+            try { root = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { return DynValue.Nil; }
+
+            var script = m.Script;
+            var tbl = new Table(script);
+            tbl.Set("players", DynValue.NewNumber(Int(root, "players")));
+
+            var teamsTbl = new Table(script);
+            if (root["teams"] is JArray teams)
             {
-                var nv = nodesValue.Table.Get(i + 1);
-                if (nv.Type != DataType.Table)
-                    throw new ScriptRuntimeException($"{where.Format()}: flow node {i + 1} must be a table");
-                var nt = nv.Table;
-                string id = Text(nt, "id", "");
-                if (id.Length == 0 || id.Length > 32)
-                    throw new ScriptRuntimeException($"{where.Format()}: flow node {i + 1} needs an id of 1 to 32 characters");
-                if (graph.Node(id) != null)
-                    throw new ScriptRuntimeException($"{where.Format()}: flow node id '{id}' is used twice");
-                graph.AddNode(new FlowNode
+                int n = 0;
+                foreach (var row in teams)
                 {
-                    Id = id,
-                    Label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength),
-                    Shape = (FlowShape)Choice(nt, "shape", FlowShapeNames, (int)FlowShape.Box, where),
-                    Color = Color(nt, "color", where),
-                    Muted = nt.Get("muted").CastToBool(),
-                    W = (int)Clamp(Number(nt, "w", 120), 40, 400),
-                    H = (int)Clamp(Number(nt, "h", 26), 18, 80),
-                });
+                    var team = new Table(script);
+                    team.Set("team", DynValue.NewNumber(Int(row, "team")));
+                    team.Set("size", DynValue.NewNumber(Int(row, "size")));
+                    team.Set("players", SaveBlitzPlayerList(m, row["players"] as JArray,
+                        "ffxu.save.blitzball.teams[" + (n + 1) + "].players"));
+                    teamsTbl.Set(++n, ReadOnly(m, team, "ffxu.save.blitzball.teams[" + n + "]"));
+                }
             }
-            for (int i = 0; i < edgeCount; i++)
+            tbl.Set("teams", ReadOnly(m, teamsTbl, "ffxu.save.blitzball.teams"));
+            tbl.Set("free_agents", SaveBlitzPlayerList(m, root["free_agents"] as JArray, "ffxu.save.blitzball.free_agents"));
+            return ReadOnly(m, tbl, "ffxu.save.blitzball");
+        }
+
+        private DynValue SaveBlitzPlayerList(Mod m, JArray rows, string what)
+        {
+            var script = m.Script;
+            var list = new Table(script);
+            if (rows == null) return ReadOnly(m, list, what);
+            int n = 0;
+            foreach (var row in rows)
             {
-                var ev = edgesValue.Table.Get(i + 1);
-                if (ev.Type != DataType.Table)
-                    throw new ScriptRuntimeException($"{where.Format()}: flow edge {i + 1} must be a table");
-                var et = ev.Table;
-                graph.AddEdge(new FlowEdge
+                var p = new Table(script);
+                p.Set("player", DynValue.NewNumber(Int(row, "player")));
+                p.Set("team", DynValue.NewNumber(Int(row, "team")));
+                p.Set("level", DynValue.NewNumber(Int(row, "level")));
+                p.Set("slots", DynValue.NewNumber(Int(row, "slots")));
+                p.Set("slots_by_level", DynValue.NewNumber(Int(row, "slots_by_level")));
+                p.Set("max_slots", DynValue.NewNumber(Int(row, "max_slots")));
+                var equipped = new Table(script);
+                if (row["equipped"] is JArray equippedRows)
                 {
-                    FromId = Text(et, "from", ""),
-                    ToId = Text(et, "to", ""),
-                    Label = Clip(OneLine(Text(et, "label", "")), 24),
-                    Tone = (FlowTone)Choice(et, "tone", FlowToneNames, (int)FlowTone.Plain, where),
-                });
+                    for (int i = 0; i < equippedRows.Count; i++)
+                        equipped.Set(i + 1, DynValue.NewNumber((int)equippedRows[i]));
+                }
+                p.Set("equipped", ReadOnly(m, equipped, what + "[" + (n + 1) + "].equipped"));
+                var learned = new Table(script);
+                if (row["learned"] is JArray learnedRows)
+                {
+                    for (int i = 0; i < learnedRows.Count; i++)
+                        learned.Set(i + 1, DynValue.NewNumber((int)learnedRows[i]));
+                }
+                p.Set("learned", ReadOnly(m, learned, what + "[" + (n + 1) + "].learned"));
+                list.Set(++n, ReadOnly(m, p, what + "[" + n + "]"));
             }
-            if (!graph.Resolve(out string unknown))
-                throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
-            FlowLayout.Compute(graph, width, out int laidHeight);
-            if (height <= 0) height = laidHeight;
-            else graph.Height = height; // an explicit canvas height wins over the height the layout needs
-
-            var path = ReadFlowPath(spec.Get("path"), where);
-
-            bool changed = item.Flow == null || !item.Flow.SameAs(graph)
-                || item.FlowWidth != width || item.FlowHeight != height || !SamePath(item.FlowPath, path);
-            item.Flow = graph;
-            item.FlowWidth = width;
-            item.FlowHeight = height;
-            item.FlowPath = path;
-            item.Handler = handler;
-            return changed;
+            return ReadOnly(m, list, what);
         }
 
-        private static string[] ReadFlowPath(DynValue value, Where where)
+        // ---- ffxu.data blitzball names (API 47, read-only, not cheat-gated) -----------------------------------------
+
+        /// <summary><c>ffxu.data.blitz_player_name(id)</c>: the game's name of blitzball player <paramref name="id"/>
+        /// (<c>0..59</c>) in the player's language; or <c>nil, reason</c> while no game is loaded or it has none.</summary>
+        private DynValue DataBlitzPlayerName(Mod m, CallbackArguments a)
         {
-            if (value.IsNil()) return Array.Empty<string>();
-            if (value.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: a flow's path must be a table of node ids");
-            int n = Math.Min(value.Table.Length, MaxFlowNodes);
-            var path = new string[n];
-            for (int i = 0; i < n; i++)
+            m.Budget.Charge(ItemNameReadSteps);
+            var v = a[0];
+            if (v.Type != DataType.Number || Math.Floor(v.Number) != v.Number || v.Number < 0 || v.Number >= SaveBlitzPlayers)
+                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString($"blitzball player must be 0..{SaveBlitzPlayers - 1}"));
+            int id = (int)v.Number;
+            string name = BlitzPlayerNameOrNull(id);
+            if (string.IsNullOrEmpty(name))
+                return DynValue.NewTuple(DynValue.Nil,
+                    DynValue.NewString($"no name for blitzball player {id}: no game is loaded, or it has no such player"));
+            return DynValue.NewString(Clip(name, MaxStringLength));
+        }
+
+        /// <summary><c>ffxu.data.blitz_team_name(id)</c>: the game's name of blitzball team <paramref name="id"/>
+        /// (<c>0..5</c>, or <c>0xff</c> for the free agents); or <c>nil, reason</c> while no game is loaded.</summary>
+        private DynValue DataBlitzTeamName(Mod m, CallbackArguments a)
+        {
+            m.Budget.Charge(ItemNameReadSteps);
+            var v = a[0];
+            if (v.Type != DataType.Number || Math.Floor(v.Number) != v.Number
+                || !((v.Number >= 0 && v.Number < SaveBlitzTeams) || v.Number == SaveBlitzFreeAgentTeam))
+                return DynValue.NewTuple(DynValue.Nil,
+                    DynValue.NewString($"blitzball team must be 0..{SaveBlitzTeams - 1} or {SaveBlitzFreeAgentTeam} (free agents)"));
+            int id = (int)v.Number;
+            string name = BlitzTeamNameOrNull(id);
+            if (string.IsNullOrEmpty(name))
+                return DynValue.NewTuple(DynValue.Nil,
+                    DynValue.NewString($"no name for blitzball team {id}: no game is loaded, or it has no such team"));
+            return DynValue.NewString(Clip(name, MaxStringLength));
+        }
+
+        /// <summary><c>ffxu.data.blitz_tech_name(id)</c>: the game's name of blitzball tech <paramref name="id"/>
+        /// (<c>1..60</c>) in the player's language; or <c>nil, reason</c> while no game is loaded or it has none.</summary>
+        private DynValue DataBlitzTechName(Mod m, CallbackArguments a)
+        {
+            m.Budget.Charge(ItemNameReadSteps);
+            var v = a[0];
+            if (v.Type != DataType.Number || Math.Floor(v.Number) != v.Number
+                || v.Number < SaveBlitzTechFirst || v.Number > SaveBlitzTechLast)
+                return DynValue.NewTuple(DynValue.Nil,
+                    DynValue.NewString($"blitzball tech must be {SaveBlitzTechFirst}..{SaveBlitzTechLast}"));
+            int id = (int)v.Number;
+            string name = BlitzTechNameOrNull(id);
+            if (string.IsNullOrEmpty(name))
+                return DynValue.NewTuple(DynValue.Nil,
+                    DynValue.NewString($"no name for blitzball tech {id}: no game is loaded, or it has no such tech"));
+            return DynValue.NewString(Clip(name, MaxStringLength));
+        }
+
+        // ---- ffxu.cheats.save_* (API 47, cheat-gated, frame-boundary queued) ----------------------------------------
+
+        private DynValue SaveSetBlitzLevel(Mod m, CallbackArguments a)
+        {
+            int player = SaveWholeNumber(a, 0, 0, SaveBlitzPlayers - 1, "a blitzball player id 0..59", "ffxu.cheats.save_set_blitz_level");
+            int level = SaveWholeNumber(a, 1, SaveBlitzLevelMin, SaveBlitzLevelMax, "a level 1..99", "ffxu.cheats.save_set_blitz_level");
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_blitz_level");
+            string what = $"set {BlitzPlayerName(player)} level to {level.ToString(CultureInfo.InvariantCulture)}";
+            string req = new JObject
             {
-                var v = value.Table.Get(i + 1);
-                if (v.Type != DataType.String)
-                    throw new ScriptRuntimeException($"{where.Format()}: a flow's path must be a table of node ids");
-                path[i] = v.String;
+                ["op"] = "set_blitz_level",
+                ["player"] = player,
+                ["level"] = level,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue SaveSetBlitzTechLearned(Mod m, CallbackArguments a)
+        {
+            int player = SaveWholeNumber(a, 0, 0, SaveBlitzPlayers - 1, "a blitzball player id 0..59", "ffxu.cheats.save_set_blitz_tech_learned");
+            int tech = SaveWholeNumber(a, 1, SaveBlitzTechFirst, SaveBlitzTechLast, "a tech id 1..60", "ffxu.cheats.save_set_blitz_tech_learned");
+            if (a.Count < 3 || a[2].Type != DataType.Boolean)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_blitz_tech_learned: third argument must be a boolean (learned)");
+            bool learned = a[2].Boolean;
+            var done = OptionalCallback(a, 3, "ffxu.cheats.save_set_blitz_tech_learned");
+            string what = $"{(learned ? "learn" : "forget")} {BlitzPlayerName(player)} tech {BlitzTechName(tech)}";
+            string req = new JObject
+            {
+                ["op"] = "set_blitz_tech_learned",
+                ["player"] = player,
+                ["tech"] = tech,
+                ["learned"] = learned,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue SaveSetBlitzEquipped(Mod m, CallbackArguments a)
+        {
+            int player = SaveWholeNumber(a, 0, 0, SaveBlitzPlayers - 1, "a blitzball player id 0..59", "ffxu.cheats.save_set_blitz_equipped");
+            int slot = SaveWholeNumber(a, 1, 0, SaveBlitzEquippedSlots - 1, "an equipped tech slot 0..4", "ffxu.cheats.save_set_blitz_equipped");
+            int tech = SaveWholeNumber(a, 2, 0, SaveBlitzTechLast, "0 (clear) or a tech id 1..60", "ffxu.cheats.save_set_blitz_equipped");
+            var done = OptionalCallback(a, 3, "ffxu.cheats.save_set_blitz_equipped");
+            string what = tech == 0
+                ? $"clear {BlitzPlayerName(player)} slot {slot + 1}"
+                : $"equip {BlitzTechName(tech)} to {BlitzPlayerName(player)} slot {slot + 1}";
+            string req = new JObject
+            {
+                ["op"] = "set_blitz_equipped",
+                ["player"] = player,
+                ["slot"] = slot,
+                ["tech"] = tech,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        /// <summary>The toast and log line of an answered API 47 edit.</summary>
+        private string SaveBlitzSummary(JObject result, bool compact)
+        {
+            int player = (int?)result["player"] ?? 0;
+            string who = BlitzPlayerName(player);
+            switch ((string)result["op"] ?? "")
+            {
+                case "set_blitz_level":
+                {
+                    int before = (int?)result["level_before"] ?? 0;
+                    int after = (int?)result["level_after"] ?? 0;
+                    int slots = (int?)result["slots_after"] ?? 0;
+                    if (compact) return before == after ? $"{who} Lv {after}" : $"{who} Lv {before} → {after}";
+                    return before == after
+                        ? $"{who}: level {after}, {slots} tech slots (unchanged)"
+                        : $"{who}: level {before} → {after}, {slots} tech slots";
+                }
+                case "set_blitz_tech_learned":
+                {
+                    int tech = (int?)result["tech"] ?? 0;
+                    string techName = BlitzTechName(tech);
+                    bool after = (bool?)result["learned_after"] == true;
+                    bool changed = (bool?)result["changed"] == true;
+                    if (!changed) return after ? $"{techName} already learned" : $"{techName} not learned";
+                    return after ? $"{who} learned {techName}" : $"{who} forgot {techName}";
+                }
+                case "set_blitz_equipped":
+                {
+                    int slot = (int?)result["slot"] ?? 0;
+                    int tech = (int?)result["tech_after"] ?? 0;
+                    if ((bool?)result["changed"] != true)
+                        return $"{who}: equipped slot {slot + 1} unchanged";
+                    if (compact)
+                        return tech == 0 ? $"{who} slot {slot + 1} cleared" : $"{who} slot {slot + 1}: {BlitzTechName(tech)}";
+                    return tech == 0 ? $"{who}: equipped slot {slot + 1} cleared" : $"{who}: equipped slot {slot + 1} ← {BlitzTechName(tech)}";
+                }
+                default:
+                    return "save updated";
             }
-            return path;
         }
 
-        private static bool SamePath(string[] a, string[] b)
+        private string BlitzPlayerNameOrNull(int id)
         {
-            if (a.Length != b.Length) return false;
-            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
-            return true;
+            if (_services is not IModBlitzScorers svc) return null;
+            string resolved = svc.ResolveBlitzPlayerName(id);
+            // the API 21 reader answers "#id" while no game is loaded or the player has no name
+            if (string.IsNullOrEmpty(resolved) || resolved[0] == '#') return null;
+            return resolved;
         }
 
-        /// <summary>The player clicked node <paramref name="nodeId"/> of a flow item; runs its on_click under the event budget.</summary>
-        public void ClickNode(ModWindow w, int index, string nodeId)
+        private string BlitzTeamNameOrNull(int id)
         {
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
-            var item = w.Items[index];
-            if (item.Kind != ModItemKind.Flow || item.Handler == null || item.Flow == null) return;
-            if (item.Flow.Node(nodeId) == null) return;
-            PushState(m);
-            m.Args1[0] = DynValue.NewString(nodeId);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "flow on_click");
+            if (_services is not IModBlitzScorers svc) return null;
+            string resolved = svc.ResolveBlitzTeamName(id);
+            return string.IsNullOrEmpty(resolved) ? null : resolved;
         }
 
-        /// <summary>EditMode tests: calls one of a mod's plain Lua globals (its own test hook) under the event budget.</summary>
-        public void CallModForTest(Mod m, string globalName, DynValue arg)
+        private string BlitzTechNameOrNull(int id)
         {
-            if (m == null || !m.Running || m.Script == null) return;
-            var fn = m.Script.Globals.Get(globalName);
-            if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction) return;
-            PushState(m);
-            m.Args1[0] = arg ?? DynValue.Nil;
-            Invoke(m, fn, m.Args1, EventBudgetMs, globalName);
+            if (_services is not IModBlitzTechNames svc) return null;
+            string resolved = svc.ResolveBlitzTechName(id);
+            return string.IsNullOrEmpty(resolved) ? null : resolved;
         }
+
+        /// <summary>The player's name for toasts and logs, or <c>player id</c> when the game has none.</summary>
+        private string BlitzPlayerName(int id) => BlitzPlayerNameOrNull(id) ?? $"player {id.ToString(CultureInfo.InvariantCulture)}";
+
+        /// <summary>The tech's name for toasts and logs, or <c>tech id</c> when the game has none.</summary>
+        private string BlitzTechName(int id) => BlitzTechNameOrNull(id) ?? $"tech {id.ToString(CultureInfo.InvariantCulture)}";
     }
 }

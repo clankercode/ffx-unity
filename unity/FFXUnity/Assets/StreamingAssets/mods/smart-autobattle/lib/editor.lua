@@ -1,4 +1,4 @@
--- Smarter Autobattle (lane B464, API 47): profile manager, rule editor and live rule-flow chart.
+-- Smarter Autobattle (lane B464, API 48): profile manager, rule editor and live rule-flow chart.
 -- Three windows the battle panel, the Esc › Mods page and each other open:
 --   manager — profiles in the mod sandbox: create, copy, rename, delete, export, import, edit
 --   editor  — the active profile's rules: pick a row, cycle its fields, move it, add, delete

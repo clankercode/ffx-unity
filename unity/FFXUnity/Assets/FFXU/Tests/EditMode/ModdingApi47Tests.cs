@@ -1,7 +1,7 @@
-// FFXU (lane B464, autobattle-editor): mod API 47 tests: the rule-flow graph item ("flow") of ffxu.ui.window
-// (its layout, live path and click callback; nothing of it below API 47), the pure layout behind it, and the
+// FFXU (lane B464, autobattle-editor): mod API 48 tests: the rule-flow graph item ("flow") of ffxu.ui.window
+// (its layout, live path and click callback; nothing of it below API 48), the pure layout behind it, and the
 // bundled Smarter Autobattle mod's profile manager, rule editor and live flow chart driven through its own
-// windows and menu rows. 43-46 belong to other lanes on ffxu-dev.
+// windows and menu rows. 47 is save-editor-5 (B518); 43-46 belong to other lanes on ffxu-dev.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -39,9 +39,9 @@ ffxu.log('nodes=' .. #spec.nodes .. ' edges=' .. #spec.edges)
         [Test]
         public void Api47FlowItemParsesAndLaysOutItsNodes()
         {
-            Write("flow47", FlowLua, Toml("flow47", 47));
+            Write("flow48", FlowLua, Toml("flow48", 48));
             var host = Load();
-            var mod = host.Find("flow47");
+            var mod = host.Find("flow48");
             Assert.That(mod.Running, Is.True, mod.Error);
             Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
             var win = mod.OpenWindows[0];
@@ -69,17 +69,17 @@ ffxu.log('nodes=' .. #spec.nodes .. ' edges=' .. #spec.edges)
             Assert.That(g.Nodes[3].Cx, Is.EqualTo(150f).Within(1f));
             Assert.That(ItemHandler(item), Is.Not.Null, "on_click is kept");
             host.ClickNode(win, 0, "c");
-            Assert.That(_services.Logs("flow47"), Does.Contain("clicked c"));
+            Assert.That(_services.Logs("flow48"), Does.Contain("clicked c"));
         }
 
         [Test]
-        public void Api47FlowItemIsRefusedBelowApi47()
+        public void Api48FlowItemIsRefusedBelowApi48()
         {
-            Write("flow46", FlowLua, Toml("flow46", 46));
+            Write("flow47", FlowLua, Toml("flow47", 47));
             var host = Load();
-            var mod = host.Find("flow46");
+            var mod = host.Find("flow47");
             Assert.That(mod.Running, Is.False);
-            Assert.That(mod.Error, Does.Contain("mod API 47"));
+            Assert.That(mod.Error, Does.Contain("mod API 48"));
         }
 
         [Test]
@@ -91,7 +91,7 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
   nodes = { { id = 'a', label = 'A' } },
   edges = { { from = 'a', to = 'ghost' } },
 } } } })
-", Toml("flowbad", 47));
+", Toml("flowbad", 48));
             var host = Load();
             var mod = host.Find("flowbad");
             Assert.That(mod.Running, Is.False);
@@ -163,9 +163,9 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
         [Test]
         public void Api47FlowViewBuildsBoxesAndClicksNodes()
         {
-            Write("flow47", FlowLua, Toml("flow47", 47));
+            Write("flow48", FlowLua, Toml("flow48", 48));
             var host = Load();
-            var win = host.Find("flow47").OpenWindows[0];
+            var win = host.Find("flow48").OpenWindows[0];
             var item = win.Items[0];
 
             var layer = new VisualElement();
@@ -182,7 +182,7 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             Assert.That(FindNamed(canvas, "flow-node-c"), Is.Not.Null);
 
             windows.ClickFlowNodeForTest(win, 0, "b");
-            Assert.That(_services.Logs("flow47"), Does.Contain("clicked b"));
+            Assert.That(_services.Logs("flow48"), Does.Contain("clicked b"));
 
             // an unchanged live path redraws nothing; a changed one does
             Assert.That(windows.FlowRedrawsForTest(win), Is.EqualTo(0));
@@ -211,7 +211,7 @@ ffxu.ui.window('w', { show = 'always', items = { { 'flow', {
             return null;
         }
 
-        // ---- the bundled mod: profile manager, rule editor and live flow (API 47) -------------------------------
+        // ---- the bundled mod: profile manager, rule editor and live flow (API 48) -------------------------------
 
         private string _sabData;
         private ModHost _sabHost;

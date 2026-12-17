@@ -202,7 +202,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(47));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(48)); // 48 is autobattle-editor (B464); 47 is save-editor-5 (B518)
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 

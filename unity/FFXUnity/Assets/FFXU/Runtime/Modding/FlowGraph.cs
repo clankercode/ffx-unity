@@ -1,4 +1,4 @@
-// FFXU (lane B464, autobattle-editor): the rule-flow graph behind the API 47 "flow" window item: plain data
+// FFXU (lane B464, autobattle-editor): the rule-flow graph behind the API 48 "flow" window item: plain data
 // (nodes, edges) and its layout, which is a pure function of that data, so EditMode tests check it without a
 // panel and the view draws exactly where the layout says. A graph is a top-to-bottom flow: every node sits in
 // a row (its longest path from a root), roots are centred, children sit under their parents, and nodes with

@@ -132,7 +132,7 @@ namespace FFXU.Modding
         /// <summary>API 35 (lane B422): Table columns and rows (Size is its font size, 0 for 13; MaxHeight scrolls it).</summary>
         public readonly List<ModTableColumn> Columns = new List<ModTableColumn>(4);
         public readonly List<ModTableRow> Table = new List<ModTableRow>(8);
-        /// <summary>API 47 (lane B464): the flow graph and its canvas size; <see cref="FlowPath"/> is the live route
+        /// <summary>API 48 (lane B464): the flow graph and its canvas size; <see cref="FlowPath"/> is the live route
         /// through it (node ids, in order). Null until a flow item is read.</summary>
         public FlowGraph Flow;
         public int FlowWidth, FlowHeight;

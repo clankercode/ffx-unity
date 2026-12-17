@@ -342,8 +342,8 @@ namespace FFXU.Modding
             var kind = (ModItemKind)k;
             if (kind == ModItemKind.Table && m.Manifest.Api < 35)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
-            if (kind == ModItemKind.Flow && m.Manifest.Api < 47)
-                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 47 (mod.toml says api = {m.Manifest.Api})");
+            if (kind == ModItemKind.Flow && m.Manifest.Api < 48)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 48 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
@@ -546,7 +546,7 @@ namespace FFXU.Modding
                     case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
                     case ModItemKind.Flow:
                     {
-                        // API 47 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
+                        // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
                         var holder = new Table(null);
                         holder.Set(2, value);
                         changed = ReadFlowItem(m, item, holder, where);
