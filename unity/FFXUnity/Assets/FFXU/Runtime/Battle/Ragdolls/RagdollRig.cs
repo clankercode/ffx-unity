@@ -50,6 +50,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             public Quaternion RestTurn;
             /// <summary>Lane B345: the joint's limits at the fall (wide enough for the pose it fell in), eased to the plan's.</summary>
             public float SwingFrom, TwistFrom;
+            /// <summary>
+            /// Lane B488: the fit bone's own size in the world (its axis, as long as its scale makes it) as it was when
+            /// <see cref="Grow"/> was last read: how much a collapsed hidden part had shrunk it (<see cref="Unshrink"/>).
+            /// Read again only when the bone's size changes.
+            /// </summary>
+            public float Raw, Grow;
         }
 
         public readonly Part[] Parts;
@@ -60,6 +66,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public readonly float Size;
         public int Shoves;
         public bool Awake { get; private set; }
+        /// <summary>
+        /// Lane B488: a settled underwater body asleep where it floats, drawn swaying in the current (nothing simulated
+        /// for it); <see cref="Asleep"/> while so.
+        /// </summary>
+        public RagdollSway Sway;
+        public bool Asleep => Sway.Asleep;
         /// <summary>
         /// Lane B345: the joints were made about the rest pose (the model's bind pose), not the pose the body fell in.
         /// False for a pusher, a rig made without the rest pose, or the legacy <c>--ragdoll-rest=fall</c>.
@@ -165,10 +177,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     axis = Vector3.up; part.Centre = Vector3.zero;
                 }
                 part.Turn = Quaternion.FromToRotation(Vector3.up, axis);
-                float scale = part.Fit.TransformVector(axis).magnitude * Unshrink(part.Fit);
+                part.Raw = part.Fit.TransformVector(axis).magnitude;
+                part.Grow = Unshrink(part.Fit);
+                float scale = part.Raw * part.Grow;
                 if (scale < 1e-6f || float.IsNaN(scale)) scale = 1;
                 worldSize = Mathf.Max(worldSize, plan.Size * scale / Mathf.Max(1e-6f, axis.magnitude));
-                Place(part, out var position, out var rotation);
+                Place(ref part, out var position, out var rotation);
                 float radius = body.Radius * scale, height = Mathf.Max(body.Height * scale, 2 * radius);
                 // lane B278: a place, turn or size PhysX can't take is never given to it (the body is made at rest
                 // where it is harmless, and the rig is broken: the director drops it)
@@ -209,7 +223,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var anchor = new Vector3[count]; var connected = new Vector3[count];
             for (int b = 0; b < count; b++)
             {
-                Place(Parts[b], out nowAt[b], out nowTurn[b]);
+                Place(ref Parts[b], out nowAt[b], out nowTurn[b]);
                 int up = plan.Bodies[b].Parent;
                 anchor[b] = Parts[b].At.InverseTransformPoint(Parts[b].Lead.position);
                 if (up >= 0) connected[b] = Parts[up].At.InverseTransformPoint(Parts[b].Lead.position);
@@ -261,7 +275,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 }
                 for (int b = 0; b < Parts.Length; b++)
                 {
-                    Place(Parts[b], out at[b], out turn[b]);
+                    Place(ref Parts[b], out at[b], out turn[b]);
                     if (!RagdollGuard.Place(at[b]) || !RagdollGuard.Turn(turn[b])) ok = false;
                 }
             }
@@ -481,7 +495,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// collapsed). A bone shrunk to <see cref="StateView3D.BoneDriver.HiddenScale"/> (a swap's hidden forearm, a game
         /// element hidden by a zero matrix) and the bones under it still fall with their body's own size and centre, not a
         /// capsule of no size that refuses the whole rig. Only the capsule: the bone stays collapsed (what hides it).
-        /// Read each time (the rest pose in <see cref="RestPlaces"/> undoes the collapse for its reading). No allocation.
+        /// No allocation.
         /// </summary>
         internal static float Unshrink(Transform fit)
         {
@@ -495,18 +509,25 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return grow;
         }
 
-        /// <summary>Where a body is when its capsule's bone is where it is now.</summary>
-        private static void Place(in Part part, out Vector3 position, out Quaternion rotation)
+        /// <summary>
+        /// Where a body is when its capsule's bone is where it is now. Lane B488: <see cref="Unshrink"/> walks the bone's
+        /// whole chain, a dozen reads a bone, and a pusher follows every update; it is read again only when the bone's size in
+        /// the world changes (a collapse, its undoing, a rescale: <see cref="Part.Raw"/>), so the same place comes from three
+        /// reads. (The rest pose in <see cref="RestPlaces"/> undoes the collapse for its reading: another size, read again.)
+        /// </summary>
+        private static void Place(ref Part part, out Vector3 position, out Quaternion rotation)
         {
-            var fit = part.Fit.position;
-            position = fit + (part.Fit.TransformPoint(part.Centre) - fit) * Unshrink(part.Fit);
-            rotation = part.Fit.rotation * part.Turn;
+            var fit = part.Fit;
+            float raw = fit.TransformVector(part.Turn * Vector3.up).magnitude;
+            if (Mathf.Abs(raw - part.Raw) > 1e-3f * part.Raw) { part.Raw = raw; part.Grow = Unshrink(fit); }
+            position = fit.TransformPoint(part.Centre * part.Grow);
+            rotation = fit.rotation * part.Turn;
         }
 
         /// <summary>The bodies' places for the pose the bones are in now, into <paramref name="position"/> and <paramref name="rotation"/>.</summary>
         public void Sample(Vector3[] position, Quaternion[] rotation)
         {
-            for (int b = 0; b < Parts.Length; b++) Place(Parts[b], out position[b], out rotation[b]);
+            for (int b = 0; b < Parts.Length; b++) Place(ref Parts[b], out position[b], out rotation[b]);
         }
 
         /// <summary>
@@ -524,7 +545,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
-                Place(part, out var position, out var rotation);
+                Place(ref part, out var position, out var rotation);
                 part.LeadAt = Quaternion.Inverse(rotation) * (part.Lead.position - position);
                 part.LeadTurn = Quaternion.Inverse(rotation) * part.Lead.rotation;
                 part.Was = part.Now = part.Target = position; part.WasTurn = part.NowTurn = part.TargetTurn = rotation;
@@ -556,14 +577,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (Broken != null) return;
             if (first)
             {
-                // the game's pose this update: every body's place checked before any is moved (a model scaled to nothing or
-                // a bone the game left unset gives no rotation; lane B278)
-                for (int b = 0; b < Parts.Length; b++) if (!Check(b, Placed(b, out var r), r, "following the game's pose")) return;
+                // the game's pose this update: every body's place read and checked before any is moved (a model scaled to nothing
+                // or a bone the game left unset gives no rotation; lane B278). Lane B488: read once a part (it was twice)
+                for (int b = 0; b < Parts.Length; b++)
+                {
+                    ref var part = ref Parts[b];
+                    Place(ref part, out var position, out var rotation);
+                    if (!Check(b, position, rotation, "following the game's pose")) return;
+                    part.Now = position; part.NowTurn = rotation;
+                }
             }
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
-                if (first) { part.Was = part.Target; part.WasTurn = part.TargetTurn; Place(part, out part.Now, out part.NowTurn); }
+                if (first) { part.Was = part.Target; part.WasTurn = part.TargetTurn; }
                 part.Target = Vector3.Lerp(part.Was, part.Now, share);
                 part.TargetTurn = Quaternion.Slerp(part.WasTurn, part.NowTurn, share);
                 part.Body.MovePosition(part.Target); part.Body.MoveRotation(part.TargetTurn);
@@ -571,7 +598,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>Where body <paramref name="b"/> is for the pose the bones are in now (for the checks).</summary>
-        private Vector3 Placed(int b, out Quaternion rotation) { Place(Parts[b], out var position, out rotation); return position; }
+        private Vector3 Placed(int b, out Quaternion rotation) { Place(ref Parts[b], out var position, out rotation); return position; }
+
+        /// <summary>
+        /// Lane B488: a pusher in reach is put where it was last moved to, with no step between. One that followed its bones
+        /// while nothing was simulated (every body asleep and swaying) is not swept across the field to them in the step after.
+        /// </summary>
+        public void Snap()
+        {
+            if (!Pusher || !Awake || Broken != null) return;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                part.Body.position = part.Target; part.Body.rotation = part.TargetTurn;
+            }
+        }
 
         /// <summary>A pusher that is out of reach takes no part; one that comes into reach starts where its bones are.</summary>
         public void Reach(bool on)
@@ -587,7 +628,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 ref var part = ref Parts[b];
                 if (on)
                 {
-                    Place(part, out part.Now, out part.NowTurn);
+                    Place(ref part, out var now, out var nowTurn);
+                    part.Now = now; part.NowTurn = nowTurn;
                     part.Was = part.Target = part.Now; part.WasTurn = part.TargetTurn = part.NowTurn;
                     part.Body.position = part.Now; part.Body.rotation = part.NowTurn;
                 }
@@ -595,10 +637,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
-        /// <summary>After the steps of one game update: where the bodies were is kept, and where they are now is read.</summary>
+        /// <summary>
+        /// After the steps of one game update: where the bodies were is kept, and where they are now is read. A body asleep
+        /// and swaying (lane B488) has not moved: nothing is read for it.
+        /// </summary>
         public void Stepped()
         {
-            if (Broken != null) return;
+            if (Broken != null || Sway.Asleep) return;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
@@ -607,33 +652,154 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
-        /// <summary>A game update that carried no step: the bodies hold where they are (no replay of the last update's way).</summary>
+        /// <summary>
+        /// A game update that carried no step: the bodies hold where they are (no replay of the last update's way), and so
+        /// does a sleeping body's sway (lane B488).
+        /// </summary>
         public void Held()
         {
+            if (Sway.Asleep) { Sway.WasOffset = Sway.Offset; Sway.WasTurn = Sway.Turn; return; }
             for (int b = 0; b < Parts.Length; b++) { ref var part = ref Parts[b]; part.Was = part.Now; part.WasTurn = part.NowTurn; }
+        }
+
+        /// <summary>
+        /// Lane B488: a game update that carries steps begins. A body asleep and swaying starts it from where it was drawn at
+        /// the end of the update before (the drawing goes from one to the other between the game's updates, as for any body).
+        /// Nothing for a body awake.
+        /// </summary>
+        internal void Begin()
+        {
+            if (!Sway.Asleep) return;
+            Sway.WasOffset = Sway.Offset; Sway.WasTurn = Sway.Turn;
         }
 
         /// <summary>Puts the model's bones where the bodies are, <paramref name="alpha"/> of the way from the update before to the newest.</summary>
         public void Write(float alpha)
         {
+            // lane B488: a body asleep and swaying is drawn moved and turned about the hips with its sway
+            bool swaying = Sway.Asleep;
+            var offset = swaying ? Vector3.Lerp(Sway.WasOffset, Sway.Offset, alpha) : Vector3.zero;
+            var sway = swaying ? Quaternion.Slerp(Sway.WasTurn, Sway.Turn, alpha) : Quaternion.identity;
+            var pivot = Sway.Pivot;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
                 var rotation = Quaternion.Slerp(part.WasTurn, part.NowTurn, alpha);
                 var position = Vector3.Lerp(part.Was, part.Now, alpha);
+                if (swaying) { rotation = sway * rotation; position = pivot + offset + sway * (position - pivot); }
                 part.Lead.SetPositionAndRotation(position + rotation * part.LeadAt, rotation * part.LeadTurn);
             }
         }
 
-        /// <summary>The first body's place as drawn (the hips, or what the model has for them).</summary>
-        public Vector3 Hips(float alpha) => Vector3.Lerp(Parts[0].Was, Parts[0].Now, alpha);
+        /// <summary>Where body <paramref name="b"/> is drawn now (the newest pose; a sleeping body's with its sway, lane B488).</summary>
+        internal void Drawn(int b, out Vector3 position, out Quaternion rotation)
+        {
+            ref var part = ref Parts[b];
+            rotation = part.NowTurn; position = part.Now;
+            if (Sway.Asleep) Sway.Place(position, rotation, out position, out rotation);
+        }
 
-        /// <summary>The fastest any body moves, in units a second.</summary>
+        /// <summary>Lane B488: where the hips are now: where a body asleep and swaying is drawn, else where its body is.</summary>
+        public Vector3 HipsNow => Sway.Asleep ? Sway.Pivot + Sway.Offset : Parts[0].Body.position;
+
+        /// <summary>The first body's place as drawn (the hips, or what the model has for them).</summary>
+        public Vector3 Hips(float alpha)
+        {
+            var position = Vector3.Lerp(Parts[0].Was, Parts[0].Now, alpha);
+            if (!Sway.Asleep) return position;
+            var turn = Quaternion.Slerp(Sway.WasTurn, Sway.Turn, alpha);
+            var offset = Vector3.Lerp(Sway.WasOffset, Sway.Offset, alpha);
+            return Sway.Pivot + offset + turn * (position - Sway.Pivot);
+        }
+
+        /// <summary>The fastest any body moves, in units a second (a body asleep and swaying: as fast as its sway carries it).</summary>
         public float Fastest()
         {
+            if (Sway.Asleep) return Sway.Speed.magnitude;
             float most = 0;
             for (int b = 0; b < Parts.Length; b++) most = Mathf.Max(most, Parts[b].Body.linearVelocity.magnitude);
             return most;
+        }
+
+        // ---- lane B488: asleep where it floats, swaying in the current ---------------------------------------------------
+
+        /// <summary>
+        /// Lane B488: the body falls asleep where it is, to be drawn swaying (<see cref="Sway"/>): every body is put to sleep
+        /// where it is (its pose is kept: nothing moves it) and the sway starts from what the hips were doing.
+        /// </summary>
+        internal void Sleep()
+        {
+            if (Pusher || Broken != null || Parts.Length == 0) return;
+            var hips = Parts[0].Body;
+            Sway.Asleep = true;
+            Sway.Pivot = hips.position;
+            Sway.Offset = Sway.WasOffset = Vector3.zero;
+            Sway.Turn = Sway.WasTurn = Quaternion.identity;
+            Sway.Speed = hips.linearVelocity;
+            Sway.Spin = hips.angularVelocity;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                part.Was = part.Now = part.Body.position;
+                part.WasTurn = part.NowTurn = part.Body.rotation;
+                part.Body.Sleep();
+            }
+        }
+
+        /// <summary>
+        /// Lane B488: the body wakes where it is drawn. Every body is put at its pose's place under the sway, turned with it,
+        /// moving as the sway moved (its spin about the drawn hips), and woken; the sway is given up. Nothing is moved unless
+        /// every place is one PhysX can take (else the rig breaks, as after a bad step).
+        /// </summary>
+        internal void Rouse()
+        {
+            if (!Sway.Asleep) return;
+            var sway = Sway;
+            Sway = default;
+            if (Broken != null) return;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                sway.Place(part.Body.position, part.Body.rotation, out var at, out var turn);
+                if (!Check(b, at, turn, "woken from its sway")) return;
+                part.Now = at; part.NowTurn = turn;
+            }
+            var hips = sway.Pivot + sway.Offset;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                var rb = part.Body;
+                part.Was = part.Now; part.WasTurn = part.NowTurn;
+                rb.position = part.Now; rb.rotation = part.NowTurn;
+                rb.linearVelocity = sway.Speed + Vector3.Cross(sway.Spin, part.Now - hips);
+                rb.angularVelocity = sway.Spin;
+                rb.WakeUp();
+            }
+        }
+
+        /// <summary>
+        /// Lane B488, after a physics step: a body that was asleep and no part of it is any more was woken by PhysX
+        /// (something touched it in the step). It is put where it was drawn, keeping the motion the step gave it, and the
+        /// sway is given up.
+        /// </summary>
+        internal void Roused()
+        {
+            if (!Sway.Asleep || Parts.Length == 0) return;
+            bool woken = false;
+            for (int b = 0; b < Parts.Length && !woken; b++) woken = !Parts[b].Body.IsSleeping();
+            if (!woken) return;
+            var sway = Sway;
+            Sway = default;
+            if (Broken != null) return;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                var rb = part.Body;
+                sway.Place(rb.position, rb.rotation, out var at, out var turn);
+                if (!Check(b, at, turn, "woken by a touch")) return;
+                rb.position = at; rb.rotation = turn;
+                part.Was = part.Now = at; part.WasTurn = part.NowTurn = turn;
+            }
         }
 
         /// <summary>The lowest point of any body's capsule.</summary>
