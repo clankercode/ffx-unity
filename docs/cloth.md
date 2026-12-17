@@ -235,7 +235,10 @@ outside the room it gets the game's rule for a menu character (`HiddenParts.Menu
 Auron's model 1 and shows Rikku's). Rikku's claw hides her forearm on top of either. The cut is the instance's state,
 so it is written again when an instance is re-staged or gets new detail meshes.
 
-Chains step by the pose clock's game time: a pause holds them, a jump re-seeds them.
+Chains step by the pose clock's game time: a pause holds them, a jump re-seeds them. The idle clock wraps at
+its loop's end: that is one step across the seam, not a jump (review B511: the chains snapped back at every
+turn before). A reserve portrait's chains are stepped by its figure alone: the world's cloth pass
+(`StateView3D.TickReplacementCloth`) passes a holder whose figure has chains over, so they move once a frame, by one clock.
 
 Numbers (developer save 82, the census above, before the fix). The chooser's c003 drew all 17 submeshes whole, the 5
 of model 1 among them (1613 triangles on bones 39, 40, 48 and 84): one arm outside the coat and one inside. Wedding
