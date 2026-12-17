@@ -54,3 +54,15 @@ live x-boss devsave 108 + devsave 7 smoke PASS. Follow-ups:
 2. A dev-save request now gives two RequestResults lines (load + rebuilt); tag the second or log it only
    (RoomWarpSelfTest keeps the last line).
 3. Add `--selftest-save-editor-attributes --devsave=108` to release.sh's checks (a late-save check).
+
+
+## B493 menu-open-confirm: LANDED 0aaf95cc4 (lane 945c29d43)
+B491 follow-up. tools/release.sh `menu_open_verdict`: when both x-boss menu-open tries failed only the open timing gate
+(and x-boss was neither busy nor held), the brief's bench runs once on `x-left --exclusive`; a pass is a WARN line with
+cold/warm ms, one flakes.txt line and rc 0; FAIL/crash/timeout/no PASS line keeps rc 1 and says why. Busy/held WARN
+paths unchanged. New tools/tests/test_release_menu_open.sh (7 cases). Opus-medium review: land with follow-ups, fix
+e0ce0db6c (confirm only when BOTH tries failed only the open gate; stale try-1 log dropped; 2 new tests, mutations
+14/14 + 2). Follow-ups:
+1. No confirm has run live yet: read the first such release's `menu-open.summary`.
+2. After a menu-open WARN the end-of-release table still prints x-boss's FAIL line.
+3. A confirm can wait on x-left's GPU lock (slower release, not a failure).
