@@ -1005,6 +1005,60 @@ public sealed class FxCaptureCostTests
         Assert.AreEqual(4, withheld, "the whole undrawn quad, nothing else");
     }
 
+    [TestCase(0f)]
+    [TestCase(.5f)]
+    public void CloudSlotNoIndexUsesIsNotBlendedFromWhenItIsDrawn(float weight)
+    {
+        // lane B405 (sins02 cloud puffs, owner build 195): a 192-vertex puff draw keeps its vertex AND index count from
+        // one update to the next, but its indices move between slots. One update no index uses quad 0, which holds
+        // leftover memory: colour (0.25,1,0.5,1), a point 168 units away, and UVs that may be in range. The next update
+        // uses quad 0 for a new puff at alpha 0, and the blend faded it in from the leftover: a straight-edged bright
+        // quad for a frame or two, worse at x4 (more new slots per drawn frame). Neither the vertex count, the UVs nor
+        // the colour tells the slot apart; only the index list does, so the quad is no blend start.
+        const int quads = 48;
+        var stale = new Color(.25f, 1f, .5f, 1f);
+        var puff = new Color(.6f, .55f, .5f, .2f);
+        var newPuff = new Color(.6f, .55f, .5f, 0f);
+        var a = QuadPair(19, "sins02/puff", quads, 0f, puff, 2f, puff);
+        for (int k = 0; k < 4; k++)
+        {
+            a.Colours[k] = stale;
+            a.Positions[k] += new Vector3(0, 0, 168f);
+            a.Uvs[k] = new Vector2(.25f * (k & 1), .5f + .5f * (k >> 1)); // in range: the UV check alone keeps it
+        }
+        // the same 288 indices, quad 0 used by none of them (quad 1 drawn twice in its place)
+        for (int j = 0; j < 6; j++) a.Indices[j] = (ushort)(a.Indices[6 + j]);
+        var b = QuadPair(19, "sins02/puff", quads, 0f, newPuff, 2f, puff);
+        Assert.AreEqual(a.Positions.Length, b.Positions.Length);
+        Assert.AreEqual(a.Indices.Length, b.Indices.Length);
+        var first = Wire(60, a);
+        var second = Wire(61, b);
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(first, first.Length));
+        blend.Begin(f, true);
+        int withheld = blend.UnwrittenWithheld;
+        Assert.IsTrue(f.Decode(second, second.Length));
+        blend.Begin(f, true);
+        Assert.IsTrue(blend.Blending);
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount), "start colours: flags and reference agree");
+        var d = f.Draws[0];
+        for (int k = d.First; k < d.First + 4; k++)
+            Assert.AreEqual(0f, blend.StartColours[k].w, $"new puff vertex {k} starts at its own alpha 0, not the leftover 1");
+        for (int k = d.First + 4; k < d.First + 4 * quads; k++)
+            Assert.AreEqual((Vector4)puff, blend.StartColours[k], $"drawn puff vertex {k} still blends from the capture before");
+        blend.Blend(f, weight);
+        for (int k = d.First; k < d.First + 4; k++)
+        {
+            Assert.AreEqual(0f, blend.Colours[k].a, 1e-6f, $"new puff vertex {k} shows at alpha 0 at blend weight {weight}");
+            Assert.AreEqual(f.Positions[k], blend.Positions[k], $"new puff vertex {k} does not fly in from the leftover point");
+        }
+        Assert.AreEqual(4, withheld, "the quad no index uses, nothing else");
+    }
+
     [Test]
     public void GroundSpecialFlatVerticesKeepTheirUvException()
     {
