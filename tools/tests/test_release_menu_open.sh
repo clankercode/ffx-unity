@@ -144,6 +144,8 @@ check() {
     rm -rf -- "$keep" "$log"; mkdir -p "$keep"
     # what an earlier attempt at this build number left: the check must not read or keep it
     printf 'stale\n' > "$keep/menu-open.confirm.out"; printf 'stale\n' > "$keep/menu-open.confirm.log"; printf 'stale\n' > "$keep/menu-open.confirm.scan"
+    # and a first try's timing-only log: a first try that crashes copies no log, so a stale one must not count
+    printf 'ffx selftest: FAIL (pc-menu-bench: open_cold menu_ms=6.42>6.0)\n' > "$keep/menu-open.try1.log"
     rm -f -- "$FAKE_CALLS"
     status=0
     run_check menu-open "$host" "$pargs" > "$tmp/run.out" 2>&1 &
@@ -237,6 +239,15 @@ done
 check local-box mixed pass
 grep -q -F -- 'ffx selftest: FAIL (pc-menu-bench: open_cold menu_ms=6.42>6.0; idle_warm menu_B=8200 gc=0 ui_ms=0.412)' <<< "$summary" \
     || fail "case 3 (mixed): the last try's FAIL line is in the summary"
+# the brief's "both tries failed only the open gate": a first try that failed another gate (or crashed) is not excused
+# by a timing-only second try (review of B493)
+for first in idle crash stall missing; do
+    check local-box "$first timing" pass
+    [[ $status == 1 ]] || fail "case 3 ($first, then timing): rc $status, want 1"
+    [[ $(calls_on local-box) == 2 && $(calls_on test-box) == 0 ]] || fail "case 3 ($first, then timing): no confirm"
+    [[ $summary != *'-- menu-open: WARN'* && -z $flakes ]] || fail "case 3 ($first, then timing): no WARN and no flake"
+    confirm_files_absent || fail "case 3 ($first, then timing): no confirm files"
+done
 
 # 4. a busy local-box: the report-only WARN as before, no confirm, rc 0, no flake
 busy=1
