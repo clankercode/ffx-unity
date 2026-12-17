@@ -68,7 +68,9 @@ namespace FFXU.Runtime.Cameras
         /// <see cref="PinOrbitForTest"/> too and the follow drift and the boom's scenery clamps are skipped:
         /// the drawn camera is exactly this pose every frame (the boom snaps instead of easing). Without the
         /// pin the follow step lerps the pivot back to the leader in LateUpdate — about 10% per frame of the
-        /// whole leader distance — and the caller must re-pose every frame and accept the clamps.</summary>
+        /// whole leader distance — and the caller must re-pose every frame and accept the clamps.
+        /// Test-only, per instance: nothing in the game sets it. Whoever sets it clears it on every way out
+        /// (DecalFlickerSelfTest: try/finally and OnDestroy; RealDataIsolation resets it around each EditMode test).</summary>
         internal bool PinOrbitForTest;
 
         internal void PlaceOrbitForTest(Vector3 pivot, float yaw, float pitch)
@@ -674,13 +676,14 @@ namespace FFXU.Runtime.Cameras
             _hasPivot = true;
             float pitch = Mathf.Clamp(_pitch, -10, 70);
             var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * ThirdBoomHeights * _zoom);
-            float full = (wanted - _pivot).magnitude;
             Vector3 at;
+            float full;
             if (PinOrbitForTest)
             {
                 // B503 (DecalFlickerSelfTest): a pinned orbit draws exactly the pose the test set this
                 // frame — no follow drift, no boom easing, no floor/scenery clamps.
                 at = wanted;
+                full = (wanted - _pivot).magnitude;
                 _boom = full;
                 _hasBoom = true;
                 BoomPulledIn = 0;
