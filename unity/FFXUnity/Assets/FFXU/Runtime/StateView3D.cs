@@ -1226,14 +1226,28 @@ namespace FFXU.Runtime
             // the first drawn frames would miss those draws and pop them in about a second later. Bounded by the
             // same HoldLimit in MayReveal, and only while a room load is being held at all.
             bool fxWaiting = false;
-            if (w != null && Effects.EffectsRuntime.Instance?.Draw is { } fx && fx.IncomingNeedsTextures(w.Level))
+            if (w != null && Effects.EffectsRuntime.Instance?.Draw is { } fx)
             {
-                fxWaiting = true;
-                _lastIncomingComing = Math.Max(_lastIncomingComing, 1);
-                if (!_fxHoldLogged)
+                // Lane B527 review: this gate runs in Update, EffectsRuntime.PrefetchIncoming in LateUpdate, so a
+                // gate that only reads what prefetch found can never hold on the first frame (and in practice never
+                // did: the textures had landed by the time the gate next ran). Prefetch from here too, on this same
+                // frame, when the room has not been revealed yet; a repeat call for the same capture only probes
+                // the missing names, and once the room is shown MapLevel matches and this branch is skipped.
+                if (MapLevel != w.Level)
                 {
-                    _fxHoldLogged = true;
-                    Debug.Log($"ffx: holding {w.Level} until the room's effect textures are ready [{string.Join(",", fx.PendingTextureLoads())}]");
+                    var host = GameHost.Instance;
+                    if (host?.Game != null && view.Current != null)
+                        fx.PrefetchIncoming(host.Game, view.Current, TextureRequests);
+                }
+                if (fx.IncomingNeedsTextures(w.Level))
+                {
+                    fxWaiting = true;
+                    _lastIncomingComing = Math.Max(_lastIncomingComing, 1);
+                    if (!_fxHoldLogged)
+                    {
+                        _fxHoldLogged = true;
+                        Debug.Log($"ffx: holding {w.Level} until the room's effect textures are ready [{string.Join(",", fx.PendingTextureLoads())}]");
+                    }
                 }
             }
             return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling || fxWaiting, false);
