@@ -2031,7 +2031,8 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   the dress as a whole streams), and how many frames a link rests on the walk floor; a frame is "blocked" while the stick
   is held and the leader moves under 15% of its free speed. `--walk-wall-max=DEG` fails the run when a blocked frame swings further than
   DEG; `--walk-clip=DIR` records a 60 fps clip. `--walk-choice=NAME` walks another choice (`yuna`, `auron`, ...),
-  `--walk-stick=F` holds the stick at F (0.3 walks, 1 runs) and `--walk-rest=S` stands S seconds after each direction,
+  `--walk-stick=F` holds the stick at F (0.55 walks at about half speed, 1 runs; under about 0.38 the game's own
+  stick dead zone keeps the leader standing) and `--walk-rest=S` stands S seconds after each direction,
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
