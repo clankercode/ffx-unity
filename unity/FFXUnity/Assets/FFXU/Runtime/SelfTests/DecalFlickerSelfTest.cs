@@ -27,6 +27,19 @@
 //   --flicker-dists=7,15,27                 the closeup sweep distances
 //   --flicker-seconds=S                     seconds per half-sweep (default 3)
 //   --flicker-zoom=F                        the third camera's zoom (default 1)
+//   --flicker-speed=F                       the game speed for the clip, x0.25..x8 (default 1; the owner played x2).
+//                                           In third mode the boom is posed on the owner report's own geometry —
+//                                           the pivot on the reported view dir, the orbit at the reported yaw and
+//                                           pitch, so the drawn camera lands on the reported eye (glyph ~31 units
+//                                           away, as the owner had it) — and the glyph-masked count uses a
+//                                           world-space disc at that point: the one-shot glow fade is long over
+//                                           by the time the Third boom draws, so there is no bright frame to
+//                                           mask from.
+//
+// B503 contrast probe: every mode logs a decal-on vs decal-hidden line — the effect draws held back for one
+// frame, mean |diff| inside the glyph mask (owner mode, at the glow-active identification frame) or the glyph's
+// disc (third mode, the faded steady state). Below the 8/255 flicker threshold that state cannot show flicker,
+// so a zero there means "cannot see", not "no fight"; the report must say so.
 //
 // DIR/counts.tsv: one row per frame (clip, frame, game update, near and far plane of the drawn camera, the drawn
 // mode, the decal point's viewport position and view distance, flickering pixels in the crop). DIR/crops/ keeps
@@ -44,6 +57,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.Fire;
 using UnityEngine;
@@ -69,8 +83,17 @@ namespace FFXU.Runtime
         private float _zoom = 1f;
         private Vector3 _ownerRot = new(24.2f, 269.3f, 0f); // the owner's drawn camera (report 2026-12-17 00:57 omeg00)
         private float _fov = 31f, _panDeg = 3f, _dolly = 2f;
+        private float _speed = 1f; // game speed for the clip (the owner played at ×2)
         private Vector3 _glyphWorld; private Renderer? _glyphRenderer;
         private bool[]? _overhang; private int _screenW, _screenH; // the overhang mask, full-frame pixel space
+        private bool[]? _glyphMask; // the glyph's own pixels from the brightest settle-scan frame (stored: the count stays at the glyph's position once the glow fades)
+        private bool _discMask; // third mode: mask by the world-space disc at the glyph point (no bright phase to store a mask from)
+        /// <summary>The glyph disc's radius, world units (the diamond is ≈3.2×1.9 units at its wall).</summary>
+        internal const float DiscRadius = 2f;
+        /// <summary>The diamond's centre in the owner snapshot's frame, viewport units (bbox 632–823 ×
+        /// 700–811 of 1861×1024), its distance along the owner camera's ray (measured 31 units), and the
+        /// world point that yields (round 5, both trees).</summary>
+        internal const float GlyphVpX = 0.391f, GlyphVpY = 0.263f, GlyphDist = 31f;
         private double _deadline;
         private bool _done;
         private readonly StringBuilder _rows = new(), _summary = new(), _booms = new();
@@ -96,8 +119,8 @@ namespace FFXU.Runtime
             t._closeup = string.Equals(mode, "closeup", StringComparison.OrdinalIgnoreCase);
             t._boom = string.Equals(mode, "boom", StringComparison.OrdinalIgnoreCase);
             t._owner = string.Equals(mode, "owner", StringComparison.OrdinalIgnoreCase);
-            if (t._owner && GameSettings.Arg("flicker-eye") == null)
-                t._eye = new Vector3(-566.6f, -292.4f, 496.8f); // the owner's drawn camera, scene space
+            if ((t._owner || string.Equals(mode, "third", StringComparison.OrdinalIgnoreCase)) && GameSettings.Arg("flicker-eye") == null)
+                t._eye = new Vector3(-566.6f, -292.4f, 496.8f); // the owner's drawn camera, scene space (third poses its boom here too)
             if (GameSettings.Arg("flicker-rot") is { } rr && !ReadPoint(rr, out t._ownerRot)) { Debug.Log("ffx selftest decal-flicker: FAIL (--flicker-rot)"); return; }
             if (float.TryParse(GameSettings.Arg("flicker-fovy"), NumberStyles.Float, CultureInfo.InvariantCulture, out float fov) && fov > 5f && fov < 150f) t._fov = fov;
             if (float.TryParse(GameSettings.Arg("flicker-pan"), NumberStyles.Float, CultureInfo.InvariantCulture, out float pan) && pan >= .5f) t._panDeg = pan;
@@ -109,6 +132,7 @@ namespace FFXU.Runtime
             }
             if (float.TryParse(GameSettings.Arg("flicker-seconds"), NumberStyles.Float, CultureInfo.InvariantCulture, out float s) && s >= 1f) t._seconds = s;
             if (float.TryParse(GameSettings.Arg("flicker-zoom"), NumberStyles.Float, CultureInfo.InvariantCulture, out float z) && z >= .45f) t._zoom = z;
+            if (float.TryParse(GameSettings.Arg("flicker-speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out float spd) && spd >= .25f && spd <= 8f) t._speed = spd;
             t._tex = new Texture2D(CropSize, CropSize, TextureFormat.RGBA32, false);
             t._current = new Color32[CropSize * CropSize];
             t._previous = new Color32[CropSize * CropSize];
@@ -171,6 +195,7 @@ namespace FFXU.Runtime
                 if (Late()) { Fail("the warped room never settled"); yield break; }
                 Log($"warped to {host.View.Current?.World.Level}");
             }
+            if (Math.Abs(_speed - 1f) > 1e-3 && _host.Game is { } gspd) { gspd.SetSpeed(_speed); Log($"game speed x{_speed:0.##} for the clip"); }
             Directory.CreateDirectory(_dir);
             Directory.CreateDirectory(Path.Combine(_dir, "crops"));
             _rows.AppendLine("clip,frame,update,mode,near,far,drawn,vpx,vpy,view_dist,flicker_px");
@@ -178,6 +203,7 @@ namespace FFXU.Runtime
             else if (_closeup) yield return CloseUpClips();
             else if (_owner) yield return OwnerMode();
             else yield return ThirdClip();
+            if (Math.Abs(_speed - 1f) > 1e-3) _host.Game?.SetSpeed(1.0);
             _tex = null;
             // the verdict gate: a clip short of its asked-for frames is a FAIL (deadline-eaten or mode-wait cut)
             var counted = new Dictionary<string, int>();
@@ -192,7 +218,14 @@ namespace FFXU.Runtime
             yield return QuitSoon(true);
         }
 
-        /// <summary>The third-person clip: FFXU's own camera orbits the leader, sweeping yaw past the decal wall.</summary>
+        /// <summary>The third-person clips (round 6: the owner's real conditions — Third camera, ×2 game
+        /// speed, the graphics API chosen by the runner): FFXU's own Third camera orbits the leader, panning
+        /// (yaw sweep) and dollying (zoom sweep) past the glyph wall. The glyph point comes from the owner
+        /// snapshot's pose (the diamond's viewport centre at its measured 31-unit distance), and the boom is
+        /// aimed at it (orbit yaw puts the camera on the far side of the pivot). The glyph-masked count uses
+        /// a world-space disc at that point — there is no bright glow phase to mask from in Third (the
+        /// one-shot settle fade is long over by the time the boom draws), and the disc follows the glyph
+        /// under camera motion.</summary>
         private IEnumerator ThirdClip()
         {
             var modes = CameraModes.Instance;
@@ -202,23 +235,139 @@ namespace FFXU.Runtime
             while (!Late() && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < until) yield return null;
             if (modes.Drawn != CameraMode.Third) { Fail("Third never drew"); yield break; }
             modes.Zoom = _zoom;
-            for (int i = 0; i < 45 && !Late(); i++) yield return null; // the boom and pivot settle
             var cam = Camera.main;
-            float yaw0 = cam != null ? cam.transform.eulerAngles.y : 0f;
+            if (cam == null) { Fail("no camera for the third clip"); yield break; }
+            Directory.CreateDirectory(Path.Combine(_dir, "stills"));
+
+            // the glyph's world point, measured round 5 in both trees from the owner snapshot's pose
+            // (bbox 632–823 × 700–811 at 31 units along the owner camera's ray; the same in both trees)
+            _glyphWorld = new Vector3(-596.09f, -301.25f, 493.08f);
+            Log($"third glyph point {_glyphWorld:F1} (measured from the owner snapshot's pose, round 5)");
+
+            // pose the boom on the owner's own geometry: the pivot in front of the report's eye along its view
+            // direction, the orbit at the report's yaw and pitch, so the drawn camera lands on the reported eye
+            // (glyph ~31 units away, as the owner had it) while the near rule stays the Third camera's own. The
+            // follow step drifts the pivot back to the leader every LateUpdate, so every loop below re-poses it.
+            var ownerDir = Quaternion.Euler(_ownerRot) * Vector3.forward;
+            float pitch0 = _ownerRot.x, yaw0 = _ownerRot.y, boomGuess = 9.5f;
+            modes.PinOrbitForTest = true; // the boom exactly where posed: no follow drift, no scenery clamps
+            for (int k = 0; k < 3 && !Late(); k++)
+            {
+                modes.PlaceOrbitForTest(_eye + ownerDir * boomGuess, yaw0, pitch0);
+                for (int i = 0; i < 15 && !Late(); i++) yield return null; // the orbit settles onto the posed boom
+                cam = Camera.main;
+                if (cam == null) { Fail("no camera for the third clip"); yield break; }
+                float err = Vector3.Dot(cam.transform.position - _eye, ownerDir);
+                Log($"third boom pose {k}: camera {cam.transform.position:F1}, {err:F2} units off the owner's eye along the view dir");
+                if (Mathf.Abs(err) < 0.25f) break;
+                boomGuess -= err;
+            }
+            var pivotVec = _eye + ownerDir * boomGuess;
+            modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+            for (int i = 0; i < 15 && !Late(); i++) yield return null;
+            cam = Camera.main;
+            if (cam == null) { Fail("no camera for the third clip"); yield break; }
+
+            // verify the glyph region is actually in the Third view. The glow has long faded by now (the
+            // one-shot settle fade is over ~1 s after the warp, the boom needs longer), so the glyph's own
+            // pixels are too dim for the teal test — verify geometrically instead and log the crop's
+            // brightness so a mis-aim (empty rock/corridor crop) is still visible in the log.
+            var (vx, vw, vh) = GrabFrame();
+            if (vx == null) { Fail("third verify grab failed"); yield break; }
+            _screenW = vw; _screenH = vh;
+            var vv = cam.WorldToViewportPoint(_glyphWorld);
+            if (vv.x < .05f || vv.x > .95f || vv.y < .05f || vv.y > .95f || vv.z <= 0)
+            { Fail($"the glyph point projects outside the aimed Third view (viewport {vv.x:F2},{vv.y:F2}, dist {vv.z:F0}; stills/third-verify.jpg)"); yield break; }
+            int vcx = Mathf.Clamp(Mathf.RoundToInt(vv.x * vw), CropHalf, vw - 1 - CropHalf);
+            int vcy = Mathf.Clamp(Mathf.RoundToInt((SystemInfo.graphicsUVStartsAtTop ? 1f - vv.y : vv.y) * vh), CropHalf, vh - 1 - CropHalf);
+            int maxG = 0; long sumG = 0, n = 0;
+            for (int y = vcy - CropHalf; y <= vcy + CropHalf; y++)
+                for (int x = vcx - CropHalf; x <= vcx + CropHalf; x++)
+                { byte g = vx[y * vw + x].g; if (g > maxG) maxG = g; sumG += g; n++; }
+            SaveFrame(vx, vw, vh, Path.Combine(_dir, "stills", "third-verify.jpg"), 90);
+            Log($"third aimed: glyph viewport ({vv.x:F2},{vv.y:F2}) dist {vv.z:F0}, crop max g {maxG}, mean g {sumG / n:0.0} (glow faded: dim is expected), near {cam.nearClipPlane:0.###}, boom yaw {yaw0:F1}");
+
+            // B503 lead note: before trusting a zero here, check what this run can see. The same pose,
+            // the effect draws held back for one frame: the mean |diff| inside the glyph's disc is the
+            // decal's contrast against the wall — below the 8/255 flicker threshold a depth fight
+            // between the decal and the wall is invisible to this run, and the zero is "cannot see".
+            var (onPx, ow, oh) = GrabFrame();
+            modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+            EffectDrawView.TestHide = true;
+            yield return null; // the next frame renders with every effect draw held back, camera un-moved
+            modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+            var (offPx, _, _) = GrabFrame();
+            EffectDrawView.TestHide = false;
+            yield return null; // normal drawing resumes before the clips start
+            if (onPx != null && offPx != null && onPx.Length == offPx.Length && ow == vw && oh == vh)
+            {
+                var tr = cam.transform;
+                float VpY(float y) => (SystemInfo.graphicsUVStartsAtTop ? 1f - y : y) * oh;
+                float dcx = vv.x * ow, dcy = VpY(vv.y);
+                float da = Mathf.Abs(vv.x - cam.WorldToViewportPoint(_glyphWorld + tr.right * DiscRadius).x) * ow;
+                float db = Mathf.Abs(VpY(vv.y) - VpY(cam.WorldToViewportPoint(_glyphWorld + tr.up * DiscRadius).y));
+                double psum = 0; int pn = 0, pmoves = 0, anymoves = 0;
+                for (int i = 0; i < onPx.Length; i++)
+                {
+                    var a = onPx[i]; var b = offPx[i];
+                    int d = Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Max(Mathf.Abs(a.g - b.g), Mathf.Abs(a.b - b.b)));
+                    if (d > 4) anymoves++;
+                    int x = i % ow, y = i / ow;
+                    if (!InDisc(x + .5f - dcx, y + .5f - dcy, da, db)) continue;
+                    psum += d; pn++; if (d > 4) pmoves++;
+                }
+                if (pn > 0)
+                    Log(FormattableString.Invariant(
+                        $"contrast decal-on vs decal-hidden: disc mean {psum / pn:F2}/255, {pmoves} px over 4 in disc, whole frame {anymoves} px over 4 (flicker threshold 8/255)"));
+            }
+
+            var rows = new StringBuilder();
+            rows.AppendLine("clip,frame,update,near,far,crop_px,glyph_px,over_px");
+            _discMask = true;
+            // still-camera control (B503 lead): the owner-posed boom held for 240 frames — the
+            // disc-masked count here is not camera motion, it is the glyph's own animation or a
+            // depth fight flipping under a fixed view.
+            _expected["thirdstill"] = 240;
+            _hasPrev = false;
+            for (int i = 0; i < 240 && !Late(); i++)
+            {
+                modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+                yield return new WaitForEndOfFrame();
+                CaptureOwner("thirdstill", i, cam, rows);
+            }
             const float span = 25f;
-            _expected["third"] = 2 * Mathf.CeilToInt(_seconds * 60f);
+            _expected["thirdpan"] = 2 * Mathf.CeilToInt(_seconds * 60f);
             for (int pass = 0; pass < 2 && !Late(); pass++)
             {
                 int frames = Mathf.CeilToInt(_seconds * 60f);
                 float from = pass == 0 ? yaw0 - span : yaw0 + span, to = pass == 0 ? yaw0 + span : yaw0 - span;
+                _hasPrev = false;
                 for (int i = 0; i < frames && !Late(); i++)
                 {
-                    modes.OrbitYaw = Mathf.Lerp(from, to, i / (float)(frames - 1));
+                    modes.PlaceOrbitForTest(pivotVec, Mathf.Lerp(from, to, i / (float)(frames - 1)), pitch0);
                     yield return new WaitForEndOfFrame();
-                    Capture("third", i, "third", cam);
+                    CaptureOwner("thirdpan", i, cam, rows);
                 }
             }
+            _expected["thirddolly"] = 2 * Mathf.CeilToInt(_seconds * 60f);
+            float z1 = _zoom * .8f, z2 = _zoom * 1.2f;
+            for (int pass = 0; pass < 2 && !Late(); pass++)
+            {
+                int frames = Mathf.CeilToInt(_seconds * 60f);
+                float from = pass == 0 ? z1 : z2, to = pass == 0 ? z2 : z1;
+                _hasPrev = false;
+                for (int i = 0; i < frames && !Late(); i++)
+                {
+                    modes.Zoom = Mathf.Lerp(from, to, i / (float)(frames - 1));
+                    modes.PlaceOrbitForTest(pivotVec, yaw0, pitch0);
+                    yield return new WaitForEndOfFrame();
+                    CaptureOwner("thirddolly", i, cam, rows);
+                }
+            }
+            _discMask = false;
+            modes.PinOrbitForTest = false;
             modes.Ask(CameraMode.Game); // give the room back the game's view
+            File.WriteAllText(Path.Combine(_dir, "third.tsv"), rows.ToString());
         }
 
         /// <summary>The closeup clips: exact distances to the decal, drawn through the game camera (the game-near rule).</summary>
@@ -294,6 +443,8 @@ namespace FFXU.Runtime
             }
             if (px == null) { Fail("no full frame for the glyph identification"); yield break; }
             var (minX, minY, maxX, maxY, cells) = scanBest;
+            _glyphMask = new bool[w * h];
+            for (int i = 0; i < w * h; i++) _glyphMask[i] = IsGlyph(px[i]);
             int fullCyan = 0;
             if (cells > 0)
                 for (int y = minY; y <= maxY; y++) for (int x = minX; x <= maxX; x++)
@@ -302,6 +453,33 @@ namespace FFXU.Runtime
             Log(cells == 0 ? "no cyan glyph found in the owner pose"
                 : $"cyan glyph: {cells} cluster cells, {fullCyan} px, bbox {minX}-{maxX} x {minY}-{maxY}");
             SaveFrame(px, w, h, Path.Combine(_dir, "stills", "identify-full.jpg"), 90);
+
+            // B503 lead note: the identification frame is the one state where the glyph visibly differs
+            // from the wall — measure there what the run can see: the same pose with the effect draws
+            // held back for one frame (the wall alone; the room and camera are static), mean |diff|
+            // inside the glyph mask. Below the 8/255 flicker threshold zeros here are "cannot see".
+            EffectDrawView.TestHide = true;
+            yield return new WaitForEndOfFrame();
+            var (hpx, hw, hh) = GrabFrame();
+            EffectDrawView.TestHide = false;
+            yield return new WaitForEndOfFrame();
+            if (hpx != null && hw == w && hh == h && hpx.Length == px.Length)
+            {
+                double csum = 0; int cn = 0, anymoves = 0;
+                for (int i = 0; i < px.Length; i++)
+                {
+                    var a = px[i]; var b = hpx[i];
+                    int d = Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Max(Mathf.Abs(a.g - b.g), Mathf.Abs(a.b - b.b)));
+                    if (d > 4) anymoves++;
+                    if (!_glyphMask[i]) continue;
+                    csum += d; cn++;
+                }
+                SaveFrame(hpx, hw, hh, Path.Combine(_dir, "stills", "identify-hidden.jpg"), 90);
+                if (cn > 0)
+                    Log(FormattableString.Invariant(
+                        $"contrast glow-active: decal-on vs decal-hidden mean {csum / cn:F1}/255 inside the glyph mask ({cn} px), whole frame {anymoves} px over 4 (flicker threshold 8/255)"));
+            }
+
             if (cells < 25)
             {
                 Fail(cells == 0 ? "the owner pose shows no cyan glyph"
@@ -417,13 +595,23 @@ namespace FFXU.Runtime
                 yield return PulsePhase(name, speed, fallback, pulseRows, pulses);
             }
             if (LiveLook.Classic) LiveLook.Set(false, "decal-flicker pulse restore");
-            if (Math.Abs(game.Speed - 1.0) > 1e-4) game.SetSpeed(1.0);
+            if (Math.Abs(game.Speed - _speed) > 1e-4) game.SetSpeed(_speed); // back to the clip's speed (the owner played ×2)
             File.WriteAllText(Path.Combine(_dir, "pulse.tsv"), string.Join("\n", pulseRows) + "\n");
             Log(pulses.ToString().TrimEnd());
 
-            // the pan and dolly clips, crop following the glyph
+            // the pan and dolly clips, crop following the glyph — and first the still-camera control
+            // (B503 lead): the owner pose held for 240 frames, so any glyph-mask pixel that moves over
+            // the 8/255 threshold here is not camera motion: it is the glyph's own animation or a
+            // depth fight flipping under a fixed view.
             var ownerRows = new StringBuilder();
             ownerRows.AppendLine("clip,frame,update,near,far,crop_px,glyph_px,over_px");
+            _expected["still"] = 240;
+            _hasPrev = false;
+            for (int i = 0; i < 240 && !Late(); i++)
+            {
+                yield return new WaitForEndOfFrame();
+                CaptureOwner("still", i, cam, ownerRows);
+            }
             _expected["pan"] = 2 * Mathf.CeilToInt(_seconds * 60f);
             _expected["dolly"] = 2 * Mathf.CeilToInt(_seconds * 60f);
             foreach (var (tag, isPan) in new[] { ("pan", true), ("dolly", false) })
@@ -534,6 +722,17 @@ namespace FFXU.Runtime
             RenderTexture.ReleaseTemporary(rt);
             var cur = _tex.GetPixels32();
             int cropDiff = 0, glyphDiff = 0, overDiff = 0, maskPx = 0;
+            // the world-space disc at the glyph point (third mode): a camera-independent mask for when
+            // there is no bright glow phase to mask from — the disc follows the glyph under camera motion
+            float dcx = 0, dcy = 0, da = 0, db = 0;
+            if (_discMask)
+            {
+                var tr = cam.transform;
+                dcx = v.x * rt.width; dcy = py;
+                float VpY(float vy) => (SystemInfo.graphicsUVStartsAtTop ? 1f - vy : vy) * rt.height;
+                da = Mathf.Abs(v.x - cam.WorldToViewportPoint(_glyphWorld + tr.right * DiscRadius).x) * rt.width;
+                db = Mathf.Abs(py - VpY(cam.WorldToViewportPoint(_glyphWorld + tr.up * DiscRadius).y));
+            }
             if (_hasPrev)
             {
                 var prev = _previous!;
@@ -547,7 +746,12 @@ namespace FFXU.Runtime
                     {
                         int k = j * CropSize + i2;
                         var p = prev[k]; var q = cur[k];
-                        bool mask = IsGlyph(q) || IsGlyph(p);
+                        // the stored bright-phase mask when we have one (the glow fades; z-fight flicker at
+                        // the glyph's pixel positions is the thing to catch), the world-space disc in third
+                        // mode, else the live teal test
+                        bool mask = _discMask
+                            ? InDisc(x0 + i2 + .5f - dcx, y0 + j + .5f - dcy, da, db)
+                            : _glyphMask != null ? frow + i2 < _glyphMask.Length && _glyphMask[frow + i2] : (IsGlyph(q) || IsGlyph(p));
                         if (mask) maskPx++;
                         bool d = Math.Abs(p.r - q.r) > DiffThreshold || Math.Abs(p.g - q.g) > DiffThreshold || Math.Abs(p.b - q.b) > DiffThreshold;
                         if (!d) continue;
@@ -573,6 +777,11 @@ namespace FFXU.Runtime
         /// works in both brightness regimes: g above r by 4, b not far below g (the owner's glyph is greener,
         /// ours bluer), b above r by 6. Excludes purple stone (r ≥ g) and blue braziers (g ≪ r).</summary>
         private static bool IsGlyph(Color32 c) => c.g >= 12 && c.g >= c.r + 4 && c.b >= c.g - 40 && c.b >= c.r + 6;
+
+        /// <summary>Inside the glyph disc: an ellipse test in pixels, half-widths from the disc's
+        /// camera-right and camera-up projections (a flat approximation — the glyph is small on screen).</summary>
+        private static bool InDisc(float dx, float dy, float a, float b)
+            => a > 0 && b > 0 && dx * dx / (a * a) + dy * dy / (b * b) <= 1f;
 
         /// <summary>The glyph's own region: the largest 8-connected cluster of IsGlyph cells on a stride-4 grid
         /// (foliage scatters in many small clusters; the glyph is one big one). Returns its pixel-space mask cells
