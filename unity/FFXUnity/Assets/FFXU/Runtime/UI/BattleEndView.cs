@@ -293,6 +293,8 @@ namespace FFXU.Runtime.UI
         internal VisualElement ApSectionElement => _apSection;
         internal VisualElement SpoilsElement => _spoils;
         internal VisualElement GilSectionElement => _gilSection;
+        /// <summary>Lane B536 review: the gil+items columns the exchange cross-fade fades (the gil card rides this).</summary>
+        internal VisualElement NormalColumnsElement => _normalCols;
         internal VisualElement HeldColumnElement => _heldColumn;
         internal VisualElement ModelsTrayElement => _modelsTray;
         internal VisualElement HintElement => _hintRow;

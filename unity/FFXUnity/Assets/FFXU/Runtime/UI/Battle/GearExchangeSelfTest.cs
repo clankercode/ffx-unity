@@ -522,8 +522,10 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     if (view.HeldNames.Count == 0 || view.HeldColumnElement.resolvedStyle.display == DisplayStyle.None)
                         problems.Add($"a battle's exchange shows no held list (names {view.HeldNames.Count}): the badge without the swap");
-                    if (view.GilSectionElement.resolvedStyle.opacity < 0.02f == false && view.GilSectionElement.resolvedStyle.display != DisplayStyle.None)
-                        problems.Add($"the gil card stays up in the exchange (display {view.GilSectionElement.resolvedStyle.display}, opacity {view.GilSectionElement.resolvedStyle.opacity})");
+                    // B536 review: the gil card fades with its parent column (the cross-fade owns both), never on
+                    // itself — read the column, or a settled exchange still reads the card's own untouched style
+                    if (view.NormalColumnsElement.resolvedStyle.opacity >= 0.02f && view.NormalColumnsElement.resolvedStyle.display != DisplayStyle.None)
+                        problems.Add($"the gil card stays up in the exchange (columns display {view.NormalColumnsElement.resolvedStyle.display}, opacity {view.NormalColumnsElement.resolvedStyle.opacity})");
                 }
                 if (!view.SpoilsFit)
                     problems.Add("the battle's exchange does not fit (SpoilsFit false)");
@@ -645,10 +647,15 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     if (!remember)
                     {
-                        // the negative leg: nothing may take the results through on its own; wait, prove it waits, then leave as a player would
-                        if (Now() - resultsAt < 3.0) { yield return null; continue; }
+                        // the negative leg: nothing may take the results through on its own; wait, prove it waits (still open after the game's own waits), then leave as a player would
+                        if (Now() - resultsAt < 4.0) { yield return null; continue; }
                         host.TapUpdates(SelectKey);
-                        yield return new WaitForSecondsRealtime(1.0f);
+                        yield return new WaitForSecondsRealtime(0.5f);
+                        if (host.View.Current?.Menus.BattleEnd.Open == true)
+                        {
+                            host.TapUpdates(SelectKey);
+                            yield return new WaitForSecondsRealtime(0.5f);
+                        }
                         if (BattleData.Shared.EmptySkip.ExchangeSkipped)
                             problems.Add("auto-sale unmarked: the exchange was skipped with nothing marked for sale");
                         break;
@@ -660,6 +667,22 @@ namespace FFXU.Runtime.UI.Battle
                         host.TapUpdates(SelectKey);
                         break;
                     }
+                }
+                // B536 review: the closing wait (0x1a, gear full) opens the exchange on Confirm — the skip
+                // itself decides there (AllWonForSale), and the unmarked leg must prove it waits there too,
+                // not only once the exchange is up. Without auto battle's skip the 0x1a wait never ends.
+                if (end.Open && end.GearFull && end.State == 0x1a && !remember && Now() - resultsAt > 4.0)
+                {
+                    Debug.Log($"ffx gear-exchange: auto-sale unmarked: still waiting at the closing wait after 4 s (state 0x{end.State:x}) — the skip correctly refused; leaving as a player would");
+                    host.TapUpdates(ConfirmKey);
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    // now the exchange itself is up (or the results closed): leave by Select / finish
+                    if (host.View.Current?.Menus.BattleEnd.Open == true)
+                    {
+                        host.TapUpdates(SelectKey);
+                        yield return new WaitForSecondsRealtime(0.5f);
+                    }
+                    break;
                 }
                 if (sawResults && !end.Open && !battle)
                 {
