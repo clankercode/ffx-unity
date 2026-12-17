@@ -1077,8 +1077,17 @@ namespace FFXU.Runtime.Looks.Foliage
         /// shards, motes) on the natural ground it finds, in the colours of the room's own crystal and ice textures.
         /// Nothing outside a region set, indoors or without a walk floor.
         /// </summary>
+        /// <summary>Lane B404 round 4: how many of the palette's colours wear their texture (the log).</summary>
+        private static string TexturedSkins(FloraMacalania.Palette p)
+        {
+            int n = 0, all = p.LeafSkins.Count + p.GroundSkins.Count;
+            foreach (var s in p.LeafSkins) if (s.MaterialIndex >= 0) n++;
+            foreach (var s in p.GroundSkins) if (s.MaterialIndex >= 0) n++;
+            return n + "/" + all;
+        }
+
         private static void ComputeRegionSet(RoomSetup setup, WorkerOutput output, RoomMap.WalkGeometry? floor, bool indoorRoom,
-            Func<Vector3, bool> accept, CancellationToken ct)
+            Func<Vector3, bool> accept, Color32[]?[] tiles, CancellationToken ct)
         {
             if (setup.RegionSet == FloraSet.Default || indoorRoom || floor == null || floor.FieldSize <= 0) return;
             long began = Stopwatch.GetTimestamp();
@@ -1093,6 +1102,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var visible = new bool[matCount];
             var fromWalk = new List<float>?[matCount];
             var aboveWalk = new List<float>?[matCount];
+            var lightSum = new Vector4[matCount]; // the baked vertex light on each material (rgb sum, w count)
             for (int i = 0; i < matCount; i++) { lo[i] = new Vector2(float.MaxValue, float.MaxValue); hi[i] = -lo[i]; }
             var islands = new SceneIslands();
             var r = floor.FieldRect;
@@ -1109,6 +1119,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (p.Visible || LegacyPlacement) visible[mi] = true;
                     var tris = md.SubmeshTris[s];
                     int stride = Math.Max(1, output.MatMeasures[mi].Triangles / 256);
+                    bool hasCol = md.Colours.Length == md.Vertices.Length;
                     for (int t = 0; t + 2 < tris.Length; t += 3)
                     {
                         var a = p.ToWorld.MultiplyPoint3x4(md.Vertices[tris[t]]);
@@ -1124,6 +1135,11 @@ namespace FFXU.Runtime.Looks.Foliage
                         lo[mi] = Vector2.Min(lo[mi], Vector2.Min(new Vector2(a.x, a.z), Vector2.Min(new Vector2(b.x, b.z), new Vector2(c.x, c.z))));
                         hi[mi] = Vector2.Max(hi[mi], Vector2.Max(new Vector2(a.x, a.z), Vector2.Max(new Vector2(b.x, b.z), new Vector2(c.x, c.z))));
                         if (seen[mi]++ % stride != 0) continue;
+                        if (hasCol)
+                        {
+                            var vc = md.Colours[tris[t]];
+                            lightSum[mi] += new Vector4(vc.r, vc.g, vc.b, 1f);
+                        }
                         var centre = (a + b + c) * (1f / 3f);
                         var f = floor.SampleField(centre.x, centre.z);
                         float dx = Mathf.Max(0, Mathf.Max(r.x - centre.x, centre.x - (r.x + r.z)));
@@ -1176,17 +1192,29 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     var x = output.MatMeasures[mi];
                     var mc = info.MaterialColour;
+                    // the texture's windows and glow from the worker's copy of it (the region set's pieces wear them)
+                    var texels = info.TextureIndex >= 0 && info.TextureIndex < tiles.Length ? tiles[info.TextureIndex] : null;
+                    Color glow = default, worn = default;
+                    var windows = setup.RegionSet == FloraSet.Default ? null
+                        : FloraMacalania.TextureWindows(texels, ProbeSize, info.AlphaTest ? info.AlphaThreshold : 0f, out glow, out worn);
+                    var ls = lightSum[mi];
                     sources.Add(new FloraMacalania.PaletteSource
                     {
                         Kind = kind,
                         Mean = new Color(Mathf.Clamp01(x.MeanR * mc.x), Mathf.Clamp01(x.MeanG * mc.y), Mathf.Clamp01(x.MeanB * mc.z)),
                         Triangles = x.Triangles,
+                        MaterialIndex = mi,
+                        Windows = windows,
+                        Glow = windows != null ? new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z)) : default,
+                        Worn = windows != null ? new Color(Mathf.Clamp01(worn.r * mc.x), Mathf.Clamp01(worn.g * mc.y), Mathf.Clamp01(worn.b * mc.z)) : default,
+                        Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
                     });
                 }
             }
             output.SceneKinds = kinds;
             var palette = FloraMacalania.Palette.From(sources);
             output.VineTint = FloraMacalania.VineTint(setup.RegionSet, palette);
+            output.VineSkin = FloraMacalania.VineSkin(setup.RegionSet, palette);
 
             var anchors = new List<FloraMacalania.Anchor>();
             if (setup.FoliageBuilt && !palette.IsEmpty)
@@ -1237,7 +1265,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     .Append(built.KindCount[FloraMacalania.Spray]).Append(" spray, ").Append(built.KindCount[FloraMacalania.Flower]).Append(" flower, ")
                     .Append(built.KindCount[FloraMacalania.Shard]).Append(" shard, ").Append(built.KindCount[FloraMacalania.Mote]).Append(" mote; expected ")
                     .Append(built.Expected.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(", cap scale ")
-                    .Append(built.CapScale.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)).Append("), ");
+                    .Append(built.CapScale.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)).Append("; ")
+                    .Append(built.Groups.Count).Append(" draw(s), textures ").Append(TexturedSkins(palette)).Append("), ");
             line.Append("walk ").Append(walkArea.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" m², worker ")
                 .Append(((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" ms");
             if (RegionSetLog)
@@ -1549,6 +1578,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public SceneKind[]? SceneKinds;
             public FloraMacalania.BuiltData? Crystal;
             public Vector4 VineTint;
+            public FloraMacalania.Skin? VineSkin;
             public string? RegionLog;
         }
 
@@ -3047,7 +3077,7 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 Func<Vector3, bool> aboveWater = at => !wlOpt.HasValue || !wArea.Contains(new Vector2(at.x, at.z))
                     || at.y > wlOpt.Value + FloraGroundSupport.MinAboveWater;
-                ComputeRegionSet(setup, output, floor, indoorRoom, aboveWater, ct);
+                ComputeRegionSet(setup, output, floor, indoorRoom, aboveWater, tileCache, ct);
             }
 
             // Lane B179: record which raw parts were visible and which hidden parts carry flora-relevant terrain/plants
@@ -3330,7 +3360,16 @@ namespace FFXU.Runtime.Looks.Foliage
                         _vines.ApplyData(output.Vines);
                     }
                     else _vines?.Clear();
-                    if (_vines != null) _vines.Tint = output.VineTint; // lane B404: zero (the general green vines) outside a region set
+                    if (_vines != null)
+                    {
+                        _vines.Tint = output.VineTint; // lane B404: zero (the general green vines) outside a region set
+                        // round 4: the restyled strands wear the room's leading crystal texture
+                        var vs = output.VineSkin;
+                        int vm = vs?.MaterialIndex ?? -1;
+                        _vines.SkinSource = vs != null && vm >= 0 && vm < setup.Materials.Count ? setup.Materials[vm] : null;
+                        _vines.SkinWindow = vs != null && vs.Windows.Length > 0 ? vs.Windows[0] : new Vector4(0, 0, 1, 1);
+                        _vines.SkinGlow = vs != null ? new Vector4(vs.Glow.r, vs.Glow.g, vs.Glow.b, 1f) : Vector4.zero;
+                    }
                     break;
                 case 7:
                     setup.LastAssetTag = "Assets:jointPlants";
