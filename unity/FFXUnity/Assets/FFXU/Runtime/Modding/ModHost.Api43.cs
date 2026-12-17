@@ -3,6 +3,7 @@
 // API 26's queue (ModHost.Api26.cs). The native side owns every rule (native/ffx-unity-core/src/save_editor/gear.rs):
 // this file parses Lua arguments, queues typed edits and turns native JSON into Lua tables. Names are the game's.
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using MoonSharp.Interpreter;
 using Newtonsoft.Json.Linq;
@@ -50,8 +51,10 @@ namespace FFXU.Modding
         /// <summary><c>ffxu.save.gear()</c>: every equipment slot in use, in the game's order, each with its
         /// <c>name_record</c> and the game's <c>name</c>, <c>owner</c>, whether it is armour, <c>equipped_by</c>
         /// (<c>nil</c> none), its ability <c>slots</c> total, how many are <c>used</c> and its four <c>abilities</c>
-        /// (empty words are <c>0</c> or <c>0x00ff</c>); and <c>valid_ability_ids</c>: the auto-abilities the game's
-        /// customize list offers for weapons and for armour (what <c>save_set_gear_ability</c> accepts).</summary>
+        /// (empty words are <c>0</c> or <c>0x00ff</c>); <c>valid_ability_ids</c>: the auto-abilities the game's
+        /// customize list offers for weapons and for armour (what <c>save_set_gear_ability</c> accepts); and
+        /// <c>ability_names</c>: each of those ids (worn or valid) mapped to the game's name of it — auto-ability
+        /// ids are <c>0x8000</c>-based kernel text ids, which <c>ffxu.data.item_name</c> does not take.</summary>
         private DynValue SaveReadGear(Mod m)
         {
             if (_services is not IModSaveEditor svc || !svc.SaveEditorState("gear", out string json) || string.IsNullOrEmpty(json))
@@ -95,18 +98,36 @@ namespace FFXU.Modding
             tbl.Set("gear", ReadOnly(m, gearTbl, "ffxu.save.gear.gear"));
 
             var validTbl = new Table(script);
+            var ids = new HashSet<int>();
             if (root["valid_ability_ids"] is JObject valid)
             {
                 foreach (string kind in new[] { "weapon", "armor" })
                 {
                     var idsTbl = new Table(script);
-                    if (valid[kind] is JArray ids)
-                        for (int i = 0; i < ids.Count; i++)
-                            idsTbl.Set(i + 1, ids[i].Type == JTokenType.Integer ? DynValue.NewNumber((int)ids[i]) : DynValue.Nil);
+                    if (valid[kind] is JArray list)
+                        for (int i = 0; i < list.Count; i++)
+                            if (list[i] is { Type: JTokenType.Integer })
+                            {
+                                idsTbl.Set(i + 1, DynValue.NewNumber((int)list[i]));
+                                ids.Add((int)list[i]);
+                            }
                     validTbl.Set(kind, ReadOnly(m, idsTbl, "ffxu.save.gear.valid_ability_ids." + kind));
                 }
             }
             tbl.Set("valid_ability_ids", ReadOnly(m, validTbl, "ffxu.save.gear.valid_ability_ids"));
+
+            var namesTbl = new Table(script);
+            if (root["gear"] is JArray gearRows)
+                foreach (var row in gearRows)
+                    if (row["abilities"] is JArray abilities)
+                        foreach (var ability in abilities)
+                            if (ability is { Type: JTokenType.Integer }) ids.Add((int)ability);
+            foreach (int id in ids)
+            {
+                if (id == 0 || id == 0x00ff) continue; // empty words have no name
+                namesTbl.Set(id, DynValue.NewString(GearAbilityName(id)));
+            }
+            tbl.Set("ability_names", ReadOnly(m, namesTbl, "ffxu.save.gear.ability_names"));
             return ReadOnly(m, tbl, "ffxu.save.gear");
         }
 

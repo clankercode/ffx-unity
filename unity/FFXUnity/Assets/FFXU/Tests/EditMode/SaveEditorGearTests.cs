@@ -88,10 +88,16 @@ namespace FFXU.Tests
                 "    .. tostring(g.gear[2].equipped_by) .. ',' .. g.gear[1].slots .. ',' .. g.gear[1].used .. ','\n" +
                 "    .. g.gear[1].abilities[1] .. ',' .. g.gear[1].abilities[2] .. ',' .. g.gear[2].abilities[1] .. ','\n" +
                 "    .. #g.valid_ability_ids.weapon .. ',' .. #g.valid_ability_ids.armor .. ',' .. g.valid_ability_ids.weapon[2])\n" +
+                "  ffxu.log('names=' .. g.ability_names[32768] .. ',' .. g.ability_names[32769] .. ',' .. g.ability_names[32770])\n" +
                 "  local ok1 = pcall(function() g.gear[1].slots = 4 end)\n" +
                 "  local ok2 = pcall(function() g.gear[1].abilities[1] = 2 end)\n" +
                 "  local ok3 = pcall(function() g.valid_ability_ids.weapon[1] = 2 end)\n" +
                 "  ffxu.log('ro=' .. tostring(ok1) .. ',' .. tostring(ok2) .. ',' .. tostring(ok3))\n" +
+                "  local b1 = pcall(function() return g.gear[9].slot end)\n" +
+                "  local b2 = pcall(function() return g.gear[1].abilities[9].word end)\n" +
+                "  local b3 = pcall(function() return g.ability_names[9].x end)\n" +
+                "  local b4 = pcall(function() return g.gear[0].slot end)\n" +
+                "  ffxu.log('badread=' .. tostring(b1) .. ',' .. tostring(b2) .. ',' .. tostring(b3) .. ',' .. tostring(b4))\n" +
                 "end)\n", 43);
 
             var host = Load();
@@ -106,8 +112,10 @@ namespace FFXU.Tests
             Assert.That(Logged("reader",
                 "gear=200,2,2,0,17,0,nil,2,1,32768,0,32769,2,2,32769"), Is.True);
             Assert.That(Logged("reader", "ro=false,false,false"), Is.True);
+            Assert.That(Logged("reader", "names=Cmd-8000,Cmd-8001,Cmd-8002"), Is.True);
             Assert.That(Logged("reader",
-                "badread=false,false,false,false"), Is.True, "out-of-range and non-number slots throw before any read");
+                "badread=false,false,false,false"), Is.True,
+                "reading a field off an out-of-range row, ability word or name errors instead of crashing");
         }
 
         [Test]
@@ -117,15 +125,15 @@ namespace FFXU.Tests
             WriteMod("editor43",
                 "local r1, r2, r3 = nil, nil, nil\n" +
                 "ffxu.menu.action('a1', 'set', function()\n" +
-                "  local ok = ffxu.cheats.save_set_gear_ability(0, 2, 32769, function(r) r1 = tostring(r.ok) .. ':' .. r.ability_before .. ':' .. r.ability_after .. ':' .. tostring(r.rebuilt) end)\n" +
+                "  local ok = ffxu.cheats.save_set_gear_ability(0, 2, 32769, function(r) r1 = tostring(r.ok) .. ':' .. r.ability_before .. ':' .. r.ability_after .. ':' .. tostring(r.rebuilt[1]) ffxu.log('cb1=' .. r1) end)\n" +
                 "  ffxu.log('q1=' .. tostring(ok))\n" +
                 "end)\n" +
                 "ffxu.menu.action('a2', 'clear', function()\n" +
-                "  local ok = ffxu.cheats.save_clear_gear_ability(1, 1, function(r) r2 = tostring(r.ok) .. ':' .. r.ability_before .. ':' .. tostring(r.changed) end)\n" +
+                "  local ok = ffxu.cheats.save_clear_gear_ability(1, 1, function(r) r2 = tostring(r.ok) .. ':' .. r.ability_before .. ':' .. tostring(r.changed) ffxu.log('cb2=' .. r2) end)\n" +
                 "  ffxu.log('q2=' .. tostring(ok))\n" +
                 "end)\n" +
                 "ffxu.menu.action('a3', 'slots', function()\n" +
-                "  local ok = ffxu.cheats.save_set_gear_slots(1, 2, function(r) r3 = tostring(r.ok) .. ':' .. r.slots_before .. ':' .. r.slots_after end)\n" +
+                "  local ok = ffxu.cheats.save_set_gear_slots(1, 2, function(r) r3 = tostring(r.ok) .. ':' .. r.slots_before .. ':' .. r.slots_after ffxu.log('cb3=' .. r3) end)\n" +
                 "  ffxu.log('q3=' .. tostring(ok))\n" +
                 "end)\n" +
                 "ffxu.menu.action('bad', 'bad', function()\n" +
@@ -152,7 +160,7 @@ namespace FFXU.Tests
             Assert.That(Logged("editor43", "q1=true"), Is.True);
             Assert.That(Logged("editor43", "cb1=true:0:32769:0"), Is.True, "the callback sees before, after and the rebuilt wearers");
             Assert.That(_services.Toasts, Has.Some.Matches<(string Mod, string Text, bool Error)>(t =>
-                t.Mod == "editor43" && !t.Error && t.Text.Contains("equipment 0: 0x8001 set")), "the toast names the piece and the ability");
+                t.Mod == "editor43" && !t.Error && t.Text.Contains("equipment 0: Cmd-8001 set")), "the toast names the piece and the ability");
 
             Assert.That(host.RunAction("editor43", "a2"), Is.Null);
             Assert.That(_services.Applied[1], Is.EqualTo("{\"op\":\"clear_gear_ability\",\"slot\":1,\"index\":1}"));
@@ -191,11 +199,11 @@ namespace FFXU.Tests
             var host = Load();
             var noCheat = host.Find("nocheat");
             Assert.That(noCheat.Running, Is.True, noCheat.Error);
-            Assert.That(Logged("nocheat", "nc=false:not a cheat mod"), Is.True);
+            Assert.That(Logged("nocheat", "nc=false:" + ModHost.CheatsNotAsked), Is.True);
 
             var off = host.Find("off");
             Assert.That(off.Running, Is.True, off.Error);
-            Assert.That(Logged("off", "off=false:cheats are off"), Is.True);
+            Assert.That(Logged("off", "off=false:" + ModHost.CheatsOff), Is.True);
             Assert.That(_services.Applied, Is.Empty, "nothing reached the queue");
         }
 
@@ -282,11 +290,12 @@ namespace FFXU.Tests
             Assert.That(win.Items[cards].Cards, Has.Count.EqualTo(2));
             Assert.That(win.Items[cards].Cards[0].Badge, Is.EqualTo("Weapon"));
             Assert.That(win.Items[cards].Cards[0].Title, Is.EqualTo("equipment 0"), "the fake has no game text, so the fallback name stands");
-            Assert.That(win.Items[cards].Cards[0].Sub, Does.Contain("Cmd-8001").And.Contain("1/2").And.Contain("worn by Tidus"));
+            Assert.That(win.Items[cards].Cards[0].Sub, Does.Contain("Cmd-8000").And.Contain("1/2").And.Contain("worn by Tidus"));
             Assert.That(win.Items[cards].Cards[1].Badge, Is.EqualTo("Armour"));
 
             // The edit view: slot strips, the current word, the valid abilities as cards.
-            _host.ClickCard(win, cards, 0);
+            // ClickCard's row is the 1-based Lua row the mod's on_select receives (ModHost.Api28).
+            _host.ClickCard(win, cards, 1);
             Settle();
             Assert.That(FindStrip(win, "1"), Is.GreaterThanOrEqualTo(0), "the ability-slot strips");
             Assert.That(FindStrip(win, "2"), Is.GreaterThanOrEqualTo(0));
@@ -297,12 +306,11 @@ namespace FFXU.Tests
             Assert.That(win.Items[cards].Cards[1].Title, Is.EqualTo("Cmd-8001"));
 
             // Clicking a card asks for one typed set; the answer redraws from the save block.
-            _host.ClickCard(win, cards, 1);
+            _host.ClickCard(win, cards, 2);
             Assert.That(_services.Applied, Is.EqualTo(new List<string> { "{\"op\":\"set_gear_ability\",\"slot\":0,\"index\":1,\"ability\":32769}" }));
-            _services.GearJson = SampleGearJson.Replace("\"abilities\":[32768,0,255,255]", "\"abilities\":[32768,32769,255,255]")
-                .Replace("\"used\":1,\"abilities\"", "\"used\":2,\"abilities\"");
+            _services.GearJson = SampleGearJson.Replace("\"abilities\":[32768,0,255,255]", "\"abilities\":[32769,0,255,255]");
             _services.Answers[1] = "{\"ok\":true,\"op\":\"set_gear_ability\",\"slot\":0,\"name\":17,\"name_record\":17,\"armor\":false,\"index\":1," +
-                "\"ability_before\":32768,\"ability_after\":32769,\"changed\":true,\"slots\":2,\"used\":2,\"abilities\":[32768,32769,255,255]," +
+                "\"ability_before\":32768,\"ability_after\":32769,\"changed\":true,\"slots\":2,\"used\":1,\"abilities\":[32769,0,255,255]," +
                 "\"equipped_by\":0,\"wearers\":[0],\"rebuilt\":[0]}";
             _host.PollCheats();
             Settle();
@@ -318,6 +326,12 @@ namespace FFXU.Tests
             _host.Click(win, clear);
             Assert.That(_services.Applied.Count, Is.EqualTo(before + 1));
             Assert.That(_services.Applied[before], Is.EqualTo("{\"op\":\"clear_gear_ability\",\"slot\":0,\"index\":2}"));
+            // The window takes one edit at a time (gear_edit's guard): answer the clear before the next click.
+            _services.Answers[2] = "{\"ok\":true,\"op\":\"clear_gear_ability\",\"slot\":0,\"name_record\":17,\"armor\":false,\"index\":2," +
+                "\"ability_before\":0,\"ability_after\":255,\"changed\":true,\"slots\":2,\"used\":1,\"abilities\":[32769,0,255,255]," +
+                "\"equipped_by\":0,\"wearers\":[],\"rebuilt\":[]}";
+            _host.PollCheats();
+            Settle();
 
             // The slot-count strip asks one typed set; a count below the abilities present is the native side's refusal.
             before = _services.Applied.Count;

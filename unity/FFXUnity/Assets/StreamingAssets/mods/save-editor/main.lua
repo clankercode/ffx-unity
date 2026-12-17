@@ -985,10 +985,12 @@ local function open_gear(slot, index)
   draw_gear()
 end
 
-local function gear_ability_name(id)
+-- Auto-ability ids are 0x8000-based kernel text ids, which ffxu.data.item_name does not take (it covers items only,
+-- 0x2000..0x206f); the host resolves their names into ffxu.save.gear()'s ability_names map instead.
+local function gear_ability_name(g, id)
   if not id or id == 0 or id == 0x00ff then return nil end
-  local ok, name = pcall(ffxu.data.item_name, id) -- ability ids are 0x8000-based kernel text ids
-  if ok and name and name ~= "" then return name end
+  local name = g and g.ability_names and g.ability_names[id]
+  if name and name ~= "" then return name end
   return string.format("0x%04x", id)
 end
 
@@ -1024,7 +1026,7 @@ draw_gear = function()
       if g then
         for i, row in ipairs(g.gear) do
           local ab = {}
-          for j = 1, row.used do ab[#ab + 1] = gear_ability_name(row.abilities[j]) end
+          for j = 1, row.used do ab[#ab + 1] = gear_ability_name(g, row.abilities[j]) end
           local sub = #ab > 0 and table.concat(ab, " · ") or "no auto-abilities"
           if row.equipped_by ~= nil then
             sub = sub .. "  [worn by " .. (NAMES[row.equipped_by] or ("character " .. row.equipped_by)) .. "]"
@@ -1070,7 +1072,7 @@ draw_gear = function()
           gear.index = tonumber(id)
           draw_gear()
         end }
-        local now = gear_ability_name(row.abilities[gear.index]) or "empty"
+        local now = gear_ability_name(g, row.abilities[gear.index]) or "empty"
         items[#items + 1] = { "row", "Ability slot " .. gear.index, now, highlight = true }
         items[#items + 1] = { "button", "Clear this slot", on_click = function()
           gear_edit(function() return ffxu.cheats.save_clear_gear_ability(slot, gear.index, gear_answered) end)
@@ -1085,7 +1087,7 @@ draw_gear = function()
           cards[#cards + 1] = {
             badge = in_slot and "In slot" or "-",
             badge_color = in_slot and "accent" or nil,
-            title = gear_ability_name(id) or ("0x%04x" .. ""),
+            title = gear_ability_name(g, id) or ("0x%04x" .. ""),
             sub = in_slot and "in this slot" or "click to set",
             muted = in_slot,
             highlight = in_slot,
