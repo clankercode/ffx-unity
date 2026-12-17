@@ -219,6 +219,7 @@ typedef struct ffxu_magic_urn {
     uint32_t scene;  /* MsGetBattleScene (field << 16 | formation) */
     int32_t pick;    /* 0..4: the trap index; trap slot = 20 + pick */
     int32_t outcome; /* 100 at rest, 0..7 Bingo! prize, 8 Wrong! */
+    uint32_t hit_mask; /* bits 0..4: urn slot 20+k already hit (a second hit is always Wrong!) */
 } ffxu_magic_urn;
 uint32_t ffxu_magic_urn_record(ffxu_game *g, ffxu_magic_urn *out);
 /* ffxu_ronso_record (lane B270): Kimahri's party/battle status, learnt Ronso Rages (from

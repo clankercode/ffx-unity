@@ -19,6 +19,8 @@ namespace FFXU.Interop
             public int Pick;
             /// <summary>100 at rest, 0..7 Bingo! prize, 8 Wrong!.</summary>
             public int Outcome;
+            /// <summary>Bits 0..4: urn slot 20+k already hit this battle (a second hit is always Wrong!).</summary>
+            public uint HitMask;
         }
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

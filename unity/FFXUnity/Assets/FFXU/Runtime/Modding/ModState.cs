@@ -184,10 +184,12 @@ namespace FFXU.Modding
         /// (<see cref="FFXU.Interop.FfxGame.MagicUrn"/>): <see cref="MagicUrnKnown"/> is true only in the urn formations
         /// nagi05_06 and nagi05_50. <see cref="MagicUrnPick"/> is the trap index (0..4; trap slot = 20 + pick);
         /// <see cref="MagicUrnOutcome"/> is 100 at rest, 0..7 a Bingo! prize, 8 Wrong!.
+        /// <see cref="MagicUrnHitMask"/> bits 0..4: urn slot 20+k already hit (a second hit is always Wrong!).
         /// </summary>
         public bool MagicUrnKnown;
         public uint MagicUrnScene;
         public int MagicUrnPick, MagicUrnOutcome;
+        public uint MagicUrnHitMask;
 
         // ---- API 10 (lane B270) ----
         /// <summary>
