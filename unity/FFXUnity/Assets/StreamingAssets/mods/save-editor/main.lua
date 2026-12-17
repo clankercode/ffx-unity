@@ -1120,7 +1120,11 @@ draw_gear = function()
             gear_edit(function() return ffxu.cheats.save_set_gear_slots(slot, n, gear_answered) end)
           end
         end }
-        items[#items + 1] = { "text", "Slot count: never fewer than the abilities present (" .. row.used .. " here).",
+        local least = 1 -- review B499: the native rule is the last filled ability slot, which a Clear can leave high
+        for j = 1, 4 do
+          if gear_ability_name(g, row.abilities[j]) then least = j end
+        end
+        items[#items + 1] = { "text", "Slot count: never fewer than the last ability slot in use (" .. least .. " here).",
           size = 14, color = "muted" }
         items[#items + 1] = { "button", "Back to the list", on_click = function() open_gear() end }
       end

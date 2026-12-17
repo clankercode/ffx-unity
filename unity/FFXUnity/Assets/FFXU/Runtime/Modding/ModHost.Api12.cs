@@ -536,6 +536,7 @@ namespace FFXU.Modding
             if (refused.Contains(" is not an armor auto-ability")) return "not an armor ability";
             if (refused.Contains(" is beyond the gear's ")) return "no such ability slot";
             if (refused.Contains(" is already in ability slot ")) return "already on the piece"; // review B499
+            if (refused.Contains(" holds an auto-ability; its slot count")) return "ability past that count";
             if (refused.Contains(" its slot count cannot be fewer")) return "too many abilities";
             foreach (var (words, ruleToast) in SaveRuleToasts)
                 if (refused.StartsWith(words, StringComparison.Ordinal)) return ruleToast;
