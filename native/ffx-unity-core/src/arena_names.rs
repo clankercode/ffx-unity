@@ -727,4 +727,111 @@ mod tests {
         }
         println!("{} conquests, all named by their fiends' monster names", conquest.len());
     }
+
+    // The census (lane B506, maca01 report): every btl.bin field that rolls random
+    // encounters — an encounter room — must map, under ArenaRegion's rule, to the
+    // Area Conquest area holding the most of the room's own capturable fiends, by a
+    // strict majority: the game attributes each capture to the fiend's own row
+    // (Thunder Flan rolls on Mi'ihen's mihn04 but sits in the Thunder Plains list),
+    // so no room may be named by a straggler's area — the maca01 report's failure
+    // class. Rooms with no encounters are not in this set at all (Lake Macalania's
+    // agency: no btl.bin field is named "maca01", so the name-front rule matches
+    // nothing and the room hides; the old map-byte read had matched Mi'ihen's mihn05
+    // by the shared byte 215).
+    #[test]
+    fn census_encounter_rooms_map_to_the_majority_area_of_their_fiends() {
+        let Some(game_dir) = test_support::game_dir("arena_names::census") else { return };
+        editor_mod::with_game(&game_dir, "en", |ctx| {
+            let btl = ctx.game.original(ffx_battle::ENCOUNTER_TABLE)?;
+            let table = ffx_battle::EncounterTable::parse(&btl).map_err(|e| format!("{e}"))?;
+            let exe = capture_table(&game_dir)?;
+            let names = monster_names(ctx);
+            let label = |m: u16| -> String {
+                let n = names.get(&m).map(String::as_str).unwrap_or("?");
+                format!("{m:#05x}({n})")
+            };
+            let mut rooms = 0usize;
+            let mut checked = 0usize;
+            let mut unread: Vec<String> = Vec::new();
+            let mut boss_only: Vec<String> = Vec::new();
+            let mut lowest_row_wins_differently = 0usize;
+            for (fi, field) in table.fields.iter().enumerate() {
+                let block = &table.blocks[field.block];
+                if !block.iter().any(|g| g.rate > 0 && g.formations.iter().any(|x| x.weight > 0)) {
+                    continue;
+                }
+                rooms += 1;
+                // The field's fiends exactly as ArenaRegion.FieldMonsters sees them:
+                // every formation file (EditorFieldGet reads them through formation_path)
+                // of every group with rate > 0, every formation with weight > 0, ids
+                // masked to 0xfff, empty slots skipped.
+                let mut mons = std::collections::BTreeSet::new();
+                for (gi, g) in block.iter().enumerate() {
+                    if g.rate == 0 { continue; }
+                    for (ki, x) in g.formations.iter().enumerate() {
+                        if x.weight == 0 { continue; }
+                        let Some(file) = table.formation_file(fi, gi, ki) else { continue };
+                        let path = ffx_battle::formation_path(&file);
+                        let Ok(bytes) = ctx.game.original(&path) else {
+                            unread.push(format!("{} {file}", field.name()));
+                            continue;
+                        };
+                        let Ok(parsed) = ffx_battle::FormationFile::parse(bytes) else {
+                            unread.push(format!("{} {file}", field.name()));
+                            continue;
+                        };
+                        for m in parsed.monsters().into_iter().flatten().flatten() {
+                            let n = m & 0xfff;
+                            if n > 0 { mons.insert(n); }
+                        }
+                    }
+                }
+                if mons.is_empty() {
+                    boss_only.push(field.name().to_owned());
+                    continue;
+                }
+                // Each fiend votes its own row's area (creations' 100..102 rows are the
+                // arena's own fights, not a field's region); ArenaRegion.ResolveInto
+                // names the room by the strict majority, so a tie is a data problem.
+                let mut votes: std::collections::BTreeMap<u16, u16> = std::collections::BTreeMap::new();
+                for &m in &mons {
+                    if let Some(row) = exe.iter().find(|row| row[0] == m) {
+                        let a = row[2];
+                        if a > 0 && a < 100 { *votes.entry(a).or_insert(0) += 1; }
+                    }
+                }
+                if votes.is_empty() {
+                    boss_only.push(field.name().to_owned());
+                    continue;
+                }
+                checked += 1;
+                let (best_area, best_votes) = votes.iter().max_by_key(|(_, v)| **v).expect("votes");
+                let second = votes.iter()
+                    .filter(|(a, _)| **a != *best_area)
+                    .map(|(_, v)| *v)
+                    .max()
+                    .unwrap_or(0);
+                assert!(
+                    *best_votes > second,
+                    "field {} has no majority area: votes {votes:?} over fiends [{}]",
+                    field.name(),
+                    mons.iter().map(|&m| label(m)).collect::<Vec<_>>().join(" "),
+                );
+                // The old lowest-row rule was swayed by a straggler whose area sits
+                // earlier in the list: count the rooms it would have misnamed.
+                let lowest = exe.iter()
+                    .find(|row| mons.contains(&row[0]) && row[2] > 0 && row[2] < 100)
+                    .map(|row| row[2]);
+                if lowest != Some(*best_area) { lowest_row_wins_differently += 1; }
+            }
+            assert!(unread.is_empty(), "formation files that would not read: {unread:?}");
+            assert!(checked >= 40, "the census covered only {checked} of {rooms} encounter fields");
+            println!(
+                "census: {checked} encounter fields of {rooms} roll-capable, {lowest_row_wins_differently} misnamed by the old lowest-row rule, boss-only rooms hide: {:?}",
+                boss_only,
+            );
+            Ok(())
+        }).expect("census reads");
+    }
+
 }

@@ -107,9 +107,10 @@ namespace FFXU.Modding
 
         /// <summary>
         /// The region of a room whose random encounters hold <paramref name="roomMonsters"/>: the Area Conquest area
-        /// of the lowest arena row whose own monster is among them, and the arena rows of that area in the list's
-        /// order. True with area 0 and no rows when none of the room's monsters is an arena fiend (a town, a boss
-        /// room); false while the arena's list was not read.
+        /// holding the most of the room's own capturable fiends (strict majority; the game attributes every capture
+        /// to the fiend's own row, so a straggler of another area must not name the room), and the arena rows of that
+        /// area in the list's order. True with area 0 and no rows when none of the room's monsters is an arena fiend
+        /// (a town, a boss room); false while the arena's list was not read.
         /// </summary>
         public static bool Resolve(IList<int>? roomMonsters, IList<int>? arenaMonsters, IList<int>? arenaAreas, out int area, out int[] rows)
         {
@@ -126,20 +127,31 @@ namespace FFXU.Modding
             area = 0;
             if (arenaMonsters == null || arenaAreas == null) return false;
             int n = Math.Min(arenaMonsters.Count, arenaAreas.Count);
-            // the list is read by its areas: the rows of one area follow each other, so the first row found names it
-            int found = 0;
+            // Each fiend votes its own row's area; the room is named by the strict
+            // majority (earlier row wins an exact tie, which the census keeps
+            // impossible). A room may roll a straggler of another area — Mi'ihen's
+            // mihn04 rolls the Thunder Plains Thunder Flan — and the first row's
+            // area would have let that straggler name the whole room (the Lake
+            // Macalania agency report's failure class).
+            Span<int> votes = stackalloc int[ArenaCapturesState.AreaOriginal];
+            bool any = false;
             if (roomMonsters != null)
-                for (int row = 0; row < n && found == 0; row++)
+                for (int row = 0; row < n; row++)
                 {
                     int id = arenaMonsters[row], a = arenaAreas[row];
                     if (id <= 0 || a <= 0 || a >= ArenaCapturesState.AreaOriginal) continue; // no fiend, or a creation's area
                     for (int i = 0; i < roomMonsters.Count; i++)
-                        if (roomMonsters[i] == id) { found = a; break; }
+                        if (roomMonsters[i] == id)
+                        {
+                            votes[a]++;
+                            if (votes[a] > votes[area]) area = a;
+                            any = true;
+                            break;
+                        }
                 }
-            if (found == 0) return true;
+            if (!any) return true;
             for (int row = 0; row < n; row++)
-                if (arenaAreas[row] == found) rows.Add(row);
-            area = found;
+                if (arenaAreas[row] == area) rows.Add(row);
             return true;
         }
 
