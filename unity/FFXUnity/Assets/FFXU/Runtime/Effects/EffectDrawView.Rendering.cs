@@ -117,6 +117,14 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new(128);
         private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _parts = new(256);
         private readonly HashSet<string> _shownIds = new(128), _shownTextures = new(64);
+        // Lane B527: effect textures of the capture being shown (or incoming) that have not landed yet, so a room's
+        // first frames are not drawn without them (the water flash). Populated by Build for every textured draw whose
+        // material could not be made, and by PrefetchIncoming for the incoming room before it is revealed.
+        private readonly HashSet<string> _missingTextures = new(32);
+        private readonly List<string> _landedScratch = new(32);
+        private string _prefetchLevel = "";
+        private uint _prefetchUpdate = uint.MaxValue;
+        private bool _prefetchSaw;
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
         private readonly Mesh _mesh = new Mesh { name = "FFX FXDR" };
         private int[] _indices = new int[InitialIndices];
@@ -259,7 +267,7 @@ namespace FFXU.Runtime.Effects
                 // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
                 _waitingRestore = true;
                 _seen = -1;
-                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); _missingTextures.Clear();
                 Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
                 ReleaseRwtt(clearState: true);
@@ -461,7 +469,7 @@ namespace FFXU.Runtime.Effects
 
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
-            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); _missingTextures.Clear();
             Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length); _pending = false;
             UnderwaterDraws = 0; ListedUnderwaterDraws = 0; // lane R8/B93
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
@@ -536,7 +544,15 @@ namespace FFXU.Runtime.Effects
                 probe = BenchProbe.Begin();
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
                 BenchProbe.End("fx.build-material", probe);
-                if (!material) { used = first; continue; }
+                if (!material)
+                {
+                    // Lane B527: name the texture this draw is waiting on, so the first-frames check (and the reveal
+                    // gate before it) can see the draw is missing rather than the capture simply having no water.
+                    if (textureKey.Length != 0 && textureKey != "NoTexture" && textureKey != VideoTextureName
+                        && textureKey != RwttTextureName && !fb)
+                        _missingTextures.Add(textureKey);
+                    used = first; continue;
+                }
                 if (rwttDraw) hasRwttDraw = true;
                 if (state.IsDepthClear) HasDepthClear[d.Pass] = true;
                 if (fb || state.NeedsScreenCopy) { NeedsCopy[d.Pass] = true; if (fb) NoteFrameBuffer(Capture, d); }
@@ -1063,6 +1079,111 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal void RequestRebuild() => _pending = true;
         internal bool PendingRebuildForTest => _pending;
+
+        /// <summary>
+        /// Lane B527, for the checks and the reveal gate: the effect textures the shown (or incoming) capture still
+        /// needs. That is every texture a textured draw of this capture was left out for — asked for but not landed,
+        /// still in its retry gap, or never asked for at all because the ticks that would ask run only once the room
+        /// is shown (the first-frames flash: the water draws pop in about a second after the room appears). A capture
+        /// drawn while any of its textures is listed here shows those draws late.
+        /// </summary>
+        internal System.Collections.Generic.List<string> PendingTextureLoads()
+        {
+            var names = new System.Collections.Generic.List<string>(_missingTextures.Count + _loads.Count);
+            foreach (var t in _missingTextures) names.Add(t);
+            foreach (var kv in _loads)
+            {
+                if (kv.Value.Work != null && !kv.Value.Work.IsCompleted && !names.Contains(kv.Key)) names.Add(kv.Key);
+            }
+            names.Sort(StringComparer.Ordinal);
+            return names;
+        }
+
+        /// <summary>Lane B527: whether this effect texture has landed (built and drawn with already counts).</summary>
+        internal bool HasTexture(string name) => _textures.ContainsKey(name);
+
+        /// <summary>Lane B527: an unresolved texture of the shown capture, for prefetch/retry (null when none).</summary>
+        internal string NextMissingTexture()
+        {
+            foreach (var t in _missingTextures) return t;
+            return null;
+        }
+
+        /// <summary>
+        /// Lane B527: start (or keep probing) the load of one effect texture through <see cref="MaterialFor"/>, so a
+        /// load is in flight even when no capture of the room is being built yet. Returns true once it has landed.
+        /// </summary>
+        internal bool EnsureTexture(string name, uint update, TextureFetcher fetch)
+        {
+            if (string.IsNullOrEmpty(name) || _textures.ContainsKey(name)) return true;
+            // A bare lookup with the default look: MaterialFor builds the fetched pixels into _textures, so asking
+            // here lands the texture itself rather than only once the capture is built after the reveal.
+            MaterialFor(name, default(Look), false, update, fetch);
+            return _textures.ContainsKey(name);
+        }
+
+        /// <summary>
+        /// Lane B527: while a new room is being held before its reveal, read its first effect capture once and ask
+        /// for its textures, so they load behind the hold instead of after it (the water flash a second after the
+        /// room appears). Only the texture names of that first capture are taken; nothing is drawn or built from it,
+        /// and once the room is shown the normal tick takes over (its first build then finds the textures landed, or
+        /// names whatever is still missing). Repeated calls for the same capture only probe the missing ones.
+        /// </summary>
+        internal void PrefetchIncoming(FfxGame game, Snapshot state, TextureFetcher fetch)
+        {
+            if (game == null || state == null) return;
+            var level = state.World.Level;
+            uint update = (uint)state.Update;
+            if (_prefetchLevel == level && _prefetchUpdate == update && _prefetchSaw)
+            {
+                // keep the loads of this capture going without re-reading it
+                _landedScratch.Clear();
+                foreach (var t in _missingTextures)
+                    if (EnsureTexture(t, update, fetch)) _landedScratch.Add(t);
+                foreach (var t in _landedScratch) _missingTextures.Remove(t);
+                return;
+            }
+            if (!ReadCapture(game, update) || Capture.Update != update && Capture.Draws.Count == 0)
+            {
+                // nothing decoded yet for this room: try again next frame
+                _prefetchLevel = level; _prefetchUpdate = update; _prefetchSaw = false;
+                return;
+            }
+            _prefetchLevel = level; _prefetchUpdate = update; _prefetchSaw = true;
+            foreach (var d in Capture.Draws)
+            {
+                if (d.Pass > PassAfterPost || d.Texture == null) continue;
+                var st = LookOf(d, Capture.Blends);
+                if (!st.Textured || st.Mask == 0 && !st.Write) continue;
+                string t = d.Texture;
+                if (t.Length == 0 || t == "NoTexture" || t == VideoTextureName || t == RwttTextureName || IsFrameBuffer(t)) continue;
+                if (_textures.ContainsKey(t)) continue;
+                EnsureTexture(t, update, fetch);
+                if (!_textures.ContainsKey(t)) _missingTextures.Add(t);
+            }
+        }
+
+        /// <summary>
+        /// Lane B527: the incoming room's first capture has been read and its textures asked for (see
+        /// <see cref="PrefetchIncoming"/>); the reveal still waits while any of them is missing.
+        /// </summary>
+        internal bool IncomingNeedsTextures(string level)
+        {
+            if (_prefetchLevel != level) return false;
+            // landed since: consume completed loads into _textures so the gate opens on the same frame they land
+            _landedScratch.Clear();
+            foreach (var t in _missingTextures)
+                if (_loads.TryGetValue(t, out var load) && load.Work != null && load.Work.IsCompleted)
+                {
+                    // MaterialFor builds the texture (and drops the missing name on the next Build); probing the
+                    // completed load here keeps this count honest without building a whole capture.
+                    var r = load.Work.IsCompletedSuccessfully ? load.Work.Result : null;
+                    if (r != null && r.width > 0 && r.height > 0 && r.Pixels.LongLength == 4L * r.width * r.height)
+                        _landedScratch.Add(t);
+                }
+            foreach (var t in _landedScratch) _missingTextures.Remove(t);
+            return _missingTextures.Count > 0;
+        }
         internal int BuiltIndicesForTest => _usedIndices;
 
         /// <summary>Review (B197), for EditMode tests: runs Build on Capture with synthetic owners and a dummy texture.</summary>
