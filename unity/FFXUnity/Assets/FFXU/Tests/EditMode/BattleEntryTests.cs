@@ -51,7 +51,7 @@ namespace FFXU.Tests
             Assert.That(e.Decode(GameFrame(lines: new[] { Line0 })), Is.True);
             Assert.That((e.Update, e.Battle, e.Part, e.EffectId, e.Draws, e.Hold), Is.EqualTo((38u, 4u, 1, 0xa00u, 1u, false)), "the story entry, part 1, effect 0xa00");
             Assert.That((e.ColourR, e.ColourG, e.ColourB), Is.EqualTo((-128, -128, -128)), "the game's signed 0x80");
-            Assert.That(((int)e.Colour.r, (int)e.Colour.g, (int)e.Colour.b, (int)e.Colour.a), Is.EqualTo((128, 128, 128, 255)), "the game writes its 0x80 as an unsigned colour byte");
+            Assert.That(((int)e.Colour.r, (int)e.Colour.g, (int)e.Colour.b, (int)e.Colour.a), Is.EqualTo((255, 255, 255, 255)), "the PS2's fixed point: the game's 0x80 is its 1.0, white");
             Assert.That(new Vector4(e.Radial.r, e.Radial.g, e.Radial.b, e.Radial.a), Is.EqualTo(new Vector4(0.5019608f, 0.5019608f, 0.5019608f, 1f)).Using(Vector4ComparerWithEqualsOperator.Instance));
             Assert.That((e.Far, e.Near), Is.EqualTo((0.125f, 1f)));
             Assert.That(e.Drawn, Is.True);
@@ -204,9 +204,9 @@ namespace FFXU.Tests
             Assert.That(Vector3.Distance(pos[0], pos[1]), Is.EqualTo(3.75f).Within(1e-3));
             Assert.That(Vector2.Dot((pos[1] - pos[0]).normalized, (pos[3] - pos[0]).normalized), Is.EqualTo(0f).Within(1e-4));
             // the game's grey, as bright as its two vertices: fade byte 64 of 128, times the depths 128 and 16 of 128
-            Assert.That(((int)col[0].r, (int)col[0].g, (int)col[0].b, (int)col[0].a), Is.EqualTo((128, 128, 128, 128)));
-            Assert.That(((int)col[1].r, (int)col[1].g, (int)col[1].b, (int)col[1].a), Is.EqualTo((128, 128, 128, 128)));
-            Assert.That(((int)col[2].r, (int)col[2].g, (int)col[2].b, (int)col[2].a), Is.EqualTo((128, 128, 128, 16)));
+            Assert.That(((int)col[0].r, (int)col[0].g, (int)col[0].b, (int)col[0].a), Is.EqualTo((255, 255, 255, 128)));
+            Assert.That(((int)col[1].r, (int)col[1].g, (int)col[1].b, (int)col[1].a), Is.EqualTo((255, 255, 255, 128)));
+            Assert.That(((int)col[2].r, (int)col[2].g, (int)col[2].b, (int)col[2].a), Is.EqualTo((255, 255, 255, 16)));
             Assert.That(uv[0], Is.EqualTo(new Vector2(-1f, 0f)).Using(Vector2ComparerWithEqualsOperator.Instance));
             Assert.That(uv[2], Is.EqualTo(new Vector2(1f, 1f)).Using(Vector2ComparerWithEqualsOperator.Instance));
             // Remastered: a thin line, stretched over a wide window

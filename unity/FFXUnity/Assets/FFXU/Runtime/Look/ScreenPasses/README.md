@@ -140,7 +140,9 @@ A battle whose party already stands where the fight starts (the encounter kind t
 (`g_BtlReadHold` `0x0112ca64`), asks for the radial blur (`graphicActivateRadialBlur` `0x00639140`: in the HD game
 the `BlurEffect`) and makes 0x740 two-vertex lines from the screen's middle to its border, 1/512 apart round the ring;
 `opus_encount5_draw` (`0x007f8e80`) draws them every update, each from its start to its end moved back by its fade,
-with its fade byte as brightness. The HD `BlurEffect` (`BlurEffect_update` `0x006c3d40`, time +0.098 an update) blends
+with its fade byte as brightness. The packet blends as the PS2's `ALPHA` has it (`0x64a21a00`: the line's colour by its
+alpha over the picture, never added: 0x740 lines over one pixel would white it out), and its vertex bytes are the PS2's
+fixed point (`0x80` its 1.0: white). The HD `BlurEffect` (`BlurEffect_update` `0x006c3d40`, time +0.098 an update) blends
 two accumulators with weights capped at 0.99 and resamples them zoomed about the middle; from its time 5 to 9 its
 composite (`OutputScale` w = 1 - (t - 5) x 0.25) gives the picture back. Its shaders are not in the dump: FFXU's
 `FFXUBattleEntry.shader` is the model its state implies (a zoom blur with a memory), not a translation.
