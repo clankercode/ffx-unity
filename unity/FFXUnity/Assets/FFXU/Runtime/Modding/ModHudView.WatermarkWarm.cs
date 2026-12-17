@@ -374,4 +374,24 @@ namespace FFXU.Modding
             catch (ArgumentException) { return default; }
         }
     }
+
+    /// <summary>
+    /// Lane B494: says when a watermark's label may be prepared.
+    /// </summary>
+    public sealed class WatermarkPrepareGate
+    {
+        public const int QuietFrames = 3;
+        public const double QuietFrameMs = 20.0;
+        public const int PatienceFrames = 90;
+
+        public int Waited => 0;
+
+        public void Note(double frameMs) { }
+
+        public void Arm() { }
+
+        public void Disarm() { }
+
+        public bool Open => true;
+    }
 }

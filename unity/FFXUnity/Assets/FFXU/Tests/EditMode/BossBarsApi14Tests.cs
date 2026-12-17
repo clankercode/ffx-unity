@@ -2423,6 +2423,58 @@ ffxu.draw.text('wm', { group = 'g', text = 'Final Form', font = 'cinzel', size =
             view.Dispose();
         }
 
+        // Lane B494: a preparation's frame is its label's first blurred draw, some 10 ms however quiet the frame, and
+        // the first frames of a battle are long for the game's own reasons (35-57 ms measured without a preparation),
+        // so it waits for quiet frames: the last three each at most 20 ms. A game that never gets that quiet is not
+        // kept waiting for ever, and a second watermark waits afresh.
+        [Test]
+        public void WatermarkPrepareWaitsForQuietFramesButNotForever()
+        {
+            Assert.That(WatermarkPrepareGate.QuietFrames, Is.EqualTo(3));
+            var gate = new WatermarkPrepareGate();
+            gate.Note(35.3);
+            Assert.That(gate.Open, Is.False, "one frame is not enough to tell");
+            gate.Note(14.2);
+            Assert.That(gate.Open, Is.False, "two neither");
+            gate.Note(5.2);
+            Assert.That(gate.Open, Is.False, "the long frame is still among the last three");
+            gate.Arm(); // a watermark is warm and its label is ready
+            Assert.That(gate.Waited, Is.EqualTo(0), "it has not waited a frame yet");
+            gate.Note(12.1);
+            Assert.That(gate.Open, Is.True, "the last three frames were 14.2, 5.2 and 12.1 ms");
+            Assert.That(gate.Waited, Is.EqualTo(1));
+
+            // At 60 Hz with vsync every frame is 16.7 ms: quiet.
+            var vsync = new WatermarkPrepareGate();
+            for (int i = 0; i < WatermarkPrepareGate.QuietFrames; i++) vsync.Note(16.7);
+            Assert.That(vsync.Open, Is.True);
+            vsync.Note(20.0);
+            Assert.That(vsync.Open, Is.True, "at most 20 ms is quiet");
+            vsync.Note(20.1);
+            Assert.That(vsync.Open, Is.False, "20.1 ms is not");
+
+            // A slow game (30 fps) is never quiet: after its patience the label is prepared all the same.
+            var slow = new WatermarkPrepareGate();
+            slow.Arm();
+            for (int i = 0; i < WatermarkPrepareGate.PatienceFrames; i++)
+            {
+                Assert.That(slow.Open, Is.False, $"still waiting on frame {i}");
+                slow.Note(33.3);
+            }
+            Assert.That(slow.Open, Is.True, "the patience is " + WatermarkPrepareGate.PatienceFrames + " frames");
+            Assert.That(slow.Waited, Is.EqualTo(WatermarkPrepareGate.PatienceFrames));
+
+            // The next watermark waits afresh.
+            slow.Disarm();
+            Assert.That(slow.Waited, Is.EqualTo(0));
+            Assert.That(slow.Open, Is.False, "the game is still slow");
+            slow.Arm();
+            for (int i = 0; i < WatermarkPrepareGate.PatienceFrames - 1; i++) slow.Note(33.3);
+            Assert.That(slow.Open, Is.False);
+            slow.Note(33.3);
+            Assert.That(slow.Open, Is.True);
+        }
+
         [Test]
         public void UnderLayerPooledLabelRefreshesFillAndRingMetricsWhenSwitchingBetweenWatermarkAndNormal()
         {
