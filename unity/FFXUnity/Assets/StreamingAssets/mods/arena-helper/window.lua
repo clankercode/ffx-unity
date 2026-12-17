@@ -3,10 +3,12 @@
 --
 --   Regions   the thirteen Area Conquest areas (2..14): each card is the area's name with its
 --             captured/total count (the game's own rule, ffxu.area_progress: fiends caught at least
---             once over the fiends it has). The region the room lies in sorts first and is marked; an
---             area with no fiend caught yet carries a "0" flag; an area whose every fiend is caught is
---             dimmed. Picking a card lists that area's fiends with captures/arena-max (full at the max
---             dimmed); picking it again folds the list away (the pick stays marked).
+--             once over the fiends it has). The region the room lies in sorts first and is marked,
+--             and until the player picks a card in this visit it is also picked and unfolded, so
+--             the room's fiends are there with no click (lane B535; the pick follows the room).
+--             An area with no fiend caught yet carries a "0" flag; an area whose every fiend is
+--             caught is dimmed. Picking a card lists that area's fiends with captures/arena-max
+--             (full at the max dimmed); picking it again folds the list away (the pick stays marked).
 --   Species   the Species Conquest fights (the arena list's area-101 rows): the game names these by
 --             their fiends' monster names, each card with its win flag (a created fiend's capture byte
 --             is a 0/1 unlock; won fights dim, un-won ones carry a "0" flag). The species categories
@@ -39,6 +41,12 @@ local shown = ffxu.settings.window == true
 local tab = "regions"
 local sel = 0
 local open = false
+-- Lane B535: until the player picks a card in this visit, the Regions tab opens with the current
+-- room's region picked and unfolded (its fiends and capture counts zero clicks away — the room's
+-- fiend list was the old capture-helper Region window's job), and the pick follows the room when
+-- it changes. Any card pick ends the following for this visit; closing and reopening the window
+-- (its setting off and on again) starts following anew.
+local follow = true
 -- What the window shows now (the diff key): nil while it is closed.
 local drawn
 
@@ -163,6 +171,16 @@ local function draw()
   local s = ffxu.state
   if not shown or not s.arena.known then hide() return end
 
+  -- Lane B535: while following, the Regions tab's pick is the room's region, unfolded; a known
+  -- room with no region (a town) picks nothing. Other tabs keep their own picks untouched.
+  -- A room whose region is still unread picks nothing either (review): after a room change the
+  -- previous room's region must not stay claimed as "here" while the new room's read is in flight.
+  if follow and tab == "regions" then
+    local r = s.arena_region
+    if r ~= nil and r.known and r.area > 0 then sel, open = r.area, true
+    else sel, open = 0, false end
+  end
+
   local cards, order
   if tab == "species" then
     cards, order = species_cards(s)
@@ -182,10 +200,13 @@ local function draw()
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = 220, selected = picked,
+    { "cards", cards, id = "list", max_height = 90, selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
+        -- A Species fight pick is a leaf of that tab, not a Regions pick: it does not end the
+        -- room following (review). Any other card pick does (lane B535).
+        if tab == "regions" or tab == "creations" then follow = false end
         if tab == "species" then sel = id draw() return end -- fight cards are leaves
         if id == sel then open = not open else sel = id open = true end
         draw()
@@ -220,7 +241,7 @@ local function draw()
   drawn = key
 
   ffxu.ui.window(ID, {
-    title = TITLE, anchor = "top_right", y = 56, width = 260, height = 320,
+    title = TITLE, anchor = "top_right", y = 56, width = 260, height = 420,
     show = "field", avoid_hud = true,
     draggable = true, remember = true, closable = true, collapsible = true,
     resizable = true, min_width = 200, min_height = 260, max_width = 520,
@@ -230,9 +251,11 @@ local function draw()
   })
 end
 
--- The setting ("Arena window", in main.lua) turning on or off.
+-- The setting ("Arena window", in main.lua) turning on or off. Turning it on starts a new visit:
+-- the Regions tab follows the room again (lane B535), so a pick from an earlier visit does not stick.
 local function set(value)
   shown = value == true
+  if shown then follow = true end
   draw()
 end
 
