@@ -260,10 +260,15 @@ namespace FFXU.Modding
             if (clearToast < 0) { Finish(false, "the edit view has no Clear button for the refusal toast"); yield break; }
             lua.Click(win, clearToast);
             // The Clear cheat edit is queued; its refusal answer ("ability slot N empty") and toast land a few
-            // frames later, so wait for the mod's last-toast text instead of a fixed frame count.
+            // frames later, so wait for the mod's last-toast text instead of a fixed frame count. The feed's
+            // newest row then rises over 0.18 s (PickupFeed.SlideIn: alpha from 0 and the slot's height with
+            // it), so hold past the rise before the still — earlier the row was caught transparent with a
+            // zero-height slot and the shot showed only the previous toast.
             yield return Wait(() => lua.ToastWhole(ModId).Contains("empty"), 6.0);
             if (!lua.ToastWhole(ModId).Contains("empty"))
             { Finish(false, $"the Clear refusal toast never arrived (last toast: '{lua.ToastWhole(ModId)}')"); yield break; }
+            double roseAt = Time.realtimeSinceStartupAsDouble;
+            yield return Wait(() => Time.realtimeSinceStartupAsDouble - roseAt >= 0.30, 2.0);
             yield return Shot("04d-refusal-toast");
 
             // 6. Candidates: the game's valid weapon abilities that are not already worn, the stat ones (+, %) first;
