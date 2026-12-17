@@ -3167,6 +3167,85 @@ Build: the first build with B504. Win a battle (Remastered, then Classic): the r
 are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
 auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
 
+### 452. B513 face-shadow-stripes: no diagonal stripes on faces in Remastered
+Build: the first build with B513. Remastered, ambient occlusion on (the default). Replay the cutscene you reported
+(close-ups of faces) and look at cheeks and foreheads: the fine diagonal stripes that moved with the camera are gone.
+Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
+exact shot.
+
+### 453. B502 aeon-ko-body: a KO'd member's body during a summon
+Build: the first build with B502. In a battle, let a party member be KO'd (body on the floor), then summon an aeon:
+the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
+leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
+through the whole aeon fight (a design choice, not what the game does).
+Result (the owner, 2026-12-17): keep the body on the field through the aeon fight and let it react (Yuna's
+summon run kicks it, the aeon's landing and big attacks push it). Superseded by B519 ko-body-stays.
+
+### 454. B505 slider-control: every Settings slider is easier to use
+Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
+and the value jumps there, then drag; the knob is bigger and easier to grab, the bar is half its height with the
+filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
+(clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
+type into the field, not apply it.
+
+### 455. B517 soundtrack-toggle: switch Arranged / Original soundtrack from Settings
+Build: the first build with B517. Settings › Audio has a new row "Soundtrack: Arranged / Original" (the game's own
+config setting; it belongs to the save). Switch it in the field and mid-battle: the playing track stops and restarts on
+the other bank, as the game's own config menu does. Step it several times quickly: it settles on your last choice. On
+the title screen, opening, loading screens and movies the row is greyed with the reason.
+
+### 456. B508 sphere-autofill: Auto-fill on the Sphere Grid
+Build: the first build with B508. On the Sphere Grid, press Auto-fill (or G): a preview shows the route, the nodes it
+will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master, Clear, Return, Friend, Teleport, Warp,
+empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
+locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
+notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
+(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+
+### 457. B516 magic-urn-helper: which Magic Urn is right
+Build: the first build with B516. A cheat mod, off by default: enable "Magic Urn helper" in Settings › Mods (with
+"Allow cheat mods" on). In the Cavern of the Stolen Fayth Magic Urn fights, a gold RIGHT badge sits over the one urn
+that is not the trap; hitting it uses it up (the badge clears, or moves to the next copy when the real urn was the
+trap). Nothing shows in other battles (Evrae included). Please try a few urn fights and tell us if the badge was ever
+over the wrong urn, or if a Wrong! came from an urn that had the badge.
+
+### 458. B497 free-cam-keys: F toggles the free camera, P pauses
+Build: the first build with B497. In the field, press F: the free camera turns on and the game holds (as the
+operations menu's Free does); press P to let the game run and P again to hold it (a toast with the P key shows while
+held); F again goes back to the game's camera. In a battle (Settings › Battle camera controls on), F turns the
+battle's free camera on without pausing the battle: mouse and WASD/QE move it, a toast shows the F key while the
+controls are on, F again gives the menus back. Tell us if anything reached the game that shouldn't have (cursor moving
+in a menu while you flew the camera).
+
+### 459. B494 watermark-font-prewarm: no hitch when FINAL FORM first shows
+Build: the first build with B494. With boss bars on, fight a boss to its final form: the FINAL FORM watermark should
+appear without a stutter (the first frames used to take 18-33 ms; now about 7-14 ms).
+
+### 460. B518 save-editor-5: blitzball players in the Save Editor
+Build: the first build with B518. With cheats on, open Save Editor › **Blitzball: Players & Techs** on a save of yours.
+Pick a team and a player; raise the level (the slot count follows 3/7/12/20/30), learn a tech and equip it; save,
+reload and check it all stayed. Click a card right after picking another player or slot tab: the edit goes to the
+player and slot the card was showing. During a blitzball game every edit is refused with a toast.
+
+### 461. B404 macalania-flora: Macalania's own flora
+Build: the first build with B404, Remastered. In Macalania Woods (mcfr00 at your usual view, mcfr03) the vines are
+replaced by crystal leaves, sprays, flowers, shards and motes cut from the room's own crystal textures, with a soft
+glow, plus thin crystal strands. Look for pieces that blend into the room's crystal and blue light, with no black
+specks at their edges. Kilika (klyt01) looks as before. Baaj underwater and Moonflow are not done yet.
+
+### 462. B507 x2-yuna: FFX-2 Yuna's crown, skirt and hair tail
+Build: the first build with B507. Walk Yuna in any room with the FFX-2 (Gunner) model on. Her crown is smooth with no
+lump; her skirt and rope stay outside her legs when walking, seen from the side and from behind; standing still, the
+hair tail hangs centred and never jumps to the other shoulder. Also walk Auron and Lulu with the walk-model mod:
+Auron's coat tail should not flick; Lulu's belts may still poke a little on Tidus's walk (known follow-up).
+
+### 463. B514 walk-model-yuna: Yuna (or anyone) as the walking model moves like herself
+Build: the first build with B514. Pick Yuna (also try Auron or Lulu) as the walking model and walk in a 3D room and a
+rebuilt 2D room. She uses her own walk, run and turn moves (Rikku turns with the leader's turns); her hair moves;
+skirts and belts trail back a little when running and settle when she stops; in 2D rooms her legs no longer show
+through the painted floor. Feet stay on the floor and characters on upper or lower levels are still drawn. Hair
+moves only on models that have hair. With the FFX-2 model on, watch her skirt while running too.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
