@@ -10,7 +10,7 @@ namespace FFXU.Runtime.UI
     /// <summary>
     /// One line: the name, a semi-logarithmic slider over <see cref="SubtitleScale.ToPosition"/> (50%-200%, 100% at
     /// the exact middle), a Reset button (returns to the default, <see cref="SubtitleScale.Default"/>), and the value
-    /// label. Left/Right, the pad, the mouse wheel and dragging step <see cref="SubtitleScale.Stops"/> and apply live at
+    /// label. Left/Right, the pad and dragging step <see cref="SubtitleScale.Stops"/> and apply live at
     /// once; Confirm (Enter/pad A) resets to the default too. A click anywhere on the track sets the value there and
     /// starts a drag; Ctrl+click (or a click on the value) opens the value field, and Enter applies the typed percent
     /// (snapped to a stop) live at once. When <c>--subtitle-scale</c> pins the run, the row is greyed and read-only and
@@ -65,13 +65,7 @@ namespace FFXU.Runtime.UI
             _value.AddToClassList("pc-audio-value");
             Root.Add(_value);
             _slider.BindValueLabel(_value);
-            Root.RegisterCallback<WheelEvent>(e =>
-            {
-                int d = PcMenuAudioRow.WheelStep(e.delta.y);
-                if (d == 0) return;
-                Step(d);
-                e.StopPropagation();
-            });
+            // Lane B526: no wheel handler — the wheel scrolls the page, never the slider.
             if (_pinned)
             {
                 Root.AddToClassList("pc-binding-fixed");
@@ -84,7 +78,7 @@ namespace FFXU.Runtime.UI
             Refresh();
         }
 
-        /// <summary>Left/Right on keyboard/pad or mouse wheel: next stop, applied live. Confirm (0) resets to the default.</summary>
+        /// <summary>Left/Right on keyboard/pad: next stop, applied live. Confirm (0) resets to the default.</summary>
         internal void Step(int direction)
         {
             if (_pinned) return;
