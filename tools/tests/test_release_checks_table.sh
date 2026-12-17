@@ -82,6 +82,9 @@ open_lines() {   # <cold menu_ms> <warm menu_ms> <cold gate> <warm gate>
             failedword)
                 echo 'ffx selftest save-editor-attributes: FAILED at step 3 (trying again)'
                 echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
+            failedword_fail)
+                echo 'ffx selftest save-editor-attributes: FAILED at step 3 (trying again)'
+                echo 'ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)'; code=1 ;;
             *) echo 'ffx selftest save-editor-attributes: PASS (Strength 55, attributes window, saved and reloaded)' ;;
         esac
     else
@@ -297,6 +300,14 @@ run save-editor "$save_host" failedword pass
 [[ $state == 'PASS|' ]] || fail "case 5 (failed word): state is '$state', want PASS|"
 grep -q -F -- 'ffx selftest save-editor-attributes: PASS (Strength 55' <<< "$summary" || fail "case 5 (failed word): the PASS line is in the summary"
 [[ $summary != *'FAILED at step 3'* ]] || fail "case 5 (failed word): a FAILED detail line is not a result line"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor ffx selftest save-editor-attributes: PASS (' <<< "$table" || fail "case 5 (failed word): the table shows the PASS line"
+[[ $table != *'FAILED at step 3'* ]] || fail "case 5 (failed word): a FAILED detail line is not the table's result line"
+run save-editor "$save_host" failedword_fail pass
+[[ $status != 0 && $state == 'FAIL|' ]] || fail "case 5 (failed word, then FAIL): rc $status, state '$state', want a failure and FAIL|"
+table "save-editor|$save_host|$save_args"
+grep -q -F -- '   save-editor ffx selftest save-editor-attributes: FAIL (base Strength 15, want 55)' <<< "$table" \
+    || fail "case 5 (failed word, then FAIL): the table shows the real FAIL line"
 # the standard form too, on check_has_verdict alone: <line> <word> prints yes when the log holds that verdict
 odd=$tmp/odd.log
 verdict() { printf '%s\n' "$1" > "$odd"; check_has_verdict "$odd" "$2" && echo yes || echo no; }
