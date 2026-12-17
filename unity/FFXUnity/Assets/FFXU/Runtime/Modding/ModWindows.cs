@@ -531,6 +531,8 @@ namespace FFXU.Modding
             var layer = w.Full ? _full : _safe;
             if (layer == null) return;
             const float margin = 16f;
+            // review B526: a minimap the player turned off is not coming back: no place to remember
+            if (Runtime.RoomMap.MapView.MinimapSettingOff) v.HasUnderMinimapMemory = false;
             // Lane B526: no minimap this frame → the last place it gave (never a jump to top-left after placement)
             float x = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.x : margin;
             float y = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.y : margin;
