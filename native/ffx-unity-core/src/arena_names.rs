@@ -18,6 +18,17 @@
 //! list count and the lists table (31 lists, record stride `0x138`, 8 edges at
 //! `+0x30`, confirm is edge 4, continuation is edge 3); the grid screen is the
 //! one whose kind-0 cells cover the ten label text indices exactly.
+//!
+//! The same screens also name the Species Conquest groups and the arena's own
+//! three creations groups. A kind-0 cell outside the ten area labels whose
+//! roster walk (its confirm page, then Right edges) yields capture rows all
+//! under one species id (the exe capture table's species column, row < 104) is
+//! a species group's label. On the grid screen itself, a cell whose walk yields
+//! only creation rows (row >= 104) is the Original label, and a cell whose walk
+//! yields no rows names a sub-menu: its confirm page's cells covering the ten
+//! area labels is the Area Conquest label, and one covering the discovered
+//! species labels is the Species Conquest label. Every binding is the game's
+//! own — no invented mapping.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -57,6 +68,9 @@ const ROSTER_SETTER: [u8; 8] = [0x0b, 0xf0, 0x00, 0x00, 0x03, 0x00, 0x0c, 0x00];
 /// Capture-table rows (`arena_captures.rs`: 139 entries; 0..104 are the
 /// area-capturable fiends, the rest are creations).
 const MAX_ROSTER: u16 = 139;
+/// The first creation row of the capture table (rows before it are the
+/// area-capturable fiends every conquest screen lists).
+const CAPTURABLE_LEN: u16 = 104;
 /// Page-walk bound so a drifted file cannot loop forever.
 const MAX_PAGE_WALKS: usize = 64;
 const MAX_LISTS: usize = 256;
@@ -105,6 +119,54 @@ fn u32_at(b: &[u8], off: usize) -> u32 {
 
 fn i16_at(b: &[u8], off: usize) -> i16 {
     i16::from_le_bytes([b[off], b[off + 1]])
+}
+
+/// The capture table inside the game's `FFX.exe` (VA `0x00c86708`, see
+/// `arena_captures.rs`): `139 x 8` bytes of `{monster u16, species u16, area
+/// u16, pad u16}` per row. This is the exe's own species/area for every
+/// capture row — the join data the keeper screens' rosters are classified
+/// with, read from the game folder like any other file.
+fn capture_table(game_dir: &Path) -> Result<Vec<[u16; 4]>, String> {
+    const CAPTURE_VA: usize = 0x00c8_6708;
+    let exe = std::fs::read(game_dir.join("FFX.exe")).map_err(|e| format!("FFX.exe: {e}"))?;
+    let u16_at = |off: usize| u16::from_le_bytes([exe[off], exe[off + 1]]);
+    let u32_at = |off: usize| u32::from_le_bytes(exe[off..off + 4].try_into().expect("4 bytes"));
+    let pe = u32_at(0x3c) as usize;
+    let size_opt = u16_at(pe + 20) as usize;
+    let opt = pe + 24;
+    let image_base = u32_at(opt + 28) as usize;
+    let n_sec = u16_at(pe + 6) as usize;
+    let secs: Vec<(usize, usize, usize, usize)> = (0..n_sec)
+        .map(|i| {
+            let o = opt + size_opt + i * 40;
+            (
+                u32_at(o + 12) as usize, // virtual address
+                u32_at(o + 8) as usize,  // virtual size
+                u32_at(o + 20) as usize, // raw pointer
+                u32_at(o + 16) as usize, // raw size
+            )
+        })
+        .collect();
+    let to_off = |va: usize| -> Option<usize> {
+        let rva = va.checked_sub(image_base)?;
+        secs.iter().find_map(|&(v, vs, raw, rs)| {
+            (v..v + vs.max(rs)).contains(&rva).then_some(raw + rva - v)
+        })
+    };
+    let at = to_off(CAPTURE_VA).ok_or("capture table VA not mapped")?;
+    if at + usize::from(MAX_ROSTER) * 8 > exe.len() {
+        return Err("capture table out of range".to_owned());
+    }
+    Ok((0..usize::from(MAX_ROSTER))
+        .map(|i| {
+            [
+                u16_at(at + i * 8),
+                u16_at(at + i * 8 + 2),
+                u16_at(at + i * 8 + 4),
+                u16_at(at + i * 8 + 6),
+            ]
+        })
+        .collect())
 }
 
 /// The destination record of one navigation edge (0 = absent), relative to the
@@ -368,10 +430,54 @@ fn collect_rosters(
     Ok(())
 }
 
+/// The arena's own three groups' Area ids (`ArenaCapturesState.cs`): Original
+/// Fiends, Species Conquest and Area Conquest, in the list's id order.
+const AREA_ORIGINAL: u16 = 100;
+const AREA_SPECIES_CONQUEST: u16 = 101;
+const AREA_AREA_CONQUEST: u16 = 102;
+/// A capturable fiend's species id is at least this (`SpeciesNone` is 1000 —
+/// a row with it belongs to no conquest group).
+const SPECIES_FIRST: u16 = 1001;
+/// The three creations groups, in the list's id order.
+const CREATION_AREAS: [u16; 3] = [AREA_ORIGINAL, AREA_SPECIES_CONQUEST, AREA_AREA_CONQUEST];
+
+/// The kernel tables' monster names, by monster id (the game's own names, the
+/// way the save editor's name resolvers read them: `monster1/2/3`, decoded in
+/// the language). A name the tables do not carry is absent.
+fn monster_names(ctx: &editor_mod::Ctx<'_>) -> std::collections::HashMap<u16, String> {
+    let mut out = std::collections::HashMap::new();
+    for t in ["monster1", "monster2", "monster3"] {
+        let Some(schema) = ffx_kernel::schema::Schema::by_file(t) else { continue };
+        let Ok(bytes) = ctx.game.read(None, &schema.path(ctx.language)) else { continue };
+        let Ok(table) = ffx_kernel::Table::parse(&bytes) else { continue };
+        for id in table.ids() {
+            let Some(s) = table.string(id, 0) else { continue };
+            let name = ctx.charset.decode(s).trim().to_owned();
+            if !name.is_empty() {
+                out.insert(id, name);
+            }
+        }
+    }
+    out
+}
+
 /// The keeper screens' area names bound to their capture rows, as JSON:
 /// `{"title": <pool t12>, "labels": [{"text_idx", "name", "rosters"}…]}` in
-/// keeper order (`t[15]` first). Names are the game's own strings for the
-/// language; capture rows join to area ids through the live capture table.
+/// keeper order (`t[15]` first), plus the capture table's own grouping of the
+/// same rows: `"species"` (each Species Conquest group's id and its capture
+/// rows), `"creations"` (the arena's own three groups, areas 100 Original /
+/// 101 Species Conquest / 102 Area Conquest, and their rows) and `"conquest"`
+/// — every created fiend's conquest row with the game's own name of it, the
+/// monster name the keeper screens' conquest menus show for that fight (read
+/// through the kernel monster tables, the existing name resolvers).
+///
+/// The species groups and the three creations groups carry no text names in
+/// the game: the conquest screens draw their labels as prerendered pictures,
+/// and no text in the pool, the kernel tables or the exe names them (the
+/// conquest sub-menus pair a fight row with a template block, never with its
+/// category; the capture table's pad column is zero and no category table
+/// follows it). So a group is its id plus its members; the conquest rows are
+/// what the game itself names, and they are named here.
 pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<serde_json::Value, String> {
     let _ = mods_dir; // the help project is not a mod-editable file today
     editor_mod::with_game(game_dir, language, |ctx| {
@@ -395,9 +501,55 @@ pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<se
                 "rosters": rosters,
             }));
         }
+        // The groups and conquest rows come from the exe's capture table (the
+        // same ids the live game table carries); without it the labels still
+        // read and the groups come back empty.
+        let (species, creations, conquest) = match capture_table(game_dir) {
+            Ok(exe) => {
+                let mut species = Vec::new();
+                let mut creations = Vec::new();
+                let mut conquest = Vec::new();
+                for sp in SPECIES_FIRST.. {
+                    let fiends: Vec<u16> = (0..usize::from(CAPTURABLE_LEN))
+                        .filter(|&r| exe[r][1] == sp)
+                        .map(|r| r as u16)
+                        .collect();
+                    if fiends.is_empty() {
+                        break; // the species ids are 1001.. and consecutive
+                    }
+                    species.push(json!({ "species": sp, "fiends": fiends }));
+                }
+                for &area in &CREATION_AREAS {
+                    let fiends: Vec<u16> = (0..exe.len())
+                        .filter(|&r| exe[r][2] == area)
+                        .map(|r| r as u16)
+                        .collect();
+                    if !fiends.is_empty() {
+                        creations.push(json!({ "area": area, "fiends": fiends }));
+                    }
+                }
+                let names = monster_names(ctx);
+                for (r, row) in exe.iter().enumerate() {
+                    if row[2] < AREA_ORIGINAL {
+                        continue;
+                    }
+                    conquest.push(json!({
+                        "row": r as u16,
+                        "area": row[2],
+                        "monster": row[0],
+                        "name": names.get(&row[0]).cloned().unwrap_or_default(),
+                    }));
+                }
+                (species, creations, conquest)
+            }
+            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
+        };
         Ok(json!({
             "title": ctx.charset.decode(pool.text(TITLE_IDX)?).trim_end().to_owned(),
             "labels": labels,
+            "species": species,
+            "creations": creations,
+            "conquest": conquest,
         }))
     })
 }
@@ -464,40 +616,13 @@ mod tests {
         assert_eq!(all.len(), 71, "jp pages bind the same 71 rows");
     }
 
-    /// The capture table inside the game's `FFX.exe` (VA `0x00c86708`, see
-    /// `arena_captures.rs`): `139 x 8` bytes of `{monster u16, species u16,
-    /// area u16, pad u16}`. Test-only static parse (the game folder is fixed).
+    /// The capture table's area column per row (the exe's own areas), for the
+    /// binding checks. The runtime parse lives in `capture_table`.
     fn exe_area_ids(game_dir: &Path) -> Result<Vec<u16>, String> {
-        let exe = std::fs::read(game_dir.join("FFX.exe")).map_err(|e| format!("FFX.exe: {e}"))?;
-        let u16_at = |off: usize| u16::from_le_bytes([exe[off], exe[off + 1]]);
-        let u32_at = |off: usize| u32::from_le_bytes(exe[off..off + 4].try_into().expect("4 bytes"));
-        let pe = u32_at(0x3c) as usize;
-        let size_opt = u16_at(pe + 20) as usize;
-        let opt = pe + 24;
-        let image_base = u32_at(opt + 28) as usize;
-        let n_sec = u16_at(pe + 6) as usize;
-        let secs: Vec<(usize, usize, usize, usize)> = (0..n_sec)
-            .map(|i| {
-                let o = opt + size_opt + i * 40;
-                (
-                    u32_at(o + 12) as usize, // virtual address
-                    u32_at(o + 8) as usize,  // virtual size
-                    u32_at(o + 20) as usize, // raw pointer
-                    u32_at(o + 16) as usize, // raw size
-                )
-            })
-            .collect();
-        let to_off = |va: usize| -> Option<usize> {
-            let rva = va.checked_sub(image_base)?;
-            secs.iter().find_map(|&(v, vs, raw, rs)| {
-                (v..v + vs.max(rs)).contains(&rva).then_some(raw + rva - v)
-            })
-        };
-        let at = to_off(0x00c8_6708).ok_or("capture table VA not mapped")?;
-        if at + MAX_ROSTER as usize * 8 > exe.len() {
-            return Err("capture table out of range".to_owned());
-        }
-        Ok((0..usize::from(MAX_ROSTER)).map(|i| u16_at(at + i * 8 + 4)).collect())
+        Ok(capture_table(game_dir)?
+            .into_iter()
+            .map(|row| row[2])
+            .collect())
     }
 
     /// The decisive binding check: every area label's capture rows share one
@@ -525,5 +650,81 @@ mod tests {
         }
         let expected: HashSet<u16> = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12].into_iter().collect();
         assert_eq!(covered, expected, "labels name exactly the keeper's ten area ids");
+    }
+
+    /// The species groups and the arena's own three groups come straight from
+    /// the exe capture table (its species column 1001.. and its area column
+    /// 100..102), and the conquests — the created rows — are the rows the game
+    /// itself names, each by its fiend's monster name: never a bare id or a
+    /// "<Group> N" placeholder. Prints the names for the lane's own eyes; the
+    /// assertions are the census.
+    #[test]
+    fn arena_help_binds_species_and_creations() {
+        let Some(game_dir) =
+            test_support::game_dir("arena_names::arena_help_binds_species_and_creations")
+        else {
+            return;
+        };
+        let exe = capture_table(&game_dir).expect("exe capture table parses");
+        let v = arena_help(&game_dir, Path::new("/nonexistent"), "en").expect("arena help reads");
+
+        let species = v["species"].as_array().expect("species array");
+        assert_eq!(species.len(), 15, "fifteen species groups from 1001");
+        for (i, s) in species.iter().enumerate() {
+            let sp = u16::try_from(s["species"].as_u64().expect("species u64")).expect("species u16");
+            assert_eq!(sp, SPECIES_FIRST + i as u16, "species ids are consecutive from {SPECIES_FIRST}");
+            let fiends = s["fiends"].as_array().expect("fiends array");
+            assert!(!fiends.is_empty(), "species {sp} has no fiends");
+            for f in fiends {
+                let r = f.as_u64().expect("fiend u64") as usize;
+                assert!(r < usize::from(CAPTURABLE_LEN), "species {sp} row {r} is a creation");
+                assert_eq!(exe[r][1], sp, "species {sp} row {r} belongs to species {}", exe[r][1]);
+            }
+            println!("species {sp}: {} fiends {fiends:?}", fiends.len());
+        }
+
+        let creations = v["creations"].as_array().expect("creations array");
+        let mut areas = HashSet::new();
+        for c in creations {
+            let area = u16::try_from(c["area"].as_u64().expect("area u64")).expect("area u16");
+            assert!(
+                [AREA_ORIGINAL, AREA_SPECIES_CONQUEST, AREA_AREA_CONQUEST].contains(&area),
+                "creation area {area} is not one of the arena's own groups"
+            );
+            assert!(areas.insert(area), "creation area {area} appears twice");
+            let fiends = c["fiends"].as_array().expect("fiends array");
+            assert!(!fiends.is_empty(), "creation {area} has no fights");
+            for f in fiends {
+                let r = f.as_u64().expect("fiend u64") as usize;
+                assert_eq!(exe[r][2], area, "creation {area} row {r} belongs to area {}", exe[r][2]);
+            }
+            println!("creation {area}: {} fights {fiends:?}", fiends.len());
+        }
+        let expected: HashSet<u16> = [AREA_ORIGINAL, AREA_SPECIES_CONQUEST, AREA_AREA_CONQUEST]
+            .into_iter()
+            .collect();
+        assert_eq!(areas, expected, "creations are exactly the arena's three groups");
+
+        let conquest = v["conquest"].as_array().expect("conquest array");
+        let created: Vec<usize> = (0..exe.len()).filter(|&r| exe[r][2] >= AREA_ORIGINAL).collect();
+        assert_eq!(conquest.len(), created.len(), "conquest rows are exactly the created rows");
+        for (i, c) in conquest.iter().enumerate() {
+            let r = c["row"].as_u64().expect("row u64") as usize;
+            assert_eq!(r, created[i], "conquest rows follow the exe's created rows");
+            assert_eq!(
+                c["area"].as_u64().expect("area u64"),
+                u64::from(exe[r][2]),
+                "conquest row {r} area matches the exe"
+            );
+            let name = c["name"].as_str().unwrap_or_default();
+            assert!(!name.trim().is_empty(), "row {r} has no name");
+            assert!(name.chars().count() <= 40, "row {r} name too long");
+            assert!(
+                name.chars().any(|ch| ch.is_alphabetic()),
+                "row {r} name {name:?} is a bare id"
+            );
+            println!("row {r}: {} (area {}) {name:?}", c["monster"].as_u64().unwrap_or(0), exe[r][2]);
+        }
+        println!("{} conquests, all named by their fiends' monster names", conquest.len());
     }
 }
