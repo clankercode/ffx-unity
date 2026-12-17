@@ -3246,6 +3246,51 @@ end)";
             Assert.That(gate.Waited, Is.Zero, "nobody waits on the last frame; the bound is on the age, not the asking count");
         }
 
+        // Item 5, its review: a word that stops asking (drawn for real, or gone) for three frames drops the gate's age,
+        // as B494's fix 2 dropped its count, so the next word waits its own patience; one that asks on and off with
+        // gaps of a frame keeps it.
+        [Test]
+        public void AWordThatStopsAskingForThreeFramesDropsTheGateSAge()
+        {
+            const double slow = 33.3;
+            int patience = WatermarkPrepareGate.PatienceFrames;
+            var gate = new WatermarkPrepareGate();
+            for (int i = 0; i < WatermarkPrepareGate.QuietFrames; i++) gate.Note(slow, waiting: false);
+
+            // A word asks for 60 long frames, then is gone for three: its age goes with it.
+            gate.Arm();
+            for (int i = 0; i < 60; i++) { gate.Note(slow, waiting: true); gate.Arm(); }
+            for (int i = 0; i < 3; i++) gate.Note(slow, waiting: false);
+            // The next word waits from zero: not open before its own 90 frames.
+            gate.Arm();
+            for (int i = 0; i < patience - 1; i++)
+            {
+                gate.Note(slow, waiting: true);
+                Assert.That(gate.Open, Is.False, $"the next word still waits on frame {i} (the last word's 63 were not carried over)");
+                gate.Arm();
+            }
+            gate.Note(slow, waiting: true);
+            Assert.That(gate.Open, Is.True, "open on its own 90th frame");
+            gate.Disarm();
+
+            // Gone for two frames only (it asks on and off): the age is kept, so it opens 28 frames after it asks again
+            // (60 asked + 2 silent + 28), not 90.
+            gate.Arm();
+            for (int i = 0; i < 60; i++) { gate.Note(slow, waiting: true); gate.Arm(); }
+            gate.Note(slow, waiting: false);
+            gate.Note(slow, waiting: false);
+            gate.Arm();
+            int asked = 0;
+            while (!gate.Open)
+            {
+                gate.Note(slow, waiting: true);
+                asked++;
+                Assert.That(asked, Is.LessThan(patience), "not a full patience: the 62 frames before the gap are still counted");
+                gate.Arm();
+            }
+            Assert.That(asked, Is.EqualTo(patience - 62), "60 asked and 2 silent frames were kept: open on the 90th frame since its first ask");
+        }
+
         // Item 6: once a text is warm, the per-frame scan of it stops: a warm text's frame asks for no table lookup.
         // (Asserted through the view's per-text warm flag.)
         [Test]

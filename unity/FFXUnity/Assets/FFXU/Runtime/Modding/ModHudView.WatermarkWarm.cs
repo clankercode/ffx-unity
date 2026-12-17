@@ -464,7 +464,10 @@ namespace FFXU.Modding
     /// 10 ms however quiet the frame is, and the first frames of a battle are long for the game's own reasons (35-57 ms
     /// measured without a preparation), so a preparation waits for quiet frames: the last <see cref="QuietFrames"/>
     /// each at most <see cref="QuietFrameMs"/>. A game that never gets that quiet (a slow one) is not kept waiting
-    /// for ever: after <see cref="PatienceFrames"/> frames the label is prepared all the same.
+    /// for ever: after <see cref="PatienceFrames"/> frames the label is prepared all the same. Frames are rendered
+    /// frames, at any game speed; the count runs from the frame a word first asked, whether or not it asks on each one
+    /// (lane B521, item 5), and a word that has stopped asking for three frames in a row takes nothing of it along.
+    /// The gate holds no watermark back: one shown before its preparation is drawn for real, as before lane B494.
     /// </summary>
     public sealed class WatermarkPrepareGate
     {
