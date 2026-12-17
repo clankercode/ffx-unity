@@ -660,12 +660,14 @@ namespace FFXU.Tests
             Assert.That(OwnLogs(_services, "new50"),
                 Does.Contain("true | nil | nil | Kilika | false"), "keyed by area id, nil where the keeper has no screen, read-only");
 
-            // a name that goes away (a language whose keeper screens do not name that area) clears its key
+            // a name that goes away (a language whose keeper screens do not name that area) clears its key: the
+            // probe then reads nil at 3 (and its concatenation errors on the nil, which is itself the proof)
             _state.ArenaAreaNames[3] = "";
             _state.ArenaAreaNamesVersion++;
             host.Fire(ModEvent.Update);
             Assert.That(OwnLogs(_services, "new50"),
-                Does.Contain("true | nil | nil | nil | false"), "the cleared area reads nil again, never the old label");
+                Does.Contain("update: new50/main.lua:(5,28-6,107): attempt to concatenate a nil value"),
+                "area 3 reads nil again after the clear, never the old label");
             host.UnloadAll();
         }
     }

@@ -363,8 +363,13 @@ namespace FFXU.Tests
             Assert.That(state.ArenaRegionKnown, Is.True);
             Assert.That(state.ArenaRegionArea, Is.EqualTo(3));
 
-            // the jump map arrives at control: the stand-in answer is dropped and only the keyed read counts
-            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 107, 121 } };
+            // the jump map arrives at control: the stand-in answer is dropped and only the keyed read counts.
+            // Fixture areas: rows 8, 15, 27 default to 12, 9, 11 (4 + i % 10), so the keyed leg's monsters
+            // (121, 122, 107) are set at rows 15, 8, 27 to area 2 — three votes for area 2, none else.
+            state.ArenaMonsters[15] = 122; state.ArenaAreas[15] = 2;
+            state.ArenaMonsters[8] = 121; state.ArenaAreas[8] = 2;
+            state.ArenaMonsters[27] = 107; state.ArenaAreas[27] = 2;
+            reader.Answer = (map, level) => new ArenaRegionRead { Map = map, Ok = true, Monsters = new[] { 107, 121, 122 } };
             tracker.Read(state, reader, Game, Mods, En, 312, true);
             Assert.That(thread.Waiting, Is.EqualTo(1), "a keyed re-read is asked");
             thread.Answer();
