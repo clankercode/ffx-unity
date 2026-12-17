@@ -195,7 +195,12 @@ namespace FFXU.Runtime
                 if (Late()) { Fail("the warped room never settled"); yield break; }
                 Log($"warped to {host.View.Current?.World.Level}");
             }
-            if (Math.Abs(_speed - 1f) > 1e-3 && _host.Game is { } gspd) { gspd.SetSpeed(_speed); Log($"game speed x{_speed:0.##} for the clip"); }
+            // the clip runs at --flicker-speed (x1 unless given); what the player ran at goes back afterwards, be it
+            // x1 or not (review 2026-12-17: the restore used to write a hard-coded x1)
+            double speedBefore = _host.Game?.Speed ?? 1.0;
+            bool speedSet = false;
+            if (Math.Abs(_speed - speedBefore) > 1e-3 && _host.Game is { } gspd)
+            { speedSet = true; gspd.SetSpeed(_speed); Log($"game speed x{_speed:0.##} for the clip (the player ran x{speedBefore:0.##})"); }
             Directory.CreateDirectory(_dir);
             Directory.CreateDirectory(Path.Combine(_dir, "crops"));
             _rows.AppendLine("clip,frame,update,mode,near,far,drawn,vpx,vpy,view_dist,flicker_px");
@@ -203,13 +208,19 @@ namespace FFXU.Runtime
             else if (_closeup) yield return CloseUpClips();
             else if (_owner) yield return OwnerMode();
             else yield return ThirdClip();
-            if (Math.Abs(_speed - 1f) > 1e-3) _host.Game?.SetSpeed(1.0);
+            if (speedSet) _host.Game?.SetSpeed(speedBefore);
+            // review 2026-12-17: a clip can FAIL before it asks for its first frame (no camera, no glyph found, a warp
+            // refused inside a mode). The count rule then sees nothing missing and this coroutine used to go on to
+            // print PASS (0 clips) and ask for a second quit, code 0. A FAIL is final.
+            if (_done) yield break;
             _tex = null;
             // the verdict gate: a clip short of its asked-for frames is a FAIL (deadline-eaten or mode-wait cut)
             var counted = new Dictionary<string, int>();
             foreach (var kv in _acc) counted[kv.Key] = kv.Value.Frames;
-            string? short_ = ShortClipVerdict(_expected, counted, _boom ? _boomRows : int.MaxValue, _expectedBoom);
-            if (short_ != null) { Fail(short_); yield break; }
+            string? verdict = ShortClipVerdict(_expected, counted, _boom ? _boomRows : int.MaxValue, _expectedBoom)
+                ?? PinnedPoseVerdict(_posedFrames, _offPose)
+                ?? NoClipVerdict(_acc.Count);
+            if (verdict != null) { Fail(verdict); yield break; }
             FinishRows();
             File.WriteAllText(Path.Combine(_dir, "counts.tsv"), _rows.ToString());
             File.WriteAllText(Path.Combine(_dir, "summary.tsv"), _summary.ToString());
@@ -1054,6 +1065,21 @@ namespace FFXU.Runtime
             if (countedBoom < expectedBoom) return $"boom recorded {countedBoom} of {expectedBoom} frames";
             return null;
         }
+
+        /// <summary>Review 2026-12-17 (B503): a run that counted no clip at all cannot PASS — a mode that came back
+        /// without a FAIL line and without frames is not a measurement.</summary>
+        internal static string? NoClipVerdict(int clips) => clips == 0 ? "no clip counted a frame" : null;
+
+        private int _posedFrames, _offPose; // third mode: captured frames, and those not drawn from the posed orbit
+
+        /// <summary>Review 2026-12-17 (B503): the third-person clips PASS only when every captured frame was drawn from
+        /// the orbit the probe poses — the camera where the sweep puts it, Third the drawn mode, the same camera.
+        /// <paramref name="offPose"/> counts the frames that were not: the pin let the camera drift or be clamped, a
+        /// sweep never moved it, the mode was left, another camera drew. A pan that never turned still counts its
+        /// frames, so the count rule alone cannot tell it from a real one.</summary>
+        internal static string? PinnedPoseVerdict(int captured, int offPose)
+            => offPose == 0 ? null : FormattableString.Invariant(
+                $"{offPose} of {captured} third-person frames were not drawn from the posed orbit (the pin let the camera drift or be clamped, a sweep did not move it, Third stopped drawing, or another camera drew)");
 
         private void Summarize(string tag, int diff, float near)
         {
