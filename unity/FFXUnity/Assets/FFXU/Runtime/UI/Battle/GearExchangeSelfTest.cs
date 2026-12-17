@@ -1,5 +1,8 @@
 // FFXU (lane B386, gear-exchange): live verification self-test for the battle results Gear exchange screen.
 // Usage: --selftest-gear-exchange --devsave=79 --battle=17,0,1 --assume-focus [--look=classic] [--gear-exchange-shots[=DIR]]
+// Lane B536 review: with --gear-exchange-autosale --auto-battle-results=on, after the first battle reaches the
+// exchange the check fights two more with auto battle and no taps in the results: unmarked won pieces must stop
+// at the exchange (leaves by the game's own Select), then remembered pieces must skip it, held gear byte-identical.
 #nullable enable
 using System;
 using System.Collections;
@@ -9,6 +12,7 @@ using System.IO;
 using System.Reflection;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.Saves;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -28,7 +32,7 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class GearExchangeSelfTest : MonoBehaviour
     {
-        private const int ConfirmKey = 0x1c, DownKey = 0xd0;
+        private const int ConfirmKey = 0x1c, DownKey = 0xd0, AutoBattleKey = 0x3e, PowerupKey = 0x3c, SelectKey = 0x31;
         private const int SaveEquipOffset = 0x44dc; // SaveData (+0x40) + (g_Equipment 0x0113_0f2c - g_SaveData 0x0112_ca90)
         private const int EquipSlots = 200;
         private const int EquipStride = 22;
@@ -449,12 +453,48 @@ namespace FFXU.Runtime.UI.Battle
                 if (view.StolenRowsShown != 3) problems.Add($"three thieves' steals list {view.StolenRowsShown} rows, not 3");
                 yield return CaptureShot($"06-results-three-thieves-{look}-{aspect}");
 
+                // Lane B536 review (live Do 2): unstaged from here — prove the auto-skip both ways where the
+                // game itself decides. The first battle's pieces are read at its exchange, then two more battles
+                // run with auto battle and no results taps.
+                view.Staged = null;
+                view.StagedView = null;
+                view.StagedGearRecords = null;
+                view.StagedHeldGearRecords = null;
+                // the game is still in the first exchange, unstaged: leave it as a player would
+                host.TapUpdates(SelectKey);
+                yield return new WaitForSecondsRealtime(1.0f);
+                yield return AutoSaleLeg(game, host, view, problems, remember: false);
+                yield return AutoSaleLeg(game, host, view, problems, remember: true);
+
                 // Lane B536: a battle's exchange (full gear, a steal in it) — the Stolen card hides like gil and
-                // items; only Equipment held and Equipment won stand. Staged on the same fight, gear full.
+                // items; only Equipment held and Equipment won stand. B536 review: a real exchange — the badge
+                // alone (state 0x20) with no held rows read never swaps the columns, so stage the live held list
+                // and a won piece, and require the non-empty Stolen card hidden while its rows still read.
                 var fightFull = new BattleEnd { Open = true, State = 0x20, GearFull = true, GearList = data.View.GearCount, Ap = new byte[4 * BattleView.MaxCharacters] };
                 foreach (var row in fight.Rows) fightFull.Rows.Add(row);
+                var fullView = new BattleView { CharacterCount = BattleView.MaxCharacters, StolenCount = 3, GearCount = data.View.GearCount, GearKana = data.View.GearKana };
+                Array.Copy(data.View.Gear, fullView.Gear, Math.Min(data.View.Gear.Length, fullView.Gear.Length));
+                Array.Copy(fightView.Stolen, fullView.Stolen, fightView.Stolen.Length);
+                var heldRecBuf = new byte[WonGearCard.RecordBytes * 200];
+                int heldRecCount = game.BattleEndHeldGear(heldRecBuf);
+                if (heldRecCount > 0)
+                {
+                    var trimmed = new byte[heldRecCount * WonGearCard.RecordBytes];
+                    Array.Copy(heldRecBuf, trimmed, trimmed.Length);
+                    view.StagedHeldGearRecords = trimmed;
+                }
+                else view.StagedHeldGearRecords = null;
+                if (heldRecCount > 0)
+                {
+                    var r0 = WonGearCard.Read(heldRecBuf, 0);
+                    var won = new byte[WonGearCard.RecordBytes];
+                    WriteRec(won, 0, 0xb000, r0.Name, r0.Character, armor: r0.Armor, formula: r0.Formula, power: r0.Power,
+                        crit: r0.Crit, slots: r0.Slots, sell: r0.Sell, (ushort)r0.Ability0, (ushort)r0.Ability1, (ushort)r0.Ability2, (ushort)r0.Ability3);
+                    view.StagedGearRecords = won;
+                    fightFull.GearSpoils.Add(new GearSpoil { Id = 0xb000, Used = true, NameId = r0.Name, Character = r0.Character });
+                }
                 view.Staged = fightFull;
-                view.StagedView = fightView;
+                view.StagedView = fullView;
                 yield return new WaitForSecondsRealtime(1.5f);
                 var stolenEl = view.StolenElement;
                 bool stolenHidden = stolenEl.resolvedStyle.display == DisplayStyle.None
@@ -463,8 +503,21 @@ namespace FFXU.Runtime.UI.Battle
                     && ExchangeCards.ShownInExchange(view.GearColumn);
                 if (!stolenHidden)
                     problems.Add($"a battle's exchange still shows the Stolen card (display {stolenEl.resolvedStyle.display}, rect {stolenEl.worldBound})");
-                Debug.Log($"ffx gear-exchange: a battle's exchange with steals: Stolen display={stolenEl.resolvedStyle.display} "
-                    + $"rect={stolenEl.worldBound} held rect={view.HeldColumnElement.worldBound} won rect={view.GearColumn.worldBound} fit={view.SpoilsFit}");
+                if (view.TitleText != "Battle results")
+                    problems.Add($"a battle's exchange loses its results title ('{view.TitleText}')");
+                if (view.StolenRowsShown != 3)
+                    problems.Add($"the Stolen card's rows do not read in the exchange ({view.StolenRowsShown}, not 3): the hide must come from its rule, not from an empty card");
+                if (heldRecCount > 0)
+                {
+                    if (view.HeldNames.Count == 0 || view.HeldColumnElement.resolvedStyle.display == DisplayStyle.None)
+                        problems.Add($"a battle's exchange shows no held list (names {view.HeldNames.Count}): the badge without the swap");
+                    if (view.GilSectionElement.resolvedStyle.opacity < 0.02f == false && view.GilSectionElement.resolvedStyle.display != DisplayStyle.None)
+                        problems.Add($"the gil card stays up in the exchange (display {view.GilSectionElement.resolvedStyle.display}, opacity {view.GilSectionElement.resolvedStyle.opacity})");
+                }
+                if (!view.SpoilsFit)
+                    problems.Add("the battle's exchange does not fit (SpoilsFit false)");
+                Debug.Log($"ffx gear-exchange: a battle's exchange with steals: Stolen display={stolenEl.resolvedStyle.display} rows={view.StolenRowsShown} "
+                    + $"rect={stolenEl.worldBound} heldNames={view.HeldNames.Count} held rect={view.HeldColumnElement.worldBound} won rect={view.GearColumn.worldBound} fit={view.SpoilsFit}");
                 yield return CaptureShot($"08-exchange-with-steals-{look}-{aspect}");
                 Debug.Log($"ffx gear-exchange: staged a chest's exchange after a steal: title='{chestTitle}' stolen rows={chestRows}; "
                     + $"one thief's results: title='{oneTitle}' stolen rows={oneRows}; "
@@ -495,6 +548,120 @@ namespace FFXU.Runtime.UI.Battle
                 yield break;
             }
             Finish(true, $"live exchange verified (heldRecords={view.HeldRecordCount}, visibleRows={view.HeldVisibleRows}, scroll={startTop}->{expectedScrolledTop}, cursor={cursorBefore}->{cursorAfter}, look={look}, aspect={aspect})");
+        }
+
+        /// <summary>
+        /// Lane B536 review (live Do 2; only with <c>--gear-exchange-autosale --auto-battle-results=on</c>): one
+        /// auto battle on the equipment-full save, no taps from the check once the results open. Unmarked won
+        /// pieces must stop at the exchange and wait (the check then leaves by the game's Select); once every
+        /// piece's fingerprint is remembered for sale, the skip must take the results through — the exchange
+        /// never sits open, <see cref="EmptyResultsSkip.ExchangeSkipped"/> reads true, and the held gear is
+        /// byte-identical before and after.
+        /// </summary>
+        private IEnumerator AutoSaleLeg(FfxGame game, GameHost host, BattleEndView view, List<string> problems, bool remember)
+        {
+            bool enabled = GameSettings.Flag("gear-exchange-autosale") && AutoBattleResultsSkip.Active;
+            string tag = remember ? "remembered" : "unmarked";
+            if (!enabled)
+            {
+                Debug.Log($"ffx gear-exchange: auto-sale {tag} leg skipped (needs --gear-exchange-autosale --auto-battle-results=on)");
+                yield break;
+            }
+            var marks = EquipmentMarksStore.Current;
+            // wait for field control after the previous battle
+            {
+                double readySince = -1;
+                while (true)
+                {
+                    if (TimedOut($"auto-sale {tag} field")) yield break;
+                    if (host.Error.Length != 0) { problems.Add(host.Error); yield break; }
+                    if (IsFieldReady(host.View.Current))
+                    {
+                        if (readySince < 0) readySince = Now();
+                        if (Now() - readySince > 0.6) break;
+                    }
+                    else readySince = -1;
+                    yield return null;
+                }
+            }
+            var heldBefore = new byte[WonGearCard.RecordBytes * 200];
+            int heldBeforeCount = game.BattleEndHeldGear(heldBefore);
+            if (!game.RequestBattle(_battle.field, _battle.group, _battle.formation))
+            {
+                problems.Add($"auto-sale {tag}: RequestBattle failed");
+                yield break;
+            }
+            int wonCountAtExchange = -1;
+            var wonAtExchange = new byte[WonGearCard.RecordBytes * 6];
+            uint lastUpdate = 0;
+            double lastProgress = Now(), nextTap = 0;
+            bool boosters = false, sawResults = false;
+            double resultsAt = -1, legStart = Now();
+            while (true)
+            {
+                if (TimedOut($"auto-sale {tag} battle")) yield break;
+                if (host.Error.Length != 0) { problems.Add(host.Error); yield break; }
+                var s = host.View.Current;
+                if (s == null) { yield return null; continue; }
+                if (s.Update != lastUpdate) { lastUpdate = s.Update; lastProgress = Now(); }
+                else if (Now() - lastProgress > 15.0) { problems.Add($"auto-sale {tag}: game stalled at update {s.Update}"); yield break; }
+                var end = s.Menus.BattleEnd;
+                bool battle = s.World.Battle;
+                if (end.Open && resultsAt < 0) { resultsAt = Now(); sawResults = true; }
+                if (battle && !end.Open && Now() >= nextTap && !boosters)
+                {
+                    if (!s.Boosters.Powerup) { host.Tap(PowerupKey); nextTap = Now() + 0.3; }
+                    else if (!s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = Now() + 0.3; boosters = true; }
+                    else boosters = true;
+                }
+                if (end.Open && end.GearFull && end.State >= 0x1c)
+                {
+                    if (wonCountAtExchange < 0)
+                    {
+                        wonCountAtExchange = game.BattleEndGear(wonAtExchange);
+                        for (int i = 0; i < wonCountAtExchange; i++)
+                        {
+                            var r = WonGearCard.Read(wonAtExchange, i);
+                            if (remember) marks.Remember(GearIdentity.FingerprintOfWonGear(in r));
+                        }
+                        Debug.Log($"ffx gear-exchange: auto-sale {tag}: exchange reached, won={wonCountAtExchange}, skipped={BattleData.Shared.EmptySkip.ExchangeSkipped}, left='{BattleData.Shared.EmptySkip.LeftBehindText ?? ""}'");
+                    }
+                    if (!remember)
+                    {
+                        // the negative leg: nothing may take the results through on its own; wait, prove it waits, then leave as a player would
+                        if (Now() - resultsAt < 3.0) { yield return null; continue; }
+                        host.TapUpdates(SelectKey);
+                        yield return new WaitForSecondsRealtime(1.0f);
+                        if (BattleData.Shared.EmptySkip.ExchangeSkipped)
+                            problems.Add("auto-sale unmarked: the exchange was skipped with nothing marked for sale");
+                        break;
+                    }
+                    // the positive leg: the skip must leave on its own; if it sits open, the rule failed
+                    if (Now() - resultsAt > 20.0)
+                    {
+                        problems.Add($"auto-sale remembered: the exchange sat open {Now() - resultsAt:0.0} s with every won piece remembered for sale");
+                        host.TapUpdates(SelectKey);
+                        break;
+                    }
+                }
+                if (sawResults && !end.Open && !battle)
+                {
+                    if (remember)
+                    {
+                        if (!BattleData.Shared.EmptySkip.ExchangeSkipped)
+                            problems.Add($"auto-sale remembered: results closed without the exchange skip (won={wonCountAtExchange})");
+                        else Debug.Log($"ffx gear-exchange: auto-sale remembered: results taken through by the skip, left='{BattleData.Shared.EmptySkip.LeftBehindText ?? ""}' ({Now() - legStart:0.0} s)");
+                        var heldAfter = new byte[WonGearCard.RecordBytes * 200];
+                        int heldAfterCount = game.BattleEndHeldGear(heldAfter);
+                        bool same = heldAfterCount == heldBeforeCount;
+                        for (int i = 0; same && i < heldBeforeCount * WonGearCard.RecordBytes; i++)
+                            if (heldAfter[i] != heldBefore[i]) same = false;
+                        if (!same) problems.Add($"auto-sale remembered: held gear changed through the skipped exchange (before {heldBeforeCount}, after {heldAfterCount})");
+                    }
+                    break;
+                }
+                yield return null;
+            }
         }
 
         private static bool IsFieldReady(Snapshot? s) =>
