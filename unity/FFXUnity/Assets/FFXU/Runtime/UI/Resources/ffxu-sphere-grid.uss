@@ -978,7 +978,7 @@
 .sg-stats-summary { margin: 0 0 5px 2px; padding: 0; font-size: 12px; color: #fff0ce; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sg-stats-row { flex-direction: row; align-items: center; margin-bottom: 1px; }
 .sg-stats-arrow { width: 22px; flex-shrink: 0; padding: 1px 0; margin: 0 4px 0 0; font-size: 11px; color: #f0c97a; background-color: rgba(0, 0, 0, 0); border-width: 0; }
-.sg-stats-name { width: 108px; flex-shrink: 0; margin: 0; padding: 0; font-size: 12px; color: #f0f4ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-stats-name { width: 148px; flex-shrink: 0; margin: 0; padding: 0; font-size: 12px; color: #f0f4ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sg-stats-track { flex-grow: 1; height: 7px; background-color: rgba(70, 90, 100, 0.55); border-radius: 3px; overflow: hidden; }
 .sg-stats-fill { height: 100%; background-color: #4ce0a0; }
 .sg-stats-count { width: 58px; flex-shrink: 0; margin: 0 0 0 6px; padding: 0; font-size: 12px; color: #b4d8d2; white-space: nowrap; }
