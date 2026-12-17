@@ -24,7 +24,7 @@ namespace FFXU.Modding
         private string _mode = "";
         private string _shotDir = "";
         private int _phase, _frame, _waitFrames;
-        private double _started, _phaseAt, _nextTap, _readySince = -1;
+        private double _started, _phaseAt, _nextTap, _readySince = -1, _nextPowerup;
         private uint _lastUpdate, _tapAt;
         private bool _finish, _spedUp, _holdingUp, _aimedParty, _tookClassic;
         private string _pendingShot = "";
@@ -849,8 +849,14 @@ namespace FFXU.Modding
             var st = mr.State;
             // The urns take turns between picks and their magic wipes an unboosted party (live run:
             // "battle_end lost ... party down" after one hit). Supercharge (F2 = 0x3c, the mines-mode
-            // pattern) keeps them alive through the picks, as for Spectral Keeper.
-            if (!s.Boosters.Powerup && _phase >= 10) Tap(host, s, 0x3c, now, 0.5);
+            // pattern) keeps them alive through the picks, as for Spectral Keeper. Its own timer,
+            // not the shared tap gate: the attack drive taps every frame gap and starved F2 until
+            // pick 4 died anyway (live run 4: three hits landed, then party down).
+            if (_phase >= 10 && !s.Boosters.Powerup && now >= _nextPowerup)
+            {
+                _nextPowerup = now + 0.5;
+                host.TapUpdates(0x3c, 2);
+            }
             // Cursor proof (B522 item 3): log which urn the game's targeted flag is on, its head x/y, and which
             // slots carry RIGHT / TARGET badges — once per change, so the log proves the marker tracks the cursor.
             {
