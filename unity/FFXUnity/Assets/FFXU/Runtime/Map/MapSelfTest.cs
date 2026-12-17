@@ -61,9 +61,9 @@ namespace FFXU.Runtime.RoomMap
             // booster, until it reads none, as the sphere-load check does; the bench and drawer replay stand still, so keep them
             if (_bench == null && GameSettings.Arg("selftest-minimap-dev") == null)
             {
-                for (int tries = 0; tries < 6 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
+                for (int tries = 0; tries < 8 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
                 {
-                    host.TapUpdates(0x3d, 3);
+                    SelfTestInput.TapIfIdle(host, 0x3d, 3);
                     double until = Time.realtimeSinceStartupAsDouble + .6;
                     while (Time.realtimeSinceStartupAsDouble < until) yield return null;
                 }
