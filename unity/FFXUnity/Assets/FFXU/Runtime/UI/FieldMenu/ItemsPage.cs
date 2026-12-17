@@ -667,7 +667,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             // Footer
             Ui.Text(_helpLabel, _model.HelpLine);
-            Ui.Text(_hintLabel, _model.Hint);
+            Ui.Hint(_hintLabel, _model.Hint);
             if (_backButton.text != _model.BackLabel) _backButton.text = _model.BackLabel;
         }
 

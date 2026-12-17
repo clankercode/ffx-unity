@@ -887,7 +887,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             // Footer.
             Ui.Text(_help, _model.HelpText);
-            Ui.Text(_hint, _model.HintText);
+            Ui.Hint(_hint, _model.HintText);
 
             // Confirmation modal.
             Ui.Show(_modalScrim, _model.DialogOpen);
