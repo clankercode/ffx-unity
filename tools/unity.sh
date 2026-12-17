@@ -938,7 +938,7 @@ main() {
                 ours() {
                     local pid
                     for pid in $(pgrep -x Unity || true); do
-                        tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$results" && printf '%s ' "$pid"
+                        { tr '\0' '\n' 2>/dev/null < "/proc/$pid/cmdline" || true; } | grep -qxF -- "$results" && printf '%s ' "$pid"
                     done
                 }
                 while sleep 10; do
