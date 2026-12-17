@@ -500,6 +500,52 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheDrawnRootTurnsAloneAndStopsWhereItsJointsHoldIt()
+        {
+            // B488. In the game's models only the root (the hips' body: 7-12 % of the mass, about 1 % of the inertia) turns
+            // while the body floats, 19-29°, and its joints hold it there; the other fourteen parts keep their pose (within
+            // 2.5°): the census of devsave 7, three models. A body asleep and swaying is put to the same: a spin left in the
+            // root, each quarter second for 2.75 s. (A humanoid with the game's root split was tried as a simulated stand-in
+            // and is none: its root turns 2-6° in 2.75 s and its limbs 14-34°.)
+            using var a = new Afloat(6);
+            Assert.That(a.Sleeps(), Is.True);
+            var rig = a.Rig;
+            var start = rig.Parts[0].NowTurn;
+            var root = new float[12];
+            rig.Sway.Spin = new Vector3(.2f, .5f, 1.5f);
+            for (int i = 0; i <= 165; i++)
+            {
+                if (i % 15 == 0) { rig.Drawn(0, out _, out var turn); root[i / 15] = Quaternion.Angle(start, turn); }
+                a.Step();
+            }
+            rig.Drawn(0, out _, out var drawn);
+            float limbs = 0;
+            for (int b = 1; b < rig.Parts.Length; b++)
+            {
+                rig.Drawn(b, out _, out var turn);
+                limbs = Mathf.Max(limbs, Quaternion.Angle(rig.Parts[b].NowTurn, turn));
+            }
+            string row = string.Join(" ", root.Select(x => x.ToString("F1")));
+            Debug.Log($"B488 the drawn root with a spin left in it, each quarter second: {row}; the other parts turn at most {limbs:F2}°");
+            Assert.That(root[2], Is.GreaterThan(3f), "the root turns");
+            Assert.That(limbs, Is.LessThan(.01f), "the rest of the body keeps the pose it sleeps in: the root turns alone");
+            Assert.That(Mathf.Abs(root[^1] - root[^3]), Is.LessThan(.5f), $"the root stops where its joints hold it: {row}");
+            // the stop is a joint's: every joint of the root within its limits, one of them at it
+            bool atLimit = false;
+            for (int c = 1; c < rig.Parts.Length; c++)
+            {
+                var joint = rig.Parts[c].Joint;
+                if (rig.Plan.Bodies[c].Parent != 0 || joint == null) continue;
+                var now = Quaternion.Inverse(rig.Parts[c].NowTurn) * drawn * start * Quaternion.Inverse(rig.Parts[c].RestTurn);
+                RagdollRig.SwingTwist(now, joint.axis, out float swing, out float twist);
+                Assert.That(swing, Is.LessThanOrEqualTo(joint.angularYLimit.limit + .5f), $"part {c}: swing {swing:F1}° over its {joint.angularYLimit.limit}°");
+                Assert.That(twist, Is.LessThanOrEqualTo(joint.highAngularXLimit.limit + .5f), $"part {c}: twist {twist:F1}° over its {joint.highAngularXLimit.limit}°");
+                atLimit |= swing >= joint.angularYLimit.limit - 1.5f || twist >= joint.highAngularXLimit.limit - 1.5f;
+            }
+            Assert.That(atLimit, Is.True, "held by a joint of the root at its limit");
+        }
+
+        [Test]
         public void ASleepingBodiesBonesFollowItsSwayAndItWakesThere()
         {
             using var a = new Afloat(6);
