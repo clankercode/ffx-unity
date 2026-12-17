@@ -34,6 +34,8 @@ namespace FFXU.Runtime
         private string _mode = "explore";
         private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _labelsRun, _stockRun, _mouseRun, _clipMode, _costMode, _panelOnly;
         private bool _gridLinesStarted, _labelsStarted, _stockStarted, _mouseStarted;
+        /// <summary>Lane B515: <c>--selftest-sphere-grid=stats</c> opens the statistics panel, expands two types, switches character.</summary>
+        private bool _statsRun, _statsStarted;
         private int _upgradeStep;
         private int _upgradeTarget = -1;
         private int _upgradeChr = -1;
@@ -103,7 +105,8 @@ namespace FFXU.Runtime
             _labelsRun = _mode == "labels";
             _stockRun = _mode == "stock";
             _mouseRun = _mode == "mouse";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse" or "autofill";
+            _statsRun = _mode == "stats";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse" or "autofill" or "stats";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -525,6 +528,7 @@ namespace FFXU.Runtime
                     return;
                 }
                 if (_labelsRun) { LabelsLateUpdate(host, ui, now); return; }
+                if (_statsRun) { StatsLateUpdate(host, ui, now); return; }
                 if (_stockRun) { StockLateUpdate(host, ui, now); return; }
                 if (_mouseRun) { MouseLateUpdate(host, ui, now); return; }
                 if (_gridLinesRun) { GridLinesLateUpdate(ui, now); return; }
@@ -860,6 +864,112 @@ namespace FFXU.Runtime
             if (board.Fading || board.Busy) return;
             _labelsStarted = true;
             StartCoroutine(RunLabelsCheck(host, ui, grid, board));
+        }
+
+        private void StatsLateUpdate(GameHost host, Ui ui, double now)
+        {
+            if (_statsStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "stats check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _statsStarted = true;
+            StartCoroutine(RunStatsCheck(host, ui, grid, board));
+        }
+
+        /// <summary>Lane B515: open panel, expand two types, switch character; panel must agree with pure model.</summary>
+        private IEnumerator RunStatsCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            yield return WaitFrames(10);
+            int chr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+            var panelModel = grid.StatsModelForTest;
+            var direct = SphereGridStats.Compute(board, chr);
+            Debug.Log($"ffx selftest sphere-grid: stats board nodes={board.NodeCount} chr={chr} joined=0x{board.JoinedMask:x} summary='{grid.StatsSummaryTextForTest}' (panel may be collapsed until opened)");
+            if (grid.StatsPanelOpen)
+            {
+                Finish(false, "stats check: panel was open before the check opened it");
+                yield break;
+            }
+            yield return CaptureShot("01-stats-collapsed-remastered");
+            grid.StatsPanelOpen = true;
+            yield return WaitFrames(12);
+            panelModel = grid.StatsModelForTest;
+            if (panelModel == null || panelModel.TotalNodes != direct.TotalNodes
+                || panelModel.ActivatedByCharacter != direct.ActivatedByCharacter
+                || panelModel.ActivatedByAnyone != direct.ActivatedByAnyone
+                || panelModel.EmptyNodes != direct.EmptyNodes
+                || panelModel.PlayerFilledMax != direct.PlayerFilledMax)
+            {
+                Finish(false, $"stats check: panel model disagrees chr={chr} panel={(panelModel == null ? "null" : panelModel.ActivatedByCharacter + "/" + panelModel.TotalNodes)} "
+                    + $"direct={direct.ActivatedByCharacter}/{direct.TotalNodes} anyone panel={(panelModel?.ActivatedByAnyone ?? -1)} direct={direct.ActivatedByAnyone} "
+                    + $"empty panel={(panelModel?.EmptyNodes ?? -1)} direct={direct.EmptyNodes}");
+                yield break;
+            }
+            Debug.Log($"ffx selftest sphere-grid: stats PASS open chr={chr} activated={direct.ActivatedByCharacter}/{direct.TotalNodes} "
+                + $"pct={direct.ActivatedPercent:0.0} anyone={direct.ActivatedByAnyone} empty={direct.EmptyNodes} filledAtMost={direct.PlayerFilledMax} "
+                + $"locks=[{direct.Locks[1]},{direct.Locks[2]},{direct.Locks[3]},{direct.Locks[4]}] keys=[{direct.KeysHeld[1]},{direct.KeysHeld[2]},{direct.KeysHeld[3]},{direct.KeysHeld[4]}] "
+                + $"summary='{grid.StatsSummaryTextForTest}'");
+            // Expand two types with per-amount data (preferred) or fall back to first two types.
+            string first = "", second = "";
+            foreach (var t in direct.Types)
+            {
+                if (t.Amounts.Count == 0) continue;
+                if (first.Length == 0) first = t.Name;
+                else { second = t.Name; break; }
+            }
+            if (second.Length == 0 && direct.Types.Count > 1)
+            {
+                first = direct.Types[0].Name;
+                second = direct.Types[1].Name;
+            }
+            if (first.Length > 0) grid.ToggleStatsTypeForTest(first);
+            if (second.Length > 0) grid.ToggleStatsTypeForTest(second);
+            yield return WaitFrames(8);
+            bool expandedOk = (first.Length == 0 || grid.StatsTypeExpandedForTest(first))
+                && (second.Length == 0 || grid.StatsTypeExpandedForTest(second));
+            Debug.Log($"ffx selftest sphere-grid: stats expand first='{first}' second='{second}' expandedOk={expandedOk} header='{grid.StatsHeaderTextForTest}'");
+            if (!expandedOk)
+            {
+                Finish(false, $"stats check: expanding types failed first='{first}' second='{second}'");
+                yield break;
+            }
+            yield return CaptureShot("02-stats-expanded-remastered");
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            yield return WaitFrames(10);
+            yield return CaptureShot("03-stats-expanded-classic");
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            yield return WaitFrames(8);
+            // Switch to another joined character and re-check agreement.
+            int other = -1;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                if (c != chr && board.IsJoined(c)) { other = c; break; }
+            if (other >= 0)
+            {
+                yield return SwitchToChar(grid, board, other);
+                yield return WaitFrames(12);
+                int nowChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+                var direct2 = SphereGridStats.Compute(board, nowChr);
+                var panel2 = grid.StatsModelForTest;
+                bool agree = panel2 != null && panel2.TotalNodes == direct2.TotalNodes
+                    && panel2.ActivatedByCharacter == direct2.ActivatedByCharacter
+                    && panel2.ActivatedByAnyone == direct2.ActivatedByAnyone;
+                Debug.Log($"ffx selftest sphere-grid: stats switch from={chr} to={nowChr} requested={other} agree={agree} "
+                    + $"activated={direct2.ActivatedByCharacter}/{direct2.TotalNodes} summary='{grid.StatsSummaryTextForTest}'");
+                if (!agree || nowChr != other)
+                {
+                    Finish(false, $"stats check: after switch panel disagrees chr={nowChr} requested={other}");
+                    yield break;
+                }
+                yield return CaptureShot("04-stats-switched-remastered");
+            }
+            else Debug.Log("ffx selftest sphere-grid: stats switch skipped: only one joined character");
+            Finish(true, $"stats pass: chr={chr} activated={direct.ActivatedByCharacter}/{direct.TotalNodes} types={direct.Types.Count} shots={_shotsTaken}");
         }
 
         private void StockLateUpdate(GameHost host, Ui ui, double now)
