@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -61,6 +62,10 @@ namespace FFXU.Runtime.UI.Battle
         /// For the log line when the results close: the states auto battle's skip tapped in this results, one bit each.
         /// </summary>
         internal uint AutoTappedStates { get; private set; }
+        /// <summary>Lane B536: the exchange was left by Select because every won piece was for sale.</summary>
+        internal bool ExchangeSkipped { get; private set; }
+        /// <summary>Lane B536: the won pieces left behind (named by the view), for the one log line; null when none.</summary>
+        internal string? LeftBehindText { get; private set; }
 
         /// <summary>
         /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
@@ -150,6 +155,16 @@ namespace FFXU.Runtime.UI.Battle
         /// </para>
         /// </summary>
         internal bool Step(BattleEnd e, bool open, uint update, int stolen, Func<int, bool> tap, bool autoSkip = false)
+            => Step(e, open, update, stolen, tap, autoSkip, null, false, null, 0, null);
+
+        /// <summary>
+        /// Lane B536: <see cref="Step(BattleEnd,bool,uint,int,Func{int,bool},bool)"/> with the won gear's marks (the store,
+        /// the auto-mark setting, the native records and their count, as the results view reads them) and a namer for the
+        /// pieces left behind. The marks decide the one exchange skip (<see cref="AutoBattleResultsSkip.Taps(uint,bool,EquipmentMarksStore,bool,byte[],int,bool)"/>);
+        /// without them nothing changes.
+        /// </summary>
+        internal bool Step(BattleEnd e, bool open, uint update, int stolen, Func<int, bool> tap, bool autoSkip,
+            EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, Func<int, WonGearCard.Record, string?>? nameWon = null)
         {
             if (!open)
             {
@@ -170,12 +185,29 @@ namespace FFXU.Runtime.UI.Battle
                 _tapped = false;
                 _autoState = NoState;
                 AutoTappedStates = 0;
+                ExchangeSkipped = false;
+                LeftBehindText = null;
             }
             if (!_shown && !IsEmpty(e, Gained, stolen)) _shown = true;
             if (_shown)
             {
                 Skipping = false;
-                if (autoSkip && AutoBattleResultsSkip.Taps(e.State, e.GearFull)) AutoTap(e.State, update, tap);
+                if (autoSkip)
+                {
+                    bool picked = e.Picked;
+                    if (AutoBattleResultsSkip.Taps(e.State, e.GearFull, marks, autoMark, wonRecords, wonCount, picked))
+                    {
+                        if (e.State >= AutoBattleResultsSkip.ExchangeState && e.State <= 0x2b)
+                        {
+                            if (AutoTap(e.State, update, tap, AutoBattleResultsSkip.SelectScan))
+                            {
+                                ExchangeSkipped = true;
+                                LeftBehindText = LeftBehind(wonRecords, wonCount, nameWon);
+                            }
+                        }
+                        else AutoTap(e.State, update, tap);
+                    }
+                }
                 return false;
             }
             if (!Skipping) SkippedCount++;
@@ -194,7 +226,10 @@ namespace FFXU.Runtime.UI.Battle
         /// only <see cref="RetapUpdates"/> game updates after the last tap the host took. So a wait that outlives one
         /// tap, or a tap the host could not take, gets another, and a state that moves on gets none.
         /// </summary>
-        private void AutoTap(uint state, uint update, Func<int, bool> tap)
+        private void AutoTap(uint state, uint update, Func<int, bool> tap) => AutoTap(state, update, tap, ConfirmScan);
+
+        /// <summary>Lane B536: <see cref="AutoTap(uint,uint,Func{int,bool})"/> sending <paramref name="scan"/>; true when the host took the tap.</summary>
+        private bool AutoTap(uint state, uint update, Func<int, bool> tap, int scan)
         {
             if (_autoState != state)
             {
@@ -202,12 +237,26 @@ namespace FFXU.Runtime.UI.Battle
                 _autoLast = unchecked(update - RetapUpdates);
                 _autoTried = unchecked(update - 1);
             }
-            if (update == _autoTried || unchecked(update - _autoLast) < RetapUpdates) return;
+            if (update == _autoTried || unchecked(update - _autoLast) < RetapUpdates) return false;
             _autoTried = update;
-            if (!tap(ConfirmScan)) return;
+            if (!tap(scan)) return false;
             _autoLast = update;
             AutoTaps++;
             AutoTappedStates |= 1u << (int)(state & 31);
+            return true;
+        }
+
+        /// <summary>Lane B536: the won pieces' names joined for the log line (the view names them; none named, none logged).</summary>
+        private static string? LeftBehind(byte[]? records, int count, Func<int, WonGearCard.Record, string?>? nameWon)
+        {
+            if (records == null || count <= 0 || nameWon == null) return null;
+            string? joined = null;
+            for (int i = 0; i < count; i++)
+            {
+                string? n = nameWon(i, WonGearCard.Read(records, i));
+                if (!string.IsNullOrEmpty(n)) joined = joined == null ? n : joined + ", " + n;
+            }
+            return joined;
         }
     }
 }

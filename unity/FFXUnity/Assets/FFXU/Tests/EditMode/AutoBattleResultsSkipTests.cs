@@ -8,6 +8,7 @@ using System.Reflection;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
@@ -112,6 +113,97 @@ namespace FFXU.Tests.EditMode
                 "the AP count, the AP and level-up page, the gil panel, the gil count, the spoils page: where the game reads Confirm");
             Assert.That(leftToThePlayer, Is.EqualTo(new[] { 0xcu, 0xeu, 0x13u }),
                 "with the equipment full the gil count and the spoils page are left: their Confirm opens the exchange");
+        }
+
+        // Lane B536: the Select scan the exchange's own Done button sends (BattleEndView.SelectAction).
+        private const int Select = 0x31;
+
+        private static WonGearCard.Record WonRecord(ushort id, ushort name, byte chr, bool armor = true)
+            => new WonGearCard.Record { Id = id, Name = name, Character = chr, Armor = armor, Slots = 2 };
+
+        private static byte[] Records(params WonGearCard.Record[] records)
+        {
+            var bytes = new byte[records.Length * WonGearCard.RecordBytes];
+            for (int i = 0; i < records.Length; i++)
+            {
+                var r = records[i];
+                int o = i * WonGearCard.RecordBytes;
+                bytes[o] = (byte)r.Id; bytes[o + 1] = (byte)(r.Id >> 8);
+                bytes[o + 2] = (byte)r.Name; bytes[o + 3] = (byte)(r.Name >> 8);
+                bytes[o + 4] = r.Character; bytes[o + 5] = r.Armor ? (byte)1 : (byte)0;
+                bytes[o + 6] = r.Formula; bytes[o + 7] = r.Power; bytes[o + 8] = r.Crit; bytes[o + 9] = r.Slots;
+                ushort[] abilities = { (ushort)r.Ability0, (ushort)r.Ability1, (ushort)r.Ability2, (ushort)r.Ability3 };
+                for (int a = 0; a < 4; a++) { bytes[o + 10 + 2 * a] = (byte)abilities[a]; bytes[o + 11 + 2 * a] = (byte)(abilities[a] >> 8); }
+                bytes[o + 20] = (byte)r.Sell; bytes[o + 21] = (byte)(r.Sell >> 8); bytes[o + 22] = (byte)(r.Sell >> 16); bytes[o + 23] = (byte)(r.Sell >> 24);
+            }
+            return bytes;
+        }
+
+        [Test]
+        public void TheExchangeIsLeftOnlyWhenEveryWonPieceIsForSale()
+        {
+            var store = new EquipmentMarksStore();
+            var sale = WonRecord(0x7000, 100, 4);
+            var sale2 = WonRecord(0x7001, 101, 1);
+            store.Remember(GearIdentity.FingerprintOfWonGear(in sale));
+            store.Remember(GearIdentity.FingerprintOfWonGear(in sale2));
+            var both = Records(sale, sale2);
+
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, both, 2), Is.True,
+                "all for sale: the gil count is tapped, the exchange is left without a swap");
+            Assert.That(AutoBattleResultsSkip.Taps(0x1a, true, store, true, both, 2), Is.True);
+            Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, both, 2, picked: false), Is.True,
+                "in the exchange's first state, nothing picked: Select leaves it");
+            Assert.That(AutoBattleResultsSkip.Taps(0x20, true, store, true, both, 2, picked: false), Is.False,
+                "past the exchange's first state: no Select is sent late");
+            Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, both, 2, picked: true), Is.False,
+                "a piece already picked: the swap is the player's to finish or leave");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, false, both, 2), Is.False, "auto-mark off: no mark data, no skip");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, both[..WonGearCard.RecordBytes], 1), Is.True,
+                "one piece, for sale: skipped too");
+
+            var oneUnmarked = Records(sale, WonRecord(0x7001, 102, 1));
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, oneUnmarked, 2), Is.False, "one piece not marked for sale: the exchange is the player's");
+            Assert.That(AutoBattleResultsSkip.Taps(0x1a, true, store, true, oneUnmarked, 2), Is.False);
+            Assert.That(AutoBattleResultsSkip.Taps(0x1c, true, store, true, oneUnmarked, 2), Is.False);
+
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, both, 0), Is.False, "no won gear read: nothing to judge");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, store, true, null, 2), Is.False, "marks unreadable: the exchange is the player's");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, true, null, true, both, 2), Is.False, "no mark store: the exchange is the player's");
+            Assert.That(AutoBattleResultsSkip.Taps(0x18, false, store, true, both, 2), Is.True, "gear fits: the ordinary skip, marks beside the point");
+        }
+
+        [Test]
+        public void LeavingTheExchangeSendsSelectOnceAndLogsThePiecesLeft()
+        {
+            var store = new EquipmentMarksStore();
+            var sale = WonRecord(0x7000, 100, 4);
+            store.Remember(GearIdentity.FingerprintOfWonGear(in sale));
+            var records = Records(sale);
+            var skip = new EmptyResultsSkip();
+            int sends = 0;
+            var stray = new List<int>();
+            Func<int, bool> tap = scan => { sends++; stray.Add(scan); return true; };
+            var e = new BattleEnd { Open = true, State = 0x1c, GearFull = true, Ap = new byte[72] };
+            e.GearSpoils.Add(new GearSpoil { Used = true, Id = 0x7000, NameId = 100, Character = 4 });
+            for (int frame = 0; frame < 3; frame++)
+                skip.Step(e, true, 100u + (uint)frame, 0, tap, true, store, true, records, 1,
+                    (index, _) => "Won Piece " + (100 + index));
+            Assert.That(stray, Is.EqualTo(new[] { Select }), "Select, once: the game's own way out, no picks");
+            Assert.That(skip.ExchangeSkipped, Is.True);
+            Assert.That(skip.LeftBehindText, Is.EqualTo("Won Piece 100"), "the log line names the piece left behind");
+
+            // one unmarked piece: nothing is sent, nothing logged
+            var skip2 = new EmptyResultsSkip();
+            int sends2 = 0;
+            Func<int, bool> tap2 = _ => { sends2++; return true; };
+            var unmarked = Records(WonRecord(0x7000, 102, 4));
+            for (int frame = 0; frame < 3; frame++)
+                skip2.Step(e, true, 200u + (uint)frame, 0, tap2, true, store, true, unmarked, 1,
+                    (index, _) => "Won Piece " + (100 + index));
+            Assert.That(sends2, Is.Zero, "an unmarked piece: the results stop at the exchange");
+            Assert.That(skip2.ExchangeSkipped, Is.False);
+            Assert.That(skip2.LeftBehindText, Is.Null);
         }
 
         [Test]
