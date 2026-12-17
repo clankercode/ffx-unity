@@ -3167,6 +3167,39 @@ Build: the first build with B504. Win a battle (Remastered, then Classic): the r
 are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
 auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
 
+### 452. B513 face-shadow-stripes: no diagonal stripes on faces in Remastered
+Build: the first build with B513. Remastered, ambient occlusion on (the default). Replay the cutscene you reported
+(close-ups of faces) and look at cheeks and foreheads: the fine diagonal stripes that moved with the camera are gone.
+Shading under hair, noses and at feet stays. The lane checked a similar scene (airship deck, Tidus close-up), not your
+exact shot.
+
+### 453. B502 aeon-ko-body: a KO'd member's body during a summon
+Build: the first build with B502. In a battle, let a party member be KO'd (body on the floor), then summon an aeon:
+the body fades out with the rest of the party (the game hides the party too) and lies there again when the aeon
+leaves and the party is back. No body stuck mid-air or left standing. Tell us if you'd rather the body stayed visible
+through the whole aeon fight (a design choice, not what the game does).
+
+### 454. B505 slider-control: every Settings slider is easier to use
+Build: the first build with B505. Settings › Audio (and Interface, Subtitle size): click anywhere on a slider's track
+and the value jumps there, then drag; the knob is bigger and easier to grab, the bar is half its height with the
+filled part in the accent colour. Click the value number (or Ctrl+click the slider) to type a value: Enter applies it
+(clamped and snapped), Esc cancels. Interface scale still changes only when you let go or press Enter. Space and C
+type into the field, not apply it.
+
+### 455. B517 soundtrack-toggle: switch Arranged / Original soundtrack from Settings
+Build: the first build with B517. Settings › Audio has a new row "Soundtrack: Arranged / Original" (the game's own
+config setting; it belongs to the save). Switch it in the field and mid-battle: the playing track stops and restarts on
+the other bank, as the game's own config menu does. Step it several times quickly: it settles on your last choice. On
+the title screen, opening, loading screens and movies the row is greyed with the reason.
+
+### 456. B508 sphere-autofill: Auto-fill on the Sphere Grid
+Build: the first build with B508. On the Sphere Grid, press Auto-fill (or G): a preview shows the route, the nodes it
+will light, the spheres and S.Lv it spends; confirm to run it. Specials (Master, Clear, Return, Friend, Teleport, Warp,
+empty-node fills) are never spent. Please try (a) a character who holds at least as many keys of a level as there are
+locks of that level left: the lock opens and the route goes on (or the run stops cleanly right after the key, one
+notice); (b) Stop and Esc in the middle of a run: it backs out to Browse with one notice, what is done stays done;
+(c) Pause and Resume. Tell us if the Stop button should say "Stopped" instead of "Cancelled".
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
