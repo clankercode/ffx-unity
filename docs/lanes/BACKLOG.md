@@ -35,8 +35,11 @@ pad changed at the same place kept the old offset) and f981b32f2 (dropped the la
 filter shaders: it warmed only no-keyword variants, cost 1.1-13.6 ms at boot and bought nothing; first frames
 18-33 ms with or without). Review 90/90; batch 114 post-land compile ok, EditMode 89/90 with one inconclusive (TextCoreTestFonts: the owner's
 live player saved its settings mid-test), which passed alone 7/7. Owner check 448. Follow-ups:
-1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work) is most likely
-   `ModFontRegistry.ResolveWatermark("cinzel")` creating a 1024x1024 SDFAA font asset and rasterising its glyphs on
-   first use: prewarm that asset and the "FINAL FORM" glyphs at boot or battle load (as PauseView does), then
-   re-measure with the hitch line.
+1. The watermark's first-use hitch (207 KB on its first frame, 4.98 MB on its 8th, 18-33 ms main work): measured and
+   fixed in lane B494. The hitch line's recorders ran 5 frames late, so the "4th frame" was the frame the word was
+   placed on, and it paid two first uses: the font's glyphs (the smaller part) and the label's first layout and draw.
+   The 4.98 MB is not the watermark's: it follows the game's ~64 KB load of the third form (at +1 to +6 frames in six
+   of nine runs) at an offset that varies per run, and the game logs a 318 ms update of its own in that phase
+   (`ffx-host: hitch`). The HUD now pays both first uses while the battle loads: the placed frame went from 20.4-22.6
+   to 6.8-8.8 ms of main work and from 137-143 to 75-77 KB (x-boss headless, 3 runs each).
 2. The blur's cost while the watermark shows was not measured.
