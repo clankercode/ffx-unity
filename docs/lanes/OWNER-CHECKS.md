@@ -3162,6 +3162,11 @@ Build: the first build with B498. Talk to someone: the speaker's name on subtitl
 Interface › Subtitle speaker reads Badge (your old saved Tinted, the old default, moved to Badge once; a style you
 pick from now on stays).
 
+### 451. B504 results-open-glass: the results panel's glass is there from its first frame
+Build: the first build with B504. Win a battle (Remastered, then Classic): the results panel's glass and background
+are whole from the first frame while the rows grow in; only the text fades in. Then skip the results fast (or use
+auto battle at x4): the panel fades out smoothly, with no one-frame darker flash.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
