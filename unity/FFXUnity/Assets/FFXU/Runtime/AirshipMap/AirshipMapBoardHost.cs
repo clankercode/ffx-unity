@@ -2,8 +2,9 @@
 // step 3). Each frame it gathers the facts (room, the game's list layers 10-12, its travel question L29, the NavMap
 // read), runs NavMapBoardFlow, and carries out its action: open/close the AirshipMapView, hold the player's input
 // from the game (GameHost.Capture) and claim Esc while the board is up, and send the one tap the flow asks for.
-// The NavMap read comes through NavMapReader: B400 (completionist) owns the native read; until it lands the reader
-// is null, every read is inactive and the board never shows, so the game's own list stays exactly as today.
+// The NavMap read comes through NavMapReader, by default ReadGame: B400's one native read (FfxGame.CompletionNavMap,
+// ffxu_completion_navmap) parsed by NavMapRead.Parse. No game, a shut NavMap or an older native library read inactive,
+// and then the board never shows, so the game's own list stays exactly as it is.
 #nullable enable
 using System;
 using FFXU.Api;
@@ -19,10 +20,23 @@ namespace FFXU.Runtime.AirshipMap
         internal const int ListLayerFirst = 10, ListLayerLast = 12, AskLayer = 29;
 
         /// <summary>
-        /// The NavMap read (cursor row, last row, destination id under the cursor). Null until a source is wired
-        /// (B400's <c>FfxGame.CompletionNavMap</c>); a null reader means the board never shows.
+        /// The NavMap read (cursor row, last row, destination id under the cursor): <see cref="ReadGame"/> unless a test
+        /// swaps it; a null reader means the board never shows.
         /// </summary>
-        internal static Func<NavMapRead>? NavMapReader;
+        internal static Func<NavMapRead>? NavMapReader = ReadGame;
+
+        private static readonly byte[] NavRecord = new byte[NavMapRead.RecordBytes];
+
+        /// <summary>
+        /// B400's NavMap record from the running game, parsed (one native call, the one buffer reused: no allocation per
+        /// frame). Inactive without a started game, while the NavMap is shut, or on a native library without the export.
+        /// </summary>
+        internal static NavMapRead ReadGame()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return default;
+            Array.Clear(NavRecord, 0, NavRecord.Length);
+            return game.CompletionNavMap(NavRecord) ? NavMapRead.Parse(NavRecord) : default;
+        }
 
         internal static AirshipMapBoardHost? Instance { get; private set; }
 

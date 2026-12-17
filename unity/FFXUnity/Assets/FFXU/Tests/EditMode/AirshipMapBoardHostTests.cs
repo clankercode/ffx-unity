@@ -1,6 +1,7 @@
 // FFXU (lane B463a, airship-world-map): the board host's facts (METHOD.md step 3). On the NavMap room the list is
-// "shown" exactly when one of the game's list layers (10..12) is on, the question is layer 29, and without a NavMap
-// reader (B400 not landed) every read is inactive, so the board never takes over the game's own list.
+// "shown" exactly when one of the game's list layers (10..12) is on, the question is layer 29, and the NavMap read is
+// B400's ffxu_completion_navmap record (FfxGame.CompletionNavMap, one native read, parsed here). Without a read
+// (no reader, no game, or the record says inactive) the board never takes over the game's own list.
 using FFXU.Api;
 using FFXU.Runtime.AirshipMap;
 using NUnit.Framework;
@@ -75,6 +76,56 @@ namespace FFXU.Tests
                 Assert.That(a.ShowBoard || a.HoldInput || a.TapScan != 0, Is.False, "frame " + f);
             }
             Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Off));
+        }
+
+        private static byte[] Record(uint active, int row, int lastRow, int dest, int map = 382, int length = 20)
+        {
+            var b = new byte[length];
+            void Put(int at, int v) { if (at + 4 <= b.Length) System.BitConverter.GetBytes(v).CopyTo(b, at); }
+            Put(0, (int)active); Put(4, row); Put(8, lastRow); Put(12, dest); Put(16, map);
+            return b;
+        }
+
+        [Test]
+        public void TheNavMapRecordIsReadAtB400sOffsets()
+        {
+            // ffxu_completion_navmap: u32 active @0, i32 row @4 (v7), i32 last_row @8 (v16), i32 dest @12 (v18[row]),
+            // i32 map @16 (FfxGame.CompletionNavMapBytes = 20).
+            Assert.That(FFXU.Interop.FfxGame.CompletionNavMapBytes, Is.EqualTo(20));
+            Assert.That(NavMapRead.RecordBytes, Is.EqualTo(FFXU.Interop.FfxGame.CompletionNavMapBytes));
+            var r = NavMapRead.Parse(Record(1, 3, 9, 21));
+            Assert.That(r.Active, Is.True);
+            Assert.That(r.Row, Is.EqualTo(3));
+            Assert.That(r.LastRow, Is.EqualTo(9));
+            Assert.That(r.DestId, Is.EqualTo(21));
+            var other = NavMapRead.Parse(Record(7, 0, 0, 1));
+            Assert.That(other.Active && other.Row == 0 && other.LastRow == 0 && other.DestId == 1, Is.True,
+                "any non-zero active word, the first row of a one-row list");
+        }
+
+        [Test]
+        public void AnInactiveShortOrInconsistentRecordIsNoRead()
+        {
+            Assert.That(NavMapRead.Parse(Record(0, 3, 9, 21)).Active, Is.False, "active word 0: the NavMap is shut");
+            Assert.That(NavMapRead.Parse(Record(1, 3, 9, 21, length: 16)).Active, Is.False, "a short record");
+            Assert.That(NavMapRead.Parse(null).Active, Is.False);
+            Assert.That(NavMapRead.Parse(Record(1, 10, 9, 21)).Active, Is.False, "row past the last row");
+            Assert.That(NavMapRead.Parse(Record(1, -1, 9, 21)).Active, Is.False, "negative row");
+            Assert.That(NavMapRead.Parse(Record(1, 3, 9, 0)).Active, Is.False, "destination 0");
+            Assert.That(NavMapRead.Parse(Record(1, 3, 9, 27)).Active, Is.False, "destination past 26");
+            Assert.That(NavMapRead.Parse(Record(1, 3, 9, 21)).Equals(default(NavMapRead)), Is.False);
+            Assert.That(NavMapRead.Parse(Record(0, 3, 9, 21)).Equals(default(NavMapRead)), Is.True,
+                "no read carries no row: the lock-step learns nothing from it");
+        }
+
+        [Test]
+        public void TheHostReadsTheGameByDefault()
+        {
+            // B400 landed: the board's source is the one native read (FfxGame.CompletionNavMap), wired by default; without
+            // a started game (EditMode) it reads inactive, so the board still never shows here.
+            Assert.That(AirshipMapBoardHost.NavMapReader, Is.Not.Null);
+            Assert.That(AirshipMapBoardHost.NavMapReader!.Method.Name, Is.EqualTo(nameof(AirshipMapBoardHost.ReadGame)));
+            Assert.That(AirshipMapBoardHost.ReadGame().Active, Is.False, "no game in EditMode");
         }
 
         [Test]
