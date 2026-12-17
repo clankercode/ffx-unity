@@ -138,33 +138,68 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.PoolKey("c001", "c001"), Is.Null);
         }
 
+        // Lane B525 (owner, 2026-12-17): the walker changed back to Tidus at chests, moving platforms and room
+        // changes, and never applied on the Thunder Plains. Live event numbers (devsave 6 chest/talk, bsil00):
+        // a talk or chest beat takes control, hides the leader (motion 0) and opens a message window — no camera
+        // cut — so the B483 "revert at the first cut" gate fired only for platform/room beats, while the
+        // leader-hidden beats reverted by losing the leader actor. The gate now ends the walker only for a
+        // scripted scene (IsScene): a present leader playing a non-field motion while a window is open.
+        private static uint TidusMotion(int number) => 0x00010000u | (uint)number;
+
         [Test]
-        public void GateShowsTheChoiceWhileThePlayerControlsAndUntilTheFirstCutAfter()
+        public void GateKeepsTheWalkerThroughATalkChestOrPlatformAndEndsItForAScriptedScene()
         {
             var g = new WalkModel.Gate();
-            Assert.That(g.Step(false, false, false, false, "bsil00"), Is.False, "a room that opens on a cutscene starts on the story's leader");
-            Assert.That(g.Step(true, false, false, false, "bsil00"), Is.True);
-            // a talk: control goes, the field camera stays: the walker stays
-            Assert.That(g.Step(false, false, false, false, "bsil00"), Is.True);
-            // the scene cuts: the story's Tidus is back
-            Assert.That(g.Step(false, false, false, true, "bsil00"), Is.False);
-            Assert.That(g.Step(false, false, false, false, "bsil00"), Is.False);
-            Assert.That(g.Step(true, false, false, false, "bsil00"), Is.True, "control back: the walker is back");
+            Assert.That(g.Step(false, false, false, "bsil00"), Is.False, "a room that opens on a cutscene starts on the story's leader");
+            Assert.That(g.Step(true, false, false, "bsil00"), Is.True);
+            // a talk/chest beat: no control, leader hidden (motion 0), a window open — the walker stays
+            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true), Is.True, "chest/talk beat");
+            Assert.That(g.Step(true, false, false, "bsil00"), Is.True, "control back: the walker is back");
+            // a platform/lift ride: no control, leader present on field moves — the walker stays
+            Assert.That(g.Step(false, false, false, "bsil00"), Is.True, "platform ride");
+            // a scripted scene: the leader is present playing a non-field motion with a window open
+            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true, leaderMotion: TidusMotion(0x10aa)), Is.False, "the scene's Tidus is back");
+            Assert.That(g.Step(false, false, false, "bsil00", messagesOpen: true, leaderMotion: TidusMotion(0x10aa)), Is.False);
+            Assert.That(g.Step(true, false, false, "bsil00"), Is.True, "control back: the walker is back");
         }
 
         [Test]
         public void GateKeepsTheWalkerAcrossARoomChangeAndDropsItInBattle()
         {
             var g = new WalkModel.Gate();
-            g.Step(true, false, false, false, "bsil00");
+            g.Step(true, false, false, "bsil00");
             // the room change: no control, a cut, a map change, a new level: the walker walks on into the next room
-            Assert.That(g.Step(false, false, true, true, "bsil00"), Is.True);
-            Assert.That(g.Step(false, false, false, true, "bsil01"), Is.True, "the new room's first cut is not a scene cut");
-            Assert.That(g.Step(true, false, false, false, "bsil01"), Is.True);
-            Assert.That(g.Step(false, true, false, true, "btl"), Is.False, "battle draws the game's own party");
-            Assert.That(g.Step(true, false, false, true, "bsil01"), Is.True);
+            Assert.That(g.Step(false, false, true, "bsil00"), Is.True);
+            Assert.That(g.Step(false, false, false, "bsil01"), Is.True, "the new room's entry beat is not a scene");
+            Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
+            Assert.That(g.Step(false, true, false, "btl"), Is.False, "battle draws the game's own party");
+            Assert.That(g.Step(true, false, false, "bsil01"), Is.True);
             g.Reset();
             Assert.That(g.On, Is.False);
+        }
+
+        [Test]
+        public void SceneNeedsBothAWindowAndAScriptedMotionOnAPresentLeader()
+        {
+            Assert.That(WalkModel.IsScene(TidusMotion(0x1040), messagesOpen: true), Is.False, "standing in a talk pose is a field move");
+            Assert.That(WalkModel.IsScene(TidusMotion(0x1094), messagesOpen: true), Is.False, "walking");
+            Assert.That(WalkModel.IsScene(0, messagesOpen: true), Is.False, "the leader hidden at a chest/talk beat: no scene");
+            Assert.That(WalkModel.IsScene(TidusMotion(0x10aa), messagesOpen: false), Is.False, "a scripted motion with no window (a platform pose)");
+            Assert.That(WalkModel.IsScene(TidusMotion(0x10aa), messagesOpen: true), Is.True, "the script animates the leader by worker");
+            // the bsil00 idle motion the live log showed at every beat (0x10b8): not a field move by the table, but
+            // it idles under the player's control, so it must never read as a scene on its own
+            Assert.That(WalkModel.MoveOf(TidusMotion(0x10b8)), Is.EqualTo(WalkModel.Move.None));
+            Assert.That(WalkModel.IsScene(TidusMotion(0x10b8), messagesOpen: false), Is.False);
+        }
+
+        [Test]
+        public void EndsWalkerOnlyForANoControlSameRoomScene()
+        {
+            Assert.That(WalkModel.EndsWalker(false, false, true, true), Is.True);
+            Assert.That(WalkModel.EndsWalker(true, false, true, true), Is.False, "control on: never");
+            Assert.That(WalkModel.EndsWalker(false, true, true, true), Is.False, "a map change keeps it");
+            Assert.That(WalkModel.EndsWalker(false, false, false, true), Is.False, "a new room keeps it");
+            Assert.That(WalkModel.EndsWalker(false, false, true, false), Is.False, "no scene: a chest/platform/talk beat keeps it");
         }
 
         [Test]
@@ -188,10 +223,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.IsMinigame(0), Is.False);
             Assert.That(WalkModel.IsMinigame(0x00010203u), Is.True, "the reason is the low byte; worker and pad above it");
             Assert.That(WalkModel.IsMinigame(0xffff0000u), Is.False);
+            // Lane B525 census over every native reason: 1..9 are timed games the player plays (the Jecht Shot,
+            // overdrive, the booster's maps, game clocks, challenge loops, patrols, the conveyor) and keep the
+            // story's leader; 10 is the Thunder Plains lightning dodge — the only "game" that is plain field
+            // walking with the pad polled, permanently live in kami00/kami03 — and must not suppress the walker.
+            for (uint reason = 1; reason <= 9; reason++)
+                Assert.That(WalkModel.IsMinigame(reason), Is.True, $"reason {reason}");
+            Assert.That(WalkModel.IsMinigame(WalkModel.LightningReason), Is.False, "the lightning dodge is field walking");
+            Assert.That(WalkModel.IsMinigame(0xffff000au), Is.False, "worker/pad bits above the byte do not matter");
             var g = new WalkModel.Gate();
-            Assert.That(g.Step(true, false, false, false, "kino01"), Is.True);
-            Assert.That(g.Step(true, false, false, false, "kino01", minigame: true), Is.False, "a game clock, the conveyor...");
-            Assert.That(g.Step(true, false, false, false, "kino01"), Is.True, "the walker is back after it");
+            Assert.That(g.Step(true, false, false, "kino01"), Is.True);
+            Assert.That(g.Step(true, false, false, "kino01", minigame: true), Is.False, "a game clock, the conveyor...");
+            Assert.That(g.Step(true, false, false, "kino01"), Is.True, "the walker is back after it");
         }
 
         [Test]

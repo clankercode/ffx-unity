@@ -3369,6 +3369,24 @@ auto battle results on and every won piece marked for sale (or auto-mark on and 
 nothing is swapped, held gear is unchanged, and one log line names the pieces left behind. A piece not marked keeps the
 exchange open as before.
 
+### 482. B512 battle-entry-effect: the swirl, the white and the fade-in when a story battle starts
+Build: the first build with B512. Start a story battle (for example one where the party is placed for you) in both
+looks, at ×1 and again at ×2: streaks swirl from the middle of the screen out to the edges, the whole screen goes white,
+then the battle fades in through thin streaks. No white panel inset with a live border (the old artefact). At ×2 the
+white lasts the same number of game updates, so half as long on the clock.
+
+### 483. B501 map-fog-walls: the map's fog of war stands as walls only at the edge of what you have seen
+Build: the first build with B501. Open the map in Omega Ruins (omeg00/omeg01) and in a walked multi-level room (Sin's
+sins02), in both looks, and tilt to the steepest view: the corridor you walked is clear with a dark band under YOU, no
+flat fog slab over it; fog walls stand only where revealed ground meets unrevealed; unrevealed areas look like cloudy
+fog, not a solid sheet. Known: in omeg01 Classic at the steepest tilt a 6-pixel sliver can leak.
+
+### 484. B525 walk-model-keep: the walking model stays through chests, platforms, room changes and the Thunder Plains
+Build: the first build with B525. Pick Auron or Yuna as the walking model. In Sin (sins04) open a chest, ride a moving
+platform, then change rooms: the custom model stays through all three. On the Thunder Plains walk and dodge lightning:
+the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
+sins04's chest and platform beats were checked by code only (no developer save there).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
