@@ -1300,6 +1300,26 @@ namespace FFXU.Runtime.RoomMap
             return m;
         }
 
+        /// <summary>The ndc of the pixel at (px, py) inside <paramref name="vp"/> — the one formula the fog
+        /// volume (SV_POSITION in MapFog.shader), the census self-test and this function must all agree on.
+        /// Never derive it from a projection matrix instead: the offscreen pass sets the RAW projection as
+        /// UNITY_MATRIX_VP while the rasterizer places pixels with the GPU projection, which is y-mirrored
+        /// against it on render targets, so a matrix-derived ndc samples the mirrored pixel's ground.</summary>
+        internal static Vector2 FogGroundNdc(float px, float py, Rect vp)
+            => new(2f * (px + .5f - vp.x) / vp.width - 1f, 2f * (py + .5f - vp.y) / vp.height - 1f);
+
+        /// <summary>The world point on the ground plane that <see cref="FogGroundNdc"/> selects, through the
+        /// clip-to-plane matrix <see cref="PlaneToClip"/> built — the exact math MapFog.shader runs per pixel
+        /// (mul((float3x3)M, float3(ndc, 1)), then xy / z).</summary>
+        internal static Vector2 FogGroundPoint(Vector2 ndc, Matrix4x4 clipToPlane)
+        {
+            float x = clipToPlane.m00 * ndc.x + clipToPlane.m01 * ndc.y + clipToPlane.m02;
+            float y = clipToPlane.m10 * ndc.x + clipToPlane.m11 * ndc.y + clipToPlane.m12;
+            float z = clipToPlane.m20 * ndc.x + clipToPlane.m21 * ndc.y + clipToPlane.m22;
+            float d = Mathf.Abs(z) > 1e-5f ? z : 1e-5f;
+            return new Vector2(x / d, y / d);
+        }
+
         /// <summary>
         /// The frame's picture: the room's picture carried into this pose (exact for the ground at the pose's
         /// target height), the markers filled into <see cref="Markers"/> (pixels from the centre), and the frame.
