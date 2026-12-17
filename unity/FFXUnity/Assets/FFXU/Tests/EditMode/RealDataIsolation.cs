@@ -221,6 +221,7 @@ public sealed class RealDataIsolation
         SphereGridView.ResetStopBeforeSkipForTest();
         AutosaveChocobo.ResetForTest();
         SubtitleScale.ResetForTest();
+        GameInput.ClearPauseKeyWithholdForTest(); // lane B520 item 2: no pause-key withhold ask stands
         GameInput.SuppressGameMouse = false;
         GameInput.SuppressDirectionalInput = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
