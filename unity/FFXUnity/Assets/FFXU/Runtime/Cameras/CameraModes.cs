@@ -414,7 +414,10 @@ namespace FFXU.Runtime.Cameras
         private void PressPause(GameHost host)
         {
             bool hold = _pause.Toggle(host);
-            Debug.Log($"ffx cameras: free camera {(hold ? "holds the game" : "lets the game run")} (pause key)");
+            // (lane B497 review: a hold the game refused is taken back and not claimed; the line says so)
+            Debug.Log(_pause.Refused
+                ? $"ffx cameras: free camera holds nothing: the game would not change its pause (pause key, {host.Game?.LastError ?? "the game is not running"})"
+                : $"ffx cameras: free camera {(hold ? "holds the game" : "lets the game run")} (pause key)");
         }
 
         /// <summary>For the self-test: what the pause key does, without a key.</summary>
