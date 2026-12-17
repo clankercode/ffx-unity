@@ -63,12 +63,13 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// A menu figure of <paramref name="model"/> standing in for game model <paramref name="gameModel"/>
         /// (<paramref name="swapped"/>: they differ): its bones, the retarget and its chains. <paramref name="allBones"/> are
-        /// the instance's <c>SkeletonNode_N</c> transforms by element.
+        /// the instance's <c>SkeletonNode_N</c> transforms by element; <paramref name="bones"/> is a driver already made
+        /// for the instance (the chooser indexes its bones with one), else one is made here.
         /// </summary>
         internal static MenuFigure Build(string gameModel, string model, ClassicLibrary.Instance instance, ClassicLibrary? library,
-            IReadOnlyDictionary<int, Transform> allBones, bool swapped)
+            IReadOnlyDictionary<int, Transform> allBones, bool swapped, StateView3D.BoneDriver? bones = null)
         {
-            var bones = new StateView3D.BoneDriver(instance);
+            bones ??= new StateView3D.BoneDriver(instance);
             Animation.RetargetClipPose? retarget = null;
             Animation.RigMap? shownMap = null;
             if (swapped && library != null)
@@ -102,12 +103,15 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// After the idle pose at <paramref name="seconds"/> of the figure's pose clock (game time): moves the chains by the
-        /// time the pose moved, or holds them when it did not (a pause) or jumped (a cut: the loop wrapped, a re-stage).
+        /// time the pose moved, or holds them when it did not (a pause) or jumped (a cut: a re-stage, another pose). A clock
+        /// taken modulo its loop (<paramref name="loopSeconds"/>, review B511) wrapped when it went back: that is one
+        /// ordinary step across the seam, not a cut, so the chains do not snap back at every turn of the loop.
         /// No allocation.
         /// </summary>
-        internal void AfterPose(float seconds)
+        internal void AfterPose(float seconds, float loopSeconds = 0f)
         {
             float dt = seconds - _posedAt;
+            if (_posed && dt < 0f && loopSeconds > 0f) dt += loopSeconds;
             bool cut = !_posed || !(dt > 0f && dt < MaxStepSeconds);
             _posed = true;
             _posedAt = seconds;
