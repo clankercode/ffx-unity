@@ -1100,6 +1100,21 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/test-box.sh (not published) fetch STAMP/data/bus-dump`.
 
+### Voice cues of a run (lane B510)
+
+- `--voice-log` writes the voice cues to the player log, one `ffx voice:` line each: every cue the script's sound side
+  queued (`read id=`, `start id=`, `stop id=` with the line's id) and `show:` when a speech window's text or state
+  changes (the speaker, the first page of the line, each window's state). A line starts with the update, the event
+  frame and the story flag, and ends with `mix=`, the RMS of the game's mix since the previous line. The flag also
+  switches on the native notes of the sound side (`ffx-unity: audio command`, `ffxu fmod trace`).
+- `--mute-pull` goes with it in a muted headless run: the mix is still pulled, so the sound engine's clock follows
+  the game's speed as in an audible run. `--mute` alone leaves it at x1, and a voice line's start and end hang on it.
+- A line that was read and never started was dropped; a start whose read lies long before it played under another
+  subtitle. The voice cue guard (native `voice_cue.rs`, lane B510) releases a line whose window closes before its
+  start: the next line is read instead of being ignored, and the released line's late start is refused (it played
+  under another's subtitle, and the line on standby started twice). With `--voice-log` the guard notes what it saw,
+  one `ffxu voice-cue:` line per standby, window, start, release and refused late start.
+
 ### Room holds keep the sound playing (lanes B190, B279)
 
 The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold (`FoliageRevealHold`) hold only the game's update
