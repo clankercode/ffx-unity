@@ -419,7 +419,10 @@ namespace FFXU.Tests
 
             // Other teams: Luca's player, then the free agents (team 255).
             Click(win, "0");
-            Assert.That(win.Items[FindStrip(win, "0")].Tabs[0].Active, Is.True);
+            int teamStrip = FindStrip(win, "0");
+            bool lucaActive = false;
+            foreach (var t in win.Items[teamStrip].Tabs) if (t.Id == "0") lucaActive = t.Active;
+            Assert.That(lucaActive, Is.True, "team tab 0 is active after the click");
             players = CardsById(win, "players");
             Assert.That(win.Items[players].Cards, Has.Count.EqualTo(1));
             Assert.That(win.Items[players].Cards[0].Title, Is.EqualTo("Player 3"));

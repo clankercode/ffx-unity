@@ -503,6 +503,7 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "mode_after", DataType.Number);
                 CopyIfPresent(result, t, "learned", DataType.Boolean);
                 CopyIfPresent(result, t, "learned_before", DataType.Boolean);
+                CopyIfPresent(result, t, "learned_after", DataType.Boolean);
                 CopyIfPresent(result, t, "learned_in_tab", DataType.Number);
                 CopyIfPresent(result, t, "modes_before", DataType.Number);
                 CopyIfPresent(result, t, "modes_after", DataType.Number);
