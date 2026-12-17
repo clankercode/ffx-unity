@@ -557,26 +557,14 @@ namespace FFXU.Runtime
                     if (Ui.Instance is not { } ui || !ui.Battle.PanelOpen || m.BattleWindow == 0
                         || BattleData.Shared.View.ActingActor != BattleView.NoActor) break;
                     if (now < _bNextTap) break;
-                    int wanted = Row(m, m.BattleDepth == 0 ? "White Magic" : "Cure");
-                    if (wanted < 0 && m.BattleDepth == 0) wanted = Row(m, "Magic"); // some menus label it just Magic
-                    if (wanted < 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 8)
-                    {
-                        // Verified fallback (B502 review): row 1 must really be a Magic command, else fail with its label.
-                        int id1 = m.BattleIds[2] | (m.BattleIds[3] << 8);
-                        string row1 = BattleData.Shared.Text?.Kernel(id1) ?? "";
-                        if (row1.IndexOf("Magic", StringComparison.OrdinalIgnoreCase) < 0)
-                        { Finish(false, $"no magic command row in the menu (row 1 is '{row1}')"); return; }
-                        wanted = 1;
-                    }
-                    if (wanted < 0 && m.BattleDepth > 0)
-                    {
-                        // Verified fallback: row 0 of the spell list must really be Cure, else fail with its label.
-                        int id0 = m.BattleIds[0] | (m.BattleIds[1] << 8);
-                        string row0 = BattleData.Shared.Text?.Kernel(id0) ?? "";
-                        if (!string.Equals(row0, "Cure", StringComparison.OrdinalIgnoreCase))
-                        { Finish(false, $"no Cure row in the magic list (row 0 is '{row0}')"); return; }
-                        wanted = 0;
-                    }
+                    // Verified labels (B502 round 7): the battle's own menu dump reads
+                    // "Attack Summon Skill Wht Magic Item" — the magic row is exactly "Wht Magic".
+                    string[] magicLabels = { "Wht Magic", "White Magic", "Magic" };
+                    int wanted = -1;
+                    if (m.BattleDepth == 0)
+                        foreach (var label in magicLabels)
+                            if ((wanted = Row(m, label)) >= 0) break;
+                    if (wanted < 0 && m.BattleDepth > 0) wanted = Row(m, "Cure");
                     if (wanted < 0) { _bNextTap = now + 0.5; break; }
                     int press = m.BattleCursor == wanted ? Confirm : m.BattleCursor < wanted ? Down : Up;
                     string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
