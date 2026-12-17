@@ -69,8 +69,17 @@ namespace FFXU.Runtime.AirshipMap
             _world = world;
             _look = look ?? AirshipMapLook.Greybox();
             if (!_built && !Build()) return false;
-            _scene.EnsureBuilt(world, _look);
-            BuildLabels(world);
+            try
+            {
+                _scene.EnsureBuilt(world, _look);
+                BuildLabels(world);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("ffx airship-map: the stage could not be built, the game's list stays: " + e);
+                _scene.Dispose();
+                return false;
+            }
             _scene.SetActive(true);
             _open = true;
             _framesOpen = 0;
