@@ -16,9 +16,7 @@
 // non-trap urn already hit, shows nothing. The per-urn hit latches are read live into `hit_mask`
 // (m202 worker1 v4 = storage3+0x10; m255 worker0 v8 = storage3+0xc); nothing is written to the game.
 
-use ffx_battle::actor::ACTOR_SIZE;
-use ffx_battle::actor::bridge::CHR_TOP;
-use ffx_script::vm::{Classes, ctrl, header, worker, worker_offset};
+use ffx_script::vm::{Classes, ctrl, header, var, worker, worker_offset};
 
 use crate::battle::Source;
 
@@ -57,6 +55,9 @@ pub struct Record {
 pub const M202_HIT_OFFSET: u32 = 0x10;
 /// m255's already-hit latch: worker0 `v8`, storage 3 `+0xc`.
 pub const M255_HIT_OFFSET: u32 = 0x0c;
+/// Descriptor indices of the latches (m202 worker1 `v4`; m255 worker0 `v8`).
+pub const M202_HIT_VAR: u32 = 4;
+pub const M255_HIT_VAR: u32 = 8;
 /// Battle slots of the five urns (slot 20 is m202; 21..24 are m255).
 pub const FIRST_URN_SLOT: u32 = 20;
 pub const URN_COUNT: usize = 5;
@@ -129,11 +130,47 @@ pub fn read<S: Source>(src: &S, scene: u32, in_battle: bool) -> Record {
     Record { known: 1, scene, pick, outcome, hit_mask: hit_mask(src, ctrl) }
 }
 
-/// The 5-bit already-hit mask for slots 20..24, read live from each urn worker's storage-3 latch exactly as
-/// `AtelGetRealVarAdrs` resolves storage 3 (ctrl `VAR_ADDRESS` callback 0: header `STORAGE3` + offset +
-/// block). A worker is matched to its battle slot through its bound character (`BIND_PC` == `MsGetChr(slot)`,
-/// as `AtelFindActorByChar` does); with a `VAR_ADDRESS` callback set the latch address can't be resolved
-/// read-only, so that urn contributes no bit. Unmapped/zero workers contribute no bit.
+/// Reads one worker's already-hit latch, or `None` when it can't be
+/// resolved read-only as the game resolves it.
+///
+/// `AtelBattleSetUp` sets ctrl `VAR_ADDRESS` (rebased `0x008756b0`,
+/// `GetFieldPtrb8`: `u32[w+0xb8] + off`), and `AtelSetMyWorkAdrs` stores
+/// each worker's private work at `w+0xb8` — so in battle, storage 3 is
+/// `u32[w+0xb8] + off`, NOT the header's STORAGE3 area (that path only
+/// applies with no callback). The descriptor is verified first (kind i32,
+/// storage 3, the dumped offset), so a different script's worker with the
+/// same slot byte contributes nothing.
+fn latch_hit<S: Source>(src: &S, w: u32, var: u32, off: u32) -> Option<bool> {
+    let hdr = rd_u32(src, w + worker::HEADER)?;
+    let blk = rd_u32(src, w + worker::BLOCK)?;
+    let table = rd_u32(src, hdr.wrapping_add(header::VARS))?.wrapping_add(blk);
+    let word = rd_u32(src, table.wrapping_add(var.wrapping_mul(var::SIZE)))?;
+    if var::kind(word) != var::I32 || var::storage(word) != 3 || var::offset(word) != off {
+        return None;
+    }
+    let base = rd_u32(src, w + 0xb8)?;
+    if base == 0 {
+        return None;
+    }
+    rd_u32(src, base.wrapping_add(off)).map(|v| v != 0)
+}
+
+fn rd_u8<S: Source>(src: &S, addr: u32) -> Option<u8> {
+    if addr == 0 {
+        return None;
+    }
+    let mut b = [0u8; 1];
+    src.read(addr, &mut b).then_some(b[0])
+}
+
+/// The 5-bit already-hit mask for slots 20..24, read live from each urn
+/// worker's storage-3 latch exactly as `AtelGetRealVarAdrs` resolves it in
+/// battle (see [`latch_hit`]). A worker is matched to its battle slot by
+/// the battle-actor byte at `w+0xc0` (`MsAtelChrInit` stamps 20..27 for
+/// monster workers; 0xff = none) — monster workers are not bound through
+/// `BIND_PC`. m202's latch lives in its worker 1 (v4), m255's in worker 0
+/// (v8); descriptors are verified per worker, so only those contribute.
+/// Unmapped/zero workers contribute no bit.
 fn hit_mask<S: Source>(src: &S, c: u32) -> u32 {
     let count: u32 = rd_u32(src, c + ctrl::WORKERS).map(|v| v & 0xffff).unwrap_or(0);
     let Some(work_base) = rd_u32(src, c + ctrl::WORK) else { return 0 };
@@ -152,38 +189,24 @@ fn hit_mask<S: Source>(src: &S, c: u32) -> u32 {
     {
         return 0;
     }
-    // Storage 3 goes through the ctrl's VAR_ADDRESS callback when set: can't call it read-only.
-    if rd_u32(src, c + ctrl::VAR_ADDRESS).unwrap_or(0) != 0 {
-        return 0;
-    }
-    // Slots 20..24 are all < 0x1f, so MsGetChr(slot) is always an Actor record: CHR_TOP + slot*ACTOR_SIZE.
-    let Some(chr_top) = rd_u32(src, CHR_TOP.sym) else { return 0 };
-    if chr_top == 0 {
-        return 0;
-    }
     let mut mask = 0u32;
     for i in 0..count {
         #[allow(clippy::cast_possible_wrap)]
         let w = work_base.wrapping_add(worker_offset(i as i32, classes));
-        let Some(bound) = rd_u32(src, w + worker::BIND_PC) else { continue };
-        if bound == 0 {
+        let Some(slot) = rd_u8(src, w + worker::BATTLE_ID).map(u32::from) else { continue };
+        if !(FIRST_URN_SLOT..FIRST_URN_SLOT + URN_COUNT as u32).contains(&slot) {
             continue;
         }
-        // Which urn slot is this worker bound to? (AtelFindActorByChar matches BIND_PC == MsGetChr(slot).)
-        let Some(urn_slot) = (FIRST_URN_SLOT..FIRST_URN_SLOT + URN_COUNT as u32)
-            .find(|&s| chr_top.wrapping_add(s * ACTOR_SIZE) == bound)
-        else {
-            continue;
+        // m202's hit latch is worker1 v4; m255's is worker0 v8. Both
+        // workers of an urn carry the slot byte, so the descriptor check
+        // (and the var index) decides which one is the latch.
+        let (var, off) = if slot == FIRST_URN_SLOT {
+            (M202_HIT_VAR, M202_HIT_OFFSET)
+        } else {
+            (M255_HIT_VAR, M255_HIT_OFFSET)
         };
-        let latch_offset = if urn_slot == FIRST_URN_SLOT { M202_HIT_OFFSET } else { M255_HIT_OFFSET };
-        let (Some(hdr_rel), Some(blk)) = (rd_u32(src, w + worker::HEADER), rd_u32(src, w + worker::BLOCK)) else { continue };
-        if blk == 0 {
-            continue;
-        }
-        let Some(s3_base_rel) = rd_u32(src, blk.wrapping_add(hdr_rel).wrapping_add(header::STORAGE3)) else { continue };
-        let at = blk.wrapping_add(s3_base_rel).wrapping_add(latch_offset);
-        if rd_u32(src, at).is_some_and(|v| v != 0) {
-            mask |= 1u32 << (urn_slot - FIRST_URN_SLOT);
+        if latch_hit(src, w, var, off) == Some(true) {
+            mask |= 1u32 << (slot - FIRST_URN_SLOT);
         }
     }
     mask
@@ -225,8 +248,6 @@ mod tests {
     const WORK_BASE: u32 = 0x0200_0000;
     const BLK: u32 = 0x0210_0000;
     const S3_BASE: u32 = 0x0220_0000;
-    const CHR_TOP: u32 = 0x0230_0000;
-    const CHR_TOP_ADDR: u32 = 0x0113_34d4;
 
     fn urn_memory(pick: i32, outcome: i32) -> Fake {
         let mut f = Fake::new();
@@ -294,34 +315,42 @@ mod tests {
 
     #[test]
     fn read_builds_hit_mask_from_worker_latches() {
+        // Real battle layout (upstream AtelBattleSetUp): ctrl VAR_ADDRESS is
+        // set (0x008756b0, rebased live but nonzero), so storage 3 resolves
+        // through GetFieldPtrb8: u32[w+0xb8] + off, where w+0xb8 is the
+        // worker's private work (AtelSetMyWorkAdrs). A worker's battle slot
+        // is its byte at w+0xc0 (MsAtelChrInit stamps 20..27 for monsters);
+        // m202's latch worker is its worker 1 and m255's is worker 0, so
+        // each urn contributes two workers and only the latch one's bit is
+        // the urn's (the other resolves the same byte).
         let mut f = urn_memory(2, 100);
-        // ctrl 3 classes + base
         let ctrl = CTRL_WORKS + MONSTER_CTRL * ffx_script::vm::ctrl::SIZE;
-        f.w32(ctrl + ffx_script::vm::ctrl::ACTORS, 8);
-        f.w32(ctrl + ffx_script::vm::ctrl::WORKERS, 8);
+        f.w32(ctrl + ffx_script::vm::ctrl::ACTORS, 24);
+        f.w32(ctrl + ffx_script::vm::ctrl::WORKERS, 24);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_5B8, 0);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_558, 0);
         f.w32(ctrl + ffx_script::vm::ctrl::CLASS_2E8, 0);
-        f.w32(ctrl + ffx_script::vm::ctrl::VAR_ADDRESS, 0);
+        f.w32(ctrl + ffx_script::vm::ctrl::VAR_ADDRESS, 0x0087_56b0);
         f.w32(ctrl + ffx_script::vm::ctrl::WORK, WORK_BASE);
-        // battler addr for slot 20
-        f.w32(CHR_TOP_ADDR, CHR_TOP);
-        // workers: index 0 = m202 worker1 latch v4 s3+0x10; indices 1..4 = m255 v8 s3+0xc
-        // header per worker: rel to block. Put headers at HDR_BASE + i*0x40, blocks share BLK.
-        // worker i: HEADER field value = header offset rel to block? Code: base = read(header+STORAGE3); addr = base+off+block
-        // So header content lives at blk + header_offset. Set worker.HEADER = i*0x40 (rel), BLK same for all.
-        for i in 0..5u32 {
+        // worker i: slot byte 20+(i/2); private work at S3_BASE+i*0x100;
+        // descriptor table at BLK (m202 v4 = word(kind5,stor3,off0x10) at
+        // entry 4; m255 v8 = word(5,3,0x0c) at entry 8).
+        for i in 0..10u32 {
             let w = WORK_BASE + i * 0xb58;
-            f.w32(w + ffx_script::vm::worker::HEADER, i * 0x40);
+            f.w32(w + 0xb8, S3_BASE + i * 0x100);
+            f.write(w + ffx_script::vm::worker::BATTLE_ID, &[(20 + i / 2) as u8]);
+            f.w32(w + ffx_script::vm::worker::HEADER, BLK);
             f.w32(w + ffx_script::vm::worker::BLOCK, BLK);
-            f.w32(w + ffx_script::vm::worker::BIND_PC, CHR_TOP + (20 + i) * 0xf90);
-            // storage3 base in header (blk + i*0x40 + STORAGE3) -> S3_BASE + i*0x100
-            f.w32(BLK + i * 0x40 + ffx_script::vm::header::STORAGE3, S3_BASE + i * 0x100);
-            // also give it a var table entry so descriptor path works if used: skip (resolved directly)
         }
-        // latch values: slot20 hit=1, slot22 hit=1 (final address = BLK + s3_base_rel + latch)
-        f.w32(BLK + S3_BASE + 0x10, 1);
-        f.w32(BLK + S3_BASE + 2 * 0x100 + 0x0c, 1);
+        let m202_word = (5u32 << 28) | (3 << 25) | 0x10;
+        let m255_word = (5u32 << 28) | (3 << 25) | 0x0c;
+        f.w32(BLK + ffx_script::vm::header::VARS, 0); // table at BLK+0
+        f.w32(BLK + 4 * 8, m202_word);
+        f.w32(BLK + 8 * 8, m255_word);
+        // Latches: slot 20 (worker 1 of m202) hit, slot 22 (worker 0 of the
+        // second m255) hit; the paired workers resolve the same bytes.
+        f.w32(S3_BASE + 0x100 + 0x10, 1);
+        f.w32(S3_BASE + 4 * 0x100 + 0x0c, 1);
         let r = read(&f, SCENE_NAGI05_06, true);
         assert_eq!(r.hit_mask, 0b00101, "slots 20 and 22 already hit");
         assert_eq!(r.pick, 2);
