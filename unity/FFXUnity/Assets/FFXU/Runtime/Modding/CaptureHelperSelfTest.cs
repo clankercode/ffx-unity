@@ -45,6 +45,8 @@ namespace FFXU.Modding
     internal sealed class CaptureHelperSelfTest : MonoBehaviour
     {
         private const string ModId = "capture-helper";
+        /// <summary>Lane B535 (review B506): the Arena window mod that took over capture-helper's region list.</summary>
+        private const string ArenaId = "arena-helper";
         private const string BossBarsId = "boss-bars";
         private const string EncountersId = "encounters";
 
@@ -138,6 +140,8 @@ namespace FFXU.Modding
             Directory.CreateDirectory(_folder);
             Directory.CreateDirectory(_shots);
             CopyBundledEnabled(ModId, requireDisabled: true);
+            // Lane B535: the region legs below drive the arena-helper window (B506), not capture-helper's old one
+            if (_mode == "region" || _mode == "region-hidden") CopyBundledEnabled(ArenaId, requireDisabled: true);
             if (_withBossBars) CopyBundledEnabled(BossBarsId, requireDisabled: false);
             if (_withEncounters) CopyBundledEnabled(EncountersId, requireDisabled: false);
         }
@@ -147,6 +151,131 @@ namespace FFXU.Modding
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
             StartCoroutine(Run(host));
+        }
+
+        /// <summary>
+        /// Lane B535 (review B506): the Arena window's Regions tab in the field. The setting is written as
+        /// Settings \u203a Mods writes it; the window must open with the room's region picked and unfolded (its
+        /// fiends listed with no click), go when the setting is turned off and come back with the same pick, and
+        /// the mods must stay event-driven. The capture-helper leg it replaces died with region.lua (B506).
+        /// </summary>
+        private IEnumerator Region(ModRuntime mods, GameHost host)
+        {
+            string tag = string.IsNullOrEmpty(_shotTag) ? "region" : _shotTag;
+            if (!mods.Host.SetModSettingValue(ArenaId, "window", true))
+            { Finish(false, "arena-helper has no 'window' setting to turn on"); yield break; }
+            Debug.Log($"ffx selftest capture-helper: arena window setting on ({mods.Host.FormatModSetting(ArenaId, "window")})");
+            double since = -1, waited = Time.realtimeSinceStartupAsDouble;
+            ModWindow window = null;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - waited > 150) { Finish(false, "the arena window never came in the field: " + Describe(mods)); yield break; }
+                window = mods.Window(ArenaId, "arena");
+                bool field = host.View.Current is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                    && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0;
+                if (window != null && window.Items.Count > 0 && field) { if (since < 0) since = now; if (now - since > 1.5) break; }
+                else since = -1;
+                yield return null;
+            }
+            var rows = new List<string>();
+            for (int i = 0; i < window.Items.Count; i++) rows.Add(window.Items[i].Kind + ":" + window.Items[i].Text + " " + window.Items[i].Value);
+            string listed = string.Join(", ", rows);
+            Debug.Log($"ffx selftest capture-helper: arena window '{window.Title}' in map {host.View.Current?.World.Map}: {listed}; "
+                + $"draggable {window.Draggable}, shown windows {mods.WindowsShown}");
+            yield return Shot(tag);
+            // Lane B535: the room's region opens picked and unfolded — captured fiends with no click, the old
+            // capture-helper region window's job. The picked card is the first cards item's Selected (1-based).
+            ModItem cards = null;
+            foreach (var it in window.Items) if (it.Kind == ModItemKind.Cards) { cards = it; break; }
+            if (cards == null || cards.Selected != 1)
+            { Finish(false, $"the arena window opened with no region picked (cards selected={(cards == null ? "none" : cards.Selected.ToString())})"); yield break; }
+            bool unfolded = false;
+            foreach (var it in window.Items) if (it.Kind == ModItemKind.Row) { unfolded = true; break; }
+            if (!unfolded) { Finish(false, "the arena window opened folded: the room's fiends need a click"); yield break; }
+            // Review B535: unfolded in the item list is not enough — the heading and fiend rows must be on
+            // screen in the window as drawn (at 220 the list filled the window and the fiends sat below the
+            // fold, invisible with no click: the lead's still). The heading is the first Text item after the
+            // cards; every fiend row after it must sit inside the window's bounds.
+            int heading = -1, rowTotal = 0;
+            for (int i = 0; i < window.Items.Count; i++)
+                if (window.Items[i].Kind == ModItemKind.Text && heading < 0) heading = i;
+                else if (window.Items[i].Kind == ModItemKind.Row) rowTotal++;
+            if (heading < 0 || mods.VisibleRows(window, heading) == 0)
+            { Finish(false, "the arena window opened unfolded but its fiend heading is below the window's fold"); yield break; }
+            int shownRows = 0;
+            for (int i = heading + 1; i < window.Items.Count; i++)
+                if (window.Items[i].Kind == ModItemKind.Row) shownRows += mods.VisibleRows(window, i) > 0 ? 1 : 0;
+            Debug.Log($"ffx selftest capture-helper: arena window fold check: {shownRows} of {rowTotal} fiend row(s) inside the drawn window");
+            if (rowTotal == 0 || shownRows < rowTotal)
+            { Finish(false, $"the arena window opened unfolded but only {shownRows} of {rowTotal} fiend row(s) show inside the drawn window (the rest below the fold)"); yield break; }
+            // The setting off: the window goes; on again: the same items are back
+            if (!mods.Host.SetModSettingValue(ArenaId, "window", false)) { Finish(false, "the arena window setting could not be turned off"); yield break; }
+            for (int i = 0; i < 30; i++) yield return null;
+            if (mods.Window(ArenaId, "arena") != null) { Finish(false, "with its setting off the arena window is still open"); yield break; }
+            if (!mods.Host.SetModSettingValue(ArenaId, "window", true)) { Finish(false, "the arena window setting could not be turned on again"); yield break; }
+            ModWindow again = null;
+            for (int i = 0; i < 30 && again == null; i++) { again = mods.Window(ArenaId, "arena"); yield return null; }
+            if (again == null || again.Items.Count != rows.Count)
+            { Finish(false, $"the arena window did not come back with its setting on: {(again == null ? "closed" : again.Items.Count + " row(s)")}"); yield break; }
+            for (int i = 0; i < rows.Count; i++)
+            {
+                string item = again.Items[i].Kind + ":" + again.Items[i].Text + " " + again.Items[i].Value;
+                if (item != rows[i])
+                { Finish(false, $"item {i} changed when the window came back: '{rows[i]}' then '{item}'"); yield break; }
+            }
+            if (mods.Host.Handles(ModEvent.Update) || mods.Host.Handles(ModEvent.Frame))
+            { Finish(false, "a capture mod holds an update or frame handler with the arena window on"); yield break; }
+            Finish(true, $"region: the arena window '{window.Title}' opened on the room's region in map {host.View.Current?.World.Map} "
+                + $"({listed}); it went with its setting off and came back with the same items; no update or frame handler");
+        }
+
+        /// <summary>Lane B535: in a room with no encounter field the arena window's Regions tab picks nothing,
+        /// and the region settles known with no rows. The still shows the room with the window's absence.</summary>
+        private IEnumerator RegionHidden(ModRuntime mods, GameHost host)
+        {
+            string tag = string.IsNullOrEmpty(_shotTag) ? "region-hidden" : _shotTag;
+            if (!mods.Host.SetModSettingValue(ArenaId, "window", true))
+            { Finish(false, "arena-helper has no 'window' setting to turn on"); yield break; }
+            Debug.Log($"ffx selftest capture-helper: region-hidden: arena window setting on ({mods.Host.FormatModSetting(ArenaId, "window")})");
+            double waited = Time.realtimeSinceStartupAsDouble;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                var w = host.View.Current;
+                bool field = w is { } fs && fs.World.Map != 0 && !fs.World.MapChange && !fs.World.Battle
+                    && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0;
+                if (field)
+                {
+                    var s = mods.State;
+                    if (s.ArenaRegionKnown) break;
+                    if (now - waited > 30) { Finish(false, "the region never settled known in the field: " + Describe(mods)); yield break; }
+                }
+                else waited = now;
+                yield return null;
+            }
+            var s2 = mods.State;
+            var window = mods.Window(ArenaId, "arena");
+            Debug.Log($"ffx selftest capture-helper: region-hidden in map {host.View.Current?.World.Map}: jump={s2.ArenaJumpMap} "
+                + $"known={s2.ArenaRegionKnown} area={s2.ArenaRegionArea} rows={s2.ArenaRegionRows.Count} window={(window == null ? "closed" : window.Items.Count + " row(s)")}");
+            yield return Shot(tag);
+            if (s2.ArenaRegionRows.Count != 0) { Finish(false, $"rows in a room with no encounter field: {s2.ArenaRegionRows.Count}"); yield break; }
+            // Lane B535: the Arena window itself may open (its setting is on), but with no room region it
+            // picks nothing and unfolds nothing — a town's fiend list is never claimed to be "here".
+            if (window != null)
+            {
+                ModItem cards = null;
+                bool unfolded = false;
+                foreach (var it in window.Items)
+                {
+                    if (it.Kind == ModItemKind.Cards) cards = it;
+                    if (it.Kind == ModItemKind.Row) unfolded = true;
+                }
+                if (cards == null || cards.Selected != 0 || unfolded)
+                    { Finish(false, "the arena window picked or unfolded a region in a room with no encounter field"); yield break; }
+            }
+            Finish(true, $"region-hidden: map {host.View.Current?.World.Map} settled known with jump={s2.ArenaJumpMap}, area 0 and no rows; "
+                + "the arena window opened with its setting on but picked and unfolded nothing");
         }
 
         private static bool HasCaptureRow(ModWindow w, int arenaId, int index)
@@ -166,8 +295,10 @@ namespace FFXU.Modding
             foreach (var b in s.Battlers)
                 if (b.Enemy)
                     enemies.Add($"#{b.Index}(arena={b.ArenaId},captures={b.Captures},dead={b.Dead},row={(HasCaptureRow(cap, b.ArenaId, b.Index) ? "yes" : "no")})");
+            // Lane B535: the region numbers (event map, jump map, area and rows) beside the battle numbers
             return $"battle={s.Battle} known={s.ArenaKnown} ready={s.CaptureReady} members=[{string.Join(",", s.CaptureMembers)}] "
-                + $"weapons=[{string.Join(",", s.CaptureWeapons)}] enemies=[{string.Join(", ", enemies)}] shown={mods.WindowsShown}";
+                + $"weapons=[{string.Join(",", s.CaptureWeapons)}] enemies=[{string.Join(", ", enemies)}] shown={mods.WindowsShown} "
+                + $"region: map={s.Map} jump={s.ArenaJumpMap} known={s.ArenaRegionKnown} area={s.ArenaRegionArea} rows=[{string.Join(",", s.ArenaRegionRows)}] names=[{string.Join(",", s.ArenaRegionNames)}]";
         }
 
         private IEnumerator Shot(string name)
@@ -182,7 +313,7 @@ namespace FFXU.Modding
         private IEnumerator Run(GameHost host)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
-            if (_mode != "capture" && _mode != "no-capture") { Finish(false, $"unknown mode '{_mode}' (use capture or no-capture)"); yield break; }
+            if (_mode != "capture" && _mode != "no-capture" && _mode != "region" && _mode != "region-hidden") { Finish(false, $"unknown mode '{_mode}' (use capture, no-capture, region or region-hidden)"); yield break; }
             if (_forceClassic) FFXU.Runtime.Looks.LiveLook.Set(true, "selftest-capture-helper");
 
             ModRuntime mods = null;
@@ -196,6 +327,9 @@ namespace FFXU.Modding
             var mod = mods.Host.Find(ModId);
             if (!mod.Running) { Finish(false, "capture-helper failed: " + mod.Error); yield break; }
             Debug.Log("ffx selftest capture-helper: mod loaded and running");
+            // Lane B535: the arena window's region legs (B506's mod); no battle
+            if (_mode == "region-hidden") { yield return RegionHidden(mods, host); yield break; }
+            if (_mode == "region") { yield return Region(mods, host); yield break; }
             if (_effect.Length > 0)
             {
                 // The choice is the player's setting: written as Settings › Mods writes it, before any word can play
