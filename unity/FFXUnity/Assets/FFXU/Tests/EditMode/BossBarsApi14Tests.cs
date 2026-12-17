@@ -2518,6 +2518,45 @@ ffxu.draw.text('wm2', { group = 'g2', text = 'Final Form', font = 'cinzel', size
             view.Dispose();
         }
 
+        // A mod's reload makes new models. The label prepared for the old copy's word is not kept from the new copy's:
+        // ten reloads make one label, not eleven (each is a container, a stroke and eight ring copies), and one font
+        // asset; the asset goes when the view does.
+        [Test]
+        public void AReloadDoesNotKeepTheOldCopiesPreparedLabelFromTheNewCopy()
+        {
+            ModFontRegistry.ClearCache();
+            WriteMod("wm-reload", 14, WatermarkWarmMod);
+            SetBattleState(0u);
+            var host = CreateHost();
+            Assert.That(host.Find("wm-reload").Running, Is.True, host.Find("wm-reload").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+            const float canvasW = 1280f, canvasH = 720f;
+            view.AttachForTest(root, canvasW, canvasH);
+
+            double t = 1.0;
+            for (int reload = 0; reload <= 10; reload++)
+            {
+                if (reload > 0)
+                {
+                    var before = host.HudTexts[0];
+                    var mod = host.Reload("wm-reload");
+                    Assert.That(mod, Is.Not.Null);
+                    Assert.That(mod.Running, Is.True, mod.Error);
+                    Assert.That(host.HudTexts[0], Is.Not.SameAs(before), $"reload {reload}: the reload made a new model");
+                }
+                var wm = host.HudTexts[0];
+                wm.Opacity = 0f; // declared with the battle; shown later
+                int prepared = view.WatermarkLabelsPrepared;
+                TickFrames(view, ref t, 40, canvasW, canvasH);
+                Assert.That(view.WatermarkLabelsPrepared, Is.EqualTo(prepared + 1), $"reload {reload}: the new copy's word is prepared once");
+                Assert.That(view.WatermarkLabelsMade, Is.EqualTo(1), $"reload {reload}: on the label the last copy left");
+                Assert.That(ModFontRegistry.CachedWatermarkCount, Is.EqualTo(1), $"reload {reload}: one asset for the font");
+            }
+            view.Dispose();
+            Assert.That(ModFontRegistry.CachedWatermarkCount, Is.Zero, "the asset goes when the view does");
+        }
+
         // A watermark that counts (use_count = true) draws a number, never its text. The preparation drew a label for
         // that text: a frame of the blur's first draw and a label nothing draws. The digits a count draws are warmed
         // all the same; the count's own label is left to its first draw.
@@ -2581,7 +2620,7 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
             Assert.That(early.Waited, Is.Zero);
             early.Note(16.0, waiting: false);
             early.Note(16.0, waiting: false);
-            Assert.That(early.Open, Is.False, "one quiet frame is not three");
+            Assert.That(early.Open, Is.False, "two quiet frames are not three");
             early.Note(16.0, waiting: false);
             Assert.That(early.Open, Is.True, "three quiet frames");
         }
@@ -2644,13 +2683,16 @@ ffxu.draw.text('wm', { group = 'g', text = 'HP', font = 'cinzel', size = 54, use
             ModHudView.WarmClockForTest = () => { clock += step; return clock; };
             try
             {
-                // Past the 0.75 ms budget at the second character: one character a frame.
+                // Past the 0.75 ms budget at the second character: one character a frame. (A frame of the view, whose
+                // first step is the warm-up: it is the view that knows the mod's texts.)
                 var perFrame = new List<int>();
                 int added = 0, last;
+                double t = 1.0;
                 for (int f = 0; f < 60; f++)
                 {
                     last = added;
-                    view.WarmWatermarkFonts();
+                    t += 1.0 / 60.0;
+                    view.TickDrawForTest(t, 1280f, 720f);
                     added = ModFontRegistry.WatermarkCharactersAddedByWarm;
                     perFrame.Add(added - last);
                 }
