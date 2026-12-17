@@ -184,7 +184,7 @@ end
             Assert.That(host.LoopOwner, Is.Null, "stopping the owner releases the loop");
 
             host.CallModForTest(host.Find("b-loop"), "sab_test_retry_start", null);
-            Assert.That(_services.Logs("b-loop")[1], Is.EqualTo("b:true:nil"));
+            Assert.That(_services.Logs("b-loop")[2], Is.EqualTo("b:true:nil"));
         }
 
         [Test]
@@ -221,7 +221,7 @@ end
             _state.Menu = true;
             host.Find("looper");
             host.CallModForTest(host.Find("looper"), "sab_test_retry_start", null);
-            Assert.That(_services.Logs("looper")[1], Does.Contain("menu"));
+            Assert.That(_services.Logs("looper")[2], Does.Contain("menu"));
             Assert.That(host.LoopActive, Is.False);
         }
 
@@ -249,7 +249,7 @@ ffxu.loop.stop()
 ");
             var host = CreateHost(includeBundled: false, choice: _ => true);
             var logs = _services.Logs("watcher");
-            Assert.That(logs, Has.Count.EqualTo(1), string.Join("|", logs));
+            Assert.That(logs, Has.Count.EqualTo(2), string.Join("|", logs)); // the ev line, then the host's "loaded" line
             Assert.That(logs[0], Does.Contain("ev:false"));
             Assert.That(logs[0], Does.Contain("stopped"));
         }
@@ -266,7 +266,7 @@ ffxu.loop.stop()
             var w = FindWindow(m, "autorun");
             Assert.That(w, Is.Not.Null, "the auto-run window is up in the field with F4 on");
             Assert.That(w.Title, Does.Contain("Auto-run Until"));
-            var (statusText, _) = ItemText(w, "ar-status");
+            var (_, statusText) = ItemText(w, "ar-status");
             Assert.That(statusText, Does.Contain("Fiend B"), "the second fiend is at 10/10, so the status names the captured fiend");
             var (btnLabel, _) = ItemText(w, "ar-toggle");
             Assert.That(btnLabel, Is.EqualTo("Start"));
@@ -312,14 +312,14 @@ ffxu.loop.stop()
             host.Click(w, toggle);
             Assert.That(host.LoopActive, Is.True, "Start runs the loop");
             Assert.That(host.LoopOwner, Is.EqualTo("smart-autobattle"));
-            var (statusText, _) = ItemText(w, "ar-status");
+            var (_, statusText) = ItemText(w, "ar-status");
             Assert.That(statusText, Does.Contain("Running"));
             Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Stop"));
 
             host.Click(w, toggle);
             Assert.That(host.LoopActive, Is.False, "Stop ends the loop");
             Assert.That(host.LoopOwner, Is.Null);
-            var (after, _) = ItemText(w, "ar-status");
+            var (_, after) = ItemText(w, "ar-status");
             Assert.That(after, Does.Contain("Stopped"));
             Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Start"));
         }
@@ -342,7 +342,7 @@ ffxu.loop.stop()
             _state.ArenaVersion++;
             host.Fire(ModEvent.CapturesChanged);
             Assert.That(host.LoopActive, Is.False, "the loop stops once the region is fully captured");
-            var (status, _) = ItemText(w, "ar-status");
+            var (_, status) = ItemText(w, "ar-status");
             Assert.That(status, Does.Contain("Captured all"));
             Assert.That(ItemText(w, "ar-toggle").Label, Is.EqualTo("Start"));
         }
@@ -414,8 +414,9 @@ ffxu.loop.stop()
             var host = CreateHost();
             var m = host.Find("smart-autobattle");
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(host.Handles(ModEvent.Frame), Is.False, "no frame handler (the 0 B/frame rule)");
-            Assert.That(host.Handles(ModEvent.Update), Is.False, "no update handler (the 0 B/frame rule)");
+            // Per-mod slots, not host.Handles: other bundled mods register `update`, and that is fine.
+            Assert.That(m.Handlers[(int)ModEvent.Frame], Is.Null.Or.Empty, "no frame handler (the 0 B/frame rule)");
+            Assert.That(m.Handlers[(int)ModEvent.Update], Is.Null.Or.Empty, "no update handler (the 0 B/frame rule)");
 
             for (int i = 0; i < 5; i++) host.BeginFrame();
 
