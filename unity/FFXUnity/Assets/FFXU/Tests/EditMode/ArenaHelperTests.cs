@@ -3,12 +3,16 @@
 // captured/total counts (the room's region first and marked), lists a picked area's fiends with their
 // captures, groups the Species Conquest rows over 1001, and its [x] turns the setting off. The Region
 // counter shows the current region's name and count under the minimap and hides outside regions. Names are
-// the keeper screens' own (synthetic stand-ins here); areas they do not name keep structural labels.
+// the keeper screens' own (synthetic stand-ins here); areas they do not name keep structural labels. Slice 3:
+// capture-helper's Region window moved here — the one-time migration (the player's own choice wins, nothing
+// moves without the old setting), and the window's [×] as a real click on the view.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Api;
 using FFXU.Modding;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -317,6 +321,163 @@ namespace FFXU.Tests
             host.Fire(ModEvent.ArenaRegionChanged);
             Assert.That(ArenaWindow(mod, "arena"), Is.Null, "and no event brings it back: the setting is off");
             host.UnloadAll();
+        }
+
+        // ---- Slice 3 (B506): capture-helper's field Region window moved here -------------------------
+
+        // The Arena helper and the Capture helper as user copies that run, with the two mods' saved settings
+        // preseeded the way Settings › Mods saved them: what the migration reads at the next start.
+        private ModHost LoadArenaHelperWithCaptureHelper(string captureToml, string arenaToml)
+        {
+            string settings = Path.Combine(_dir, "mod-settings");
+            Directory.CreateDirectory(settings);
+            if (captureToml != null) File.WriteAllText(Path.Combine(settings, "capture-helper.toml"), captureToml);
+            if (arenaToml != null) File.WriteAllText(Path.Combine(settings, "arena-helper.toml"), arenaToml);
+            foreach (string id in new[] { ArenaHelper, "capture-helper" })
+            {
+                string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", id);
+                string dir = Path.Combine(_dir, id);
+                Directory.CreateDirectory(dir);
+                foreach (string file in Directory.GetFiles(bundled))
+                    if (file.EndsWith(".lua", StringComparison.Ordinal)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+                File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                    File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
+            }
+            var host = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            host.LoadAll(_dir);
+            return host;
+        }
+
+        // The migration: a player who had capture-helper's Region window on gets the Arena window on once, at
+        // the next start; capture-helper's dead key leaves its file, so the next start does not re-migrate.
+        [Test]
+        public void ArenaHelperARegionWindowPlayerGetsTheArenaWindowOnce()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("window = true\neffect = \"ring\"\n", null);
+            var arena = host.Find(ArenaHelper);
+            var capture = host.Find("capture-helper");
+            Assert.That(arena.Running, Is.True, arena.Error);
+            Assert.That(capture.Running, Is.True, capture.Error);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"),
+                "the Arena window is on where the Region window was");
+            Assert.That(File.ReadAllText(Path.Combine(settings, "arena-helper.toml")), Does.Contain("window = true"));
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Not.Contain("window"), "the dead key left capture-helper's file");
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Contain("effect = \"ring\""), "its own choices stay");
+
+            // the Arena window itself opens on the region event; capture-helper has no window at all any more
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(ArenaWindow(arena, "arena"), Is.Not.Null, "the Arena window is up");
+            Assert.That(capture.OpenWindows, Is.Empty, "capture-helper keeps only the battle effects");
+            host.UnloadAll();
+
+            // the next start: the player's own off choice stands — the migration ran at most once
+            File.WriteAllText(Path.Combine(settings, "arena-helper.toml"), "window = false\n");
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"));
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(again.Find(ArenaHelper).OpenWindows, Is.Empty, "no re-migration at the next start");
+            again.UnloadAll();
+        }
+
+        // The player's own arena-helper choice beats the migration; capture-helper's dead key still leaves.
+        [Test]
+        public void ArenaHelperThePlayersOwnChoiceBeatsTheMigration()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("window = true\n", "window = false\n");
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the player's own choice wins");
+            Assert.That(host.Find(ArenaHelper).OpenWindows, Is.Empty);
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")),
+                Does.Not.Contain("window"), "the dead key left all the same");
+            host.UnloadAll();
+        }
+
+        // Nothing moves without the old setting, and no arena-helper file appears.
+        [Test]
+        public void ArenaHelperNothingMigratesWithoutTheOldSetting()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings");
+            var host = LoadArenaHelperWithCaptureHelper("effect = \"net\"\n", null);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the Arena window stays off");
+            Assert.That(File.Exists(Path.Combine(settings, "arena-helper.toml")), Is.False,
+                "nothing was written to arena-helper's saved file");
+            host.UnloadAll();
+
+            // and with no capture-helper file at all either
+            File.Delete(Path.Combine(settings, "capture-helper.toml"));
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"));
+            again.UnloadAll();
+        }
+
+        // The Arena window's [×] in the real view: the click is a real one on the window's [×] (as B473 checked the
+        // region window before it moved here); the setting goes off, is saved, and stays away until Settings › Mods
+        // turns it on again.
+        [Test]
+        public void ArenaHelperTheCrossButtonTurnsItsSettingOff()
+        {
+            _state = ArenaHelperState();
+            string settings = Path.Combine(_dir, "mod-settings"); // where Settings › Mods saves a change
+            var host = LoadArenaHelper(true);
+            host.SettingsFolder = settings;
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win.CloseSetting, Is.EqualTo("window"));
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                var cross = views.RootOfForTest(win)?.Q<Button>("mod-window-close");
+                Assert.That(cross, Is.Not.Null, "the Arena window has its [×]");
+                using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            }
+            Assert.That(ArenaWindow(mod, "arena"), Is.Null, "closed by the player");
+            Assert.That(host.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("Off"), "the setting the card shows");
+            Assert.That(File.ReadAllText(Path.Combine(settings, ArenaHelper + ".toml")), Does.Contain("window = false"), "saved");
+
+            // it stays away: a capture, the next region and an update bring nothing back
+            host.Fire(ModEvent.CapturesChanged);
+            _state.ArenaRegionKnown = false;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            _state.ArenaRegionKnown = true;
+            _state.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+            host.UnloadAll();
+
+            // the next start finds it off (no hand-written settings.toml over the saved value)
+            File.Delete(Path.Combine(_dir, ArenaHelper, ModHost.SettingsFile));
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            var reloaded = again.Find(ArenaHelper);
+            Assert.That(reloaded.Running, Is.True, reloaded.Error);
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(reloaded.OpenWindows, Is.Empty, "still off after a restart");
+
+            // Settings › Mods turns it on: the window is back with its tabs and cards
+            Assert.That(again.SetModSettingValue(ArenaHelper, "window", true), Is.True);
+            Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(reloaded.OpenWindows[0].Count, Is.EqualTo(2), "tabs and cards");
+            Assert.That(again.FormatModSetting(ArenaHelper, "window"), Is.EqualTo("On"));
+            again.UnloadAll();
         }
     }
 }

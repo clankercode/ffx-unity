@@ -860,6 +860,56 @@ namespace FFXU.Modding
             }
         }
 
+        // B506: capture-helper's field Region window moved into arena-helper (its Arena window covers it). A player who
+        // had it on gets arena-helper's "Arena window" on once: the old key is taken out of capture-helper's saved file
+        // at the same time, so this runs at most once, and a choice of arena-helper's own in the saved file wins.
+        private void MigrateRegionWindow(List<string> ids)
+        {
+            if (ids == null || !ids.Contains("arena-helper") || string.IsNullOrEmpty(SettingsFolder)) return;
+            string from = Path.Combine(SettingsFolder, "capture-helper.toml");
+            if (!File.Exists(from)) return;
+            Dictionary<string, object> old;
+            try { old = MiniToml.Parse(File.ReadAllText(from)); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is MiniToml.ParseError) { return; }
+            if (!old.TryGetValue("window", out var w) || w is not bool on || !on) return; // off, or already migrated
+            string to = Path.Combine(SettingsFolder, "arena-helper.toml");
+            if (File.Exists(to))
+            {
+                try { if (MiniToml.Parse(File.ReadAllText(to)).ContainsKey("window")) { DropWindowKey(from, old); return; } }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is MiniToml.ParseError) { return; }
+            }
+            try
+            {
+                Directory.CreateDirectory(SettingsFolder);
+                File.AppendAllText(to, "window = true\n"); // the file is created when it does not exist yet
+                _services.Log("arena-helper", "capture-helper's Region window migrated to the Arena window", false);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return; }
+            DropWindowKey(from, old);
+        }
+
+        // capture-helper no longer declares "window": the dead key is dropped from its saved file (otherwise the
+        // migration would fire again at the next start, and the unknown key would sit there forever).
+        private static void DropWindowKey(string path, Dictionary<string, object> parsed)
+        {
+            if (!parsed.ContainsKey("window")) return;
+            try
+            {
+                var sb = new StringBuilder();
+                foreach (var kv in parsed)
+                {
+                    if (kv.Key == "window") continue;
+                    if (kv.Value is bool b) sb.Append(kv.Key).Append(" = ").Append(b ? "true" : "false").Append('\n');
+                    else if (kv.Value is long l) sb.Append(kv.Key).Append(" = ").Append(l.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                    else if (kv.Value is int iv) sb.Append(kv.Key).Append(" = ").Append(iv.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                    else if (kv.Value is double d) sb.Append(kv.Key).Append(" = ").Append(d.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                    else if (kv.Value is string s) sb.Append(kv.Key).Append(" = \"").Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n")).Append("\"\n");
+                }
+                File.WriteAllText(path, sb.ToString());
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+        }
+
         // ---- API 14 State Push (gated to api >= 14; API 1..13 unchanged) --------------------------------------------
 
         private void PushState14(Mod m, bool all)
