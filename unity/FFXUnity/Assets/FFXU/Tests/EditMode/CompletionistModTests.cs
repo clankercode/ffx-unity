@@ -98,8 +98,13 @@ namespace FFXU.Tests
             Assert.That(Texts(win), Does.Contain("· Primer II"), "not done yet");
             int member1 = FindItemById(win, "m1-1");
             Assert.That(win.Items[member1].Color, Is.EqualTo(0xa3ffb0ff), "done: good");
-            int member4 = FindItemById(win, "m1-4");
-            Assert.That(win.Items[member4].Color, Is.EqualTo(0xffe1aaff), "missable to-do: gold");
+            // Primer Helper's guide: XIX in Al Bhed Home is missable; IV is a tavern pickup that stays (the lane's
+            // table had IV missable and XIX not)
+            int member19 = FindItemById(win, "m1-19");
+            Assert.That(member19, Is.GreaterThanOrEqualTo(0));
+            Assert.That(win.Items[member19].Color, Is.EqualTo(0xffe1aaff), "missable to-do: gold");
+            Assert.That(win.Items[FindItemById(win, "m1-4")].Color, Is.Not.EqualTo(0xffe1aaff),
+                "a pickup that stays is an ordinary to-do");
 
             // the celestials: Tidus held (full), Kimahri not
             host.Click(win, groups, 2);
@@ -150,11 +155,13 @@ namespace FFXU.Tests
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Highbridge"));
 
-            // the Djose row (id 6) lists the Djose primer alone: id 6 is Djose Highroad, not Mushroom Rock
+            // the Djose row (id 6) lists the Djose primer alone: id 6 is Djose Highroad, not Mushroom Rock, and
+            // Primer XI is the one the guide puts in Djose (the lane's table had XI under Mushroom Rock)
             svc.SetNav(12, 24, 6, 131);
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Left in Djose Highroad"));
-            Assert.That(mod.OpenWindows[0].Items[0].Rows, Has.Count.EqualTo(1), "only Primer XII is left in Djose");
+            Assert.That(mod.OpenWindows[0].Items[0].Rows, Has.Count.EqualTo(1), "only Primer XI is left in Djose");
+            Assert.That(Texts(mod.OpenWindows[0]), Does.Contain("Primer XI"));
 
             // an id the name table does not know keeps a title and the region's members
             svc.SetNav(12, 24, 99, 0);
