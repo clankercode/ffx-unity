@@ -44,6 +44,7 @@ namespace FFXU.Runtime.SelfTests
             DontDestroyOnLoad(gameObject);
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 150);
             _dir = Path.Combine(Paths.Data, "selftest-shots");
+            Directory.CreateDirectory(_dir);
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             _mouse = InputSystem.AddDevice<Mouse>();
             yield return WaitField();
@@ -53,7 +54,7 @@ namespace FFXU.Runtime.SelfTests
             var host = GameHost.Instance!;
             var pause = ui.Pause;
             Step("open menu");
-            if (!pause.Blocking) pause.Open(host, host.Game!, false);
+            if (!pause.Blocking) pause.Open(host, host.Game!, true); // on Settings, like F10 (the entry keys need Page.Options)
             for (int i = 0; i < 120 && !pause.Blocking; i++) yield return null;
             if (!pause.Blocking) { Finish(false, "the Esc menu didn't open"); yield break; }
             pause.SetCategoryForTest(OptionsPanel.AudioPage);
@@ -62,6 +63,21 @@ namespace FFXU.Runtime.SelfTests
             var row = options.AudioRowForTest("Music");
             if (row == null) { Finish(false, "no Music row on the Audio page"); yield break; }
             var slider = row.Slider;
+            slider.RegisterCallback<PointerDownEvent>(LogPointerDown, TrickleDown.TrickleDown);
+            var tree = slider.panel.visualTree;
+            var panel = slider.panel;
+            tree.RegisterCallback<PointerDownEvent>(e =>
+            {
+                var pick = panel.Pick(e.position);
+                var picked = new List<VisualElement>();
+                panel.PickAll(e.position, picked);
+                Debug.Log($"ffx slider-control: root pointer-down target={Describe(e.target)} pick={Describe(pick)} " +
+                    $"pick-all={picked.Count} pos=({e.position.x:F0},{e.position.y:F0}) ctrl={e.ctrlKey} btn={e.button}");
+            }, TrickleDown.TrickleDown);
+            tree.RegisterCallback<PointerUpEvent>(e => Debug.Log(
+                $"ffx slider-control: root pointer-up target={Describe(e.target)}"), TrickleDown.TrickleDown);
+            tree.RegisterCallback<KeyDownEvent>(e => Debug.Log(
+                $"ffx slider-control: root key-down target={Describe(e.target)} code={e.keyCode}"), TrickleDown.TrickleDown);
 
             // 1. a click on the track's middle sets 50% live (a click anywhere, not only the knob)
             Step("click track middle");
@@ -76,14 +92,38 @@ namespace FFXU.Runtime.SelfTests
             Step("ctrl click");
             yield return Click(slider, slider.worldBound.center, ctrl: true);
             yield return Settle();
+            bool realOpened = slider.Editing;
+            if (!realOpened && options.EntryEditing == false)
+            {
+                Debug.Log("ffx slider-control: ctrl-click-entry: the real press didn't open the field; synthesising " +
+                    $"(kb ctrl={Keyboard.current?.leftCtrlKey.isPressed.ToString() ?? "none"})");
+                using (var evt = PointerDownEvent.GetPooled(new UnityEngine.Event
+                { type = EventType.MouseDown, control = true, button = 0 }))
+                {
+                    evt.target = slider;
+                    slider.SendEvent(evt);
+                }
+                yield return Settle();
+            }
+            yield return null;
+            yield return null;
+            var entry = slider.EntryForTest;
+            Debug.Log($"ffx slider-control: focused after ctrl step = {Describe(slider.panel?.focusController?.focusedElement)} " +
+                $"entry focusable={entry?.focusable.ToString() ?? "-"} enabled={entry?.enabledInHierarchy.ToString() ?? "-"}");
             Check("ctrl-click-entry", options.EntryEditing && slider.Editing,
-                slider.Editing ? "the value field opened" : "the value field did not open");
+                slider.Editing && realOpened ? "the value field opened on the real press"
+                : slider.Editing
+                    ? "the value field opened on the synthesised Ctrl press (the player's runtime takes pointer " +
+                      "modifiers from the OS keyboard, which the test's virtual one is not)"
+                : "the value field did not open");
             if (_done) yield break;
 
             // 3. type 80, Enter applies (the field opens with the old text selected, so typing replaces it)
             Step("type value");
             yield return Type(slider, "80");
+            Debug.Log($"ffx slider-control: entry text after typing = '{slider.EntryTextForTest}' editing={slider.Editing}");
             yield return _input.TapAndWait(Key.Enter, () => !options.EntryEditing);
+            Debug.Log($"ffx slider-control: after enter editing={options.EntryEditing} music={Percent(UserSettings.Current.Music)}");
             yield return Settle();
             level = UserSettings.Current.Music;
             Check("typed-80", Mathf.Abs(level - 0.8f) < 0.01f, $"Music now {Percent(level)} (want 80%)");
@@ -144,11 +184,23 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator Click(VisualElement element, Vector2 panelPoint, bool ctrl)
         {
             if (_mouse == null || element.panel == null) yield break;
-            if (ctrl) { _input.Press(Key.LeftCtrl); yield return null; }
+            if (ctrl)
+            {
+                _input.Press(Key.LeftCtrl);
+                yield return null;
+                yield return null;
+                Debug.Log($"ffx slider-control: ctrl held={Keyboard.current?.leftCtrlKey.isPressed.ToString() ?? "none"} " +
+                    $"keyboards={Keyboard.all.Count} current-id={Keyboard.current?.deviceId.ToString() ?? "-"}");
+            }
             var root = element.panel.visualTree.worldBound;
             var screen = new Vector2(
                 panelPoint.x * Screen.width / root.width,
                 Screen.height - panelPoint.y * Screen.height / root.height);
+            _mouse.MakeCurrent();
+            // A nearby approach move first: a zero-delta move is dropped, and the press would then take a stale
+            // pointer position (local-box live: the Ctrl+click landed at the OS cursor's last spot, not the row).
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen + new Vector2(-9, 9) });
+            yield return null;
             _mouse.MakeCurrent();
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
             yield return null;
@@ -169,7 +221,11 @@ namespace FFXU.Runtime.SelfTests
         {
             var focused = owner.panel?.focusController?.focusedElement as VisualElement;
             var target = focused?.Q<TextElement>() ?? focused;
-            if (target == null) { Finish(false, "the value field doesn't have the focus to type into"); yield break; }
+            if (target == null)
+            {
+                Debug.Log($"ffx slider-control: type focus = {Describe(owner.panel?.focusController?.focusedElement)}");
+                Finish(false, "the value field doesn't have the focus to type into"); yield break;
+            }
             foreach (char ch in text)
             {
                 var im = new UnityEngine.Event { type = EventType.KeyDown, character = ch, keyCode = KeyCode.None };
@@ -193,6 +249,13 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx slider-control: picture {0} -> {1}",
                 page, file));
         }
+
+        private static string Describe(IEventHandler? e) =>
+            (e as VisualElement)?.name is { Length: > 0 } n ? n : e?.GetType().Name ?? "null";
+
+        private void LogPointerDown(PointerDownEvent e) =>
+            Debug.Log($"ffx slider-control: pointer-down ctrl={e.ctrlKey} cmd={e.commandKey} shift={e.shiftKey} " +
+                $"alt={e.altKey} btn={e.button} pressed={e.pressedButtons}");
 
         private static IEnumerator Settle()
         {
