@@ -523,6 +523,7 @@ draw_lists = function()
     end
     items[#items + 1] = { "button", "Close", on_click = function()
       lists.open = false
+      lists.gen = lists.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(LISTS_WINDOW)
     end }
     ffxu.ui.window(LISTS_WINDOW, {
@@ -908,6 +909,7 @@ draw_attr = function()
     if attr.gen ~= gen then return end
     items[#items + 1] = { "button", "Close", on_click = function()
       attr.open = false
+      attr.gen = attr.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(ATTR_WINDOW)
     end }
     ffxu.ui.window(ATTR_WINDOW, {
@@ -1142,6 +1144,7 @@ draw_gear = function()
     if gear.gen ~= gen then return end
     items[#items + 1] = { "button", "Close", on_click = function()
       gear.open = false
+      gear.gen = gear.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(GEAR_WINDOW)
     end }
     ffxu.ui.window(GEAR_WINDOW, {
@@ -1509,6 +1512,7 @@ draw_blitz = function()
     if blitz.gen ~= gen then return end
     items[#items + 1] = { "button", "Close", on_click = function()
       blitz.open = false
+      blitz.gen = blitz.gen + 1 -- review B499: a draw already under way must not reopen the window
       ffxu.ui.close(BLITZ_WINDOW)
     end }
     ffxu.ui.window(BLITZ_WINDOW, {
