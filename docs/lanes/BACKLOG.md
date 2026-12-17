@@ -4548,3 +4548,13 @@ the pointer, held list 680.0 px at top/row 14/bottom. Lead judged the lane's chi
    rooted folder stayed empty).
 9. The lane's filter left out `MessagePages`, so 4 of its 5 new mark tests never ran: lanes' filters must cover
    every test file they add.
+
+## B405 sin-clouds-flash: LANDED 918871823 (lane 69586f881)
+Cause = B479's (a cloud slot no index uses kept a leftover alpha 1 and a new puff faded in from it); already fixed in
+221. The lane added a fail-first EditMode case (`CloudSlotNoIndexUsesIsNotBlendedFromWhenItIsDrawn`: 2/2 fail with
+WithholdUndrawn off) and a dev-only `--selftest-cloud-flash` (HEAD ×4/×1 0 hot starts; B479 off ×4 8). Opus-medium
+review: land with follow-ups, fix 16ce69ba7 (self-test fails closed on timeout/no quads/bad --cloud-cam, FlashQuads
+counts every quad, not the first 256). Review 278/282 (4 skip). Owner check 446. Follow-ups:
+1. Cloud colour: dark red/maroon here vs bright tan in the owner's video; a look-parity check (lighting/palette?).
+2. The luma flicker detector counts moving particles (the ×4 white sparkle streak) as spikes; track blobs instead.
+3. A cloud self-test census over more rooms with cloud/fog quads.
