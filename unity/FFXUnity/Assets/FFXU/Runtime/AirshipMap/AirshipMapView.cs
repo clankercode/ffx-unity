@@ -48,6 +48,18 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>Raised when the player confirms a place (index into <see cref="AirshipMapWorld.Places"/>).</summary>
         public event Action<int>? PlaceConfirmed;
 
+        /// <summary>
+        /// Esc / pad East / mouse back while open. Null: the view closes itself (previews, the self-test). The board
+        /// host sets it so backing out goes through the game's own Cancel (NavMapBoardFlow), never a bare close.
+        /// </summary>
+        internal Action? CancelRequested;
+
+        private void Back()
+        {
+            if (CancelRequested != null) CancelRequested();
+            else Close();
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -234,7 +246,7 @@ namespace FFXU.Runtime.AirshipMap
                 else if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame) dir = Vector2.down; // screen y down: up = -y
                 else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame) dir = Vector2.up;
                 if (kb.enterKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame) Confirm();
-                if (kb.escapeKey.wasPressedThisFrame) Close();
+                if (kb.escapeKey.wasPressedThisFrame) Back();
                 if (kb.pageUpKey.wasPressedThisFrame) _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * 0.8f, 25f, 220f);
                 if (kb.pageDownKey.wasPressedThisFrame) _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * 1.25f, 25f, 220f);
             }
@@ -245,7 +257,7 @@ namespace FFXU.Runtime.AirshipMap
                 else if (pad.dpad.up.wasPressedThisFrame) dir = Vector2.down;
                 else if (pad.dpad.down.wasPressedThisFrame) dir = Vector2.up;
                 if (pad.buttonSouth.wasPressedThisFrame) Confirm();
-                if (pad.buttonEast.wasPressedThisFrame) Close();
+                if (pad.buttonEast.wasPressedThisFrame) Back();
                 float zoom = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
                 if (Mathf.Abs(zoom) > 0.05f)
                     _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * (1f - zoom * Time.unscaledDeltaTime), 25f, 220f);
@@ -266,6 +278,7 @@ namespace FFXU.Runtime.AirshipMap
                     SetActive(near);
                     Confirm();
                 }
+                if (mouse.backButton.wasPressedThisFrame) Back();
                 Vector2 scroll = mouse.scroll.ReadValue();
                 if (Mathf.Abs(scroll.y) > 0.01f)
                     _scene.DistanceTarget = Mathf.Clamp(_scene.DistanceTarget * (scroll.y > 0f ? 0.9f : 1.1f), 25f, 220f);
