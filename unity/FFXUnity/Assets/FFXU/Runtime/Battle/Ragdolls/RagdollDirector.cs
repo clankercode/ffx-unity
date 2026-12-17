@@ -2239,10 +2239,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 foreach (var body in _bodies)
                 {
                     if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
-                    var hips = rig.Parts[0].Body.position;
+                    // where it is drawn: asleep under water it sways away from its physics bodies (lane B488)
+                    var hips = rig.Hips(1);
                     if (!KoBodyDraw.PassesNear(from, to, hips, rig.Size * .6f)) continue;
                     var kick = KoBodyDraw.Kick(velocity, (float)(s.GameTime - body.KickedAt));
                     if (kick == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(kick, RagdollGuard.MostSpeed)) continue;
+                    // lane B488: asleep and swaying, it wakes where it is drawn before the kick
+                    rig.Rouse();
+                    if (rig.Broken != null) continue;
                     foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
                     body.KickedAt = s.GameTime;
                     body.Kicks++;
