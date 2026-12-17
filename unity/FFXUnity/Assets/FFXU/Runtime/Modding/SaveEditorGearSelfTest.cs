@@ -219,7 +219,12 @@ namespace FFXU.Modding
                 index = slots0;
                 replacedAbility = (int)weapon["abilities"][slots0 - 1];
                 lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
-                yield return WaitFrames(2);
+                // The stale-press fix (B499): the gear handlers act on the slot their widgets were drawn for, and
+                // the redraw syncs a slice a frame. Wait for the drawn "Ability slot N" row before clicking.
+                yield return Wait(() => DrawnSlotRow(mods.Window(ModId, WindowId), index) >= 0, 6.0);
+                win = mods.Window(ModId, WindowId);
+                if (win == null || DrawnSlotRow(win, index) < 0)
+                { Finish(false, $"the edit view did not redraw for ability slot {index}"); yield break; }
                 int clear = ClearButton(win);
                 if (clear < 0) { Finish(false, "the edit view has no Clear button"); yield break; }
                 lua.Click(win, clear);
@@ -255,7 +260,10 @@ namespace FFXU.Modding
                 { Finish(false, $"the slot count did not go back to {slots0} after the shot"); yield break; }
             }
             lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
-            yield return WaitFrames(2);
+            yield return Wait(() => DrawnSlotRow(mods.Window(ModId, WindowId), index) >= 0, 6.0);
+            win = mods.Window(ModId, WindowId);
+            if (win == null || DrawnSlotRow(win, index) < 0)
+            { Finish(false, $"the edit view did not redraw for ability slot {index} (refusal toast)"); yield break; }
             int clearToast = ClearButton(win);
             if (clearToast < 0) { Finish(false, "the edit view has no Clear button for the refusal toast"); yield break; }
             lua.Click(win, clearToast);
@@ -344,7 +352,10 @@ namespace FFXU.Modding
                 if (win != null && SlotTabs(win) >= 0)
                 {
                     lua.ClickTab(win, SlotTabs(win), index.ToString(CultureInfo.InvariantCulture));
-                    yield return WaitFrames(2);
+                    yield return Wait(() => DrawnSlotRow(mods.Window(ModId, WindowId), index) >= 0, 6.0);
+                    win = mods.Window(ModId, WindowId);
+                    if (win == null || DrawnSlotRow(win, index) < 0)
+                    { Finish(false, "the edit view did not redraw for the put-back"); yield break; }
                     int cards = AbilitiesCards(win);
                     int cardRow = CardRow(win, cards, AbilityName(mods, replacedAbility));
                     if (cardRow >= 0)
@@ -474,6 +485,18 @@ namespace FFXU.Modding
         private static int SlotTabs(ModWindow w)
         {
             for (int i = 0; i < w.Items.Count; i++) if (w.Items[i].Kind == ModItemKind.Tabs) return i;
+            return -1;
+        }
+
+        /// <summary>The edit view's highlighted "Ability slot N" row, or -1. The redraw after a slot-tab pick syncs
+        /// a slice a frame, so waiting for this row is waiting for the edit view drawn for that slot (the B499
+        /// stale-press fix makes every gear handler act on the slot its widgets were drawn for).</summary>
+        private static int DrawnSlotRow(ModWindow w, int index)
+        {
+            if (w == null) return -1;
+            string label = "Ability slot " + index.ToString(CultureInfo.InvariantCulture);
+            for (int i = 0; i < w.Items.Count; i++)
+                if (w.Items[i].Kind == ModItemKind.Row && w.Items[i].Text == label) return i;
             return -1;
         }
 
