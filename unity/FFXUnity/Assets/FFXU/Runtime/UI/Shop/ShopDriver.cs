@@ -278,7 +278,7 @@ namespace FFXU.Runtime.UI.Shop
             _commitDialog = dialog;
             _commitAt = now;
             // lane B509: the game's page key moves its cursor too: one of the walk's taps, as Up and Down are
-            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan) || scan == ListPager.ScanL2 || scan == ListPager.ScanR2);
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan) || ListPager.IsPage(scan));
             return scan;
         }
 
@@ -394,6 +394,7 @@ namespace FFXU.Runtime.UI.Shop
                         _batchSawSellConfirm = false;
                         _batchTargetGameIdx = -1;
                         _batchSoldCount++;
+                        _pager = default; // lane B509: the sale changed the list; the next walk trusts the page keys anew
                         _startedAt = now;
                         _attempts = 0;
                         if (_batchSoldCount >= _batchTotalPlanned)
@@ -451,7 +452,9 @@ namespace FFXU.Runtime.UI.Shop
         {
             if (cursor == target) return 0;
             if (!PagesEnabled || rows <= 0) return cursor > target ? ScanUp : ScanDown;
-            if (!pager.Begun || pager.Target != target) pager.Begin(target);
+            // a new walk begins again, also to the row the last one reached: a sale removes a row, and the next
+            // marked one takes its index (the last tap's result must not be read as this walk's)
+            if (!pager.Begun || pager.Target != target || pager.Done) pager.Begin(target);
             return pager.Step(cursor, top, rows, count);
         }
 

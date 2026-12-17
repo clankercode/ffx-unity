@@ -158,6 +158,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>Lane B509: whether a page walk is under way (the page keeps its window while the cursor walks).</summary>
         public bool Paging => _goal == GoalKind.Page;
 
+        /// <summary>Lane B509: the row the page walk goes to (-1: none). A page key pressed while it walks pages on
+        /// from here, as the row the cursor is walking to is the one the page shows for it.</summary>
+        public int PageTarget => Paging ? _target : -1;
+
         /// <summary>
         /// Lane B509: walks the game's list cursor to <paramref name="target"/> with the fewest taps
         /// (<see cref="ListPager"/>: the game's page keys where they save steps), confirming nothing.
@@ -276,7 +280,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitListOpen = state.ListOpen;
             _commitDialogOpen = state.DialogOpen;
             _commitAt = now;
-            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
+            // lane B509: the game's page key moves its cursor too, so a walk's page tap is quiet as its steps are
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan) || ListPager.IsPage(scan));
             return scan;
         }
 
