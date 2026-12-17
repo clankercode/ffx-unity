@@ -1685,12 +1685,6 @@ namespace FFXU.Runtime.UI
                         if (row.DescriptionLabel != null) row.DescriptionLabel.text = desc;
                     }
                 }
-                // lane B520: the Controls note that names a bound key follows it (once per Refresh, not per row)
-                if (row == rows[rows.Count - 1] && _bindingNoteLabel != null)
-                {
-                    string note = BindingNoteText();
-                    if (note != _bindingNoteLabel.text) _bindingNoteLabel.text = note;
-                }
                 if (row.Choice != null)
                 {
                     row.Choice.Refresh(animate && _open); // lane B318 / B357: its button follows the value (the speed keys and F7 change it too)
@@ -1711,6 +1705,12 @@ namespace FFXU.Runtime.UI
                         : row.Enabled ? $"{row.Name}{row.Override}    ‹  {value}  ›" : $"{row.Name}    {value}";
                 }
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
+            }
+            // lane B520: the Controls note that names a bound key follows it (once per Refresh of its page, when changed)
+            if (page == ControlsPage && _bindingNoteLabel != null)
+            {
+                string note = BindingNoteText();
+                if (note != _bindingNoteLabel.text) _bindingNoteLabel.text = note;
             }
             if (page == ModsPageIndex) RefreshModNotes(); // lane B62
             if (page == _page)
