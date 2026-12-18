@@ -190,7 +190,7 @@ float4 LakeFrag(Varyings v) : SV_Target
         float onBig = big.on * runs;
         float dBig = abs(big.s) * LAKE_CELL;
         float lineW = max(.45, px * 1.1);
-        float line = onBig * (1 - smoothstep(lineW * .3, lineW, dBig)) * saturate(.45 / lineW * 1.6);
+        float crack = onBig * (1 - smoothstep(lineW * .3, lineW, dBig)) * saturate(.45 / lineW * 1.6);
         float curtain = onBig * LakeCurtain(big, rd, down, LAKE_CELL, 38, 15);
         // the curtain's folds: brighter and darker sheets down the plane
         float folds = LakeNoise(float2(dot(wq, float2(-big.n.y, big.n.x)) * .045, dBig * .06) + big.cell * 13);
@@ -227,7 +227,7 @@ float4 LakeFrag(Varyings v) : SV_Target
         float3 curtainCol = ice * float3(.86, 1.12, 1.12) + teal * (.16 + .2 * bright);
         ice = lerp(ice, curtainCol, saturate((curtain * .8 + plateCurtain * .35) * deepS));
         float3 lineCol = lerp(sky, float3(1, 1, 1), .45) * (.6 + .4 * bright);
-        ice = lerp(ice, lineCol, saturate((line * .92 + plate * .45) * deepS));
+        ice = lerp(ice, lineCol, saturate((crack * .92 + plate * .45) * deepS));
         ice = lerp(ice, lineCol, saturate(feather * .5 * deepS));
         result = lerp(result, ice, deepK);
     }

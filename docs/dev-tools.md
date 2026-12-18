@@ -1662,6 +1662,8 @@ desert, sea-flora and camera-view-fade rules off, so one player gives the before
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
 A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
 offsets from the party leader, so a picture can frame the leader's shadow on the plants.
+Lane B548: `--foliage-cam-clip=S` also records S seconds of each `--foliage-cam` view at 60 fps with the game running
+(the wind on Macalania's lake), into `<prefix>-<tag>-clip/0000.jpg`... (`ffmpeg -framerate 60`).
 Lane B427: `--foliage-after-battle=win|flee|auto|retry|f7|load|leak20|all` (with optional `--foliage-jump=MAP[,ENT]`,
 `--battle=F,G,N`, `--foliage-speed=S`, `--foliage-battle-cost=S`, `--foliage-expect-cold`) tests every battle-return
 path frame-by-frame (Remastered and Classic), writing per-frame CSVs and frame-strip PNGs and verifying that kept field
