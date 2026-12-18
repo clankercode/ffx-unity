@@ -121,6 +121,21 @@ namespace FFXU.Runtime.Saves
         /// <summary>A quick save's short name ("Q-23"), or empty for numbered saves and legacy quick saves without a sequence.</summary>
         public string ShortName => !Stock && sequence > 0 ? "Q-" + sequence.ToString(CultureInfo.InvariantCulture) : "";
         public SaveHeader? Header { get; internal set; }
+        [NonSerialized] private string? _sceneOf;
+        [NonSerialized] private bool _scene;
+        /// <summary>Lane B546: the save was made in a cutscene (<see cref="SaveRules.MadeInScene"/> on its metadata), so
+        /// it loads at the room's entrance. Read from <see cref="metadata"/> once per text (the metadata is kept
+        /// verbatim; a sidecar's may replace an entry's).</summary>
+        public bool MadeInScene
+        {
+            get
+            {
+                if (ReferenceEquals(_sceneOf, metadata)) return _scene;
+                _scene = SaveRules.MadeInScene(metadata);
+                _sceneOf = metadata;
+                return _scene;
+            }
+        }
     }
 
     /// <summary>What <see cref="SaveLibrary.Repair"/> found in one numbered slot.</summary>

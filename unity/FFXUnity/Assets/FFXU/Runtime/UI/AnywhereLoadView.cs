@@ -133,6 +133,9 @@ namespace FFXU.Runtime.UI
         internal int PartyReadCountForTest { get; private set; }
         internal string ConfirmHeading => _confirmHeading.text;
         internal string ConfirmNote => _confirmNote.text;
+        /// <summary>Self-checks: the details pane's note on where the save loads, and whether it is shown.</summary>
+        internal string DetailNoteForTest => _detailNote.text;
+        internal bool DetailNoteShown => _detailNote.style.display != DisplayStyle.None;
 
         internal AnywhereLoadView()
         {
@@ -1288,12 +1291,9 @@ namespace FFXU.Runtime.UI
             _detailSub.text = $"{Kind(entry)}  ·  {SavedAt(entry)}";
             _detailMemo.text = entry.Note; // the player's note, as plain text (lane B473)
             Show(_detailMemo, entry.Note.Length != 0);
-            if (!entry.Classic)
-            {
-                _detailNote.text = "Loads at the room’s entrance.";
-                Show(_detailNote, true);
-            }
-            else Show(_detailNote, false);
+            // where the save loads (lane B546: a save made in a cutscene says so; a Classic save has no note)
+            _detailNote.text = SaveRules.DetailNote(entry);
+            Show(_detailNote, _detailNote.text.Length != 0);
 
             _metaPlayValue.text = PlayTime(entry);
             _metaGilValue.text = entry.Header is { } header ? header.Gil.ToString("N0") : "—";

@@ -432,6 +432,129 @@ namespace FFXU.Tests.EditMode
             Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(10)), Is.EqualTo("Saving is off here: not during a blitzball match."));
         }
 
+        // ---- A save made in a cutscene (lane B546) ----
+
+        // the native pack's details, as the sidecar keeps them (verbatim): "scene" is the lane's one new key
+        private const string SceneMetadata =
+            "{\"map\":70,\"entrance\":0,\"place\":26,\"playSeconds\":12,\"gil\":0,\"party\":[1,2,3],\"position\":[0,0,0],\"scene\":true}";
+        private static readonly SaveEntry SceneSave = new SaveEntry
+            { id = "2123456789abcdef0123456789abcdef", label = "Quick save", sequence = 30, metadata = SceneMetadata };
+
+        [Test]
+        public void SavingIsAllowedInFreeControlAndInACutsceneOnly()
+        {
+            Assert.That(SaveRules.SaveReason(1), Is.Empty);
+            Assert.That(SaveRules.SaveReason(7), Is.Empty, "a cutscene in a playable room takes a save");
+            Assert.That(SaveRules.CanSave(1) && SaveRules.CanSave(7), Is.True);
+            Assert.That(SaveRules.CanSave(2), Is.False);
+            Assert.That(SaveRules.SaveReason(2), Is.EqualTo("Not right now"), "a menu, a map change, a screen fade, a mini-game");
+            Assert.That(SaveRules.SaveReason(2, movie: true), Is.EqualTo("Not during a movie"), "a movie's picture is on screen");
+            Assert.That(SaveRules.SaveReason(3), Is.EqualTo("Not in battle"));
+            Assert.That(SaveRules.SaveReason(4), Is.EqualTo("Not on the title screen"));
+            Assert.That(SaveRules.SaveReason(0), Is.EqualTo("Not available yet"));
+            Assert.That(SaveRules.SaveReason(8), Is.EqualTo(SaveRules.LoadReason(8)), "the game's own save screen: the loader's reason");
+            Assert.That(SaveRules.SaveReason(11), Is.EqualTo(SaveRules.LoadReason(11)), "a battle's game over: the loader's reason");
+            Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(2, movie: true)), Is.EqualTo("Saving is off here: not during a movie."));
+            Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(7)), Is.Empty);
+
+            // a load is still allowed everywhere lane B148 allowed it; only the save waits for the movie
+            var movie = SaveRules.Actions(Quick, true, SaveRules.LoadReason(7), SaveRules.SaveReason(2, movie: true), true);
+            Assert.That(movie.Load.Text, Is.EqualTo("Load"));
+            Assert.That(movie.Load.Enabled, Is.True);
+            Assert.That(movie.QuickSave.Text, Is.EqualTo("Quick save · Not during a movie"));
+            Assert.That(movie.QuickSave.Enabled, Is.False);
+        }
+
+        [Test]
+        public void ASaveMadeInACutsceneIsKnownByItsMetadata()
+        {
+            Assert.That(SaveRules.MadeInScene(SceneMetadata), Is.True);
+            Assert.That(SaveRules.MadeInScene("{\"map\":70, \"scene\"\t: true}"), Is.True, "spaces and a tab around the colon");
+            Assert.That(SaveRules.MadeInScene("{\"scene\":true,\"map\":70}"), Is.True, "wherever the key stands");
+            Assert.That(SaveRules.MadeInScene("{\"map\":70,\"scene\":false}"), Is.False);
+            Assert.That(SaveRules.MadeInScene("{\"map\":70,\"entrance\":0}"), Is.False, "a save from before the lane");
+            Assert.That(SaveRules.MadeInScene("{\"scenery\":true,\"note\":\"a \\\"scene\\\":false\"}"), Is.False, "another key, and a value");
+            Assert.That(SaveRules.MadeInScene("{\"scene\":truthy}"), Is.False);
+            Assert.That(SaveRules.MadeInScene("{\"scene\""), Is.False, "cut short");
+            Assert.That(SaveRules.MadeInScene(""), Is.False);
+            Assert.That(SaveRules.MadeInScene(null!), Is.False);
+
+            Assert.That(SceneSave.MadeInScene, Is.True);
+            Assert.That(SceneSave.MadeInScene, Is.True, "asked again: the same answer");
+            Assert.That(Quick.MadeInScene, Is.False);
+            var entry = new SaveEntry { metadata = SceneMetadata };
+            Assert.That(entry.MadeInScene, Is.True);
+            entry.metadata = "{\"place\":26}";
+            Assert.That(entry.MadeInScene, Is.False, "the answer follows the metadata it was read from last");
+        }
+
+        [Test]
+        public void ASaveMadeInACutsceneSaysWhereItLoads()
+        {
+            const string where = "The save resumes at the room’s entrance.";
+            Assert.That(SaveRules.SceneNote, Is.EqualTo(where));
+            var oldSceneSave = new SaveEntry { id = "1123456789abcdef0123456789abcdef", label = "Quick save", metadata = SceneMetadata };
+
+            // the details pane
+            Assert.That(SaveRules.DetailNote(SceneSave), Is.EqualTo("Made in a cutscene: it loads at the room’s entrance, where the scene starts over."));
+            Assert.That(SaveRules.DetailNote(Quick), Is.EqualTo("Loads at the room’s entrance."));
+            Assert.That(SaveRules.DetailNote(Autosave), Is.Empty, "a Classic save has no note");
+
+            // the toast
+            Assert.That(SaveRules.QuickSavedNotice(SceneSave), Is.EqualTo("Quick saved: Q-30  ·  " + where));
+            Assert.That(SaveRules.QuickSavedNotice(oldSceneSave), Is.EqualTo("Saved here.  ·  " + where));
+            Assert.That(SaveRules.QuickSavedNotice(Quick), Is.EqualTo("Saved here."), "a save made in free control is unchanged");
+
+            // the load's question: each form, then where the save resumes
+            Assert.That(SaveRules.LoadPrompt("Q-30", false, true, "this cutscene", true),
+                Is.EqualTo("Load Q-30? Leaves this cutscene; progress since your last save is lost. " + where));
+            Assert.That(SaveRules.LoadPrompt("Q-30", false, true, "", true), Is.EqualTo("Load Q-30? Unsaved progress will be lost. " + where));
+            Assert.That(SaveRules.LoadPrompt("Q-30", true, true, "", true),
+                Is.EqualTo("Load Q-30? Your current progress is kept as a quick save first. " + where));
+            Assert.That(SaveRules.LoadPrompt("Q-30", false, false, "", true), Is.EqualTo("Load Q-30? " + SaveRules.NoChangesNote + " " + where));
+            Assert.That(SaveRules.LoadPrompt("Q-30", false, true, "this cutscene"),
+                Is.EqualTo("Load Q-30? Leaves this cutscene; progress since your last save is lost."), "a save made in free control is unchanged");
+            Assert.That(SaveRules.LoadPrompt("Q-30", false, false), Is.EqualTo("Load Q-30? " + SaveRules.NoChangesNote));
+
+            // the question splits into its heading and the smaller note line
+            var (heading, note) = SaveRules.SplitPrompt(SaveRules.LoadPrompt("Q-30", false, true, "this cutscene", true));
+            Assert.That(heading, Is.EqualTo("Load Q-30?"));
+            Assert.That(note, Is.EqualTo("Leaves this cutscene; progress since your last save is lost. " + where));
+
+            // undo-a-load keeps its rules: a cutscene is no place to keep the progress as a quick save first
+            Assert.That(SaveRules.KeepsProgress(true, 7, true), Is.False);
+            Assert.That(SaveRules.LoadPrompt("Q-30", SaveRules.KeepsProgress(true, 7, true), true, "this cutscene", true),
+                Does.StartWith("Load Q-30? Leaves this cutscene;"), "so the question promises none");
+
+            // a double click still needs nothing to lose
+            Assert.That(SaveRules.InstantDoubleClickLoad(true, false, SaveRules.LoadPrompt("Q-30", false, false, "", true)), Is.True);
+            Assert.That(SaveRules.InstantDoubleClickLoad(true, false, SaveRules.LoadPrompt("Q-30", false, true, "", true)), Is.False);
+            Assert.That(SaveRules.InstantDoubleClickLoad(true, true, SaveRules.LoadPrompt("Q-30", false, false, "", true)), Is.False);
+        }
+
+        [Test]
+        public void TheSavesPageShowsWhereASceneSaveLoads()
+        {
+            var page = new AnywhereLoadView();
+            page.Present(new[] { SceneSave, Quick }, menu: true);
+            Assert.That(page.Selected, Is.SameAs(SceneSave));
+            Assert.That(page.DetailNoteShown, Is.True);
+            Assert.That(page.DetailNoteForTest, Is.EqualTo("Made in a cutscene: it loads at the room’s entrance, where the scene starts over."));
+
+            var other = new AnywhereLoadView();
+            other.Present(new[] { Quick, SceneSave }, menu: true);
+            Assert.That(other.DetailNoteShown, Is.True);
+            Assert.That(other.DetailNoteForTest, Is.EqualTo("Loads at the room’s entrance."));
+
+            // the menu's question (Ui gives the page its words) ends by saying where the save resumes
+            page.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), false, true, "this cutscene", entry.MadeInScene);
+            page.Submit();
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.Prompt, Is.EqualTo("Load Q-30? Leaves this cutscene; progress since your last save is lost. The save resumes at the room’s entrance."));
+            Assert.That(page.ConfirmHeading, Is.EqualTo("Load Q-30?"));
+            Assert.That(page.ConfirmNote, Is.EqualTo("Leaves this cutscene; progress since your last save is lost. The save resumes at the room’s entrance."));
+        }
+
         // ---- Rename, pin, delete ----
 
         [Test]
