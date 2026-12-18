@@ -40,6 +40,10 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
   (`NavMapReader`, by default `ReadGame`) is B400's one native read, `FfxGame.CompletionNavMap`
   (`ffxu_completion_navmap`), parsed by `NavMapRead.Parse`; no game, a shut NavMap or an older library
   read inactive, and then the board never shows and the game's list is untouched.
+  Lane B463b: until the lock-step knows every row it also reads the game's whole list at once
+  (`NavMapListReader`, `ffxu_completion_navmap_list`: v18[0..=v16]) and `NavMapLockStep.Teach`es it,
+  so a pick goes straight to its row and a place the save's list lacks is refused with no tap. An
+  older library answers 0 rows and the lock-step learns row by row as before.
   With `--selftest-airship-map --airship-map-board --airship-map-lockstep --airship-map-warp=382`
   the self-test opens the game's list, picks each found place on the board and checks the game asks
   about that destination (each question answered No, so nothing travels).
