@@ -92,6 +92,9 @@ namespace FFXU.Tests
             Assert.That(AirshipUiScreen.ChooseIn, Is.InRange(0.25f, 0.5f));
             Assert.That(AirshipUiScreen.ReticleMove, Is.InRange(0.2f, 0.45f));
             Assert.That(AirshipUiScreen.NeedleMove, Is.InRange(0.3f, 0.8f));
+            // catches: a readout that fades each new name in from nothing (it blinks when stepping fast)
+            Assert.That(AirshipUiScreen.ReadoutIn, Is.InRange(0.12f, 0.32f));
+            Assert.That(AirshipUiScreen.ReadoutFloor, Is.InRange(0.25f, 0.6f));
         }
 
         // ---------- the one cursor ----------

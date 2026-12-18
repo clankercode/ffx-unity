@@ -184,6 +184,13 @@ namespace FFXU.Runtime.AirshipMapLooks
                 yield return Shot(shots, name + "-selected-" + size + ".png");
                 Close();
 
+                // every row's name in the readout, on a screen of its own so the shots above keep their list
+                if (!Open(take)) yield break;
+                bool fits = true;
+                yield return NamesFit(_screen!, name, r => fits = r);
+                Close();
+                if (!fits) yield break;
+
                 if (clipSeconds > 0 && shots != null)
                 {
                     if (!Open(take)) yield break;
@@ -252,6 +259,32 @@ namespace FFXU.Runtime.AirshipMapLooks
                     }
             }
             return true;
+        }
+
+        /// <summary>Every row's name fits the readout's width (scaled down where it is long): the cursor visits each
+        /// row and the drawn width is checked against the room the take gives the name.</summary>
+        private IEnumerator NamesFit(AirshipUiScreen s, string name, Action<bool> done)
+        {
+            float widest = 0f, smallest = 1f;
+            string widestName = "";
+            for (int i = 0; i < s.Rows.Length; i++)
+            {
+                s.Cursor.Hover(i);
+                yield return Steps(2);
+                float w = s.ReadNameWidth;
+                if (w > widest) { widest = w; widestName = s.Rows[i].Name; }
+                smallest = Mathf.Min(smallest, s.ReadNameScale);
+                if (w > s.ReadNameRoom + 1f)
+                {
+                    Finish(false, string.Format(CultureInfo.InvariantCulture, "{0}: the readout name '{1}' is {2:F0} px in {3:F0} px",
+                        name, s.Rows[i].Name, w, s.ReadNameRoom));
+                    done(false);
+                    yield break;
+                }
+            }
+            Say(string.Format(CultureInfo.InvariantCulture, "{0}: readout names fit {1:F0} px; widest '{2}' {3:F0} px, smallest scale {4:F2}",
+                name, s.ReadNameRoom, widestName, widest, smallest));
+            done(true);
         }
 
         /// <summary>A 60 fps clip of the one script every take plays: keys down four rows, the pointer glides to the

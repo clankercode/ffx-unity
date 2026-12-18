@@ -145,6 +145,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _readName = UiArt.Text("", UiArt.Cinzel, 27f, UiArt.White, 0.6f);
             UiArt.Shadow(_readName, 6f, 0.7f, 2f);
             UiArt.At(_readName, 0f, 0f, 0f, 0f);
+            ReadNameFits(27f, rw - 176f - 8f);
             _readBody.Add(_readName);
             _readSub = UiArt.Text("", UiArt.Barlow, 15f, UiArt.A(UiArt.Silver, 0.80f), 2f);
             UiArt.At(_readSub, 2f, 42f, 0f, 0f);
@@ -180,6 +181,13 @@ namespace FFXU.Runtime.AirshipMapLooks
             shadow.style.translate = new Translate(0f, 3f);
             shadow.Add(UiArt.Glow(UiArt.A(UiArt.Night, 0.5f), 10f));
             plate.Add(shadow);
+            // the brass glow sits behind the glass, so only its halo shows round the plate (over the face it
+            // turned the blue glass a muddy brown)
+            m.Glow = UiArt.Box();
+            UiArt.Fill(m.Glow);
+            m.Glow.Add(UiArt.Glow(UiArt.A(UiArt.BrassLight, 0.42f), 12f));
+            m.Glow.style.opacity = 0f;
+            plate.Add(m.Glow);
             var face = UiArt.Box();
             UiArt.Fill(face);
             UiArt.Radius(face, 4f);
@@ -187,11 +195,6 @@ namespace FFXU.Runtime.AirshipMapLooks
             UiArt.Border(face, 1f, UiArt.A(UiArt.Silver, 0.55f));
             face.style.borderTopColor = UiArt.A(UiArt.White, 0.75f);
             plate.Add(face);
-            m.Glow = UiArt.Box();
-            UiArt.Fill(m.Glow);
-            m.Glow.Add(UiArt.Glow(UiArt.A(UiArt.BrassLight, 0.32f), 12f));
-            m.Glow.style.opacity = 0f;
-            plate.Add(m.Glow);
             m.Lit = UiArt.Box();
             UiArt.Fill(m.Lit);
             UiArt.Radius(m.Lit, 4f);
@@ -315,6 +318,15 @@ namespace FFXU.Runtime.AirshipMapLooks
         }
 
         /// <summary>Absolute, held to the panel's right and bottom edges (so it follows a wider or narrower screen).</summary>
+        /// <summary>The readout name's own size and the width it may take; it shrinks from its left end, on the line
+        /// under it, so the gap to that line stays.</summary>
+        private void ReadNameFits(float size, float room)
+        {
+            _readNameSize = size;
+            _readNameRoom = room;
+            if (_readName != null) _readName.style.transformOrigin = new TransformOrigin(Length.Percent(0), Length.Percent(85));
+        }
+
         private static void AtRight(VisualElement e, float right, float bottom, float width, float height)
         {
             e.style.position = Position.Absolute;
@@ -492,6 +504,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             strip.Add(_readBody);
             _readName = UiArt.Text("", UiArt.BarlowBold, 23f, Cream, 1.2f);
             UiArt.At(_readName, 0f, 0f, 0f, 0f);
+            ReadNameFits(23f, sw - tx - 22f - 4f);
             _readBody.Add(_readName);
             _readSub = UiArt.Text("", UiArt.Barlow, 14f, UiArt.A(UiArt.Amber, 0.66f), 2f);
             UiArt.At(_readSub, 1f, 34f, 0f, 0f);
@@ -725,6 +738,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _readName = UiArt.Text("", UiArt.Cinzel, 30f, UiArt.White, 0.8f);
             UiArt.Shadow(_readName, 8f, 0.85f, 2f);
             UiArt.At(_readName, -1f, 0f, 0f, 0f);
+            ReadNameFits(30f, 340f);
             _readBody.Add(_readName);
             var nameRule = UiArt.Box();
             UiArt.At(nameRule, 0f, 48f, 220f, 1f);
