@@ -145,9 +145,9 @@ namespace FFXU.Modding
                 && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0;
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
-            if (hardStop && !_paused)
+            if ((hardStop || !control) && !_paused)
             {
-                Debug.Log($"ffx auto-run: pausing (menu) update={s.Update} battle={s.World.Battle} msgs={s.Messages.Count} pc={s.World.PlayerControl}");
+                Debug.Log($"ffx auto-run: pausing update={s.Update} pc={s.World.PlayerControl} holds={SceneHold.Holds} battle={s.World.Battle} paused={s.World.Paused} menu={state?.Menu} movie={state?.Movie} mapchange={s.World.MapChange} sceneload={s.World.SceneLoading} msgs={s.Messages.Count}");
             }
             if (!control || hardStop)
             {
