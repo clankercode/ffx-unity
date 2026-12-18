@@ -1,8 +1,9 @@
 // FFXU (lane B524, auto-run-until): live player self-test for the Auto-run Until field window.
-// `--selftest-auto-run-until=run --devsave=62 --mods` on an encounter field (Sanubia Desert West,
-// bika03, map 138): settle the field, F4 on, the window shows, Start runs the leader in a circle on
-// the walk mesh (bounded, same room, real movement), three battles in a row pause at and resume
-// after (lane B553: the results page included), and the Esc menu and F4 off each stop it.
+// `--selftest-auto-run-until=run --devsave=64 --mods` on an encounter field (devsave 64 settles in
+// bika02, map 137, where battles come quickly; devsave 62 is the Oasis save sphere bika00, map 129,
+// whose ring saw no battles live): settle the field, F4 on, the window shows, Start runs the leader
+// in a circle on the walk mesh (bounded, same room, real movement), three battles in a row pause at
+// and resume after (lane B553: the results page included), and the Esc menu and F4 off each stop it.
 // Optional: `[--auto-run-shots=DIR] [--auto-run-clip=DIR]`.
 #nullable enable
 using System;

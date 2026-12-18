@@ -85,6 +85,25 @@ namespace FFXU.Runtime
             s.Menus.BattleEnd.Open && (s.Menus.MainMask & BattleResultsMask) != 0
             && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
 
+        /// <summary>Lane B553: advances the tracked field room one frame; true only on a real field-room
+        /// change. Tracking freezes while a battle, a map change or a scene load is in flight AND while
+        /// the level is not a field room at all ("/map/..." only counts): the battle flag falls a beat
+        /// BEFORE the field reloads after a won battle, while the level is still the battle map
+        /// ("/btlmap/...") — frozen too, or the battle's tail reads as a room change and ends a run
+        /// the field return should resume. The returned-to field room compares against the pre-battle
+        /// room (same room: no change); a genuinely different field room still reports a change.</summary>
+        internal static bool RoomAdvance(string level, int map, ref string lastLevel, ref int lastMap,
+            bool battle, bool mapChange, bool mapLoading)
+        {
+            bool frozen = battle || mapChange || mapLoading
+                || !level.StartsWith("/map/", StringComparison.Ordinal);
+            if (frozen) return false;
+            bool changed = level != lastLevel || map != lastMap;
+            lastLevel = level;
+            lastMap = map;
+            return changed;
+        }
+
         /// <summary>Takes this frame's snapshot and the game's save availability (once a frame, before input is read).</summary>
         internal static void Tick(Snapshot? s, int saveAvailability)
         {
