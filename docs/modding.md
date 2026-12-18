@@ -1661,7 +1661,8 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
 - **Auto-revive** (lane B523): the panel's `Auto-revive: on/off` checkbox (default on; also a Settings row) runs the
   standard routine in `lib/std.lua` before the profile's rules: a Phoenix Down on the first KO'd ally, else Life when
-  it costs 1 MP. The panel shows only the boolean. Profiles can call the same routine with the `auto_revive` action — the checkbox is its only switch: off, no verb revives either
+  it costs 1 MP. A KO'd Zombie is passed by: the game ignores a revive on one until Holy Water cures it, so the
+  revive goes to the next KO'd member and no turn is spent on the Zombie. The panel shows only the boolean. Profiles can call the same routine with the `auto_revive` action — the checkbox is its only switch: off, no verb revives either
   (used by the default profile) and swap in a member who has a command with `swap_has:<command name>`.
 - **Named-fiend conditions** (lane B523): `enemy:<name>` is true while a living enemy whose name contains `<name>`
   (case-insensitive) is up; `enemy:<name>+N` needs at least N of them; `ally_ko` is true while a party member is

@@ -291,13 +291,26 @@ function M.collect_allies(state_battlers)
   return out
 end
 
--- The party members who are KO'd (the `ally_ko` condition, lib/std.lua's revive list), party order.
+-- Whether battler <b> (a ffxu.state.battlers entry) has the status <id> (lower-case: "zombie", "provoke",
+-- "haste"). `statuses` is the host's read-only list of them (API 11); a battler with no list has none.
+function M.has_status(b, id)
+  local list = b and b.statuses
+  if not list then return false end
+  for i = 1, #list do
+    if list[i] == id then return true end
+  end
+  return false
+end
+
+-- The party members who are KO'd and can be revived (the `ally_ko` condition, lib/std.lua's revive list),
+-- party order. A KO'd Zombie is left out: the game ignores Life and Phoenix Down on a Zombie until Holy Water
+-- cures it, so a revive spent there is lost, turn after turn (lane B523 review).
 function M.collect_ko(state_battlers)
   local out = {}
   if not state_battlers then return out end
   for i = 1, #state_battlers do
     local b = state_battlers[i]
-    if not b.enemy and b.dead then
+    if not b.enemy and b.dead and not M.has_status(b, "zombie") then
       out[#out + 1] = b
     end
   end
