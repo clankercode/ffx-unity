@@ -147,6 +147,10 @@ namespace FFXU.Modding
         /// <summary>Lane B524 review: a scripted scene is on screen (the snapshot has messages): talk, a chest
         /// dialogue or a cutscene beat. The field loop ends on it at once; it is not a lost-control flicker.</summary>
         public bool Scripted;
+        /// <summary>Lane B553: the battle results page is up (the game's own results screen, whose pages are
+        /// message windows — so <see cref="Scripted"/> is on with it). A battle's tail, not a cutscene: the
+        /// field loop pauses through it like a battle and resumes after, whatever the results-skip setting.</summary>
+        public bool Results;
         public readonly List<ModPartyMember> Party = new List<ModPartyMember>();
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;

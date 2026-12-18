@@ -137,17 +137,20 @@ namespace FFXU.Modding
             // A battle pauses steering only. Any other loss of control also pauses here; PollLoop
             // ends the run (after its grace) if the loss is real, and steering resumes if it was
             // a flicker. A message/cutscene message likewise only pauses.
+            // Lane B553: the battle results page is a battle's tail (its pages are message windows), so
+            // it pauses steering like the battle does — the ring survives it either way.
+            bool results = SceneHold.BattleResultsOpen(s);
             bool control = SceneHold.PlayerControl(s.World) && !s.World.Battle && !s.World.Paused
-                && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0;
+                && !s.World.MapChange && !s.World.SceneLoading && (s.Messages.Count == 0 || results);
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
             if ((hardStop || !control) && !_paused)
             {
-                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} paused={s.World.Paused} pc={s.World.PlayerControl} menu={state?.Menu} movie={state?.Movie}");
+                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} results={results} paused={s.World.Paused} pc={s.World.PlayerControl} menu={state?.Menu} movie={state?.Movie}");
             }
             if (!control || hardStop)
             {
-                PauseSteering(s.World.Battle && !hardStop);
+                PauseSteering((s.World.Battle || results) && !hardStop);
                 return;
             }
 

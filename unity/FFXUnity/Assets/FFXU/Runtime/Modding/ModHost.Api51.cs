@@ -9,6 +9,7 @@
 // job, via stop() from its event handlers.
 using System;
 using MoonSharp.Interpreter;
+using UnityEngine;
 
 namespace FFXU.Modding
 {
@@ -51,6 +52,7 @@ namespace FFXU.Modding
             var s = _state;
             if (s.Battle) return Answer("in battle");
             if (s.Menu || s.Paused || s.Movie) return Answer("a menu or cutscene is open");
+            if (s.Results) return Answer("battle results are showing");
             if (s.Scripted) return Answer("in a cutscene");
             if (!s.Control || !s.HasLeader) return Answer("no player control");
             double radius = DefaultLoopRadius;
@@ -96,11 +98,21 @@ namespace FFXU.Modding
         private void EndLoop(string why)
         {
             if (_loopOwner == null) return;
+            string owner = _loopOwner;
             _loopOwner = null;
             _loopRadius = 0;
             _loopNoControlSince = -1;
             _loopPausedReported = false;
             FireLoopChanged(false, why);
+            // Lane B553: an end is never silent — the owner's toast names the reason (its status line
+            // follows from the loop_changed event). A plain Stop press needs no toast (the status says
+            // so); every host- or driver-ended run gets one.
+            if (!string.Equals(why, "stopped", StringComparison.Ordinal))
+            {
+                var m = Find(owner);
+                if (m != null) Toast(m, $"Auto-run Until: stopped ({why})", false);
+                Debug.Log($"ffx auto-run: ended ({why}) for {owner}");
+            }
         }
 
         // A start/stop called from a mod's own handler is inside that mod's budgeted call; firing the
@@ -138,12 +150,15 @@ namespace FFXU.Modding
             // A scripted scene is a deliberate beat, not a lost-control flicker: the driver already
             // holds its stick still while messages are up, and the run ends here at once (the brief's
             // rule), so no label can read "Running" through a cutscene.
-            if (s.Scripted) { EndLoop("cutscene"); DrainLoopEvent(); return; }
+            if (s.Scripted && !s.Results) { EndLoop("cutscene"); DrainLoopEvent(); return; }
             if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
-            if (s.Battle)
+            if (s.Battle || s.Results)
             {
                 // A battle pauses the run (the driver keeps the ring), so it must not arm the
                 // lost-control end; nor is a battle a flicker to debounce: report the pause now.
+                // Lane B553: the results page is the battle's tail (its pages are message windows, so
+                // Scripted is on with it): it pauses the same way and resumes after, never ends as a
+                // cutscene — whatever the results-skip setting, skipped or waited-for alike.
                 _loopNoControlSince = -1;
                 if (!_loopPausedReported) { _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent(); }
                 return;

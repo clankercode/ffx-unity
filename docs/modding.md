@@ -2871,12 +2871,15 @@ impossible.
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
+| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"battle results are showing"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
 | `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
 | `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
 | `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
 
-A battle **pauses** a run (the ring is kept; steering resumes after it). Losing player control also pauses it — a
+A battle **pauses** a run (the ring is kept; steering resumes after it), and the battle results page — the battle's
+tail, whose pages are message windows — **pauses** it the same way, whatever the results-skip setting (skipped or
+waited-for): it never ends the run as a cutscene. A run a host or driver end stops is never silent: the mod gets a
+toast (`"Auto-run Until: stopped (<why>)"`) and the log names the reason; a plain Stop press needs no toast. Losing player control also pauses it — a
 trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
 about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
 when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk

@@ -272,6 +272,106 @@ end
         }
 
         [Test]
+        public void BattleThenResultsPauseThenResumeNeverEnds()
+        {
+            // Lane B553 (the owner report, nagi05): after a won battle the results page is up
+            // (Scripted) while the game has already handed control back. The run must pause through
+            // battle AND results, then resume — never end as a cutscene, and never arm the
+            // lost-control grace. Sequence, number facts only: field → battle → results → field, ×3.
+            _state.Update = 100;
+            WriteMod("watcher", 51, @"
+ffxu.loop.start()
+ffxu.on('loop_changed', function(on, why) ffxu.log('ev:' .. tostring(on) .. ':' .. tostring(why)) end)
+function sab_test_probe()
+  local s = ffxu.loop.state()
+  ffxu.log('probe:' .. tostring(s.running) .. ':' .. tostring(s.paused))
+end
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            var watcher = host.Find("watcher");
+            Assert.That(host.LoopActive, Is.True);
+            for (int cycle = 0; cycle < 3; cycle++)
+            {
+                _state.Battle = true; _state.Control = false; _state.Scripted = true;
+                host.PollLoop();
+                Assert.That(host.LoopActive, Is.True, $"cycle {cycle}: a battle pauses the run, it does not end it");
+                Assert.That(host.LoopPaused, Is.True, $"cycle {cycle}: the battle pause is reported");
+
+                // The battle is won: the results page is up, control is back, messages still show.
+                _state.Battle = false; _state.Control = true; _state.Scripted = true; _state.Results = true;
+                host.PollLoop();
+                _state.Update += 200; // the results outlast any flicker debounce
+                host.PollLoop();
+                Assert.That(host.LoopActive, Is.True, $"cycle {cycle}: the results page pauses the run, it must not end it as a cutscene");
+                Assert.That(host.LoopPaused, Is.True, $"cycle {cycle}: the results pause is reported");
+
+                _state.Scripted = false; _state.Results = false;
+                host.PollLoop();
+                Assert.That(host.LoopActive, Is.True, $"cycle {cycle}: the run survives the battle");
+                Assert.That(host.LoopPaused, Is.False, $"cycle {cycle}: the run resumes in the field");
+                _state.Update += 100;
+            }
+            host.CallModForTest(watcher, "sab_test_probe", null);
+            var logs = _services.Logs("watcher");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("probe:true:false"), string.Join("|", logs));
+            Assert.That(logs.Exists(l => l == "ev:false:cutscene"), Is.False, "no cycle ended as a cutscene: " + string.Join("|", logs));
+            Assert.That(logs.Exists(l => l == "ev:true:resumed"), Is.True, string.Join("|", logs));
+        }
+
+        [Test]
+        public void ResultsOpenAloneDoesNotEndAsCutscene()
+        {
+            // A results page with no battle before it (the run was started, then the page appears —
+            // or a capture toast rides the same messages): still a pause, not a cutscene end.
+            _state.Update = 100;
+            WriteMod("watcher", 51, @"
+ffxu.loop.start()
+ffxu.on('loop_changed', function(on, why) ffxu.log('ev:' .. tostring(on) .. ':' .. tostring(why)) end)
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.LoopActive, Is.True);
+            _state.Scripted = true; _state.Results = true;
+            host.PollLoop();
+            _state.Update += 500;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True, "the results page alone pauses the run");
+            Assert.That(host.LoopPaused, Is.True);
+            _state.Scripted = false; _state.Results = false;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.True);
+            Assert.That(host.LoopPaused, Is.False, "the run resumes when the results close");
+            var logs = _services.Logs("watcher");
+            Assert.That(logs.Exists(l => l.StartsWith("ev:false")), Is.False, string.Join("|", logs));
+        }
+
+        [Test]
+        public void EndReasonReachesTheModWindowAndToast()
+        {
+            // Lane B553: when a run does end, the reason is shown — the mod's status line and a toast —
+            // never a silent stop. The lost-control grace end is the fixture: the window stays open
+            // (a menu end closes it, so it cannot show the reason while the menu is up).
+            SeedRegion(0, 0);
+            _state.Update = 100;
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+            Assert.That(w, Is.Not.Null);
+            host.Click(w, FindItem(w, "ar-toggle"));
+            Assert.That(host.LoopActive, Is.True);
+
+            _state.Control = false;
+            host.PollLoop(); // arms the grace
+            _state.Update += 2000; // well past the 900-update grace
+            _state.HasLeader = true;
+            host.PollLoop();
+            Assert.That(host.LoopActive, Is.False, "the long lost control ends the run");
+            var (_, status) = ItemText(w, "ar-status");
+            Assert.That(status, Does.Contain("no player control"), "the window names the reason: " + status);
+            Assert.That(_services.Toasts.Exists(t => t.Contains("Auto-run Until") && t.Contains("no player control")), Is.True,
+                "a toast names the reason too: " + string.Join("|", _services.Toasts));
+        }
+
+        [Test]
         public void ShortLostControlJustPausesAndReportsPaused()
         {
             _state.Update = 100;
@@ -703,7 +803,8 @@ ffxu.loop.stop()
                 if (!_logs.TryGetValue(modId, out var l)) _logs[modId] = l = new List<string>();
                 l.Add(text);
             }
-            public void Toast(string modId, string text, bool error) { }
+            public readonly List<string> Toasts = new List<string>();
+            public void Toast(string modId, string text, bool error) { Toasts.Add(text); }
             public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
             public string RequestSpeed(double speed) => null;
             public string RequestPause(object owner, bool on) => null;
