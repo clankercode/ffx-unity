@@ -267,7 +267,9 @@ namespace FFXU.Tests
             foreach (string file in Directory.GetFiles("Assets/FFXU/Runtime", "*.cs", SearchOption.AllDirectories))
             {
                 string text = File.ReadAllText(file);
-                if (Regex.IsMatch(text, @"new\s+Slider(Int)?\s*\(")) offenders.Add(file);
+                // Any "new Slider(" / "new SliderInt(" with an optional qualifier (UIElements.Slider).
+                // The old pattern had no qualifier allowance: 'new UnityEngine.UIElements.Slider()' passed it.
+                if (Regex.IsMatch(text, @"new\s+(?:[A-Za-z_][\w]*\s*\.\s*)*Slider(Int)?\s*\(")) offenders.Add(file);
             }
             Assert.That(offenders, Is.Empty, "Unity Slider/SliderInt constructed in runtime code: " + string.Join(", ", offenders));
         }
