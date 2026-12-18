@@ -64,8 +64,21 @@ namespace FFXU.Runtime.UI.Battle
         internal uint AutoTappedStates { get; private set; }
         /// <summary>Lane B536: the exchange was left by Select because every won piece was for sale.</summary>
         internal bool ExchangeSkipped { get; private set; }
-        /// <summary>Lane B536: the won pieces left behind (named by the view), for the one log line; null when none.</summary>
+        /// <summary>Lane B536: the won pieces left behind (named by the view), for the one log line; null when none. A
+        /// piece the view gave no name is <see cref="NoName"/> (lane B547).</summary>
         internal string? LeftBehindText { get; private set; }
+
+        /// <summary>Lane B547 (B536): what the log calls a won piece the results gave no name.</summary>
+        internal const string NoName = "(no name)";
+
+        /// <summary>
+        /// Lane B547 (B536): the close log's line for an exchange the auto battle's skip left without a swap. With no
+        /// piece named the line ends after its first clause: never "left behind: " with nothing after it.
+        /// </summary>
+        internal static string ExchangeLeftLog(string? leftBehind) =>
+            ExchangeLeftLine + (string.IsNullOrEmpty(leftBehind) ? "" : "; left behind: " + leftBehind);
+        /// <summary>What happened, for <see cref="ExchangeLeftLog"/>.</summary>
+        private const string ExchangeLeftLine = "ffx results: auto battle left the gear exchange (every won piece for sale)";
 
         /// <summary>
         /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
@@ -254,7 +267,9 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < count; i++)
             {
                 string? n = nameWon(i, WonGearCard.Read(records, i));
-                if (!string.IsNullOrEmpty(n)) joined = joined == null ? n : joined + ", " + n;
+                // lane B547 (B536): a piece the view gave no name is still a piece left behind: it is counted, as "(no name)"
+                if (string.IsNullOrEmpty(n)) n = NoName;
+                joined = joined == null ? n : joined + ", " + n;
             }
             return joined;
         }
