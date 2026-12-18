@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Runtime.Looks.Foliage;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -70,7 +71,10 @@ namespace FFXU.Runtime.DebugTools
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
             && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
-            && Ui.Instance is { Pause: { Warm: true } };
+            && Ui.Instance is { Pause: { Warm: true } }
+            // Review B545: a room's foliage reveal holds the game paused while the field already reads ready; a warp
+            // asked then is refused ("cannot warp while the game is paused") before any request reaches the drain.
+            && FoliageRuntime.Instance is not { RevealHolding: true };
 
         private IEnumerator WaitForField(double deadline, int expectedMap = -1)
         {
@@ -402,9 +406,10 @@ namespace FFXU.Runtime.DebugTools
                     if (_finished) yield break;
                 }
 
-                // Wait up to 4 s for native gate to clear (fade finished).
+                // Wait for the native gate to clear (a fade, or a foliage reveal hold finishing), at the load scale:
+                // a fixed few seconds refused real warps the hold outlasted (review B545).
                 double gateWait = Time.realtimeSinceStartupAsDouble;
-                while (host.Game!.MapJumpRefusal(target, 0) != null && Time.realtimeSinceStartupAsDouble - gateWait < 4.0)
+                while (host.Game!.MapJumpRefusal(target, 0) != null && Time.realtimeSinceStartupAsDouble - gateWait < LoadLimit)
                     yield return null;
 
                 string? refusal = host.Game!.MapJumpRefusal(target, 0);
@@ -487,7 +492,8 @@ namespace FFXU.Runtime.DebugTools
                 while (result == null && Time.realtimeSinceStartupAsDouble - began < StepLimit)
                 {
                     yield return null;
-                    foreach (string r in RequestAnswers.Take(game.RequestResults)) result = r;
+                    // Review B545: only this jump's own answer settles it, never another kind's.
+                    foreach (string r in RequestAnswers.ForKind(RequestAnswers.Take(game.RequestResults), RoomGraphView.JumpKinds)) result = r;
                 }
             }
             yield return _input.WaitSeconds(0.35);
