@@ -16,6 +16,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B557 wallclock-tests: LANDED 083bea56f (lane 469b13e94)
+The four wall-clock speed asserts that kept failing releases under load (B523 worst turn and review turn, flora wrong
+places, HUD anim avoidance) now measure a ratio against a load-free reference taken in the same run (`LoadFreeTiming`),
+so a busy box slows both sides. Limits were read from measured idle/loaded ratios; a planted 3x slowdown turns all four
+red (34.9, 4.6, 2.948, 0.00264). Step-count asserts and B523PostlandWorstProfileResumesAreMeasured unchanged; what stays
+on the wall clock are does-not-hang bounds only. RULES bullet points at LoadFreeTiming. glm54 lane, glm54 medium
+review: land with follow-ups, 2 fixes (review-turn blocks taken in rounds after 1/10 loaded runs went red; HUD limit
+0.0018 -> 0.0021). Filter 531/532 (1 needs the game). Batch 225 POSTLAND OK. No owner check. Follow-ups: (a) limits
+were read on xsm's CPU: B556 x-left builds must re-read them there; (b) a turn's first-use JIT is no longer timed; (c)
+flora and HUD windows are about 50 ms each.
+
 ## B552 remiem-door-emblems: LANDED 41b91353b (lane db901451c)
 The lit emblems are six effect draws of field program lmyt00-fp3 (three cards laid on the door, depth-tested, no
 depth write), cut off by a depth tie with the door in both looks. Every depth-tested, no-depth-write effect draw is now
