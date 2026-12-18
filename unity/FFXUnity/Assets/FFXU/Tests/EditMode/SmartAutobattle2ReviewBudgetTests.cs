@@ -62,10 +62,10 @@ namespace FFXU.Tests
 
             // The cost of the worst turn against the machine's speed at the moment (LoadFreeTiming, lane B557). A
             // fixed 25 ms measured the box: one host in twelve read 58 ms while other lanes only used the box, and
-            // two in twelve with a busy loop pinned to every logical CPU. 1.5 of the machine loop a turn on an idle
-            // box (4-5 ms against 3.3 ms), and 2.1 under that load. 2.5x the idle figure is the limit, under the 3x
-            // of a busy loop planted in the turn (4.4).
-            const double TurnPerMachineMs = 3.75;
+            // two in twelve with a busy loop pinned to every logical CPU. 1.3-1.6 of the machine loop a turn on an
+            // idle box (4-5 ms against 3.2 ms), and 2.0 under that load. 2.3x the idle figure is the limit, under
+            // the 3x of a busy loop planted in the turn (4.5).
+            const double TurnPerMachineMs = 3.5;
             const int Blocks = 5;
             var report = new StringBuilder();
             double worstRatio = 0, worstMs = 0, worstLoop = 0;

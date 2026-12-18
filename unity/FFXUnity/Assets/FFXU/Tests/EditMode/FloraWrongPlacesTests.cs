@@ -334,9 +334,10 @@ namespace FFXU.Tests.EditMode
                 }
             }
             Ask();
-            // 0.96 of the machine loop the 60k queries on an idle box (3.2 ms against 3.3 ms), 1.15 with a busy loop
-            // pinned to every logical CPU; the old limit of 50 ms was 15x the idle figure and measured the box (lane
-            // B557). 2.5x the idle figure is the limit, under the 3x of a busy loop planted before the queries (2.9).
+            // 0.96 of the machine loop the 60k queries on an idle box (lane B557; 3.1 ms against 3.2 ms), 1.15 with
+            // a busy loop pinned to every logical CPU; the old limit of 50 ms was 15x the idle figure and measured
+            // the box. 2.5x the idle figure is the limit, under the 3x of a busy loop planted before the queries
+            // (2.9).
             const double QueriesPerMachineMs = 2.4;
             var least = LoadFreeTiming.Least(Ask);
             Assert.That(hits, Is.EqualTo(0), "open seabed has no solid occluder above y=11.5");

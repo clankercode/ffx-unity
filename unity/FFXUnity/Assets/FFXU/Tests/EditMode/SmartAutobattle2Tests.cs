@@ -132,9 +132,9 @@ namespace FFXU.Tests
             // The whole turn against the machine's speed at the moment (LoadFreeTiming, lane B557). A fixed 50 ms
             // measured the box: a turn is 35-45 ms here, and one turn in six read 88-154 ms while other lanes only
             // used the box (the old test read 122); with a busy loop pinned to every logical CPU, 30 turns of 30
-            // were over it (66-540 ms). 11 of the machine loop a turn on an idle box (36 ms against 3.3 ms), and 17
-            // under that load (69 ms against 4.0: the loop fits in a time slice and the turn does not). 2.5x the
-            // idle figure is the limit, under the 3x of a busy loop planted in the turn (34).
+            // were over it (66-540 ms). 11-12 of the machine loop a turn on an idle box (35-38 ms against 3.2 ms),
+            // and 16-18 under that load (63-72 ms against 4.0: the loop fits in a time slice and the turn does
+            // not). 2.5x the idle figure is the limit, under the 3x of a busy loop planted in the turn (34).
             const double TurnPerMachineMs = 27.5;
             const int Blocks = 5;
             // A turn changes the host it ran on (the mod keeps what it has seen of the battle), so it is not run

@@ -991,11 +991,12 @@ namespace FFXU.Tests.EditMode
                         ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
                 return AllocCounter.Since(beforeAlloc);
             }) : 0;
-            // The cost against the machine's speed at the moment (LoadFreeTiming, lane B557): 0.00108 of the machine
-            // loop a frame on an idle box (3.5 ms for 1000 against 3.3 ms), 0.00135 with a busy loop pinned to every
-            // logical CPU. The old limit of 200 us a frame was 57x the idle figure and measured the box. 2.5x the
-            // idle figure is the limit, under the 3x of a busy loop planted in the timed work (0.0032).
-            const double FramePerMachineMs = 0.0027;
+            // The cost against the machine's speed at the moment (LoadFreeTiming, lane B557): 0.0008-0.0011 of the
+            // machine loop a frame on an idle box (2.4-3.5 ms for 1000 against 3.2 ms), 0.00135 with a busy loop
+            // pinned to every logical CPU. The old limit of 200 us a frame was 57x the idle figure and measured the
+            // box. The limit is 1.7x the idle figure and under 3x the lowest idle reading, so a busy loop planted
+            // in the timed work (a 3x slowdown) is over it (0.0026).
+            const double FramePerMachineMs = 0.0018;
             var least = LoadFreeTiming.Least(() =>
             {
                 for (int i = 0; i < frames; i++)
@@ -1005,7 +1006,7 @@ namespace FFXU.Tests.EditMode
             double usPerFrame = least.WorkMs * 1000.0 / frames;
             string cost = $"{usPerFrame:F2} us/frame ({least.WorkMs:0.00} ms for {frames} with the machine loop at "
                 + $"{least.MachineMs:0.00} ms, {least.Ratio / frames:F5} of it a frame; "
-                + $"an idle box gives about 0.00108, the limit {FramePerMachineMs})";
+                + $"an idle box gives 0.0008 to 0.0011, the limit {FramePerMachineMs})";
             UnityEngine.Debug.Log("[HudAvoidance bench] 4 fiends + boss band + 7 keep-outs: " + cost
                 + $", {alloc} B over {frames} frames");
             TestContext.WriteLine("[HudAvoidance bench] " + cost);
