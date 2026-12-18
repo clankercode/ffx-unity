@@ -102,6 +102,9 @@ namespace FFXU.Runtime.Looks.Flora
             _wetness = RoomWetness(hasWater, plantParts, plantTriangles, groundParts);
         }
 
+        /// <summary>Whether the room's walk-mesh field is uploaded (the lake's deep cracks keep to the floor's height by it).</summary>
+        public bool HasWalkField => _hasWalk;
+
         /// <summary>Uploads the room's walk-mesh distance/height field to a tiny RGFloat texture for shader path exclusion.</summary>
         public void SetWalkField(RoomMap.WalkGeometry? floor)
         {

@@ -16,6 +16,18 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B544 autobattle-editor-followups: LANDED a71e93bcc (lane 053da79fe)
+B464 follow-ups (d, f, i): Smarter Autobattle rules indexed by character and "any" (same decisions as the scan: 120
+seeded profiles, 1,440 turns, 0 mismatches; Auron on 119 rules not his 125 resumes -> 7); a budget stop is one whole
+notice in a top-centre box, never also a feed row; a self-test that loses its battle FAILs at once naming the battle.
+glm54 lane, muse-ember high review: land with follow-ups, 2 fixes (a08837995 a stop before the UI's box exists is held
+whole for it; 4dc8318e9 game over only after the battle's code 11 is seen, so flee/win/title start never trip it). Four
+planted regressions each failed their tests; B523's resume pin untouched. EditMode 500/499/0/1; x-left live one box.
+Batch 222 POSTLAND OK. Owner check 501. Follow-ups: (a) wire SelfTestGameOver.Watch into the other ~26 battle
+self-tests; (b) a wide wrapped stop box can touch the top-right save notice on narrow screens; (c) Classic, 4:3 and
+UI 150% stop box not seen live; (d) in-place edits of app.rules outside the app verbs are not reindexed (docs line or
+debug assert); (e) rule-changing clicks under ModBudget.FreeSteps (the lane's "next lane" note).
+
 ## B553 auto-run-after-battle: LANDED ae900e303 (lane 3c251dcc2)
 Auto-run Until pauses for a battle and its results page and resumes after, instead of ending. muse-ember lane, glm54
 medium review: land with follow-ups, 10 fix/test commits (one rule SceneHold.BattleResultsOpen for every caller, so a

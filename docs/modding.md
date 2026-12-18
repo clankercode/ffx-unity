@@ -91,7 +91,10 @@ Changed from plain Lua:
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
 them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops. The Mods page
 and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 23 wording, every mod), and the log keeps
-the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
+the detail ("update: over its 4 ms budget"). That toast is said once, whole, where nothing covers it: its own box top
+centre for 6 seconds (lane B544), on as many rows as the sentence takes. The pickup feed's row (one line, cut, and
+covered in a battle) says it only while the game's UI has no such box.
+Turning the mod on again from its row on the Mods page restarts it at once.
 A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
 a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
 to 50 ms of credit a call). Each host call still counts a few steps of the mod's own, so a loop that only calls host

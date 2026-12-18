@@ -120,32 +120,40 @@ function M.parse_profile(text, pause)
   return rules, problems
 end
 
-local SPACES = string.rep(" ", 40)
+-- One rule's line, as string.format gives it: B464 found it the same text, line for line, as joins with a pad a
+-- column, and quicker joined (5 us a row against 35). But the joins were most of the work a click may do before
+-- the host holds it to its time (ModBudget.FreeSteps), and a click that changes one rule saves the whole profile
+-- in the click: on 119 rules that was the edge, and a loaded machine took the click over its 4 ms, which stopped
+-- the mod and took its windows with it (lane B544). One string.format a row is about a third of the joins' steps.
+-- The widths pad a column as the pads did: spaces behind a shorter value, a longer one left as it is.
+local LINE = "%s%-15s | %-5s | %-35s | %-11s | %s"
 
--- <v> followed by spaces up to <n> characters (as string.format's "%-<n>s"; never shorter than <v>).
-local function pad(v, n)
-  v = tostring(v)
-  if #v < n then return v .. SPACES:sub(1, n - #v) end
-  return v
-end
-
--- The same text as string.format gave, line for line: string.format is a slow call here (a 35 us row against
--- 5 us for joining, B464 review), and every edit saves the whole profile.
-function M.serialize_profile(name, rules)
+-- The text of a profile. `stringy` sends each value through tostring first.
+local function profile_text(name, rules, stringy)
   local out = {
     "# Smarter Autobattle profile: " .. tostring(name or "custom"),
     "# Format: [on|off] <id> | <character> | <when> | <action> | <target>",
   }
   for i = 1, #rules do
     local r = rules[i]
-    out[#out + 1] = (r.enabled and "on " or "off ")
-      .. pad(r.id or ("rule_" .. i), 15) .. " | "
-      .. pad(r.character or "any", 5) .. " | "
-      .. pad(r.when or "always", 35) .. " | "
-      .. pad(r.action or "fallback", 11) .. " | "
-      .. tostring(r.target or "default")
+    local id, who, when, act, target = r.id or ("rule_" .. i), r.character or "any", r.when or "always",
+      r.action or "fallback", r.target or "default"
+    if stringy then
+      id, who, when, act, target = tostring(id), tostring(who), tostring(when), tostring(act), tostring(target)
+    end
+    out[#out + 1] = string.format(LINE, r.enabled and "on " or "off ", id, who, when, act, target)
   end
   return table.concat(out, "\n") .. "\n"
+end
+
+function M.serialize_profile(name, rules)
+  -- A rule of the app has strings (parse_profile and the editor make them) or nothing, and string.format takes a
+  -- number as its text too: that is the quick way. A rule made in Lua may carry something else (a boolean), which
+  -- string.format refuses: then every value goes through tostring, as the pads had it. The second run raises again
+  -- whatever was wrong with `rules` itself, as the one run did before.
+  local ok, text = pcall(profile_text, name, rules, false)
+  if ok then return text end
+  return profile_text(name, rules, true)
 end
 
 -- One rule as one row of the battle panel's list, and of the rule editor's. Both lists are built by
@@ -374,6 +382,36 @@ function M.find_healthy_reserve_thief(ab_state)
   return best
 end
 
+-- Lane B544: the rules by character (lib/ruleindex.lua), so that a turn does not look at every rule. main.lua
+-- hands it over once it is loaded (M.use_index) and says when the profile in use changed (M.reindex). While there
+-- is none (the rules run on their own: tests, tools), every rule is looked at on every turn, as before.
+local Index = nil
+
+--- Lane B544: hands over the index by character (lib/ruleindex.lua).
+function M.use_index(index) Index = index end
+
+--- Lane B544: says that <rules>, the profile in use, changed in place or is another one. It is indexed again at
+--- the next turn, not here. Every change of the app's rules goes through app:rules_changed or app:adopt_profile.
+function M.reindex(rules)
+  if Index then Index.changed(rules) end
+end
+
+-- Without an index a turn steps to the next rule.
+local function step_next(i) return i + 1 end
+
+-- Every rule asked, in order (as the decide always did before the index).
+function M.chest_guard_scan(rules)
+  for i = 1, #rules do
+    local r = rules[i]
+    if r.enabled and (r.when:find("chest_", 1, true) ~= nil or r.target == "chest") then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether a rule that is on protects a chest. With the index the rules it wrote down that may be are asked again,
+-- and the rest in order, as before; the answer is the same (lane B544). Without one every rule is asked, in order.
 function M.chest_guard_enabled(rules)
   -- Post-land fix (B523): the answer depends only on this rules table's text. Cache it keyed by the table
   -- itself plus a fingerprint of every rule's when, enabled and target -- the three fields the scan reads --
@@ -391,14 +429,15 @@ function M.chest_guard_enabled(rules)
       if same then return key.value end
     end
   end
-  local rows, flags, tgts, value = {}, {}, {}, false
+  local rows, flags, tgts = {}, {}, {}
   for i = 1, #rules do
     local r = rules[i]
     rows[i] = r.when
     flags[i] = r.enabled
     tgts[i] = r.target
-    if not value and r.enabled and (r.when:find("chest_", 1, true) ~= nil or r.target == "chest") then value = true end
   end
+  local value
+  if Index then value = Index.chest_guard(M, rules) else value = M.chest_guard_scan(rules) end
   M._guard_key = { rules = rules, stamp = #rules, rows = rows, flags = flags, tgts = tgts, value = value }
   return value
 end
@@ -854,6 +893,12 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   -- as a walk slice does; nothing of the turn counts.
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
+  -- Lane B544: the walk steps with the index (lib/ruleindex.lua): among the rules it has written down it looks
+  -- only at the ones that are the actor's or "any"'s, in profile order, and past them at every one, as without an
+  -- index it does everywhere.
+  local advance = step_next
+  local looked = 0 -- rules looked at so far: a slice (DECIDE_A_SLICE) is so many of them
+  if Index then advance = Index.advancer(M, rules, actor) end
   local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
   if pause and not pause() then return nil end
 
@@ -926,6 +971,10 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   local i = 1
   while i <= #rules do
     local r = rules[i]
+    -- lane B544: where the walk goes from here is asked for as the rule is reached, before it is looked at (the
+    -- index writes a rule down when a walk reaches it, also when the walk then ends on it)
+    local next_i = advance(i)
+    looked = looked + 1
     if r.enabled and M.matches_character(r.character, actor) then
       ctx.custom_target = nil
       local failed = when_fails(r.when, ctx, r)
@@ -1036,10 +1085,10 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
         if why then note_skip(ctx, r.id, why) end
       end
     end
-    i = i + 1
-    -- The decide may end after a slice (DECIDE_A_SLICE rules): in a task a slice is a resume. False from the
-    -- pause function ends it without a decision (see app:release_turn in main.lua).
-    if pause and i <= #rules and (i - 1) % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
+    i = next_i
+    -- The decide may end after a slice (DECIDE_A_SLICE rules looked at): in a task a slice is a resume. False from
+    -- the pause function ends it without a decision (see app:release_turn in main.lua).
+    if pause and i <= #rules and looked % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
   end
 
   -- Final safety check: if chest protection is enabled and a chest is stealable, never let
@@ -1087,8 +1136,13 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
   -- lane B464: which rule decided (1-based), for the live rule-flow chart; the chest-guard
   -- returns carry their rule's id with a ":..." suffix, the after-loop ones do not
   local base = tostring(d.rule_id or ""):match("^[^:]+")
-  for i = 1, #rules do
-    if rules[i].id == base then d.rule_index = i break end
+  if Index then
+    local at = Index.rule_position(rules, base)
+    if at then d.rule_index = at end
+  else
+    for i = 1, #rules do
+      if rules[i].id == base then d.rule_index = i break end
+    end
   end
   if d.rule_id == "chest_guard" or d.rule_id == "chest_avoid" then d.chest_guard = true end
   if d.mode == "fallback" and not d.rule_index then d.fallback = true end
