@@ -614,7 +614,7 @@ local function run()
   local bad = check_characters() + check_chest() + check_positions()
   Rules.DECIDE_A_SLICE = 3 -- the scan of a 130-rule profile must stay in slices a resume can pay for
   local profiles, turns = 120, 12
-  local total, stopped, unindexed, indexed, scanbuild = 0, 0, 0, 0, 0
+  local total, stopped, unindexed, complete, scanbuild = 0, 0, 0, 0, 0 -- complete: a turn on a ready index
   local defends, commands, swaps, fallbacks, with_skips, chests = 0, 0, 0, 0, 0, 0
   local scan_pauses, index_pauses = 0, 0
   for p = 1, profiles do
@@ -645,7 +645,7 @@ local function run()
       local st = Index.status(indexed)
       -- every rule of the profile written down: the walk skips the rest; some: it skips among those, then scans
       if st == nil then unindexed = unindexed + 1
-      elseif st.complete then indexed = indexed + 1
+      elseif st.complete then complete = complete + 1
       else scanbuild = scanbuild + 1 end
       local memo1, memo2 = nil, nil
       if rnd(2) == 0 then
@@ -690,7 +690,7 @@ local function run()
   Rules.DECIDE_A_SLICE = SLICE
   local line = 'DONE profiles=%d turns=%d mismatches=%d stopped=%d unindexed=%d indexed=%d scanbuild=%d'
     .. ' defends=%d commands=%d swaps=%d fallbacks=%d with_skips=%d chest=%d scan_pauses=%d index_pauses=%d'
-  say(string.format(line, profiles, total, bad, stopped, unindexed, indexed, scanbuild,
+  say(string.format(line, profiles, total, bad, stopped, unindexed, complete, scanbuild,
     defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses))
 end
 
