@@ -92,16 +92,23 @@ namespace FFXU.Runtime.Looks.Flora
             (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m);
 
         /// <summary>Deep cracks are whole up to this height above the nearest walk floor (world units, 10 = 1 m).</summary>
-        internal const float DeepFullAboveFloor = 15f;
+        internal const float DeepFullAboveFloor = 5f;
 
-        /// <summary>No deep cracks from this height above the nearest walk floor (world units).</summary>
-        internal const float DeepNoneAboveFloor = 50f;
+        /// <summary>
+        /// No deep cracks from this height above the nearest walk floor (world units). The lake's own ice lies level with
+        /// the floor walked on or below it (maca00's far lake 1.2 m under it); a snow ridge across the lake rises 2-4 m
+        /// above it, its shaded faces the same dark blue as the ice (r8 masks: maca00's far ridge, a median 3.4 m up).
+        /// </summary>
+        internal const float DeepNoneAboveFloor = 20f;
 
-        /// <summary>Within this distance of the walk floor (world units) any level ice may carry deep cracks.</summary>
-        internal const float DeepFlatNear = 100f;
+        /// <summary>Within this distance of the walk floor (world units) ice tilted up to <see cref="DeepFlatNearUp"/> may crack.</summary>
+        internal const float DeepFlatNear = 60f;
 
         /// <summary>From this distance of the walk floor (world units) only ice lying flat (<see cref="DeepFlatUp"/>) may.</summary>
-        internal const float DeepFlatFar = 400f;
+        internal const float DeepFlatFar = 300f;
+
+        /// <summary>The surface's up (normal y) ice near the walk floor needs to carry deep cracks: within about 28 degrees.</summary>
+        internal const float DeepFlatNearUp = .88f;
 
         /// <summary>The surface's up (normal y) far ice needs to carry deep cracks: within about 10 degrees of level.</summary>
         internal const float DeepFlatUp = .985f;
@@ -119,7 +126,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (float.IsNaN(aboveFloor)) return 1f;
             float height = 1f - Smooth(DeepFullAboveFloor, DeepNoneAboveFloor, aboveFloor);
-            float need = Mathf.Lerp(.6f, DeepFlatUp, Smooth(DeepFlatNear, DeepFlatFar, float.IsNaN(away) ? 0f : away));
+            float need = Mathf.Lerp(DeepFlatNearUp, DeepFlatUp, Smooth(DeepFlatNear, DeepFlatFar, float.IsNaN(away) ? 0f : away));
             return height * Smooth(need - .02f, need + .005f, float.IsNaN(up) ? 1f : up);
         }
 
@@ -160,6 +167,16 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>This run draws the masks instead of the look (<c>--flora-lake=masks</c>, for the census pictures).</summary>
         internal static bool MaskView = IsMaskView(GameSettings.Arg("flora-lake"));
 
+        /// <summary>
+        /// Whether a value of <c>--flora-lake=</c> asks for the place view: each deep-ice texel by where it lies against the
+        /// walk floor (red its height above it over 5 m, green its distance from it over 40 m, blue its tilt from level),
+        /// the rest grey. It shows why a texel keeps or loses its cracks.
+        /// </summary>
+        public static bool IsPlaceView(string? value) => string.Equals((value ?? "").Trim(), "place", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>This run draws the place view (<c>--flora-lake=place</c>).</summary>
+        internal static bool PlaceView = IsPlaceView(GameSettings.Arg("flora-lake"));
+
         public Material? CreateCopy(Material classic, int triangles, bool deepIce)
         {
             if (_shader == null) return null;
@@ -186,7 +203,7 @@ namespace FFXU.Runtime.Looks.Flora
             float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
             var s = Strengths;
             Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
-            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, hasFloorField ? 1f : 0f, 0f, 0f));
+            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, hasFloorField ? 1f : 0f, PlaceView && master > 0f ? 1f : 0f, 0f));
         }
 
         public void Clear()
