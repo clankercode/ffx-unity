@@ -336,6 +336,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                 default: t = LookDesign.HoverOut; curve = LookCurve.OutCubic; break;
             }
             if (snap) t = 0f;
+            _dirty = true;
             float deco = state == 0 ? 0f : 1f, sel = state == 3 ? 1f : 0f;
             To(ref it.Scale, s.Scale, now, t, curve);
             To(ref it.Alpha, s.Alpha, now, t, curve);
@@ -367,9 +368,32 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         // ---- each frame ----
 
-        /// <summary>Puts every label on its place as <paramref name="cam"/> sees it now and draws its eased state.</summary>
-        public void Tick(float now, Camera cam)
+        // A label is posed again only while it eases, when the view moved, or once after it settles (its final values):
+        // every style write dirties the panel, and the stage-1 cost run wrote them all every frame for a still view.
+        private bool _dirty = true;
+
+        /// <summary>Every label's every value has reached its target.</summary>
+        public bool Settled(float now)
         {
+            for (int i = 0; i < _items.Length; i++)
+            {
+                var it = _items[i];
+                if (!it.Scale.Settled(now) || !it.Alpha.Settled(now) || !it.PlateAlpha.Settled(now) || !it.Deco.Settled(now)
+                    || !it.Sel.Settled(now) || !it.TR.Settled(now) || !it.TG.Settled(now) || !it.TB.Settled(now)
+                    || !it.PR.Settled(now) || !it.PG.Settled(now) || !it.PB.Settled(now))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>Puts every label on its place as <paramref name="cam"/> sees it now and draws its eased state; does
+        /// nothing when nothing changed (<paramref name="viewMoved"/> false, every label settled and already posed).</summary>
+        public void Tick(float now, Camera cam, bool viewMoved = true)
+        {
+            bool settled = Settled(now);
+            if (!viewMoved && !_dirty && settled) return;
+            // still easing: pose again next frame; just settled: this pose is the final one
+            _dirty = !settled;
             float h = Mathf.Max(1, Screen.height);
             float toPanel = 1080f / h; // the panel matches the screen's height to 1080 units
             for (int i = 0; i < _items.Length; i++)
