@@ -29,6 +29,7 @@ namespace FFXU.Runtime.Looks.Foliage
     /// each, two rounds (main-thread work, render thread, GPU). <c>--foliage-distance-scale=F</c> sets the scale for a run.</item>
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
     /// <item><c>--foliage-cam=@tag:...</c> (lane B401): a view whose eye and target are offsets from the party leader.</item>
+    /// <item><c>--foliage-cam-clip=S</c> (lane B548): S seconds of each <c>--foliage-cam</c> view at 60 fps, game running.</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
     /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
@@ -439,6 +440,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 GameStateView.Frozen = false;
                 host.HoldPause(this, false);
                 for (int i = 0; i < 4; i++) yield return null;
+                // lane B548: --foliage-cam-clip=S records S seconds of the view at 60 fps with the game running (the wind)
+                if (GameSettings.Int("foliage-cam-clip", 0) is int camClip && camClip > 0)
+                    yield return Record(host, shot + "-clip", camClip, false, Late);
             }
             holder.Hold = null;
         }
