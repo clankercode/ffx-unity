@@ -134,9 +134,11 @@ Varyings LakeVert(Attributes i)
     return Vert(i);
 }
 
+// the game's own depth, as ClassicMap's depth pass: Frag makes the see-through cut and the texture's alpha cut of the
+// lake's soft-edged sheets (the lake changes colour only)
 float4 LakeDepthFrag(Varyings v) : SV_Target
 {
-    SeeThroughClip(v.world, v.normal, v.clip);
+    Frag(v);
     return 0;
 }
 

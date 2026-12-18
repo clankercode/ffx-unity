@@ -52,15 +52,35 @@ namespace FFXU.Tests.EditMode
             foreach (var kind in new[] { SceneKind.Water, SceneKind.Sky, SceneKind.Light, SceneKind.CrystalTree, SceneKind.CrystalFoliage,
                          SceneKind.Canopy, SceneKind.Undergrowth, SceneKind.Trunk, SceneKind.Backdrop })
                 Assert.IsFalse(FloraLake.IsCandidate(kind, BlueIce, 0f, 1f, Vector4.zero), kind.ToString());
-            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 1f, 1f, Vector4.zero), "blended");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 1f, 1f, Vector4.zero), "additive");
             Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 0f, 0f, Vector4.zero), "no depth write");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, AlphaBlend, 0f, Vector4.zero), "a blended sheet without depth");
             Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 0f, 1f, new Vector4(.6f, .6f, .6f, 0)), "glowing");
             var water = BlueIce;
             water.Water = true;
             Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, water, 0f, 1f, Vector4.zero), "the game's water");
-            var cut = BlueIce;
+            var cut = LilacSnow;
             cut.Cut = true;
-            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, cut, 0f, 1f, Vector4.zero), "alpha-cut cards");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.Prop, cut, 0f, 1f, Vector4.zero), "alpha-cut cards");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.Prop, LilacSnow, AlphaBlend, 1f, Vector4.zero), "blended props");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.CrystalFoliage, cut, 0f, 1f, Vector4.zero), "crystal cards");
+        }
+
+        private const float AlphaBlend = (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha;
+
+        // maca00/maca03 r3 census: the lake's own sheets are the game's soft-edged layers (PhyreIceShader and lit ice, dst
+        // OneMinusSrcAlpha with a depth write, some alpha cut at the shore); they are most of the lake and wear it
+        [Test]
+        public void TheLakesSoftEdgedSheetsWearTheLake()
+        {
+            var cutIce = BlueIce;
+            cutIce.Cut = true;
+            foreach (var kind in new[] { SceneKind.GroundIce, SceneKind.GroundCrystal, SceneKind.GroundRock, SceneKind.Mound, SceneKind.Wall })
+            {
+                Assert.IsTrue(FloraLake.IsCandidate(kind, cutIce, AlphaBlend, 1f, Vector4.zero), kind + " blended over the bed");
+                Assert.IsTrue(FloraLake.IsCandidate(kind, cutIce, 0f, 1f, Vector4.zero), kind + " alpha cut at the shore");
+            }
+            Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundIce, cutIce), "a blended lake sheet is deep ice");
         }
 
         [Test]
@@ -68,13 +88,18 @@ namespace FFXU.Tests.EditMode
         {
             Assert.IsNull(FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 1f, Vector4.zero));
             Assert.AreEqual("blended", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 1f, 1f, Vector4.zero));
+            Assert.AreEqual("blended", FloraLake.Refusal(SceneKind.Prop, LilacSnow, AlphaBlend, 1f, Vector4.zero));
             Assert.AreEqual("no depth write", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 0f, Vector4.zero));
+            Assert.AreEqual("no depth write", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, AlphaBlend, 0f, Vector4.zero));
             Assert.AreEqual("glows", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 1f, new Vector4(.6f, 0, 0, 0)));
             Assert.AreEqual("warm prop", FloraLake.Refusal(SceneKind.Prop, WarmWood, 0f, 1f, Vector4.zero));
             Assert.AreEqual("kind", FloraLake.Refusal(SceneKind.Sky, BlueIce, 0f, 1f, Vector4.zero));
-            var cut = BlueIce;
+            var cut = LilacSnow;
             cut.Cut = true;
-            Assert.AreEqual("cut", FloraLake.Refusal(SceneKind.GroundIce, cut, 0f, 1f, Vector4.zero));
+            Assert.AreEqual("cut", FloraLake.Refusal(SceneKind.Prop, cut, 0f, 1f, Vector4.zero));
+            var empty = BlueIce;
+            empty.Triangles = 0;
+            Assert.AreEqual("empty", FloraLake.Refusal(SceneKind.GroundIce, empty, 0f, 1f, Vector4.zero));
         }
 
         [Test]
@@ -118,7 +143,12 @@ namespace FFXU.Tests.EditMode
                 Assert.IsTrue(Regex.IsMatch(text, "\"LightMode\"\\s*=\\s*\"" + mode + "\""), mode);
             string surface = File.ReadAllText(Path.Combine(dir, "FloraLakeSurface.hlsl"));
             StringAssert.Contains("#include \"Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl\"", surface);
-            StringAssert.Contains("SeeThroughClip(v.world, v.normal, v.clip);", surface, "the depth pass cuts as the see-through does");
+            // the depth pass is the game's: Frag cuts as the see-through does and by the texture's alpha, and writes depth
+            // only where the material does (the lake's blended and alpha-cut sheets)
+            StringAssert.IsMatch(@"float4 LakeDepthFrag\(Varyings v\) : SV_Target\s*\{\s*Frag\(v\);", surface, "the depth pass runs the game's cuts");
+            var depthPass = Regex.Match(text, "\"LightMode\"\\s*=\\s*\"DepthOnly\".*?ENDHLSL", RegexOptions.Singleline).Value;
+            StringAssert.Contains("ZWrite [_ZWrite]", depthPass, "depth only where the game writes it");
+            StringAssert.Contains("multi_compile_local _ FFX_ALPHA_TEST", depthPass, "alpha-cut sheets cut their depth");
             StringAssert.Contains("float4 colour = Frag(v);", surface, "the game's colour first, the lake on top");
             StringAssert.Contains("if (master <= .001) return colour;", surface, "off draws the game's surface exactly");
         }
