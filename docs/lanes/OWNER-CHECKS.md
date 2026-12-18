@@ -3489,6 +3489,13 @@ his back mid-walk: watch the hood, collar and hem against his back, most of all 
 full party, no cloth (Lulu's skirt, Auron's coat back, Yuna's sash) should sit further off the body than before. At x2
 the hood may still crease now and then; that is a known follow-up and happens with the new boxes off too.
 
+### 499. B555 cactuar-autosave: a running cactuar for the desert's autosave
+Build: the first build with B555. In the Sanubia desert (any bika room), change rooms so an autosave fires: the corner
+indicator is a small green chibi cactuar running with right-angled arms and legs, not the chocobo. It fades in with no
+hitch on the room change and fades out after about 3 s. Leave the desert: the next autosave shows the chocobo again.
+Check both looks (F7). The art is the Sprint design (shipped when no pick came by 17:10); the cactuar gallery still
+takes a pick, and swapping to Mochi or Dash is one line.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
