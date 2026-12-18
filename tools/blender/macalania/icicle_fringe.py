@@ -14,8 +14,8 @@ both cameras) a rounded roll of ice, so the ice is seen to belong to the lip; do
 with flutes where the melt ran in channels, each fattening as it goes; and at the drip edge (the brow's foot, the lip's
 most forward point) every flute runs on into a free-hanging icicle, with short ones from the glaze's lower lip between
 them. A few curtains along the lip, the longest icicles in the middle of each; nothing over the rider's head. Toward a
-curtain's ends the glaze breaks down the brow into tongues of uneven length and thins to a dark skin over the rock,
-so no curtain ends in a square cut.
+curtain's ends (a few scene units, however short the curtain) the crest thins out raggedly and the glaze breaks down
+the brow into fingers of uneven length with bare rock between them, so no curtain ends in a square cut.
 
 Round 1 (this file before lane B550's round-2 commit) hung the icicles from the lip's lower face alone: the skyline is
 the top of a brow about 6 units tall, so from both cameras they started well below it and read as stuck to the wall.
@@ -134,6 +134,9 @@ CURTAINS = [
 SAMPLES = [("u", -0.5), ("u", -0.22), ("b", 0.0), ("b", 0.12), ("b", 0.26), ("b", 0.4), ("b", 0.54), ("b", 0.68),
            ("b", 0.8), ("b", 0.9), ("r", -0.15), ("r", 0.0), ("r", 0.2), ("t", 0.5), ("t", 0.85), ("t", 1.25)]
 COLUMN = 0.5        # scene units between the glaze's columns along the lip
+END = 3.5           # scene units over which a curtain's end breaks into fingers (at least; a long one takes 0.3 hw)
+END_OUT = 0.8       # how far past its half width a curtain's crest may run out
+MARGIN = 1.5        # the glaze's grid runs this far past the half width, so the ragged ends have room
 
 
 class Section:
@@ -242,19 +245,33 @@ class Curtain:
         self.roll_noise = H.value_noise_1d(seed * 31 + 3)
         self.back_noise = H.value_noise_1d(seed * 31 + 4)
         self.tongue_noise = H.value_noise_1d(seed * 31 + 5)
+        self.crest_noise = H.value_noise_1d(seed * 31 + 6)
         self.flutes = []      # (x, R, L): an icicle fed by a flute down the brow
         self.small = []       # (x, R, L): a short one from the glaze's lower lip
         self.place(rng)
 
     def cover(self, x, brow=0.0):
         """How much glaze lies at x, at a share of the brow (0 the drip edge, 1 the top edge). The glaze reaches
-        furthest along the crest, where it came over; toward its ends it breaks down the brow into tongues of uneven
-        length, so an end is a ragged run of ice down the rock, never a square cut."""
-        d = abs(x - self.cx) / self.hw
-        tongue = 0.5 + 0.5 * self.tongue_noise(x / 0.8)
-        drop = (1.0 - H.clamp01(brow)) * (0.04 + 0.3 * tongue) * H.smoothstep(0.55, 0.95, d)
-        t = d + 0.1 * self.edge_noise(x / 2.3) + drop
-        return 1.0 - H.smoothstep(0.62, 1.0, t)
+        furthest along the crest, where it came over; toward its ends it breaks down the brow into fingers of uneven
+        length with bare rock between them, so an end is a ragged run of ice down the rock, never a square cut.
+
+        The end zone is measured in scene units (END, or a share of a long curtain), so a short curtain and the first
+        and last stretch of a long one break up as much as a long one's middle does. Over it the crest thins out
+        raggedly (the roll ends where the melt stopped coming over) and below it each finger runs its own way down
+        the brow, the longest well in from the end, only the longest reaching the drip edge to feed an icicle."""
+        u = self.end_u(x)
+        crest = H.smoothstep(0.0, 0.2, u + 0.15 * self.crest_noise(x / 0.6))
+        finger = H.smoothstep(-0.2, 0.25, self.tongue_noise(x / 0.7))     # a finger here, or rock between two
+        length = 0.3 + 0.7 * (0.5 + 0.5 * self.crest_noise(x / 0.45 + 7.3))
+        part = 0.12 + finger * length * (0.35 + 0.95 * H.clamp01(u))     # share of the brow this finger runs down
+        reach = H.lerp(part, 1.4, H.smoothstep(0.45, 1.25, u))
+        depth = 1.0 - H.clamp01(brow)
+        return crest * (1.0 - H.smoothstep(reach - 0.12, reach + 0.02, depth))
+
+    def end_u(self, x):
+        """How far in from the curtain's end x lies, in end zones (0 the end, 1 a whole zone in), a little ragged."""
+        e = self.hw + END_OUT - abs(x - self.cx)                # scene units in from the end
+        return e / max(END, 0.3 * self.hw) + 0.1 * self.edge_noise(x / 2.3)
 
     def place(self, rng):
         """The large icicles left to right, spaced by their sizes; then the short ones in the gaps between them."""
@@ -300,7 +317,10 @@ class Curtain:
         base = 0.2 * (0.8 + 0.4 * (0.5 + 0.5 * self.base_noise(x / 1.7)))
         roll_k = 0.7 + 0.6 * (0.5 + 0.5 * self.roll_noise(x / 2.9))
         back = 0.6 + 0.6 * (0.5 + 0.5 * self.back_noise(x / 3.1))
+        # toward an end the glaze on top draws back to the crest too, unevenly, so the top has no square corner
+        back *= H.lerp(0.3, 1.0, H.smoothstep(0.0, 1.0, self.end_u(x) + 0.25 * self.back_noise(x / 0.7 + 3.1)))
         roll = 0.28 * roll_k * math.exp(-(from_edge / 0.3) ** 2)
+        roll *= H.lerp(0.45, 1.0, H.smoothstep(0.0, 1.0, self.end_u(x)))   # the roll thins out toward an end
         if from_drip < 0.0:                                   # under the drip edge: thins into the rock
             g = H.lerp(base, -0.12, H.clamp01(-from_drip / 0.5))
             grow = 1.0 - 0.6 * H.clamp01(-from_drip / 0.5)
@@ -325,11 +345,13 @@ class Curtain:
 
 def glaze(bm, info, curtain):
     """The curtain's glaze: a sheet over the rock, columns along x, each down the same SAMPLES of the outline."""
-    x0 = curtain.cx - curtain.hw - 1.0
-    cols = int(round(2.0 * (curtain.hw + 1.0) / COLUMN)) + 1
+    # columns every COLUMN, twice as close over the ends so the fingers there keep their shape
+    xs, x = [], curtain.cx - curtain.hw - MARGIN
+    while x < curtain.cx + curtain.hw + MARGIN + 1e-6:
+        xs.append(x)
+        x += COLUMN * (0.5 if abs(x - curtain.cx) > curtain.hw - max(END, 0.3 * curtain.hw) else 1.0)
     grid = []
-    for j in range(cols):
-        x = x0 + j * COLUMN
+    for x in xs:
         col = []
         for part, value in SAMPLES:
             p, n, k = sample_at(x, part, value)
@@ -342,7 +364,7 @@ def glaze(bm, info, curtain):
     for a, b in zip(grid, grid[1:]):
         for i in range(len(SAMPLES) - 1):
             bm.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
-    return (cols - 1) * (len(SAMPLES) - 1)
+    return (len(xs) - 1) * (len(SAMPLES) - 1)
 
 
 def icicles(bm, info, curtain, rng):
