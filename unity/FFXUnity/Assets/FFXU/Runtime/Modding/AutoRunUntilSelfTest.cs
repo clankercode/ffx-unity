@@ -197,6 +197,9 @@ namespace FFXU.Modding
             while (!Late() && Time.realtimeSinceStartupAsDouble < runEnd)
             {
                 yield return new WaitForEndOfFrame();
+                // The clip frame is taken here, straight after the drawn frame (lane B455's rule): a capture
+                // later in this loop yields again, so a Frame() below it would show the next frame.
+                clip?.Frame(host.View.Current?.Update ?? 0);
                 double now = Time.realtimeSinceStartupAsDouble;
                 var s = host.View.Current;
                 if (s != null)
@@ -235,7 +238,6 @@ namespace FFXU.Modding
                     float r = (float)Math.Sqrt(rx * rx + rz * rz);
                     if (r > maxR) maxR = r;
                 }
-                clip?.Frame(s?.Update ?? 0);
                 prevT = now;
                 // Lane B553 review: a run that ended while a battle's resume was awaited is the owner's bug.
                 // Fail at once with the host's own reason and the tail's last shape, not at the timeout
