@@ -147,22 +147,23 @@ namespace FFXU.Modding
             DrainLoopEvent();
             if (_loopOwner == null) { _loopNoControlSince = -1; _loopPausedReported = false; return; }
             var s = _state;
-            // A scripted scene is a deliberate beat, not a lost-control flicker: the driver already
-            // holds its stick still while messages are up, and the run ends here at once (the brief's
-            // rule), so no label can read "Running" through a cutscene.
-            if (s.Scripted && !s.Results) { EndLoop("cutscene"); DrainLoopEvent(); return; }
-            if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
             if (s.Battle || s.Results)
             {
                 // A battle pauses the run (the driver keeps the ring), so it must not arm the
                 // lost-control end; nor is a battle a flicker to debounce: report the pause now.
                 // Lane B553: the results page is the battle's tail (its pages are message windows, so
                 // Scripted is on with it): it pauses the same way and resumes after, never ends as a
-                // cutscene — whatever the results-skip setting, skipped or waited-for alike.
+                // cutscene — whatever the results-skip setting, skipped or waited-for alike. A battle
+                // itself also raises messages on overdrive/level-up beats, so this branch is FIRST.
                 _loopNoControlSince = -1;
                 if (!_loopPausedReported) { _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent(); }
                 return;
             }
+            // A scripted scene is a deliberate beat, not a lost-control flicker: the driver already
+            // holds its stick still while messages are up, and the run ends here at once (the brief's
+            // rule), so no label can read "Running" through a cutscene.
+            if (s.Scripted) { EndLoop("cutscene"); DrainLoopEvent(); return; }
+            if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
             if (!s.Control || !s.HasLeader)
             {
                 // Any other loss of control pauses the run (the driver stops steering); it ends the
