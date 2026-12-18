@@ -613,7 +613,9 @@ The event `lightning` (no arguments) fires on the update where any of those five
 needs no `update` handler: reading `ffxu.state` from one costs garbage on every update, even when nothing changed.
 
 A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
-whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
+whatever the minimap's size setting; with no minimap drawn it keeps the last place the minimap gave (lane B526) and
+takes the top left corner until one was given, or after a room change (lane B547: a remembered place belongs to
+the room it was learned in).
 
 ### The bundled mod: Lightning dodges
 
