@@ -250,7 +250,9 @@ window's body scrolls for it, and the list keeps its share (45%). The pad's stic
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
 gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
 window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least.
+fits is as tall as its rows, 80 px at the least. The words of a row wrap inside the list, at its spaces (a word too
+long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
+edge. A button's own label wraps the same way inside the button.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
