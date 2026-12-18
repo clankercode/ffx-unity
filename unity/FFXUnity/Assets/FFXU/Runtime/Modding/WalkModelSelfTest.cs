@@ -256,6 +256,15 @@ namespace FFXU.Modding
         private double _lastLuma;
 
         /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
+        /// <summary>Lane B534: each C# cloth surface of the walker's hang angle this frame, added per submesh.</summary>
+        private static void SampleHangs(IDictionary<int, List<float>> into)
+        {
+            var l = Leader();
+            if (l == null || StateView3D.Instance?.ActorModel(l.Slot) is not { } model
+                || Runtime.Effects.EffectsRuntime.Instance?.Cloth is not { } cloth) return;
+            cloth.SampleHangs(model, into);
+        }
+
         private static string ClothSources()
         {
             var l = Leader();
@@ -596,6 +605,7 @@ namespace FFXU.Modding
                         var head = new List<float>(512); var chain = new List<float>(512);
                         var tilt = new List<float>(512); var offset = new List<float>(512);
                         int snaps = 0, frames = 0;
+                        var hangs = new SortedDictionary<int, List<float>>();
                         foreach (var (phase, seconds, held) in new[] { ("walk", 3.0, stick), ("stand", 1.5, Vector2.zero) })
                         {
                             GameInput.SyntheticStick = held * strength;
@@ -615,6 +625,7 @@ namespace FFXU.Modding
                                 tilt.Add(PartyHairRuntime.ProbeTilt);
                                 offset.Add(PartyHairRuntime.ProbeOffset);
                                 snaps += PartyHairRuntime.ProbeSnaps;
+                                if (phase == "walk") SampleHangs(hangs);
                                 if (trace != null)
                                 {
                                     float yaw = Leader() is { } tl && StateView3D.Instance?.RigView(tl.Slot) is { RootTransform: { } tr }
@@ -656,6 +667,13 @@ namespace FFXU.Modding
                             Stats(tilt), Stats(offset));
                         _lines.Add(line);
                         Debug.Log("ffx selftest walk-model: " + line);
+                        if (hangs.Count > 0)
+                        {
+                            // lane B534: each cloth surface's hang from vertical over the whole walk, not one moment
+                            var hb = new System.Text.StringBuilder();
+                            foreach (var kv in hangs) hb.Append(" [sub ").Append(kv.Key).Append(' ').Append(Stats(kv.Value)).Append(']');
+                            Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} cloth hang deg (walk):" + hb);
+                        }
                     }
                 }
             }

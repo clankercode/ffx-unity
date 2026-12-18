@@ -1880,24 +1880,40 @@ namespace FFXU.Runtime.Effects
             if (t == null) return "";
             var cp = st.Params;
             float off = 0f, drop = 0f;
-            int free = 0, pinned = 0;
-            Vector3 freeSum = Vector3.zero, pinSum = Vector3.zero;
+            int free = 0;
             float inv = st.Scale > 1e-6f ? 1f / st.Scale : 0f;
             for (int i = 0; i < t.Count && i < st.X.Length && i < st.Skin.Length; i++)
             {
                 if (t.Rep[i] < 0) continue;
-                if (t.Pinned[i]) { pinSum += st.X[i]; pinned++; continue; }
+                if (t.Pinned[i]) continue;
                 var d = st.X[i] - st.Skin[i];
                 off += d.magnitude * inv;
                 drop += -d.y * inv;
-                freeSum += st.X[i];
                 free++;
             }
             if (free > 0) { off /= free; drop /= free; }
-            // hang: the angle (degrees) from straight down of the free slots' centre seen from the pins' centre
-            float hang = free > 0 && pinned > 0 ? HangDegrees(pinSum / pinned, freeSum / free) : -1f;
+            float hang = Hang(st);
             return FormattableString.Invariant(
                 $" free {t.Free} pins {t.Pins} auto {t.AutoPins} g {cp.TerminalGravity:0.0} damp {cp.FollowDamping:0.0} skinK {cp.SkinRetention:0.00} comp {cp.CompressStiffness:0.00} off {off:0.00} drop {drop:0.00} hang {hang:0}");
+        }
+
+        /// <summary>
+        /// Lane B534 (diagnostics): how the surface hangs now, in degrees from straight down: the free slots' centre seen
+        /// from the pins' centre (-1 without pins or free slots). The state's positions must be current (ReadState).
+        /// </summary>
+        internal static float Hang(State st)
+        {
+            var t = st.Topo;
+            if (t == null) return -1f;
+            int free = 0, pinned = 0;
+            Vector3 freeSum = Vector3.zero, pinSum = Vector3.zero;
+            for (int i = 0; i < t.Count && i < st.X.Length; i++)
+            {
+                if (t.Rep[i] < 0) continue;
+                if (t.Pinned[i]) { pinSum += st.X[i]; pinned++; }
+                else { freeSum += st.X[i]; free++; }
+            }
+            return free > 0 && pinned > 0 ? HangDegrees(pinSum / pinned, freeSum / free) : -1f;
         }
 
         /// <summary>
