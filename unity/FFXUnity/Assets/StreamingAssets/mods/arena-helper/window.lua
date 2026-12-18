@@ -209,13 +209,19 @@ local function draw()
   local picked = 0
   for i, id in ipairs(order) do if id == sel then picked = i break end end
 
+  -- The cards list's cap (90 for plain cards): a card with an "N unknown" line (lane B537) is about half as
+  -- tall again, so the cap grows in proportion while any card carries that line, and the list shows as many
+  -- region cards as it did without them.
+  local taller = false
+  for _, c in ipairs(cards) do if c.sub then taller = true break end end
+
   local items = {
     { "tabs", {
       { id = "regions", label = "Regions", active = tab == "regions" },
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = 90, selected = picked,
+    { "cards", cards, id = "list", max_height = taller and 135 or 90, selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
