@@ -157,6 +157,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ACutsceneSaveCodeIsHeldLikeABlockedOne()
+        {
+            // lane B546: code 7 (a cutscene in a playable room) carries the same no-control refusal as code 2, so a
+            // hidden-walker scene answering 7 is held the same way; free control (1) and unknown (0) never are
+            Assert.That(SceneHold.Rule(true, false, false, false, SceneHold.SaveScene, false), Is.True, "code 7 settles like code 2");
+            Assert.That(SceneHold.Rule(true, false, false, false, SceneHold.SaveScene, true), Is.False, "a drawn leader is the field");
+            Assert.That(SceneHold.Rule(true, false, false, true, SceneHold.SaveScene, false), Is.False, "a game menu is open");
+            Assert.That(SceneHold.Rule(true, false, false, false, 1, false), Is.False, "free control is the field");
+            Assert.That(SceneHold.Rule(true, false, false, false, 0, false), Is.False, "unknown is not held");
+        }
+
+        [Test]
         public void AGameMenuWithNoLeaderIsNotHeld()
         {
             // owner snapshots (zkrn02, sins04, mtgz01...): control on, no player actor in the list, the main menu open;
