@@ -2254,7 +2254,8 @@ tools/xleft.sh --host x-boss run --headless --fresh --timeout 200 -- --devsave=5
 ## Lua eval (lane B530): one throwaway script in a running player
 
 `tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
-(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
+(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T,"over_ms":O}`, or
+`{"ok":false,"error":"...","traceback":"...","log":[...],"frames":N,"ms":T,"over_ms":O}`,
 exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
 kept after the reply except one explicitly named session table (memory only). The chunk runs on
 the main thread in a fresh throwaway environment with the full current
@@ -2263,10 +2264,19 @@ in `log` (500 lines at most, 4096 characters each: the rest is counted in the la
 may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
 `--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
 `--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
-stopping anything else. `frames` counts the slices a call used, one a frame: a script without a
-wait is 1 and `ffxu.dev.wait(30)` is 31. A waiting script never holds a frame (input, room loads
-and drawing go on under it, so a tap it queued is delivered before its next slice) and a wait
-never advances a paused game (`ffxu.dev.step(n)` does, on request).
+stopping anything else. The budget check stops a slice within 5 ms of its limit whatever the
+script does (plain Lua, allocation, a host call each turn:
+`LuaEvalTests.TheBudgetStopsWithinFiveMsOfItsLimit`). `ms` is the whole call's wall time, which
+also holds the sandbox built around the script and dropped again (a few milliseconds outside any
+budget; more on a first call or when the garbage collector runs); `over_ms` is how far past its
+budget a slice ran before the budget stopped it (0 when none was). In eval a host call is the
+script's own work: it gets no host credit (a mod's call does, lane B396), so a loop on one meets
+its budget too. Eval's instruction limit is 8 times a mod's, and a script stopped by it says so
+("ran past its N-instruction limit") instead of claiming its time ran out. `frames` counts the
+slices a call used, one a frame: a script without a wait is 1 and `ffxu.dev.wait(30)` is 31. A
+waiting script never holds a frame (input, room loads and drawing go on under it, so a tap it
+queued is delivered before its next slice) and a wait never advances a paused game
+(`ffxu.dev.step(n)` does, on request).
 
 ```
 tools/lua.sh start [--host x-boss|x-left] [--idle SEC] [--devsave N] [-- player-args...]
@@ -2310,23 +2320,42 @@ a frame, innermost first, the chunk last. The innermost frame sits at the error;
 keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
 so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
 function's frame is under its Lua name (`in function 'error'`). Both strings are cut (4096 and
-16384 characters, 64 frames). A named session table is small data: its
-copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
-cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
-name past that is refused; a name in use still works).
+16384 characters, 64 frames). A named session table is small data: its copy may weigh 65536 bytes
+as `EvalJson` counts them for the cap (a string 2 a character, a number 8, a true or false 1, a
+table 24, and 24 for every entry's slot), so arrays and maps are copied whole well past 64 entries
+(over 2000 numbers in one array). Where the cap cuts, the list or map being copied ends in a
+`"<cut: over the session's 65536-byte cap>"` value and the reply's `log` says so in one line;
+strings are cut at 4096 characters like a reply's, the depth is 6, and at most 32 named sessions
+are held at once (a new name past that is refused; a name in use still works).
 
 `ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
 native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
 mapped, or lies outside the game image, raises an error and nothing is read as zeros or written
 (a read that comes back short is an error the same way).
 `u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
-(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
-and the call waits for its outcome (usually one frame); the reply's `log` then holds
+(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's frame boundary and
+the call waits for its outcome (usually one frame); while the game is paused it is applied on the
+frame where the game parks, and no update runs for it (lane B545: it used to wait about 60 host
+frames for one update). A write asked while the game thread is inside a long update (a room load)
+waits for that update to end: a write from outside would race the game's own code. The reply's
+`log` then holds
 `eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
 ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
 `win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
 folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
 applies to it too.
+
+The game's request answers (`FfxGame.RequestResults()`: the queue empties when read, lane B456)
+have one drain since lane B545: `FFXU.Runtime.RequestAnswers` reads the queue once a frame for
+every listener and hands the batch to each, so no caller takes another's answer. The
+`--battle-win` shortcut, the F12 panel, the room graph and the host's developer-save read listen
+(`RequestAnswers.Pump` once a frame while each waits) and keep the answers of its own request. A
+self-test's coroutine asks on its own schedule: it calls `RequestAnswers.Take`, which reads at
+once and still hands the batch to every listener. Nothing else reads the queue itself (an EditMode
+test, `BattleWinSharedAnswersTests`, reads every source file for one that does). The answers
+carry no request id and are known by their kind: a "battle win: ..." line is the shortcut's unless
+the panel's own "Win this battle" asked for it; an "err ..." refusal may answer any request, so
+every waiting caller takes it, a warp's banner in the room graph included.
 
 Worked examples (no game-derived output shown):
 
@@ -2338,10 +2367,13 @@ Worked examples (no game-derived output shown):
 Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
 in `docs/lanes/RULES.md` ("Probe with lua.sh").
 
-**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget, the wait shapes, the
-channel files, the caps), and the client's own `python3 -I tools/tests/test_lua_eval_client.py`
-(22 tests: the request and reply files, the x-left script under the local `sh`, start/stop/once
-with stand-in launchers; no player and no ssh).
+**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget and its stop within
+5 ms, the instruction limit, the wait shapes, the channel files, the caps, the session copy's
+byte cap), `FFXU.Tests.BattleWinSharedAnswersTests` (the shared answer drain: two callers each
+get their own, a take on a self-test's own schedule, and a census that no source file reads the
+queue itself), and the client's own `python3 -I tools/tests/test_lua_eval_client.py` (26 tests:
+the request and reply files, the x-left script under the local `sh`, start/stop/once with
+stand-in launchers; no player and no ssh).
 
 ## Atel scripts viewer & live debugger
 

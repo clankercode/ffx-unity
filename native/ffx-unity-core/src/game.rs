@@ -104,15 +104,10 @@ pub(crate) fn eval_read_arena(
     Ok(out.len())
 }
 
-/// Writes `data` at `addr` for Lua eval (lane B530), on the game thread at its frame
-/// boundary. Whole or not at all: an unmapped range is refused (the arena would drop the
-/// write silently). The line is the write's record, old and new bytes; a refusal starts
-/// with "eval write refused".
-pub(crate) fn eval_write(exec: &Exec, dev_eval: bool, addr: u32, data: &[u8]) -> Result<String, String> {
-    eval_write_arena(exec.mem().0, dev_eval, addr, data)
-}
-
-/// [`eval_write`] on an arena (the unit tests' entry).
+/// Writes `data` at `addr` for Lua eval (lane B530), on the game thread where it is at a frame
+/// boundary (a park job: [`Game::enqueue_park_job`]). Whole or not at all: an unmapped range is
+/// refused (the arena would drop the write silently). The line is the write's record, old and new
+/// bytes; a refusal starts with "eval write refused".
 pub(crate) fn eval_write_arena(
     arena: &ffx_host::arena::Arena,
     dev_eval: bool,
@@ -200,6 +195,10 @@ type Inbox = Arc<Mutex<Vec<Job>>>;
 type Results = Arc<Mutex<Vec<String>>>;
 
 type BoundaryJob = Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>;
+/// Lane B545: a job that needs only the game's memory and a game thread that is at a frame
+/// boundary about to park (a Lua-eval write while paused). It gets the shared host state, as
+/// `Game::with_parked_boundary` gives one.
+type ParkJob = Box<dyn FnOnce(&Shared) -> Result<String, String> + Send>;
 
 #[derive(Default)]
 struct ParkState {
@@ -209,6 +208,10 @@ struct ParkState {
     steps: u32,
     pending: Vec<BoundaryJob>,
     ready: Vec<BoundaryJob>,
+    /// Lane B545: jobs for the parked frame. The game thread runs them where it parks, so none
+    /// of them gets an update of its own; one that never gets its park (the pause ended first, or
+    /// a step was asked) runs in the update that follows, like any boundary job.
+    at_park: Vec<ParkJob>,
 }
 
 #[derive(Default)]
@@ -219,6 +222,15 @@ struct Boundary {
 
 // The core runs once per process; install the executor hook's context once.
 static FRAME_JOBS: OnceLock<(Arc<Boundary>, Results)> = OnceLock::new();
+
+impl ParkState {
+    /// Lane B545: whether the game thread's next boundary is a park with nothing to run (no
+    /// step asked), so a job for the parked frame gets its park there. A boundary job waiting
+    /// makes that boundary run an update instead, which then runs the park job too.
+    fn parks_next(state: &ParkState) -> bool {
+        state.requested && !state.stopping && state.steps == 0
+    }
+}
 
 impl Boundary {
     fn state(&self) -> std::sync::MutexGuard<'_, ParkState> {
@@ -239,6 +251,14 @@ impl Boundary {
         let mut wall_hold = None;
         let mut pause_wall_start = None;
         while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
+            // Lane B545: a job for the parked frame runs on it, here where the game thread is at
+            // its boundary (the boundary lock is held, as for `Game::with_parked_boundary`): before
+            // the thread parks, or right after a wake. Then the thread goes on parking.
+            if !state.at_park.is_empty() {
+                let jobs = std::mem::take(&mut state.at_park);
+                run_park_jobs(shared, jobs);
+                continue;
+            }
             state.parked = true;
             held_at.get_or_insert_with(|| shared.clock.now());
             pause_wall_start.get_or_insert_with(Instant::now);
@@ -267,6 +287,12 @@ impl Boundary {
             state.steps = state.steps.saturating_sub(1);
             let mut pending = std::mem::take(&mut state.pending);
             state.ready.append(&mut pending);
+            // Lane B545: what waited for a park that did not come (the pause ended, a step was
+            // asked, another boundary job's update runs) is that update's job now.
+            let mut left = std::mem::take(&mut state.at_park);
+            for job in left.drain(..) {
+                state.ready.push(Box::new(move |exec| job(exec.shared())));
+            }
             if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
                 discount_hold(shared, shared.clock.now() - since);
             }
@@ -331,6 +357,32 @@ pub(crate) fn request_break_pause() {
     }
 }
 
+/// Lane B545: runs jobs for the parked frame on the game thread (called with the boundary lock
+/// held, from [`Boundary::wait_at_frame`]). Their outcomes go where a boundary job's go.
+fn run_park_jobs(shared: &Shared, jobs: Vec<ParkJob>) {
+    let Some((_, results)) = FRAME_JOBS.get() else {
+        return;
+    };
+    for job in jobs {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(shared)))
+            .unwrap_or_else(|_| Err("park job panicked".into()));
+        report_job(outcome, results);
+    }
+}
+
+/// A job's outcome for the shared results queue; a panicking job is contained on the game thread.
+fn report_job(outcome: Result<String, String>, results: &Results) {
+    let line = match outcome {
+        // lane B530: a job that answers Ok("") reported its own outcome elsewhere
+        Ok(line) if line.is_empty() => return,
+        Ok(line) => line,
+        Err(e) => format!("err {e}"),
+    };
+    if let Ok(mut results) = results.lock() {
+        results.push(line);
+    }
+}
+
 // TrophyGetError is the first unconditional call inside the original animate
 // body, after the host has published the snapshot, parked and serviced requests.
 fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -361,20 +413,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
-            match outcome {
-                // lane B530: a job that answers Ok("") reported its own outcome elsewhere
-                Ok(line) if line.is_empty() => {}
-                Ok(line) => {
-                    if let Ok(mut results) = results.lock() {
-                        results.push(line);
-                    }
-                }
-                Err(e) => {
-                    if let Ok(mut results) = results.lock() {
-                        results.push(format!("err {e}"));
-                    }
-                }
-            }
+            report_job(outcome, results);
         }
         crate::cloister::observe(exec);
         crate::heading::observe(exec);
@@ -908,6 +947,36 @@ impl Game {
         self.fail("step requires pause and a positive in-range update count")
     }
 
+    /// Run a job on the game thread where a pause parks it (lane B545): at once when it is
+    /// parked, otherwise at the boundary where it parks next, and no update runs for it. While
+    /// the game runs, or when a step is asked before that park, it is an ordinary boundary job
+    /// ([`Self::enqueue_boundary_job`]) and the update that follows runs it. The job gets the
+    /// shared host state, never an `Exec`: a park has none.
+    pub(crate) fn enqueue_park_job(
+        &mut self,
+        job: impl FnOnce(&Shared) -> Result<String, String> + Send + 'static,
+    ) -> bool {
+        if self.shared().is_none() || !self.running() {
+            return self.fail(self.not_running_reason());
+        }
+        let mut state = self.boundary.state();
+        if ParkState::parks_next(&state) {
+            state.at_park.push(Box::new(job));
+            // A thread parked already comes back to the top of its loop and runs what waits there.
+            self.boundary.wake.notify_one();
+        } else {
+            state.pending.push(Box::new(move |exec| job(exec.shared().as_ref())));
+        }
+        true
+    }
+
+    /// Tests only (lane B545): dev eval on for this game. `ffxu_enable_dev_eval` is spent by
+    /// whichever start follows it in the process, and parallel tests start games too.
+    #[cfg(test)]
+    pub(crate) fn allow_dev_eval_for_test(&mut self) {
+        self.dev_eval = true;
+    }
+
     /// Run a job on the game thread at the next permitted update. A pending
     /// job wakes a paused boundary for one update without resuming the game.
     #[allow(dead_code)] // Used by the PC-menu ABI when that lane lands.
@@ -1070,8 +1139,10 @@ impl Game {
     }
 
     /// Lua eval write (lane B530): queues the write on the game thread at its frame
-    /// boundary. Refused here (nothing queued) without dev eval, for a length over 4096
-    /// or an address outside the game image; an unmapped range is refused by the job.
+    /// boundary. While paused it is a park job (lane B545): the game thread applies it where it
+    /// parks (at once when parked), and no update runs for it. Refused here (nothing queued)
+    /// without dev eval, for a length over 4096 or an address outside the game image; an
+    /// unmapped range is refused by the job.
     /// The outcome waits in the eval slot for [`Self::take_eval_write_result`], never in
     /// `ffxu_request_results`.
     pub(crate) fn eval_memory_write(&mut self, addr: u32, data: Vec<u8>) -> bool {
@@ -1088,8 +1159,9 @@ impl Game {
             pending.clear(); // an outcome nobody waited for (a call that was ended early)
         }
         let dev_eval = self.dev_eval;
-        self.enqueue_boundary_job(move |exec| {
-            let line = eval_write(exec, dev_eval, addr, &data).unwrap_or_else(|reason| reason);
+        self.enqueue_park_job(move |shared| {
+            let line =
+                eval_write_arena(shared.arena(), dev_eval, addr, &data).unwrap_or_else(|reason| reason);
             eprintln!("ffx: {line}");
             if let Ok(mut pending) = EVAL_WRITE_OUTCOMES.lock() {
                 pending.push_back(line);
@@ -1757,6 +1829,21 @@ mod tests {
         enable_dev_eval();
         assert!(take_dev_eval(), "the start after an enable is allowed");
         assert!(!take_dev_eval(), "a later start without its own enable is refused");
+    }
+
+    /// Lane B545: a job for the parked frame gets its park only where the game thread parks next
+    /// with no step asked; a running game, a step or a stopping one makes it a boundary job.
+    #[test]
+    fn a_park_job_gets_a_park_only_where_the_game_parks_next() {
+        let mut state = ParkState::default();
+        assert!(!ParkState::parks_next(&state), "running: a boundary job");
+        state.requested = true;
+        assert!(ParkState::parks_next(&state), "the next boundary parks");
+        state.steps = 3;
+        assert!(!ParkState::parks_next(&state), "a step was asked: its updates run it");
+        state.steps = 0;
+        state.stopping = true;
+        assert!(!ParkState::parks_next(&state), "stopping");
     }
 
     #[test]

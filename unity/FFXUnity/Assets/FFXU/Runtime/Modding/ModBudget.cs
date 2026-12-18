@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using MoonSharp.Interpreter;
 using MoonSharp.Interpreter.Debugging;
 
@@ -42,10 +43,27 @@ namespace FFXU.Modding
 
         private long _deadline, _instructions, _limit, _nativeSteps, _hostStart, _hostCredit, _mostHostCredit;
         private int _untilClock, _hostDepth;
-        private bool _active;
+        private bool _active, _byLimit;
 
         /// <summary>The last call ran past its budget (cleared by <see cref="Begin"/>).</summary>
         public bool Tripped { get; private set; }
+        /// <summary>
+        /// Lane B545: the last call was stopped by its instruction limit, not by its time (a clock that did not move, or
+        /// an interpreter faster than the limit assumes). False while the time stopped it.
+        /// </summary>
+        public bool TrippedByLimit => Tripped && _byLimit;
+        /// <summary>
+        /// Lane B545: how far past its deadline, in milliseconds, the last call's stop came: between the budget's limit
+        /// and the instruction the stop was raised at. 0 when the call was not stopped for its time. Measured against
+        /// the deadline as it stood (host time credited back by lane B396 moved it).
+        /// </summary>
+        public double OverrunMs { get; private set; }
+        /// <summary>
+        /// Lane B545: the most host time this one call is credited back (lane B396); null: <see cref="MostHostCreditMs"/>.
+        /// Eval sets 0: its host calls are the script's own work, so a loop on them must still meet its budget, where a
+        /// mod's loop on a host call gets the host's own time back.
+        /// </summary>
+        public double? HostCreditLimitMs { get; set; }
         /// <summary>The budget of the call that runs now, in milliseconds.</summary>
         public double BudgetMs { get; private set; }
         /// <summary>The work the last call did, in steps: its Lua instructions plus its native work (<see cref="Check"/>,
@@ -53,18 +71,24 @@ namespace FFXU.Modding
         /// runaway call was cut off don't depend on the machine's load (lane B91: the wall-clock assertion flaked under load).</summary>
         public long Steps => _instructions + _nativeSteps;
 
-        public void Begin(double milliseconds)
+        /// <summary>
+        /// Starts a call's budget. <paramref name="limit"/> is the instruction limit it stops at should its clock not
+        /// run out first (lane B545: eval, whose budgets run to 2000 ms, passes a higher one than a mod's).
+        /// </summary>
+        public void Begin(double milliseconds, long limit = MostInstructions)
         {
             BudgetMs = milliseconds;
             _deadline = Stopwatch.GetTimestamp() + (long)(milliseconds * Stopwatch.Frequency / 1000.0);
             _instructions = 0;
             _nativeSteps = 0;
-            _limit = MostInstructions;
+            _limit = limit;
             _untilClock = ClockEvery;
             _hostDepth = 0;
             _hostCredit = 0;
-            _mostHostCredit = (long)(MostHostCreditMs * Stopwatch.Frequency / 1000.0);
+            _mostHostCredit = (long)((HostCreditLimitMs ?? MostHostCreditMs) * Stopwatch.Frequency / 1000.0);
             Tripped = false;
+            _byLimit = false;
+            OverrunMs = 0;
             _active = true;
         }
 
@@ -119,26 +143,49 @@ namespace FFXU.Modding
         {
             if (!_active || steps <= 0 || _hostDepth > 0) return;
             _nativeSteps += steps;
-            if (!Tripped && Steps < _limit && (Excused || Stopwatch.GetTimestamp() < _deadline)) return;
-            Tripped = true;
-            throw Over();
+            long now = Stopwatch.GetTimestamp();
+            if (!Tripped && Steps < _limit && (Excused || now < _deadline)) return;
+            throw Over(!Tripped && Steps >= _limit, now);
         }
 
         public bool IsPauseRequested()
         {
             if (!_active) return false;
-            if (Tripped) throw Over();
+            if (Tripped) throw Stop();
             if (_hostDepth > 0) return false; // lane B396: FFXU's own Lua (the read-only prelude) is not the mod's work
             ++_instructions;
             if (--_untilClock > 0 && _instructions < _limit) return false;
             _untilClock = ClockEvery;
-            if (Steps < _limit && (Excused || Stopwatch.GetTimestamp() < _deadline)) return false;
-            Tripped = true;
-            throw Over();
+            long now = Stopwatch.GetTimestamp();
+            if (Steps < _limit && (Excused || now < _deadline)) return false;
+            throw Over(_instructions >= _limit, now);
         }
 
-        private ScriptRuntimeException Over() =>
-            new ScriptRuntimeException($"stopped: ran longer than its {BudgetMs:0.#} ms budget") { DoNotDecorateMessage = false, Uncatchable = true };
+        /// <summary>
+        /// Lane B545: the stop of the call whose budget tripped (<see cref="Tripped"/>), to throw again where no
+        /// exception is at hand: a call that returned although its budget stopped it.
+        /// </summary>
+        public ScriptRuntimeException Stop() => Over(_byLimit, 0);
+
+        /// <summary>
+        /// The stop of a call that ran past what it was given, thrown at every following instruction until the call has
+        /// unwound. The first throw says which limit stopped it (lane B545): its time (<see cref="BudgetMs"/>) or its
+        /// instruction limit, and when it is time, how far past the deadline the stop came (<see cref="OverrunMs"/>).
+        /// </summary>
+        private ScriptRuntimeException Over(bool byLimit, long now = 0)
+        {
+            if (!Tripped)
+            {
+                _byLimit = byLimit;
+                OverrunMs = byLimit ? 0 : Math.Max(0, (now - _deadline) * 1000.0 / Stopwatch.Frequency);
+                Tripped = true;
+            }
+            return _byLimit
+                ? new ScriptRuntimeException(
+                    $"stopped: ran past its {_limit.ToString("N0", CultureInfo.InvariantCulture)}-instruction limit before its {BudgetMs:0.#} ms budget ran out")
+                    { DoNotDecorateMessage = false, Uncatchable = true }
+                : new ScriptRuntimeException($"stopped: ran longer than its {BudgetMs:0.#} ms budget") { DoNotDecorateMessage = false, Uncatchable = true };
+        }
 
         // The rest of IDebugger: no source or byte-code debugging, nothing watched, always run on.
         public DebuggerCaps GetDebuggerCaps() => 0;
