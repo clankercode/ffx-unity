@@ -71,9 +71,7 @@ namespace FFXU.Modding
             }
             try
             {
-                JObject parsed = JObject.Parse(json);
-                if (parsed != null) return parsed;
-                why = "save editor '" + section + "': the answer is JSON null";
+                return JObject.Parse(json); // a JSON null or an array throws: it is no object
             }
             catch (Exception e) when (e is JsonException || e is FormatException)
             {
