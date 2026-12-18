@@ -228,10 +228,10 @@ namespace FFXU.Modding
             }
 
             // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
-            // (Menus.BattleWindow) can stay 0 through a live battle's first turns (BattleWinShortcut's
-            // 45-update fallback; lane B523 diagnosis: the window never read non-zero on test-box in five
-            // runs, with and without --mods, while the battle ran), so accept the battle view's own
-            // active flag once the battle is live instead of gating on the window alone.
+            // (Menus.BattleWindow) can stay 0 through a live battle (lane B523 diagnosis: it never read
+            // non-zero on test-box in five runs, with and without --mods, while the battle ran, and the
+            // battle view's BattleActive stayed false too), so mirror BattleWinShortcut's fallback:
+            // accept a live battle once it has run 45 game updates, whatever the window flags say.
             double bSettle = -1;
             uint battleUpdates = 0, lastUpdate = 0;
             bool battleSeen = false;
@@ -251,7 +251,7 @@ namespace FFXU.Modding
                 var bd = BattleData.Shared;
                 bool viewActive = bd.Available && bd.View.BattleActive;
                 bool windowOpen = s != null && s.Menus.BattleWindow != 0;
-                bool bReady = curTurn && (windowOpen || (viewActive && battleUpdates >= 45));
+                bool bReady = curTurn && (windowOpen || battleUpdates >= 45);
                 if (!bReady && s != null)
                 {
                     string diag = $"{diagPrefix} battle={s.World.Battle} mapChange={s.World.MapChange} sceneLoading={s.World.SceneLoading} loadHolding={world.LoadHolding} levelMatch={world.MapLevel == s.World.Level} modelsPending={world.ModelsPending} window={s.Menus.BattleWindow} battleActive={viewActive} battleUpdates={battleUpdates}";
@@ -366,16 +366,51 @@ namespace FFXU.Modding
             int pa = -1, pc = -1;
             uint pt = 0;
 
+            // Step only steps a turn the mod has already held, so wait for the host to report a ready
+            // turn before pressing it (pressing early steps nothing and leaves the next turn preview-only).
+            double readyDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
+            string lastAbDiag = "";
+            const string abDiagPrefix = "ffx smart-ab diag turnready:";
+            bool turnReady = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < readyDeadline && !turnReady)
+            {
+                var ab = BattleData.Shared.AutoBattle;
+                turnReady = ab.Fetched && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0;
+                string diag = $"{abDiagPrefix} fetched={ab.Fetched} inBattle={ab.InBattle} auto={ab.AutoBattle} override={ab.OverrideActive} ready={ab.TurnReady} seq={ab.TurnSeq} actor={ab.Actor}";
+                if (diag != lastAbDiag)
+                {
+                    Debug.Log(diag);
+                    lastAbDiag = diag;
+                }
+                yield return null;
+            }
+            if (!turnReady)
+            {
+                Finish(false, $"paused, but no ready turn seen in 30 s (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
+                yield break;
+            }
+
             rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+            uint steppedSeq = BattleData.Shared.AutoBattle.TurnSeq;
             double stepDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            double lastStepPress = Time.realtimeSinceStartupAsDouble;
             while (!Late() && Time.realtimeSinceStartupAsDouble < stepDeadline && actions.Count < 1)
             {
-                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                if (RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions)) break;
+                // The turn moved on without a recorded action: step the newly held ready turn.
+                var abNow = BattleData.Shared.AutoBattle;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (abNow.Fetched && abNow.TurnReady && abNow.TurnSeq != 0 && abNow.TurnSeq != steppedSeq && now - lastStepPress > 2.0)
+                {
+                    steppedSeq = abNow.TurnSeq;
+                    lastStepPress = now;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
                 yield return null;
             }
             if (actions.Count < 1)
             {
-                Finish(false, "Step 1 Turn did not produce a party action");
+                Finish(false, $"Step 1 Turn did not produce a party action (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
                 yield break;
             }
 
