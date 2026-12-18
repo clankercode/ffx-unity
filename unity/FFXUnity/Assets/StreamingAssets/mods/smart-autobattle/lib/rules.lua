@@ -427,6 +427,8 @@ function M.chest_guard_enabled(rules)
         if key.rows[i] ~= rules[i].when or key.flags[i] ~= rules[i].enabled or key.tgts[i] ~= rules[i].target then same = false break end
       end
       if same then return key.value end
+    end
+  end
   local rows, flags, tgts = {}, {}, {}
   for i = 1, #rules do
     local r = rules[i]
