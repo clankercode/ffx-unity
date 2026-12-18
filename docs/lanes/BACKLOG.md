@@ -59,6 +59,13 @@ own wait's error, screenshots 0600. 396/396; native 1103/0/4; live x-boss: 20 ro
 pause/step, reads/writes, every refused script refused. Follow-ups: a real x-left run of the client's ssh path; shot
 pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops at ~65 ms; session copies truncate
 arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
+  Lane B545 (lua-eval-followups) closed: paused writes (applied where the game parks, no update), the budget stop
+  (within 5 ms; `over_ms` in the reply; an instruction-limit stop says so), session copies (whole to a 65536-byte cap,
+  a cut marker and a log line), the two callers' answer drain (`RequestAnswers`, one read a frame for every listener)
+  and the x-left ssh run. Still open: shot pixels unchecked; the self-tests and the room graph read the answer queue
+  themselves (`*SelfTest.cs`, `HostCostTest.cs`, `RoomGraphView.cs`), so a caller waiting beside one can lose its
+  answer; the call's own overhead around the slices (sandbox build, a few milliseconds, more when the garbage
+  collector runs) is outside the budget and shows in `ms`, not `over_ms`.
 
 ## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
 Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the
