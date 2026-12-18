@@ -315,9 +315,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 - **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
   A new speed assert holds no `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared,
   and a loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against
-  50). Time the work with `LoadFreeTiming.Least` and hold its ratio (the work's ms for each ms of the
-  machine loop) to about 3x what an idle box gives, as `ClothFallbackTests` does, and print the idle
-  ratio, the measured one and the raw ms. Work that cannot be run twice as it is (a turn changes the host
+  50). Time the work with `LoadFreeTiming.Least`, as `ClothFallbackTests` does, and hold its ratio (the
+  work's ms for each ms of the machine loop) to about 2.5x what an idle box gives, the idle figure read a
+  few times: a shared box reads up to 1.6x idle, and the limit stays under 3x, so a slowdown of 3x planted
+  in the work fails the test. Print the idle ratio, the measured one and the raw ms. Work that cannot be run twice as it is (a turn changes the host
   it ran on) gets a fresh setup per block, outside the timed part (`Least(prepare, work)`). Step-count
   asserts stay as they are. A bound that only says "does not hang" (200 ms and up, on work that should
   take about 0 ms) may stay on the wall clock.
