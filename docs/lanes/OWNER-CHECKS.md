@@ -3504,6 +3504,12 @@ the run goes on after Confirm. Esc, F4 off or a room change ends it, and the toa
 example "Smarter Autobattle: auto-run: menu"). Worth trying: a lost battle, an escape, and a chest's gear exchange
 (none were run live).
 
+### 501. B544 autobattle-editor-followups: one notice when a mod is stopped for its budget
+Build: the first build with B544. When a mod takes too long and is stopped, one box appears top centre naming the mod
+("... took too long and was stopped; see Mods › Logs"), with the whole sentence (no "…") and no extra row in the pickup
+feed; it goes after about 6 s. Worth trying at 4:3, at UI 150% and in Classic (only the default look was seen live).
+Smarter Autobattle with a long profile should feel the same as before (same choices, fewer pauses per turn).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
