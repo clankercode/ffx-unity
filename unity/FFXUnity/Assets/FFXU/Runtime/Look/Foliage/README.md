@@ -168,9 +168,10 @@ snow (pale, low saturation, cool), so soil, roots and wood in the same texture k
   world-space fracture network (80-unit warped cells, long cracks on their own turned 190-unit axes, 26-unit small
   plates) traced as vertical planes hanging into the ice; each crack is a thin bright line with a blue-green curtain
   seen down into it by a refracted ray (parallax), frost fronds in stretches along it, and a sky sheen at grazing
-  angles. Faded on slopes (by the normal), with distance, and by height above the nearest walk floor (the moss's
-  walk-mesh field, uploaded for lake rooms too: whole to 2.5 m, none from 8 m, `FloraLake.DeepFloorFade`), so a
-  snow mountain's faces and far ridges keep sheen and sparkle but no cracks.
+  angles. Faded on slopes (by the normal), with distance, and against the nearest walk floor (the moss's walk-mesh
+  field, uploaded for lake rooms too; `FloraLake.DeepFloorFade`): by height above it (whole to 1.5 m, none from 5 m)
+  and, the further from it, by flatness (within 10 m any level ice, from 40 m only ice within about 10 degrees of
+  level), so a snow mountain's faces and foot and the far drifts keep sheen and sparkle but no cracks.
 - **Snow**: grazing sparkle grains, a cold lift in the shade, a wind-scoured drift ratio (sastrugi) along the wind,
   never a new palette.
 - **Wind**: thin streaks of snow snaking low along the room's wind direction (`_FoliageWind`) in gusts, and a light

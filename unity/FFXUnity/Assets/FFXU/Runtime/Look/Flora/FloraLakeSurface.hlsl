@@ -23,18 +23,28 @@ float4 _FloraLakeView;
 TEXTURE2D(_FloraWalkField); SAMPLER(sampler_FloraWalkField);
 float4 _FloraWalkRect;
 
-// Deep cracks lie in the lake's own level ice, at the height of the floor walked on: ground well above the nearest
-// walk floor (a snow mountain's faces, a far ridge, a raised bank) keeps the sheen, sparkle and wind but no cracks.
-// World units (10 = 1 m): full cracks up to 2.5 m above the floor, none from 8 m. 1 when the room has no floor field.
-#define LAKE_DEEP_ABOVE_FULL 25.0
-#define LAKE_DEEP_ABOVE_NONE 80.0
+// Deep cracks lie in the lake's own level ice, at the height of the floor walked on: ground above the nearest walk
+// floor (a snow mountain's faces, a far ridge, a raised bank) keeps the sheen, sparkle and wind but no cracks. And the
+// further from the floor, the flatter the ice must lie: a frozen lake is level to a degree or two, a mountain's foot
+// or a far drift is not, though both sit at the floor's height. World units (10 = 1 m): full cracks up to 1.5 m above
+// the floor, none from 5 m; within 10 m of the floor any level ice may crack, from 40 m only ice within about 10
+// degrees of level (normal y .985). 1 when the room has no floor field.
+#define LAKE_DEEP_ABOVE_FULL 15.0
+#define LAKE_DEEP_ABOVE_NONE 50.0
+#define LAKE_DEEP_FLAT_NEAR 100.0
+#define LAKE_DEEP_FLAT_FAR 400.0
+#define LAKE_DEEP_FLAT_UP .985
 
-float LakeFloorFade(float3 world)
+float LakeFloorFade(float3 world, float up)
 {
     if (_FloraLakeView.y < .5 || _FloraWalkRect.z <= 1 || _FloraWalkRect.w <= 1) return 1;
-    float2 uv = saturate((world.xz - _FloraWalkRect.xy) / _FloraWalkRect.zw);
-    float floorY = SAMPLE_TEXTURE2D_LOD(_FloraWalkField, sampler_FloraWalkField, uv, 0).g;
-    return 1 - smoothstep(LAKE_DEEP_ABOVE_FULL, LAKE_DEEP_ABOVE_NONE, world.y - floorY);
+    float2 lo = _FloraWalkRect.xy, hi = _FloraWalkRect.xy + _FloraWalkRect.zw;
+    float2 f = SAMPLE_TEXTURE2D_LOD(_FloraWalkField, sampler_FloraWalkField, saturate((world.xz - lo) / _FloraWalkRect.zw), 0).rg;
+    // beyond the field's rectangle the distance keeps growing
+    float away = f.r + length(max(0, max(lo - world.xz, world.xz - hi)));
+    float height = 1 - smoothstep(LAKE_DEEP_ABOVE_FULL, LAKE_DEEP_ABOVE_NONE, world.y - f.g);
+    float need = lerp(.6, LAKE_DEEP_FLAT_UP, smoothstep(LAKE_DEEP_FLAT_NEAR, LAKE_DEEP_FLAT_FAR, away));
+    return height * smoothstep(need - .02, need + .005, up);
 }
 
 // world units (10 = 1 m): the fracture network's plates (about 8 m), the long cracks crossing it (about 19 m apart,
@@ -199,7 +209,7 @@ float4 LakeFrag(Varyings v) : SV_Target
     // where deep cracks may go: this material's level lake ice, not far above the floor walked on
     float crackable = level * _FloraLakeMat.x;
     UNITY_BRANCH
-    if (crackable * iceW > .001) crackable *= LakeFloorFade(v.world);
+    if (crackable * iceW > .001) crackable *= LakeFloorFade(v.world, N.y);
     UNITY_BRANCH
     if (masks)
     {
@@ -251,7 +261,7 @@ float4 LakeFrag(Varyings v) : SV_Target
         float dBig = abs(big.s) * LAKE_CELL;
         float lineW = max(.12, px * .65);
         float core = (1 - smoothstep(lineW * .35, lineW, dBig)) * saturate(.12 / lineW * 1.6) * vary;
-        float glow = exp(-dBig / (2.2 + px * 1.2)) * .3 * vary;
+        float glow = exp(-dBig / (2.2 + px * 1.2)) * .24 * vary;
         float crack = onBig * (core + glow) * (.4 + .6 * farF);
         float curtain = onBig * LakeCurtain(big, rd, down, LAKE_CELL, 14, 5) * (1 - smoothstep(220, 650, depth));
         float folds = LakeNoise(float2(alongBig * .07, dBig * .2) + big.cell * 13);

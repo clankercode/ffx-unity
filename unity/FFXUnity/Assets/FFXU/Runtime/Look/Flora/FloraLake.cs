@@ -92,22 +92,41 @@ namespace FFXU.Runtime.Looks.Flora
             (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m);
 
         /// <summary>Deep cracks are whole up to this height above the nearest walk floor (world units, 10 = 1 m).</summary>
-        internal const float DeepFullAboveFloor = 25f;
+        internal const float DeepFullAboveFloor = 15f;
 
         /// <summary>No deep cracks from this height above the nearest walk floor (world units).</summary>
-        internal const float DeepNoneAboveFloor = 80f;
+        internal const float DeepNoneAboveFloor = 50f;
+
+        /// <summary>Within this distance of the walk floor (world units) any level ice may carry deep cracks.</summary>
+        internal const float DeepFlatNear = 100f;
+
+        /// <summary>From this distance of the walk floor (world units) only ice lying flat (<see cref="DeepFlatUp"/>) may.</summary>
+        internal const float DeepFlatFar = 400f;
+
+        /// <summary>The surface's up (normal y) far ice needs to carry deep cracks: within about 10 degrees of level.</summary>
+        internal const float DeepFlatUp = .985f;
 
         /// <summary>
-        /// How much of the deep cracks a texel of deep ice may carry by its height above the nearest walk floor (the
-        /// shader's <c>LakeFloorFade</c>, from the room's walk-mesh floor field): the lake's cracks lie in its own ice,
-        /// level with the floor walked on, so ice and snow ground rising well above it (a mountain's faces, a far ridge,
-        /// a raised bank) keeps the sheen, sparkle and wind but no cracks. Ice below the floor keeps them.
+        /// How much of the deep cracks a texel of deep ice may carry by where it lies against the room's walk floor (the
+        /// shader's <c>LakeFloorFade</c>, from the walk-mesh floor field). The lake's cracks lie in its own ice, level
+        /// with the floor walked on, so ground rising above it (a mountain's faces, a far ridge, a raised bank) keeps
+        /// the sheen, sparkle and wind but no cracks; and the further from the floor, the flatter the ice must lie (a
+        /// frozen lake is level to a degree or two, a mountain's foot or a far drift at the floor's height is not).
+        /// Ice below the floor keeps them. <paramref name="away"/> is the distance from the walk floor, <paramref name="up"/>
+        /// the surface normal's y.
         /// </summary>
-        public static float DeepFloorFade(float aboveFloor)
+        public static float DeepFloorFade(float aboveFloor, float away = 0f, float up = 1f)
         {
             if (float.IsNaN(aboveFloor)) return 1f;
-            float t = Mathf.Clamp01((aboveFloor - DeepFullAboveFloor) / (DeepNoneAboveFloor - DeepFullAboveFloor));
-            return 1f - t * t * (3f - 2f * t);
+            float height = 1f - Smooth(DeepFullAboveFloor, DeepNoneAboveFloor, aboveFloor);
+            float need = Mathf.Lerp(.6f, DeepFlatUp, Smooth(DeepFlatNear, DeepFlatFar, float.IsNaN(away) ? 0f : away));
+            return height * Smooth(need - .02f, need + .005f, float.IsNaN(up) ? 1f : up);
+        }
+
+        private static float Smooth(float a, float b, float x)
+        {
+            float t = Mathf.Clamp01((x - a) / (b - a));
+            return t * t * (3f - 2f * t);
         }
 
         /// <summary>The lake's strengths for a value of <c>--flora-lake=</c> (deep ice, wind, snow; each 0..2).</summary>
