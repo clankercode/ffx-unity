@@ -581,6 +581,39 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ACharactersOwnModelAndOutfitsAreNeverForeign()
+        {
+            // Review B534: only another character's model on an actor is foreign (ClothFallback.Foreign, and the C# cloth for
+            // every part). A character's own swap, and an outfit on its own member, keep the lane B194 path: the game's
+            // cloth drives the surface where the game simulates that piece, through its transfer.
+            foreach (var (model, low) in new[] { ("c001", "c101"), ("c002", "x2_c001"), ("c002", "c043") })
+            {
+                var frames = new Frames();
+                frames.Add(1, At(Tidus, 10f));
+                frames.Add(2, At(Tidus, 20f));
+                Use(frames);
+                using var rig = new Rig(Tidus, model, swapped: true, drivable: true, lowModel: low);
+                var one = Snap(1, Character(Tidus, model));
+                rig.Show(null, one);
+                Assert.That(rig.Tick(), Is.True);
+                rig.Cloth.CompleteStep();
+                int place = rig.Surfaces[0].Base;
+                Assert.That(place, Is.GreaterThanOrEqualTo(0), $"{model} drawn through {low}: the game's cloth drives its own surface");
+                Assert.That(rig.Texel(place, 1).x, Is.EqualTo(10f).Within(1e-4f), "through its transfer: the low-poly point 0");
+            }
+            // the game simulates none of the surface's own piece for the actor: off, as it was before the lane
+            var none = new Frames();
+            none.Add(1, At(Tidus, 10f, piece: Piece + 5));
+            none.Add(2, At(Tidus, 20f, piece: Piece + 5));
+            Use(none);
+            using var own = new Rig(Tidus, "c001", swapped: true, drivable: true);
+            own.Show(null, Snap(1, Character(Tidus, "c001")));
+            Assert.That(own.Tick(), Is.True);
+            own.Cloth.CompleteStep();
+            Assert.That(own.Surfaces[0].Base, Is.EqualTo(int.MinValue), "a character's own model takes no foreign path");
+        }
+
+        [Test]
         public void ASwappedSurfaceKeepsItsPlaceOverAPlainUpdate()
         {
             var frames = new Frames();
