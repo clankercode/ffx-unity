@@ -1225,34 +1225,68 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B551: each box's centre and half extents for this surface. A free slot of the bind pose that lies inside
-        /// the box leaves through the face it is nearest to (in half extents, as the collision pushes it out through its
-        /// nearest face): that face comes in to 0.95 of the slot's distance from the centre, so no slot of the bind pose
-        /// is inside the box it collides with (a hood modelled against the back is not pushed off it, as a sleeve
-        /// against its forearm is not). Only that face moves: the far side of the body keeps its collider. The box is
-        /// dropped (zero half extents) when a half extent would shrink below a fifth.
+        /// Lane B551: each box's centre and half extents for this surface. The box a free slot collides with is its
+        /// faces plus the collision margin; a free slot of the bind pose that lies inside it leaves through the face it
+        /// is nearest to (in half extents, as the collision pushes it out through its nearest face): that face comes in
+        /// to 0.95 of the slot's distance from the centre less the margin, so no slot of the bind pose is inside the
+        /// box it collides with (a hood modelled against the back is not pushed off it, as a sleeve against its forearm
+        /// is not). Only that face moves: the far side of the body keeps its collider. The first pass sees every slot
+        /// inside the fitted box; a slot can still be inside the shrunk box through another face afterwards, so later
+        /// passes look at that box until none is. The box is dropped (zero half extents) when a face would cross the
+        /// centre or a half extent shrink below a fifth.
         /// </summary>
         internal static (Vector3[] Centers, Vector3[] Halves) SurfaceBoxes(Topology t, Box[] boxes)
         {
             var centers = new Vector3[boxes.Length];
             var halves = new Vector3[boxes.Length];
+            float margin = CollisionMargin;
             for (int c = 0; c < boxes.Length; c++)
             {
                 var box = boxes[c];
                 Vector3 lo = -box.Half, hi = box.Half;
-                for (int i = 0; i < t.Count; i++)
+                bool drop = false;
+                for (int pass = 0; pass < 4 && !drop; pass++)
                 {
-                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
-                    Vector3 d = t.Rest[i] - box.Center;
-                    float x = Vector3.Dot(d, box.U), y = Vector3.Dot(d, box.V), z = Vector3.Dot(d, box.W);
-                    float ax = Mathf.Abs(x) / box.Half.x, ay = Mathf.Abs(y) / box.Half.y, az = Mathf.Abs(z) / box.Half.z;
-                    if (ax >= 1f || ay >= 1f || az >= 1f) continue; // outside the box: nothing to clear
-                    if (ax >= ay && ax >= az) { if (x >= 0f) hi.x = Mathf.Min(hi.x, 0.95f * x); else lo.x = Mathf.Max(lo.x, 0.95f * x); }
-                    else if (ay >= az) { if (y >= 0f) hi.y = Mathf.Min(hi.y, 0.95f * y); else lo.y = Mathf.Max(lo.y, 0.95f * y); }
-                    else { if (z >= 0f) hi.z = Mathf.Min(hi.z, 0.95f * z); else lo.z = Mathf.Max(lo.z, 0.95f * z); }
+                    bool moved = false;
+                    // the first pass sees every slot inside the fitted box (so a slot another slot's face already
+                    // cleared still gets its own); a later pass only the slots still inside the box as shrunk
+                    Vector3 tlo = pass == 0 ? -box.Half : lo, thi = pass == 0 ? box.Half : hi;
+                    for (int i = 0; i < t.Count; i++)
+                    {
+                        if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                        Vector3 d = t.Rest[i] - box.Center;
+                        float x = Vector3.Dot(d, box.U), y = Vector3.Dot(d, box.V), z = Vector3.Dot(d, box.W);
+                        // outside the box it collides with: nothing to clear
+                        if (x <= tlo.x - margin || x >= thi.x + margin || y <= tlo.y - margin || y >= thi.y + margin || z <= tlo.z - margin || z >= thi.z + margin) continue;
+                        // it leaves through the face it is nearest to
+                        float rx = Mathf.Abs(x) / box.Half.x, ry = Mathf.Abs(y) / box.Half.y, rz = Mathf.Abs(z) / box.Half.z;
+                        if (rx >= ry && rx >= rz)
+                        {
+                            float f = 0.95f * Mathf.Abs(x) - margin;
+                            if (f <= 0f) drop = true;
+                            else if (x >= 0f) { if (f < hi.x) { hi.x = f; moved = true; } }
+                            else if (-f > lo.x) { lo.x = -f; moved = true; }
+                        }
+                        else if (ry >= rz)
+                        {
+                            float f = 0.95f * Mathf.Abs(y) - margin;
+                            if (f <= 0f) drop = true;
+                            else if (y >= 0f) { if (f < hi.y) { hi.y = f; moved = true; } }
+                            else if (-f > lo.y) { lo.y = -f; moved = true; }
+                        }
+                        else
+                        {
+                            float f = 0.95f * Mathf.Abs(z) - margin;
+                            if (f <= 0f) drop = true;
+                            else if (z >= 0f) { if (f < hi.z) { hi.z = f; moved = true; } }
+                            else if (-f > lo.z) { lo.z = -f; moved = true; }
+                        }
+                        if (drop) break;
+                    }
+                    if (!moved) break;
                 }
                 Vector3 h = 0.5f * (hi - lo);
-                bool keep = h.x >= 0.2f * box.Half.x && h.y >= 0.2f * box.Half.y && h.z >= 0.2f * box.Half.z;
+                bool keep = !drop && h.x >= 0.2f * box.Half.x && h.y >= 0.2f * box.Half.y && h.z >= 0.2f * box.Half.z;
                 centers[c] = keep ? box.Center + box.U * (0.5f * (hi.x + lo.x)) + box.V * (0.5f * (hi.y + lo.y)) + box.W * (0.5f * (hi.z + lo.z)) : Vector3.zero;
                 halves[c] = keep ? h : Vector3.zero;
             }
