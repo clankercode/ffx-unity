@@ -79,7 +79,8 @@ namespace FFXU.Tests
             for (resumes = 0; resumes < 400000 && host.TasksRunning > 0; resumes++)
             {
                 host.ResumeTasks();
-                Assert.That(mod.Running, Is.True, "the harness must not cost its mod its budget: " + mod.Error);
+                Assert.That(mod.Running, Is.True, "the harness must not cost its mod its budget (resume " + resumes
+                    + ", the longest so far " + most + " steps): " + mod.Error);
                 steps += mod.BudgetSteps;
                 most = Math.Max(most, mod.BudgetSteps);
             }
@@ -96,23 +97,48 @@ namespace FFXU.Tests
             return line.Substring(at + name.Length + 1, (end < 0 ? line.Length : end) - at - name.Length - 1);
         }
 
-        private void B544Turn(ModHost host, B544TurnServices services, uint seq, int actor)
+        /// <summary>Gives the game's turn to the mod and lets its task run as the game's frames would, one resume a
+        /// call: how many calls it took, the steps of all of them and of the longest.</summary>
+        private static (int calls, long steps, long most) B544Turn(ModHost host, B544TurnServices services, uint seq, int actor)
         {
+            int before = services.Modes.Count;
             services.Turn(seq, actor);
             host.FireAutoBattleTurn(seq, actor);
-            var run = SabRunTasks(host);
-            Assert.That(host.Find(Sab).Running, Is.True, "turn " + seq + ": " + host.Find(Sab).Error);
-            Assert.That(services.Modes.Count, Is.EqualTo((int)seq), "the turn is taken once: " + run.calls + " resumes");
+            var mod = host.Find(Sab);
+            long steps = mod.BudgetSteps, most = 0;
+            int calls;
+            for (calls = 0; calls < 400 && host.TasksRunning > 0; calls++)
+            {
+                host.ResumeTasks();
+                steps += mod.BudgetSteps;
+                most = Math.Max(most, mod.BudgetSteps);
+            }
+            Assert.That(host.TasksRunning, Is.EqualTo(0), "the turn's task ends: a few frames of slices, never a loop");
+            Assert.That(mod.Running, Is.True, "turn " + seq + " (actor " + actor + "): " + mod.Error);
+            Assert.That(services.Modes.Count, Is.EqualTo(before + 1), "the turn " + seq + " is taken once (" + calls + " resumes)");
+            return (calls, steps, most);
         }
 
         // ---- (d) of the brief: the rules indexed by character ----------------------------------------------------------------
 
+        // The brief's test: on random profiles of a fixed seed the decision through the index is the scan's, field for
+        // field. A throwaway mod holds the bundled rules engine with its index and a harness that drives both: 120
+        // profiles of 0 to 130 rules, 12 turns each, each turn on a random battle state; between the turns the profile
+        // is edited the way the editor and the quick list edit it (a rule turned off, given another character, moved,
+        // deleted, one added), some of it without the announcement the app makes, and before half the turns a walk to
+        // the end makes the index ready. The scan is the same decide on a copy of the profile that was never announced.
+        // The smallest event budget there is: any call that runs the free step count of its own work is stopped,
+        // whatever the machine's speed, so a resume that grew with the profile would fail this test.
         [Test]
         public void B544TheIndexedTurnDecidesWhatTheScanDoes()
         {
             var host = RuleIndexHost();
-            host.CallModForTest(host.Find(RuleIndexMod), "z544_run", null);
-            var run = RuleIndexRun(host);
+            (int resumes, long steps, long most) run = default;
+            WithTinyEventBudget(() =>
+            {
+                host.CallModForTest(host.Find(RuleIndexMod), "z544_run", null);
+                run = RuleIndexRun(host);
+            });
             var lines = _services.Logs(RuleIndexMod);
             foreach (string line in lines) TestContext.Out.WriteLine("rule index: " + line);
             string done = lines.FirstOrDefault(l => l.StartsWith("DONE ", StringComparison.Ordinal));
@@ -120,101 +146,179 @@ namespace FFXU.Tests
             Assert.That(B544Field(done, "mismatches"), Is.EqualTo("0"),
                 string.Join("\n", lines.Where(l => l.StartsWith("MISMATCH", StringComparison.Ordinal))));
             Assert.That(B544Field(done, "turns"), Is.EqualTo("1440"), "120 profiles of 12 turns, edited between them");
-            Assert.That(B544Field(done, "unindexed"), Is.EqualTo("0"), "every indexed turn went through the index");
             int Kind(string name) => int.Parse(B544Field(done, name));
+            Assert.That(Kind("unindexed"), Is.EqualTo(0), "the compared table was announced before every turn");
+            Assert.That(Kind("indexed"), Is.GreaterThan(0), "turns with every rule of the profile written down");
+            Assert.That(Kind("scanbuild"), Is.GreaterThan(0), "turns with some of them written down");
             Assert.That(Kind("stopped"), Is.GreaterThan(0), "some walks were ended by a pause");
             Assert.That(Kind("defends"), Is.GreaterThan(0));
             Assert.That(Kind("commands"), Is.GreaterThan(0));
+            Assert.That(Kind("swaps"), Is.GreaterThan(0));
             Assert.That(Kind("fallbacks"), Is.GreaterThan(0));
             Assert.That(Kind("with_skips"), Is.GreaterThan(0), "the lines kept for why rules were passed over");
             Assert.That(Kind("chest"), Is.GreaterThan(0), "a chest guard's own decision");
             Assert.That(Kind("index_pauses"), Is.LessThan(Kind("scan_pauses")), "the indexed walk is the shorter");
+            Assert.That(run.most, Is.LessThan(ModBudget.FreeSteps), "no resume of the harness runs near the free step count");
             TestContext.Out.WriteLine("the random walk: " + run.resumes + " resumes, " + run.steps + " steps, the longest " + run.most);
         }
 
+        // What the index saves on a long profile. 119 rules as the editor writes them, one member's or "any"'s in turn,
+        // the last one deciding every turn: the scan looks at all of them on every turn, the walk with the index at
+        // the first (which writes the index) and after that at the actor's own and the "any" ones only: 31 of the 119
+        // here, each with a when to parse, so a turn costs under two thirds of the scan's steps and under a third of
+        // its resumes. A member with no rule of their own is the next test's (a twelfth of the scan's steps).
         [Test]
         public void B544ALongProfilesTurnWalksOnlyTheActorsOwnRules()
         {
             var host = RuleIndexHost();
             var mod = host.Find(RuleIndexMod);
-            host.CallModForTest(mod, "z544_bench", DynValue.NewString("scan"));
-            var scan = RuleIndexRun(host);
-            host.CallModForTest(mod, "z544_bench", DynValue.NewString("index"));
-            var index = RuleIndexRun(host);
-            var lines = _services.Logs(RuleIndexMod).Where(l => l.StartsWith("BENCH ", StringComparison.Ordinal)).ToList();
-            Assert.That(lines, Has.Count.EqualTo(2), string.Join(" | ", _services.Logs(RuleIndexMod)));
+            (int resumes, long steps, long most) scan = default, index = default;
+            WithTinyEventBudget(() =>
+            {
+                host.CallModForTest(mod, "z544_bench", DynValue.NewString("scan"));
+                scan = RuleIndexRun(host);
+                host.CallModForTest(mod, "z544_bench", DynValue.NewString("index"));
+                index = RuleIndexRun(host);
+            });
+            var all = _services.Logs(RuleIndexMod);
+            foreach (string line in all) TestContext.Out.WriteLine("rule index: " + line);
+            var lines = all.Where(l => l.StartsWith("BENCH ", StringComparison.Ordinal)).ToList();
+            Assert.That(lines, Has.Count.EqualTo(2), string.Join(" | ", all));
             Assert.That(B544Field(lines[0], "decided"), Is.EqualTo("56"), "the scan took every turn on the last rule");
             Assert.That(B544Field(lines[1], "decided"), Is.EqualTo("56"), "and so does the index");
             TestContext.Out.WriteLine("119 rules (104 one member's, 15 any), 56 turns, a slice of " + B544Field(lines[0], "slice")
                 + ": the scan " + scan.steps + " steps in " + scan.resumes + " resumes (the longest " + scan.most + "), the index "
                 + index.steps + " in " + index.resumes + " (the longest " + index.most + ")");
-            Assert.That(index.steps, Is.LessThan(scan.steps / 2), "a turn looks at its own rules and the any ones only");
-            Assert.That(index.resumes, Is.LessThan(scan.resumes));
+            Assert.That(index.steps * 3, Is.LessThan(scan.steps * 2), "after its first turn a turn looks at its own rules and the any ones only: "
+                + index.steps + " steps against " + scan.steps);
+            Assert.That(index.resumes * 3, Is.LessThan(scan.resumes));
+            Assert.That(index.most, Is.LessThan(ModBudget.FreeSteps), "no resume of it runs near the free step count");
         }
 
         // The bundled mod's own turns go through the index: main.lua hands it to the rules and announces every change
-        // of them. A profile of 119 rules, one member's: a turn of anyone else looked at all of them before (about
-        // 600 steps a rule, ten resumes); it is one resume now. The edits the editor and the panel make are announced,
-        // so the turn after each is still what the scan would decide.
+        // of them. A profile of 119 rules, one member's. The first turn after the profile is picked is the scan it
+        // always was (every rule looked at, a slice a resume; it writes the index as it passes); the turn after, on
+        // the ready index, walks nothing of the profile when none of it is the actor's. The edits the editor and the
+        // panel's quick list make are announced, so the turn after each is the scan's answer again, and writes the
+        // index again. All under the smallest event budget there is.
         [Test]
         public void B544TheAppsTurnsWalkOnlyTheActorsOwnRules()
         {
             var services = new B544TurnServices();
             var host = SabHostOn(services, Path.Combine(_dir, "b544-app-data"));
-            SabOpenStack(host);
             var text = new StringBuilder("on first | kimahri | always | defend | default\n");
             for (int i = 2; i <= 119; i++) text.Append("on r").Append(i).Append(" | rikku | always | defend | default\n");
             SabWriteProfile("b544", text.ToString());
+            SabOpenStack(host); // its manager, opened after the file was written, lists the profile
             SabSelect(host, "profiles", "b544");
 
-            // Auron: not one of the 119 is his
-            services.Turn(1, 2);
-            host.FireAutoBattleTurn(1, 2);
-            var auron = SabRunTasks(host);
-            Assert.That(services.Modes, Is.EqualTo(new[] { AutoBattleState.ModeFallback }), "the vanilla fallback: " + host.Find(Sab).Error);
-            Assert.That(auron.mostSteps, Is.LessThan(ModBudget.FreeSteps / 4), "nothing of the profile is walked: "
-                + auron.calls + " resumes, the longest " + auron.mostSteps + " steps");
-            TestContext.Out.WriteLine("Auron's turn on 119 rules that are not his: " + auron.calls + " resumes, the longest " + auron.mostSteps + " steps");
+            (int calls, long steps, long most) first = default, second = default, third = default;
+            WithTinyEventBudget(() =>
+            {
+                // Auron has no rule: the first turn scans all 119, and reaches their end
+                first = B544Turn(host, services, 1, 2);
+                Assert.That(services.Modes, Is.EqualTo(new[] { AutoBattleState.ModeFallback }), "the vanilla fallback: " + host.Find(Sab).Error);
+                // the next turn walks the ready index: no rule at all is the actor's or any's
+                second = B544Turn(host, services, 2, 2);
+                Assert.That(services.Modes[1], Is.EqualTo(AutoBattleState.ModeFallback));
+                // Kimahri decides on the first rule, Rikku on the second
+                B544Turn(host, services, 3, 3);
+                B544Turn(host, services, 4, 6);
+                Assert.That(services.Modes[2], Is.EqualTo(AutoBattleState.ModeDefend));
+                Assert.That(services.Modes[3], Is.EqualTo(AutoBattleState.ModeDefend));
+            });
+            Assert.That(host.Find(Sab).StoppedForBudget, Is.False, "nor the mod was stopped for its budget");
+            Assert.That(first.calls, Is.GreaterThanOrEqualTo(8), "the first turn is the scan: 119 rules a slice a resume ("
+                + first.calls + " resumes, the longest " + first.most + " steps)");
+            Assert.That(first.most, Is.LessThan(ModBudget.FreeSteps), "no resume of the scan runs near the free step count");
+            Assert.That(second.calls, Is.LessThanOrEqualTo(3), "the turn after is two or three resumes (" + second.calls + ")");
+            Assert.That(second.steps * 2, Is.LessThan(first.steps), "and under half the scan's work (" + second.steps
+                + " steps against " + first.steps + ")");
+            TestContext.Out.WriteLine("Auron's turns on 119 rules that are not his: the first (the scan) " + first.calls + " resumes, "
+                + first.steps + " steps, the longest " + first.most + "; the second (the index) " + second.calls + " resumes, "
+                + second.steps + " steps, the longest " + second.most);
 
-            // Kimahri decides on the first rule, Rikku on the second
-            B544Turn(host, services, 2, 3);
-            B544Turn(host, services, 3, 6);
-            Assert.That(services.Modes[1], Is.EqualTo(AutoBattleState.ModeDefend));
-            Assert.That(services.Modes[2], Is.EqualTo(AutoBattleState.ModeDefend));
-
-            // the first rule is given to Wakka in the editor (its character cycles on: kimahri, wakka)
+            // the first rule is given to Wakka in the editor (its character cycles on: kimahri, wakka): announced
+            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "rules"), 1);
+            SabSettle(host); // the row's click draws the editor again, a slice a resume
             var editor = SabWindow("editor");
-            host.Click(editor, ItemIndex(editor, "rules"), 1);
+            Assert.That(editor.Items[ItemIndex(editor, "f-character")].Text, Is.EqualTo("Character: kimahri"), "the first rule is selected");
             host.Click(editor, ItemIndex(editor, "f-character"));
             SabSettle(host);
-            Assert.That(File.ReadAllText(ProfileFile("b544")), Does.Contain("| wakka "), "the first rule is Wakka's now");
-            B544Turn(host, services, 4, 4);
-            B544Turn(host, services, 5, 3);
-            Assert.That(services.Modes[3], Is.EqualTo(AutoBattleState.ModeDefend), "Wakka's turn takes the rule");
-            Assert.That(services.Modes[4], Is.EqualTo(AutoBattleState.ModeFallback), "Kimahri has no rule of his any more");
+            var modNow = host.Find(Sab);
+            string saved = B544FirstRule("b544") ?? "(no file)";
+            Assert.That(saved, Does.Contain("| wakka "), "the first rule is Wakka's now (running " + modNow.Running + ", budget "
+                + modNow.StoppedForBudget + ", error " + modNow.Error + "; title " + EditorText(null) + "; button "
+                + EditorText("f-character") + "; toasts " + string.Join(" | ", SabToasts()) + "; errors " + SabErrors() + ")");
+            WithTinyEventBudget(() =>
+            {
+                // Wakka's turn finds it at once (a scan that ends on the first rule)
+                var wakka = B544Turn(host, services, 5, 4);
+                Assert.That(services.Modes[4], Is.EqualTo(AutoBattleState.ModeDefend), "Wakka's turn takes the rule");
+                Assert.That(wakka.calls, Is.EqualTo(1), "found on the first rule: " + wakka.calls + " resumes");
+                // Kimahri has no rule any more: the walk passes them all and writes the index as it passes
+                third = B544Turn(host, services, 6, 3);
+                Assert.That(services.Modes[5], Is.EqualTo(AutoBattleState.ModeFallback));
+            });
+            Assert.That(third.most, Is.LessThan(ModBudget.FreeSteps), "no resume of that scan runs near the free step count");
+            WithTinyEventBudget(() =>
+            {
+                // and Auron's next turn is short again
+                var auron = B544Turn(host, services, 7, 2);
+                Assert.That(services.Modes[6], Is.EqualTo(AutoBattleState.ModeFallback));
+                Assert.That(auron.calls, Is.LessThanOrEqualTo(3), "the index is ready again: " + auron.calls + " resumes");
+                Assert.That(auron.steps * 2, Is.LessThan(third.steps), "and the turn is under half the scan's work");
+            });
 
-            // the rule is turned off from the battle panel's quick list, then turned on and moved: each edit is
-            // announced, and Wakka's turn follows
+            // the rule is turned off from the battle panel's quick list: announced, and asked live by the next walk
             host.Click(SabWindow("panel"), SabQuickList(), 1);
             SabSettle(host);
-            Assert.That(File.ReadAllLines(ProfileFile("b544"))[0], Does.StartWith("off "), "the first rule is off");
-            B544Turn(host, services, 6, 4);
-            Assert.That(services.Modes[5], Is.EqualTo(AutoBattleState.ModeFallback), "an off rule is passed over");
+            Assert.That(B544FirstRule("b544"), Does.StartWith("off "), "the first rule is off");
+            WithTinyEventBudget(() =>
+            {
+                B544Turn(host, services, 8, 4);
+                Assert.That(services.Modes[7], Is.EqualTo(AutoBattleState.ModeFallback), "an off rule is passed over");
+            });
+            // turned on again, then moved down: wherever it stands, it is Wakka's, and nobody else's
             host.Click(SabWindow("panel"), SabQuickList(), 1);
             SabSettle(host);
-            editor = SabWindow("editor");
-            host.Click(editor, ItemIndex(editor, "rules"), 1);
-            host.Click(editor, ItemIndex(editor, "r-down"));
+            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "rules"), 1);
             SabSettle(host);
-            string[] lines = File.ReadAllLines(ProfileFile("b544")).Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
-            Assert.That(lines.Length, Is.EqualTo(119));
-            Assert.That(File.ReadAllLines(ProfileFile("b544"))[1], Does.Contain("| wakka "), "the rule is the second now");
-            B544Turn(host, services, 7, 4);
-            B544Turn(host, services, 8, 2);
-            Assert.That(services.Modes[6], Is.EqualTo(AutoBattleState.ModeDefend), "wherever it stands, it is Wakka's");
-            Assert.That(services.Modes[7], Is.EqualTo(AutoBattleState.ModeFallback), "and still nobody else's but Rikku's");
+            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "r-down"));
+            SabSettle(host);
+            string[] on = File.ReadAllLines(ProfileFile("b544")).Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
+            Assert.That(on, Has.Length.EqualTo(119));
+            Assert.That(on[1], Does.Contain("| wakka "), "the rule is the second now: " + on[1]);
+            WithTinyEventBudget(() =>
+            {
+                B544Turn(host, services, 9, 4);
+                B544Turn(host, services, 10, 2);
+                Assert.That(services.Modes[8], Is.EqualTo(AutoBattleState.ModeDefend), "wherever it stands, it is Wakka's");
+                Assert.That(services.Modes[9], Is.EqualTo(AutoBattleState.ModeFallback), "and still nobody else's but Rikku's");
+            });
             Assert.That(host.Find(Sab).Running, Is.True);
             Assert.That(host.Find(Sab).StoppedForBudget, Is.False);
+            Assert.That(SabErrors(), Is.Empty);
+        }
+
+        /// <summary>The first rule line of the profile <paramref name="profile"/> (its file begins with a comment
+        /// line), or null when the file has none.</summary>
+        private string B544FirstRule(string profile)
+        {
+            string file = ProfileFile(profile);
+            return File.Exists(file) ? File.ReadAllLines(file).FirstOrDefault(B544IsRule) : null;
+        }
+
+        private static bool B544IsRule(string line)
+            => line.StartsWith("on ", StringComparison.Ordinal) || line.StartsWith("off ", StringComparison.Ordinal);
+
+        private string EditorText(string id)
+        {
+            var w = SabWindow("editor");
+            if (w == null) return "(no editor window)";
+            if (id == null) return w.Title;
+            int i = ItemIndex(w, id);
+            return i < 0 ? "(no " + id + " button)" : w.Items[i].Text;
         }
 
         private const string RuleIndexHarness = @"-- Lane B544 (ModdingB544RuleIndexTests): the bundled rules engine with its index by character against the scan it
@@ -242,7 +346,7 @@ end
 
 -- false stands for nil (a list cannot hold it)
 local CHARS = { 'tidus', 'yuna', 'auron', 'kimahri', 'wakka', 'lulu', 'rikku', '0', '1', '2', '3', '4', '5', '6',
-  'any', '*', '', 'ANY', 'Tidus', 'Rikku', 'zidane', '7', '17', '99', '-1', '3.0', ' kimahri', 'valefor', '8', false }
+  'any', '*', '', 'ANY', 'Tidus', 'Rikku', 'zidane', '7', '17', '99', '-1', '3.0', ' kimahri', 'valefor', '8', false, true }
 local ACTORS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 99, -1, false }
 local TERMS = { 'always', 'true', 'turn >= 2', 'turn == 3', 'turn < 5', 'turn > 1', 'turn <= 4', 'chest_stealable',
   'chest_needs_thief', 'chest_last_fiend', 'enemy_flying', 'enemy_armored', 'enemy_stealable', 'enemy_weak:fire',
@@ -352,7 +456,7 @@ local function mutate(a, b)
     local i = rnd(n) + 1
     a[i].enabled = not a[i].enabled
     b[i].enabled = a[i].enabled
-    return 'toggle', rnd(2) == 0
+    return 'toggle', rnd(2) == 0 -- off or on: the rules ask it live
   elseif kind == 2 and n > 0 then
     local i = rnd(n) + 1
     a[i].character = unmark(pick(CHARS))
@@ -367,13 +471,13 @@ local function mutate(a, b)
     local i = rnd(n) + 1
     table.remove(a, i)
     table.remove(b, i)
-    return 'delete', rnd(2) == 0
+    return 'delete', rnd(2) == 0 -- not announced: the profile is shorter, and the walk sees it is
   end
   local r = gen_rule(n + 1, n + 1)
   local at = rnd(n + 1) + 1
   table.insert(a, at, r)
   table.insert(b, at, copy_rules({ r })[1])
-  return 'add', rnd(2) == 0
+  return 'add', rnd(2) == 0 -- not announced: the profile is longer, and the walk sees it is
 end
 
 -- Every position the walk of <actor> visits with the index.
@@ -389,6 +493,17 @@ local function visited(rules, actor)
   return seen
 end
 
+-- As a turn that fell through every rule (the vanilla fallback) steps through <rules>: every position once, the
+-- index written down as the turns pass them, a few rules a resume.
+local function full_walk(rules)
+  local step, i = Index.advancer(Rules, rules, nil), 1
+  while i <= #rules do
+    step(i)
+    i = i + 1
+    if i % 4 == 1 then ffxu.yield() end
+  end
+end
+
 local function check_characters()
   local rules, bad = {}, 0
   for k = 1, #CHARS do
@@ -396,7 +511,13 @@ local function check_characters()
   end
   local indexed = copy_rules(rules)
   Rules.reindex(indexed)
+  full_walk(indexed)
+  if not Index.status(indexed).complete then
+    bad = bad + 1
+    complain('MISMATCH character: a walk to the end did not make the index ready')
+  end
   for a = 1, #ACTORS do
+    ffxu.yield()
     local actor = unmark(ACTORS[a])
     local seen = visited(indexed, actor)
     for i = 1, #rules do
@@ -428,13 +549,28 @@ local function check_chest()
   }
   local bad = 0
   for c = 1, #cases do
+    ffxu.yield()
     local indexed = copy_rules(cases[c])
     Rules.reindex(indexed)
-    local a, b = Rules.chest_guard_enabled(cases[c]), Rules.chest_guard_enabled(indexed)
-    if a ~= b then
+    local a = Rules.chest_guard_enabled(cases[c])
+    local b = Rules.chest_guard_enabled(indexed) -- the walk has not passed any rule yet
+    full_walk(indexed)
+    local d = Rules.chest_guard_enabled(indexed) -- the index is ready
+    if a ~= b or a ~= d then
       bad = bad + 1
-      complain('MISMATCH chest ' .. c .. ': the scan says ' .. tostring(a) .. ', the index ' .. tostring(b))
+      complain('MISMATCH chest ' .. c .. ': the scan says ' .. tostring(a) .. ', the walk ' .. tostring(b)
+        .. ', the index ' .. tostring(d))
     end
+  end
+  -- a rule turned off when the index was written down, turned on by hand after: asked again, live
+  local hand = { { enabled = false, when = 'chest_stealable', target = 'default' }, { enabled = true, when = 'always', target = 'first' } }
+  local indexed = copy_rules(hand)
+  Rules.reindex(indexed)
+  full_walk(indexed)
+  hand[1].enabled, indexed[1].enabled = true, true
+  if Rules.chest_guard_enabled(hand) ~= Rules.chest_guard_enabled(indexed) or not Rules.chest_guard_enabled(indexed) then
+    bad = bad + 1
+    complain('MISMATCH chest by hand: a chest rule turned on without an announcement is not asked')
   end
   return bad
 end
@@ -445,6 +581,7 @@ local function check_positions()
   }
   local indexed = copy_rules(rules)
   Rules.reindex(indexed)
+  full_walk(indexed)
   local bases = { 'a', '3', 'b', 'b:c', '', 'zzz', 'chest_guard', '3.0', false }
   local bad = 0
   for k = 1, #bases + 1 do
@@ -475,28 +612,41 @@ end
 
 local function run()
   local bad = check_characters() + check_chest() + check_positions()
-  Rules.DECIDE_A_SLICE = 4 -- the scan of a 130-rule profile must stay in slices a resume can pay for
+  Rules.DECIDE_A_SLICE = 3 -- the scan of a 130-rule profile must stay in slices a resume can pay for
   local profiles, turns = 120, 12
-  local total, stopped, unindexed = 0, 0, 0
+  local total, stopped, unindexed, indexed, scanbuild = 0, 0, 0, 0, 0
   local defends, commands, swaps, fallbacks, with_skips, chests = 0, 0, 0, 0, 0, 0
   local scan_pauses, index_pauses = 0, 0
   for p = 1, profiles do
     local size = rnd(10) < 6 and rnd(25) or (rnd(10) < 7 and 25 + rnd(36) or 100 + rnd(31))
     local scan = {}
-    for i = 1, size do scan[i] = gen_rule(i, size) end
+    for i = 1, size do
+      scan[i] = gen_rule(i, size)
+      if i % 10 == 0 then ffxu.yield() end -- a profile is written ten rules a resume: no resume grows with it
+    end
     local indexed = copy_rules(scan)
     Rules.reindex(indexed)
+    ffxu.yield() -- the profile is written; a turn is a resume of its own from here
     local last = 'nothing'
     for t = 1, turns do
       if t > 1 then
         local what, announce = mutate(scan, indexed)
         last = what
         if announce then Rules.reindex(indexed) end
+        -- half the turns: a turn that fell through to the end ran after the change, so the index is ready
+        if rnd(2) == 0 then full_walk(indexed) last = last .. '+end' end
       end
+      ffxu.yield() -- the set-up and the first slice of a decide are a resume of their own
       local b = gen_battle()
       local ab = { actor = unmark(pick(ACTORS)), actor_str = 15 + rnd(30), actor_mag = 10 + rnd(25),
         commands = b.commands, reserve = b.reserve, swap_allowed = rnd(2) == 0, enemies = b.enemies }
+      ffxu.yield() -- the battle is written; a decide's first slice is a resume of its own
       local aturn, bturn = 1 + rnd(12), 1 + rnd(30)
+      local st = Index.status(indexed)
+      -- every rule of the profile written down: the walk skips the rest; some: it skips among those, then scans
+      if st == nil then unindexed = unindexed + 1
+      elseif st.complete then indexed = indexed + 1
+      else scanbuild = scanbuild + 1 end
       local memo1, memo2 = nil, nil
       if rnd(2) == 0 then
         memo1 = { chest_wait = rnd(11) }
@@ -508,9 +658,9 @@ local function run()
       local d1 = Rules.decide(scan, ab, b.battlers, b.state_enemies, aturn, bturn, memo1, pause)
       scan_pauses = scan_pauses + pauses
       pauses = 0
+      ffxu.yield() -- the second decide's first slice is a resume of its own too
       local d2 = Rules.decide(indexed, ab, b.battlers, b.state_enemies, aturn, bturn, memo2, pause)
       index_pauses = index_pauses + pauses
-      if Index.status(indexed) == nil then unindexed = unindexed + 1 end
       total = total + 1
       local ok, why = same(d1, d2)
       if ok and memo1 then ok, why = same(memo1, memo2) end
@@ -538,8 +688,10 @@ local function run()
     end
   end
   Rules.DECIDE_A_SLICE = SLICE
-  say(string.format('DONE profiles=%d turns=%d mismatches=%d stopped=%d unindexed=%d defends=%d commands=%d swaps=%d fallbacks=%d with_skips=%d chest=%d scan_pauses=%d index_pauses=%d',
-    profiles, total, bad, stopped, unindexed, defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses))
+  local line = 'DONE profiles=%d turns=%d mismatches=%d stopped=%d unindexed=%d indexed=%d scanbuild=%d'
+    .. ' defends=%d commands=%d swaps=%d fallbacks=%d with_skips=%d chest=%d scan_pauses=%d index_pauses=%d'
+  say(string.format(line, profiles, total, bad, stopped, unindexed, indexed, scanbuild,
+    defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses))
 end
 
 -- 119 rules as the editor writes them: seven members and the any ones in turn; the last one always takes the turn.
@@ -549,10 +701,12 @@ local function bench(which)
   for i = 1, 118 do
     rules[i] = { id = 'r' .. i, enabled = true, character = i % 8 == 0 and 'any' or names[(i % 7) + 1],
       when = 'turn >= 999', action = 'defend', target = 'default' }
+    if i % 20 == 0 then ffxu.yield() end -- written twenty rules a resume
   end
   rules[119] = { id = 'last', enabled = true, character = 'any', when = 'always', action = 'defend', target = 'default' }
   local walked = copy_rules(rules) -- its own table: the scan's is never announced
   if which == 'index' then Rules.reindex(walked) end
+  ffxu.yield() -- the profile is written; a turn's first slice is a resume of its own
   local enemies = { { index = 20, monster_id = 1 }, { index = 21, monster_id = 2 } }
   local state_enemies = {
     { index = 20, name = 'Zaurus', dead = false, hp = 300, max_hp = 400, raw_hp = 300, raw_max_hp = 400 },
