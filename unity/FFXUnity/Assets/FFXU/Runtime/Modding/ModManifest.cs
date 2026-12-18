@@ -22,8 +22,10 @@ namespace FFXU.Modding
         // 47 B518 (save-editor-5: the save editor's blitzball players: ffxu.save.blitzball, blitz names in ffxu.data and three save_set_blitz_* cheats),
         // 48 B464 (autobattle-editor, in flight), 49 B400 (completionist: ffxu.progress),
         // 50 B506 (arena-helper: resizable windows, arena.names and the species/creation group names).
-        // 51 B524 (auto-run-until: ffxu.loop, the field auto-run circle a mod drives, and loop_changed).
-        public const int CurrentApi = 51;
+        // 51 B524 (auto-run-until: ffxu.loop, the field auto-run circle a mod drives, and loop_changed),
+        // 52 B537 (arena-region-counts: ffxu.area_completion, an area by the completion rule; area_names
+        // covers all thirteen areas).
+        public const int CurrentApi = 52;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

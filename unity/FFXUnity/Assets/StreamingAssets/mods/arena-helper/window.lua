@@ -1,26 +1,32 @@
--- The Arena window (FFXU's Arena helper, API 50): in the field, a resizable draggable window over the
+-- The Arena window (FFXU's Arena helper, API 52): in the field, a resizable draggable window over the
 -- monster arena, one tab per view.
 --
 --   Regions   the thirteen Area Conquest areas (2..14): each card is the area's name with its
---             captured/total count (the game's own rule, ffxu.area_progress: fiends caught at least
---             once over the fiends it has). The region the room lies in sorts first and is marked,
+--             done/total count (the completion rule, ffxu.area_completion: fiends at the arena's
+--             max over the fiends it has — a region is done only when every fiend has 10/10) and,
+--             while some of its fiends were never met, "N unknown" under it (counted apart: an
+--             unknown fiend is not done, and never changes the count). The region the room lies in
+--             sorts first and is marked,
 --             and until the player picks a card in this visit it is also picked and unfolded, so
 --             the room's fiends are there with no click (lane B535; the pick follows the room).
---             An area with no fiend caught yet carries a "0" flag; an area whose every fiend is
---             caught is dimmed. Picking a card lists that area's fiends with captures/arena-max
+--             An area whose every fiend is still unknown carries a "0" flag; an area whose every
+--             fiend is at the max is dimmed. Picking a card lists that area's fiends with captures/arena-max
 --             (full at the max dimmed); picking it again folds the list away (the pick stays marked).
 --   Species   the Species Conquest fights (the arena list's area-101 rows): the game names these by
 --             their fiends' monster names, each card with its win flag (a created fiend's capture byte
 --             is a 0/1 unlock; won fights dim, un-won ones carry a "0" flag). The species categories
 --             themselves are pictures in the game — no text name for them exists in its data — so the
 --             fights are the rows shown. Fight cards are leaves: a pick marks, nothing unfolds.
---   Creations the arena's own three groups (areas 100..102), counted like Regions, under structural
---             English titles that mirror the game's picture labels (the keeper screens do not name
---             these). Picking one lists the group's fights with their win flags.
+--   Creations the arena's own three groups (areas 100..102): the fights won over the fights of the
+--             group (the same count: a created fiend's 0/1 flag counts by the same rule and is
+--             never unknown), under structural English titles that mirror the game's picture
+--             labels (the keeper screens do not name these). Picking one lists the group's fights
+--             with their win flags.
 --
 -- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 50) and the arena
--- list's fiend names (ffxu.state.arena.names) in the player's language; the three areas the keeper
--- screens do not name (11, 13, 14) and the three creations groups keep structural FFXU labels, and
+-- list's fiend names (ffxu.state.arena.names) in the player's language; the three areas whose grid
+-- cells open no keeper screen (11, 13, 14) are named by the game's own room census (lane B537), the
+-- three creations groups keep structural FFXU labels, and
 -- nothing is copied from the game into this mod. A fiend whose name has not been read yet ("" in
 -- ffxu.state.arena.names) falls back to "row N": N is its 1-based row in the arena list, the index into
 -- that table (docs/modding.md, ffxu.state.arena.names). API 41's region list makes its own fallback, the
@@ -63,7 +69,8 @@ local function hide()
   if drawn then ffxu.ui.close(ID) drawn = nil end
 end
 
--- An area's label: the keeper screens' own where they have one, else FFXU's structural name.
+-- An area's label: the game's own name (keeper screens, or the room census) where it has one, else
+-- FFXU's structural name.
 local function area_label(s, area)
   local names = s.arena.area_names
   local n = names and names[area]
@@ -109,10 +116,15 @@ local function created_fight_rows(s, area)
   return rows
 end
 
--- One group card: the count as its badge, dimmed once everything is caught, a "0" flag while nothing is.
-local function group_row(done, total, title)
+-- One group card: the count as its badge, dimmed once everything is done. `unknown` (fiends never
+-- met) is given for completion-counted rows only: it shows as "N unknown" under the badge and makes
+-- the "0" flag mean that every fiend is still unknown; rows counted by win flags (no unknown) flag "0"
+-- while none is won.
+local function group_row(done, total, title, unknown)
   local row = { badge = done .. "/" .. total, title = title }
-  if total > 0 and done == 0 then row.mark, row.mark_color = "0", "gold" end
+  if unknown and unknown > 0 then row.sub = unknown .. " unknown" end
+  local nothing = unknown ~= nil and unknown >= total or unknown == nil and done == 0
+  if total > 0 and nothing then row.mark, row.mark_color = "0", "gold" end
   if total > 0 and done >= total then row.muted = true end
   return row
 end
@@ -122,8 +134,8 @@ end
 local function region_cards(s)
   local rows, order = {}, {}
   for _, area in ipairs(AREAS) do
-    local done, total = ffxu.area_progress(area)
-    rows[#rows + 1] = group_row(done, total, area_label(s, area))
+    local done, total, unknown = ffxu.area_completion(area)
+    rows[#rows + 1] = group_row(done, total, area_label(s, area), unknown)
     order[#order + 1] = area
   end
   local r = s.arena_region
@@ -158,11 +170,12 @@ local function species_cards(s)
   return rows, order
 end
 
--- The Creations tab: the arena's own three groups under their structural titles, counted like Regions.
+-- The Creations tab: the arena's own three groups under their structural titles, won/total by the
+-- same rule as Regions (a created fiend's flag is 0/1, so nothing here is unknown).
 local function creation_cards(s)
   local rows, order = {}, {}
   for i, area in ipairs(CREATIONS) do
-    local done, total = ffxu.area_progress(area)
+    local done, total = ffxu.area_completion(area)
     rows[#rows + 1] = group_row(done, total, CREATION_TITLES[i])
     order[#order + 1] = area
   end
@@ -232,7 +245,7 @@ local function draw()
       key = key .. ";" .. it[2] .. "=" .. it[3] .. (it.color and "~" or "")
     elseif it[1] == "cards" then
       for _, c in ipairs(it[2]) do
-        key = key .. ";" .. c.title .. ":" .. (c.badge or "") .. (c.highlight and "!" or "")
+        key = key .. ";" .. c.title .. ":" .. (c.badge or "") .. (c.sub or "") .. (c.highlight and "!" or "")
               .. (c.muted and "~" or "") .. (c.mark or "")
       end
     elseif it[1] == "text" then

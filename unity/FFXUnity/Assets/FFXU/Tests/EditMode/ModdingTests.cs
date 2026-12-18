@@ -1540,6 +1540,60 @@ end)", Toml("lt", 9));
             Assert.That(_state.AreaProgress(0), Is.EqualTo((0, 0)), "rows past the list are no area");
         }
 
+        // Lane B537: the completion rule on numbers only — a region is done only when every fiend is at the arena's
+        // max (10). A fiend at 9 is not done; one never captured is counted apart as unknown and never makes the
+        // region done; the arena's own creations count by their beaten flag and are never unknown.
+        [Test]
+        public void AreaCompletionCountsFiendsAtTheMaxAndTheUnknownApart()
+        {
+            Assert.That(_state.AreaCompletion(2), Is.EqualTo((0, 0, 0)), "nothing before the list is known");
+            _state.ArenaKnown = true;
+            // the owner's reports as numbers: one fiend at 10, one at 9, one at 8, one never met
+            int[] captures = { 10, 9, 8, 0 };
+            for (int i = 0; i < _state.ArenaAreas.Length; i++)
+            {
+                _state.ArenaAreas[i] = i < 4 ? 2 : i < 6 ? 3 : i == 104 || i == 105 ? 100 : 0;
+                _state.ArenaCaptures[i] = i < 4 ? captures[i] : i == 4 ? 10 : i == 5 ? 1 : i == 104 ? 1 : 0;
+            }
+            Assert.That(_state.AreaCompletion(2), Is.EqualTo((1, 4, 1)), "only the fiend at 10 is done; the one never met is unknown");
+            Assert.That(_state.AreaProgress(2), Is.EqualTo((3, 4)), "the game's own Area Conquest count stays caught-at-least-once");
+            Assert.That(_state.AreaCompletion(3), Is.EqualTo((1, 2, 0)), "a fiend at 1 is known but not done");
+            Assert.That(_state.AreaCompletion(100), Is.EqualTo((1, 2, 0)), "creations count by their beaten flag, never unknown");
+            Assert.That(_state.AreaCompletion(0), Is.EqualTo((0, 0, 0)), "rows past the list are no area");
+            Assert.That(_state.AreaCompletion(-1), Is.EqualTo((0, 0, 0)));
+            _state.ArenaCaptures[1] = 10; _state.ArenaCaptures[2] = 10; _state.ArenaCaptures[3] = 10;
+            Assert.That(_state.AreaCompletion(2), Is.EqualTo((4, 4, 0)), "every fiend at the max: done");
+            _state.ArenaKnown = false;
+            Assert.That(_state.AreaCompletion(2), Is.EqualTo((0, 0, 0)), "an unread list counts nothing");
+        }
+
+        // Lane B537 (API 52): ffxu.area_completion(area) gives (done, total, unknown) by the completion rule; a mod
+        // written for API 51 does not have it.
+        [Test]
+        public void Api52ExposesAreaCompletionAndApi51DoesNot()
+        {
+            ArenaList();
+            _state.ArenaCaptures[0] = 10; _state.ArenaCaptures[1] = 9;
+            _state.ArenaVersion++;
+            Write("c52", @"
+                ffxu.on('update', function()
+                  local d, t, u = ffxu.area_completion(2)
+                  local d3, t3, u3 = ffxu.area_completion(3)
+                  local d0, t0, u0 = ffxu.area_completion(0)
+                  ffxu.log(string.format('done %d/%d unknown %d; %d/%d unknown %d; %d/%d unknown %d', d, t, u, d3, t3, u3, d0, t0, u0))
+                end)", Toml("c52", 52));
+            Write("c51", "ffxu.on('update', function() ffxu.log('area_completion ' .. tostring(ffxu.area_completion)) end)", Toml("c51", 51));
+            var host = Load();
+            Assert.That(host.Find("c52").Running, Is.True, host.Find("c52").Error);
+            Assert.That(host.Find("c51").Running, Is.True, host.Find("c51").Error);
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("c52"), Does.Contain("done 1/2 unknown 0; 0/2 unknown 2; 0/0 unknown 0"),
+                "a fiend at 9 is not done and is not unknown; never-captured fiends are unknown; no area is 0/0/0");
+            Assert.That(_services.Logs("c51"), Does.Contain("area_completion nil"), "an API 51 mod does not see API 52");
+            host.UnloadAll();
+        }
+
         [Test]
         public void CaptureTrackerCopiesTheReadAndSaysChangedOnlyOnChanges()
         {
@@ -1706,8 +1760,8 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(51),
-                "51 B524 (auto-run-until); 50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(52),
+                "52 B537 (arena-region-counts); 51 B524 (auto-run-until); 50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473); 40 is mod-authors (B487); 39 is save-editor-2 (B484); 38 walk-model-mod (B483); 37 is jecht-sphere-map (B436); 36 save-editor-4 (B457); 35 grant-party-window (B422);" +
                 " 34 room-flags (B445); 33 auto-sale-marks (B449); 32 capture-float (B412);" +
                 " 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }
