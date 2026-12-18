@@ -1,3 +1,5 @@
 # Substrings allowed in tracked files (tools/check-privacy.py), one a line.
 # Keep this list short: every line is something of a person or a machine that
 # is published with the repository.
+# IM FELL fonts: the font author's address in the OFL copyright line, which the licence says to keep
+mail@iginomarini.com

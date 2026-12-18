@@ -1,0 +1,255 @@
+// FFXU (lane B463b, airship-map-design): the looks' pure pieces: easing curves (never linear, ends pinned), tweens
+// that never jump on a retarget, every look's label contrast (active/selected at least 4.5:1, idle quieter but still
+// readable), the land field's coast and bands, the cut cards' outlines (closed loops) and the meshes' facing. Each
+// test names the broken variant it catches.
+using System.Collections.Generic;
+using FFXU.Runtime.AirshipMapLooks;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class AirshipLookTests
+    {
+        // ---------- motion ----------
+
+        [Test]
+        public void EveryCurveStartsAtZeroEndsAtOneAndIsNotLinear()
+        {
+            // catches: a curve left linear (t), or one that does not land on its target
+            foreach (LookCurve c in System.Enum.GetValues(typeof(LookCurve)))
+            {
+                Assert.That(LookEase.Apply(c, 0f), Is.EqualTo(0f).Within(1e-5f), c + " at 0");
+                Assert.That(LookEase.Apply(c, 1f), Is.EqualTo(1f).Within(1e-5f), c + " at 1");
+                float worst = 0f;
+                for (int i = 1; i < 20; i++)
+                {
+                    float t = i / 20f;
+                    worst = Mathf.Max(worst, Mathf.Abs(LookEase.Apply(c, t) - t));
+                }
+                Assert.That(worst, Is.GreaterThan(0.05f), c + " is eased, not linear");
+            }
+        }
+
+        [Test]
+        public void OutAndInOutCurvesNeverGoBackwards()
+        {
+            // catches: a sign slip that makes a hover or select ease run backwards part way
+            foreach (var c in new[] { LookCurve.OutCubic, LookCurve.InOutCubic, LookCurve.InOutQuad })
+            {
+                float last = 0f;
+                for (int i = 1; i <= 100; i++)
+                {
+                    float v = LookEase.Apply(c, i / 100f);
+                    Assert.That(v, Is.GreaterThanOrEqualTo(last - 1e-6f), c + " at " + i);
+                    last = v;
+                }
+            }
+        }
+
+        [Test]
+        public void OutBackOvershootsALittleThenSettles()
+        {
+            // catches: an overshoot big enough to read as a bounce (over 6 %)
+            float peak = 0f;
+            for (int i = 0; i <= 200; i++) peak = Mathf.Max(peak, LookEase.Apply(LookCurve.OutBack, i / 200f));
+            Assert.That(peak, Is.GreaterThan(1.01f));
+            Assert.That(peak, Is.LessThan(1.06f));
+        }
+
+        [Test]
+        public void ATweenRetargetedMidwayStartsFromWhereItIs()
+        {
+            // catches: a retarget that restarts from the old start (a visible jump back)
+            var tw = new LookTween();
+            tw.Snap(0f);
+            tw.To(1f, 0f, 0.5f, LookCurve.OutCubic);
+            float mid = tw.Value(0.2f);
+            tw.To(0f, 0.2f, 0.5f, LookCurve.OutCubic);
+            Assert.That(tw.Value(0.2f), Is.EqualTo(mid).Within(1e-5f));
+            Assert.That(tw.Value(0.7f), Is.EqualTo(0f).Within(1e-5f));
+            Assert.That(tw.Settled(0.7f), Is.True);
+            Assert.That(tw.Settled(0.5f), Is.False);
+        }
+
+        [Test]
+        public void MotionTimingsAreInTheBriefsRanges()
+        {
+            // catches: a hover slower than 180 ms or a select outside 400-700 ms
+            Assert.That(LookDesign.HoverIn, Is.InRange(0.12f, 0.18f));
+            Assert.That(LookDesign.HoverOut, Is.InRange(0.10f, 0.18f));
+            Assert.That(LookDesign.SelectIn, Is.InRange(0.4f, 0.7f));
+            Assert.That(LookDesign.CameraMove, Is.InRange(0.4f, 0.7f));
+        }
+
+        // ---------- colour ----------
+
+        [Test]
+        public void ContrastMatchesWcagReferencePairs()
+        {
+            // catches: luminance taken on sRGB values (no linearising), which overstates mid-grey contrast
+            Assert.That(LookColour.Contrast(Color.black, Color.white), Is.EqualTo(21f).Within(0.01f));
+            Assert.That(LookColour.Contrast(LookColour.Hex("#777777"), Color.white), Is.EqualTo(4.48f).Within(0.02f));
+        }
+
+        [Test]
+        public void EveryLooksActiveAndSelectedLabelsReachFourAndAHalfToOne()
+        {
+            // catches: a palette edit that leaves a chosen label hard to read
+            foreach (var d in LookDesign.All())
+            {
+                Assert.That(d.Contrast(2), Is.GreaterThanOrEqualTo(4.5f), d.Id + " active");
+                Assert.That(d.Contrast(3), Is.GreaterThanOrEqualTo(4.5f), d.Id + " selected");
+                Assert.That(d.Contrast(1), Is.GreaterThanOrEqualTo(4.5f), d.Id + " hover");
+            }
+        }
+
+        [Test]
+        public void IdleLabelsAreQuieterButStillRead()
+        {
+            // catches: an idle state as loud as active (no hierarchy) or one too faint to read (under 3:1)
+            foreach (var d in LookDesign.All())
+            {
+                float idle = d.Contrast(0) * d.Idle.Alpha + (1f - d.Idle.Alpha);
+                Assert.That(idle, Is.GreaterThanOrEqualTo(3f), d.Id + " idle reads");
+                Assert.That(d.Idle.Scale, Is.LessThan(d.Hover.Scale), d.Id + " idle smaller");
+                Assert.That(d.Selected.Scale, Is.GreaterThan(d.Active.Scale), d.Id + " selected larger");
+            }
+        }
+
+        [Test]
+        public void EachLookHasItsOwnIdeaTypefaceAndSmallPalette()
+        {
+            // catches: two looks sharing a typeface or a label kind (not distinct art directions)
+            var fonts = new HashSet<string>();
+            var kinds = new HashSet<LookLabelKind>();
+            foreach (var d in LookDesign.All())
+            {
+                Assert.That(d.Name, Is.Not.Empty);
+                Assert.That(d.Idea, Is.Not.Empty);
+                Assert.That(fonts.Add(d.Font), Is.True, d.Id + " typeface");
+                Assert.That(kinds.Add(d.Labels), Is.True, d.Id + " label kind");
+                Assert.That(LookDesign.ById(d.Id), Is.Not.Null);
+            }
+        }
+
+        // ---------- field ----------
+
+        [Test]
+        public void TheSyntheticFieldHasACoastAndAHighland()
+        {
+            // catches: the signed distance with its sign flipped (sea read as land)
+            var f = LookField.Synthetic(96);
+            Assert.That(f.LandShare, Is.InRange(0.08f, 0.6f));
+            Assert.That(f.IsLand(new Vector2(0.42f, 0.55f)), Is.True, "the main hill is land");
+            Assert.That(f.IsLand(new Vector2(0.05f, 0.05f)), Is.False, "the corner is sea");
+            Assert.That(f.Sample(f.Height, 0.42f, 0.55f), Is.GreaterThan(f.Sample(f.Height, 0.30f, 0.40f)));
+            Assert.That(f.LandUv.xMin, Is.GreaterThan(0f));
+            Assert.That(f.LandUv.xMax, Is.LessThan(1f));
+        }
+
+        [Test]
+        public void LandBandsAscendAndSplitTheLand()
+        {
+            // catches: thresholds out of order (cards stacked under each other) or all on one height
+            var f = LookField.Synthetic(96);
+            var t = LookTerraces.LandQuantiles(f, 6);
+            Assert.That(t.Length, Is.EqualTo(6));
+            for (int k = 1; k < t.Length; k++) Assert.That(t[k], Is.GreaterThan(t[k - 1]));
+            var stack = LookTerraces.Make(f, 6, 2f, 0.3f, 0.7f, 0.5f);
+            Assert.That(stack.Count, Is.EqualTo(8));
+            for (int k = 1; k < stack.Count; k++) Assert.That(stack.Top[k], Is.GreaterThan(stack.Top[k - 1]));
+            var h = stack.Heights(f);
+            int top = 0;
+            for (int i = 0; i < h.Length; i++) if (h[i] >= stack.Top[stack.Count - 1] - 1e-4f) top++;
+            Assert.That(top, Is.GreaterThan(0), "the top card is cut somewhere");
+        }
+
+        [Test]
+        public void CardOutlinesAreClosedLoops()
+        {
+            // catches: a marching-squares case table slip (open outlines leave walls with gaps)
+            var f = LookField.Synthetic(64);
+            var stack = LookTerraces.Make(f, 4, 2f, 0.3f, 0.7f, 0.5f);
+            var grid = new float[f.N * f.N];
+            for (int k = 0; k < stack.Count; k++)
+            {
+                for (int i = 0; i < grid.Length; i++) grid[i] = stack.Field(k, f.Height[i], f.Signed[i]);
+                var ends = new Dictionary<Vector2Int, int>();
+                int segments = 0;
+                LookBake.MarchingSquares(grid, f.N, (a, b) =>
+                {
+                    segments++;
+                    Count(ends, a);
+                    Count(ends, b);
+                });
+                Assert.That(segments, Is.GreaterThan(0), "card " + k + " has an outline");
+                foreach (var kv in ends)
+                    Assert.That(kv.Value % 2, Is.EqualTo(0), "card " + k + " outline end at " + kv.Key + " is open");
+            }
+        }
+
+        private static void Count(Dictionary<Vector2Int, int> ends, Vector2 p)
+        {
+            var key = new Vector2Int(Mathf.RoundToInt(p.x * 1000f), Mathf.RoundToInt(p.y * 1000f));
+            ends.TryGetValue(key, out int n);
+            ends[key] = n + 1;
+        }
+
+        // ---------- meshes ----------
+
+        [Test]
+        public void SolidPiecesFaceOutward()
+        {
+            // catches: a winding that culls the outside of a pin (only its inside would draw)
+            foreach (var mesh in new[] { LookBake.Sphere(1f, 12, 8), LookBake.Cylinder(0.5f, 2f, 10), LookBake.Rim(-1f, 0f, 2f) })
+            {
+                var v = mesh.vertices;
+                var n = mesh.normals;
+                var t = mesh.triangles;
+                for (int i = 0; i < t.Length; i += 3)
+                {
+                    Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
+                    if (face.sqrMagnitude < 1e-12f) continue;
+                    Vector3 want = n[t[i]] + n[t[i + 1]] + n[t[i + 2]];
+                    Assert.That(Vector3.Dot(face, want), Is.GreaterThan(0f), mesh.name + " triangle " + i / 3);
+                }
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void TheFrameAndSheetFaceUp()
+        {
+            // catches: a board or bezel top wound downward (culled from above)
+            foreach (var mesh in new[] { LookBake.Frame(0.5f, 0f, 1.2f), LookBake.Sheet(0f, 3f) })
+            {
+                var v = mesh.vertices;
+                var t = mesh.triangles;
+                for (int i = 0; i < t.Length; i += 3)
+                {
+                    Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
+                    Assert.That(face.y, Is.GreaterThan(0f), mesh.name + " triangle " + i / 3);
+                }
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void TheFourStillPlacesAreSearchPlaces()
+        {
+            // catches: a still place that has no Search coordinate (it would sit at a made-up spot)
+            Assert.That(AirshipLookSelfTest.PlaceBits.Length, Is.EqualTo(4));
+            foreach (int bit in AirshipLookSelfTest.PlaceBits)
+            {
+                bool found = false;
+                foreach (var fact in FFXU.Runtime.AirshipMap.AirshipMapData.Destinations)
+                    if (fact.Bit == bit && !fact.IsPassword) found = true;
+                Assert.That(found, Is.True, "bit " + bit);
+            }
+            Assert.That(AirshipLookSelfTest.Looks("paper,chart").Count, Is.EqualTo(2));
+            Assert.That(AirshipLookSelfTest.Looks("nope").Count, Is.EqualTo(0));
+            Assert.That(AirshipLookSelfTest.Looks(null).Count, Is.EqualTo(LookDesign.All().Length));
+        }
+    }
+}

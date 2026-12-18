@@ -71,6 +71,12 @@ The mod HUD font registry (API 14, lane B320) additionally bundles:
 - **Rubik SemiBold**, copyright 2015 The Rubik Project Authors, under the
   [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Rubik-OFL.txt).
 
+The airship world map's looks (lane B463b) bundle:
+- **Alegreya Sans SC Medium and Bold**, copyright 2013 The Alegreya Sans Project Authors, under the
+  [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/AirshipMap/Look/AlegreyaSans-OFL.txt).
+- **IM FELL English Italic and English SC**, copyright 2010 Igino Marini, under the
+  [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/AirshipMap/Look/IMFell-OFL.txt).
+
 The bundled `boss-bars` Lua mod (`unity/FFXUnity/Assets/StreamingAssets/mods/boss-bars/`) adapts the design,
 boss catalog, palettes, and layout rules of `fflocal-boxbars` (Unlicense OR CC0-1.0).
 
