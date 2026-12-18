@@ -1046,7 +1046,8 @@ namespace FFXU.Modding
         /// Follows an event frame by frame (the tally, the log) until the field has been free again for 30 frames, at
         /// least 1 s after the start, or <paramref name="seconds"/> pass. It confirms through dialogue and the first
         /// choices (40 taps), cancels out of game menus (16 taps) and wins battles. With a <paramref name="shots"/> prefix
-        /// it takes a picture when control is first lost, when a game menu first shows, and at the end.
+        /// it takes a picture when the event's window first opens (review B541: the first no-control frame is usually
+        /// before any window, so a shot then shows only the room), when a game menu first shows, and at the end.
         /// </summary>
         private IEnumerator Follow(GameHost host, EventLog log, EventTally t, double seconds, string shots)
         {
@@ -1061,7 +1062,7 @@ namespace FFXU.Modding
                     double now = Time.realtimeSinceStartupAsDouble;
                     log.Poll();
                     t.Count(s, host);
-                    if (!shotHold && (t.NoControl > 0 || t.GameMenu || t.Window))
+                    if (!shotHold && (t.Window || t.GameMenu || t.NoControl > 60))
                     { shotHold = true; yield return Shot(shots + "-1-touch", scene: true); continue; }
                     if (!shotMenu && t.GameMenu) { shotMenu = true; yield return Shot(shots + "-2-menu", scene: true); continue; }
                     if (s.World.Battle) { if (DriveBattle(host, s)) nextTap = now + 0.6; if (_won) t.Won = true; }
