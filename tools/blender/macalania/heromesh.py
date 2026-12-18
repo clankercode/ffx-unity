@@ -197,6 +197,117 @@ def value_noise_1d(rng_seed):
     return f
 
 
+
+def icicle(bm, colours, rng, root, length, radius, sides, lean, lift):
+    """One icicle hanging from root (Blender metres): a slightly elliptic, twisting cone with a flared root, frozen drip
+    rings, a gentle kink and a rounded point. lift: how much of the root ring is buried in its root's ice skin (metres)."""
+    L, R = length, radius
+    rings = max(5, min(16, int(round(L / 0.11)) + 4))
+    ell = rng.uniform(0.0, 0.2)
+    rot0 = rng.uniform(0, math.pi)
+    twist = rng.uniform(-0.6, 0.6)
+    ripple = rng.uniform(0.04, 0.11)
+    freq = max(1.0, L / rng.uniform(0.18, 0.32))
+    phase = rng.uniform(0, 2 * math.pi)
+    kink_t = rng.uniform(0.3, 0.8)
+    kink = Vector((rng.gauss(0, 1), rng.gauss(0, 1), 0)) * (0.012 * L)
+    lean_v = Vector((lean[0], lean[1], 0))
+    prev = None
+    ring_verts = []
+    for i in range(rings + 1):
+        t = (i / rings) ** 1.12
+        centre = root + Vector((0, 0, lift - t * (L + lift)))
+        centre += lean_v * (t * t * L) + kink * smoothstep(kink_t - 0.15, kink_t + 0.15, t)
+        r = R * (1.0 - t) ** 0.88 * (1.0 + 0.22 * math.exp(-(t / 0.07) ** 2))
+        r *= 1.0 + ripple * math.sin(2 * math.pi * freq * t + phase) * (1.0 - t) ** 0.6
+        if i == rings:
+            break
+        a0 = rot0 + twist * t
+        ring = []
+        for s in range(sides):
+            a = a0 + 2 * math.pi * s / sides
+            v = bm.verts.new(centre + Vector((math.cos(a) * r * (1 + ell), math.sin(a) * r * (1 - ell), 0)))
+            colours[v] = ("icicle", t, L, R)
+            ring.append(v)
+        ring_verts.append(ring)
+        prev = centre
+    tip_centre = root + Vector((0, 0, -L)) + lean_v * L + kink
+    tip = bm.verts.new(tip_centre + Vector((0, 0, -0.012)))
+    colours[tip] = ("icicle", 1.0, L, R)
+    for a, b in zip(ring_verts, ring_verts[1:]):
+        for s in range(sides):
+            s2 = (s + 1) % sides
+            bm.faces.new((a[s], a[s2], b[s2], b[s]))
+    last = ring_verts[-1]
+    for s in range(sides):
+        bm.faces.new((last[s], last[(s + 1) % sides], tip))
+    top = ring_verts[0]
+    cap = bm.verts.new(root + Vector((0, 0, lift + 0.01)))
+    colours[cap] = ("icicle", 0.0, L, R)
+    for s in range(sides):
+        bm.faces.new((top[(s + 1) % sides], top[s], cap))
+    return prev
+
+
+def icicle_colour(info):
+    """An icicle vertex's (thin, open, glow): thin toward the point and on slim icicles, shut in a little at the root,
+    a little held light at the tips of the long ones. info: ("icicle", t along it 0..1, length, radius) in metres."""
+    _, t, L, R = info
+    thin = clamp01(0.22 + 0.78 * smoothstep(0.08, 0.92, t) + (0.6 - min(R, 0.6)) * 0.25)
+    open_ = 0.5 + 0.5 * smoothstep(0.0, 0.35, t)
+    glow = 0.3 * smoothstep(0.7, 1.0, t) * smoothstep(4.0, 12.0, L)
+    return (thin, open_, glow)
+
+
+def render_preview(meshes, rock_bm, origin, eye, target, fov, path):
+    """Renders the piece (a mesh, or a list of its meshes) over a stand-in for its room's rock (rock_bm, freed here)
+    from a camera at eye looking at target (scene units), vertical field of view fov degrees, at half the game's
+    1861x1024. A look for the author: the engine's own pictures are what count."""
+    mat = bpy.data.materials.new("ice")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = (0.55, 0.68, 0.85, 1)
+    bsdf.inputs["Roughness"].default_value = 0.35
+    for me in meshes if isinstance(meshes, (list, tuple)) else [meshes]:
+        link(bpy.data.objects.new(me.name, me))
+        for p in me.polygons:
+            p.use_smooth = True
+        me.materials.append(mat)
+    rock_me = bpy.data.meshes.new("rock")
+    rock_bm.to_mesh(rock_me)
+    rock_bm.free()
+    link(bpy.data.objects.new("rock", rock_me))
+    rmat = bpy.data.materials.new("rock")
+    rmat.use_nodes = True
+    rmat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (0.08, 0.1, 0.14, 1)
+    rock_me.materials.append(rmat)
+    cam_data = bpy.data.cameras.new("cam")
+    cam_data.sensor_fit = "VERTICAL"
+    cam_data.angle_y = math.radians(fov)
+    cam = link(bpy.data.objects.new("cam", cam_data))
+    e = scene_to_blender(origin, eye)
+    t = scene_to_blender(origin, target)
+    cam.location = e
+    cam.rotation_mode = "QUATERNION"
+    cam.rotation_quaternion = (t - e).to_track_quat("-Z", "Y")
+    scn = bpy.context.scene
+    scn.camera = cam
+    sun = link(bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")))
+    sun.data.energy = 2.5
+    sun.rotation_euler = (math.radians(40), 0, math.radians(-30))
+    scn.world = bpy.data.worlds.new("w")
+    scn.world.use_nodes = True
+    scn.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.35, 0.42, 0.55, 1)
+    scn.render.engine = "CYCLES"
+    scn.cycles.device = "CPU"
+    scn.cycles.samples = 24
+    scn.cycles.use_denoising = False
+    scn.render.resolution_x, scn.render.resolution_y = 1861, 1024
+    scn.render.resolution_percentage = 50
+    scn.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+
+
 def report(piece, path):
     lo, hi = piece.bounds()
     print("hero mesh %s: %d vertices, %d triangles, %d inward faces; Blender bounds %s .. %s -> %s"

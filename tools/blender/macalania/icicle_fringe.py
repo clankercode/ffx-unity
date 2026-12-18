@@ -155,57 +155,6 @@ def bead(bm, colours, rng, centre, nrm_d, nrm_y, R, sink):
     return verts
 
 
-def icicle(bm, colours, rng, root, length, radius, sides, lean, lift):
-    """One icicle hanging from root (Blender metres): a slightly elliptic, twisting cone with a flared root, frozen drip
-    rings, a gentle kink and a rounded point. lift: how much of the root ring is buried in its root's ice skin (metres)."""
-    L, R = length, radius
-    rings = max(5, min(16, int(round(L / 0.11)) + 4))
-    ell = rng.uniform(0.0, 0.2)
-    rot0 = rng.uniform(0, math.pi)
-    twist = rng.uniform(-0.6, 0.6)
-    ripple = rng.uniform(0.04, 0.11)
-    freq = max(1.0, L / rng.uniform(0.18, 0.32))
-    phase = rng.uniform(0, 2 * math.pi)
-    kink_t = rng.uniform(0.3, 0.8)
-    kink = Vector((rng.gauss(0, 1), rng.gauss(0, 1), 0)) * (0.012 * L)
-    lean_v = Vector((lean[0], lean[1], 0))
-    prev = None
-    ring_verts = []
-    for i in range(rings + 1):
-        t = (i / rings) ** 1.12
-        centre = root + Vector((0, 0, lift - t * (L + lift)))
-        centre += lean_v * (t * t * L) + kink * H.smoothstep(kink_t - 0.15, kink_t + 0.15, t)
-        r = R * (1.0 - t) ** 0.88 * (1.0 + 0.22 * math.exp(-(t / 0.07) ** 2))
-        r *= 1.0 + ripple * math.sin(2 * math.pi * freq * t + phase) * (1.0 - t) ** 0.6
-        if i == rings:
-            break
-        a0 = rot0 + twist * t
-        ring = []
-        for s in range(sides):
-            a = a0 + 2 * math.pi * s / sides
-            v = bm.verts.new(centre + Vector((math.cos(a) * r * (1 + ell), math.sin(a) * r * (1 - ell), 0)))
-            colours[v] = ("icicle", t, L, R)
-            ring.append(v)
-        ring_verts.append(ring)
-        prev = centre
-    tip_centre = root + Vector((0, 0, -L)) + lean_v * L + kink
-    tip = bm.verts.new(tip_centre + Vector((0, 0, -0.012)))
-    colours[tip] = ("icicle", 1.0, L, R)
-    for a, b in zip(ring_verts, ring_verts[1:]):
-        for s in range(sides):
-            s2 = (s + 1) % sides
-            bm.faces.new((a[s], a[s2], b[s2], b[s]))
-    last = ring_verts[-1]
-    for s in range(sides):
-        bm.faces.new((last[s], last[(s + 1) % sides], tip))
-    top = ring_verts[0]
-    cap = bm.verts.new(root + Vector((0, 0, lift + 0.01)))
-    colours[cap] = ("icicle", 0.0, L, R)
-    for s in range(sides):
-        bm.faces.new((top[(s + 1) % sides], top[s], cap))
-    return prev
-
-
 def place_icicles(bm, env, colours, rng):
     """The curtains' icicles: spaced along the lip (never two roots closer than their radii allow), the longest near
     each curtain's middle, the many short round it, every tip above the ride's headroom."""
@@ -251,7 +200,7 @@ def place_icicles(bm, env, colours, rng):
             roots.append((root, nrm, R / H.UNITS_PER_METRE))
             sides = 7 if R > 0.75 else 6 if R > 0.45 else 5
             lean = (rng.gauss(0, 0.025), rng.gauss(0, 0.025))
-            icicle(bm, colours, rng, root, L / H.UNITS_PER_METRE, R / H.UNITS_PER_METRE, sides, lean,
+            H.icicle(bm, colours, rng, root, L / H.UNITS_PER_METRE, R / H.UNITS_PER_METRE, sides, lean,
                    lift=0.03 + R / H.UNITS_PER_METRE * 0.4)
             made += 1
             count += 1
@@ -261,11 +210,7 @@ def place_icicles(bm, env, colours, rng):
 def colour_for(info):
     kind = info[0]
     if kind == "icicle":
-        _, t, L, R = info
-        thin = H.clamp01(0.22 + 0.78 * H.smoothstep(0.08, 0.92, t) + (0.6 - min(R, 0.6)) * 0.25)
-        open_ = 0.5 + 0.5 * H.smoothstep(0.0, 0.35, t)
-        glow = 0.3 * H.smoothstep(0.7, 1.0, t) * H.smoothstep(4.0, 12.0, L)
-        return (thin, open_, glow)
+        return H.icicle_colour(info)
     if kind == "bead":
         _, out, R = info
         # thin glassy ice on the outer skin, a little deeper where it meets the rock; open to the light below
@@ -305,17 +250,7 @@ def build(seed, glaze=True):
 
 
 def preview(me, path, eye, target, fov):
-    import bpy
-    ob = H.link(bpy.data.objects.new(NAME, me))
-    for p in me.polygons:
-        p.use_smooth = True
-    mat = bpy.data.materials.new("ice")
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (0.55, 0.68, 0.85, 1)
-    bsdf.inputs["Roughness"].default_value = 0.35
-    me.materials.append(mat)
-    # a stand-in for the rock (from LIP's own numbers): a dark slab along the nose and its lower face
+    """A quick Cycles look at the piece from the game camera, over a stand-in for the rock built from LIP's numbers."""
     bm = bmesh.new()
     rows = []
     for row in LIP:
@@ -326,39 +261,7 @@ def preview(me, path, eye, target, fov):
     for a, b in zip(rows, rows[1:]):
         for k in range(len(a) - 1):
             bm.faces.new((a[k], a[k + 1], b[k + 1], b[k]))
-    rock_me = bpy.data.meshes.new("rock")
-    bm.to_mesh(rock_me)
-    bm.free()
-    rock = H.link(bpy.data.objects.new("rock", rock_me))
-    rmat = bpy.data.materials.new("rock")
-    rmat.use_nodes = True
-    rmat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (0.08, 0.1, 0.14, 1)
-    rock_me.materials.append(rmat)
-    cam_data = bpy.data.cameras.new("cam")
-    cam_data.sensor_fit = "VERTICAL"
-    cam_data.angle_y = math.radians(fov)
-    cam = H.link(bpy.data.objects.new("cam", cam_data))
-    e = H.scene_to_blender(ORIGIN, eye)
-    t = H.scene_to_blender(ORIGIN, target)
-    cam.location = e
-    cam.rotation_mode = "QUATERNION"
-    cam.rotation_quaternion = (t - e).to_track_quat("-Z", "Y")
-    scn = bpy.context.scene
-    scn.camera = cam
-    sun = H.link(bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")))
-    sun.data.energy = 2.5
-    sun.rotation_euler = (math.radians(40), 0, math.radians(-30))
-    scn.world = bpy.data.worlds.new("w")
-    scn.world.use_nodes = True
-    scn.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.35, 0.42, 0.55, 1)
-    scn.render.engine = "CYCLES"
-    scn.cycles.device = "CPU"
-    scn.cycles.samples = 24
-    scn.cycles.use_denoising = False
-    scn.render.resolution_x, scn.render.resolution_y = 1861, 1024
-    scn.render.resolution_percentage = 50
-    scn.render.filepath = path
-    bpy.ops.render.render(write_still=True)
+    H.render_preview(me, bm, ORIGIN, eye, target, fov, path)
 
 
 def main():
