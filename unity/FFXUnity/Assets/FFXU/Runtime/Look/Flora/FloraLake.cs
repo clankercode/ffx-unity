@@ -82,11 +82,14 @@ namespace FFXU.Runtime.Looks.Flora
         public static bool IsCool(in FoliageMeasures m) => m.TextureMeasured && m.MeanB > m.MeanR + .01f && m.MeanB >= m.MeanG - .02f;
 
         /// <summary>
-        /// Whether the lake's own level ice (deep cracks seen down into it): ice or crystal ground whose texture is the
-        /// lake's saturated blue. Snowy ground, mounds, walls and blocks keep the sheen, sparkle and wind but no cracks.
+        /// Whether a material may carry the lake's deep cracks: cool ice or crystal ground. Which texels get them is the
+        /// shader's call, per texel (the lake's dark saturated blue, level), never the texture's mean: the lake's big
+        /// ground sheets paint snow and ice in one texture, often grey until the game's vertex colour tints them blue,
+        /// so a mean-colour gate left the nearest ice uncracked and cut cracks off at the sheets' seams. Mounds, walls
+        /// and blocks keep the sheen, sparkle and wind but no cracks.
         /// </summary>
         public static bool IsDeepIce(SceneKind kind, in FoliageMeasures m) =>
-            (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m) && m.Saturation >= .18f;
+            (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m);
 
         /// <summary>The lake's strengths for a value of <c>--flora-lake=</c> (deep ice, wind, snow; each 0..2).</summary>
         public static Vector3 ParseStrengths(string? value)
