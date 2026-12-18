@@ -179,6 +179,7 @@ namespace FFXU.Runtime.DebugTools
         private bool _warpBannerVisible;
         private double _warpBannerHideAt;
         private readonly RoomWarpTracker _warpTracker = new RoomWarpTracker();
+        private readonly List<string> _warpAnswers = new List<string>();
         private bool _lastWarpOk;
         private string _lastWarpMessage = "";
         private int _warpFinishedCount;
@@ -280,10 +281,14 @@ namespace FFXU.Runtime.DebugTools
             _previousClaim = PcMenuRouting.EscapeClaimed;
             _claim = () => Open || _previousClaim?.Invoke() == true;
             PcMenuRouting.EscapeClaimed = _claim;
+            // Lane B545, review B545: the jump's answers come through the shared drain, like every caller's, so the
+            // graph takes no other caller's with them; only a jump's own line and refusals reach it.
+            RequestAnswers.Add(OnRequestAnswers, JumpKinds);
         }
 
         private void OnDestroy()
         {
+            RequestAnswers.Remove(OnRequestAnswers);
             if (Instance == this) Instance = null;
             _loadCts?.Cancel();
             _loadCts?.Dispose();
@@ -2744,8 +2749,10 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
-            // Drain any stale request results before queueing this jump.
-            try { _ = game.RequestResults(); } catch (Exception) { }
+            // Lane B545: what is still queued belongs to whoever asked for it (the host's developer save, the
+            // --battle-win shortcut), so it is handed round, not thrown away; this jump's answers count from its ask.
+            try { _ = RequestAnswers.Take(game.RequestResults); } catch (Exception) { }
+            _warpAnswers.Clear();
 
             var snap = host.View.Current;
             int fromMap = snap != null ? snap.World.Map : _currentMap;
@@ -2764,6 +2771,23 @@ namespace FFXU.Runtime.DebugTools
             Debug.Log($"ffx room-warp: requested map {targetMap} ({targetName}, entrance {entrance}) from map {fromMap}");
         }
 
+        /// <summary>Review B545: a map jump's answers — its queued line and every refusal the native gate, target
+        /// check or arming can return — so a pending jump is settled only by its own, never by another kind's.</summary>
+        internal static readonly string[] JumpKinds =
+        {
+            "map jump queued:", "cannot warp", "a room change is already in progress", "a screen fade is in progress",
+            "game has not loaded a field yet", "no active script context", "AtelSetEventJump2 failed:",
+            "the game did not queue the jump", "entrance ", "room ",
+        };
+
+        /// <summary>Lane B545: keeps a read's answers while a jump this graph asked for is on its way; the next
+        /// <see cref="TickWarp"/> goes through them. Another caller's answers reach its own listener the same way.</summary>
+        private void OnRequestAnswers(string[] answers)
+        {
+            if (_warpTracker.Status != RoomWarpStatus.Pending) return;
+            for (int i = 0; i < answers.Length && _warpAnswers.Count < 64; i++) _warpAnswers.Add(answers[i]);
+        }
+
         private void TickWarp()
         {
             var host = GameHost.Instance;
@@ -2776,10 +2800,11 @@ namespace FFXU.Runtime.DebugTools
             string? nativeErr = null;
             try
             {
-                string[] results = host.Game.RequestResults();
-                for (int i = 0; i < results.Length; i++)
+                // Lane B545: the queue is read once a frame for every caller; what the reads brought is this list
+                RequestAnswers.Pump(host.Game.RequestResults, Time.frameCount);
+                for (int i = 0; i < _warpAnswers.Count; i++)
                 {
-                    string r = results[i];
+                    string r = _warpAnswers[i];
                     if (r.StartsWith("err ", StringComparison.Ordinal))
                     {
                         nativeErr = r.Substring(4);
@@ -2790,6 +2815,7 @@ namespace FFXU.Runtime.DebugTools
                 }
             }
             catch (Exception) { }
+            _warpAnswers.Clear();
 
             var snap = host.View.Current;
             var sample = new RoomWarpSample(
@@ -2815,6 +2841,7 @@ namespace FFXU.Runtime.DebugTools
             _lastWarpOk = ok;
             _lastWarpMessage = message;
             _warpFinishedCount++;
+            _warpAnswers.Clear();
             ShowWarpBanner(message, isError: !ok, durationSeconds: ok ? 4.0 : 8.0);
             if (ok) Debug.Log($"ffx room-warp: {message}");
             else Debug.LogError($"ffx room-warp: {message}");

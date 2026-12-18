@@ -16,6 +16,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B539 map-fog-angles: LANDED 8350a02fb (lane 21e6c9df1)
+The room map's fog of war reads right from every angle, for every room. The B501 box (lid + cell walls) is off;
+unexplored geometry is drawn as untextured teal relief under a 34-unit ground mist (3 taps along the view ray), with a
+mint frontier band on the ground in both looks and a rounded reveal in Remastered. Census judges leaks, hidden and
+shape kept per pixel at low/mid/top poses; matrix on x-left 0 leaks, 0 hidden, shapeShare .93-1.00; GPU mean
+-0.025..+0.028 ms. Opus-high lane, Opus-high read-only review: land with follow-ups (5 findings, all fixed by the lane
+in a859e2044). Batch 212 POSTLAND OK. Follow-ups: (a) delete the dead B501 fog-volume code in a later tidy; (b) MapSlab
+has no census branch, so slab-only fog rooms get no census; (c) the Remastered reveal flash (~0.5 s mint band on a
+cell mid-fade) is owner check 492.
+
 ## B538 mod-window-collapse: LANDED 766fce93f (lane d45531fef)
 Collapsing any framed mod window folds it to its title bar (host fix in ModWindows.cs, so all 11 collapsible windows
 in 7 mods); expanded size comes back, a `remember` window keeps its fold with place and size, and a resized,
@@ -70,6 +80,12 @@ Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/res
 bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
 CurrentApi/mod.toml to 51+ when it lands.
 
+## B523 smart-autobattle-2: capture-weapon swap idea (later, low priority)
+Owner (2026-12-17 reports batch): when a fiend still needs capturing, swap in a member with a capture weapon equipped
+so the capture lands. Needs first: the mod API does not expose a reserve member's equipped weapon, so the host would
+have to report it (like the reserve Steal/Mug flags) before a rule can ask. B523's `swap_has:<command>` is the shape
+such a rule would take once the data exists.
+
 ## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
 Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
 all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
@@ -123,6 +139,13 @@ own wait's error, screenshots 0600. 396/396; native 1103/0/4; live x-boss: 20 ro
 pause/step, reads/writes, every refused script refused. Follow-ups: a real x-left run of the client's ssh path; shot
 pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops at ~65 ms; session copies truncate
 arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
+  Lane B545 (lua-eval-followups) closed: paused writes (applied where the game parks, no update), the budget stop
+  (within 5 ms; `over_ms` in the reply; an instruction-limit stop says so), session copies (whole to a 65536-byte cap,
+  a cut marker and a log line), one answer drain for every caller (`RequestAnswers`: the shortcut, the F12 panel,
+  the room graph and the host listen, the self-tests `Take`; a test reads every source file for a caller that reads
+  the queue itself) and the x-left ssh run. Still open: shot pixels unchecked; answers carry no request id, so an
+  "err ..." refusal is taken by every caller that waits; the call's own overhead around the slices (sandbox build, a
+  few milliseconds, more when the garbage collector runs) is outside the budget and shows in `ms`, not `over_ms`.
 
 ## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
 Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the
