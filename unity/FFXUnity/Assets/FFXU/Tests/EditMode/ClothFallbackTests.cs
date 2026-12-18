@@ -180,15 +180,16 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ASlabBoneGetsABoxThatKeepsTheClothOutOfIt()
         {
-            // a slab of body vertices on bone 0: 6 wide (x), 3 tall (y), 1.5 thick (z), under and behind the sheet's pins
+            // a slab of body vertices on bone 0 behind the sheet: 9 wide (x), 7 tall (y), 1 thick (z). It is a slab, not a
+            // tube: its vertices lie far from any one axis (85th percentile 1.69 x the median), so it takes a box.
             var verts = new List<Vector3>();
             var weights = new List<BoneWeight>();
             var body = new List<bool>();
-            for (int ix = 0; ix <= 24; ix++)
-            for (int iy = 0; iy <= 12; iy++)
+            for (int ix = 0; ix <= 36; ix++)
+            for (int iy = 0; iy <= 28; iy++)
             for (int iz = 0; iz <= 4; iz++)
             {
-                verts.Add(new Vector3(-1f + ix * 0.25f, -3f + iy * 0.25f, -0.9f + iz * 0.375f));
+                verts.Add(new Vector3(-1f + ix * 0.25f, -6f + iy * 0.25f, -1.5f + iz * 0.25f));
                 weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
                 body.Add(true);
             }
@@ -198,17 +199,19 @@ namespace FFXU.Tests.EditMode
             var box = fitted.Boxes[0];
             var halves = new[] { box.Half.x, box.Half.y, box.Half.z };
             Array.Sort(halves);
-            Assert.That(halves[2], Is.EqualTo(3f).Within(0.2f), "the box is as wide as the slab");
-            Assert.That(halves[1], Is.EqualTo(1.5f).Within(0.15f), "... as tall");
-            Assert.That(halves[0], Is.EqualTo(0.75f).Within(0.05f), "... and as thick");
+            Assert.That(halves[2], Is.EqualTo(4.5f).Within(0.2f), "the box is as wide as the slab");
+            Assert.That(halves[1], Is.EqualTo(3.5f).Within(0.2f), "... as deep");
+            Assert.That(halves[0], Is.EqualTo(0.5f).Within(0.05f), "... and as thick");
 
-            // the sheet's bind pose sticks out in front of the slab; under gravity it falls down the slab's front face
+            // the sheet's bind pose sticks out in front of the slab (the pins at z 0, the slab's front face at z -0.5);
+            // under gravity it swings down and back against that face
             var t = Sheet(5, 6);
             var st = Rig(t, out var bone, fitted.Capsules, fitted.Boxes);
             Assert.That(st.BoxHalf[0].x, Is.GreaterThan(0f), "the bind pose is clear of the box: it is kept");
             // the same sheet on the same slab with no collider at all (the bug)
             var plain = Rig(t, out var bone2);
             int inside = 0, insidePlain = 0;
+            float deepest = float.MinValue;
             for (int f = 0; f < 240; f++)
             {
                 Vector3 at = new Vector3(0f, 0f, 0.5f * Mathf.Sin(f * 0.1f));
@@ -220,10 +223,16 @@ namespace FFXU.Tests.EditMode
                 {
                     if (t.Pinned[i]) continue;
                     if (Inside(st, i, 0.05f)) inside++;
-                    if (InBox(plain.X[i] - at, box, 0.05f)) insidePlain++;
+                    if (InBox(plain.X[i] - at - box.Center, box, 0.05f)) insidePlain++;
+                    Vector3 d = st.X[i] - st.BoxC[0];
+                    float depth = Mathf.Min(st.BoxH[0].x - Mathf.Abs(Vector3.Dot(d, st.BoxU[0])),
+                        Mathf.Min(st.BoxH[0].y - Mathf.Abs(Vector3.Dot(d, st.BoxV[0])), st.BoxH[0].z - Mathf.Abs(Vector3.Dot(d, st.BoxW[0]))));
+                    deepest = Mathf.Max(deepest, depth);
                 }
             }
-            TestContext.WriteLine($"free slots inside the slab over 240 frames: with the box {inside}, without a collider {insidePlain}");
+            TestContext.WriteLine($"box centre {box.Center}, axes {box.U} {box.V} {box.W}, halves {box.Half}");
+            TestContext.WriteLine($"free slots inside the slab over 240 frames: with the box {inside}, without a collider {insidePlain}; "
+                + $"the deepest a free slot with the box gets is {deepest:F3} inside it");
             Assert.AreEqual(0, inside, "the cloth stays out of the slab");
             Assert.That(insidePlain, Is.GreaterThan(0), "without a collider the cloth sinks into the slab");
         }
