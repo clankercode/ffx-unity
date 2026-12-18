@@ -16,6 +16,32 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B553 auto-run-after-battle: LANDED ae900e303 (lane 3c251dcc2)
+Auto-run Until pauses for a battle and its results page and resumes after, instead of ending. muse-ember lane, glm54
+medium review: land with follow-ups, 10 fix/test commits (one rule SceneHold.BattleResultsOpen for every caller, so a
+battle that gives nothing no longer reads as a menu; the driver stands still on any results page and off field rooms;
+one menu rule for tick and read; pause/resume/end logged with reasons, 0 B; toast "<mod>: auto-run: <why>"; the
+"Stopped: room change" still was the save's own room_enter at load). 603/600/0/3; x-left devsave 64 skip on PASS (3
+battles, 3 resumed, 0 restarts); skip off holds paused on the page. Batch 221 POSTLAND OK. Owner check 500. Follow-ups:
+(a) the one-update seam between the battle flag falling and the results opening (pause while the level is not a field
+room?); (b) a message on that update would end as "cutscene"; (c) no live self-test leg for the waited-for page (tap
+Confirm); (d) a chest's exchange within 900 updates of a battle reads as its tail (needs the game's chest flag, B461);
+(e) 220 "input held/let go" log lines a run; (f) ModRuntime.Read has no snapshot test; (g) not live: walk-on leg, a lost
+battle, an escape, a chest's exchange.
+
+## B543 flakes-244: LANDED 5927c9ebe (lane 2308f4c98)
+The release flakes of build 244: the LeastBytes judge holds off automatic collections while a window is open and asks
+again (at most 3 times) for a window a collection ran in; Garbage.AliveAfter runs bounded rounds; save-editor and
+curator self-tests run under SelfTestSteps (one FAIL line and exit 1 on a throw, timeout, end without verdict, throwing
+fail callback or inactive host); a half-built read is "not yet" within 3-5 s, then a FAIL with its reason. glm54 lane,
+muse-ember high review: land with follow-ups, 2 fixes (edaeb324c atomic floored hold, planted one-byte test, census
+widened to Runtime/SelfTests; 2c588fa5a Hold back to a struct: a class put +1 block in every sampler window).
+650/649/0/1, full EditMode 6739/6689/0/50, x-boss save-editor-attributes PASS. Batch 221 POSTLAND OK. No owner check.
+Follow-ups: (a) a harsher neighbour loop still goes red ~1/20000; (b) explicit GC.Collect under the hold unverified;
+(c) 131 other self-tests still run their own coroutine; (d) no warm-up exemption for first cold LeastBytes windows
+elsewhere; (e) B523WorstProfileOnABigBattleStaysWithinBudgetAndIsFast is a wall-clock budget (41 ms alone, 128-134 ms
+loaded vs 50): both reviews saw it fail under load.
+
 ## B555 cactuar-autosave: LANDED 891b202c9 (lane 215df8ae0)
 The autosave indicator shows an original chibi cactuar (drawn in code, Sprint look) in bika rooms and the chocobo
 everywhere else: same window, fade and 15 fps clock, sheet built once on a worker, no per-frame work, scales with the

@@ -296,6 +296,22 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   checked, rooms affected before and after). If the general fix is too big for your lane, fix what you can, say so
   in REPORT.md, and name the general fix as a follow-up. A slider whose change rescales the layout it sits in applies
   on release, never while the pointer is held (lane B395): a mid-drag relayout moves the track from under the pointer.
+- **A self-test ends in its verdict line, never in a silent wait** (lane B543, 2026-12-18). Unity
+  stops a coroutine that throws without a word: release 244's save-editor check read an empty object
+  after its "forget" edit, threw, and waited out the run's 300 s limit with no FAIL line (245 again).
+  Start a self-test's steps with `SelfTestSteps.Start(this, Run(host), seconds, fail)` and start no
+  coroutine of your own: a throw is a FAIL line at once, with where it was thrown, and so is a wait
+  that uses up the run's time. A read a step walks may not be there yet: a section that answers
+  nothing is "not yet", never an empty object. Ask again within a bound (`SaveEditorRead.Reading`)
+  and put `SaveEditorRead.Why(host)` in the FAIL detail. `SaveEditorSelfTestRules` reads the sources.
+- **A test that flakes under load is fixed at its cause, never retried** (lane B543). Reproduce it
+  under load first and note the red rate before and after in REPORT.md. Load is a CPU-burn loop of
+  your own, by exact PID, only while your run's editor is actually running: in the Unity queue it
+  loads every other lane's run. Start and stop it in the script around the run (a trap on exit) and
+  never while it waits for the lock. A zero-allocation window that came at a collection is no
+  measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
+  such a window. A "nothing is kept alive" check collects a few times before it judges
+  (`Garbage.AliveAfter`).
 
 ## Definition of done (a lane's deliverable)
 
