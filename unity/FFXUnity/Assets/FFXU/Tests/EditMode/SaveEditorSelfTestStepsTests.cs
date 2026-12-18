@@ -4,6 +4,9 @@ using System.Collections;
 using System.Collections.Generic;
 using FFXU.Runtime;
 using NUnit.Framework;
+using System.Text.RegularExpressions;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests
 {
@@ -138,5 +141,37 @@ namespace FFXU.Tests
             Assert.That(where, Does.StartWith("at FFXU.Tests.SaveEditorSelfTestStepsTests."), where);
             Assert.That(SelfTestSteps.Where(new Exception("no trace yet")), Is.EqualTo(""), "nothing to name");
         }
+        [TearDown]
+        public void TheRunEndsAsInAPlayerAgain() => SelfTestSteps.Quit = SelfTestExit.Quit;
+
+        [Test]
+        public void AFailCallbackThatWorksEndsTheRunItself()
+        {
+            int quits = 0;
+            SelfTestSteps.Quit = code => quits += code;
+            string said = null;
+            var verdict = new SelfTestSteps.Verdict(detail => said = detail);
+            verdict.Fail("why");
+            Assert.That(said, Is.EqualTo("why"));
+            Assert.That(quits, Is.EqualTo(0), "the callback's own Finish quits: nothing from here");
+            verdict.Fail("later");
+            Assert.That(said, Is.EqualTo("why"), "one verdict a run");
+        }
+
+        [Test]
+        public void AFailCallbackThatThrowsStillWritesTheFailLineAndEndsTheRun()
+        {
+            int quits = 0;
+            SelfTestSteps.Quit = code => quits += code;
+            int calls = 0;
+            var verdict = new SelfTestSteps.Verdict(_ => { calls++; throw new InvalidOperationException("callback"); });
+            LogAssert.Expect(LogType.Error, new Regex(@"^ffx self-test: FAIL \(a step threw boom\) -- its fail "
+                + @"callback threw InvalidOperationException: callback -- at FFXU\.Tests\."));
+            Assert.That(() => verdict.Fail("a step threw boom"), Throws.Nothing);
+            Assert.That(calls, Is.EqualTo(1), "the callback had its one chance");
+            Assert.That(quits, Is.EqualTo(1), "the player quits with FAIL's code");
+            Assert.That(verdict.Done, Is.True);
+        }
+
     }
 }
