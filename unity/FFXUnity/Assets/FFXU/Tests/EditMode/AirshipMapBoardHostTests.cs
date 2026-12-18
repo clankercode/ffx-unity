@@ -129,6 +129,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void NoNativeReadWhileTheScreenIsShut()
+        {
+            // Review: FactsOf read the game (a native call) on every frame on map 382, even with its list shut,
+            // where no read can be used. The read is taken only while the list is shown (and not asking).
+            int reads = 0;
+            NavMapRead Counting() { reads++; return Live(); }
+            var shut = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom), Counting);
+            Assert.That(shut.Read.Active, Is.False);
+            Assert.That(reads, Is.Zero, "no read while the game's list is shut");
+            AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11), Counting);
+            Assert.That(reads, Is.EqualTo(1), "one read with the list shown");
+            AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11, 29), Counting);
+            Assert.That(reads, Is.EqualTo(1), "no read while the question is up");
+        }
+
+        [Test]
         public void WhileTheGameAsksTheReadIsNotTheList()
         {
             // Live (live-chain-6): with the question (layer 29) up, B400's record reads row 0 of last row 1, the script's
