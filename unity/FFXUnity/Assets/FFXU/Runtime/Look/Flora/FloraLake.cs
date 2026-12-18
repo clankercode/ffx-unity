@@ -15,6 +15,7 @@ namespace FFXU.Runtime.Looks.Flora
     internal sealed class FloraLake : IDisposable
     {
         private static readonly int ParamsId = Shader.PropertyToID("_FloraLakeParams");
+        private static readonly int ViewId = Shader.PropertyToID("_FloraLakeView");
         internal static readonly int MatId = Shader.PropertyToID("_FloraLakeMat");
 
         /// <summary>A frozen lake has at least this much level ice (triangles of <see cref="SceneKind.GroundIce"/>).</summary>
@@ -96,8 +97,14 @@ namespace FFXU.Runtime.Looks.Flora
             return Vector3.one;
         }
 
+        /// <summary>Whether a value of <c>--flora-lake=</c> asks for the mask view (red ice, green snow, blue deep cracks).</summary>
+        public static bool IsMaskView(string? value) => string.Equals((value ?? "").Trim(), "masks", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>The strengths this run draws (<c>--flora-lake=subtle|strong|ice|wind|snow|a,b,c</c>; default 1, 1, 1).</summary>
         internal static Vector3 Strengths = ParseStrengths(GameSettings.Arg("flora-lake"));
+
+        /// <summary>This run draws the masks instead of the look (<c>--flora-lake=masks</c>, for the census pictures).</summary>
+        internal static bool MaskView = IsMaskView(GameSettings.Arg("flora-lake"));
 
         public Material? CreateCopy(Material classic, int triangles, bool deepIce)
         {
@@ -121,6 +128,7 @@ namespace FFXU.Runtime.Looks.Flora
             float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
             var s = Strengths;
             Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
+            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, 0f, 0f, 0f));
         }
 
         public void Clear()

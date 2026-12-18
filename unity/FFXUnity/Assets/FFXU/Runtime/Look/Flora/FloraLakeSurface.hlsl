@@ -14,10 +14,12 @@ float4 _FloraLakeParams;
 // per material: x 1 on the level lake ice (deep cracks), 0 on banks, mounds and walls; yzw unused (the crack
 // network is one world-space field for the whole room, so it runs on across material and mesh seams)
 float4 _FloraLakeMat;
+// x: 1 draws the masks instead of the look (--flora-lake=masks: red ice, green snow, blue deep cracks); yzw unused
+float4 _FloraLakeView;
 
 // world units (10 = 1 m)
-#define LAKE_CELL 115.0
-#define LAKE_PLATE 30.0
+#define LAKE_CELL 80.0
+#define LAKE_PLATE 26.0
 
 float LakeHash21(float2 p)
 {
@@ -40,6 +42,11 @@ float LakeNoise(float2 p)
     float a = LakeHash21(i), b = LakeHash21(i + float2(1, 0));
     float c = LakeHash21(i + float2(0, 1)), d = LakeHash21(i + float2(1, 1));
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float2 LakeNoise2(float2 p)
+{
+    return float2(LakeNoise(p), LakeNoise(p + float2(31.7, 17.3)));
 }
 
 // Value noise repeating every `period` cells in x: patterns moving along x wrap with the 1024 s wind clock.
@@ -98,12 +105,14 @@ LakeEdgeHit LakeEdge(float2 q, float keep)
     return h;
 }
 
-// Cracks wander and are jagged at foot scale, not grid-straight.
+// Cracks wander, kink and are jagged at hand scale, never grid-straight or smoothly curved: three octaves of
+// value-noise warp (about 9 m wander, 1 m kinks, 18 cm jags).
 float2 LakeWarp(float2 w)
 {
-    float2 s = float2(sin(w.y * .021 + sin(w.x * .013) * 1.7), sin(w.x * .019 + sin(w.y * .017) * 1.9)) * 17;
-    s += float2(sin(w.y * .23 + w.x * .07), sin(w.x * .21 - w.y * .05)) * 1.4;
-    return w + s;
+    w += (LakeNoise2(w * .011) - .5) * 40;
+    w += (LakeNoise2(w * .09 + 7.1) - .5) * 4;
+    w += (LakeNoise2(w * .55 + 3.3) - .5) * .5;
+    return w;
 }
 
 // A fracture plane seen through the ice: where the refracted view ray (`rd`, per world unit along the ray; `down`
@@ -134,12 +143,13 @@ float4 LakeFrag(Varyings v) : SV_Target
     float4 colour = Frag(v);
     float master = _FloraLakeParams.x;
     if (master <= .001) return colour;
+    bool masks = _FloraLakeView.x > .5;
 
     // fog: far fogged ground keeps the game's colour
     float depth = -TransformWorldToView(v.world).z;
     float fogT = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, .01));
     float fogVis = 1.0 - min(pow(fogT, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
-    if (fogVis <= .02) return colour;
+    if (fogVis <= .02 && !masks) return colour;
 
     // what the texel is, from the game's own colour (texture, material colour and baked light; no shadow, no fog)
     float2 uv = v.uv.xy;
@@ -151,12 +161,25 @@ float4 LakeFrag(Varyings v) : SV_Target
     float sat = (cMax - cMin) / max(cMax, 1e-3);
     float luma = dot(lit, float3(.299, .587, .114));
     float cool = smoothstep(-.02, .06, lit.b - lit.r); // blue and lilac only: never soil, roots or wood
-    float iceW = smoothstep(.26, .44, sat) * (1 - smoothstep(.50, .70, luma)) * cool;
-    float snowW = smoothstep(.46, .66, luma) * (1 - smoothstep(.44, .64, sat)) * cool;
+    // the lake's ice is its dark, saturated blue; snow and the banks are the lighter, greyer lilac and white
+    // (measured on Classic frames of maca00-04: ice luma .1-.3 at saturation .55-.9, snow luma .3-.8 under .55)
+    float iceW = smoothstep(.50, .66, sat) * (1 - smoothstep(.30, .46, luma)) * cool;
+    float snowW = smoothstep(.26, .42, luma) * (1 - smoothstep(.56, .70, sat)) * cool;
+
+    float3 N = normalize(v.normal);
+    // level ground (the lake, the drifts' tops); walls and steep banks 0. Every term below that needs a surface
+    // direction uses the ice's up, never the mesh's facets, so flat-shaded banks keep one smooth tone.
+    float level = smoothstep(.6, .95, N.y);
+    UNITY_BRANCH
+    if (masks)
+    {
+        // --flora-lake=masks: red the ice, green the snow, blue where deep cracks go (the census pictures)
+        float3 m = saturate(float3(iceW, snowW, iceW * level * _FloraLakeMat.x) * .85 + luma * .15);
+        return float4(_ffx_linear_out > .5 ? SRGBToLinear(m) : m, colour.a);
+    }
     if (iceW + snowW <= .01) return colour;
 
     float3 base = _ffx_linear_out > .5 ? LinearToSRGB(colour.rgb) : colour.rgb;
-    float3 N = normalize(v.normal);
     float3 cam = GetCameraPositionWS();
     float3 V = normalize(cam - v.world);
     float3 L = normalize(_FoliageLight.xyz);
@@ -167,10 +190,10 @@ float4 LakeFrag(Varyings v) : SV_Target
 #endif
     float2 xz = v.world.xz;
     float px = max(length(ddx(v.world)), length(ddy(v.world))); // the pixel's size on the ground (world units)
-    float level = smoothstep(.55, .85, N.y);
     float bright = saturate(luma * 1.5 + .2);                     // the room's light on this texel
     float3 sky = lerp(float3(.82, .87, .98), saturate(Curve(_ffx_fog_colour * _ffx_colour_scale)), .3);
     float fade = fogVis * master;
+    float3 up = float3(0, 1, 0);
     float3 result = base;
 
     // ---- deep ice ------------------------------------------------------------------------------------------------
@@ -180,24 +203,30 @@ float4 LakeFrag(Varyings v) : SV_Target
     UNITY_BRANCH
     if (deepK * deepS > .005)
     {
-        float3 rd = refract(-V, N, 1 / 1.31);
-        float down = max(-dot(rd, N), .18);
+        float3 rd = refract(-V, up, 1 / 1.31);
+        float down = max(-rd.y, .18);
         float2 wq = LakeWarp(xz);
+        float farF = 1 - smoothstep(300, 900, depth);   // far cracks thin to a faint trace
+        float near = 1 - smoothstep(180, 420, depth);
 
-        // the big fracture planes: a thin bright line on top, the plane seen below it
+        // the big fracture planes: a thin bright hairline on top and the plane glowing faintly just under it
         LakeEdgeHit big = LakeEdge(wq / LAKE_CELL, .62);
-        float runs = smoothstep(.30, .58, LakeNoise(xz * .0095 + 5.1));
-        float onBig = big.on * runs;
+        float runs = smoothstep(.30, .58, LakeNoise(xz * .011 + 5.1));
+        float2 t = float2(-big.n.y, big.n.x);
+        float alongBig = dot(wq, t);
+        // brighter and fainter stretches along a crack, with short gaps (cracks never read as painted lines)
+        float vary = smoothstep(.18, .62, LakeNoise(float2(alongBig * .045, big.cell * 37)));
+        float onBig = big.on * runs * vary;
         float dBig = abs(big.s) * LAKE_CELL;
-        float lineW = max(.45, px * 1.1);
-        float crack = onBig * (1 - smoothstep(lineW * .3, lineW, dBig)) * saturate(.45 / lineW * 1.6);
-        float curtain = onBig * LakeCurtain(big, rd, down, LAKE_CELL, 38, 15);
-        // the curtain's folds: brighter and darker sheets down the plane
-        float folds = LakeNoise(float2(dot(wq, float2(-big.n.y, big.n.x)) * .045, dBig * .06) + big.cell * 13);
-        curtain *= .55 + .9 * folds;
+        float lineW = max(.16, px * .7);
+        float core = (1 - smoothstep(0, lineW, dBig)) * saturate(.16 / lineW * 1.4);
+        float glow = exp(-dBig / (1.2 + px * 1.5)) * .22;
+        float crack = onBig * (core + glow) * (.45 + .55 * farF);
+        float curtain = onBig * LakeCurtain(big, rd, down, LAKE_CELL, 9, 3.5) * (1 - smoothstep(120, 360, depth));
+        float folds = LakeNoise(float2(alongBig * .08, dBig * .25) + big.cell * 13);
+        curtain *= .45 + .9 * folds;
 
         // the smaller plates: hairline cracks with a shallow plane, each plate a touch lighter or darker
-        float near = 1 - smoothstep(180, 420, depth);
         float plate = 0, plateCurtain = 0, plateTone = 0, feather = 0;
         UNITY_BRANCH
         if (near > .01)
@@ -205,64 +234,69 @@ float4 LakeFrag(Varyings v) : SV_Target
             LakeEdgeHit small = LakeEdge(wq / LAKE_PLATE + 17.3, .42);
             float onSmall = small.on * smoothstep(.25, .6, LakeNoise(xz * .03 + 9.7));
             float dSmall = abs(small.s) * LAKE_PLATE;
-            float hairW = max(.28, px * 1.1);
-            plate = onSmall * (1 - smoothstep(hairW * .3, hairW, dSmall)) * saturate(.28 / hairW * 1.6) * near;
-            plateCurtain = onSmall * LakeCurtain(small, rd, down, LAKE_PLATE, 9, 4) * near;
+            float hairW = max(.1, px * .6);
+            plate = onSmall * (1 - smoothstep(0, hairW, dSmall)) * saturate(.1 / hairW * 1.4) * near;
+            plateCurtain = onSmall * LakeCurtain(small, rd, down, LAKE_PLATE, 4, 1.5) * near;
             plateTone = (small.cell - .5) * near;
 
-            // frost feathering along the big cracks: short fronds across the crack
-            float2 t = float2(-big.n.y, big.n.x);
-            float fr = LakeNoise(float2(dot(wq, t) * .6, dBig * .11 + big.cell * 31));
-            float featherW = 6.5;
-            float closeTo = 1 - smoothstep(.0, featherW, dBig);
-            feather = onBig * smoothstep(.48, .78, fr) * closeTo * closeTo * near * (1 - smoothstep(.7, 1.6, px));
+            // frost feathering along the big cracks: short fronds across the crack, thinning out from it
+            float fr = LakeNoise(float2(alongBig * 1.1, dBig * .35 + big.cell * 31));
+            float closeTo = 1 - smoothstep(0, 4.5, dBig);
+            feather = onBig * smoothstep(.55, .82, fr) * closeTo * closeTo * near * (1 - smoothstep(.6, 1.4, px));
         }
 
         // deep mottling: soft light and dark under the surface, sliding with the view (reads as depth)
-        float3 deepAt = v.world + rd * (34 / down);
-        float mottle = LakeNoise(deepAt.xz * .011 + 2.3) - .5;
+        float3 deepAt = v.world + rd * (30 / down);
+        float mottle = LakeNoise(deepAt.xz * .012 + 2.3) - .5;
 
-        float3 ice = base * (1 + mottle * .16 + plateTone * .07);
-        float3 teal = float3(.60, .94, .96);
-        float3 curtainCol = ice * float3(.86, 1.12, 1.12) + teal * (.16 + .2 * bright);
-        ice = lerp(ice, curtainCol, saturate((curtain * .8 + plateCurtain * .35) * deepS));
-        float3 lineCol = lerp(sky, float3(1, 1, 1), .45) * (.6 + .4 * bright);
-        ice = lerp(ice, lineCol, saturate((crack * .92 + plate * .45) * deepS));
-        ice = lerp(ice, lineCol, saturate(feather * .5 * deepS));
+        float3 ice = base * (1 + mottle * .14 + plateTone * .06);
+        float3 teal = float3(.55, .92, .95);
+        float3 curtainCol = base * float3(.94, 1.06, 1.09) + teal * (.05 + .07 * bright);
+        ice = lerp(ice, curtainCol, saturate((curtain * .7 + plateCurtain * .3) * deepS));
+        float3 lineCol = lerp(sky, float3(.92, .97, 1), .5) * (.55 + .4 * bright);
+        ice = lerp(ice, lineCol, saturate((crack * .8 + plate * .35 + feather * .3) * deepS));
         result = lerp(result, ice, deepK);
     }
 
-    // ---- the ice's sky sheen (every ice texel, level or not) ---------------------------------------------------------
+    // ---- the ice's sky sheen: level ice, by the ice's up with a slow swell (never the mesh's facets) -----------------
+    float sheenK = iceK * level;
     UNITY_BRANCH
-    if (iceK > .005)
+    if (sheenK > .005)
     {
-        float3 Nb = normalize(N + float3(sin(xz.x * .07 + sin(xz.y * .05) * 2), 0, sin(xz.y * .06 + sin(xz.x * .045) * 2)) * .03);
-        float fres = pow(1 - saturate(dot(Nb, V)), 4);
-        float spec = pow(saturate(dot(Nb, normalize(L + V))), 140) * sun * _FoliageLight.w;
-        result += (sky * fres * .34 * bright + spec * .55 * sky) * iceK * saturate(_FloraLakeParams.y);
+        float3 Nb = normalize(up + float3(sin(xz.x * .07 + sin(xz.y * .05) * 2), 0, sin(xz.y * .06 + sin(xz.x * .045) * 2)) * .025);
+        float fres = pow(1 - saturate(dot(Nb, V)), 5);
+        float spec = pow(saturate(dot(Nb, normalize(L + V))), 160) * sun * _FoliageLight.w;
+        result += (sky * fres * .26 * bright + spec * .35 * sky) * sheenK * min(deepS, 1.5);
     }
 
-    // ---- snow ------------------------------------------------------------------------------------------------------
+    // ---- snow: ripples, fine grain, a cold lift in the shade and sparkle, each relative to the painted colour ------
     float snowK = snowW * fade * _FloraLakeParams.w;
     float2 wdir = _FoliageWind.xy;
     UNITY_BRANCH
     if (snowK > .005)
     {
         float3 snow = result;
-        // wind ripples (sastrugi): crests across the wind, a relative light so the painted brightness stays
-        float along = dot(xz, wdir);
-        float phase = along * 1.7 + LakeNoise(xz * .05) * 7;
-        float amp = .32 * smoothstep(.3, .75, LakeNoise(xz * .021 + 3.3)) * (1 - smoothstep(.5, 1.2, px));
-        float3 Nr = normalize(N - float3(wdir.x, 0, wdir.y) * cos(phase) * amp);
-        float ndl = max(dot(N, L), .15);
-        float ratio = clamp(max(dot(Nr, L), .02) / ndl, .78, 1.22);
-        snow *= lerp(1, ratio, .5 + .5 * sun);
-        // the cold lift: snow in shade or turned from the light scatters blue
-        float away = 1 - saturate(dot(N, L) * sun);
-        snow += float3(.020, .034, .062) * away * (.6 + .4 * bright);
-        // fine sparkle: a few grains catch the light (one plane per surface, by its facing)
+        float fine = 1 - smoothstep(.35, 1.1, px);   // fine detail only where a pixel is small enough to hold it
+        // the surface's own plane (by its facing) for grain and sparkle, so walls never get stretched streaks
         float3 an = abs(N);
-        float2 sp = an.y >= max(an.x, an.z) ? v.world.xz : (an.x > an.z ? v.world.zy : v.world.xy);
+        bool onFlat = an.y >= max(an.x, an.z);
+        float2 sp = onFlat ? v.world.xz : (an.x > an.z ? v.world.zy : v.world.xy);
+        float2 Lp = onFlat ? L.xz : (an.x > an.z ? L.zy : L.xy);
+        // wind ripples (sastrugi): sharp crests across the wind on the drifts' tops, scoured in patches
+        float along = dot(xz, wdir);
+        float phase = along * .9 + LakeNoise(xz * .045) * 6;
+        float crest = pow(.5 + .5 * sin(phase), 3) - .25;
+        float scour = smoothstep(.35, .75, LakeNoise(xz * .018 + 3.3));
+        snow *= 1 + crest * .16 * scour * level * fine;
+        // detail normal: a fine snow grain lit across the sun's direction on the ground
+        float2 g = sp * .7;
+        float h0 = LakeNoise(g), hx = LakeNoise(g + float2(.35, 0)), hz = LakeNoise(g + float2(0, .35));
+        float2 Lg = Lp / max(length(Lp), 1e-3);
+        snow *= 1 + dot(float2(hx - h0, hz - h0), Lg) * .3 * fine * sun;
+        // the cold lift: snow in shade scatters blue (by the painted shade and the shadow map, never per facet)
+        float shade = (1 - smoothstep(.32, .64, luma)) * .6 + (1 - sun) * .4;
+        snow += float3(.016, .028, .052) * shade;
+        // fine sparkle: a few grains catch the light (one plane per surface, by its facing)
         float grain = .85;
         float2 cg = sp / grain, ci = floor(cg), cf = cg - ci;
         float2 h2 = LakeHash22(ci + 3.7);
@@ -271,12 +305,12 @@ float4 LakeFrag(Varyings v) : SV_Target
         float3 facet = normalize(N + (float3(h2.x, frac(h2.y * 7.1), h2.y) - .5) * 1.5);
         float glint = pow(saturate(dot(facet, normalize(L + V))), 48) * rare * dotMask;
         glint *= (1 - smoothstep(grain * .22, grain * .55, px)) * sun * _FoliageLight.w;
-        snow += glint * 1.6 * lerp(float3(1, 1, 1), float3(.85, .95, 1.1), h2.x);
+        snow += glint * 1.4 * lerp(float3(1, 1, 1), float3(.85, .95, 1.1), h2.x);
         result = lerp(result, snow, saturate(snowK));
     }
 
-    // ---- wind: snow snaking low over the ground in gusts, a light streaky haze far off -----------------------------
-    float windK = (iceW + snowW * .55) * fade * _FloraLakeParams.z * (.35 + .65 * level);
+    // ---- wind: snow snaking low over level ground in gusts, a light streaky haze far off ----------------------------
+    float windK = (iceW + snowW * .7) * fade * _FloraLakeParams.z;
     UNITY_BRANCH
     if (windK > .005)
     {
@@ -285,7 +319,8 @@ float4 LakeFrag(Varyings v) : SV_Target
         float t = _FoliageWind.w;
         float gust = FoliageGustValue(v.world);
         // meandering lanes across the wind; each lane runs in segments downwind (64 cells of 22 units repeat, and
-        // the clock's 1024 s moves 24 of those periods, so the wrap is seamless)
+        // the clock's 1024 s moves 24 of those periods, so the wrap is seamless). Level ground only: on a wall a
+        // lane would stand up as a bar.
         float cm = c + sin(a * .017 + sin(c * .009) * 2.3) * 10 + sin(a * .043 - t * (192 * FOLIAGE_W)) * 3;
         float laneSize = 12;
         float lane = cm / laneSize;
@@ -302,12 +337,13 @@ float4 LakeFrag(Varyings v) : SV_Target
         float dust = (1 - smoothstep(0, laneSize * .35, abs(lf - (lh - .5) * .5) * laneSize)) * seg * smoothstep(.3, .85, gust);
         float near = 1 - smoothstep(380, 900, depth);
         float3 snowCol = lerp(sky, float3(1, 1, 1), .55) * (.62 + .38 * bright);
-        result = lerp(result, snowCol, saturate((snake * .6 + dust * .1) * near * windK));
+        result = lerp(result, snowCol, saturate((snake * .55 + dust * .08) * near * windK * level));
 
-        // far off: blowing snow as a thin streaky haze, drifting downwind (16 cells of 160 units, 4 periods a clock)
+        // far off: blowing snow as a thin streaky haze, drifting downwind (16 cells of 160 units, 4 periods a clock);
+        // streaks on the ground, an even veil on walls
         float hz = LakeNoiseX(float2(a / 160 - t * (4.0 * 16.0 / 1024.0), c / 55), 16);
-        float haze = smoothstep(140, 700, depth) * smoothstep(.25, .85, hz) * (.55 + .45 * gust);
-        result = lerp(result, sky, saturate(haze * .2 * windK));
+        float haze = smoothstep(140, 700, depth) * lerp(.55, smoothstep(.25, .85, hz), level) * (.55 + .45 * gust);
+        result = lerp(result, sky, saturate(haze * .18 * windK));
     }
 
     result = saturate(result);
