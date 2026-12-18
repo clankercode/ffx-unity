@@ -100,6 +100,7 @@ RIM_V = 61.0          # v (the surface's own height coordinate) where the face m
 LEDGES = (51.0, 41.5, 33.0)
 SINK = 0.45           # how far the piece's edge dives into the rock, so no edge of it ever shows
 EDGE = 0.22           # the least thickness of ice that shows: a film edge, never a smear that flickers with the rock
+SPECK = 12            # a part of the sheet with fewer cells than this is dropped as a stray chip
 FOOT_X = 60.0         # below the wall's foot the face table runs out into the floor's fillet: the ice stops there
 
 
@@ -339,8 +340,10 @@ def build_sheet(bm, seep, info, ledges):
                 continue
             total, rib, led, below = seep.parts(z, v)
             raw[i, k] = (total, rib, led, below, p, v)
-    # only the one connected body of ice: a cell the tongues' noise leaves on its own reads as a stray chip on the floor
-    ice = {q for q, r in raw.items() if r[0] > 0.0}
+    # no specks: a few cells the tongues' noise leaves apart from the sheet read as a stray chip on the floor. Parts are
+    # joined through cells that stand out of the rock (offset > 0): ice too thin to show is sunk, so a patch joined to
+    # the sheet only through it still reads as a speck. Parts of SPECK cells or more stay (the sheet, the runners).
+    ice = {q for q, r in raw.items() if r[0] > 0.0 and seep.offset(r[0]) > 0.0}
     body, seen = set(), set()
     for start in ice:
         if start in seen:
@@ -354,10 +357,14 @@ def build_sheet(bm, seep, info, ledges):
                 if q in ice and q not in seen:
                     seen.add(q)
                     todo.append(q)
-        if len(part) > len(body):
-            body = part
-    for q in ice - body:
-        raw[q] = (0.0,) + raw[q][1:]
+        if len(part) >= SPECK:
+            body |= part
+    # every other cell with ice goes, the thin sunk ones round a speck too; the parts' own sunk rim is the ring of
+    # cells beside them, which keep their ice
+    rim = {(i + di, k + dk) for (i, k) in body for di in (-1, 0, 1) for dk in (-1, 0, 1)}
+    for q, r in raw.items():
+        if r[0] > 0.0 and q not in rim:
+            raw[q] = (0.0,) + r[1:]
     # keep the vertices that touch any ice (a ring of sunk ones closes the edge)
     keep = set()
     for (i, k), r in raw.items():
