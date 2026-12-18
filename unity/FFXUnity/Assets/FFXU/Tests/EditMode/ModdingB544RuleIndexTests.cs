@@ -244,9 +244,10 @@ namespace FFXU.Tests
                 + second.steps + " steps, the longest " + second.most);
 
             // the first rule is given to Wakka in the editor (its character cycles on: kimahri, wakka): announced
-            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "rules"), 1);
+            var editor = B544Window(host, "editor");
+            host.Click(editor, ItemIndex(editor, "rules"), 1);
             SabSettle(host); // the row's click draws the editor again, a slice a resume
-            var editor = SabWindow("editor");
+            editor = B544Window(host, "editor");
             Assert.That(editor.Items[ItemIndex(editor, "f-character")].Text, Is.EqualTo("Character: kimahri"), "the first rule is selected");
             host.Click(editor, ItemIndex(editor, "f-character"));
             SabSettle(host);
@@ -277,7 +278,9 @@ namespace FFXU.Tests
             });
 
             // the rule is turned off from the battle panel's quick list: announced, and asked live by the next walk
-            host.Click(SabWindow("panel"), SabQuickList(), 1);
+            var panel = B544Window(host, "panel");
+            Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
+            host.Click(panel, SabQuickList(), 1);
             SabSettle(host);
             Assert.That(B544FirstRule("b544"), Does.StartWith("off "), "the first rule is off");
             WithTinyEventBudget(() =>
@@ -286,11 +289,15 @@ namespace FFXU.Tests
                 Assert.That(services.Modes[7], Is.EqualTo(AutoBattleState.ModeFallback), "an off rule is passed over");
             });
             // turned on again, then moved down: wherever it stands, it is Wakka's, and nobody else's
-            host.Click(SabWindow("panel"), SabQuickList(), 1);
+            var panel = B544Window(host, "panel");
+            Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
+            host.Click(panel, SabQuickList(), 1);
             SabSettle(host);
-            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "rules"), 1);
+            editor = B544Window(host, "editor");
+            host.Click(editor, ItemIndex(editor, "rules"), 1);
             SabSettle(host);
-            host.Click(SabWindow("editor"), ItemIndex(SabWindow("editor"), "r-down"));
+            editor = B544Window(host, "editor");
+            host.Click(editor, ItemIndex(editor, "r-down"));
             SabSettle(host);
             string[] on = File.ReadAllLines(ProfileFile("b544")).Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
             Assert.That(on, Has.Length.EqualTo(119));
@@ -317,6 +324,25 @@ namespace FFXU.Tests
 
         private static bool B544IsRule(string line)
             => line.StartsWith("on ", StringComparison.Ordinal) || line.StartsWith("off ", StringComparison.Ordinal);
+
+        /// <summary>The mod's window <paramref name="id"/> once it is open. The app draws what a click asked for a
+        /// slice a frame, slower on a loaded machine: this lets its tasks run and waits for the window (a few seconds
+        /// at most), and says what is the matter when it does not come.</summary>
+        private ModWindow B544Window(ModHost host, string id)
+        {
+            for (int i = 0; i < 300 && SabWindow(id) == null; i++)
+            {
+                for (int r = 0; r < 50 && host.TasksRunning > 0; r++) host.ResumeTasks();
+                System.Threading.Thread.Sleep(10);
+            }
+            var w = SabWindow(id);
+            var mod = host.Find(Sab);
+            Assert.That(w, Is.Not.Null, "the " + id + " window is open (mod running " + mod.Running + ", stopped for budget "
+                + mod.StoppedForBudget + ", error " + mod.Error + "; windows: " + string.Join(", ", mod.OpenWindows.Select(x => x.Id))
+                + "; errors " + SabErrors() + ")");
+            Assert.That(host.TasksRunning, Is.EqualTo(0), "the mod's tasks ended");
+            return w;
+        }
 
         private string EditorText(string id)
         {
