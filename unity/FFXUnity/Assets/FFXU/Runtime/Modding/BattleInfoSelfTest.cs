@@ -155,7 +155,7 @@ namespace FFXU.Modding
             {
                 if (s.World.Map != 0x4b)
                 {
-                    foreach (string r in host.Game!.RequestResults())
+                    foreach (string r in RequestAnswers.Take(host.Game!.RequestResults))
                         Debug.Log("ffx battle-info: jump result: " + r);
                     if (!FieldReady(s, now)) { _belgReadyAt = 0; return false; }
                     if (_belgReadyAt == 0) _belgReadyAt = now;

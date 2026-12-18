@@ -43,7 +43,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (m == null || m.shader == null) return false;
             string name = m.shader.name;
-            if (name != "FFXU/Classic/Map" && name != "FFXU/Flora/MossMap") return false;
+            if (name != "FFXU/Classic/Map" && name != "FFXU/Flora/MossMap" && name != "FFXU/Flora/LakeMap") return false;
             if (m.IsKeywordEnabled("FFX_ALPHA_TEST")) return false;
             if (m.HasProperty("_DstBlend") && m.GetFloat("_DstBlend") > .5f) return false;
             if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < .5f) return false;

@@ -2815,7 +2815,9 @@ if nav then ffxu.log(nav.destination .. " " .. nav.region) end
 While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
 `map` (the room the script changes to), and `region` (a region key; "" for an id the list never shows — the script
 lists 25 ids, 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, and never
-12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Cached the same way;
+12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Destination 16 is
+its own region, `sin` (the row is the game's "Sin"); Bevelle's members (`region = "bevelle"`: Bahamut, its cloister
+treasure, Primer XXII) sit under destination 18 (Highbridge), the row a player picks for Bevelle. Cached the same way;
 `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
 ## API version 50

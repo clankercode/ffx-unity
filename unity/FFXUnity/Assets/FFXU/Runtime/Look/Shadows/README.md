@@ -65,7 +65,8 @@ so Classic draws exactly what it drew before.
   crates, pots, the save sphere. Map parts start with casting off and are classified on the room's first frame from
   their placed mesh bounds (`ShadowSettings.ApplyMapCasters`, valid even for parts initially culled off-camera). On the
   beach that keeps prop-sized parts and drops the larger cliffs, walls and ground. The classic map shader and the
-  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`, `FFXU/Flora/PathMap`) all count, so
+  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`, `FFXU/Flora/PathMap`,
+  `FFXU/Flora/LakeMap`) all count, so
   switching Shadows on inside a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
