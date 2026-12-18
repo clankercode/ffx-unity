@@ -57,8 +57,11 @@ namespace FFXU.Runtime
         private bool _shots, _done, _first = true, _reuse, _fired, _wentDown, _sawTitle;
         private Phase _phase;
         private int _saveIndex, _wayIndex, _notices, _restarts;
-        /// <summary>The room's event frame when the room last came up, and when it came up again after a load.</summary>
-        private int _frameAtRoom = -1, _frameAtLand = -1;
+        /// <summary>The event frame the room shown came up at; the same for the scene's room the first time (before any
+        /// of its saves was loaded); and for the room a load brought back.</summary>
+        private int _frameAtRoom = -1, _frameAtEntrance = -1, _frameAtLand = -1;
+        /// <summary>The room's event frame at the last update; -1 while no room is shown.</summary>
+        private int _lastFrame = -1;
         private uint _frameAtScene, _frameAgain;
         private ushort _map, _story, _roomMap;
         private byte _entrance;
@@ -143,10 +146,26 @@ namespace FFXU.Runtime
                 if (!_codes.ContainsKey(code)) Debug.Log($"ffx selftest: cutscene save: developer save {DevSave}: save code {code}, {now - _at:F1} s into the wait");
                 _codes[code] = (_codes.TryGetValue(code, out double seen) ? seen : 0) + dt;
             }
-            // B95's hold parks the game update until the room is ready, so the room's event frame at this moment is
-            // the same after every load of that room, whoever loaded it
-            bool up = RoomUp(w) && !ui.SaveBusy && !ui.LoadWaiting;
-            if (_fired && !up) _wentDown = true; // the load on its way has left the room it started in
+            bool shown = RoomUp(w);
+            bool up = shown && !ui.SaveBusy && !ui.LoadWaiting;
+            // A load has left the room it started in once the room is down or its event frame count begins again: the
+            // frontend's busy flags clear when the game has taken the load, a few updates before the game moves
+            if (_fired)
+            {
+                if (!shown || _lastFrame >= 0 && w.EventFrame < _lastFrame) _wentDown = true;
+                _lastFrame = shown ? (int)w.EventFrame : -1;
+            }
+            // A room just come up, and the event frame it came up at: B95's hold parks the game update until the room is
+            // ready, so it is the same after every load of that room, whoever loaded it
+            if (up && w.Map != _roomMap && (_wentDown || !_fired))
+            {
+                _roomMap = w.Map;
+                _roomAt = now;
+                _frameAtRoom = (int)w.EventFrame;
+                if (_fired) _frameAtLand = _frameAtRoom;
+                string how = _fired ? $"{now - _lastAsk:F1} s after the ask" : "not after a load";
+                Debug.Log($"ffx selftest: cutscene save: room {w.Map} is up ({how}): story {w.Story}, event frame {_frameAtRoom}, save code {code}");
+            }
             double elapsed = now - _at;
             switch (_phase)
             {
@@ -168,28 +187,22 @@ namespace FFXU.Runtime
                     break;
                 case Phase.Enter when ui.LoadDevSave(game, DevSave):
                     _lastAsk = now;
-                    _roomMap = 0;
-                    _frameAtRoom = -1;
                     Fired();
                     Next(Phase.Room, now); break;
                 case Phase.Enter when elapsed > 20:
                     Finish(false, $"developer save {DevSave} was not asked (busy {ui.SaveBusy}, waiting {ui.LoadWaiting}, notice \"{ui.SaveNotice}\")");
                     break;
-                case Phase.Room when up && (_wentDown || !_fired) && w.Map != _roomMap:
-                    _roomMap = w.Map;
-                    _frameAtRoom = (int)w.EventFrame;
-                    _roomAt = now;
-                    Debug.Log($"ffx selftest: cutscene save: developer save {DevSave}: room {_roomMap} is up {elapsed:F1} s after the ask (story {w.Story}, event frame {_frameAtRoom}, save code {code})");
-                    break;
-                case Phase.Room when up && (_wentDown || !_fired) && elapsed > 1:
+                case Phase.Room when up && _roomMap != 0 && now - _roomAt > 1:
                     if (_sawTitle) { Finish(false, $"developer save {DevSave}: the title showed on the way"); break; }
+                    _fired = false; // that load is done (the scene's room may be another one the game jumps to)
                     _codes.Clear();
                     Next(Phase.Scene, now); break;
                 case Phase.Scene when code == InACutscene && _sceneAt == 0:
-                    (_map, _story, _entrance, _party, _frameAtScene) = (w.Map, w.Story, w.Entrance, Party(s), w.EventFrame);
                     _sceneAt = now;
+                    if (_reuse) break; // the scene a load restarted: its room, story value and party were checked at the landing
+                    (_map, _story, _entrance, _party, _frameAtScene, _frameAtEntrance) = (w.Map, w.Story, w.Entrance, Party(s), w.EventFrame, _frameAtRoom);
                     Debug.Log($"ffx selftest: cutscene save: {Where()}: the scene begins {now - _roomAt:F1} s after its room came up: map {_map}, story {_story}, "
-                        + $"entrance {_entrance}, party {_party}, event frame {_frameAtScene}, control {w.PlayerControl}; before it: {Codes()}");
+                        + $"entrance {_entrance}, party {_party}, event frame {_frameAtScene} (the room came up at {_frameAtEntrance}), control {w.PlayerControl}; before it: {Codes()}");
                     break;
                 case Phase.Scene when _sceneAt != 0 && code != InACutscene:
                     Debug.Log($"ffx selftest: cutscene save: {Where()}: the save code left 7 within a second of the scene (now {code}): waiting for a scene again");
@@ -300,12 +313,11 @@ namespace FFXU.Runtime
                     { Finish(false, $"{Where()}: the load did not start (busy {ui.SaveBusy}, waiting {ui.LoadWaiting})"); break; }
                     Fired();
                     Next(Phase.Landed, now); break;
-                case Phase.Landed when up && _wentDown:
+                case Phase.Landed when up && _wentDown && _frameAtLand >= 0:
                 {
                     string party = Party(s);
-                    _frameAtLand = (int)w.EventFrame;
-                    Debug.Log($"ffx selftest: cutscene save: {Where()}: {TargetName()} loaded {elapsed:F1} s after the ask: map {w.Map}, story {w.Story}, party {party}, event frame {_frameAtLand} "
-                        + $"(the room came up at {_frameAtRoom} the first time); black at most {_longestBlack:F2} s");
+                    Debug.Log($"ffx selftest: cutscene save: {Where()}: {TargetName()} loaded {elapsed:F1} s after the ask: map {w.Map}, story {w.Story}, party {party}, the room up again at event frame {_frameAtLand} "
+                        + $"(at {_frameAtEntrance} the first time); black at most {_longestBlack:F2} s");
                     if (w.Map != _map || w.Story != _story || party != _party)
                     { Finish(false, $"{Where()}: loaded map {w.Map}/{_map}, story {w.Story}/{_story}, party {party}/{_party}"); break; }
                     if (_sawTitle) { Finish(false, $"{Where()}: the title showed on the way"); break; }
@@ -315,13 +327,13 @@ namespace FFXU.Runtime
                     Next(Phase.SceneAgain, now); break;
                 }
                 case Phase.SceneAgain when code == InACutscene && _againAt == 0:
-                    if (_frameAtRoom >= 0 && _frameAtLand > _frameAtRoom + EntranceSlack)
+                    _frameAgain = w.EventFrame;
+                    if (_frameAtLand > _frameAtEntrance + EntranceSlack || _frameAgain > _frameAtScene + EntranceSlack)
                     {
-                        Finish(false, $"{Where()}: the room came up at event frame {_frameAtLand} after the load ({_frameAtRoom} the first time; the scene began at {_frameAtScene}): "
-                            + "the load did not put the room back at its entrance");
+                        Finish(false, $"{Where()}: after the load the room came up at event frame {_frameAtLand} and its scene began at {_frameAgain} "
+                            + $"(the first time: {_frameAtEntrance} and {_frameAtScene}): the load did not put the room back at its entrance");
                         break;
                     }
-                    _frameAgain = w.EventFrame;
                     _againAt = now;
                     Debug.Log($"ffx selftest: cutscene save: {Where()}: the scene plays again {now - _at:F1} s after the room came up, at event frame {_frameAgain} (it began at {_frameAtScene} the first time)");
                     break;
@@ -329,7 +341,7 @@ namespace FFXU.Runtime
                 {
                     Shot(Prefix + "-again");
                     string line = $"{Where()}: {TargetName()} made in the scene at map {_map} (entrance {_entrance}, story {_story}, party {_party}, event frame {_frameAtScene}); loaded back to the same room, "
-                        + $"story and party, the room up again at event frame {_frameAtLand} (it came up at {_frameAtRoom} the first time), the scene playing again from event frame {_frameAgain}; no title frame; black at most {_longestBlack:F2} s";
+                        + $"story and party, the room up again at event frame {_frameAtLand} (it came up at {_frameAtEntrance} the first time), the scene playing again from event frame {_frameAgain}; no title frame; black at most {_longestBlack:F2} s";
                     _results.Add(line);
                     Debug.Log($"ffx selftest: ok   cutscene save: {line}");
                     if (++_wayIndex < _ways.Length) { _reuse = true; _restarts = 0; Next(Phase.Enter, now); break; }
@@ -441,6 +453,8 @@ namespace FFXU.Runtime
         {
             _fired = true;
             _wentDown = false;
+            _lastFrame = -1;
+            _roomMap = 0; // the room is noted again when it comes back
             _frameAtLand = -1;
             _blackSince = -1;
             _longestBlack = 0;
