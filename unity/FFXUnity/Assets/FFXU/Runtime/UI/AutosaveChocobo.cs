@@ -773,6 +773,10 @@ namespace FFXU.Runtime.UI
         private Task<Color32[]>? _desertPixels;
         private string? _lastLevel;
         internal void SetRoomForTest(string roomKey) => SetDesert(IsDesertRoom(roomKey));
+        /// <summary>Tests: stands in for the cactuar's pixel worker (set before the desert room is entered).</summary>
+        internal void SetDesertPixelsForTest(Task<Color32[]> pixels) => _desertPixels = pixels;
+        /// <summary>Tests: waits for the cactuar's pixel worker, as the game's frames would before its first show.</summary>
+        internal void WaitForDesertPixelsForTest() => _desertPixels?.Wait();
         /// <summary>The room's level path ("/map/bika/bika02/"), fed each tick: the room's code is worked out only when
         /// the path changes (no per-frame string work).</summary>
         internal void SetLevel(string? level)

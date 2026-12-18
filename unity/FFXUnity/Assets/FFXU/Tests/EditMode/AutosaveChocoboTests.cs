@@ -316,6 +316,7 @@ namespace FFXU.Tests.EditMode
             using var indicator = new AutosaveChocobo(root);
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
             indicator.SetRoomForTest("bika02");
+            indicator.WaitForDesertPixelsForTest(); // review B555: the first show no longer waits for the worker
             indicator.Tick(10.0, 13.0);
             Assert.That(indicator.DesertForTest, Is.True, "bika02 is desert");
             Assert.That(indicator.SheetForTest, Is.Not.Null);
@@ -424,6 +425,7 @@ namespace FFXU.Tests.EditMode
             using var indicator = new AutosaveChocobo(root);
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
             indicator.SetLevel("/map/bika/bika02/");
+            indicator.WaitForDesertPixelsForTest();
             indicator.Tick(1.0, 4.0);
             indicator.Tick(1.25, 4.0);
             indicator.Tick(3.9, 4.0);
@@ -488,6 +490,37 @@ namespace FFXU.Tests.EditMode
                     }
                 }
             }
+        }
+
+        // Review B555: the cactuar's pixels start on a worker when a desert room is entered, which is the moment the
+        // game's room-change autosave fires. The first show must not wait on that worker on the main thread (the
+        // chocobo's start-up worker has ~80 ms of head start; this one has none): it skips the sprite until the
+        // pixels are ready (the fade-in starts at 0 alpha), then uploads them.
+        [Test]
+        public void FirstDesertShowNeverWaitsForTheCactuarWorker()
+        {
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            var gate = new System.Threading.Tasks.TaskCompletionSource<Color32[]>();
+            indicator.SetDesertPixelsForTest(gate.Task);
+            indicator.SetRoomForTest("bika02");
+            var pixels = AutosaveCactuarSprite.BuildPixels();
+            using var release = new System.Threading.Timer(_ => gate.TrySetResult(pixels), null, 400, System.Threading.Timeout.Infinite);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            indicator.Tick(10.0, 13.0);
+            indicator.Tick(10.02, 13.0);
+            sw.Stop();
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(200), "the show waited for the cactuar worker");
+            Assert.That(indicator.SheetForTest, Is.Null, "no sheet until the worker is done");
+            Assert.That(indicator.Visible, Is.True, "the indicator still runs its clock");
+
+            Assert.That(gate.Task.Wait(5000), Is.True);
+            indicator.Tick(10.1, 13.0);
+            Assert.That(indicator.SheetForTest, Is.Not.Null);
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Cactuar"), "uploaded once the pixels are ready");
         }
 
         [Test]
