@@ -174,12 +174,13 @@ namespace FFXU.Tests.EditMode
         /// <summary>
         /// Lane B551: a body bone that is no tube (a slab: a chest, a pelvis, a head) gets a box fitted to its vertices,
         /// and a sheet that falls against it stays outside it. Before the boxes such a bone had no collider at all
-        /// (Tidus's hood and collar ride on his chest), and the sheet sank into the slab.
+        /// (Tidus's hood and collar ride on his chest), and the sheet sank into the slab: the second half of this test
+        /// is that same sheet on the same slab with no collider, and it is inside.
         /// </summary>
         [Test]
         public void ASlabBoneGetsABoxThatKeepsTheClothOutOfIt()
         {
-            // a slab of body vertices on bone 0: 6 wide (x), 3 tall (y), 1 thick (z), behind the sheet's pins
+            // a slab of body vertices on bone 0: 6 wide (x), 3 tall (y), 1.5 thick (z), under and behind the sheet's pins
             var verts = new List<Vector3>();
             var weights = new List<BoneWeight>();
             var body = new List<bool>();
@@ -187,7 +188,7 @@ namespace FFXU.Tests.EditMode
             for (int iy = 0; iy <= 12; iy++)
             for (int iz = 0; iz <= 4; iz++)
             {
-                verts.Add(new Vector3(-1f + ix * 0.25f, -3f + iy * 0.25f, -0.9f + iz * 0.25f));
+                verts.Add(new Vector3(-1f + ix * 0.25f, -3f + iy * 0.25f, -0.9f + iz * 0.375f));
                 weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1f });
                 body.Add(true);
             }
@@ -199,25 +200,32 @@ namespace FFXU.Tests.EditMode
             Array.Sort(halves);
             Assert.That(halves[2], Is.EqualTo(3f).Within(0.2f), "the box is as wide as the slab");
             Assert.That(halves[1], Is.EqualTo(1.5f).Within(0.15f), "... as tall");
-            Assert.That(halves[0], Is.EqualTo(0.5f).Within(0.05f), "... and as thick");
+            Assert.That(halves[0], Is.EqualTo(0.75f).Within(0.05f), "... and as thick");
 
-            // the sheet's bind pose sticks out clear of the slab; under gravity it falls down the slab's front face
+            // the sheet's bind pose sticks out in front of the slab; under gravity it falls down the slab's front face
             var t = Sheet(5, 6);
             var st = Rig(t, out var bone, fitted.Capsules, fitted.Boxes);
             Assert.That(st.BoxHalf[0].x, Is.GreaterThan(0f), "the bind pose is clear of the box: it is kept");
-            int inside = 0;
+            // the same sheet on the same slab with no collider at all (the bug)
+            var plain = Rig(t, out var bone2);
+            int inside = 0, insidePlain = 0;
             for (int f = 0; f < 240; f++)
             {
-                bone.position = new Vector3(0f, 0f, 0.5f * Mathf.Sin(f * 0.1f));
+                Vector3 at = new Vector3(0f, 0f, 0.5f * Mathf.Sin(f * 0.1f));
+                bone.position = at;
                 Step(st, 1f / 60f);
+                bone2.position = at;
+                Step(plain, 1f / 60f);
                 for (int i = 0; i < t.Count; i++)
                 {
                     if (t.Pinned[i]) continue;
                     if (Inside(st, i, 0.05f)) inside++;
+                    if (InBox(plain.X[i] - at, box, 0.05f)) insidePlain++;
                 }
             }
-            TestContext.WriteLine($"free slots inside the slab's box over 240 frames: {inside}");
+            TestContext.WriteLine($"free slots inside the slab over 240 frames: with the box {inside}, without a collider {insidePlain}");
             Assert.AreEqual(0, inside, "the cloth stays out of the slab");
+            Assert.That(insidePlain, Is.GreaterThan(0), "without a collider the cloth sinks into the slab");
         }
 
         /// <summary>True when slot <paramref name="i"/> is inside the surface's first box by more than <paramref name="slack"/> on every axis.</summary>
@@ -229,39 +237,52 @@ namespace FFXU.Tests.EditMode
                 && Mathf.Abs(Vector3.Dot(d, st.BoxW[0])) < st.BoxH[0].z - slack;
         }
 
+        /// <summary>True when a point in the box's bone space is inside <paramref name="box"/> by more than <paramref name="slack"/> on every axis.</summary>
+        private static bool InBox(Vector3 d, ClothFallback.Box box, float slack)
+        {
+            return Mathf.Abs(Vector3.Dot(d, box.U)) < box.Half.x - slack
+                && Mathf.Abs(Vector3.Dot(d, box.V)) < box.Half.y - slack
+                && Mathf.Abs(Vector3.Dot(d, box.W)) < box.Half.z - slack;
+        }
+
         /// <summary>
-        /// Lane B551: a box whose bind pose sits inside it shrinks for that surface, as a capsule does: each face a free
-        /// slot lies inside comes in to 0.95 of that slot's distance from the centre; a box that would shrink below a
-        /// fifth on an axis is dropped.
+        /// Lane B551: a box that a free slot of the bind pose lies inside shrinks for that surface, as a capsule does:
+        /// the slot leaves through the face it is nearest to, and that face comes in to 0.95 of its distance from the
+        /// centre, so no slot of the bind pose is inside the box it collides with. The other faces stay. A box that
+        /// would shrink below a fifth on an axis is dropped.
         /// </summary>
         [Test]
         public void ABoxTheBindPoseSitsInsideShrinksForThatSurface()
         {
-            var t = Sheet(5, 6);
+            var t = Sheet(5, 6); // free slots at x 0..4, y 0, z 1..5
             var boxes = new[]
             {
-                // around the sheet, below its plane: every slot is inside it
-                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 2.5f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(3f, 1f, 4f)),
-                // through the sheet's plane: its slots are at the centre, so it would collapse: dropped
-                new ClothFallback.Box(0, new Vector3(2f, 0f, 2.5f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(3f, 0.5f, 4f)),
+                // under the sheet's plane and wide: every free slot is inside it and nearest to its top face
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 2.5f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // the same box moved back: the far rows are nearest to the front face, the near rows to the top
+                new ClothFallback.Box(0, new Vector3(2f, -0.3f, 0f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
+                // a box the whole part's middle lies in: both side faces come in to the slots, and it is dropped
+                new ClothFallback.Box(0, new Vector3(2f, 0f, 3f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(10f, 1f, 10f)),
             };
             var (centers, halves) = ClothFallback.SurfaceBoxes(t, boxes);
             Assert.That(halves[0].x, Is.GreaterThan(0f), "the first box is kept");
-            // the top face is 0.95 of the slots' height above the centre: just under the sheet, the bottom face is not touched
+            // the top face is 0.95 of the slots' height above the centre: just under the sheet; nothing else moved
             Assert.That(centers[0].y + halves[0].y, Is.EqualTo(-0.3f + 0.95f * 0.3f).Within(1e-4f), "the top face came in to the slots");
             Assert.That(centers[0].y - halves[0].y, Is.EqualTo(-1.3f).Within(1e-4f), "the bottom face did not move");
-            // the sides came in to the outermost slots (x 0..4, z 0..5), as the capsule's radius does
-            Assert.That(centers[0].x + halves[0].x, Is.EqualTo(2f + 0.95f * 2f).Within(1e-4f));
-            Assert.That(centers[0].x - halves[0].x, Is.EqualTo(2f - 0.95f * 2f).Within(1e-4f));
-            Assert.That(centers[0].z + halves[0].z, Is.EqualTo(2.5f + 0.95f * 2.5f).Within(1e-4f));
-            for (int i = 0; i < t.Count; i++)
-            {
-                if (t.Rep[i] < 0 || t.Pinned[i]) continue;
-                Vector3 d = t.Rest[i] - centers[0];
-                bool inBox = Mathf.Abs(d.x) < halves[0].x && Mathf.Abs(d.y) < halves[0].y && Mathf.Abs(d.z) < halves[0].z;
-                Assert.IsFalse(inBox, $"slot {i} of the bind pose is outside the shrunk box");
-            }
-            Assert.AreEqual(0f, halves[1].x, "a box through the cloth is dropped");
+            Assert.That(centers[0].x + halves[0].x, Is.EqualTo(12f).Within(1e-4f), "nor the sides");
+            Assert.That(centers[0].z - halves[0].z, Is.EqualTo(-7.5f).Within(1e-4f));
+            // the second box: its front face came in to the nearest row that is nearer to it than to the top (z = 4)
+            Assert.That(centers[1].z + halves[1].z, Is.EqualTo(0.95f * 4f).Within(1e-4f), "the front face came in to the far rows");
+            Assert.That(centers[1].z - halves[1].z, Is.EqualTo(-10f).Within(1e-4f), "the back face did not move");
+            Assert.That(centers[1].y + halves[1].y, Is.EqualTo(-0.3f + 0.95f * 0.3f).Within(1e-4f), "the top face came in to the near rows");
+            for (int b = 0; b < 2; b++)
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Assert.IsFalse(InBox(t.Rest[i] - centers[b], new ClothFallback.Box(0, centers[b], Vector3.right, Vector3.up, Vector3.forward, halves[b]), 0f),
+                        $"slot {i} of the bind pose is outside box {b}");
+                }
+            Assert.AreEqual(0f, halves[2].x, "a box the part's middle lies in is dropped");
         }
 
         /// <summary>
