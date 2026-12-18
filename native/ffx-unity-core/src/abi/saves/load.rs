@@ -21,7 +21,7 @@ const CHECK_CRC: u32 = 0x0064_7d70;
 /// `g_AtelCurrentCtrl`: the running event's ctrl work (0 before the first event).
 pub(super) const SCRIPT_CONTEXT: u32 = 0x0132_6b28;
 const CONTEXT: u32 = SCRIPT_CONTEXT;
-const CTRL_WORKS: u32 = 0x0132_5ba0;
+pub(super) const CTRL_WORKS: u32 = 0x0132_5ba0;
 const ANYWHERE_FOLDER: &str = "C:\\FFXDocuments\\";
 
 static CLASSIC: OnceLock<PathBuf> = OnceLock::new();

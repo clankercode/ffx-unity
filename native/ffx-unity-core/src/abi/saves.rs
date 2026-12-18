@@ -42,7 +42,7 @@ fn compare_autosave_prepare(
     // Sample immediately after the game's TkMenuPreSave, before any field
     // update can change the event flags or timer. The stock writer still runs.
     if load::active() && exec.mem().read::<u16>(0x0112_ca90) == 70 {
-        let sample = pack_at_boundary(exec).map(|(bytes, _)| bytes);
+        let sample = pack_at_boundary(exec, false).map(|(bytes, _)| bytes);
         *BESAID_PACK_AT_AUTOSAVE.lock().unwrap() = Some(sample);
     }
     next.call(exec, args)
@@ -63,8 +63,11 @@ const PLAYER_POS: u32 = 0x00cc_b9a8;
 const TITLE: u32 = 0x17;
 /// `g_TkEventJumpRequest`: a map jump waits for the scene step.
 const JUMP_REQUEST: u32 = 0x0133_084c;
-/// `g_FadeActive`: a bit per running fade.
+/// `g_FadeActive`: a bit per running screen filter (`map_jump.rs`); `FADE_SCREEN` alone is a black
+/// or white screen fade. The other bits stay set through whole rooms and scenes (a motion blur, a
+/// colour filter) and block nothing.
 const FADE_ACTIVE: u32 = 0x0130_0704;
+const FADE_SCREEN: u32 = 0x10;
 /// `g_AtelMsgWindows` (2 banks x 8 windows of 0x2c bytes; `+0x14` the state,
 /// `+0x1d` the mode), the bank in use (`g_AtelMenuExecStatus`) and the text
 /// boxes' table (one record per window: `+2` the cursor, `+4`/`+5` the rows).
@@ -75,6 +78,11 @@ const MSG_TABLE: u32 = 0x0186_8a90;
 const JUMP_GAME_OVER: u32 = 0x0086_da10;
 /// `g_PauseOn`: the game's own pause (Start) is on or still fading back out.
 const PAUSE_ON: u32 = 0x0134_0828;
+/// `g_MovieFading` and the active movie flag (`map_jump.rs`), and `g_MenuReserve`: a field menu
+/// is asked for (`u32::MAX` when none; `Sg_MainCheckMenu`).
+const MOVIE_FADING: u32 = 0x0134_0824;
+const MOVIE_PLAYING: u32 = 0x025d_16c0;
+const MENU_RESERVE: u32 = 0x012f_bc38;
 /// `g_TkMenuMainActiveMask` (`0x0184_08ec`) bit `0x4000` (slot `0xe`): name entry.
 const MENU_ACTIVE_MASK: u32 = 0x0184_08ec;
 const NAME_ENTRY_MASK: u32 = 0x4000;
@@ -85,6 +93,20 @@ const BLITZ_MATCH_MAP: u32 = 62;
 const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
 const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
 const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
+/// Lane B546: rooms that are never a story cutscene (`CutsceneSkip.NoCutsceneRooms`): the blitzball
+/// scripts and the airship's own menu. None of their pages is a scene to save in.
+const NO_SCENE_ROOMS: [u32; 10] = [62, 212, 340, 347, 352, 354, 355, 356, 359, 382];
+/// The opening's two maps: the loader takes no save that stands on them.
+const OPENING_ROOMS: [u32; 2] = [0x15c, 0x15d];
+/// `Movie_IsBusy`: 1 in the field, 0 only while a plain full-screen movie plays (a movie over a 3D
+/// scene, or with a picture up, reads 1).
+const MOVIE_IS_BUSY: u32 = 0x0076_ed10;
+/// `isEternalCalmScene(map)`: the bonus scene, which runs its own frame loop.
+const ETERNAL_CALM_SCENE: u32 = 0x0067_ab50;
+/// A save's place (lane B546): 7 a cutscene in a playable room, whose save loads at the room's
+/// entrance; 8, 9 and 10 the game's own save screen, name entry and a blitzball match, the loader's
+/// refusals (lane B148), which a save names the same way.
+const SCENE: i32 = 7;
 
 static AVAILABILITY: AtomicI32 = AtomicI32::new(0);
 static LOAD_AVAILABILITY: AtomicI32 = AtomicI32::new(0);
@@ -131,7 +153,9 @@ fn title_menu_idle(exec: &Exec) -> bool {
 }
 
 /// 1 free control in the field (save and load), 2 blocked, 3 battle, 4 the
-/// title with its menu idle (load only).
+/// title with its menu idle (load only). A blocked field is a cutscene, a
+/// movie, a menu, a map jump, the game's own pause or a mini-game: for a
+/// save, [`scene`] and [`save_rule`] tell them apart.
 fn eligibility(exec: &mut Exec) -> Result<i32, String> {
     let mem = exec.mem();
     // No field at the title or before initialization. A movie, game pause,
@@ -146,12 +170,7 @@ fn eligibility(exec: &mut Exec) -> Result<i32, String> {
     if call(exec, BATTLE_STATUS, &[])? != 0 {
         return Ok(3);
     }
-    let mem = exec.mem();
-    if [0x0134_0824, 0x0134_0828, 0x025d_16c0]
-        .iter()
-        .any(|&a| mem.read::<u32>(a) != 0)
-        || mem.read::<u32>(0x012f_bc38) != u32::MAX
-    {
+    if held(&exec.mem()) {
         return Ok(2);
     }
     // Match TOMenuTryOpen(0) without calling the opener, which changes state.
@@ -159,6 +178,138 @@ fn eligibility(exec: &mut Exec) -> Result<i32, String> {
         Ok(1)
     } else {
         Ok(2)
+    }
+}
+
+/// What precludes any field save whatever runs: a movie's fade, the game's own pause, a movie
+/// playing, or a field menu asked for. [`scene`] reads it again, so a blocked field stays blocked
+/// unless only a scripted event owns the screen.
+fn held(mem: &ffx_host::arena::ArenaRef<'_>) -> bool {
+    [MOVIE_FADING, PAUSE_ON, MOVIE_PLAYING]
+        .iter()
+        .any(|&a| mem.read::<u32>(a) != 0)
+        || mem.read::<u32>(MENU_RESERVE) != u32::MAX
+}
+
+/// The game's own save screen is open, or a save is being written: `g_SaveMachineState` 1..=6
+/// saving, 0x15..=0x1b the Al Bhed merge, or the screen's own state says save.
+fn game_save_screen(mem: &ffx_host::arena::ArenaRef<'_>) -> bool {
+    matches!(mem.read::<u32>(SAVE_MACHINE_STATE), 1..=6 | 0x15..=0x1b)
+        || (mem.read::<u32>(SAVE_SCREEN_STATE) != 0 && mem.read::<u32>(SAVE_SCREEN_IS_SAVE) == 1)
+}
+
+/// What the reads and calls of [`scene`] say (testable).
+#[derive(Clone, Copy)]
+struct SceneFacts {
+    map: u32,
+    /// The ctrl work's bits: 0 an event or a work is on, 1 the player has control (`AtelUcOn` /
+    /// `AtelUcOff`). Free control reads `0x8b`; a scene `0x81` or `0x89`.
+    ctrl: u8,
+    /// The field menu's own switch (`GetU32_00c5a084`): 0 while a menu is up or a script closed it.
+    menu_enabled: bool,
+    /// `g_TkMenuMainActiveMask`: a game menu's slot is active (the field menu, name entry, a shop).
+    menus: u32,
+    /// The mini-game marker (`minigame::state`): the reason in its low byte.
+    minigame: u32,
+    jump_queued: bool,
+    /// A black or white screen fade runs (`g_FadeActive`'s screen slot).
+    fade: bool,
+    /// [`held`]: a movie's fade, the game's pause, a movie playing or a field menu asked for.
+    held: bool,
+    /// A plain full-screen movie plays.
+    movie: bool,
+    /// A scene with its own frame loop (`isEternalCalmScene`).
+    special: bool,
+}
+
+/// The scene rule: an event is on, the player has no control, the field menu is still enabled, and
+/// nothing else owns the screen. A room's own menu loops (the Jecht Shot, a clock, the conveyor, the
+/// blitzball event) are not scenes, whatever their room; neither are the blitzball rooms and the
+/// airship's menu (the list the cutscene skip reads, lane B385) and the opening's maps.
+fn scene_rule(f: SceneFacts) -> bool {
+    if matches!(f.map, 0 | TITLE)
+        || NO_SCENE_ROOMS.contains(&f.map)
+        || OPENING_ROOMS.contains(&f.map)
+        || f.ctrl & 0x3 != 0x1
+        || !f.menu_enabled
+        || f.menus != 0
+        || f.jump_queued
+        || f.fade
+        || f.held
+        || f.movie
+        || f.special
+    {
+        return false;
+    }
+    let reason = f.minigame as u8;
+    !(reason == crate::minigame::RAW_PAD || (crate::minigame::CLOCK..=crate::minigame::CONVEYOR).contains(&reason))
+}
+
+/// Lane B546: whether a scripted event owns the screen of a playable room: a cutscene, a talk, a
+/// choice window. Such a save is packed from the live state with the room's entrance as its return
+/// point, so it loads there and the room's event starts over, never in the middle of the scene.
+fn scene(exec: &mut Exec) -> Result<bool, String> {
+    let mem = exec.mem();
+    let reads = SceneFacts {
+        map: mem.read::<u32>(CURRENT_MAP),
+        ctrl: mem.read::<u8>(load::CTRL_WORKS),
+        menu_enabled: true,
+        menus: mem.read::<u32>(MENU_ACTIVE_MASK),
+        minigame: crate::minigame::state(),
+        jump_queued: mem.read::<u32>(JUMP_REQUEST) != 0,
+        fade: mem.read::<u32>(FADE_ACTIVE) & FADE_SCREEN != 0,
+        held: held(&mem),
+        movie: false,
+        special: false,
+    };
+    // The reads answer most frames (a menu, a map jump, a mini-game loop, the player's control):
+    // the three calls are made only for the rest.
+    if !scene_rule(reads) {
+        return Ok(false);
+    }
+    let movie = call(exec, MOVIE_IS_BUSY, &[])? == 0;
+    let special = call(exec, ETERNAL_CALM_SCENE, &[reads.map])? != 0;
+    let menu_enabled = call(exec, MENU_ENABLED, &[])? != 0;
+    Ok(scene_rule(SceneFacts { movie, special, menu_enabled, ..reads }))
+}
+
+/// What a blocked field is for a save, apart from the game (testable).
+#[derive(Clone, Copy)]
+struct SavePlace {
+    field: i32,
+    scene: bool,
+    save_screen: bool,
+    name_entry: bool,
+    blitz_match: bool,
+    title: bool,
+}
+
+/// Lane B546: a blocked field gives a cutscene (7) where a save can be made. The game's own save
+/// screen, name entry and a blitzball match are what the loader refuses (lane B148), so a save names
+/// them the same way (8, 9, 10). Anywhere else the field's own code stands: 1 free control, 3 a
+/// battle, 0 before the game runs, 2 the rest (a movie, a menu, a map jump, a fade, a mini-game);
+/// at the title (its attract demo) 4, the title's reason.
+fn save_rule(p: SavePlace) -> i32 {
+    match p.field {
+        2 if p.save_screen => 8,
+        2 if p.name_entry => 9,
+        2 if p.blitz_match => 10,
+        2 if p.title => 4,
+        2 if p.scene => SCENE,
+        _ => p.field,
+    }
+}
+
+/// The rest of a blocked field for a save (the calls of [`scene`] are made after these reads).
+fn blocked_place(exec: &Exec) -> SavePlace {
+    let mem = exec.mem();
+    SavePlace {
+        field: 2,
+        scene: false,
+        save_screen: game_save_screen(&mem),
+        name_entry: mem.read::<u32>(MENU_ACTIVE_MASK) & NAME_ENTRY_MASK != 0,
+        blitz_match: mem.read::<u32>(CURRENT_MAP) == BLITZ_MATCH_MAP,
+        title: mem.read::<u32>(CURRENT_MAP) == TITLE,
     }
 }
 
@@ -180,10 +331,7 @@ fn load_eligibility(exec: &mut Exec, field: i32) -> i32 {
     let map = mem.read::<u32>(CURRENT_MAP);
     let event = mem.read::<u32>(load::SCRIPT_CONTEXT);
     let screen = screen::current();
-    let save_machine = mem.read::<u32>(SAVE_MACHINE_STATE);
-    let save_screen = screen == screen::SAVE
-        || matches!(save_machine, 1..=6 | 0x15..=0x1b)
-        || (mem.read::<u32>(SAVE_SCREEN_STATE) != 0 && mem.read::<u32>(SAVE_SCREEN_IS_SAVE) == 1);
+    let save_screen = screen == screen::SAVE || game_save_screen(&mem);
     let name_entry = mem.read::<u32>(MENU_ACTIVE_MASK) & NAME_ENTRY_MASK != 0;
     let battle_game_over = field == 3
         && (ffx_battle::battle_end::bridge::END_GAME_OVER.get(&mem) != 0
@@ -258,25 +406,44 @@ fn title_rule(load: i32, at_title: bool, game_paused: bool) -> bool {
 
 pub(crate) fn observe(exec: &mut Exec) {
     let field = eligibility(exec).unwrap_or(0);
-    AVAILABILITY.store(field, Ordering::Release);
     let load = if field == 0 {
         0
     } else {
         load_eligibility(exec, field)
     };
+    // A blocked field is a cutscene to save in, or names what blocks (the calls are made only there).
+    let save = if field == 2 {
+        save_rule(SavePlace { scene: scene(exec).unwrap_or(false), ..blocked_place(exec) })
+    } else {
+        field
+    };
+    AVAILABILITY.store(save, Ordering::Release);
     LOAD_AVAILABILITY.store(load, Ordering::Release);
 }
 
+/// The pack of a save asked for from the field. A cutscene packs the live state too (lane B546);
+/// the place is read again here, at the boundary, as the frontend's answer is a frame old.
 fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     if screen::current() == screen::SAVE {
-        return pack_at_boundary(exec);
+        return pack_at_boundary(exec, false);
     }
-    match eligibility(exec)? {
+    let field = eligibility(exec)?;
+    if field == 2 {
+        let place = SavePlace { scene: scene(exec)?, ..blocked_place(exec) };
+        return match save_rule(place) {
+            SCENE => pack_at_boundary(exec, true),
+            8 => Err("Not while the game's save screen is open.".into()),
+            9 => Err("Not during name entry.".into()),
+            10 => Err("Not during a blitzball match.".into()),
+            _ => Err("Save here needs free control in the field or a cutscene.".into()),
+        };
+    }
+    match field {
         1 => (),
         3 => return Err("Not during a battle.".into()),
-        _ => return Err("Save here requires free control in the field.".into()),
+        _ => return Err("Save here needs free control in the field or a cutscene.".into()),
     }
-    pack_at_boundary(exec)
+    pack_at_boundary(exec, false)
 }
 
 /// `TkBackupEventJump(record)` (`0x0088e800`): what a script's return point
@@ -354,7 +521,11 @@ fn return_point(record: &[u8], script: Option<(u16, u16)>) -> (u16, u16) {
     }
 }
 
-fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
+/// A save is packed from the live state with its return point (see [`return_point`]). `in_scene`
+/// (lane B546): the save is made in a cutscene, which changes nothing in the pack but its metadata:
+/// it then says `scene`, and the frontend's details and prompt say the save resumes at the room's
+/// entrance, where the room's event starts over.
+fn pack_at_boundary(exec: &mut Exec, in_scene: bool) -> Result<(Vec<u8>, String), String> {
     let state = call(exec, SAVE_EVENT, &[])?;
     if !exec.arena().is_mapped(state, 0x68c0) || state == 0 {
         return Err("No live save data.".into());
@@ -402,11 +573,14 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
         let u32_at = |i| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
         let pos = [0, 4, 8].map(|off| mem.read::<f32>(PLAYER_POS + off));
         let pos = pos.iter().all(|v| v.is_finite()).then_some(pos);
-        let metadata = json!({
+        let mut metadata = json!({
             "map": u16_at(0xfa), "entrance": u16_at(0xf8), "place": u16_at(0x18),
             "playSeconds": u32_at(0x10), "gil": u32_at(0x14), "party": &bytes[5..12],
             "position": pos,
         });
+        if in_scene {
+            metadata["scene"] = json!(true);
+        }
         Ok((bytes, metadata.to_string()))
     })();
     exec.release(out);
@@ -524,6 +698,11 @@ pub unsafe extern "C" fn ffxu_close_save_screen(g: *mut Game) -> i32 {
     }
 }
 
+/// Where a save can be made, as the game's own answers give it every update: 1 free control in the
+/// field or on the world map, 7 a cutscene of a playable room (lane B546: the save is packed from
+/// the live state and loads at the room's entrance), 3 a battle, 4 the title's idle menu, 8 the
+/// game's own save screen, 9 name entry, 10 a blitzball match, 2 anywhere else (a movie, a menu, a
+/// map jump, a fade, a mini-game, the title before its menu) and 0 before the game runs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_save_availability(g: *mut Game) -> i32 {
     unsafe {
@@ -793,6 +972,103 @@ mod tests {
         assert_eq!(load_rule(LoadPlace { booted: false, ..base }), 2, "no event yet");
     }
 
+    fn scene_facts() -> SceneFacts {
+        // Besaid's arrival scene (developer save 6): an event runs and the player has no control.
+        SceneFacts {
+            map: 70,
+            ctrl: 0x89,
+            menu_enabled: true,
+            menus: 0,
+            minigame: 0,
+            jump_queued: false,
+            fade: false,
+            held: false,
+            movie: false,
+            special: false,
+        }
+    }
+
+    #[test]
+    fn a_scene_is_an_event_without_control_and_nothing_else_on_the_screen() {
+        assert!(scene_rule(scene_facts()), "Besaid's arrival scene");
+        // the first frames of a room (0x81), before its bit 7 is set; and an event without that bit at all
+        // (0x09, 0x01): a talk or a choice window, which takes the control the same way
+        for ctrl in [0x81u8, 0x09, 0x01] {
+            assert!(scene_rule(SceneFacts { ctrl, ..scene_facts() }), "ctrl {ctrl:#x}");
+        }
+        // the player has control: free control (0x8b), or an event that leaves it on (0x03, 0x0b)
+        for ctrl in [0x8bu8, 0x03, 0x0b] {
+            assert!(!scene_rule(SceneFacts { ctrl, ..scene_facts() }), "ctrl {ctrl:#x}");
+        }
+        // no event at all
+        for ctrl in [0x08u8, 0x00] {
+            assert!(!scene_rule(SceneFacts { ctrl, ..scene_facts() }), "ctrl {ctrl:#x}: no event on");
+        }
+    }
+
+    #[test]
+    fn a_scene_leaves_the_screen_to_nothing_else() {
+        let f = scene_facts();
+        // the menu switch a script closed, or a menu that is up, cleared
+        assert!(!scene_rule(SceneFacts { menu_enabled: false, ..f }));
+        // a game menu's slot (name entry here), a queued map jump, a plain movie, the Eternal Calm
+        assert!(!scene_rule(SceneFacts { menus: 0x4000, ..f }), "name entry");
+        assert!(!scene_rule(SceneFacts { jump_queued: true, ..f }), "a map jump is queued");
+        assert!(!scene_rule(SceneFacts { movie: true, ..f }), "a plain full-screen movie");
+        assert!(!scene_rule(SceneFacts { special: true, ..f }), "the Eternal Calm");
+        // a black or white screen fade, and what holds any field save: a movie's fade, the game's
+        // own pause, a movie, a field menu asked for
+        assert!(!scene_rule(SceneFacts { fade: true, ..f }), "a screen fade");
+        assert!(!scene_rule(SceneFacts { held: true, ..f }), "a movie's fade, the game's pause, a menu asked for");
+    }
+
+    #[test]
+    fn a_scene_is_no_mini_game_loop_and_no_room_of_the_cutscene_skip_list() {
+        let f = scene_facts();
+        // the loops the cutscene skip ends on (lane B385): a raw pad, a clock, the blitzball event,
+        // a challenge, a patrol, the conveyor; with the worker the marker also names
+        for reason in [1u32, 5, 6, 7, 8, 9] {
+            assert!(!scene_rule(SceneFacts { minigame: 0x001a_0000 | reason, ..f }), "reason {reason}");
+        }
+        // the markers that are no loop (an overdrive, the booster's tables, the lightning dodge)
+        for reason in [2u32, 3, 4, 10] {
+            assert!(scene_rule(SceneFacts { minigame: reason, ..f }), "reason {reason}");
+        }
+        for room in NO_SCENE_ROOMS.into_iter().chain(OPENING_ROOMS) {
+            assert!(!scene_rule(SceneFacts { map: room, ..f }), "room {room}");
+        }
+        assert!(!scene_rule(SceneFacts { map: TITLE, ..f }), "the title's own map");
+        assert!(!scene_rule(SceneFacts { map: 0, ..f }), "no map");
+        // a story scene in a room beside the list's (the stadium's own events, the bridge, Besaid)
+        for room in [121u32, 124, 194, 267, 182] {
+            assert!(scene_rule(SceneFacts { map: room, ..f }), "room {room}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_field_is_a_cutscene_to_save_in_or_names_what_blocks() {
+        let base = SavePlace {
+            field: 2,
+            scene: true,
+            save_screen: false,
+            name_entry: false,
+            blitz_match: false,
+            title: false,
+        };
+        assert_eq!(save_rule(base), 7, "a cutscene: the save loads at the room's entrance");
+        assert_eq!(save_rule(SavePlace { scene: false, ..base }), 2, "a movie, a menu, a map jump, a fade");
+        // the title wins whatever else reads true: its attract demo is never a scene to save in
+        assert_eq!(save_rule(SavePlace { title: true, ..base }), 4, "the title before its menu, its attract demo");
+        assert_eq!(save_rule(SavePlace { save_screen: true, ..base }), 8, "the game's own save screen");
+        assert_eq!(save_rule(SavePlace { name_entry: true, ..base }), 9, "name entry");
+        assert_eq!(save_rule(SavePlace { blitz_match: true, ..base }), 10, "a blitzball match");
+        // the field's own codes stand where it is not blocked, whatever else is true
+        for field in [0, 1, 3, 4] {
+            let place = SavePlace { field, save_screen: true, ..base };
+            assert_eq!(save_rule(place), field, "field {field}");
+        }
+    }
+
     #[test]
     fn title_jump_goes_where_a_load_goes() {
         // free control and a scene, movie or menu the frontend closes first
@@ -834,6 +1110,8 @@ mod tests {
             0x006f_0510, // the autosave's writer
             0x006f_0860, // the save menu's writer
             0x006f_0330, // SetUpDefaultSaveFolder
+            MOVIE_IS_BUSY,
+            ETERNAL_CALM_SCENE,
         ] {
             assert!(
                 table.get(address).is_some(),
