@@ -66,6 +66,30 @@ namespace FFXU.Runtime
         internal static bool RequestBattleWinForEval(GameHost host) =>
             GameSettings.Flag("lua-eval") && host.Game?.RequestBattleWin() == true;
 
+        /// <summary>
+        /// Whether an answer from the shared drain (<see cref="RequestAnswers"/>) answers a forced win: the game's
+        /// end-of-battle line, or a refusal ("err ...", which any request can get: answers carry no request id).
+        /// </summary>
+        internal static bool IsWinAnswer(string answer) =>
+            answer.StartsWith("battle win:", StringComparison.Ordinal) || answer.StartsWith("err", StringComparison.Ordinal);
+
+        private void OnEnable() => RequestAnswers.Add(OnAnswers);
+
+        private void OnDisable() => RequestAnswers.Remove(OnAnswers);
+
+        /// <summary>Lane B545: this shortcut's own answers out of a frame's; another caller's (the developer panel's)
+        /// are left to it.</summary>
+        private void OnAnswers(string[] answers)
+        {
+            foreach (string res in answers)
+            {
+                if (!IsWinAnswer(res)) continue;
+                Debug.Log($"ffx battle-win: result: {res}");
+                if (res.StartsWith("err", StringComparison.Ordinal))
+                    _sent = false;
+            }
+        }
+
         private void LateUpdate()
         {
             if (_remaining <= 0) { Destroy(gameObject); return; }
@@ -99,15 +123,9 @@ namespace FFXU.Runtime
             }
             if (_sent)
             {
-                if (!StateOverlay.FullOpen)
-                {
-                    foreach (string res in game.RequestResults())
-                    {
-                        Debug.Log($"ffx battle-win: result: {res}");
-                        if (res.StartsWith("err", StringComparison.Ordinal))
-                            _sent = false;
-                    }
-                }
+                // Lane B545: the answers come through the shared drain, so the developer panel's request is not
+                // drained here, and this one's is not drained by the panel (it used to wait for the panel to close).
+                RequestAnswers.Pump(game.RequestResults, Time.frameCount);
                 if (!_sent) return;
                 // If the battle stayed active for 3 s (e.g. queued right before STATUS reached 1), try once more.
                 double now = Time.realtimeSinceStartupAsDouble;
