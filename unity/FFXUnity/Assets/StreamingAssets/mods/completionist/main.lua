@@ -22,6 +22,7 @@ local NAVMAP_ID = 382 -- the airship's destination screen (hiku21)
 local AIRSHIP_WIDTH = 368 -- Airship Helper's window on the NavMap (top right, y 76)
 local PRIMER_TOP = 120 -- Primer Helper's window on the NavMap (top right, under its HELP bar)
 local NAV_WIDTH = 280
+local NAV_MAX_HEIGHT = 760 -- panel units: a region with every to-do left still fits; a taller one scrolls its body
 
 -- The groups in the API's order, with FFXU's own titles (docs/modding.md, API 49).
 local GROUPS = {
@@ -82,6 +83,15 @@ local function stamp_name()
 end
 
 -- One w_name read a language, through the same stamp the labels use; nil/false fields stay false.
+-- B554 review: the kernel's text keeps the game's control codes ("{c:a}" is the Korean charset's aliased space inside
+-- a weapon name), which a window would draw as letters. They are dropped here, as the host's own item and gear names
+-- do (MessageView.Clean); doubled braces are the game's own "{" and "}" and stay. A name that is nothing but codes
+-- counts as no name at all.
+local function plain_name(name)
+  local out = name:gsub("{{", "\1"):gsub("}}", "\2"):gsub("%b{}", ""):gsub("\1", "{"):gsub("\2", "}")
+  return (out:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 local function celestial_weapon(c)
   local stamp = stamp_name()
   if weapons_for ~= stamp then
@@ -90,7 +100,10 @@ local function celestial_weapon(c)
     if ok and type(rec) == "table" then
       for ch = 0, 6 do
         local name = rec["text_" .. ch]
-        if type(name) == "string" and name ~= "" then weapons[ch] = name end
+        if type(name) == "string" then
+          name = plain_name(name)
+          if name ~= "" then weapons[ch] = name end
+        end
       end
     end
   end
@@ -374,6 +387,14 @@ function show_nav(st, nav)
   -- count and the first row (the self-test checks the title and this line against its own table).
   ffxu.log(string.format("nav row %d dest %d map %d %s rows %d: %s", nav.row, nav.destination, nav.map,
     nav.region, #rows, rows[1]))
+  -- B554 review (the lead's still): every card line is a text item, not a row of one list. A list row is a button
+  -- whose words never wrap, so a line longer than the card was cut at the card's edge ("· Monster Arena: Every Arena
+  -- Creatic…" under Calm Lands). A text item wraps inside the window, so no line is cut at any window size and in
+  -- any language; max_height caps a card that would run off the top and scrolls its body instead.
+  local items = {}
+  -- size 15: the size a list row was drawn at (the host draws list rows at 15 whatever the item says), so the
+  -- lines keep their size and only wrap.
+  for i, row in ipairs(rows) do items[i] = { "text", row, id = "left-" .. i, size = 15 } end
   ffxu.ui.window(NAV, {
     title = "Left in " .. label,
     show = "field",
@@ -382,7 +403,8 @@ function show_nav(st, nav)
     x = -12,
     y = -120, -- inset left/up; above the game's own footer hints
     width = NAV_WIDTH,
-    items = { { "list", rows, id = "left", size = 13 } },
+    max_height = NAV_MAX_HEIGHT,
+    items = items,
   })
   nav_shown = true
   nav_region = nav.region
