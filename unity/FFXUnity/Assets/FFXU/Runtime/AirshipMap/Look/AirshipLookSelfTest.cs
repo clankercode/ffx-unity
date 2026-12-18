@@ -5,8 +5,9 @@
 // place hovered and another selected (--airship-looks-shots=DIR). --airship-looks-clip=S adds an S-second 60 fps clip
 // per look: idle, hover a place, select it (the camera eases in), back out (<shots>/<look>-clip/, frames.csv's first line
 // says whether to flip). --airship-looks-cost=S times each look's open screen against the stage hidden, S seconds each
-// (main-thread work less waits, render thread, GPU: mean/p95/p99). Nothing read from the game is written anywhere but
-// the pictures in the run's own folder.
+// (main-thread work less waits, render thread, GPU: mean/p95/p99). --airship-looks-seam instead opens each look on
+// B463a's own screen (AirshipMapView, through LookSeam) with every place: seam-<look>-{idle,states,selected}-<size>.png.
+// Nothing read from the game is written anywhere but the pictures in the run's own folder.
 #nullable enable
 using System;
 using System.Collections;
@@ -136,6 +137,14 @@ namespace FFXU.Runtime.AirshipMapLooks
             // the room as the game draws it, for the gallery's reference (never a look)
             yield return Shot(shots, "game-room-" + size + ".png");
 
+            if (GameSettings.Flag("airship-looks-seam"))
+            {
+                yield return SeamShots(looks, field, shots, size);
+                if (!_finished)
+                    Finish(true, string.Format(CultureInfo.InvariantCulture, "{0} looks drawn on the map's seam at {1}", looks.Count, size));
+                yield break;
+            }
+
             var stageView = LookStage.Create();
             yield return null;
             var cost = new List<string>();
@@ -188,6 +197,69 @@ namespace FFXU.Runtime.AirshipMapLooks
             Destroy(stageView.gameObject);
             Finish(true, string.Format(CultureInfo.InvariantCulture, "{0} looks drawn at {1} from the {2} island ({3:P1} land)",
                 looks.Count, size, field.FromGame ? "game's" : "synthetic", field.LandShare));
+        }
+
+        /// <summary>
+        /// --airship-looks-seam: each look on B463a's own screen (AirshipMapView) through <see cref="LookSeam.For"/>, with
+        /// the live world (every place, the save's found mask). Pictures: the overview idle; one place hovered and another
+        /// active (the camera eased to it); that place confirmed. A fresh view per look (the core builds its scene once).
+        /// </summary>
+        private IEnumerator SeamShots(List<LookDesign> looks, LookField field, string? shots, string size)
+        {
+            foreach (var design in looks)
+            {
+                var go = new GameObject("Airship map view (look " + design.Id + ")");
+                var view = go.AddComponent<AirshipMapView>();
+                yield return null;
+                var world = AirshipMapData.BuildWorldLive();
+                int first = -1, second = -1;
+                for (int i = 0; i < world.Places.Length; i++)
+                {
+                    if (!world.Places[i].Found) continue;
+                    if (first < 0) first = i;
+                    else if (second < 0) second = i;
+                }
+                float t0 = Time.realtimeSinceStartup;
+                if (!view.Open(world, LookSeam.For(design, field)))
+                {
+                    Finish(false, "look " + design.Id + ": the map's view would not open");
+                    yield break;
+                }
+                Say(string.Format(CultureInfo.InvariantCulture, "seam {0}: opened in {1:F0} ms, {2} places, found {3} and {4}",
+                    design.Id, (Time.realtimeSinceStartup - t0) * 1000f, world.Places.Length, first, second));
+                yield return WaitUntil(() => view.StageShown, "look " + design.Id + " on the map's view");
+                if (!_stepOk) yield break;
+                yield return Pause(0.8);
+                yield return Shot(shots, "seam-" + design.Id + "-idle-" + size + ".png");
+
+                if (first >= 0 && second >= 0)
+                {
+                    view.SetHoverForTest(first);
+                    view.SetActive(second);
+                    yield return WaitUntil(() => view.CameraSettled(), "the camera on " + world.Places[second].Id);
+                    if (!_stepOk) yield break;
+                    yield return Pause(0.5);
+                    yield return Shot(shots, "seam-" + design.Id + "-states-" + size + ".png");
+                    view.SetHoverForTest(-1);
+                    view.Confirm();
+                    yield return Pause(LookDesign.SelectIn + 0.4);
+                    yield return Shot(shots, "seam-" + design.Id + "-selected-" + size + ".png");
+                }
+                // where each label ended (and how faded): the occlusion and crowding read the core's greybox heights
+                for (int i = 0; i < world.Places.Length; i++)
+                {
+                    var r = view.DrawnScreenRect(i);
+                    var l = view.Labels[i];
+                    Say(string.Format(CultureInfo.InvariantCulture,
+                        "seam {0}: place {1} ({2}) found {3} state {4} alpha {5:F2} crowded {6} rect {7}",
+                        design.Id, world.Places[i].Id, world.Places[i].Name, world.Places[i].Found, l.State, l.Alpha, l.Crowded,
+                        r is { } rr ? string.Format(CultureInfo.InvariantCulture, "({0:F0},{1:F0} {2:F0}x{3:F0})", rr.x, rr.y, rr.width, rr.height) : "hidden"));
+                }
+                view.Close();
+                Destroy(go);
+                yield return null;
+                yield return null;
+            }
         }
 
         internal static List<LookDesign> Looks(string? arg)
