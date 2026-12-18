@@ -119,7 +119,8 @@ namespace FFXU.Tests
                 var style = text.resolvedStyle;
                 Assert.That(style.whiteSpace, Is.EqualTo(WhiteSpace.Normal), "the stop's sentence wraps");
                 Assert.That(style.textOverflow, Is.Not.EqualTo(TextOverflow.Ellipsis), "never cut with an ellipsis");
-                Assert.That(style.overflow, Is.Not.EqualTo(Overflow.Hidden), "and nothing of it hidden");
+                Assert.That(style.overflowX, Is.Not.EqualTo(Overflow.Hidden), "and nothing of it hidden");
+                Assert.That(style.overflowY, Is.Not.EqualTo(Overflow.Hidden));
                 Assert.That(box.width, Is.GreaterThan(0f), "the box is laid out");
                 Assert.That(box.width, Is.LessThanOrEqualTo(0.9f * screen + 1f), "the box keeps within 90% of the screen");
                 Assert.That(words.xMin, Is.GreaterThanOrEqualTo(box.xMin - 0.5f), "the first row starts in the box");
