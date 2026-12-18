@@ -1533,7 +1533,9 @@ them and how a pick is made.
 - **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
   the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
-  With the setting off nothing of the battle's cameras is read, written or drawn.
+  With the setting off nothing of the battle's cameras is read, written or drawn. The bar's Free button (and `F`, as
+  bound) turns the free camera on; the bar says "Camera · free" whenever the battle's camera is the player's, a Free
+  asked in the field and carried into a battle included, and Auto or a picked camera gives it back (lane B547).
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
   twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
   checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
@@ -2075,8 +2077,11 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]` (lane B506, API 45) isolates the bundled `arena-helper` mod
 (copied with `enabled = true`) on developer save 82 (the save B289's arena checks use; warps confirm through open arrival
 dialogs). `window`: turns *Arena window* on, warps to the Monster Arena (map 307), and checks the resizable window drawn,
-the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the Species and Creations tabs switching, and the
-first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
+the host resize path at 460x420 and 220x160 (over its 200x140 minimum), the fold at a size the player left (lane B538:
+at 380x520 the title's click leaves the title bar alone, under a quarter of the open height with no card row; it stays
+so for half a second of frames; its setting off and on brings the bar back; the next click expands it to the size and
+place the player left; pictures `window-open/-collapsed/-reopened/-expanded`), the Species and Creations tabs switching,
+and the first Regions card opening a fiend list (pictures `window-small/-large/-small2/-species/-creations/-region`). `counter`:
 turns *Region counter* on and checks the chip against the state's own region truth at each room — at the start room, at
 Mi'ihen Highroad (map 120, drawn with the region's keeper name and its captured/total), and hidden again at the Monster
 Arena (map 307, outside the regions) (pictures `counter-start/-region/-arena`). `--arena-cost=S` (either mode, after the
