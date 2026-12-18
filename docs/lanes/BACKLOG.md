@@ -16,6 +16,15 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B538 mod-window-collapse: LANDED 766fce93f (lane d45531fef)
+Collapsing any framed mod window folds it to its title bar (host fix in ModWindows.cs, so all 11 collapsible windows
+in 7 mods); expanded size comes back, a `remember` window keeps its fold with place and size, and a resized,
+never-dragged window no longer reopens at 0,0. glm54 lane, glm54 review: land with follow-ups, 1 fix (dd804a4af: a
+resize drag on a folded bar unfolded to the minimum height; now unfolds to the height it had) + an every-update test
+(0 layouts, 0 B/tick); revert check fails 13/19 fold cases. Batch 209 POSTLAND OK 478/479 (1 skip). Follow-ups: (a)
+keep a `remember` window's place, size and fold across a game restart (owner's call); (b) a census test walking
+StreamingAssets/mods that folds every collapsible window; (c) a self-test leg dragging a folded window's grip.
+
 ## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
 Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
 memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
