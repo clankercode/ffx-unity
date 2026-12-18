@@ -39,7 +39,9 @@
 -- the minimum (200x260) keeps every tab at three full card rows (200 tall fit only
 -- two of the runtime-rendered rows; the editor measured finer — the live runs set the rule). A card that
 -- carries an "N unknown" line is taller (lane B537): while any does, the minimum is 200x320, so the three
--- rows still fit.
+-- rows still fit. The cards list has no height of its own: the runtime gives it the room the window leaves
+-- under the tabs at every size and it scrolls inside that (lane B537), three whole rows kept even with a
+-- region's fiends unfolded under it.
 
 local ID = "arena"
 local TITLE = "Monster Arena"
@@ -211,9 +213,11 @@ local function draw()
   local picked = 0
   for i, id in ipairs(order) do if id == sel then picked = i break end end
 
-  -- The cards list's cap (90) leaves the default-height window room for the fiends a pick unfolds under it
-  -- (lane B535). A card with an "N unknown" line (lane B537) is about half as tall again, so while any card
-  -- carries that line and nothing is unfolded under the list, the cap is three whole rows (150).
+  -- The cards list has no cap and no height (lane B537; it stood at a cap of 90, or three rows, whatever the
+  -- window's size, the panel empty under it): the runtime gives it the room the window leaves under the tabs,
+  -- at every size, and the fiends a pick unfolds under it (lane B535) may take most of the first screen but
+  -- never the room of three cards. A card with an "N unknown" line is about half as tall again: while any
+  -- card carries one the window's minimum is taller, so three whole rows fit at that size too.
   local taller = false
   for _, c in ipairs(cards) do if c.sub then taller = true break end end
   local unfolded = picked > 0 and open and tab ~= "species"
@@ -224,7 +228,7 @@ local function draw()
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = taller and not unfolded and 150 or 90, selected = picked,
+    { "cards", cards, id = "list", selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end

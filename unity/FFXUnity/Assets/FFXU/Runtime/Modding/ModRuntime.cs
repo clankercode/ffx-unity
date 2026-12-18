@@ -166,8 +166,9 @@ namespace FFXU.Modding
         /// list's own box; null when it is none.</summary>
         public List<string> VisibleCardTitles(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleCardTitlesForTest(w, itemIndex) : null;
-        /// <summary>Lane B537: how far a shown window's scroll item's bottom sits over the panel's content bottom, in
-        /// panel units (NaN when the window is not drawn or the item is no scroll area).</summary>
+        /// <summary>Lane B537: how many panel units of a shown window's content bottom are left empty under a cards
+        /// list (0 where the list ends there, negative where it passes it; NaN when the window is not drawn or the item
+        /// is no cards list).</summary>
         public float CardsFillGap(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.CardsFillGapForTest(w, itemIndex) : float.NaN;
         /// <summary>Lane B537: what a shown window's scroll item has below its box, in panel units (0 at its end).</summary>

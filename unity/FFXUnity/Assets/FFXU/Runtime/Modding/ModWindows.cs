@@ -1243,7 +1243,8 @@ namespace FFXU.Modding
                 v.CardScrollVersions.RemoveAt(last);
                 v.FlowViews.RemoveAt(last);
             }
-            // B464 review: whether a list or a chart in this window is given the room the rest of the body leaves it (FitRoomItems)
+            // B464 review: whether a list, a chart or a cards list in this window is given the room the rest of the body
+            // leaves it (FitRoomItems)
             v.HasRoomItem = false;
             for (int i = 0; i < v.Kinds.Count; i++)
                 if (IsRoomItem(v, i) && v.Items[i] is ScrollView) v.HasRoomItem = true;
@@ -1382,6 +1383,10 @@ namespace FFXU.Modding
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
                     scroll.style.flexShrink = 1;
                     scroll.contentContainer.style.paddingRight = 4;
+                    // Lane B537: given room like a list (FitRoomItems), so its viewport may be shorter than its cards and is
+                    // what clips them — it takes the space the ScrollView has, as a list's does
+                    scroll.contentViewport.style.flexShrink = 1;
+                    scroll.contentViewport.style.minHeight = 0;
                     return scroll;
                 }
                 case ModItemKind.Table:
@@ -2504,10 +2509,12 @@ namespace FFXU.Modding
             return st.keyword == StyleKeyword.Undefined && st.value.unit == LengthUnit.Pixel && st.value.value > 0.5f ? st.value.value : float.NaN;
         }
 
-        /// <summary>A list or a chart: an item that is a scroll area as tall as its content when nothing bounds it, so it is
-        /// given room (<see cref="FitRoomItems"/>), unless a chart has a max_height of its own.</summary>
+        /// <summary>A list, a chart or a cards list: an item that is a scroll area as tall as its content when nothing bounds
+        /// it, so it is given room (<see cref="FitRoomItems"/>), unless a chart has a max_height of its own. A cards list
+        /// with one keeps it as its ceiling (lane B537: a cards list was never given room, so it stood at a mod's fixed cap
+        /// in a tall window with the panel empty under it).</summary>
         private static bool IsRoomItem(View v, int i) =>
-            v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow;
+            v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow || v.Kinds[i] == ModItemKind.Cards;
 
         /// <summary>B464 review: what a scroll area has below its box, in pixels (0 where everything fits).</summary>
         private static float MoreToShow(ScrollView scroll) =>
@@ -2547,9 +2554,11 @@ namespace FFXU.Modding
         /// before bodies scrolled) takes the room that leaves everything else on the window's first screen, and never more
         /// than its own rows; more than one share what is left levelly, one that fits keeping its rows. What follows the
         /// list is shown whole while it asks for no more than <see cref="RestShare"/> of that screen; a taller rest gets that
-        /// much and the list keeps the rest, down to <see cref="ListMinHeight"/>. The screen is the body's at the window's
-        /// most (its max_height, the layer's room, a height of its own) or at its whole content, whichever is less; not the
-        /// window as it stands, which is only as tall as what it shows, so a list fitted to that would never grow back when
+        /// much and the list keeps the rest, down to <see cref="ListMinHeight"/>. A cards list (lane B537) has the same room
+        /// and two rules more: in a window of a height of its own it is as tall as its room under a few cards too, and it is
+        /// never given less than three of its rows. The screen is the body's at the window's
+        /// most (its max_height, the layer's room, a height of its own) or at its whole content, whichever is less — in a
+        /// window of a height of its own, at its most whatever its content — and not the window as it stands, which is only as tall as what it shows, so a list fitted to that would never grow back when
         /// the layer grows. It clips and scrolls inside that. The height is written as the item's height, not a max height: a
         /// height lays its own boxes out inside it, so its scrollbar has the rows to scroll. In a plain body nothing is
         /// written: there UI Toolkit's own squeeze gives a list what the rest leaves (a window of a fixed height). Read from
@@ -2583,8 +2592,11 @@ namespace FFXU.Modding
             var cap = root.style.maxHeight;
             float most = cap.keyword == StyleKeyword.Undefined && cap.value.unit == LengthUnit.Pixel ? cap.value.value : float.PositiveInfinity;
             var own = root.style.height;
-            if (own.keyword == StyleKeyword.Undefined && own.value.unit == LengthUnit.Pixel && own.value.value > 0.5f) most = Mathf.Min(most, own.value.value);
-            float whole = Mathf.Min(most, chrome + rest + rowsAll) - chrome;
+            // a window of a height of its own (a size the player dragged it to, or the mod's): its content can be shorter than it
+            bool sized = own.keyword == StyleKeyword.Undefined && own.value.unit == LengthUnit.Pixel && own.value.value > 0.5f;
+            if (sized) most = Mathf.Min(most, own.value.value);
+            // A window of a height of its own (lane B537) has its screen whatever its content: there a cards list fills it.
+            float whole = sized ? most - chrome : Mathf.Min(most, chrome + rest + rowsAll) - chrome;
             float left = whole - Mathf.Min(rest, RestShare * whole);
             // The level they share at: a list with fewer rows than the level keeps them, the others share what is left. Each
             // turn the level rises and settles at least one list, so there are never more turns than lists.
@@ -2613,10 +2625,28 @@ namespace FFXU.Modding
                 var scroll = (ScrollView)v.Items[i];
                 float rows = scroll.contentContainer.layout.height;
                 float has = ScrollRoomOf(scroll);
-                if (rows > room + 0.5f)
+                // Lane B537: a cards list is given room like a list, with two rules of its own. In a window of a height of its
+                // own it fills its room with three cards or thirty: its box ends where the window's content does (it stood at a
+                // mod's fixed cap in a tall window, the panel empty under it). And whatever follows it never takes the room of
+                // three of its rows: a picked card's detail may have most of the first screen, not the cards it belongs to.
+                float here = room;
+                bool cards = v.Kinds[i] == ModItemKind.Cards;
+                if (cards)
+                {
+                    // three of its rows: the third of what is in it from the top, or three of its average card, the taller
+                    var content = scroll.contentContainer;
+                    int n = content.childCount;
+                    if (n > 0)
+                    {
+                        float three = 3f * rows / n;
+                        if (n >= 3) three = Mathf.Max(three, content[2].layout.yMax - content[0].layout.yMin);
+                        here = Mathf.Max(here, Mathf.Min(three, Mathf.Min(rows, whole)));
+                    }
+                }
+                if ((cards && sized) || rows > here + 0.5f)
                 {
                     // (NaN is never more than anything: "no height yet" is written too)
-                    if (float.IsNaN(has) || Mathf.Abs(has - room) > 0.5f) scroll.style.height = room;
+                    if (float.IsNaN(has) || Mathf.Abs(has - here) > 0.5f) scroll.style.height = here;
                 }
                 else if (!float.IsNaN(has)) ReleaseRoom(scroll);
             }
@@ -2859,10 +2889,11 @@ namespace FFXU.Modding
             return titles;
         }
 
-        /// <summary>Lane B537 (the lead's review of the stills): how far the bottom of item <paramref name="itemIndex"/>'s
-        /// box sits over the bottom of the window's body, where the item is a scroll area in a window whose body scrolls
-        /// (a cards list takes that room, <see cref="FitRoomItems"/>); a few pixels are the list's own bottom margin. NaN
-        /// when the window isn't drawn or is folded, or has neither.</summary>
+        /// <summary>Lane B537 (the lead's review of the stills): how many panel units of a shown window's content bottom are
+        /// left empty under item <paramref name="itemIndex"/> (0 where its box ends there, negative where it passes it; a
+        /// list's own bottom margin is a few), where the item is a scroll area in a window whose body scrolls (a cards
+        /// list takes that room, <see cref="FitRoomItems"/>). NaN when the window isn't drawn or is folded, or has
+        /// neither.</summary>
         public float CardsFillGapForTest(ModWindow w, int itemIndex)
         {
             if (!_views.TryGetValue(w, out var v) || !v.Shown || w.Collapsed || itemIndex < 0 || itemIndex >= v.Items.Count
