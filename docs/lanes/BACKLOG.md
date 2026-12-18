@@ -7,12 +7,59 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 - (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
   "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
+  Happened again in release 245 (same place, exit 124 after 314 s; passed alone; skipped again). B543
+  (flakes-244) has both logs.
 - (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
 
 
 
+
+## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
+Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
+memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
+(ecc21c720 a battle arena is not a room change; bd3003081 a failed field-list read waits 2 s, not every frame);
+614/616/0/2, revert check fails exactly the 4 new tests. Batch 208 POSTLAND OK. Follow-ups: (a) item-5 still not
+taken: needs a self-test step that asks Free in the field once the battle is on its way, then shoots the bar
+(`BattleFreeCameraSelfTest` has the in-battle shots); (b) F2's native failure path has no live check; (c) nits:
+`EncounterMapTracker.Reset()` test-only, `Step` counts a null game as asked, `MapPrefetch` keeps its own lookup, a
+redundant `[SetUp]` in BattleCamerasTests, one 162-character line in docs/modding.md.
+
+## B542 auron-menu-arm: LANDED 8729fc4f1 (lane 0047dbc99)
+Menu figures hide parts by the pose set they play (battle idle shows Auron's free arm, field idle the tucked arm);
+the game swaps only Auron's arm pair by motion set. Opus-high lane, Opus-medium review: land with follow-ups, no fixes;
+207/207, old rule fails 3/13 MenuFigure tests; StateView3D change only in the reserve-portrait branch. Batch 206
+POSTLAND OK. Follow-ups: (a) a reserve portrait's first frame cuts parts before its idle clip is known (not drawn
+until its first pose, so likely unseen); (b) a live battle run with Auron in reserve on his battle idle.
+
+## B540 ui-fixes-7: LANDED a19996693 (lane 46485d79d)
+Slider handle centred on the track with the fill ending at it (all eight sliders one style); the Sphere Grid dock is
+laid out from the footer's measured height. MiniMax-M4 trial lane, muse-ember review: land with follow-ups, 2 fixes
+(source scan catches qualified Slider constructions; footer reserve resets on close and the dock min is clamped).
+432/433 (1 skip), live slider + grid-stats PASS on x-boss. Batch 207 POSTLAND OK. Follow-ups: (a) a census against
+the game's own longest node strings if a node is ever taller than the stand-ins; (b) the footer's fixed strings
+("Unlocked by", hints) are English-only.
+
+## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
+Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
+(learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
+muse-wonder-full lane, muse-ember review: land with follow-ups, 4 fixes (Esc cancels a drive, no NavMap read while
+the list is shut, every search place checked against land within one cell, delegate-free label layout + hover only on
+selectable pins). 212/212, lockstep 9/9, sweep 3/3, open +1.70 ms main / +1.14 ms GPU; batch 205 POSTLAND OK.
+Follow-ups: (a) password places use stand-in uvs; (b) 19/20 vs bits 4/6 pairing unverified on a single-bit save;
+(c) default-on is a design call once B463b's Look lands; (d) profile the open cost if felt; (e) search_2 pin draws
+just off the sampled coastline (B463b).
+
+## B524 auto-run-until: LANDED 28f0b4eed (lane 99bf6a525)
+Owner request (build 231, bika03): "Auto-run Until" in Smarter Autobattle, run in circles until a condition. API 51
+`ffxu.loop` (one owner, host-driven FieldLoopDriver, ring/leg planner on the walk mesh), lib/autorun.lua window with
+None / Captured all. muse-ember lane, muse-ember-high review: land with follow-ups, 4 fixes (cutscene ends the run at
+once, paused state + loop_changed paused/resumed, grace timestamp reset across runs, FieldLoopPlanner extracted with
+tests, short refusals). EditMode 542/543 (1 skip), live devsave 62 x-boss + x-left PASS; batch 204 POSTLAND OK.
+Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/resume, leg fallback steering, owner room
+bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
+CurrentApi/mod.toml to 51+ when it lands.
 
 ## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
 Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured

@@ -21,8 +21,10 @@
 -- Names come from the game's own keeper screens (ffxu.state.arena.area_names, API 50) and the arena
 -- list's fiend names (ffxu.state.arena.names) in the player's language; the three areas the keeper
 -- screens do not name (11, 13, 14) and the three creations groups keep structural FFXU labels, and
--- nothing is copied from the game into this mod. A fiend whose name has not been read yet falls back
--- to its list row number, the way API 41's region list already did.
+-- nothing is copied from the game into this mod. A fiend whose name has not been read yet ("" in
+-- ffxu.state.arena.names) falls back to "row N": N is its 1-based row in the arena list, the index into
+-- that table (docs/modding.md, ffxu.state.arena.names). API 41's region list makes its own fallback, the
+-- fiend's number ("m123"): the two lists do not word an unread name the same way.
 --
 -- The window is event-driven (arena_region_changed, captures_changed) plus one draw as the mod loads
 -- or the setting turns on: no update or frame handler, no per-update work. Its [x] turns the
