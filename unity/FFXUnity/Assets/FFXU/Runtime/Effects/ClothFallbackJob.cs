@@ -966,6 +966,7 @@ namespace FFXU.Runtime.Effects
                     Collide(t);
                     Edges(t);
                     Tether(t, a);
+                    Collide(t);   // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
                     float invH = 1f / h;
                     for (int i = 0; i < n; i++)
                     {
