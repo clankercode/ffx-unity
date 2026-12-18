@@ -617,7 +617,9 @@ namespace FFXU.Tests
                 if (o is List<object> list) { int n = 1; foreach (object v in list) n += Count(v); return n; }
                 return 1;
             }
-            Assert.That(Count(EvalJson.ToObject(DynValue.NewTable(Tree(5)))), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes + 1));
+            // Each value of a copy weighs at least its entry's slot (24 bytes: EvalJson's count), so the walker's two a
+            // value stay under twice the cap's worth of slots.
+            Assert.That(Count(EvalJson.ToObject(DynValue.NewTable(Tree(5)))), Is.LessThanOrEqualTo(EvalJson.MaxSessionBytes / 12 + 1));
             Assert.That(EvalJson.ToJson(DynValue.NewTable(Tree(5)), script), Does.Contain("<truncated>"));
         }
 
@@ -642,7 +644,8 @@ namespace FFXU.Tests
                 "local n = 0\nlocal function walk(v)\nn = n + 1\nif type(v) == 'table' then\nfor _, x in pairs(v) do n = n + 1\nwalk(x)\nend\nend\nend\n" +
                 "walk(session)\nreturn n", 2000, 5000, sessionName: "tree");
             Assert.That(counted.Ok, Is.True, counted.Error);
-            Assert.That(int.Parse(counted.ValueJson), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes), "tables and values of the copy, all told");
+            Assert.That(int.Parse(counted.ValueJson), Is.LessThanOrEqualTo(EvalJson.MaxSessionBytes / 12 + 1), "tables and values of the copy, all told");
+            Assert.That(built.Log, Has.Some.Contains("cut"), "the reply said its session copy was cut at the byte cap");
 
             // Few by name: one more than the cap is refused, a name already in use still works.
             var many = NoMemory(Host());
@@ -725,6 +728,48 @@ namespace FFXU.Tests
             Assert.That(ModHost.EvalMostInstructions, Is.GreaterThan(ModBudget.MostInstructions));
         }
 
+        [Test]
+        public void SessionArraysAreCopiedWholeUpToTheByteCap()
+        {
+            // Lane B545: a named session's copy used to stop an array or a map at 64 entries whatever its size. Now
+            // it is copied whole as far as the byte cap holds (EvalJson.MaxSessionBytes), and the copy says where it cut.
+            var session = NoMemory(Host());
+            EvalResult Store(int n) => session.Run(
+                "session.a = {}\nfor i = 1, " + n + " do session.a[i] = i end\nreturn 'filled'", 2000, 5000, sessionName: "arrays");
+            string Shape() => session.Run("return #session.a .. ' ' .. tostring(session.a[#session.a])", 2000, 5000, sessionName: "arrays").ValueJson;
+
+            var small = Store(100);
+            Assert.That(small.Ok, Is.True, small.Error);
+            Assert.That(small.Log, Has.None.Contains("cut"), "100 numbers weigh little: the copy is whole");
+            Assert.That(Shape(), Is.EqualTo("\"100 100\""), "an array of 100 comes back whole (it used to stop at 64)");
+
+            Store(2000);
+            Assert.That(Shape(), Is.EqualTo("\"2000 2000\""), "2000 numbers (24 bytes and 32 a number) still whole");
+
+            var cut = Store(3000);
+            Assert.That(cut.Ok, Is.True, cut.Error);
+            Assert.That(Shape(), Is.EqualTo("\"2046 " + EvalJson.CutMarker + "\""),
+                "the session's 50 bytes (its table, the slot of 'a' and its key) and the array's 24, then 2045 numbers at 32");
+            Assert.That(cut.Log, Has.Exactly(1).EqualTo(EvalSession.SessionCutLine), "the reply's log says the copy was cut, once");
+
+            var map = session.Run("session.m = {}\nfor i = 1, 100 do session.m['k' .. i] = i end\nreturn 'mapped'", 2000, 5000, sessionName: "maps");
+            Assert.That(map.Ok, Is.True, map.Error);
+            Assert.That(session.Run("local n = 0\nfor _ in pairs(session.m) do n = n + 1 end\nreturn n", 2000, 5000, sessionName: "maps").ValueJson,
+                Is.EqualTo("100"), "a map of 100 comes back whole (it used to stop at 64)");
+
+            // The copy itself: the cap counts a table 24 and an entry 24 for its slot and 8 for its number.
+            var script = new Script();
+            var wide = new Table(script);
+            for (int i = 1; i <= 3000; i++) wide.Set(i, DynValue.NewNumber(i));
+            var copy = (List<object>)EvalJson.ToObject(DynValue.NewTable(wide), out bool wasCut);
+            Assert.That(wasCut, Is.True);
+            Assert.That(copy.Count, Is.EqualTo(2048), "24 + 2047 x 32 = 65528 bytes, then the cap refuses the next slot");
+            Assert.That(copy[2046], Is.EqualTo(2047.0));
+            Assert.That(copy[2047], Is.EqualTo(EvalJson.CutMarker));
+            Assert.That(EvalJson.ToObject(DynValue.NewTable(wide), out _), Is.InstanceOf<List<object>>(), "the one-argument copy still works");
+            Assert.That(EvalJson.ToObject(DynValue.NewNumber(1), out bool scalarCut), Is.EqualTo(1.0));
+            Assert.That(scalarCut, Is.False);
+        }
     }
 
     /// <summary>Minimal IModServices stub: records log lines, refuses nothing.</summary>
