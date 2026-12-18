@@ -876,11 +876,15 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B547 (B526): the place a window under the minimap remembers belongs to the room it was learned in. A new
         /// room (another map number or level name) starts over, for every such window: until this room's minimap gives a
-        /// place the window takes the top left corner, as it does before any minimap was seen.
+        /// place the window takes the top left corner, as it does before any minimap was seen. A battle arena is not a
+        /// room: a battle that returns into the room it was fought in keeps the place, one that ends in another room
+        /// forgets it (review B547).
         /// </summary>
         private void UnderMinimapRoom(Snapshot s)
         {
             string level = s.World.Level ?? "";
+            // the arena's level is loaded before the battle starts and stays until the field is back: neither is a room
+            if (s.World.Battle || FFXU.Runtime.Setup.LoadingWaitRule.IsBattleLevel(level)) return;
             if (s.World.Map == _underMinimapRoom && string.Equals(level, _underMinimapLevel, StringComparison.Ordinal)) return;
             _underMinimapRoom = s.World.Map;
             _underMinimapLevel = level;
