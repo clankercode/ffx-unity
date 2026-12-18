@@ -99,6 +99,29 @@ namespace FFXU.Tests
             Assert.That(EnemyEditorView.FieldListMap(62, 62, asked: true), Is.EqualTo(62), "where both agree: the same key as before");
         }
 
+        /// <summary>
+        /// Lane B547 review: a field-list read that failed is not asked again every frame the editor is open. A key
+        /// that is not the one on screen is read; after a failed read for that key it waits, then is asked again;
+        /// another key is asked at once.
+        /// </summary>
+        [Test]
+        public void AFieldListReadThatFailedIsNotAskedAgainEveryFrame()
+        {
+            const int shown = 62, failed = 82, other = 83;
+            Assert.That(EnemyEditorView.FieldsReadWanted(liveKey: failed, shownKey: shown, failedKey: int.MinValue, now: 10.0, retryAt: 0.0),
+                Is.True, "another key than the one on screen: read");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failedKey: failed, now: 10.0, retryAt: 12.0),
+                Is.False, "the read for this key failed a moment ago: wait");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failed, now: 11.9, retryAt: 12.0), Is.False, "still waiting");
+            Assert.That(EnemyEditorView.FieldsReadWanted(failed, shown, failed, now: 12.0, retryAt: 12.0),
+                Is.True, "the wait is over: ask again");
+            Assert.That(EnemyEditorView.FieldsReadWanted(other, shown, failed, now: 10.0, retryAt: 12.0),
+                Is.True, "another key is asked at once");
+            Assert.That(EnemyEditorView.FieldsReadWanted(shown, shown, failed, now: 10.0, retryAt: 12.0),
+                Is.False, "the list on screen is current: nothing to read");
+            Assert.That(EnemyEditorView.FieldsRetrySeconds, Is.GreaterThan(0.0));
+        }
+
         private void WriteFile(string rel, byte[] data)
         {
             string full = Path.Combine(_dir, rel);
