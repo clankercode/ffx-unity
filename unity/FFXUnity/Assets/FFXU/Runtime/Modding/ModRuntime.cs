@@ -28,8 +28,8 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModBlitzTechNames, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
-        IModPartyProgress, IModJechtSpheres
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
+        IModPartyProgress, IModJechtSpheres, IModProgress
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -143,12 +143,27 @@ namespace FFXU.Modding
         /// <summary>Live panel worldBound of a shown mod window, or null when hidden (for self-tests).</summary>
         internal Rect? DrawnWorldBound(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.WorldBoundOf(w) : null;
+        /// <summary>The visible area the window's UI panel draws into, in the same panel coordinates as
+        /// DrawnWorldBound (the panel maps onto the screen with a scale factor — an off-screen check compares
+        /// the drawn bound against this, never against Screen.width/height).</summary>
+        internal Rect? DrawnVisibleBound(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.VisibleBoundOf(w) : null;
+        /// <summary>The row texts a mod's shown window draws now, or null when it isn't drawn (the self-test's
+        /// drawn-window check: what the screen shows, not what the mod's log line claims).</summary>
+        public List<string> DrawnRows(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.DrawnRows(w) : null;
         /// <summary>Where an element of a window is drawn, in Input System screen pixels (for the self-test's clicks).</summary>
         public bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
         {
             at = default;
             return _windows != null && _windows.ScreenPoint(w, index, row, out at);
         }
+        /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
+        public int VisibleCardRows(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
+        /// <summary>How many drawn rows of an item sit fully inside a shown window (review B535: the unfolded fiends must be on screen, not below the fold).</summary>
+        public int VisibleRows(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleRowsForTest(w, itemIndex) : 0;
         /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
         public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
         /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
@@ -580,6 +595,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -642,6 +658,7 @@ namespace FFXU.Modding
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
+            _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -786,7 +803,7 @@ namespace FFXU.Modding
         private void CaptureRead(FfxGame game)
         {
             FfxGame.CaptureRecord record = default;
-            _captureValid = RunningApi(13) && game.Capture(out record, _capture);
+            _captureValid = ApiWanted(13) && game.Capture(out record, _capture);
             if (_captureValid) _captures.Read(_state, record, _capture);
             else _captures.Clear(_state);
         }
@@ -799,6 +816,9 @@ namespace FFXU.Modding
         // API 41 (lane B473): the arena fiends of the region the room lies in (ArenaRegion.cs)
         private readonly ArenaRegionTracker _region = new ArenaRegionTracker();
         private readonly ArenaRegionReader _regionReader = new ArenaRegionReader();
+        // Review B506 (over lane B535): the room's encounter lookup (once a room, at control, so no per-frame native
+        // call) is the shared tracker's since lane B547 (EncounterMapTracker): the enemy editor's field list asks the
+        // same one, so a room is looked up once for both.
         private readonly FFXU.Runtime.UI.Arena.ArenaCapturesState _arenaList = new FFXU.Runtime.UI.Arena.ArenaCapturesState();
         private byte[] _arenaWire;
 
@@ -809,14 +829,24 @@ namespace FFXU.Modding
         /// </summary>
         private void RegionRead(FfxGame game)
         {
-            if (!RunningApi(41)) { _region.Reset(_state); return; }
+            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; return; }
             if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
             {
                 _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
                 if (game.ArenaCaptures(_arenaWire) > 0 && _arenaList.Decode(_arenaWire))
                     ArenaRegion.ReadArenaList(_state, _arenaList);
             }
-            if (EditorReadContext(out string gameDir, out string lang)) _region.Read(_state, _regionReader, gameDir, Folder, lang);
+            // The game's encounters roll by its later map number (g_SaveData+4, FfxGame.EncounterMaps), not by
+            // the room's event map number, so the read is keyed by it: asked once a room, once the player
+            // controls the field. Before control the tracker settles from the level name (lane B506's stand-in);
+            // once the jump map lands it replaces that answer. A room the lookup finds no field for settles
+            // known and empty in the tracker.
+            // The lookup itself is the shared tracker's (EncounterMapTracker, lane B547): whichever reader looks first
+            // asks, once a room at control, and the other takes the same answer.
+            _state.ArenaJumpMap = EncounterMapTracker.Shared.Step(game, _state.Map, _state.Control);
+            bool keyed = EncounterMapTracker.Shared.Asked;
+            if (EditorReadContext(out string gameDir, out string lang))
+                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, keyed);
             else _region.Reset(_state);
         }
 
@@ -824,6 +854,63 @@ namespace FFXU.Modding
         private void RegionEvents()
         {
             if (_region.TakePending()) _host.Fire(ModEvent.ArenaRegionChanged);
+        }
+
+        // B506 self-test diagnostic (one shot, the counter leg calls it once): dumps the arena list, the room read and
+        // the btl.bin table's own map numbers for one map, so a region that fails to resolve can be told apart between
+        // "no btl row for this map number" and "rows there but no monster overlap with the arena list".
+        internal void RegionProbe(int map)
+        {
+            if (!EditorReadContext(out string gameDir, out string lang))
+            {
+                Debug.Log($"ffx arena probe: map {map}: no editor read context");
+                return;
+            }
+            var st = _state;
+            var read = _regionReader.Read(map, st.Level, gameDir, Folder, lang);
+            var roomIds = new StringBuilder();
+            for (int i = 0; i < read.Monsters.Length && i < 10; i++) { if (i > 0) roomIds.Append(','); roomIds.Append(read.Monsters[i]); }
+            int fiendRows = 0, areaRows = 0;
+            var arenaIds = new StringBuilder();
+            int shown = 0;
+            for (int i = 0; i < st.ArenaMonsters.Length && i < st.ArenaAreas.Length; i++)
+            {
+                if (st.ArenaMonsters[i] > 0)
+                {
+                    fiendRows++;
+                    if (shown < 10) { arenaIds.Append(st.ArenaMonsters[i]).Append('/').Append(st.ArenaAreas[i]).Append(','); shown++; }
+                }
+                if (st.ArenaAreas[i] > 0) areaRows++;
+            }
+            string btl;
+            try
+            {
+                var root = Newtonsoft.Json.Linq.JObject.Parse(FfxGame.EditorFieldsList(gameDir, Folder, lang, map));
+                var rows = root["rows"] as Newtonsoft.Json.Linq.JArray;
+                var cur = root["current_fields"] as Newtonsoft.Json.Linq.JArray;
+                var curS = new StringBuilder();
+                if (cur != null)
+                    for (int i = 0; i < cur.Count && i < 12; i++) { if (i > 0) curS.Append(','); curS.Append(cur[i]); }
+                int[] want = { 116, 95, 59, 115, 120, 223, 307 };
+                var hit = new int[want.Length];
+                var maps = new StringBuilder();
+                int distinct = 0, last = -1;
+                if (rows != null)
+                    for (int i = 0; i < rows.Count && i < 500; i++)
+                    {
+                        if (!(rows[i] is Newtonsoft.Json.Linq.JObject row)) continue;
+                        int fm = (int)row["map"];
+                        for (int w = 0; w < want.Length; w++) if (fm == want[w]) hit[w]++;
+                        if (fm != last) { last = fm; distinct++; if (maps.Length < 100) maps.Append(fm).Append(' '); }
+                    }
+                var counts = new StringBuilder();
+                for (int w = 0; w < want.Length; w++) counts.Append(want[w]).Append(':').Append(hit[w]).Append(' ');
+                btl = $"btl rows={(rows?.Count ?? 0)} current=[{curS}] distinctMap={distinct} first=[{maps}] {counts}";
+            }
+            catch (Exception e) { btl = "btl read threw " + e.GetType().Name; }
+            Debug.Log($"ffx arena probe: map {map} level='{st.Level}' roomOk={read.Ok} roomMonsters={read.Monsters.Length} roomIds=[{roomIds}] " +
+                      $"fiendRows={fiendRows} areaRows={areaRows} arenaIds=[{arenaIds}] known={st.ArenaRegionKnown} " +
+                      $"area={st.ArenaRegionArea} monstersKnown={st.ArenaMonstersKnown} | {btl}");
         }
 
         private void TurnOn()
@@ -868,6 +955,7 @@ namespace FFXU.Modding
             _captures.Clear(_state);
             _captures.Reset();
             _region.Reset(_state);
+            _state.ArenaJumpMap = 0;
             _wasPasswordEntry = false;
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
@@ -946,6 +1034,36 @@ namespace FFXU.Modding
 
         // ---- the state --------------------------------------------------------------------------------------------
 
+        /// <summary>Lane B530: the eval server is installed, so the state reads an eval script may read run for it
+        /// too (<see cref="ApiWanted"/>): an eval session runs with the mod loader off, so no running mod asks.
+        /// Only the read path looks at this; the tick-time features stay with the running mods. False in every
+        /// other run, so nothing extra is read there.</summary>
+        internal bool EvalWanted { get; set; }
+
+        /// <summary>Whether API <paramref name="api"/>'s state is read this frame: a running mod asks for it, or eval does.</summary>
+        private bool ApiWanted(int api) => RunningApi(api) || EvalWanted;
+
+        /// <summary>
+        /// Lane B530 (lua-eval): refreshes <see cref="State"/> from the current snapshot even
+        /// while the mod loader is off (<c>--no-mods</c> / automated runs), so an eval call
+        /// reads the same state a mod would. Read-only cost only while eval is on.
+        /// </summary>
+        internal void ReadStateForEval()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
+            Read(game, s, Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Lane B530: a warp refusal for ffxu.dev.warp, or null when the jump was queued
+        /// (the same pre-check the operations menu's Warp row uses).</summary>
+        internal string RequestWarp(int map, int entrance)
+        {
+            if (GameHost.Instance?.Game is not { } game) return "the game is not running";
+            string refusal = game.MapJumpRefusal(map, entrance);
+            if (refusal != null) return refusal;
+            return game.RequestMapJump(map, entrance) ? null : (game.LastError is { Length: > 0 } why ? why : "warp refused");
+        }
+
         private void Read(FfxGame game, Snapshot s, double now)
         {
             var w = s.World;
@@ -959,7 +1077,8 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
+            _state.Control = SceneHold.PlayerControl(w); // lane B444:
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
@@ -1013,10 +1132,10 @@ namespace FFXU.Modding
             // read only while a running mod asks for API 13
             CaptureRead(game);
             RegionRead(game);
-            _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
+            _state.BattleScene = w.Battle && ApiWanted(14) ? game.BattleScene() : 0u;
             // API 46 (lane B516): the Magic Urn battles' shared pick and outcome, read live only in the urn formations
             // while a running mod asks for API 46; nowhere else does an urn exist
-            if (w.Battle && RunningApi(46))
+            if (w.Battle && ApiWanted(46))
             {
                 var urn = game.MagicUrn();
                 _state.MagicUrnKnown = urn.Known != 0;
@@ -1828,7 +1947,10 @@ namespace FFXU.Modding
         public string BindKey(string modId, string modName, string name, string key, string label)
         {
             string refused = ModKeys.Bind(UserSettings.Current, modId, modName, name, key, label);
+            // B464 review: a refused bind was silent, and a mod went on showing a key it did not have (the owner's
+            // "[P] didn't work": the free camera had taken P). The line names who holds it.
             if (refused == null) Debug.Log($"ffx mods: {modId} bound {key} ({label})");
+            else Debug.Log($"ffx mods: {modId}: key {key} for '{name}' not bound: {refused}");
             return refused;
         }
 
@@ -2209,11 +2331,10 @@ namespace FFXU.Modding
                 return releaseRefused ? (host.Game?.LastError is { Length: > 0 } why ? why : "the game refused") : null;
             }
             if (!_pauseOwners.TryGetValue(owner, out var token))
-                _pauseOwners[owner] = token = new PauseHolds.Owner(owner is ModHost.Mod mod ? "mod " + mod.Id : "mod");
+                _pauseOwners[owner] = token = new PauseHolds.Owner(owner is ModHost.Mod mod ? "mod " + mod.Id : owner is LuaEvalServer ? "lua-eval" : "mod");
             host.HoldPause(token, true, out bool refused);
             if (refused)
             {
-                host.HoldPause(token, false);
                 _pauseOwners.Remove(owner);
                 return host.Game?.LastError is { Length: > 0 } why ? why : "the game refused";
             }
@@ -2459,6 +2580,18 @@ namespace FFXU.Modding
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
 
+        /// <summary>The game's name of gear <paramref name="record"/> (name | character &lt;&lt; 16 | kana &lt;&lt; 24)
+        /// in the player's language (API 43, lane B499: the save editor's gear list and toasts); empty with no game
+        /// running or no such record. The same lookup the equipment UI makes (<see cref="FfxGame.WeaponName"/>).</summary>
+        public string GearName(long record)
+        {
+            if (record < 0 || GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage
+                : GameHost.Instance.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
+            string raw = game.WeaponName(record, lang);
+            return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+        }
+
         // ---- API 31 (lane B432): Smarter Autobattle runtime bridge --------------------------------------------------
 
         private bool? _lastAutoBattleOn;
@@ -2564,6 +2697,10 @@ namespace FFXU.Modding
         /// <summary>Live self-test helper: drags an open API 31 draggable window by <paramref name="dx"/>, <paramref name="dy"/>.</summary>
         internal bool DragWindowForTest(string modId, string windowId, float dx, float dy) =>
             _windows != null && Window(modId, windowId) is { } w && _windows.DragWindowForTest(w, dx, dy);
+
+        /// <summary>Live self-test helper: resizes an open API 50 resizable window like a grip drop (lane B506).</summary>
+        internal bool ResizeWindowForTest(string modId, string windowId, float tw, float th) =>
+            _windows != null && Window(modId, windowId) is { } w && _windows.ResizeWindowForTest(w, tw, th);
 
         // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
 
@@ -2737,6 +2874,20 @@ namespace FFXU.Modding
                 return 0;
             }
             return game.ReadJechtSphereProgress(out taken, out total, out mask, out tenth);
+        }
+
+        // ---- API 49 (lane B400, completionist): the save's completion bytes and the NavMap's selection --------------
+
+        public bool ReadCompletion(byte[] record)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionRead(record);
+        }
+
+        public bool ReadNavMap(byte[] nav)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.CompletionNavMap(nav);
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------
@@ -3212,7 +3363,7 @@ namespace FFXU.Modding
 
         private void MixEvents(FfxGame game)
         {
-            if (!RunningApi(28)) return;
+            if (!ApiWanted(28)) return;
             EnsureMixNameLanguage();
             var list = BattleData.Shared.View.List;
             bool mixMenu = _state.Battle && list.Open && list.Kind != 1 && list.Window == 0x14;

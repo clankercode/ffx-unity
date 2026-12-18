@@ -1,11 +1,16 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Cameras;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Tests.EditMode;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -15,6 +20,15 @@ namespace FFXU.Tests
     /// </summary>
     public sealed class BattleCamerasTests
     {
+        /// <summary>The asked mode is the session's (static): each test starts from the game's camera, so the bar's
+        /// "free" (<see cref="CameraModes.BattleFreeNow"/> reads the asked mode too, lane B547) is each test's own.</summary>
+        [SetUp]
+        public void AskedIsTheGames() => CameraModes.ResetForTest();
+
+        /// <summary>Lane B528 fix round 2: a long battler name for the CTB name-tag census bound (the tag
+        /// the leader saw covered is the "now" row's; a longer name reaches further left, so census
+        /// against a long one).</summary>
+        private const string LongestBattlerName = "Bahamut";
         /// <summary>An "FXBC" record of `shots` cameras (the default last), the game's own shot showing.</summary>
         private static byte[] Record(int shots = 3, byte version = 1, byte showing = 2)
         {
@@ -52,6 +66,274 @@ namespace FFXU.Tests
                 BitConverter.GetBytes(-73.07f).CopyTo(b, o + 16);
             }
             return b;
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: the bar's Free button exists, is named and key-capped, lights while Free is on, and a
+        /// click on it toggles through the same seam as F; with no battle camera controls it refuses with the
+        /// naming toast. The lit state is drawn by Render from the cameras' battle-free state.
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonTogglesLightsAndRefuses()
+        {
+            // On a real panel (LayoutHost), so a sent click dispatches to the button's ClickEvent callback,
+            // as BattleEndGearExchangeTests does; a detached tree never invokes the callback.
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var bar = new BattleCameraBar(host.Root, new BattleCameras());
+            var free = bar.Tool.Q<Button>("battle-cameras-free");
+            Assert.That(free, Is.Not.Null, "the Free button is on the bar");
+            Assert.That(free.Q<Label>("battle-cameras-free-label")?.text ?? "", Does.Contain("Free"), "the Free label child");
+            Assert.That(free.Query<Label>().ToList().Any(l => l.name == "battle-cameras-free-key" && l.text == "F"),
+                Is.True, "the button shows the bound key");
+            Assert.That(free.focusable, Is.False, "the bar's buttons never take UI Toolkit's focus (the rule is pinned below)");
+            Assert.That(bar.FreeText, Does.Contain("F"), "the lit label names the key");
+
+            // a click toggles (no CameraModes host in EditMode: the toggle seam is the cameras' F step, checked
+            // in FreeCameraKeysTests.TheBarsFreeButtonTogglesAsFDoes; here the button must reach the bar).
+            host.LayoutAt(1280, 720, 1f);
+            using (var click = ClickEvent.GetPooled(new Event
+            {
+                type = EventType.MouseUp,
+                button = 0,
+                mousePosition = free.worldBound.center,
+            }))
+            {
+                click.target = free;
+                free.SendEvent(click);
+            }
+            Assert.That(bar.FreeClicks, Is.GreaterThan(0), "the click reached the bar");
+
+            // lit while Free is on: Render paints it from BattleFreeNow (false here, so unlit)
+            var snap = new Snapshot();
+            snap.World.Battle = true;
+            var cams = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(cams.Parse(record, record.Length));
+            var lit = new BattleCameraBar(new VisualElement(), cams);
+            bool wasOn = UserSettings.Current.BattleCameras;
+            UserSettings.Current.BattleCameras = true;
+            try { lit.Render(snap, null, false); }
+            finally { UserSettings.Current.BattleCameras = wasOn; }
+            Assert.That(lit.Drawn, Is.True, "drawn with the controls on");
+            var litFree = lit.Tool.Q<Button>("battle-cameras-free");
+            Assert.That(litFree.ClassListContains("cam-on"), Is.False, "unlit while the game's camera is drawn");
+        }
+
+        /// <summary>
+        /// Review of lane B528: the Free button is one of the bar's buttons, and none of them take UI Toolkit's
+        /// focus (lane B52: the command window keeps its keys). A focusable one kept the focus after the mouse
+        /// click, and a focused button is clicked again by the submit of the confirm key and the pad: every confirm
+        /// in the battle's menu would have toggled the free camera. The bar has no cursor of its own: the key on
+        /// the button's cap is the keyboard's way, as the next button's is for stepping.
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonNeverTakesTheKeysFocus()
+        {
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var bar = new BattleCameraBar(host.Root, new BattleCameras());
+            host.LayoutAt(1280, 720, 1f);
+            var free = bar.FreeButton;
+            var focus = host.Root.panel.focusController;
+            Assert.That(focus, Is.Not.Null);
+
+            // nothing can give it the keyboard focus: not a Focus() (a pointer click on a focusable button did,
+            // in the player), so the submit of the confirm key and the pad, which goes to what has the focus,
+            // never reaches it as a click
+            free.Focus();
+            Assert.That(focus.focusedElement, Is.Not.SameAs(free), "nothing focuses the bar's Free button");
+            int clicks = bar.FreeClicks;
+            using (var submit = NavigationSubmitEvent.GetPooled())
+            {
+                submit.target = free;
+                free.SendEvent(submit);
+            }
+            Assert.That(bar.FreeClicks, Is.EqualTo(clicks), "a submit is not a click on the Free button");
+
+            // and a move (an arrow, the pad's stick or d-pad, Tab) lands the focus on nothing of the bar's
+            using (var move = NavigationMoveEvent.GetPooled(NavigationMoveEvent.Direction.Next, EventModifiers.None))
+            {
+                move.target = host.Root;
+                host.Root.SendEvent(move);
+            }
+            Assert.That(focus.focusedElement, Is.Not.SameAs(free), "no move of UI Toolkit's focus reaches the bar");
+            Assert.That(free.focusable, Is.False, "as the step buttons and Auto");
+            Assert.That(bar.Tool.Query<Button>().ToList().Any(b => b.focusable), Is.False, "no button of the bar is focusable");
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: the Free button's cap names the Free camera key as bound, and follows a rebind at once
+        /// (Render reads it each update the bar is drawn).
+        /// </summary>
+        [Test]
+        public void TheBarsFreeButtonFollowsARebind()
+        {
+            var saved = UserSettings.Current.FfxuKeyBindings;
+            bool wasOn = UserSettings.Current.BattleCameras;
+            try
+            {
+                UserSettings.Current.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+                FfxuKeys.Changed();
+                var cams = new BattleCameras();
+                byte[] record = Record();
+                Assert.IsTrue(cams.Parse(record, record.Length));
+                var bar = new BattleCameraBar(new VisualElement(), cams);
+                var snap = new Snapshot();
+                snap.World.Battle = true;
+                UserSettings.Current.BattleCameras = true;
+                CameraModes.ForcedBattleFree = null;
+                bar.Render(snap, null, false);
+                Assert.That(bar.Drawn, Is.True, "drawn with the controls on");
+                Assert.That(bar.FreeText, Is.EqualTo("Free F"), "the default binding's key");
+
+                Assert.That(FfxuKeys.Bind(UserSettings.Current, FfxuAction.FreeCamera, UnityEngine.InputSystem.Key.G, out var conflict), Is.True, conflict);
+                FfxuKeys.Changed();
+                bar.Render(snap, null, false);
+                Assert.That(bar.FreeText, Is.EqualTo("Free G"), "the cap follows the rebind while the bar is drawn");
+            }
+            finally
+            {
+                UserSettings.Current.FfxuKeyBindings = saved;
+                FfxuKeys.Changed();
+                UserSettings.Current.BattleCameras = wasOn;
+                CameraModes.ResetForTest();
+            }
+        }
+
+        /// <summary>
+        /// Lane B528 item 3: with the Free button on it, the bar fits the screen at 1280x720 and at the owner's
+        /// 2738x1338 with UI scale 85%, in both looks: every button is laid out whole inside the root, the Free
+        /// button not clipped, and the bar stays on screen.
+        /// </summary>
+        [Test]
+        public void TheBarWithFreeFitsAtBothSizesInBothLooks()
+        {
+            bool wasOn = UserSettings.Current.BattleCameras;
+            // Lane B528 fix round 2: the census must render the bar in its Free state, whose name text is the
+            // longest the bar ever shows; the unlit census passed while the live lit bar still covered the
+            // turn order at 1280x720. WiredModes lives in FreeCameraKeysTests (private), so wire the bare
+            // CameraModes here the same way (fields it touches are plain objects).
+            CameraModes.ResetForTest();
+            var modes = FrameCall.Bare<CameraModes>();
+            GameHostPauseHostForCensus.Wire(modes);
+            try
+            {
+                UserSettings.Current.BattleCameras = true;
+                CameraModes.ForcedBattleFree = null;
+                using var host = new BattleMenuListFitTests.LayoutHost();
+                var cams = new BattleCameras();
+                byte[] censusRecord = Record();
+                Assert.IsTrue(cams.Parse(censusRecord, censusRecord.Length));
+                var bar = new BattleCameraBar(host.Root, cams);
+                // Probe for the CTB name tag's width (class ctb-name: the USS padding/border count in).
+                var tagProbe = new Label { pickingMode = PickingMode.Ignore };
+                tagProbe.AddToClassList("ctb-name");
+                host.Root.Add(tagProbe);
+                var snap = new Snapshot();
+                snap.World.Battle = true;
+                foreach (bool isFree in new[] { false, true })
+                {
+                if (isFree)
+                {
+                    modes.ToggleBattleFreeForTest(GameHostPauseHostForCensus.Host, snap);
+                    Assert.That(CameraModes.BattleFreeNow, Is.True, "the census renders the bar with Free on");
+                }
+                else Assert.That(CameraModes.BattleFreeNow, Is.False, "the census starts unlit");
+                var cases = new[] { (1280, 720, 1f), (2738, 1338, 0.85f) };
+                foreach (var (w, h, uiScale) in cases)
+                {
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        bar.Tool.EnableInClassList("cam-classic", classic);
+                        bar.Render(snap, null, false);
+                        bar.OpenBar(true);
+                        host.LayoutAt(w, h, uiScale);
+                        string where = $"{w}x{h} scale {uiScale} {(classic ? "classic" : "remastered")}";
+                        Assert.That(bar.Drawn, Is.True, where);
+                        Assert.That(bar.Open, Is.True, where);
+                        var root = host.Root.resolvedStyle.width > 0 ? host.Root : null;
+                        Assert.That(root, Is.Not.Null, where);
+                        Rect rootRect = host.Root.worldBound;
+                        foreach (var b in bar.Tool.Query<Button>().ToList())
+                        {
+                            string name = b.text.Length > 0 ? b.text : b.name;
+                            Assert.That(b.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), $"{name} hidden at {where}");
+                            Assert.That(b.contentRect.width, Is.GreaterThan(0f), $"{name} has no width at {where}");
+                            Assert.That(b.worldBound.xMin, Is.GreaterThanOrEqualTo(rootRect.xMin - 1f), $"{name} off left at {where}: {b.worldBound} vs {rootRect}");
+                            Assert.That(b.worldBound.xMax, Is.LessThanOrEqualTo(rootRect.xMax + 1f), $"{name} off right at {where}: {b.worldBound} vs {rootRect}");
+                            Assert.That(b.worldBound.yMin, Is.GreaterThanOrEqualTo(rootRect.yMin - 1f), $"{name} off top at {where}");
+                        }
+                        var free = bar.Tool.Q<Button>("battle-cameras-free");
+                        Assert.That(free, Is.Not.Null, where);
+                        Assert.That(free!.contentRect.width, Is.GreaterThan(10f), $"Free collapsed at {where}");
+                        Assert.That(free.worldBound.xMin, Is.GreaterThanOrEqualTo(rootRect.xMin - 1f), $"Free off left at {where}");
+                        Assert.That(free.worldBound.xMax, Is.LessThanOrEqualTo(rootRect.xMax + 1f), $"Free off right at {where}");
+                        // Lane B528 fix (lead): the bar must clear the turn-order list on the right edge: its
+                        // rect (anchored right: Margin, width CtbBar.RowWidth, as BattleHudView places it)
+                        // must not meet the bar's.
+                        // The bar tool sits in the battle-safe container (full panel at 100% in LayoutHost;
+                        // the real safe inset only widens the gap). CTB: right Margin, width RowWidth.
+                        // The census bound is the name tag's left edge, not the row's: the big ("now") row's
+                        // .ctb-name sits at right: RowWidth + 8 (CtbBar.cs), text "Tidus" at 18px + padding
+                        // 2px 12px 2px 14px + 3px border — the tag the leader saw covered, which at 1280px
+                        // reaches ~60px left of the row. A longer enemy name reaches further; the longest
+                        // battler name in the game is the safe bound (see CTB name-tag census below).
+                        float ctbLeft = rootRect.xMax - BattleLayout.Margin - CtbBar.RowWidth;
+                        tagProbe.text = LongestBattlerName;
+                        float tagWidth = tagProbe.MeasureTextSize(LongestBattlerName, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                        float tagLeft = ctbLeft - 8f - tagWidth;
+                        Assert.That(bar.Tool.worldBound.xMax, Is.LessThanOrEqualTo(tagLeft + 1f),
+                            $"the bar runs over the turn order's name tag at {where} free={isFree}: bar {bar.Tool.worldBound} vs tag left {tagLeft} (row left {ctbLeft}, root {rootRect}, name '{bar.Name}')");
+                        // Fix (lead): the Free key cap sits beside "Free", not over it.
+                        var cap = free.Q<Label>("battle-cameras-free-key");
+                        Assert.That(cap, Is.Not.Null, where);
+                        var label = free.Q<Label>(null);
+                        if (label != null && label.name != "battle-cameras-free-key")
+                            Assert.That(cap!.worldBound.xMin, Is.GreaterThanOrEqualTo(label.worldBound.xMax - 1f),
+                                $"the F cap covers the Free label at {where}: cap {cap.worldBound} label {label.worldBound}");
+                    }
+                }
+                }
+            }
+            finally { UserSettings.Current.BattleCameras = wasOn; CameraModes.ResetForTest(); GameHostPauseHostForCensus.Unwire(); GameInput.ClearPauseKeyWithholdForTest(); }
+        }
+
+        /// <summary>Lane B528 fix round 2: the pause host and bare-CameraModes wiring the bar census needs to
+        /// put the battle's camera on the player (the same fields FreeCameraKeysTests' WiredModes sets).</summary>
+        private sealed class GameHostPauseHostForCensus : IFreeCamPauseHost
+        {
+            internal static readonly GameHostPauseHostForCensus Host = new();
+            private readonly PauseHolds _holds = new();
+
+            internal static void Wire(CameraModes modes)
+            {
+                FrameCall.Set(modes, "_pause", new FreeCamPause());
+                FrameCall.Set(modes, "_room", new RoomColliders());
+                FrameCall.Set(modes, "_host", Host);
+                FrameCall.Set(modes, "_hidden", new System.Collections.Generic.List<UnityEngine.Renderer>());
+                FrameCall.Set(modes, "_scan", new System.Collections.Generic.List<UnityEngine.Renderer>());
+                FrameCall.Set(modes, "<Suspended>k__BackingField", "");
+                // BattleFreeNow (and the bar's Render) read the static Instance, which Awake sets in the game;
+                // a bare object has no Awake, so point it at this one or the census renders the unlit bar.
+                typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    !.SetValue(null, modes);
+            }
+
+            internal static void Unwire() =>
+                typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    !.SetValue(null, null);
+
+            public bool HoldAll { get; set; }
+            public void BlockHeldInput() { }
+
+            public bool HoldPause(object owner, bool on, out bool refused)
+            {
+                bool changed = _holds.Set(owner, on, out bool flip);
+                refused = false;
+                if (on && flip) { /* the census never pauses: nothing to refuse */ }
+                return changed;
+            }
         }
 
         [Test]

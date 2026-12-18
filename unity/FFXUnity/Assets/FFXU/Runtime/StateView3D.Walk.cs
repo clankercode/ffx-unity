@@ -44,12 +44,20 @@ namespace FFXU.Runtime
             bool battle = IsBattleSnapshot(s) || UI.MessageView.IsBlitzEvent(s.World.Event);
             bool control = SceneHold.PlayerControl(s.World);
             // review (B483): mini-games (blitzball's maps, the Jecht Shot, chocobo and other timed games, the conveyor)
-            // draw the game's own leader, as battle does; read only while a choice is made
+            // draw the game's own leader, as battle does; read only while a choice is made. Lane B525:
+            // WalkModel.IsMinigame excludes the Thunder Plains lightning dodge (plain field walking).
             bool minigame = chosen && !battle && GameHost.Instance?.Game is { } game && WalkModel.IsMinigame(game.MinigameState());
-            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, view.Cut, s.World.Level, minigame);
             Actor? leader = null;
             foreach (var f in view.Actors())
                 if (f.Actor.Player && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
+            // Lane B525: a scripted scene (a cutscene animating the present leader by worker) is the only
+            // control-loss that puts Tidus back. At a chest/talk beat the game hides the leader (no actor) and
+            // opens a window, so the gate must learn the signals even when the leader is absent this frame —
+            // and a hidden leader (motion 0) never reads as a scene, so the walker simply waits it out.
+            bool messagesOpen = false;
+            foreach (var m in s.Messages) if (m.State != 0) { messagesOpen = true; break; }
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame,
+                messagesOpen, leader?.Motion ?? 0);
             if (leader == null)
             {
                 _walkHeld = 0;

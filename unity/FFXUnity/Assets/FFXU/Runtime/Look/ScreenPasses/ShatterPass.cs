@@ -62,6 +62,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             _frame?.Release();
         }
 
+        /// <summary>
+        /// The field's last copy (<see cref="ShatterCopy"/>), for the story battles' entry (<see cref="EntryPass"/>):
+        /// its swirl starts on the field the player saw, as the game's starts on the frame it grabbed.
+        /// </summary>
+        internal RTHandle? Glass => _frame;
+
         /// <summary>The pieces as one mesh, in clip space: submesh 0 the first halves, 1 the second.</summary>
         private void Build(BattleShatter s)
         {

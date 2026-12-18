@@ -20,7 +20,7 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class ModWindows
     {
-        internal static readonly Color Back = new Color32(13, 36, 45, 235), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
+        internal static readonly Color Back = new Color32(13, 36, 45, 255), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
             TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
             BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
@@ -31,10 +31,20 @@ namespace FFXU.Modding
         {
             internal ModWindow Window;
             internal VisualElement Root, Body;
+            /// <summary>Round 3 (lead): a max_height window's body scrolls inside the cap — this wraps
+            /// <see cref="Body"/> when the window has one; null for plain windows (no behaviour change).</summary>
+            internal ScrollView BodyScroll;
+            /// <summary>Lane B506 (API 50): whether the body was swapped to a scroll view (a resizable window's
+            /// one). The body element itself is then the scroll's content container — a plain VisualElement — so
+            /// the type cannot be tested again; the swap state lives here.</summary>
+            internal bool BodyIsScroll;
             internal Label Title;
             /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
             internal FoldMark.Mark FoldMark;
             internal WindowDrag.Controller Drag;
+            /// <summary>Lane B506 (API 50): the resize grip of a resizable window and its controller.</summary>
+            internal VisualElement Grip;
+            internal WindowResize.Controller Resize;
             /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
             internal Button Close;
             /// <summary>Lane B422: a table built this frame measures its text once more the next frame (styles resolve with the first layout).</summary>
@@ -42,6 +52,8 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal readonly List<int> CardScrollVersions = new List<int>();
+            /// <summary>API 48 (lane B464): one flow renderer a flow item, kept beside the others (null elsewhere).</summary>
+            internal readonly List<FlowView> FlowViews = new List<FlowView>();
             internal bool Shown;
             internal bool FrameClassic;
             /// <summary>Lead review B422: the frame was last applied opaque (on the Esc menu's layer).</summary>
@@ -60,6 +72,32 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
+            /// <summary>B464 review: the cascade offset walked to when the stepped window would cover a title bar
+            /// (<see cref="ClearOfTitleBars"/>), and what it was computed from.</summary>
+            internal Vector2 CascadeOff;
+            internal uint CascadeSig;
+            internal bool CascadeCached;
+            /// <summary>B464 review: the window's size its anchor translate was last written for (0 before the first layout).</summary>
+            internal Vector2 AnchoredSize;
+            /// <summary>Lane B400: warned once about drawing wholly off-screen (until it is back on-screen).</summary>
+            internal bool OffScreenWarned;
+            /// <summary>Lane B526: the last place the minimap put this window (layer-local, before X/Y offsets).</summary>
+            internal Vector2 UnderMinimapMemory;
+            internal bool HasUnderMinimapMemory;
+            /// <summary>B464 review: the list item (1-based; 0 none) whose selected row is to be scrolled into view once its
+            /// layout is done, with the selection (and the list it is in) that was last brought into view.</summary>
+            internal int RevealList;
+            internal int RevealRow, RevealRowList = -1;
+            /// <summary>B464 review: the window has a list or a chart, which is given the room the rest of its body leaves it
+            /// (<see cref="FitRoomItems"/>); set with its items.</summary>
+            internal bool HasRoomItem;
+            /// <summary>B523 review: how tall the HUD lets this window be while a bottom-anchored piece of it (the battle's
+            /// party panel) stands under the window's columns (<see cref="UpdateRoomCap"/>): what fits between the screen's
+            /// top and that panel.</summary>
+            internal float RoomCap;
+            /// <summary>Whether <see cref="RoomCap"/> is on: false while no HUD piece stands under the window, or while the
+            /// window fits in the room as it is.</summary>
+            internal bool HasRoomCap;
         }
 
         private static readonly Color CardBack = new Color32(19, 48, 58, 220),
@@ -82,13 +120,18 @@ namespace FFXU.Modding
         private readonly Dictionary<string, Texture2D> _images = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(32);
         private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
+        /// <summary>EditMode tests: keep-outs standing in for the game's HUD (a battle's party panel, say), in the attached
+        /// layer's local pixels, read by the windows that keep out of the HUD's way. Null in the game.</summary>
+        public List<HudKeepOut> KeepOutsForTest;
         private readonly List<Rect> _placedAnchored = new List<Rect>(8);
+        private readonly Rect[] _cascadeHolders = new Rect[CascadeMaxHolders];
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private readonly float[] _colWidths = new float[ModHost.MaxTableColumns];
-        private VisualElement _safe, _full, _overPassword, _overSphere, _overPc;
+        private VisualElement _safe, _full, _overPassword, _overSphere, _overPc, _overHud, _overHudFull;
         private int _version = -1;
         private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
         private bool _pcOpen, _pcOtherHidden, _pcActive;
+        private bool _overHudOn;
         private View _hover, _draggingView;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -109,6 +152,27 @@ namespace FFXU.Modding
 
         /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
         public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
+
+        /// <summary>EditMode tests (API 48): how often a flow item's kept boxes were restyled for a new path.</summary>
+        public int FlowRedrawsForTest(ModWindow w)
+        {
+            if (!_views.TryGetValue(w, out var v)) return 0;
+            foreach (var f in v.FlowViews) if (f != null) return f.Redraws;
+            return 0;
+        }
+
+        /// <summary>EditMode tests and the live self-test (API 48): a click on one node of a flow item, as the player's pointer would make it.</summary>
+        public void ClickFlowNodeForTest(ModWindow w, int index, string nodeId)
+        {
+            if (!_views.TryGetValue(w, out var v) || index < 0 || index >= v.FlowViews.Count) return;
+            v.FlowViews[index]?.ClickNode(nodeId);
+}
+
+        /// <summary>EditMode tests: feed the place a minimap at local (<paramref name="x"/>, <paramref name="y"/>) would give.</summary>
+        public void PlaceUnderMinimapForTest(ModWindow w, float x, float y)
+        {
+            if (_views.TryGetValue(w, out var v)) { v.UnderMinimapMemory = new Vector2(x, y + UnderGap); v.HasUnderMinimapMemory = true; }
+        }
 
         private bool Attach()
         {
@@ -136,6 +200,9 @@ namespace FFXU.Modding
             _overPc = new VisualElement { name = UiOrder.PcOverlayLayerName, pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_overPc, root);
             UiOrder.AddFront(root, _overPc);
+            // B464 review: in battle, a window the player is working in (it has things to click) draws over the battle HUD:
+            // the party panel used to paint over the rule editor's buttons. Out of battle no window is put there.
+            CreateOverHud(root);
             if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
@@ -184,12 +251,16 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
             _sphereActive = _sphereOpen && !hidden;
             // Lane B422 (API 35): over FFXU's Esc menu alone (the pc layer sits right above the menu's own layer)
             _pcActive = _pcOpen && !_pcOtherHidden && !_nameEntryOpen && !_sphereOpen;
             if (_pcActive && _overPc != null && Ui.Instance?.Pause?.Layer is { } pauseLayer) UiOrder.PlaceAfter(_overPc, pauseLayer);
+            // B464 review: over the battle HUD in battle only (the results and the field's menus keep painting over mod windows)
+            _overHudOn = battle && (_overHud != null || MakeOverHudForTest());
+            if (_overHudOn) UiOrder.PlaceOverGameUi(_overHudFull, _overHud);
             if (_sphereActive && _overSphere != null) UiOrder.PlaceUnderFront(_overSphere);
             if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
@@ -215,13 +286,15 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque, w.Collapsed);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                // B464 review: a list drawn last frame has its layout now: its selected row is brought into view
+                if (want && v.RevealList > 0 && !w.LayoutDirty && !w.Dirty) { int list = v.RevealList - 1; v.RevealList = 0; RevealSelected(v, list); }
                 if (v.Remeasure)
                 {
                     // Lane B422: a table built this frame measured its text before its styles were resolved: once more, next frame
@@ -239,21 +312,40 @@ namespace FFXU.Modding
                         v.Drag?.Cancel();
                         if (_draggingView == v) _draggingView = null;
                         v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default;
+                        // B464 review: a cascade step is where the window was put beside a neighbour, not where it sits.
+                        // Hidden, it is back on its anchor: shown again as the first of its anchor (the neighbour closed
+                        // meanwhile), it must not keep the old step. (A dragged window keeps its corner, without the move the
+                        // HUD's keep-out gave it there: shown again, it is moved clear afresh.)
+                        v.Root.style.translate = w.HasDragPos ? new Translate(0f, 0f) : AnchoredTranslate(w.Anchor, Vector2.zero, Vector2.zero);
+                        if (!w.HasDragPos) v.AnchoredSize = v.Root.layout.size;
+                        v.CascadeCached = false;
                     }
                     SyncHover();
                 }
                 if (want)
                 {
-                    if (w.HasDragPos || w.MaxHeight > 0f) ClampDraggedOrHeight(v);
-                    if (w.AvoidHud && !w.HasDragPos)
+                    if (w.HasDragPos || w.MaxHeight > 0f || w.HasSize || v.HasRoomCap) ClampDraggedOrHeight(v);
+                    // B464 review: a list or a chart takes the room the rest of the window's first screen leaves it
+                    if (v.HasRoomItem) FitRoomItems(v);
+                    // B523 review: from its anchor and from the corner the player dragged it to alike. Before, a dragged one
+                    // was left anywhere, the party panel included (the lead's still after a drag).
+                    if (w.AvoidHud)
                     {
                         AvoidAnchored(v, battle);
+                        WarnOffScreen(v);
+                    }
+                    else if (!w.HasDragPos && CascadeAnchored(v, i, out var placedLocal))
+                    {
+                        var layer = LayerFor(w);
+                        if (layer != null) _placedAnchored.Add(layer.LocalToWorld(placedLocal));
                     }
                     else
                     {
                         var wb = v.Root.worldBound;
                         if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
+                        WarnOffScreen(v);
                     }
+                    if (!w.HasDragPos) ReAnchor(v);
                     shown++;
                 }
             }
@@ -284,13 +376,15 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque, w.Collapsed);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                // B464 review: the same for a window that follows a battler
+                if (want && v.HasRoomItem) FitRoomItems(v);
                 if (want) want = Follow(v, s, battle, hudView);
                 if (want != v.Shown)
                 {
@@ -309,7 +403,47 @@ namespace FFXU.Modding
         private VisualElement LayerFor(ModWindow w) =>
             _pcActive && _overPc != null && (w.Show & ModShow.PcMenu) != 0 ? _overPc
             : _sphereActive && _overSphere != null && (w.Show & ModShow.Sphere) != 0 ? _overSphere
-            : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
+            : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword
+            : OverHudLayerFor(w) ?? (w.Full ? _full : _safe);
+
+        /// <summary>B464 review: the layer over the battle HUD for a mod window the player is working in, in battle; null for
+        /// every other window and out of battle (those sit under the game's UI, where Scan, the battle HUD and the game's
+        /// menus paint over them, as UiOrderTests pins).</summary>
+        private VisualElement OverHudLayerFor(ModWindow w) =>
+            _overHudOn && PlayerWorksIn(w) ? (w.Full && _overHudFull != null ? _overHudFull : _overHud) : null;
+
+        /// <summary>B464 review: a framed, screen-anchored window with something to click in it (a button, a list with
+        /// <c>on_select</c>, a tab): one the player opens to work in, not a counter or a bar that merely sits on the HUD.
+        /// A window that asks <c>avoid_hud</c> stays under the HUD as well: it has said the HUD comes first (the first
+        /// still of a battle with this layer had the autobattle panel's quick rules over the party's HP and MP).</summary>
+        private static bool PlayerWorksIn(ModWindow w)
+        {
+            if (w.Follow >= 0 || w.Bare || !w.Interactive || w.AvoidHud) return false;
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Handler != null) return true;
+            return false;
+        }
+
+        /// <summary>The two layers over the battle HUD (<see cref="UiOrder.OverHudFullLayerName"/>, then
+        /// <see cref="UiOrder.OverHudLayerName"/>), placed over the game's UI tier. They hold nothing out of battle.</summary>
+        private void CreateOverHud(VisualElement root)
+        {
+            _overHudFull = new VisualElement { name = UiOrder.OverHudFullLayerName, pickingMode = PickingMode.Ignore };
+            _overHudFull.style.position = Position.Absolute;
+            _overHudFull.style.left = 0; _overHudFull.style.top = 0; _overHudFull.style.right = 0; _overHudFull.style.bottom = 0;
+            root.Add(_overHudFull);
+            _overHud = new VisualElement { name = UiOrder.OverHudLayerName, pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_overHud, root);
+            UiOrder.PlaceOverGameUi(_overHudFull, _overHud);
+        }
+
+        /// <summary>An EditMode test that attaches its layer to a root built like the game's gets the same layers over the
+        /// battle HUD as the game's root gets; a test layer that stands alone gets none (its windows stay where they were).</summary>
+        private bool MakeOverHudForTest()
+        {
+            if (!_testAttached || _safe == null || !(_safe.parent is { } root) || _safe.panel != null) return false;
+            CreateOverHud(root);
+            return true;
+        }
 
         /// <summary>
         /// Lane B349: appends live keep-out rectangles of all shown screen-anchored mod windows in
@@ -358,6 +492,213 @@ namespace FFXU.Modding
             return new Translate(tx, ty);
         }
 
+        /// <summary>
+        /// B464 review: a centred window is moved back by half its own size, and UI Toolkit works a percent translate out
+        /// against the size the window had when it last placed the window on the screen. A change of size on its own (rows
+        /// given to a list, a rule deleted, the height cap put on a layout late) does not make it do that again: in the live
+        /// player a window that grew from 6 rows to 96 kept the top edge the small window had and ran 165 px off the bottom
+        /// of the screen (.scratch/autobattle-editor/still/grow-before/grow-at-22.png). So each frame a window on a centre anchor has
+        /// its laid-out size compared with the one its translate was written for; changed, the translate is written again in
+        /// pixels. At most one frame stands between the two. Windows the player dragged are where they put them.
+        /// </summary>
+        private void ReAnchor(View v)
+        {
+            var w = v.Window;
+            if (w.Anchor == ModAnchor.UnderMinimap) return;
+            int col = (int)w.Anchor % 3, row = (int)w.Anchor / 3;
+            if (col != 1 && row != 1) return;
+            var size = v.Root.layout.size;
+            if (float.IsNaN(size.x) || float.IsNaN(size.y) || size.x <= 1f || size.y <= 1f) return;
+            if (Mathf.Abs(size.x - v.AnchoredSize.x) < 0.01f && Mathf.Abs(size.y - v.AnchoredSize.y) < 0.01f) return;
+            Vector2 off = v.HasAppliedAvoid ? v.AppliedAvoidOffset : Vector2.zero;
+            v.Root.style.translate = new Translate(
+                col == 1 ? new Length(-size.x * 0.5f + off.x) : new Length(off.x),
+                row == 1 ? new Length(-size.y * 0.5f + off.y) : new Length(off.y));
+            v.AnchoredSize = size;
+        }
+
+        /// <summary>How far a later window on a taken anchor steps, in UI pixels: more than a title bar (title 16 px +
+        /// its 4 px gap + 8 px of top padding) plus the [×], so the window behind keeps both on show (B464).</summary>
+        private const float CascadeStep = 40f;
+
+        /// <summary>The top of a framed window that holds its title and its [×] (title 16 px + its 4 px gap + 8 px of top
+        /// padding): what a later window on the same anchor must leave on show.</summary>
+        internal const float TitleBand = 28f;
+
+        /// <summary>How many windows behind one cascading window are kept to a tick (more on one anchor is not a case anyone lays out).</summary>
+        private const int CascadeMaxHolders = 16;
+
+        /// <summary>Room the walk (<see cref="ClearOfTitleBars"/>) leaves between the window and a title bar it came past:
+        /// a window this close to one counts as on it, so two windows of a stack end apart, not edge to edge.</summary>
+        private const float CascadeGap = 8f;
+
+        /// <summary>
+        /// Lane B464: a newly opened window must not land on one that already holds its anchor. The first window
+        /// keeps the anchor. Each later one steps toward the free side of the screen (right and down, or inward
+        /// from a right or bottom edge), and the step is clamped so the window stays in the layer. A window the
+        /// player has dragged is left where they put it, and does not count as holding the anchor. Not the
+        /// <c>avoid_hud</c> opt-in: every anchored window does this.
+        /// Review: when that step, clamped, would cover the title bar of a window it steps from, the window walks
+        /// along x instead (<see cref="ClearOfTitleBars"/>).
+        /// </summary>
+        private bool CascadeAnchored(View v, int index, out Rect placedLocal)
+        {
+            placedLocal = default;
+            var w = v.Window;
+            if (w.HasDragPos) return false;
+            int taken = 0, holders = 0;
+            var windows = _host.Windows;
+            for (int j = 0; j < index; j++)
+            {
+                var o = windows[j];
+                if (o.Follow >= 0 || o.HasDragPos || o.Anchor != w.Anchor) continue;
+                if (!_views.TryGetValue(o, out var ov) || !ov.Shown) continue;
+                if (taken < CascadeMaxHolders)
+                {
+                    var held = HeldRect(o, ov);
+                    if (held.width > 1f && held.height > 1f) _cascadeHolders[holders++] = held;
+                }
+                taken++;
+            }
+            if (taken == 0)
+            {
+                if (v.HasAppliedAvoid)
+                {
+                    var ly0 = v.Root.layout;
+                    if (ly0.width > 1f && ly0.height > 1f)
+                        v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly0.width, ly0.height), Vector2.zero);
+                        v.AnchoredSize = ly0.size;
+                    v.HasAppliedAvoid = false;
+                    v.AppliedAvoidOffset = default;
+                    v.AvoidOffset = default;
+                }
+                return false;
+            }
+            var layer = LayerFor(w);
+            if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return false;
+            var ly = v.Root.layout;
+            if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return false;
+
+            var dir = CascadeDir(w.Anchor);
+            var off = dir * (CascadeStep * taken);
+            var baseRect = AnchoredBaseRect(w.Anchor, ly);
+            const float inset = 8f;
+            var viewport = new Rect(inset, inset,
+                Math.Max(0f, layer.layout.width - 2f * inset), Math.Max(0f, layer.layout.height - 2f * inset));
+            var clamped = HudAvoidance.ClampToViewport(
+                new Rect(baseRect.x + off.x, baseRect.y + off.y, baseRect.width, baseRect.height), viewport);
+            var newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
+            if (newOff.sqrMagnitude < 1f)
+            {
+                off = -dir * (CascadeStep * taken);
+                clamped = HudAvoidance.ClampToViewport(
+                    new Rect(baseRect.x + off.x, baseRect.y + off.y, baseRect.width, baseRect.height), viewport);
+                newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
+            }
+            newOff = ClearOfTitleBars(v, baseRect, newOff, viewport, dir, holders);
+            if (!v.HasAppliedAvoid || (newOff - v.AppliedAvoidOffset).sqrMagnitude > 0.01f)
+            {
+                v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
+                v.AppliedAvoidOffset = newOff;
+                v.HasAppliedAvoid = true;
+                v.AnchoredSize = ly.size;
+            }
+            v.AvoidOffset = newOff;
+            placedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
+            return true;
+        }
+
+        /// <summary>Toward the free side of the screen: right and down, except a right edge steps left and a bottom edge steps up.</summary>
+        private static Vector2 CascadeDir(ModAnchor anchor)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            return new Vector2(col == 2 ? -1f : 1f, row == 2 ? -1f : 1f);
+        }
+
+        /// <summary>Where a shown window that holds its anchor sits in its layer: its base rect and the offset the cascade
+        /// or the HUD avoidance gave it (<see cref="View.Root"/>'s layout is the rect before that offset).</summary>
+        private static Rect HeldRect(ModWindow o, View ov)
+        {
+            var r = AnchoredBaseRect(o.Anchor, ov.Root.layout);
+            return ov.HasAppliedAvoid ? new Rect(r.x + ov.AppliedAvoidOffset.x, r.y + ov.AppliedAvoidOffset.y, r.width, r.height) : r;
+        }
+
+        /// <summary>How much of the title bars (<see cref="TitleBand"/>) of the first <paramref name="holders"/> windows of
+        /// <c>_cascadeHolders</c> the window at <paramref name="offset"/> covers, in square pixels, a window within
+        /// <see cref="CascadeGap"/> of a title bar's side counting as on it.</summary>
+        private float TitleAreaCovered(Rect baseRect, Vector2 offset, int holders)
+        {
+            float x0 = baseRect.x + offset.x, y0 = baseRect.y + offset.y;
+            float x1 = x0 + baseRect.width, y1 = y0 + baseRect.height;
+            float area = 0f;
+            for (int i = 0; i < holders; i++)
+            {
+                var h = _cascadeHolders[i];
+                float ox = Mathf.Min(x1, h.xMax + CascadeGap) - Mathf.Max(x0, h.x - CascadeGap);
+                float oy = Mathf.Min(y1, h.y + Mathf.Min(TitleBand, h.height)) - Mathf.Max(y0, h.y);
+                if (ox > 0f && oy > 0f) area += ox * oy;
+            }
+            return area;
+        }
+
+        /// <summary>
+        /// Review of lane B464: the diagonal step, once the layer's edge has clamped it, is no step for windows nearly
+        /// as tall as the layer. The editor's three (320, 460 and 480 px wide, 696 of 720 px tall) each came back onto
+        /// the one before it, its title bar and [×] under it; at 1080 px the chart buried the manager the same way.
+        /// When <paramref name="diagonal"/> covers the title bar of a window behind, the window walks along x instead, a
+        /// <see cref="CascadeStep"/> at a time: toward the free side of the screen first, then the other way, to the first
+        /// place where every title bar behind it is on show, or where none is, to the place with the most of them on show.
+        /// The walk runs again only when the windows behind, the layer or this window's own size change: an idle frame
+        /// costs the cascade one pass over the windows behind it, as before.
+        /// </summary>
+        private Vector2 ClearOfTitleBars(View v, Rect baseRect, Vector2 diagonal, Rect viewport, Vector2 dir, int holders)
+        {
+            if (holders == 0) return diagonal;
+            float total = 0f;
+            uint sig = Mix(Mix(Mix(0x811C9DC5u, baseRect), viewport), holders);
+            for (int i = 0; i < holders; i++)
+            {
+                var h = _cascadeHolders[i];
+                total += h.width * Mathf.Min(TitleBand, h.height);
+                sig = Mix(sig, h);
+            }
+            if (TitleAreaCovered(baseRect, diagonal, holders) <= 0.5f)
+            {
+                v.CascadeCached = false;
+                return diagonal;
+            }
+            if (v.CascadeCached && v.CascadeSig == sig) return v.CascadeOff;
+
+            float bestClear = total - TitleAreaCovered(baseRect, diagonal, holders);
+            Vector2 best = diagonal;
+            float wantClear = total - 0.5f;
+            int steps = (int)(viewport.width / CascadeStep) + 2;
+            for (int side = 0; side < 2 && bestClear < wantClear; side++)
+            {
+                float sx = side == 0 ? dir.x : -dir.x;
+                for (int k = 1; k <= steps && bestClear < wantClear; k++)
+                {
+                    float want = baseRect.x + CascadeStep * k * sx;
+                    var rect = HudAvoidance.ClampToViewport(new Rect(want, baseRect.y + diagonal.y, baseRect.width, baseRect.height), viewport);
+                    var at = new Vector2(rect.x - baseRect.x, rect.y - baseRect.y);
+                    float clear = total - TitleAreaCovered(baseRect, at, holders);
+                    if (clear > bestClear + 0.5f) { bestClear = clear; best = at; }
+                    if (Mathf.Abs(rect.x - want) > 0.01f) break; // at the layer's edge: a further step lands here again
+                }
+            }
+            v.CascadeOff = best;
+            v.CascadeSig = sig;
+            v.CascadeCached = true;
+            return best;
+        }
+
+        // A quarter of a pixel is a change here: a window eased along by the HUD avoidance mixes a new value a frame
+        // until it settles, and anything stiller does not.
+        private static uint Mix(uint h, Rect r) => Mix(Mix(Mix(Mix(h, r.x), r.y), r.width), r.height);
+        private static uint Mix(uint h, float f) => (h ^ (uint)(int)Mathf.Round((f + 8192f) * 4f)) * 16777619u;
+        private static uint Mix(uint h, int i) => (h ^ (uint)i) * 16777619u;
+
         private void AvoidAnchored(View v, bool battle)
         {
             var w = v.Window;
@@ -367,15 +708,33 @@ namespace FFXU.Modding
             if (v.AvoidPlaced && (Mathf.Abs(layerSize.x - v.AvoidLayerSize.x) > 0.5f || Mathf.Abs(layerSize.y - v.AvoidLayerSize.y) > 0.5f))
                 v.AvoidPlaced = false;
             v.AvoidLayerSize = layerSize;
+            // B523 review: while the player holds the window it follows the pointer exactly (pushed clear of the HUD it
+            // would leave the pointer, and jump back at the next move); where it is dropped, it is moved clear. The
+            // windows after it still find it where it is drawn.
+            if (w.HasDragPos && v.Drag != null && v.Drag.IsDragging)
+            {
+                var held = v.Root.worldBound;
+                if (held.width > 1f && held.height > 1f) _placedAnchored.Add(held);
+                return;
+            }
             // v.Root.layout is the un-translated Yoga rect in layer-local coordinates (never mutates when style.translate changes).
             var ly = v.Root.layout;
             if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return;
 
-            var baseRect = AnchoredBaseRect(w.Anchor, ly);
+            // B523 review: a window the player dragged is moved from the corner they chose, an anchored one from its anchor.
+            bool dragged = w.HasDragPos;
+            var baseRect = dragged ? ly : AnchoredBaseRect(w.Anchor, ly);
             _keepOuts.Clear();
             HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: w.Anchor != ModAnchor.UnderMinimap, _keepOuts);
-            for (int i = 0; i < _placedAnchored.Count; i++)
-                _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedAnchored[i]), HudAvoidDir.Down, screenEdge: false));
+            if (KeepOutsForTest != null) for (int t = 0; t < KeepOutsForTest.Count; t++) _keepOuts.Add(KeepOutsForTest[t]);
+            int hudCount = _keepOuts.Count;
+            if (!dragged)
+            {
+                // (other mod windows do not move one the player placed: the corner is its place)
+                for (int i = 0; i < _placedAnchored.Count; i++)
+                    _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedAnchored[i]), HudAvoidDir.Down, screenEdge: false));
+            }
+            UpdateRoomCap(v, baseRect.x, baseRect.xMax, hudCount);
 
             int kc = Math.Min(_keepOuts.Count, _keepOutArr.Length);
             for (int i = 0; i < kc; i++) _keepOutArr[i] = _keepOuts[i];
@@ -396,14 +755,133 @@ namespace FFXU.Modding
             if (!v.HasAppliedAvoid || settledDiff
                 || Mathf.Abs(newOff.x - v.AppliedAvoidOffset.x) > 0.05f || Mathf.Abs(newOff.y - v.AppliedAvoidOffset.y) > 0.05f)
             {
-                v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
+                v.Root.style.translate = dragged ? new Translate(newOff.x, newOff.y) : AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
                 v.AppliedAvoidOffset = newOff;
                 v.HasAppliedAvoid = true;
+                v.AnchoredSize = ly.size;
             }
             v.AvoidOffset = newOff;
             v.AvoidPlaced = true;
             v.PlacedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
             _placedAnchored.Add(layer.LocalToWorld(v.PlacedLocal));
+        }
+
+        /// <summary>Room left between the window and a piece of the HUD that holds its bottom up (the gap the avoidance
+        /// leaves), and the least such a room may be to be worth capping a window to.</summary>
+        private const float RoomGap = 8f, RoomInset = 8f, RoomCapMin = 80f;
+
+        /// <summary>How much shorter than the room a capped window's whole content must be before the cap comes off again:
+        /// a body that scrolls may lay its rows out a few pixels otherwise (a scrollbar's room), which must not toggle it.</summary>
+        private const float RoomSlack = 16f;
+
+        /// <summary>
+        /// B523 review (B464's follow-up h): a window that keeps out of the HUD's way was taller than the screen has above the
+        /// battle's party panel at 720 px; pushed up to clear the panel it came back down at the screen's top edge, and its
+        /// last rows ran under the panel. Such a window is no taller than the room the panel leaves above it: a bottom-anchored
+        /// keep-out under the window's columns (and what stands over it: the screen's top, a top piece of the HUD, an earlier
+        /// window it steps below). The cap is a max height like the spec's <c>max_height</c>, so its body scrolls in what is
+        /// left (<see cref="Layout"/>), and it comes on only while the window is taller than the room: one that fits is laid
+        /// out exactly as it was. <paramref name="hudCount"/> is how many of <c>_keepOuts</c> are the game's HUD's (the
+        /// earlier mod windows that follow are not the HUD's: where they stand changes with what is open).
+        /// </summary>
+        private void UpdateRoomCap(View v, float xMin, float xMax, int hudCount)
+        {
+            float bottom = float.PositiveInfinity, top = RoomInset;
+            for (int i = 0; i < hudCount && i < _keepOuts.Count; i++)
+            {
+                var k = _keepOuts[i];
+                if (!k.IsValid || k.Bounds.xMax <= xMin || k.Bounds.xMin >= xMax) continue;
+                if (k.Dir == HudAvoidDir.Up) bottom = Mathf.Min(bottom, k.Bounds.yMin - RoomGap);
+                else if (k.Dir == HudAvoidDir.Down) top = Mathf.Max(top, k.Bounds.yMax + RoomGap);
+            }
+            float room = float.IsInfinity(bottom) ? float.NaN : bottom - top;
+            if (!float.IsNaN(room) && room < RoomCapMin) room = float.NaN;
+            if (!float.IsNaN(room))
+            {
+                float natural = NaturalHeight(v);
+                room = Mathf.Round(room);
+                bool need = v.HasRoomCap ? natural > room - RoomSlack : natural > room + 0.5f;
+                if (!need) room = float.NaN;
+            }
+            bool has = !float.IsNaN(room);
+            if (has == v.HasRoomCap && (!has || Mathf.Abs(room - v.RoomCap) < 0.5f)) return;
+            v.HasRoomCap = has;
+            v.RoomCap = has ? room : 0f;
+            // Layout writes the cap (and gives the window a scrolling body, or takes it away) on the next tick
+            if (v.Window != null) v.Window.LayoutDirty = true;
+        }
+
+        /// <summary>
+        /// The window's height with no cap of the room's on it, for <see cref="UpdateRoomCap"/>: the player's own size where the
+        /// window has one; its own while its body is a plain box (a list is then as tall as its rows); with a body that
+        /// scrolls (a max_height window's), its frame and title plus the body's whole content with each list and free chart at
+        /// its whole rows, as <see cref="FitRoomItems"/> counts them.
+        /// </summary>
+        private static float NaturalHeight(View v)
+        {
+            var w = v.Window;
+            if (w == null) return 0f;
+            if (w.HasSize) return w.SizeH;
+            float height = v.Root.layout.height;
+            var body = BodyScrollOf(v);
+            if (body == null || float.IsNaN(height)) return height;
+            float screen = body.contentViewport.layout.height;
+            if (float.IsNaN(screen) || screen < ListMinHeight) return height;
+            float whole = height - screen + body.contentContainer.layout.height;
+            var items = w.Items;
+            int count = Math.Min(Math.Min(v.Kinds.Count, v.Items.Count), items.Count);
+            for (int i = 0; i < count; i++)
+            {
+                if (!(v.Items[i] is ScrollView item) || !IsRoomItem(v, i)) continue;
+                if (v.Kinds[i] == ModItemKind.Flow && items[i].MaxHeight > 0f) continue;
+                whole += item.contentContainer.layout.height - item.layout.height;
+            }
+            return whole;
+        }
+
+        /// <summary>
+        /// Puts a dragged window's corner at <paramref name="pos"/> and keeps the move the HUD's keep-out gave it on show:
+        /// <see cref="WindowDrag.ApplyTopLeft"/> clears a translate, and without this the window would jump to its corner for
+        /// the frames until the next tick moves it clear again.
+        /// </summary>
+        private static void PlaceDragged(View v, Vector2 pos)
+        {
+            WindowDrag.ApplyTopLeft(v.Root, pos);
+            if (v.HasAppliedAvoid) v.Root.style.translate = new Translate(v.AppliedAvoidOffset.x, v.AppliedAvoidOffset.y);
+        }
+
+        /// <summary>A drag begins: from here the window's corner is where the pointer takes it, so the move the HUD's keep-out
+        /// gave it is not kept on top (the start position the drag controller took already has it).</summary>
+        private static void BeginDrag(View v)
+        {
+            v.AvoidOffset = Vector2.zero;
+            v.AppliedAvoidOffset = Vector2.zero;
+            v.HasAppliedAvoid = false;
+            v.AvoidPlaced = false;
+        }
+
+        /// <summary>
+        /// Lane B400: an anchored window that ends wholly off-screen is silent for the player and puzzling for the
+        /// mod author (a positive x/y on a right/bottom anchor translates away from the screen — the offsets are a
+        /// plain translate, positive is right/down for every anchor, so a right or bottom anchor needs a negative
+        /// offset to move inward; docs/modding.md says so). One warning per showing; the flag clears as soon as the
+        /// window is back on-screen, so a window that moves on and off warns again each time it goes away.
+        /// </summary>
+        private void WarnOffScreen(View v)
+        {
+            var w = v.Window;
+            var wb = v.Root.worldBound;
+            if (wb.width <= 1f || wb.height <= 1f) return;
+            // worldBound lives in the panel's coordinate space, which maps onto the screen with a scale factor
+            // (ScreenPoint does the same conversion the other way); "off-screen" therefore means wholly outside
+            // the panel's own visible rect, not outside Screen.width/height.
+            if (v.Root.panel?.visualTree.worldBound is not { } vis || vis.width <= 1f || vis.height <= 1f) return;
+            bool off = wb.xMax <= vis.xMin || wb.xMin >= vis.xMax || wb.yMax <= vis.yMin || wb.yMin >= vis.yMax;
+            if (off == v.OffScreenWarned) return;
+            v.OffScreenWarned = off;
+            if (off)
+                Debug.Log($"mod windows: '{w.Id}' (mod '{w.ModId}') drew wholly off-screen at {Screen.width}x{Screen.height} "
+                    + $"(anchor {w.Anchor}, x {w.X:F0}, y {w.Y:F0} — right/bottom anchors need a negative offset to move inward)");
         }
 
         /// <summary>
@@ -425,6 +903,7 @@ namespace FFXU.Modding
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
                 if (_draggingView != null && _draggingView.Window == w) { _draggingView = null; SyncHover(); }
                 _views[w].Drag?.Dispose();
+                _views[w].Resize?.Dispose();
                 _views[w].Root.RemoveFromHierarchy();
                 _views[w].Pin?.RemoveFromHierarchy();
                 _views.Remove(w);
@@ -464,11 +943,13 @@ namespace FFXU.Modding
                         pos =>
                         {
                             if (v.Window == null) return;
-                            if (_draggingView != v) { _draggingView = v; SyncHover(); }
+                            // B523 review: a drag only now under way drops the move the HUD's keep-out gave the window (the
+                            // place the drag started from has it in it already)
+                            if (_draggingView != v) { _draggingView = v; SyncHover(); BeginDrag(v); }
                             v.Window.HasDragPos = true;
                             v.Window.DragX = pos.x;
                             v.Window.DragY = pos.y;
-                            WindowDrag.ApplyTopLeft(v.Root, pos);
+                            PlaceDragged(v, pos);
                         },
                         pos =>
                         {
@@ -477,7 +958,9 @@ namespace FFXU.Modding
                             v.Window.HasDragPos = true;
                             v.Window.DragX = pos.x;
                             v.Window.DragY = pos.y;
-                            WindowDrag.ApplyTopLeft(v.Root, pos);
+                            PlaceDragged(v, pos);
+                            // dropped: where it meets the HUD's keep-out, it is moved clear from here in a smooth step
+                            v.AvoidPlaced = true;
                             _host.WindowMoved(v.Window, pos.x, pos.y);
                         },
                         () =>
@@ -487,6 +970,7 @@ namespace FFXU.Modding
                             ApplyFold(v);
                         });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
+                    v.BodyIsScroll = false;
                     v.Root.Add(v.Body);
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
@@ -511,6 +995,29 @@ namespace FFXU.Modding
         /// <summary>The gap between the minimap's bottom edge and a window anchored under it.</summary>
         private const float UnderGap = 6f;
 
+        /// <summary>Lane B547 (B526): the room the under-minimap places were learned in (its map number and level name).</summary>
+        private int _underMinimapRoom = -1;
+        private string _underMinimapLevel = "";
+
+        /// <summary>
+        /// Lane B547 (B526): the place a window under the minimap remembers belongs to the room it was learned in. A new
+        /// room (another map number or level name) starts over, for every such window: until this room's minimap gives a
+        /// place the window takes the top left corner, as it does before any minimap was seen. A battle arena is not a
+        /// room: a battle that returns into the room it was fought in keeps the place, one that ends in another room
+        /// forgets it (review B547).
+        /// </summary>
+        private void UnderMinimapRoom(Snapshot s)
+        {
+            string level = s.World.Level ?? "";
+            // the arena's level is loaded before the battle starts and stays until the field is back: neither is a room
+            if (s.World.Battle || FFXU.Runtime.Setup.LoadingWaitRule.IsBattleLevel(level)) return;
+            if (s.World.Map == _underMinimapRoom && string.Equals(level, _underMinimapLevel, StringComparison.Ordinal)) return;
+            _underMinimapRoom = s.World.Map;
+            _underMinimapLevel = level;
+            foreach (var v in _views.Values)
+                if (v.HasUnderMinimapMemory) v.HasUnderMinimapMemory = false;
+        }
+
         /// <summary>
         /// Lane B248: a window anchored under FFXU's minimap sits at the minimap's left edge, under its bottom edge,
         /// each frame (the minimap's size is a setting and it may not be drawn), kept whole inside its layer. With no
@@ -522,7 +1029,11 @@ namespace FFXU.Modding
             var layer = w.Full ? _full : _safe;
             if (layer == null) return;
             const float margin = 16f;
-            float x = margin, y = margin;
+            // review B526: a minimap the player turned off is not coming back: no place to remember
+            if (Runtime.RoomMap.MapView.MinimapSettingOff) v.HasUnderMinimapMemory = false;
+            // Lane B526: no minimap this frame → the last place it gave (never a jump to top-left after placement)
+            float x = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.x : margin;
+            float y = v.HasUnderMinimapMemory ? v.UnderMinimapMemory.y : margin;
             var corner = Runtime.RoomMap.MapView.MinimapShown ? Runtime.RoomMap.MapView.Corner : null;
             if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
             {
@@ -535,6 +1046,8 @@ namespace FFXU.Modding
                 Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, bottom));
                 x = at.x;
                 y = at.y + UnderGap;
+                v.UnderMinimapMemory = new Vector2(x, y);
+                v.HasUnderMinimapMemory = true;
             }
             x += w.X;
             y += w.Y;
@@ -549,10 +1062,18 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             w.LayoutDirty = false;
-            v.AvoidOffset = default;
-            v.AvoidPlaced = false;
-            v.AppliedAvoidOffset = default;
-            v.HasAppliedAvoid = false;
+            // B523 review: a dragged window keeps the move the HUD's keep-out gave it across a layout (its rows changed):
+            // resetting it here slid the window back to its corner for a frame each time one did.
+            bool dragged = w.Follow < 0 && w.HasDragPos;
+            if (!dragged)
+            {
+                v.AvoidOffset = default;
+                v.AvoidPlaced = false;
+                v.AppliedAvoidOffset = default;
+                v.HasAppliedAvoid = false;
+            }
+            v.CascadeCached = false;
+            v.AnchoredSize = v.Root.layout.size;
             var layer = LayerFor(w);
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
@@ -563,16 +1084,16 @@ namespace FFXU.Modding
             // Lane B248: under the minimap is laid out from the top left corner and moved there each frame (Tick)
             bool under = w.Anchor == ModAnchor.UnderMinimap;
             int col = under ? 0 : (int)w.Anchor % 3, row = under ? 0 : (int)w.Anchor / 3;
-            if (w.Follow < 0 && w.HasDragPos)
+            if (dragged)
             {
                 Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
-                Vector2 winSize = new Vector2(w.Width > 0 ? w.Width : v.Root.layout.width, v.Root.layout.height);
+                Vector2 winSize = new Vector2(w.CurrentWidth > 0 ? w.CurrentWidth : v.Root.layout.width, v.Root.layout.height);
                 Vector2 clamped = layerSize.x > 1f && layerSize.y > 1f
                     ? WindowDrag.Clamp(new Vector2(w.DragX, w.DragY), winSize, layerSize)
                     : new Vector2(w.DragX, w.DragY);
                 w.DragX = clamped.x;
                 w.DragY = clamped.y;
-                WindowDrag.ApplyTopLeft(v.Root, clamped);
+                PlaceDragged(v, clamped);
                 v.ClampedLayerSize = layerSize;
                 v.ClampedWinSize = (v.Root.layout.width > 1f && v.Root.layout.height > 1f) ? v.Root.layout.size : Vector2.zero;
             }
@@ -596,32 +1117,84 @@ namespace FFXU.Modding
             var hints = w.Follow >= 0 || w.AvoidHud || w.Draggable ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, v.FrameOpaque);
+            ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, v.FrameOpaque, w.Collapsed);
             v.FrameClassic = _classic;
-            st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
-            if (w.MaxHeight > 0f)
+            if (w.HasSize)
             {
-                float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
-                st.maxHeight = cap;
+                // Lane B506 (API 50): the player's size, with the window's minimum and maximum and the layer's room
+                // re-checked here (the remembered size itself stays: a bigger screen brings it back whole)
+                float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, layer != null && layer.layout.width > 40f ? layer.layout.width - 24f : 1600f);
+                float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, layer != null && layer.layout.height > 40f ? layer.layout.height - 24f : 1200f);
+                if (v.HasRoomCap) capH = Math.Min(capH, v.RoomCap);
+                st.width = w.SizeW;
+                st.maxWidth = Math.Max(capW, w.MinWidth);
+                st.maxHeight = Math.Max(capH, w.MinHeight);
                 v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
             }
-            else st.maxHeight = new StyleLength(StyleKeyword.None);
+            else
+            {
+                // back to the spec's size (the frame applied it above; a size the grip dropped returns here too)
+                st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
+                if (w.MaxHeight > 0f || v.HasRoomCap)
+                {
+                    // B523 review: the room the HUD leaves the window (UpdateRoomCap) caps it as the spec's max_height does
+                    float cap = w.MaxHeight > 0f ? w.MaxHeight : float.PositiveInfinity;
+                    if (layer != null && layer.layout.height > 40f) cap = Math.Min(cap, layer.layout.height - 24f);
+                    if (v.HasRoomCap) cap = Math.Min(cap, v.RoomCap);
+                    st.maxHeight = cap;
+                    v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
+                }
+                else st.maxHeight = new StyleLength(StyleKeyword.None);
+            }
             st.overflow = Overflow.Hidden;
+            // Round 3 (lead): a max_height window's body must scroll inside the cap (the checklist's
+            // unfolded primers group once ran past the screen bottom with no way to reach the rest), so
+            // wrap the body in a vertical ScrollView — the mouse wheel scrolls it natively and
+            // GamepadScroll also targets it. Windows without max_height keep the plain body.
+            // Lane B506 (API 50): a resizable window's body is swapped for its own scroll view (SwapBody, below), so
+            // this wrap is for the capped windows that are not resizable. Wrapped first, that swap took the wrap out
+            // of the tree and the view kept a dead scroll view, which the pad's stick chose over a cards list.
+            // B523 review: a window capped to the room the HUD leaves it (View.RoomCap) is capped the same way.
+            bool capped = (w.MaxHeight > 0f || v.HasRoomCap) && !w.Resizable;
+            if (capped && v.BodyScroll == null)
+            {
+                v.BodyScroll = new ScrollView(ScrollViewMode.Vertical)
+                {
+                    name = "mod-body-scroll",
+                    focusable = false,
+                    horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                    verticalScrollerVisibility = ScrollerVisibility.Auto,
+                    mouseWheelScrollSize = 28f,
+                    style = { flexGrow = 1f, flexShrink = 1f },
+                };
+                v.Body.RemoveFromHierarchy();
+                v.BodyScroll.contentContainer.Add(v.Body);
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.BodyScroll);
+            }
+            else if (!capped && v.BodyScroll != null)
+            {
+                // B523 review: the room FitRoomItems wrote on its lists was for the body that scrolled; left on, a window
+                // whose cap came off (the battle's party panel gone) stood at its capped height for good. A plain body
+                // leaves a list's height to the flow again.
+                ReleaseRoomItems(v);
+                v.Body.RemoveFromHierarchy();
+                v.Root.Insert(v.Root.IndexOf(v.Title) + 1, v.Body);
+                v.BodyScroll.RemoveFromHierarchy();
+                v.BodyScroll = null;
+            }
+            // (the wrap's own display while folded is ApplyFold's, below, with the body's)
             if (w.Style == ModWindowStyle.Blitz)
             {
                 v.Title.RemoveFromClassList("ui-title");
                 v.Title.AddToClassList("blitz-card-subhead");
                 v.Title.style.fontSize = 14;
-                v.Title.style.marginBottom = 3;
             }
             else
             {
                 v.Title.RemoveFromClassList("blitz-card-subhead");
                 v.Title.AddToClassList("ui-title");
                 v.Title.style.fontSize = 16;
-                v.Title.style.marginBottom = 4;
             }
-            ApplyFold(v);
             // Lane B422 (API 35): a closable window's [×], over its title's right end
             v.Title.style.paddingRight = w.Closable ? CloseSize + 4f : 0f;
             if (w.Closable)
@@ -630,16 +1203,34 @@ namespace FFXU.Modding
                 if (v.Close.parent != v.Root) v.Root.Add(v.Close);
             }
             else if (v.Close != null) v.Close.RemoveFromHierarchy();
-            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable ? PickingMode.Position : PickingMode.Ignore;
+            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable || w.Resizable ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
+            // Lane B506 (API 50): a resizable window's body is a scroll view, so its content lays out to the size a
+            // player drags it to (a list scrolls when it does not fit); the plain flow for the windows that were.
+            if (v.BodyIsScroll != w.Resizable) SwapBody(v, w.Resizable);
+            if (w.Resizable)
+            {
+                if (v.Grip == null) MakeGrip(v);
+                if (v.Grip.parent != v.Root)
+                {
+                    // Lane B538: in a collapsed bar the grip's corner meets the [×]'s; the cross stays over it
+                    int cross = v.Close != null && v.Close.parent == v.Root ? v.Root.IndexOf(v.Close) : v.Root.childCount;
+                    if (cross < v.Root.childCount) v.Root.Insert(cross, v.Grip); else v.Root.Add(v.Grip);
+                }
+            }
+            else if (v.Grip != null && v.Grip.parent != null) v.Grip.RemoveFromHierarchy();
+            // After the body swap: a window that opens folded (the mod's ask, or a remembered fold on a reopen) gets its
+            // scroll body here, and the fold hides it (lane B538). The title's gap over the body, the frame under the title
+            // and the height are all the fold's.
+            ApplyFold(v);
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
             {
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
                 var e = Make(v, i, kind);
-                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; }
-                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); }
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; v.FlowViews[i] = null; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); v.FlowViews.Add(null); }
                 w.Items[i].Dirty = true;
                 w.Dirty = true;
             }
@@ -650,7 +1241,12 @@ namespace FFXU.Modding
                 v.Items.RemoveAt(last);
                 v.Kinds.RemoveAt(last);
                 v.CardScrollVersions.RemoveAt(last);
+                v.FlowViews.RemoveAt(last);
             }
+            // B464 review: whether a list or a chart in this window is given the room the rest of the body leaves it (FitRoomItems)
+            v.HasRoomItem = false;
+            for (int i = 0; i < v.Kinds.Count; i++)
+                if (IsRoomItem(v, i) && v.Items[i] is ScrollView) v.HasRoomItem = true;
         }
 
         private VisualElement Make(View v, int index, ModItemKind kind)
@@ -666,6 +1262,9 @@ namespace FFXU.Modding
                     var label = TextLabel(15, Muted);
                     var value = TextLabel(15, TextColor);
                     value.style.marginLeft = 16;
+                    // B464: the value gives up width (the label keeps its own) so a long value wraps inside the
+                    // window instead of running past its right edge
+                    value.style.flexShrink = 1;
                     value.style.unityTextAlign = TextAnchor.MiddleRight;
                     row.Add(label); row.Add(value);
                     return row;
@@ -694,6 +1293,9 @@ namespace FFXU.Modding
                 case ModItemKind.Button:
                 {
                     var button = new Button { focusable = false };
+                    // B523 review: a label too long for the button wraps inside it (the same rule as a list's rows); on one
+                    // line it was cut at the button's edges, mid-word
+                    button.style.whiteSpace = WhiteSpace.Normal;
                     button.style.marginTop = 3; button.style.marginBottom = 3;
                     button.style.marginLeft = 0; button.style.marginRight = 0;
                     button.style.backgroundColor = ButtonBack;
@@ -710,9 +1312,24 @@ namespace FFXU.Modding
                 }
                 case ModItemKind.List:
                 {
-                    var list = new VisualElement { pickingMode = PickingMode.Ignore };
-                    list.style.marginTop = 2; list.style.marginBottom = 2;
-                    return list;
+                    // B464 review: a list is its own scroll area. It was a plain box: in a window of a fixed height UI Toolkit
+                    // squeezes the boxes that can give up height to the room the rest leaves, and the rows went on painting
+                    // below the squeezed box, over what came next (a 63-rule profile: rows 10 to 17 through the rule's
+                    // buttons). The list gives up the height down to ListMinHeight, clips what does not fit, and scrolls; in
+                    // a window whose body scrolls FitRoomItems gives it its room instead (nothing squeezes it there).
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-list", focusable = false };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 1;
+                    scroll.style.minHeight = ListMinHeight;
+                    scroll.style.overflow = Overflow.Hidden;
+                    // the viewport shrinks with the list and is the clip: nothing of a row paints outside the list's box
+                    scroll.contentViewport.style.flexShrink = 1;
+                    scroll.contentViewport.style.minHeight = 0;
+                    scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(ListGeometry);
+                    return scroll;
                 }
                 case ModItemKind.Space:
                 {
@@ -777,6 +1394,21 @@ namespace FFXU.Modding
                     scroll.style.flexShrink = 0;
                     return scroll;
                 }
+                case ModItemKind.Flow:
+                {
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-flow-scroll" };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 1;
+                    var w = v.Window;
+                    int idx = index;
+                    var flow = new FlowView(nodeId => _host.ClickNode(w, idx, nodeId));
+                    if (idx >= 0 && idx < v.FlowViews.Count) v.FlowViews[idx] = flow;
+                    else { while (v.FlowViews.Count <= idx) v.FlowViews.Add(null); v.FlowViews[idx] = flow; }
+                    return scroll;
+                }
                 default: return TextLabel(15, TextColor);
             }
         }
@@ -798,13 +1430,22 @@ namespace FFXU.Modding
             return l;
         }
 
-        /// <summary>Lane B395 + B421: the title shows a fold mark and drag border; body hides while collapsed.</summary>
+        /// <summary>The title's gap over the body: 4 px under a 16 px title, 3 under a blitz card's 14 px one.</summary>
+        private static float TitleGap(ModWindow w) => w.Style == ModWindowStyle.Blitz ? 3 : 4;
+
+        /// <summary>Lane B395 + B421: the title shows a fold mark and drag border; body hides while collapsed. Lane B538
+        /// (the owner, build 243): a collapsed window is then its title bar alone. The frame closes under the title (no
+        /// gap over a body that is not drawn) and the height is the bar's own, where a window with a height of its own
+        /// (the spec's, the player's size) kept that height before: an empty frame. The height stays on the window
+        /// (<see cref="ModWindow.Height"/>, <see cref="ModWindow.SizeH"/>) and is written back when it expands. Layout
+        /// and every fold call this, so the bar and its height change together with the click.</summary>
         private static void ApplyFold(View v)
         {
             var w = v.Window;
             bool hasTitle = w.Title.Length > 0;
             bool fold = w.Collapsible && hasTitle;
             bool drag = w.Draggable && hasTitle;
+            bool collapsed = w.Collapsed;
             v.Title.pickingMode = (fold || drag) ? PickingMode.Position : PickingMode.Ignore;
             v.Title.style.display = hasTitle ? DisplayStyle.Flex : DisplayStyle.None;
             v.Title.style.borderBottomWidth = drag ? 1 : 0;
@@ -814,7 +1455,178 @@ namespace FFXU.Modding
             // widths), so the title's words sit at one x folded and open
             if (v.Title.text != w.Title) v.Title.text = w.Title;
             FoldMark.Set(v.FoldMark, fold, !w.Collapsed);
-            v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
+            // the body and, where it sits in one (a resizable or a capped window's), the scroll area that holds it: a bar
+            // has neither in it
+            var shown = collapsed ? DisplayStyle.None : DisplayStyle.Flex;
+            v.Body.style.display = shown;
+            var holder = v.Body;
+            while (holder.parent != null && holder.parent != v.Root) holder = holder.parent;
+            holder.style.display = shown;
+            v.Title.style.marginBottom = collapsed ? 0 : TitleGap(w);
+            if (!w.Bare) v.Root.style.paddingBottom = ModWindowFrame.BottomPadding(w.Style == ModWindowStyle.Blitz, collapsed);
+            ApplyHeight(v);
+        }
+
+        /// <summary>Lane B538: the window's height as drawn. Collapsed, it is the title bar's own: the height the window
+        /// would have (the spec's, or the size the player gave it) is not kept as an empty frame. Expanded, it is that
+        /// height again. The width is never the fold's to change.</summary>
+        private static void ApplyHeight(View v)
+        {
+            var w = v.Window;
+            var st = v.Root.style;
+            if (w.Collapsed) st.height = new StyleLength(StyleKeyword.Auto);
+            else if (w.HasSize) st.height = w.SizeH;
+            else st.height = w.Height > 0f ? new StyleLength(w.Height) : new StyleLength(StyleKeyword.Auto);
+        }
+
+        // ---- resize (lane B506, API 50) --------------------------------------------------------------------------------
+
+        /// <summary>The grip's faint corner mark, so a mouse player sees where to grab.</summary>
+        private static readonly Color GripEdge = new Color32(177, 220, 204, 90);
+
+        /// <summary>The body of a resizable window is a vertical scroll view; the others keep the plain flow.</summary>
+        private static ScrollView MakeScroll()
+        {
+            var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-body-scroll" };
+            scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            scroll.mouseWheelScrollSize = 28f;
+            scroll.style.flexGrow = 1;
+            scroll.style.flexShrink = 1;
+            scroll.style.minHeight = 0;
+            scroll.contentContainer.style.paddingLeft = 0;
+            scroll.contentContainer.style.paddingRight = 0;
+            scroll.contentContainer.style.paddingTop = 0;
+            scroll.contentContainer.style.paddingBottom = 0;
+            return scroll;
+        }
+
+        /// <summary>Swaps the body container, keeping every element in its order (a resize is mouse-only, so a swap
+        /// happens at most once a spec change; the items come with it).</summary>
+        private void SwapBody(View v, bool scroll)
+        {
+            var old = v.Body;
+            // the element that sits in the root: a scroll body's container lives under the scroll's viewport, so the
+            // holder is the body's ancestor in the root, not the body itself
+            var oldHolder = old;
+            while (oldHolder.parent != null && oldHolder.parent != v.Root) oldHolder = oldHolder.parent;
+            int at = v.Root.IndexOf(oldHolder);
+            VisualElement next = scroll ? MakeScroll() : new VisualElement { pickingMode = PickingMode.Ignore };
+            if (oldHolder.parent == v.Root) v.Root.Remove(oldHolder);
+            if (at < 0) v.Root.Add(next); else v.Root.Insert(at, next);
+            v.Body = scroll ? ((ScrollView)next).contentContainer : next;
+            v.BodyIsScroll = scroll;
+            for (int i = 0; i < v.Items.Count; i++) v.Body.Add(v.Items[i]);
+            if (v.Window != null) v.Window.Dirty = true;
+        }
+
+        /// <summary>The grip at the window's lower right corner; its drag is the title's, with sizes in place of positions.</summary>
+        private void MakeGrip(View v)
+        {
+            var grip = new VisualElement { name = "mod-window-resize", pickingMode = PickingMode.Position };
+            grip.style.position = Position.Absolute;
+            grip.style.right = 2;
+            grip.style.bottom = 2;
+            grip.style.width = 14;
+            grip.style.height = 14;
+            grip.style.borderTopWidth = 7;
+            grip.style.borderLeftWidth = 7;
+            grip.style.borderTopColor = GripEdge;
+            grip.style.borderLeftColor = GripEdge;
+            v.Grip = grip;
+            v.Resize = WindowResize.Attach(
+                grip,
+                v.Root,
+                () => v.Window != null ? LayerFor(v.Window) : null,
+                () => v.Window != null && v.Window.Resizable,
+                () => { var w = v.Window; return w != null ? new Vector2(w.MinWidth, w.MinHeight) : new Vector2(96f, 64f); },
+                () =>
+                {
+                    var w = v.Window;
+                    return w != null
+                        ? new Vector2(w.MaxWidth > 0f ? w.MaxWidth : 1600f, w.MaxHeight > 0f ? w.MaxHeight : 1200f)
+                        : new Vector2(1600f, 1200f);
+                },
+                () => ResizeAvail(v),
+                size =>
+                {
+                    // lane B538: a collapsed window has no body to size; the drag unfolds it first, to the height it had
+                    if (UnfoldToResize(v)) return;
+                    ApplyResized(v, size);
+                },
+                size =>
+                {
+                    ApplyResized(v, size);
+                    if (v.Window != null) _host.WindowResized(v.Window, size.x, size.y);
+                });
+        }
+
+        /// <summary>Lane B538: the grip's drag (or a test's resize) on a collapsed window unfolds it first, as the player's
+        /// own fold (through <see cref="ModHost.ToggleFold"/>): the mod's on_fold hears it and a window that remembers keeps
+        /// it. True when it unfolded. Review B538: the drag then goes on from the height the window had (the spec's or the
+        /// player's size), not from the bar, so a resize that starts on a folded bar never throws that height away; a
+        /// window whose height is its content's has none to keep and is sized from the bar.</summary>
+        private bool UnfoldToResize(View v)
+        {
+            var w = v.Window;
+            if (w == null || !w.Collapsed) return false;
+            _host.ToggleFold(w);
+            ApplyFold(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (kept > 0f) v.Resize?.RebaseHeight(kept);
+            return true;
+        }
+
+        /// <summary>Applies a size from the grip (or a test) to the window and its element; the caps are re-checked by
+        /// <see cref="Layout"/> and <see cref="ClampDraggedOrHeight"/> (the remembered size itself keeps, so a bigger
+        /// screen brings the window back whole).</summary>
+        private static void ApplyResized(View v, Vector2 size)
+        {
+            var w = v.Window;
+            if (w == null) return;
+            w.HasSize = true;
+            w.SizeW = size.x;
+            w.SizeH = size.y;
+            v.Root.style.width = size.x;
+            ApplyHeight(v);
+        }
+
+        /// <summary>The room the window still has in its layer, per axis from its pinned edge: a dragged (or
+        /// under-minimap) window grows right/down from its top-left corner; an anchored window's pinned side is
+        /// its anchor's, so a right/bottom anchor grows left/up (room from the layer's far edge to the pinned
+        /// edge) and a center anchor grows both ways. Lane B506: <c>ResizeAvail</c> counted only the room right
+        /// of the window's top-left corner, so a right-anchored resizable window (the Arena window) could not
+        /// grow wider than itself.</summary>
+        private Vector2 ResizeAvail(View v)
+        {
+            var w = v.Window;
+            var layer = LayerFor(w);
+            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+            const float m = 8f;
+            bool freeTopLeft = w == null || w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap;
+            int col = freeTopLeft ? 0 : (int)w.Anchor % 3;
+            int row = freeTopLeft ? 0 : (int)w.Anchor / 3;
+            var wb = v.Root.worldBound;
+            if (layer != null && !float.IsNaN(wb.x) && !float.IsNaN(wb.y) && !float.IsNaN(wb.xMax) && !float.IsNaN(wb.yMax) && wb.width > 1f)
+            {
+                Vector2 tl = layer.WorldToLocal(new Vector2(wb.x, wb.y));
+                Vector2 br = layer.WorldToLocal(new Vector2(wb.xMax, wb.yMax));
+                float roomX = col switch
+                {
+                    2 => br.x - m,                                              // right-pinned: the free side is the layer's left edge
+                    1 => (br.x - tl.x) + 2f * Mathf.Min(tl.x - m, layerSize.x - br.x - m), // center: grows evenly both ways
+                    _ => layerSize.x - tl.x - m,                                // left-pinned: the free side is the layer's right edge
+                };
+                float roomY = row switch
+                {
+                    2 => br.y - m,
+                    1 => (br.y - tl.y) + 2f * Mathf.Min(tl.y - m, layerSize.y - br.y - m),
+                    _ => layerSize.y - tl.y - m,
+                };
+                return new Vector2(Mathf.Max(0f, roomX), Mathf.Max(0f, roomY));
+            }
+            if (w != null && w.HasDragPos) return WindowResize.Available(layerSize, new Vector2(w.DragX, w.DragY), m);
+            return WindowResize.Available(layerSize, Vector2.zero, m);
         }
 
         private void ClampDraggedOrHeight(View v)
@@ -830,19 +1642,50 @@ namespace FFXU.Modding
             if (!layerChanged && !winChanged) return;
             v.ClampedLayerSize = layerSize;
             if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
-            if (layerChanged && w.MaxHeight > 0f)
+            if (layerChanged && w.HasSize)
             {
-                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
-                if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
-                for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
+                // Lane B506: the screen shrank under a resized window — the styles re-clamp so it stays whole; the
+                // remembered size itself keeps, so a bigger screen brings it back
+                float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, Math.Max(80f, layerSize.x - 24f));
+                float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, Math.Max(80f, layerSize.y - 24f));
+                if (v.HasRoomCap) capH = Math.Min(capH, v.RoomCap);
+                if (Mathf.Abs(v.Root.style.maxWidth.value.value - Math.Max(capW, w.MinWidth)) > 0.5f) v.Root.style.maxWidth = Math.Max(capW, w.MinWidth);
+                if (Mathf.Abs(v.Root.style.maxHeight.value.value - Math.Max(capH, w.MinHeight)) > 0.5f) v.Root.style.maxHeight = Math.Max(capH, w.MinHeight);
+            }
+            if ((layerChanged || winChanged) && (w.MaxHeight > 0f || v.HasRoomCap))
+            {
+                // B464 review: the cap is put on again whenever the layer's or the window's size changed, not only when
+                // the layer did (the lane's rule): on the lane's code a 760 px window stood in a 720 px layer. max_height
+                // is the whole window (UI Toolkit sizes a window with its frame in it), so nothing comes off it; a window
+                // the player resized keeps its minimum, as in Layout.
+                // B523 review: the room the HUD leaves the window (View.RoomCap) is among the caps, as in Layout. Alone it
+                // leaves the window's own top alone: moved clear of what holds it up, the window takes the whole room.
+                float cap = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, Math.Max(80f, layerSize.y - 24f));
+                if (v.HasRoomCap) cap = Math.Min(cap, v.RoomCap);
+                if (w.MaxHeight > 0f)
                 {
-                    if ((v.Kinds[i] == ModItemKind.Cards || v.Kinds[i] == ModItemKind.Table) && w.Items[i].MaxHeight > 0
-                        && v.Items[i] is ScrollView sv)
+                    // Round 3 (lead, lane B400): a window whose top sits low (the checklist docks at panel y≈256) stops at the
+                    // visible panel's own bottom edge: its room is the visible rect's bottom less the window's drawn top. One
+                    // hung from the bottom edge is measured from its own bottom, and a centred one is not measured here at all:
+                    // its top moves with its height, and a cap read from where it was drawn a frame ago would chase it. Both
+                    // sides are worldBound panel coordinates, never screen pixels.
+                    int row = w.HasDragPos || w.Anchor == ModAnchor.UnderMinimap ? 0 : (int)w.Anchor / 3;
+                    var drawn = v.Root.worldBound;
+                    if (row != 1 && v.Root.panel?.visualTree.worldBound is { } vis && vis.width > 1f && vis.height > 1f
+                        && curH > 1f && drawn.width > 1f && drawn.height > 1f)
+                        cap = Math.Min(cap, Math.Max(80f, row == 2 ? drawn.yMax - vis.yMin - 4f : vis.yMax - drawn.yMin - 4f));
+                    for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
                     {
-                        float cardCap = Math.Min(w.Items[i].MaxHeight, Math.Max(90f, layerSize.y * 0.52f));
-                        if (Mathf.Abs(sv.style.maxHeight.value.value - cardCap) > 0.5f) sv.style.maxHeight = cardCap;
+                        if ((v.Kinds[i] == ModItemKind.Cards || v.Kinds[i] == ModItemKind.Table) && w.Items[i].MaxHeight > 0
+                            && v.Items[i] is ScrollView sv)
+                        {
+                            float cardCap = Math.Min(w.Items[i].MaxHeight, Math.Max(90f, layerSize.y * 0.52f));
+                            if (Mathf.Abs(sv.style.maxHeight.value.value - cardCap) > 0.5f) sv.style.maxHeight = cardCap;
+                        }
                     }
                 }
+                if (w.HasSize) cap = Math.Max(cap, w.MinHeight);
+                if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
             }
             if (w.HasDragPos)
             {
@@ -852,7 +1695,7 @@ namespace FFXU.Modding
                 {
                     w.DragX = clamped.x;
                     w.DragY = clamped.y;
-                    WindowDrag.ApplyTopLeft(v.Root, clamped);
+                    PlaceDragged(v, clamped);
                 }
             }
         }
@@ -868,12 +1711,42 @@ namespace FFXU.Modding
             Vector2 cur = w.HasDragPos
                 ? new Vector2(w.DragX, w.DragY)
                 : (v.Root.layout.width > 1f ? v.Root.layout.position : new Vector2(w.X, w.Y));
+            // B523 review: as the drag controller starts one, from where the window is drawn (a window the HUD's keep-out
+            // moved is not drawn at its layout position)
+            if (!w.HasDragPos && v.HasAppliedAvoid) cur += v.AppliedAvoidOffset;
             Vector2 next = WindowDrag.Clamp(cur + new Vector2(dx, dy), winSize, layerSize);
             w.HasDragPos = true;
             w.DragX = next.x;
             w.DragY = next.y;
-            WindowDrag.ApplyTopLeft(v.Root, next);
+            BeginDrag(v);
+            PlaceDragged(v, next);
+            v.AvoidPlaced = true;
             _host.WindowMoved(w, next.x, next.y);
+            return true;
+        }
+
+        /// <summary>EditMode &amp; live self-tests (lane B506): resizes <paramref name="w"/> to <paramref name="tw"/> × <paramref name="th"/>
+        /// through <see cref="WindowResize"/> clamping (min/max/layer), like a grip drag. Saves the size when the
+        /// window remembers, as a grip drop does.</summary>
+        public bool ResizeWindowForTest(ModWindow w, float tw, float th)
+        {
+            if (w == null || !w.Resizable || !_views.TryGetValue(w, out var v)) return false;
+            var min = new Vector2(Mathf.Max(16f, w.MinWidth), Mathf.Max(16f, w.MinHeight));
+            var max = new Vector2(
+                Mathf.Max(min.x, w.MaxWidth > 0f ? w.MaxWidth : WindowResize.DefaultMaxWidth),
+                Mathf.Max(min.y, w.MaxHeight > 0f ? w.MaxHeight : WindowResize.DefaultMaxHeight));
+            var avail = ResizeAvail(v);
+            Vector2 cur = new Vector2(
+                v.Root.layout.width > 1f ? v.Root.layout.width : w.Width,
+                v.Root.layout.height > 1f ? v.Root.layout.height : (w.Height > 0f ? w.Height : min.y));
+            // as the grip's drag does on a collapsed window (lane B538): it unfolds first, and the size asked for is
+            // measured from the height the window had, not from the bar's
+            bool unfolded = UnfoldToResize(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (unfolded && kept > 0f) cur.y = kept;
+            Vector2 next = WindowResize.Step(cur, Vector2.zero, new Vector2(tw - cur.x, th - cur.y), min, max, avail);
+            ApplyResized(v, next);
+            _host.WindowResized(w, next.x, next.y);
             return true;
         }
 
@@ -973,12 +1846,25 @@ namespace FFXU.Modding
                         b.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
                         break;
                     }
-                    case ModItemKind.List: List(v, e, item); break;
+                    case ModItemKind.List: List(v, (ScrollView)e, i, item); break;
                     case ModItemKind.Space: e.style.height = (float)item.Number; break;
                     case ModItemKind.Tabs: RenderTabs(v, e, item); break;
                     case ModItemKind.Section: RenderSection(e, item); break;
                     case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
                     case ModItemKind.Table: RenderTable(v, (ScrollView)e, item); break;
+                    case ModItemKind.Flow:
+                    {
+                        var scroll = (ScrollView)e;
+                        var flow = i < v.FlowViews.Count ? v.FlowViews[i] : null;
+                        if (item.MaxHeight > 0) scroll.style.maxHeight = item.MaxHeight; else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
+                        if (flow != null)
+                        {
+                            var canvas = flow.Element(item);
+                            if (canvas.parent != scroll.contentContainer) { scroll.contentContainer.Clear(); scroll.contentContainer.Add(canvas); }
+                            else if (canvas.parent.childCount > 1) { /* canvas only */ }
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -1444,14 +2330,23 @@ namespace FFXU.Modding
 
         private bool _padL2Held, _padR2Held;
 
+        /// <summary>Test seam: the pad scroll's frame time, where an EditMode test has no frames (null: the game's
+        /// unscaled delta). Read once per scroll, boxed nowhere. Public like the other ForTest seams: this assembly
+        /// has no InternalsVisibleTo for the EditMode tests.</summary>
+        public static float? PadScrollFrameForTest;
+
         /// <summary>
-        /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list without touching D-pad,
+        /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list (B464 review: or a <c>list</c>
+        /// or <c>flow</c> with more to show than the window's body) without touching D-pad,
         /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
         /// Zero allocations when no gamepad is active or no scrollable window is shown.
         /// </summary>
         private void GamepadScroll()
         {
-            if (_nameEntryOpen || _hidden) return;
+            // Lane B400 (review): over FFXU's Esc menu alone the overlays count as hidden and a "pc_menu" window is up
+            // all the same, so the stick scrolls its body there too (a capped checklist). The triggers stay the menu's.
+            bool overMenu = _hidden && _pcActive;
+            if (_nameEntryOpen || (_hidden && !overMenu)) return;
             var pad = Gamepad.current;
             if (pad == null) { _padL2Held = _padR2Held = false; return; }
             float rsy = pad.rightStick.y.ReadValue();
@@ -1461,6 +2356,7 @@ namespace FFXU.Modding
             bool r2Edge = r2 && !_padR2Held;
             _padL2Held = l2;
             _padR2Held = r2;
+            if (overMenu) l2Edge = r2Edge = false;
             if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
 
             // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
@@ -1473,13 +2369,20 @@ namespace FFXU.Modding
                 if (!_views.TryGetValue(w, out var v) || !v.Shown) continue;
                 for (int k = 0; k < v.Kinds.Count; k++)
                 {
-                    if (v.Kinds[k] == ModItemKind.Cards && v.Items[k] is ScrollView sv)
+                    if (v.Items[k] is ScrollView sv && (v.Kinds[k] == ModItemKind.Cards
+                        // B464 review: a list or a chart with more than fits takes the stick as a cards list does, unless the
+                        // window's body has more to show than it does (a list cut a little, over a long text); one that fits
+                        // leaves the stick to the body
+                        || (IsRoomItem(v, k) && MoreToShow(sv) > 0.5f && (v.BodyScroll == null || MoreToShow(sv) >= MoreToShow(v.BodyScroll)))))
                     {
                         target = v;
                         targetScroll = sv;
                         break;
                     }
                 }
+                // Round 3 (lead): a max_height window's body is itself a scroll view (the checklist's unfolded
+                // rows), so the pad's right stick scrolls it too when the window has no Cards list.
+                if (target == null && v.BodyScroll != null) { target = v; targetScroll = v.BodyScroll; }
                 if (target != null) break;
             }
             if (target == null) return;
@@ -1493,30 +2396,38 @@ namespace FFXU.Modding
                 if (r2Edge) ScrollCardsBy(targetScroll, 140f);
                 else if (Mathf.Abs(rsy) >= 0.2f)
                 {
-                    float dt = Math.Min(0.05f, Time.unscaledDeltaTime);
+                    float dt = PadScrollFrameForTest ?? Math.Min(0.05f, Time.unscaledDeltaTime);
                     ScrollCardsBy(targetScroll, -rsy * 360f * dt);
                 }
             }
         }
 
-        private void List(View v, VisualElement list, ModItem item)
+        /// <summary>B464 review: the least a list keeps of its rows when the window it is in runs out of room (about three).</summary>
+        private const float ListMinHeight = 80f;
+
+        private void List(View v, ScrollView scroll, int index, ModItem item)
         {
             var w = v.Window;
+            var list = scroll.contentContainer;
             while (list.childCount > item.Rows.Count) list.RemoveAt(list.childCount - 1);
             while (list.childCount < item.Rows.Count)
             {
                 int row = list.childCount + 1;
                 var b = new Button { focusable = false };
+                // B523 review: a row's words wrap inside the list (at its spaces; a word too long for the row breaks and
+                // goes on) and the row is as tall as its lines. A button keeps its words on one line: a rule's label wider
+                // than the list was cut at the list's edge, mid-word ("(malboro_sv").
+                b.style.whiteSpace = WhiteSpace.Normal;
                 b.style.unityTextAlign = TextAnchor.MiddleLeft;
                 b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
-                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad;
+                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad; b.style.paddingRight = ListPad;
                 b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
                 b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
                 b.style.fontSize = 15;
                 b.style.backgroundColor = new Color(0, 0, 0, 0);
                 b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
                 b.RegisterCallback<PointerLeaveEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = new Color(0, 0, 0, 0); });
-                b.clicked += () => Clicked(w, list, row);
+                b.clicked += () => Clicked(w, scroll, row);
                 FoldMark.Attach(b, ListFoldBox);
                 list.Add(b);
             }
@@ -1537,6 +2448,177 @@ namespace FFXU.Modding
                 b.style.backgroundColor = selected ? Selected : new Color(0, 0, 0, 0);
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
                 b.style.color = selected ? SelectedText : TextColor;
+            }
+            // B464 review: once this is laid out, a selected row that is new to the list is brought into view (it may be under
+            // the fold); one the list had before is left where the player scrolled to
+            if (item.Selected != v.RevealRow || index != v.RevealRowList)
+            {
+                v.RevealRow = item.Selected;
+                v.RevealRowList = index;
+                v.RevealList = index + 1;
+            }
+        }
+
+        /// <summary>B464 review: scrolls the list item at <paramref name="index"/> so its selected row is on show: one the list
+        /// was given selected, or one picked while the list was scrolled. Called from the tick after the list was drawn, when
+        /// its layout is the new one. Nothing to do while every row fits.</summary>
+        private static void RevealSelected(View v, int index)
+        {
+            if (index < 0 || index >= v.Items.Count || !(v.Items[index] is ScrollView scroll)) return;
+            var item = v.Window.Items[index];
+            var list = scroll.contentContainer;
+            if (item.Selected < 1 || item.Selected > list.childCount) return;
+            var row = list[item.Selected - 1];
+            float top = scroll.scrollOffset.y;
+            float bottom = top + scroll.contentViewport.layout.height;
+            if (row.layout.yMin < top) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMin);
+            else if (row.layout.yMax > bottom) scroll.scrollOffset = new Vector2(scroll.scrollOffset.x, row.layout.yMax - scroll.contentViewport.layout.height);
+        }
+
+        /// <summary>B464 review: a list that scrolls keeps the last 4 px of its rows clear of its scrollbar, as cards do; one
+        /// that fits keeps the width it always had. Runs when the list's own boxes change, not each frame.</summary>
+        private static void ListGeometry(GeometryChangedEvent e)
+        {
+            if (!(e.target is VisualElement target) || !(target.parent is { } viewport) || !(viewport.parent is ScrollView scroll)) return;
+            float want = scroll.contentContainer.layout.height > scroll.contentViewport.layout.height + 0.5f ? 4f : 0f;
+            if (Mathf.Abs(scroll.contentContainer.resolvedStyle.paddingRight - want) > 0.01f) scroll.contentContainer.style.paddingRight = want;
+        }
+
+        /// <summary>The scroll area a window's body is in where the body scrolls: a max_height window's since lane B400's
+        /// round 3 (the body is the scroll's one child), a resizable window's since lane B506 (the body is the scroll's
+        /// content). Found as the scroll area above the body, so it is either's. Null where the body is a plain box.</summary>
+        private static ScrollView BodyScrollOf(View v)
+        {
+            var body = v.Body;
+            if (body == null) return null;
+            for (var e = body.parent; e != null && e != v.Root; e = e.parent)
+                if (e is ScrollView scroll) return scroll;
+            return null;
+        }
+
+        /// <summary>B464 review: the height FitRoomItems wrote on a scroll area, in pixels; NaN where it wrote none. An unset
+        /// Length reads as 0 px, which is never a height this file wrote.</summary>
+        private static float ScrollRoomOf(ScrollView scroll)
+        {
+            var st = scroll.style.height;
+            return st.keyword == StyleKeyword.Undefined && st.value.unit == LengthUnit.Pixel && st.value.value > 0.5f ? st.value.value : float.NaN;
+        }
+
+        /// <summary>A list or a chart: an item that is a scroll area as tall as its content when nothing bounds it, so it is
+        /// given room (<see cref="FitRoomItems"/>), unless a chart has a max_height of its own.</summary>
+        private static bool IsRoomItem(View v, int i) =>
+            v.Kinds[i] == ModItemKind.List || v.Kinds[i] == ModItemKind.Flow;
+
+        /// <summary>B464 review: what a scroll area has below its box, in pixels (0 where everything fits).</summary>
+        private static float MoreToShow(ScrollView scroll) =>
+            scroll.contentContainer.layout.height - scroll.contentViewport.layout.height;
+
+        /// <summary>B464 review: the share of a window's first screen that what follows a list may take whole. A rest that
+        /// asks for no more is shown whole and the list takes what is left; a taller rest gets this much, is cut there (the
+        /// window's body scrolls) and the list keeps the other part: a list is never crushed for a rest that is cut anyway.
+        /// At 720 px the screen is 642: the editor's detail section and its buttons are 333 (52%) and stay whole beside a
+        /// long rule list, which keeps 309; the checklist's member rows are cut at 353 and its eleven groups (308) keep
+        /// 289, the last of them under the list's own fold (GamepadScroll gives the stick to the body there).</summary>
+        private const float RestShare = 0.55f;
+
+        /// <summary>B523 review: takes back the height <see cref="FitRoomItems"/> wrote on each list and chart of a window
+        /// whose body no longer scrolls (see <see cref="Layout"/>).</summary>
+        private static void ReleaseRoomItems(View v)
+        {
+            var items = v.Window.Items;
+            int count = Math.Min(Math.Min(v.Kinds.Count, v.Items.Count), items.Count);
+            for (int i = 0; i < count; i++)
+            {
+                if (!(v.Items[i] is ScrollView scroll) || !IsRoomItem(v, i)) continue;
+                if (!float.IsNaN(ScrollRoomOf(scroll))) ReleaseRoom(scroll);
+            }
+        }
+
+        /// <summary>Takes the height <see cref="FitRoomItems"/> wrote off a scroll area, so it is as tall as its content again,
+        /// as an item never given room is. <see cref="StyleKeyword.Null"/> is the style the tree had before anything was
+        /// written; <see cref="StyleKeyword.Undefined"/> lays the area out at 0 px (B523 review: a list that fitted again
+        /// stood at its 80 px minimum, and a window whose cap came off kept that for its list).</summary>
+        private static void ReleaseRoom(ScrollView scroll) => scroll.style.height = new StyleLength(StyleKeyword.Null);
+
+        /// <summary>
+        /// B464 review: in a window whose body scrolls nothing gives a list room: the body's content is as tall as its items.
+        /// Left so, a 63-rule list stood 2,000 px tall in a 696 px window and the rule's own section and buttons were that far
+        /// down the body's scroll. A list here (and a chart without a max_height of its own, which was squeezed the same way
+        /// before bodies scrolled) takes the room that leaves everything else on the window's first screen, and never more
+        /// than its own rows; more than one share what is left levelly, one that fits keeping its rows. What follows the
+        /// list is shown whole while it asks for no more than <see cref="RestShare"/> of that screen; a taller rest gets that
+        /// much and the list keeps the rest, down to <see cref="ListMinHeight"/>. The screen is the body's at the window's
+        /// most (its max_height, the layer's room, a height of its own) or at its whole content, whichever is less; not the
+        /// window as it stands, which is only as tall as what it shows, so a list fitted to that would never grow back when
+        /// the layer grows. It clips and scrolls inside that. The height is written as the item's height, not a max height: a
+        /// height lays its own boxes out inside it, so its scrollbar has the rows to scroll. In a plain body nothing is
+        /// written: there UI Toolkit's own squeeze gives a list what the rest leaves (a window of a fixed height). Read from
+        /// the layout of the frame before, so a window just shown or just given rows stands one frame at most unbounded.
+        /// </summary>
+        private static void FitRoomItems(View v)
+        {
+            var body = BodyScrollOf(v);
+            if (body == null) return;
+            float screen = body.contentViewport.layout.height;
+            if (float.IsNaN(screen) || screen < ListMinHeight) return;
+            var root = v.Root;
+            var items = v.Window.Items;
+            int count = Math.Min(Math.Min(v.Kinds.Count, v.Items.Count), items.Count);
+            // a chart with a max_height of its own keeps its box: it is the rest
+            bool Fitted(int i) => v.Items[i] is ScrollView && IsRoomItem(v, i) && !(v.Kinds[i] == ModItemKind.Flow && items[i].MaxHeight > 0f);
+            // the window's frame and title: what it has outside its body's screen
+            float chrome = root.layout.height - screen;
+            float rest = body.contentContainer.layout.height, rowsAll = 0f;
+            int lists = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (!Fitted(i)) continue;
+                var item = (ScrollView)v.Items[i];
+                rest -= item.layout.height;
+                rowsAll += item.contentContainer.layout.height;
+                lists++;
+            }
+            // The body's screen with nothing fitted: the least of the window's most (max_height, the layer's room, a height of
+            // its own) and its whole content. Less what the rest takes (RestShare), that is what the lists have to share.
+            var cap = root.style.maxHeight;
+            float most = cap.keyword == StyleKeyword.Undefined && cap.value.unit == LengthUnit.Pixel ? cap.value.value : float.PositiveInfinity;
+            var own = root.style.height;
+            if (own.keyword == StyleKeyword.Undefined && own.value.unit == LengthUnit.Pixel && own.value.value > 0.5f) most = Mathf.Min(most, own.value.value);
+            float whole = Mathf.Min(most, chrome + rest + rowsAll) - chrome;
+            float left = whole - Mathf.Min(rest, RestShare * whole);
+            // The level they share at: a list with fewer rows than the level keeps them, the others share what is left. Each
+            // turn the level rises and settles at least one list, so there are never more turns than lists.
+            float level = lists > 0 ? left / lists : 0f;
+            for (int turn = 0; turn < count; turn++)
+            {
+                float used = 0f;
+                int over = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!Fitted(i)) continue;
+                    float rows = ((ScrollView)v.Items[i]).contentContainer.layout.height;
+                    if (rows <= level + 0.5f) used += rows; else over++;
+                }
+                if (over == 0 || over == lists) break;
+                float next = (left - used) / over;
+                bool same = Mathf.Abs(next - level) < 0.01f;
+                level = next;
+                lists = over;
+                if (same) break;
+            }
+            float room = Mathf.Max(ListMinHeight, level);
+            for (int i = 0; i < count; i++)
+            {
+                if (!Fitted(i)) continue;
+                var scroll = (ScrollView)v.Items[i];
+                float rows = scroll.contentContainer.layout.height;
+                float has = ScrollRoomOf(scroll);
+                if (rows > room + 0.5f)
+                {
+                    // (NaN is never more than anything: "no height yet" is written too)
+                    if (float.IsNaN(has) || Mathf.Abs(has - room) > 0.5f) scroll.style.height = room;
+                }
+                else if (!float.IsNaN(has)) ReleaseRoom(scroll);
             }
         }
 
@@ -1728,8 +2810,83 @@ namespace FFXU.Modding
         /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
         internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
+        /// <summary>EditMode &amp; live self-tests (lane B506): how many card rows of item
+        /// <paramref name="itemIndex"/> sit fully inside the shown window's bounds, 0 when it isn't drawn.
+        /// A card scrolled or cut off below the window does not count.</summary>
+        public int VisibleCardRowsForTest(ModWindow w, int itemIndex)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || itemIndex < 0 || itemIndex >= v.Items.Count) return 0;
+            var root = v.Root.worldBound;
+            // a Cards item is a ScrollView (API 50): its rows live in the content container, not among
+            // the scroll view's own children
+            var content = v.Items[itemIndex] is ScrollView scroll ? scroll.contentContainer : v.Items[itemIndex];
+            int n = 0;
+            for (int i = 0; i < content.childCount; i++)
+            {
+                var b = content[i].worldBound;
+                if (b.width < 1f || b.height < 1f) continue;
+                if (b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+            }
+            return n;
+        }
+
+        /// <summary>Review B535: how many of the top-level drawn rows of item <paramref name="itemIndex"/>
+        /// (the item's direct children — its labels, not row buttons) sit fully inside the shown window's
+        /// bounds, 0 when it isn't drawn. An item below the window's fold counts nothing — the unfolded
+        /// fiends of lane B535 rendered below the fold of the default-height window while their item list
+        /// said "unfolded".</summary>
+        public int VisibleRowsForTest(ModWindow w, int itemIndex)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || itemIndex < 0 || itemIndex >= v.Items.Count) return 0;
+            var root = v.Root.worldBound;
+            VisualElement host = v.Items[itemIndex];
+            // a leaf item (a Text heading draws as the label itself) has no children to count: test the
+            // element itself; a row item's direct children are its labels (descendants would count each
+            // label's own inner text element too, inflating one row to many)
+            int n = 0;
+            if (host.childCount == 0)
+            {
+                var b = host.worldBound;
+                if (b.width >= 1f && b.height >= 1f && b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+                return n;
+            }
+            for (int i = 0; i < host.childCount; i++)
+            {
+                var b = host[i].worldBound;
+                if (b.width < 1f || b.height < 1f) continue;
+                if (b.yMin >= root.yMin - 0.5f && b.yMax <= root.yMax + 0.5f) n++;
+            }
+            return n;
+        }
+
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+        /// <summary>The visible area a shown window's UI panel draws into, in the same panel coordinates as
+        /// WorldBoundOf (NOT screen pixels — the panel maps onto the screen with a scale factor; the self-test's
+        /// off-screen checks compare a drawn bound against this, never against Screen.width/height).</summary>
+        internal Rect? VisibleBoundOf(ModWindow w) =>
+            _views.TryGetValue(w, out var v) && v.Shown && v.Root.panel?.visualTree.worldBound is { } r && r.width > 1f && r.height > 1f
+                ? r : (Rect?)null;
+
+        /// <summary>The row texts a shown window draws now, in draw order: a list item contributes each row button's
+        /// text (a fold mark draws separately, so a folded group row reads "Al Bhed Primers (0/26)" without its
+        /// chevron), the other items their labels; null when the window isn't drawn. The self-test's drawn-window
+        /// check reads this, not the mod's log line — the lead's rule: the screen, not what the mod says it drew.</summary>
+        internal List<string> DrawnRows(ModWindow w)
+        {
+            if (!_views.TryGetValue(w, out var v) || !v.Shown) return null;
+            var rows = new List<string>();
+            for (int i = 0; i < v.Items.Count; i++)
+            {
+                if (v.Kinds[i] == ModItemKind.List)
+                    for (int r = 0; r < v.Items[i].childCount; r++)
+                        if (v.Items[i][r] is Button { } b) rows.Add(b.text);
+                else
+                    foreach (var t in v.Items[i].Query<TextElement>().ToList())
+                        rows.Add(t.text);
+            }
+            return rows;
+        }
 
         /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
         public bool PointerOverForTest => PointerOver;
@@ -1750,7 +2907,9 @@ namespace FFXU.Modding
             _overPassword?.RemoveFromHierarchy();
             _overSphere?.RemoveFromHierarchy();
             _overPc?.RemoveFromHierarchy();
-            _full = _safe = _overPassword = _overSphere = _overPc = null;
+            _overHud?.RemoveFromHierarchy();
+            _overHudFull?.RemoveFromHierarchy();
+            _full = _safe = _overPassword = _overSphere = _overPc = _overHud = _overHudFull = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
@@ -1792,10 +2951,11 @@ namespace FFXU.Modding
     public static class ModWindowFrame
     {
         /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
-        /// <param name="opaque">Lead review B422: the window is over FFXU's Esc menu (a "pc_menu" window there): its panel
-        /// is opaque in both looks, since the HUD glass let a quarter of the page's text show through its rows.</param>
+        /// <param name="opaque">Kept from B422 (over FFXU's Esc menu). B464 makes every framed window opaque in both
+        /// looks: a see-through frame lets the window behind read through, so the parameter no longer changes the alpha.</param>
+        /// <param name="collapsed">Lane B538: the window is folded to its title bar, so the frame closes under the title.</param>
         public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false,
-            bool opaque = false)
+            bool opaque = false, bool collapsed = false)
         {
             var st = root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -1817,8 +2977,8 @@ namespace FFXU.Modding
                 root.RemoveFromClassList("ui-panel");
                 root.AddToClassList("blitz-card");
                 root.EnableInClassList("blitz-card-classic", classic);
-                st.backgroundColor = opaque ? (classic ? Color.black : (Color)new Color32(8, 20, 40, 255)) : new StyleColor(StyleKeyword.Null);
-                st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
+                st.backgroundColor = classic ? Color.black : (Color)new Color32(8, 20, 40, 255);
+                st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = BottomPadding(true, collapsed);
                 st.minWidth = width > 0 ? auto : new StyleLength(170);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
@@ -1830,19 +2990,19 @@ namespace FFXU.Modding
                 root.AddToClassList("ui-panel");
                 if (classic)
                 {
-                    st.backgroundColor = opaque ? Color.black : new Color(0f, 0f, 0f, 0.78f);
+                    st.backgroundColor = Color.black;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new Color(1f, 1f, 1f, 0.65f);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = 1f;
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 0f;
                 }
                 else
                 {
-                    st.backgroundColor = opaque ? ModWindows.BackOpaque : ModWindows.Back;
+                    st.backgroundColor = ModWindows.BackOpaque;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new StyleColor(StyleKeyword.Null);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);
                 }
-                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
+                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = BottomPadding(false, collapsed);
                 st.minWidth = width > 0 ? auto : new StyleLength(160);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
                 // lane B291: unset (the default stretch); Auto lays children out as flex-end, so a window wider than its
@@ -1850,6 +3010,11 @@ namespace FFXU.Modding
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
             }
         }
+
+        /// <summary>The frame's bottom padding: 10 under a default frame's body, 8 under a blitz card's. A collapsed
+        /// window's is its top's (8, 6), so its title bar holds the title with as much room under it as over it (lane
+        /// B538).</summary>
+        internal static float BottomPadding(bool blitz, bool collapsed) => collapsed ? (blitz ? 6f : 8f) : (blitz ? 8f : 10f);
 
         /// <summary>A bar's head: <paramref name="label"/> at the left, <paramref name="value"/> at the right.</summary>
         public static VisualElement BarHead(Label label, Label value)

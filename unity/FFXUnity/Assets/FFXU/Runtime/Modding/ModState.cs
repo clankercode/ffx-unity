@@ -144,6 +144,9 @@ namespace FFXU.Modding
         public long Update = -1;
         public double GameTime, Speed = 1;
         public bool Paused, Battle, Movie, Menu, Control;
+        /// <summary>Lane B524 review: a scripted scene is on screen (the snapshot has messages): talk, a chest
+        /// dialogue or a cutscene beat. The field loop ends on it at once; it is not a lost-control flicker.</summary>
+        public bool Scripted;
         public readonly List<ModPartyMember> Party = new List<ModPartyMember>();
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;
@@ -222,6 +225,23 @@ namespace FFXU.Modding
         public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
         public int ArenaMonstersVersion;
         /// <summary>
+        /// API 50 (lane B506): every arena list row's fiend name in the running language, by the list's row ("" while
+        /// that row has no monster or the names are not read yet). <see cref="ArenaNamesVersion"/> moves when the
+        /// names changed (once the list is read, and on a language change).
+        /// </summary>
+        public readonly string[] ArenaNames = new string[FFXU.Interop.FfxGame.CaptureRows];
+        public int ArenaNamesVersion;
+        /// <summary>The highest Area Conquest area id the game gives (2..14; the arena's own groups start at 100).</summary>
+        public const int ArenaAreaMax = 14;
+        /// <summary>
+        /// API 50 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
+        /// (2..14; "" where the keeper has no screen — the game's ids 11, 13 and 14 have none). The names come from
+        /// the game's help project joined with the arena list's own areas. <see cref="ArenaAreaNamesVersion"/>
+        /// moves when a name changed.
+        /// </summary>
+        public readonly string[] ArenaAreaNames = new string[ArenaAreaMax + 1];
+        public int ArenaAreaNamesVersion;
+        /// <summary>
         /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
         /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest
         /// area (2..14; 0 outside regions with arena fiends). <see cref="ArenaRegionKnown"/> once the room's
@@ -229,6 +249,10 @@ namespace FFXU.Modding
         /// </summary>
         public bool ArenaRegionKnown;
         public int ArenaRegionArea, ArenaRegionVersion;
+        /// <summary>The map number the game's encounter lookup rolls by in this room (the later map in g_SaveData;
+        /// review B506 over lane B535), once read; 0 while it was not read yet (not in the field, or no mod asks for
+        /// API 41). Never the event map, which keys fields the game does not roll in this room.</summary>
+        public int ArenaJumpMap;
         public readonly List<int> ArenaRegionRows = new List<int>();
         public readonly List<string> ArenaRegionNames = new List<string>();
         /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>

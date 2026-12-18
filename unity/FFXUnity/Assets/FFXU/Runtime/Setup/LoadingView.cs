@@ -114,6 +114,8 @@ namespace FFXU.Runtime.Setup
         private readonly System.Random _poseRandom = new();
         private AeonModelCache.StagedEntry? _aeon;
         private bool _aeonIsParty; // which cache the entry came from: the borrow goes back to the same one
+        private readonly HiddenParts _aeonHidden = new(); // lane B511: the parts rule of a staged party member
+        private ulong _aeonParts; // what MenuFigure.StageParts cut from the staged party member (0: nothing to cut)
         private float _aeonAge;
         private double _posedAt;
         // The showcase render's main-thread cost (the check's A/B against --no-showcase and ffxu-dev).
@@ -382,6 +384,10 @@ namespace FFXU.Runtime.Setup
             _posedAt = now;
             _aeonAge = entry.Clip != null ? PoseAge(entry.Clip) : 0f;
             ApplyFrame(entry.SquareFrame);
+            // lane B511: a staged party member gets the parts rule of every menu figure (UI.MenuFigure), before its
+            // draws are collected
+            // lane B542: on the pose set of the idle it plays (the battle idle: Auron's free arm in the sleeve)
+            _aeonParts = _aeonIsParty ? MenuFigure.StageParts(_aeonHidden, entry.Instance, model, model, MenuFigure.PoseOf(entry.Clip)) : 0UL;
             CollectAeonDraws();
             if (entry.Clip != null) entry.Bones.Play(entry.Clip, _aeonAge);
             HideFromWorld();
@@ -947,6 +953,10 @@ namespace FFXU.Runtime.Setup
             // borrower; it is never stolen). The return goes to the cache the borrow came from.
             if (_aeon != null)
             {
+                // lane B511: whole again before it goes back to the pool (a cache that dropped it has no instance left)
+                if (_aeonParts != 0UL && _aeon.Instance != null && _aeon.Instance.Root != null)
+                    MenuFigure.RestoreParts(_aeonHidden, _aeon.Instance, _aeonParts);
+                _aeonParts = 0UL;
                 if (_aeonIsParty) PartyModelCache.Return(_aeon, this);
                 else AeonModelCache.Return(_aeon, this);
                 _aeon = null;

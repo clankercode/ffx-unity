@@ -196,7 +196,7 @@ namespace FFXU.Modding
                     && MapPrefetch.IsMapLevel(s.World.Level)
                     && world.MapLevel == s.World.Level
                     && !s.World.MapChange && !s.World.SceneLoading && !world.LoadHolding
-                    && world.ModelsPending == 0;
+                    && world.ModelsPending == 0 && s.World.PlayerControl;
                 if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
                 if (!ready) settleFrom = -1;
                 if (settleFrom >= 0 && Time.realtimeSinceStartupAsDouble - settleFrom >= 1.2) break;
@@ -227,21 +227,53 @@ namespace FFXU.Modding
                 yield break;
             }
 
-            // 4. Wait for battle to settle and first party command window to appear.
+            // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
+            // (Menus.BattleWindow) read 0 through this wait in the test-box runs, with and without --mods
+            // (lane B523 diagnosis, five runs; the battle view's BattleActive stayed false too), yet the
+            // native turn_ready, which needs that same flag, reported a ready turn later in the run that
+            // passed: the flag opens after the battle's opening, later than this wait can rely on. So
+            // mirror BattleWinShortcut's fallback: accept a live battle once it has run 45 game updates,
+            // whatever the window flags say.
             double bSettle = -1;
+            uint battleUpdates = 0, lastUpdate = 0;
+            bool battleSeen = false;
+            string lastDiag = "";
+            const string diagPrefix = "ffx smart-ab diag battle settle:";
             while (!Late())
             {
                 if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
                 var s = host.View.Current;
-                bool bReady = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
-                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0
-                    && s.Menus.BattleWindow != 0;
+                if (s != null && s.World.Battle)
+                {
+                    if (!battleSeen) { battleSeen = true; lastUpdate = s.Update; }
+                    else if (s.Update != lastUpdate) { lastUpdate = s.Update; battleUpdates++; }
+                }
+                bool curTurn = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
+                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0;
+                var bd = BattleData.Shared;
+                bool viewActive = bd.Available && bd.View.BattleActive;
+                bool windowOpen = s != null && s.Menus.BattleWindow != 0;
+                bool bReady = curTurn && (windowOpen || battleUpdates >= 45);
+                if (!bReady && s != null)
+                {
+                    string diag = $"{diagPrefix} battle={s.World.Battle} mapChange={s.World.MapChange} sceneLoading={s.World.SceneLoading} loadHolding={world.LoadHolding} levelMatch={world.MapLevel == s.World.Level} modelsPending={world.ModelsPending} window={s.Menus.BattleWindow} battleActive={viewActive} battleUpdates={battleUpdates}";
+                    if (diag != lastDiag)
+                    {
+                        Debug.Log(diag);
+                        lastDiag = diag;
+                    }
+                }
                 if (bReady && bSettle < 0) bSettle = Time.realtimeSinceStartupAsDouble;
                 if (!bReady) bSettle = -1;
                 if (bSettle >= 0 && Time.realtimeSinceStartupAsDouble - bSettle >= 1.0) break;
                 yield return null;
             }
-            if (Late()) { Finish(false, "timed out waiting for battle settle"); yield break; }
+            if (Late())
+            {
+                Finish(false, $"timed out waiting for battle settle (battleUpdates={battleUpdates} seen={battleSeen}; last: {lastDiag.Substring(diagPrefix.Length).Trim()})");
+                yield break;
+            }
+            Debug.Log($"ffx smart-ab: battle settled (battleUpdates={battleUpdates}, window={(host.View.Current?.Menus.BattleWindow ?? 0)})");
 
             DumpEnemies(BattleData.Shared);
         }
@@ -262,6 +294,7 @@ namespace FFXU.Modding
             switch (_mode)
             {
                 case "defaults": yield return RunDefaults(host); break;
+                case "editor": yield return RunEditor(host); break;
                 case "fallback-vanilla": yield return RunFallback(host, withMod: false); break;
                 case "fallback-mod": yield return RunFallback(host, withMod: true); break;
                 case "f4off": yield return RunF4Off(host); break;
@@ -335,16 +368,52 @@ namespace FFXU.Modding
             int pa = -1, pc = -1;
             uint pt = 0;
 
+            // Step only steps a turn the mod has already held, so wait for the host to report a ready
+            // turn before pressing it (pressing early steps nothing and leaves the next turn preview-only).
+            double readyDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
+            string lastAbDiag = "";
+            const string abDiagPrefix = "ffx smart-ab diag turnready:";
+            bool turnReady = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < readyDeadline && !turnReady)
+            {
+                var ab = BattleData.Shared.AutoBattle;
+                turnReady = ab.Fetched && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0;
+                var sv = host.View.Current;
+                string diag = $"{abDiagPrefix} fetched={ab.Fetched} inBattle={ab.InBattle} auto={ab.AutoBattle} override={ab.OverrideActive} ready={ab.TurnReady} seq={ab.TurnSeq} actor={ab.Actor} window={(sv?.Menus.BattleWindow ?? 0)}";
+                if (diag != lastAbDiag)
+                {
+                    Debug.Log(diag);
+                    lastAbDiag = diag;
+                }
+                yield return null;
+            }
+            if (!turnReady)
+            {
+                Finish(false, $"paused, but no ready turn seen in 30 s (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
+                yield break;
+            }
+
             rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
             double stepDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            double lastStepPress = Time.realtimeSinceStartupAsDouble;
             while (!Late() && Time.realtimeSinceStartupAsDouble < stepDeadline && actions.Count < 1)
             {
-                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                if (RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions)) break;
+                // Nothing recorded while a turn is ready: either the press above came before the mod held
+                // this turn (it decides over a few frames, and Step only steps a held turn), or the turn
+                // moved on and the next one is held. Press again, 2 s apart, same turn or not.
+                var abNow = BattleData.Shared.AutoBattle;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (abNow.Fetched && abNow.TurnReady && abNow.TurnSeq != 0 && now - lastStepPress > 2.0)
+                {
+                    lastStepPress = now;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
                 yield return null;
             }
             if (actions.Count < 1)
             {
-                Finish(false, "Step 1 Turn did not produce a party action");
+                Finish(false, $"Step 1 Turn did not produce a party action (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
                 yield break;
             }
 
@@ -380,6 +449,151 @@ namespace FFXU.Modding
 
             WriteTrace(actions);
             Finish(true, $"actions={actions.Count} drag=({boundBefore.Value.x:F0},{boundBefore.Value.y:F0})->({boundAfter.Value.x:F0},{boundAfter.Value.y:F0}) logLines={logLines} file={Path.GetFileName(latestLog)}");
+        }
+
+        // lane B464: the profile manager, the rule editor and the live rule-flow chart mid-battle —
+        // open them from the paused panel, edit the first rule, step a turn, check the chart lit it.
+        private IEnumerator RunEditor(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null) { Finish(false, "ModRuntime not active (pass --mods)"); yield break; }
+            var mod = rt.Host.Find("smart-autobattle");
+            if (mod == null || !mod.Running) { Finish(false, $"smart-autobattle not running: {mod?.Error ?? "missing"}"); yield break; }
+
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "pause");
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            double wStart = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && rt.DrawnTitle("smart-autobattle", "panel") == null && Time.realtimeSinceStartupAsDouble - wStart < 10.0)
+                yield return null;
+            if (rt.DrawnTitle("smart-autobattle", "panel") == null) { Finish(false, "panel window did not open"); yield break; }
+            yield return WaitFrames(8);
+
+            ModWindow? panel = null, manager = null, editorWin = null, flow = null;
+            foreach (var w in mod.OpenWindows)
+            {
+                if (w.Id == "panel") panel = w;
+                if (w.Id == "manager") manager = w;
+                if (w.Id == "editor") editorWin = w;
+                if (w.Id == "flow") flow = w;
+            }
+            if (panel == null) { Finish(false, "panel window object missing"); yield break; }
+            if (manager != null) { Finish(false, "the manager opened before its button was pressed"); yield break; }
+
+            int editorBtn = -1;
+            for (int i = 0; i < panel.Count; i++) if (panel.Items[i].Id == "editor") editorBtn = i;
+            if (editorBtn < 0) { Finish(false, "panel has no [Editor] button (id=editor)"); yield break; }
+            rt.Host.Click(panel, editorBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "manager") == null) { Finish(false, "manager window did not open"); yield break; }
+            yield return CapturePng("editor_manager_rem.png");
+
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            int editBtn = -1;
+            for (int i = 0; i < manager!.Count; i++) if (manager.Items[i].Id == "edit") editBtn = i;
+            rt.Host.Click(manager, editBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "editor") == null) { Finish(false, "editor window did not open"); yield break; }
+            yield return CapturePng("editor_rules_rem.png");
+
+            editorWin = null; foreach (var w in mod.OpenWindows) if (w.Id == "editor") editorWin = w;
+            int charBtn = -1;
+            for (int i = 0; i < editorWin!.Count; i++) if (editorWin.Items[i].Id == "f-character") charBtn = i;
+            if (charBtn < 0) { Finish(false, "editor has no character cycle button"); yield break; }
+            string profFile = Path.Combine(rt.Host.DataFolder ?? Path.Combine(Paths.Data, "mod-data"), "smart-autobattle", "profiles", "default.txt");
+            string before = File.Exists(profFile) ? File.ReadAllText(profFile) : "";
+            rt.Host.Click(editorWin, charBtn);
+            yield return WaitFrames(4);
+            string after = File.Exists(profFile) ? File.ReadAllText(profFile) : "";
+            if (after == before || !after.Contains("tidus"))
+            { Finish(false, "cycling the character did not reach the profile file"); yield break; }
+
+            // the chart: open it, step one turn while paused, and the taken rule's route must be lit
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            int flowBtn = -1;
+            for (int i = 0; i < manager!.Count; i++) if (manager.Items[i].Id == "flow") flowBtn = i;
+            rt.Host.Click(manager, flowBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "flow") == null) { Finish(false, "flow window did not open"); yield break; }
+
+            // Step only steps a turn the mod has already held, so press again (2 s apart) until the route is lit.
+            string[] path = Array.Empty<string>();
+            double flowDeadline = Time.realtimeSinceStartupAsDouble + 12.0, flowPress = -1.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < flowDeadline)
+            {
+                if (Time.realtimeSinceStartupAsDouble - flowPress > 2.0)
+                {
+                    flowPress = Time.realtimeSinceStartupAsDouble;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
+                yield return WaitFrames(12);
+                flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+                if (flow == null) { Finish(false, "the flow window closed while stepping a turn"); yield break; }
+                path = Array.Empty<string>();
+                for (int i = 0; i < flow!.Count; i++)
+                    if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+                if (path.Length >= 2 && path[0] == "start") break;
+            }
+            if (path.Length < 2 || path[0] != "start")
+            { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
+            yield return CapturePng("editor_flow_rem.png");
+            // all three are open here: the stack still, after the cascade has stepped them apart. The name
+            // marks the screen size, so the 1920x1080 and 1280x720 runs keep both stills.
+            yield return CapturePng(Screen.width > 1280 ? "editor_stack_rem.png" : "editor_stack_rem_720.png");
+
+            // Close every editor window so the battle still shows the fight, then reopen the
+            // manager and step manager, rules, then flow for the Classic stills.
+            rt.Host.CloseByPlayer(flow);
+            rt.Host.CloseByPlayer(editorWin);
+            rt.Host.CloseByPlayer(manager!);
+            yield return WaitFrames(6);
+            if (rt.DrawnTitle("smart-autobattle", "flow") != null)
+            { Finish(false, "flow window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "editor") != null)
+            { Finish(false, "editor window did not close before the Classic stills"); yield break; }
+            if (rt.DrawnTitle("smart-autobattle", "manager") != null)
+            { Finish(false, "manager window did not close before the battle still"); yield break; }
+
+            // The battle, with the panel's Last line showing the rule that just fired. The three editor
+            // windows are shut so they do not cover the fight.
+            string last = "";
+            foreach (var w in mod.OpenWindows)
+                if (w.Id == "panel")
+                    for (int i = 0; i < w.Count; i++)
+                        if (w.Items[i].Id == "last") last = w.Items[i].Value ?? "";
+            if (last.Length == 0 || last == "—" || last == "-")
+            { Finish(false, "panel Last did not show the fired rule (" + last + ")"); yield break; }
+            yield return CapturePng("battle_rule_rem.png");
+
+            rt.Host.Click(panel, editorBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "manager") == null)
+            { Finish(false, "manager did not reopen after the battle still"); yield break; }
+
+            LiveLook.Set(true, "smart-autobattle");
+            yield return WaitFrames(8);
+            yield return CapturePng("editor_manager_cla.png");
+
+            manager = null; foreach (var w in mod.OpenWindows) if (w.Id == "manager") manager = w;
+            if (manager == null) { Finish(false, "manager closed before the Classic stills"); yield break; }
+            editBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "edit") editBtn = i;
+            rt.Host.Click(manager, editBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "editor") == null)
+            { Finish(false, "editor window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_rules_cla.png");
+
+            flowBtn = -1;
+            for (int i = 0; i < manager.Count; i++) if (manager.Items[i].Id == "flow") flowBtn = i;
+            rt.Host.Click(manager, flowBtn);
+            yield return WaitFrames(8);
+            if (rt.DrawnTitle("smart-autobattle", "flow") == null)
+            { Finish(false, "flow window did not reopen for the Classic still"); yield break; }
+            yield return CapturePng("editor_flow_cla.png");
+            LiveLook.Set(false, "smart-autobattle");
+
+            Finish(true, $"manager+editor+flow ok; stepped route lit: {string.Join(">", path)}");
         }
 
         private IEnumerator RunFallback(GameHost host, bool withMod)

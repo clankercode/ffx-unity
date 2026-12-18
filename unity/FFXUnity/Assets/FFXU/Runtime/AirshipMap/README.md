@@ -23,12 +23,23 @@ Method and split of work: see the lane's METHOD.md / REPORT.md in the ticket log
 - `AirshipMapDestinations.cs` — the game's 26 list ids (1..26 but 12): landing map, region, and the
   discoverable bit of each (the two password rows share map 21 and have a bit each).
 - `AirshipMapLockStep.cs` / `AirshipMapBoardFlow.cs` — the pure seams: which tap brings the game's
-  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks).
+  cursor to a destination, and the board's phases (Off, Board, Driving, GameAsks). The game's Yes/No
+  question reuses the list's cursor variables (row 0..1 of last row 1), and its read changes a few
+  frames before layer 29 shows: the lock-step only learns from and acts on reads of the list's own
+  length, and after the question the board comes back only on the list's own read. Taps go at the
+  input's pace: no Up/Down is asked for while one is still queued, held or in its release gap
+  (`BoardFacts.KeysFree`), so no tap is refused and no retap wait starts. A drive ends only when the
+  cursor stops moving for `DriveStallSeconds` (3 s) or moves more rows than down and back up the
+  list, never on a fixed time, so a long list on a slow game is still driven to its row.
 - `AirshipMapBoardHost.cs` — `--airship-map-board`: on map 382 it shows the board while the game's
   list (layers 10-12) is up, holds the game's input (`GameHost.Capture`), claims Esc, and taps the
   game's list to the picked row; the game's own Yes/No (layer 29) stays the game's. The NavMap read
-  (`NavMapReader`) is null until B400's `CompletionNavMap` lands: with no reader the board never
-  shows and the game's list is untouched.
+  (`NavMapReader`, by default `ReadGame`) is B400's one native read, `FfxGame.CompletionNavMap`
+  (`ffxu_completion_navmap`), parsed by `NavMapRead.Parse`; no game, a shut NavMap or an older library
+  read inactive, and then the board never shows and the game's list is untouched.
+  With `--selftest-airship-map --airship-map-board --airship-map-lockstep --airship-map-warp=382`
+  the self-test opens the game's list, picks each found place on the board and checks the game asks
+  about that destination (each question answered No, so nothing travels).
 - `AirshipMapArrowProbe.cs` — with `--airship-map-probe` on map 382 it logs the room's actors once
   and the game's red route arrow (`f176`) each time it settles, to measure where each list row points.
 

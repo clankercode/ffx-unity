@@ -278,15 +278,27 @@ namespace FFXU.Runtime.AirshipMap
             {
                 _labels[i] = new AirshipLabelRuntime();
                 _selectable[i] = world.Places[i].Found;
-                var el = new Label(world.Places[i].Name);
-                el.style.position = Position.Absolute;
-                el.style.whiteSpace = WhiteSpace.NoWrap;
-                el.style.paddingLeft = 6; el.style.paddingRight = 6;
-                el.style.paddingTop = 2; el.style.paddingBottom = 2;
-                el.pickingMode = PickingMode.Ignore;
+                var el = MakePlaceLabel(world.Places[i].Name);
                 _layer?.Add(el);
                 _elements[i] = el;
             }
+        }
+
+        /// <summary>
+        /// One place's label element, placed absolutely by <see cref="LayoutLabels"/>. Its margins are zero inline: the
+        /// default theme gives Label a margin, and an absolute element's box starts after it (step J: every label drew
+        /// 3.4 px from its layout rect at 1280x720 and at 1680x720, the theme's margin in panel units).
+        /// </summary>
+        internal static Label MakePlaceLabel(string name)
+        {
+            var el = new Label(name);
+            el.style.position = Position.Absolute;
+            el.style.whiteSpace = WhiteSpace.NoWrap;
+            el.style.marginLeft = 0; el.style.marginRight = 0; el.style.marginTop = 0; el.style.marginBottom = 0;
+            el.style.paddingLeft = 6; el.style.paddingRight = 6;
+            el.style.paddingTop = 2; el.style.paddingBottom = 2;
+            el.pickingMode = PickingMode.Ignore;
+            return el;
         }
 
         /// <summary>Sets the active place (the row the game's cursor tracks); eases the camera to it.</summary>
@@ -445,7 +457,9 @@ namespace FFXU.Runtime.AirshipMap
             {
                 Vector2 pointer = mouse.position.ReadValue();
                 pointer.y = Screen.height - pointer.y;
-                int near = AirshipMapMath.PickNearest(pointer, _screenPts, null, 60f);
+                // Hover only ever highlights a selectable (found) place: picking with no filter showed a hover
+                // state on a greyed pin whose click then did nothing.
+                int near = AirshipMapMath.PickNearest(pointer, _screenPts, _selectable, 60f);
                 int hover = AirshipMapMath.PointerHover(pointer, _lastPointer, _hover, near);
                 _lastPointer = pointer;
                 if (hover != _hover) { _hover = hover; SyncStates(); }
@@ -480,9 +494,9 @@ namespace FFXU.Runtime.AirshipMap
 
                 float extra = behind ? 0f : AirshipMapMath.EdgeFade(px, Screen.width, Screen.height, 60f);
                 bool guarded = _labels[i].State == AirshipLabelState.Active || _labels[i].State == AirshipLabelState.Selected;
+                // Delegate-free overload: the two lambdas this called with allocated per label per frame.
                 if (!behind && AirshipMapMath.AnchorOccluded(_world, cam.transform.position, anchor,
-                        p => AirshipMapMath.WorldToUv(p, GreyboxTerrain.MapSize),
-                        h => h * GreyboxTerrain.HeightScale))
+                        GreyboxTerrain.MapSize, GreyboxTerrain.HeightScale))
                     extra = Mathf.Min(extra, guarded ? 0.6f : _look.OccludedAlpha);
                 if (_labels[i].Crowded) extra = Mathf.Min(extra, _look.CrowdedAlpha);
 

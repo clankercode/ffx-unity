@@ -10,7 +10,7 @@ namespace FFXU.Modding
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table }
+    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table, Flow }
 
     /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
     public struct ModTabEntry
@@ -132,6 +132,11 @@ namespace FFXU.Modding
         /// <summary>API 35 (lane B422): Table columns and rows (Size is its font size, 0 for 13; MaxHeight scrolls it).</summary>
         public readonly List<ModTableColumn> Columns = new List<ModTableColumn>(4);
         public readonly List<ModTableRow> Table = new List<ModTableRow>(8);
+        /// <summary>API 48 (lane B464): the flow graph and its canvas size; <see cref="FlowPath"/> is the live route
+        /// through it (node ids, in order). Null until a flow item is read.</summary>
+        public FlowGraph Flow;
+        public int FlowWidth, FlowHeight;
+        public string[] FlowPath = Array.Empty<string>();
         /// <summary>Button: on_click. List/Cards: on_select(i). Tabs: on_click(id). Section: on_toggle(collapsed).</summary>
         internal DynValue Handler;
         /// <summary>Changed since the view last drew it.</summary>
@@ -142,6 +147,7 @@ namespace FFXU.Modding
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
             ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
+            Flow = null; FlowWidth = 0; FlowHeight = 0; FlowPath = Array.Empty<string>();
         }
     }
 
@@ -172,7 +178,9 @@ namespace FFXU.Modding
         /// <summary>Lane B395: the title bar folds the body. A click overrides <see cref="Collapsed"/> until the mod
         /// passes a different value. Ignored when the window is bare or has no title.</summary>
         public bool Collapsible;
-        /// <summary>Lane B395: the body is hidden. The title stays, with a fold mark.</summary>
+        /// <summary>Lane B395: the body is hidden. The title stays, with a fold mark. Lane B538: the window is then its
+        /// title bar alone as drawn (its height comes back when it expands), and a window that remembers keeps the
+        /// player's fold across closes, as it keeps the place and the size.</summary>
         public bool Collapsed;
         /// <summary>The <c>collapsed</c> value last passed by the mod. A player click holds until this changes.</summary>
         internal bool CollapsedAsked;
@@ -185,8 +193,28 @@ namespace FFXU.Modding
         public float DragX, DragY;
         internal bool HasDragPosAsked;
         internal float DragPosAskedX, DragPosAskedY;
-        /// <summary>API 28: optional maximum window height (clamped to viewport).</summary>
+        /// <summary>API 28: optional maximum window height (clamped to viewport). API 50: a resizable window's
+        /// maximum height too (the grip stops there), so the one field keeps one meaning.</summary>
         public float MaxHeight;
+        /// <summary>
+        /// API 50 (lane B506): a grip at the lower right corner resizes the window by drag (a mouse tool; keyboard and
+        /// pad players keep the spec's size). Needs a title, a window that is not bare and one that does not follow a
+        /// battler. Its minimum and maximum are <see cref="MinWidth"/>/<see cref="MinHeight"/> and
+        /// <see cref="MaxWidth"/>/<see cref="MaxHeight"/>.
+        /// </summary>
+        public bool Resizable;
+        public float MinWidth, MinHeight, MaxWidth;
+        /// <summary>API 50: the player has resized the window; its size in layer-local UI pixels is here.</summary>
+        public bool HasSize;
+        public float SizeW, SizeH;
+        /// <summary>The window's current width/height in layer-local UI pixels: the player's size when it has
+        /// one, else the spec's ask. Fix B506: a resize keeps the spec fields (a redraw re-asserts them), so
+        /// readers of the drawn size must come here — the frame painter and the drag clamp read the stale
+        /// spec width after a resize.</summary>
+        public float CurrentWidth => HasSize ? SizeW : Width;
+        public float CurrentHeight => HasSize ? SizeH : Height;
+        internal bool HasSizeAsked;
+        internal float SizeAskedW, SizeAskedH;
         internal DynValue OnMove;
         /// <summary>API 35 (lane B422): an [×] at the right end of the title bar closes the window (as <c>ffxu.ui.close</c>
         /// does) and then calls <see cref="OnClose"/>. Needs a title; never on a bare window.</summary>

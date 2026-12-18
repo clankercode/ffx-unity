@@ -1,7 +1,8 @@
 // FFXU (lane B463a, airship-world-map): the game lock-step's rules (METHOD.md step 3). A simulated NavMap
 // list answers the planner's taps the way hiku2100's worker 9 does (one row per Up/Down tap, clamped at the
 // ends, a tap may take a few frames to show); the planner must reach the chosen destination's row without
-// overshooting, never confirm a destination the list does not hold, and forget rows when the list changes.
+// overshooting, never confirm a destination the list does not hold, and never learn from or act on a read of
+// another list (the game's question), which only a Reset makes the next list.
 using System.Collections.Generic;
 using FFXU.Runtime.AirshipMap;
 using NUnit.Framework;
@@ -150,14 +151,53 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AListOfAnotherLengthForgetsLearnedRows()
+        public void ABusyKeyHoldsTheNextTapWithoutStartingTheRetapWait()
         {
+            // live-chain-8: the cursor moves on the first update a tap is held, while the key is still held (2 updates)
+            // and then in its release gap (2 more). A tap asked for then is refused by the input (TapUpdatesIfIdle); if
+            // the lock-step counts it as sent, it waits the whole retap window for a row that never comes: 0.6 s a row,
+            // 13 rows in the 8 s the board then gave a drive. While the keys are busy it must ask for nothing.
+            var step = new NavMapLockStep();
+            var r0 = new NavMapRead(true, 0, 3, 19);
+            step.Observe(r0);
+            Assert.That(step.Step(r0, 21, 0.0, out int first, keysFree: true), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(first, Is.EqualTo(NavMapLockStep.DownScan));
+            var r1 = new NavMapRead(true, 1, 3, 2); // moved on the hold's first update; the key is still busy
+            step.Observe(r1);
+            Assert.That(step.Step(r1, 21, 0.04, out int busy, keysFree: false), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(busy, Is.EqualTo(0), "no tap while the keys are busy: the input would refuse it");
+            step.Observe(r1);
+            Assert.That(step.Step(r1, 21, 0.14, out int next, keysFree: true), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(next, Is.EqualTo(NavMapLockStep.DownScan),
+                "the next row's tap goes as soon as the keys are free, not a retap window later");
+        }
+
+        [Test]
+        public void AReadOfAnotherLengthIsNotThisList()
+        {
+            // The game's Yes/No question reuses the script's cursor variables (row 0..1 of last row 1, v18[row] still the
+            // list's table; live-chain-7): such a read neither teaches the lock-step nor moves it. A new list (a place
+            // found since, another save) comes only through Reset, which the board does whenever the game leaves its list.
             var step = new NavMapLockStep();
             step.Observe(new NavMapRead(true, 0, 3, 19));
             step.Observe(new NavMapRead(true, 1, 3, 2));
-            Assert.That(step.RowOf(2), Is.EqualTo(1));
-            step.Observe(new NavMapRead(true, 0, 5, 19));
-            Assert.That(step.RowOf(2), Is.EqualTo(-1), "a longer list is a new list (a destination was unlocked)");
+            var answers = new NavMapRead(true, 0, 1, 19);
+            step.Observe(answers);
+            Assert.That(step.RowOf(2), Is.EqualTo(1), "the question's read unlearned the list");
+            Assert.That(step.RowOf(19), Is.EqualTo(0));
+            Assert.That(step.Step(answers, 19, 0, out int tap), Is.EqualTo(NavMapStepState.Idle),
+                "never on target on the question's read: its row 0 is the question's cursor, not the list's");
+            Assert.That(tap, Is.EqualTo(0));
+            var stray = new NavMapRead(true, 1, 2, 22); // another length naming another destination on a learned row
+            step.Observe(stray);
+            Assert.That(step.RowOf(2), Is.EqualTo(1), "a read of another length taught the list's row 1");
+            Assert.That(step.RowOf(22), Is.EqualTo(-1));
+            var longer = new NavMapRead(true, 0, 5, 19);
+            step.Observe(longer);
+            Assert.That(step.RowOf(2), Is.EqualTo(1), "a longer read before a Reset is not this list either");
+            step.Reset();
+            step.Observe(longer);
+            Assert.That(step.RowOf(2), Is.EqualTo(-1), "after a Reset the next list is learned afresh");
             Assert.That(step.RowOf(19), Is.EqualTo(0));
         }
 

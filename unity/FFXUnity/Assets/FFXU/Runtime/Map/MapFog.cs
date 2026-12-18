@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FFXU.Runtime.RoomMap
@@ -14,7 +15,59 @@ namespace FFXU.Runtime.RoomMap
         public const int GridSize = 64;
         public const int TotalCells = GridSize * GridSize;
         public const int BitmapBytes = TotalCells / 8;
+        /// <summary>Lane B501 review: a fog wall fragment is dropped where its ground is at least this visible (the
+        /// reveal's half-way point: Classic is a hard 0/1 step there, Remastered's soft edge crosses it once), and
+        /// the census counts a burial by the same number. HLSL twin: MAP_FOG_WALL_CLEAR in MapCommon.hlsl.</summary>
+        public const float WallClearVisibility = .5f;
         public const float DefaultCellSize = 40f;
+        /// <summary>Lane B539 (map-fog-angles): depth of the ground mist over the nearest walkable floor, world units.
+        /// HLSL twin: MAP_FOG_MIST_HEIGHT in MapCommon.hlsl.</summary>
+        public const float MistHeight = 34f;
+        /// <summary>Lane B539: the ground mist's extinction per world unit of unexplored path. HLSL twin: MAP_FOG_MIST_DENSITY.</summary>
+        public const float MistDensity = .028f;
+        /// <summary>Lane B539: the least mist an unexplored surface carries, whatever its height. HLSL twin: MAP_FOG_MIST_FLOOR.</summary>
+        public const float MistFloor = .30f;
+        /// <summary>Lane B539 review: the most of the mist that may lie over fully explored ground (a curtain of
+        /// unexplored mist in front of it), so explored ground always keeps over half its presence.
+        /// HLSL twin: MAP_FOG_MIST_REVEALED_CAP.</summary>
+        public const float MistRevealedCap = .80f;
+        /// <summary>Lane B539: the shallowest sight line the mist path uses (sine of the elevation), so a grazing view's
+        /// path stays finite. HLSL twin: the .14 in MapFogMist.</summary>
+        public const float MistMinSine = .14f;
+
+        /// <summary>
+        /// Lane B539: how much ink (silhouette lines) an unexplored surface keeps, by its visibility: .30 at 0, 1 when
+        /// revealed. Below the reveal's half-way point it stays under .5, which is what lets the census tell a fogged
+        /// shape (drawn on purpose, faint) from shown detail. HLSL twin: MapFogShapePresence.
+        /// </summary>
+        public static float ShapePresence(float fogVis)
+        {
+            float v = Mathf.Clamp01(fogVis);
+            return Mathf.Lerp(.30f, 1f, v * v);
+        }
+
+        /// <summary>
+        /// Lane B539: the ground mist in front of a surface point (0 clear, 1 thick), the C# twin of MapFogMist without
+        /// the drift noise (drift = 1). <paramref name="hiddenAlongRay"/> is the unexplored share (1 - visibility) of the
+        /// ground the sight line crosses inside the mist layer; <paramref name="heightAboveFloor"/> is the point's height
+        /// over its nearest walkable floor; <paramref name="sinElevation"/> the sight line's |sine| toward the eye.
+        /// The mist comes only from unexplored ground along the ray (and the floor on unexplored surfaces), so a revealed
+        /// point seen across revealed ground is never misted: nothing is drawn over explored space.
+        /// </summary>
+        public static float Mist(float hiddenAlongRay, float heightAboveFloor, float sinElevation, float fogVis)
+        {
+            float sinE = Mathf.Max(Mathf.Abs(sinElevation), MistMinSine);
+            float rise = Mathf.Clamp(MistHeight - Mathf.Max(heightAboveFloor, 0f), 0f, MistHeight);
+            float path = rise / sinE;
+            float mist = 1f - Mathf.Exp(-MistDensity * path * Mathf.Clamp01(hiddenAlongRay));
+            mist *= Mathf.Lerp(1f, MistRevealedCap, Mathf.Clamp01(fogVis));
+            return Mathf.Clamp01(Mathf.Max(mist, MistFloor * (1f - Mathf.Clamp01(fogVis))));
+        }
+
+        /// <summary>Lane B539: the ink presence a surface writes to the aux target (the census reads it).
+        /// HLSL twin: the aux w in MapSurface/MapSlab, (1 - fade) · ShapePresence(fogVis) · (1 - .55 · mist).</summary>
+        public static float SurfacePresence(float fade, float fogVis, float mist)
+            => (1f - Mathf.Clamp01(fade)) * ShapePresence(fogVis) * (1f - .55f * Mathf.Clamp01(mist));
         /// <summary>Resolution of the smoothed Remastered fog mask texture (2x the 64x64 native grid).</summary>
         public const int SmoothSize = 128;
 
@@ -309,6 +362,120 @@ namespace FFXU.Runtime.RoomMap
             if (!active) return 1f;
             if (walkableTotal > 0) return Mathf.Clamp01((float)walkableRevealed / walkableTotal);
             return Mathf.Clamp01((float)revealedBits / TotalCells);
+        }
+
+        /// <summary>One vertical fog wall: bottom/top corners and the horizontal normal pointing from the
+        /// unrevealed cell toward the revealed one.</summary>
+        public readonly struct FogWall
+        {
+            public readonly Vector3 BottomA, BottomB, TopA, TopB, Normal;
+            public FogWall(Vector3 bottomA, Vector3 bottomB, Vector3 topA, Vector3 topB, Vector3 normal)
+            {
+                BottomA = bottomA; BottomB = bottomB; TopA = topA; TopB = topB; Normal = normal;
+            }
+        }
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): builds one vertical wall per edge where a revealed cell meets an unrevealed
+        /// one (the grid border counts as unrevealed), spanning <paramref name="bottomY"/>..<paramref name="topY"/> .
+        /// Clears and fills <paramref name="walls"/>; returns the wall count. Allocates nothing.
+        /// </summary>
+        public static int BuildVolumeWalls(byte[]? bitmap, float originX, float originZ, float cellSize, float bottomY, float topY, List<FogWall> walls)
+        {
+            if (walls == null) return 0;
+            walls.Clear();
+            if (bitmap == null || bitmap.Length < BitmapBytes || cellSize <= 0f || topY <= bottomY) return 0;
+            int n = 0;
+            for (int cz = 0; cz < GridSize; cz++)
+            {
+                float zHi = originZ - cz * cellSize; // the cell's larger z (iz grows as z decreases)
+                float zLo = zHi - cellSize;
+                for (int cx = 0; cx < GridSize; cx++)
+                {
+                    if (!IsCellRevealed(bitmap, cx, cz)) continue;
+                    float xLo = originX + cx * cellSize;
+                    float xHi = xLo + cellSize;
+                    if (!IsCellRevealed(bitmap, cx - 1, cz))
+                        AddWall(walls, xLo, zLo, xLo, zHi, -1f, 0f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx + 1, cz))
+                        AddWall(walls, xHi, zLo, xHi, zHi, 1f, 0f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx, cz - 1))
+                        AddWall(walls, xLo, zHi, xHi, zHi, 0f, 1f, bottomY, topY, ref n);
+                    if (!IsCellRevealed(bitmap, cx, cz + 1))
+                        AddWall(walls, xLo, zLo, xHi, zLo, 0f, -1f, bottomY, topY, ref n);
+                }
+            }
+            return n;
+        }
+
+        private static void AddWall(List<FogWall> list, float ax, float az, float bx, float bz, float nx, float nz, float bottomY, float topY, ref int count)
+        {
+            list.Add(new FogWall(new Vector3(ax, bottomY, az), new Vector3(bx, bottomY, bz),
+                new Vector3(ax, topY, az), new Vector3(bx, topY, bz), new Vector3(nx, 0f, nz)));
+            count++;
+        }
+
+        /// <summary>
+        /// Lane B501 follow-up: rim walls for a fog volume grown past the fog grid to the room's bounds (geometry
+        /// such as an exit corridor can poke past the grid's edge, and the reveal lookup clamps to the nearest grid
+        /// edge). One wall segment per unrevealed grid-border cell along each extended side, at the side's outer
+        /// edge, spanning <paramref name="bottomY"/>..<paramref name="topY"/> and facing outward — the walls are
+        /// opaque mist, so none is built where the adjacent border cell is revealed. Appends to
+        /// <paramref name="walls"/>; returns the added count. Allocates nothing.
+        /// </summary>
+        public static int BuildVolumeRim(byte[]? bitmap, float originX, float originZ, float cellSize,
+            float x0, float x1, float z0, float z1, float bottomY, float topY, List<FogWall> walls)
+        {
+            if (walls == null || bitmap == null || bitmap.Length < BitmapBytes || cellSize <= 0f || topY <= bottomY)
+                return 0;
+            float gridX1 = originX + GridSize * cellSize;
+            float gridZ0 = originZ - GridSize * cellSize;
+            int n = 0;
+            if (x0 < originX - 1e-3f) // west of the grid
+                for (int cz = 0; cz < GridSize; cz++)
+                    if (!IsCellRevealed(bitmap, 0, cz))
+                        AddWall(walls, x0, originZ - (cz + 1) * cellSize, x0, originZ - cz * cellSize, -1f, 0f, bottomY, topY, ref n);
+            if (x1 > gridX1 + 1e-3f) // east
+                for (int cz = 0; cz < GridSize; cz++)
+                    if (!IsCellRevealed(bitmap, GridSize - 1, cz))
+                        AddWall(walls, x1, originZ - (cz + 1) * cellSize, x1, originZ - cz * cellSize, 1f, 0f, bottomY, topY, ref n);
+            if (z0 < gridZ0 - 1e-3f) // south
+                for (int cx = 0; cx < GridSize; cx++)
+                    if (!IsCellRevealed(bitmap, cx, GridSize - 1))
+                        AddWall(walls, originX + cx * cellSize, z0, originX + (cx + 1) * cellSize, z0, 0f, -1f, bottomY, topY, ref n);
+            if (z1 > originZ + 1e-3f) // north
+                for (int cx = 0; cx < GridSize; cx++)
+                    if (!IsCellRevealed(bitmap, cx, 0))
+                        AddWall(walls, originX + cx * cellSize, z1, originX + (cx + 1) * cellSize, z1, 0f, 1f, bottomY, topY, ref n);
+            return n;
+        }
+
+        private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        /// <summary>
+        /// Lane B501 (map-fog-walls): the fog volume's height range — the smallest and largest y over the walk mesh
+        /// and room shell bounds. False when neither is finite or the range is empty.
+        /// </summary>
+        public static bool VolumeRange(Bounds? walk, Bounds? shell, out float bottomY, out float topY)
+        {
+            bottomY = float.PositiveInfinity;
+            topY = float.NegativeInfinity;
+            if (walk.HasValue && IsFinite(walk.Value.size))
+            {
+                bottomY = Mathf.Min(bottomY, walk.Value.min.y);
+                topY = Mathf.Max(topY, walk.Value.max.y);
+            }
+            if (shell.HasValue && IsFinite(shell.Value.size))
+            {
+                bottomY = Mathf.Min(bottomY, shell.Value.min.y);
+                topY = Mathf.Max(topY, shell.Value.max.y);
+            }
+            if (bottomY > topY || !float.IsFinite(bottomY) || !float.IsFinite(topY))
+            {
+                bottomY = topY = 0f;
+                return false;
+            }
+            return true;
         }
 
         private static void MarkPoint(ulong[] mask, float x, float z, float ox, float oz, float inv)

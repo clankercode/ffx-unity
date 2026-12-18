@@ -2,7 +2,9 @@
 # Ronso Rages, Omega Ruins chests and 12-chest minigame flags. Slice 4: items (0-99, the game's 112 bag slots), key
 # items and Al Bhed Primers in a window over the game. Slice 2: the party's and the aeons' attributes (HP, MP and
 # their maximums, the eight stats, AP, S.Lv, kills, Overdrive modes, learned abilities) in a second window, with the
-# game's own limits (stats 255; 9,999 HP unless Break HP Limit is worn). Slice 5: blitzball players (each team with the
+# game's own limits (stats 255; 9,999 HP unless Break HP Limit is worn). Slice 3: the save's equipment and its
+# auto-abilities (set, clear, slot count) in a window, with the game's customize list deciding what each type takes
+# and the wearer's stats rebuilt the game's way after an edit to worn gear. Slice 5: blitzball players (each team with the
 # Aurochs first and the free agents): levels (1-99; the tech slot count follows the level the game's way, 3/7/12/20/30),
 # learned techs and the five equipped slots, with the game's own names, in a third window. Edits the running game's
 # save block (written by the next in-game save), never .dat files on disk. Off until Settings › Mods turns it on, and
@@ -14,4 +16,4 @@ author = "FFXU"
 api = 47
 enabled = false
 cheats = true
-description = "Edit the running game's save block: party, Kimahri's Ronso Rages, Omega Ruins flags, items, key items, primers, party and aeon attributes and abilities, blitzball levels and techs."
+description = "Edit the running game's save block: party, Kimahri's Ronso Rages, Omega Ruins flags, items, key items, primers, party and aeon attributes and abilities, equipment and its auto-abilities, blitzball levels and techs."
