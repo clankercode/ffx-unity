@@ -228,6 +228,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private FloraUnderwater? _underwater;
         private FloraDetail? _detail;
         private FloraMacalania? _crystal;
+        // Lane B550: the region's few authored hero pieces (Macalania's frozen fall, lake ice, root crystal)
+        private FloraHeroes? _heroes;
         private string _room = "";
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
         // Lane B427: pre-battle field room foliage kept parked (hidden, not destroyed) while in /btlmap/.
@@ -313,6 +315,10 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B404: the region set's pieces (Macalania: crystal undergrowth, sprays, flowers, shards, motes).</summary>
         public int CrystalCount => ActiveReady ? (_crystal?.Total ?? 0) : 0;
         public int CrystalCountOf(int kind) => ActiveReady ? (_crystal?.CountOf(kind) ?? 0) : 0;
+        /// <summary>Lane B550: hero pieces placed in the room, their triangles, and the names (comma-separated).</summary>
+        public int HeroCount => ActiveReady ? (_heroes?.Count ?? 0) : 0;
+        public int HeroTriangles => ActiveReady ? (_heroes?.Triangles ?? 0) : 0;
+        public string HeroNames => ActiveReady ? (_heroes?.Names ?? "") : "";
         public int MossMaterials => ActiveReady ? (_moss?.MaterialCount ?? 0) : 0;
         public int PathMaterials => ActiveReady ? (_pathDetail?.MaterialCount ?? 0) : 0;
         public int PavedStoneMaterials => ActiveReady ? (_pathDetail?.PavedStoneCount ?? 0) : 0;
@@ -437,6 +443,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _underwater = new FloraUnderwater();
                 _detail = new FloraDetail();
                 _crystal = new FloraMacalania();
+                _heroes = new FloraHeroes();
             }
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
@@ -470,6 +477,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _underwater?.Dispose();
             _detail?.Dispose();
             _crystal?.Dispose();
+            _heroes?.Dispose();
             FloraTextures.Dispose();
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
@@ -1287,6 +1295,56 @@ namespace FFXU.Runtime.Looks.Foliage
                             .Append(pieces[mi].Width.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" m, ")
                             .Append(pieces[mi].Tris.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" tris)");
             output.RegionLog = line.ToString();
+
+            // Lane B550: the region's hero pieces. Each wears the room's own material of its sort (its blue ice, snow, crystal
+            // or wall), chosen from every visible map material by what its texture looks like, and keeps clear of the walk.
+            if (setup.FoliageBuilt && setup.HeroPlacements.Count > 0 && setup.HeroMeshTexts != null)
+            {
+                ct.ThrowIfCancellationRequested();
+                var skinSources = new List<FloraHeroes.SkinSource>();
+                for (int mi = 0; mi < matCount; mi++)
+                {
+                    var info = setup.MatInfos[mi];
+                    if (!info.IsClassicMap || allTris[mi] == 0 || !visible[mi] || info.DstBlend > .5f) continue;
+                    var x = output.MatMeasures[mi];
+                    var mc = info.MaterialColour;
+                    var ls = lightSum[mi];
+                    skinSources.Add(new FloraHeroes.SkinSource
+                    {
+                        Kind = kinds[mi],
+                        IceShader = (info.Name ?? "").IndexOf("ice", StringComparison.OrdinalIgnoreCase) >= 0,
+                        Hue = SceneClassifier.Hue(x),
+                        Saturation = x.Saturation,
+                        Luminance = x.MeanLum,
+                        Triangles = allTris[mi],
+                        MaterialIndex = mi,
+                        Mean = new Color(Mathf.Clamp01(x.MeanR * mc.x), Mathf.Clamp01(x.MeanG * mc.y), Mathf.Clamp01(x.MeanB * mc.z)),
+                        Light = ls.w > 0 ? new Color(ls.x / ls.w, ls.y / ls.w, ls.z / ls.w, 1f) : default,
+                    });
+                }
+                var skins = FloraHeroes.ChooseSkins(skinSources);
+                // each chosen skin's brightest colour from the worker's copy of its texture (the light through thin ice)
+                foreach (var skin in skins.Of)
+                {
+                    if (skin == null || skin.MaterialIndex < 0) continue;
+                    var info = setup.MatInfos[skin.MaterialIndex];
+                    var texels = info.TextureIndex >= 0 && info.TextureIndex < tiles.Length ? tiles[info.TextureIndex] : null;
+                    if (texels == null) continue;
+                    FloraMacalania.TextureWindows(texels, ProbeSize, info.AlphaTest ? info.AlphaThreshold : 0f, out var glow, out _);
+                    var mc = info.MaterialColour;
+                    if (glow.maxColorComponent > 0f)
+                        skin.Glow = new Color(Mathf.Clamp01(glow.r * mc.x), Mathf.Clamp01(glow.g * mc.y), Mathf.Clamp01(glow.b * mc.z));
+                }
+                RoomMap.WalkGeometry walk = floor;
+                Vector2 Field(float px, float pz)
+                {
+                    var f = walk.SampleField(px, pz);
+                    float dx = Mathf.Max(0, Mathf.Max(r.x - px, px - (r.x + r.z)));
+                    float dz = Mathf.Max(0, Mathf.Max(r.y - pz, pz - (r.y + r.w)));
+                    return new Vector2(f.x + Mathf.Sqrt(dx * dx + dz * dz), f.y);
+                }
+                output.Heroes = FloraHeroes.PlanRoom(setup.Room, setup.HeroPlacements, setup.HeroMeshTexts, skins, Field);
+            }
         }
 
         private static float Median(List<float>? values)
@@ -1392,6 +1450,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (UnderwaterOn) _underwater?.QueueDraws(_floraPass);
                         if (DetailOn && high) _detail?.QueueDraws(_floraPass);
                         if (CrystalOn) _crystal?.QueueDraws(_floraPass);
+                        if (HeroesOn) _heroes?.QueueDraws(_floraPass, camera);
                     }
                     if (_vinesActive) _vines?.QueueDraws(_floraPass);
                     if (_pathActive) _jointPlants?.QueueDraws(_floraPass);
@@ -1437,6 +1496,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public bool DetailOn = GameSettings.Arg("flora-detail") != "off" && !GameSettings.Flag("flora-r6-only");
         /// <summary>Lane B404: the region set's pieces (Macalania's crystal set); <c>--flora-crystal=off</c> for a run.</summary>
         public bool CrystalOn = GameSettings.Arg("flora-crystal") != "off" && !GameSettings.Flag("flora-r6-only");
+        /// <summary>Lane B550: the region's hero pieces; <c>--heroes=off</c> for a run, <c>--heroes=a,b</c> for some.</summary>
+        public bool HeroesOn = !FloraHeroes.NoneWanted(FloraHeroes.Only) && !GameSettings.Flag("flora-r6-only");
         internal bool _grassSolo;
 
         /// <summary>Switches lane R9's flora layers live and updates moss material bindings immediately.</summary>
@@ -1582,6 +1643,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public Vector4 VineTint;
             public FloraMacalania.Skin? VineSkin;
             public string? RegionLog;
+            // Lane B550: the region's hero pieces this room draws, and the log line saying which and why
+            public FloraHeroes.Plan? Heroes;
         }
 
         private sealed class RoomSetup
@@ -1602,6 +1665,9 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly float WindStrength;
             /// <summary>Lane B404: the region's flora set (Macalania's crystal set), from the room's region and --flora-set.</summary>
             public readonly FloraSet RegionSet;
+            /// <summary>Lane B550: the room's hero pieces (none outside a region set) and the text of every piece's mesh.</summary>
+            public readonly List<FloraHeroes.Placement> HeroPlacements = new List<FloraHeroes.Placement>();
+            public readonly IReadOnlyDictionary<string, string>? HeroMeshTexts;
             public readonly bool[]? SeenVisible;
             public readonly long WallStart;
             public readonly CancellationTokenSource Cts = new CancellationTokenSource();
@@ -1814,6 +1880,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 SkyRenderers = skyRenderers;
                 WindStrength = windStrength;
                 RegionSet = FloraRegions.SetFor(room, GameSettings.Arg("flora-set"));
+                if (RegionSet != FloraSet.Default)
+                {
+                    // lane B550: the room's hero pieces and their meshes' text, read here on the main thread (Resources)
+                    var table = FloraHeroes.Load();
+                    HeroPlacements.AddRange(FloraHeroes.ForRoom(table, room, FloraHeroes.Only));
+                    HeroMeshTexts = table.MeshTexts;
+                }
                 SeenVisible = seenVisible;
                 WallStart = Stopwatch.GetTimestamp();
             }
@@ -3393,6 +3466,14 @@ namespace FFXU.Runtime.Looks.Foliage
                     }
                     else _crystal?.Clear();
                     if (output.RegionLog != null) Debug.Log(output.RegionLog);
+                    // lane B550: the region's hero pieces, with the room's own materials as their skins
+                    if (output.Heroes is { } heroes)
+                    {
+                        _heroes ??= new FloraHeroes();
+                        _heroes.ApplyData(heroes, setup.Materials);
+                        Debug.Log(heroes.Log);
+                    }
+                    else _heroes?.Clear();
                     break;
             }
         }
@@ -3791,6 +3872,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _underwater?.Clear();
             _detail?.Clear();
             _crystal?.Clear();
+            _heroes?.Clear();
             _ground.Clear();
             _plantIslands.Clear();
             _treeCanopies.Clear();

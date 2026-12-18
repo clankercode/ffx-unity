@@ -1,0 +1,3 @@
+# FFXU (lane B550): Macalania's hero pieces, one a line (FloraHeroes.ParsePlacements):
+# room name mesh x y z pitch yaw roll scale skin [texscale=M] [tint=F] [rim=F] [clear=M]
+# Position in Unity world units (the room's scene space, 10 a metre), angles in degrees, skin ice/snow/crystal/wall.
