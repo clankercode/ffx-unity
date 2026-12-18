@@ -584,7 +584,11 @@ namespace FFXU.Modding
             // Menu, pause and movie state can change while the game is paused (PC menu holds pause and stops s.Update).
             bool pcMenu = Ui.Instance is { Pause: { Blocking: true } };
             bool escMenu = s.Menus.EscMenu;
-            bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu && !SceneHold.BattleResultsOpen(s); // lane B553: the results page is no menu to mods
+            // Lane B553: the battle results page is no menu to mods (it is a battle's tail, `ffxu.loop`); the
+            // rule is SceneHold.ModMenu, the same one Read() uses below (review: two forms of it had drifted).
+            bool results = SceneHold.BattleResultsOpen(s);
+            bool mainScreen = s.Menus.MainMask != 0 || s.SphereGrid.Open;
+            bool mainMenu = mainScreen && !escMenu && !results; // the windows' and HUD's read: no menu over the results page either
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool passwordOpen = nameEntryOpen && Ui.Instance.NameEntry.Session is { target: < 0 };
             // The compilation sphere's own screens (save machine 0x15..0x1b): API 18 windows for that screen show there
@@ -594,9 +598,9 @@ namespace FFXU.Modding
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
-            _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Menu = SceneHold.ModMenu(pcMenu, escMenu, mainScreen, results);
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
-            _state.Results = SceneHold.BattleResultsOpen(s); // lane B553: the battle results page, not a scripted scene
+            _state.Results = results;
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -1082,7 +1086,8 @@ namespace FFXU.Modding
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Results = SceneHold.BattleResultsOpen(s); // lane B553: the battle results page (messages up, but a battle's tail)
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
-            _state.Menu = (s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } }) && !_state.Results; // lane B553: the battle results page is not a menu
+            _state.Menu = SceneHold.ModMenu(Ui.Instance is { Pause: { Blocking: true } }, s.Menus.EscMenu,
+                s.Menus.MainMask != 0 || s.SphereGrid.Open, _state.Results); // lane B553: the battle results page is not a menu
             if (roomChanged) _nextPlace = 0;
             MapName(game, w, now);
             Party(game, s);
