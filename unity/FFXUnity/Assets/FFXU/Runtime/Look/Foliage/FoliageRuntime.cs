@@ -90,13 +90,13 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             public Renderer Renderer = null!;
             public Material[] Classic = null!, Active = null!;
-            public Material[]? Foliage, WithMoss, PathMats;
+            public Material[]? Foliage, WithMoss, PathMats, WithLake;
             public Mesh? ClassicMesh, FoliageMesh;
             public MeshFilter? Filter;
             public SkinnedMeshRenderer? Skin;
             /// <summary>The submeshes drawn as foliage.</summary>
             public readonly List<int> Submeshes = new();
-            public bool HasPlants, HasMoss, HasPath, IsSky, HasBones;
+            public bool HasPlants, HasMoss, HasPath, HasLake, IsSky, HasBones;
         }
 
         // ---- the plants' shadows (lane B401) ---------------------------------------------------------------------------
@@ -211,6 +211,8 @@ namespace FFXU.Runtime.Looks.Foliage
 
         private readonly Dictionary<Material, (FoliageKind Kind, Material? Look, FoliageMeasures Measures, float MinY, float MaxY)> _materials = new();
         private readonly Dictionary<Material, Material> _mossMaterials = new();
+        // lane B548: the game's material -> its Macalania lake copy (FFXU/Flora/LakeMap), for the room on show
+        private readonly Dictionary<Material, Material> _lakeMaterials = new();
         private readonly List<string> _waterLog = new();
         private Vector4 _lastLight;
         private readonly List<Swap> _swaps = new();
@@ -220,6 +222,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private FoliageGrass? _grass;
         private FloraDrawPass? _floraPass;
         private FloraMoss? _moss;
+        private FloraLake? _lake;
         private FloraPathDetail? _pathDetail;
         private FloraVines? _vines;
         private FloraJointPlants? _jointPlants;
@@ -314,6 +317,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public int CrystalCount => ActiveReady ? (_crystal?.Total ?? 0) : 0;
         public int CrystalCountOf(int kind) => ActiveReady ? (_crystal?.CountOf(kind) ?? 0) : 0;
         public int MossMaterials => ActiveReady ? (_moss?.MaterialCount ?? 0) : 0;
+        /// <summary>Lane B548: the room's lake materials (Macalania's frozen lake: deep ice, snow, wind), 0 elsewhere.</summary>
+        public int LakeMaterials => ActiveReady ? (_lake?.MaterialCount ?? 0) : 0;
         public int PathMaterials => ActiveReady ? (_pathDetail?.MaterialCount ?? 0) : 0;
         public int PavedStoneMaterials => ActiveReady ? (_pathDetail?.PavedStoneCount ?? 0) : 0;
         public int OvergrownPathMaterials => ActiveReady ? (_pathDetail?.OvergrownPathCount ?? 0) : 0;
@@ -428,6 +433,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 // first-use Resources.Load<Shader> or procedural mesh creation stalls (lane B83).
                 _floraPass = new FloraDrawPass();
                 _moss = new FloraMoss();
+                _lake = new FloraLake();
                 _pathDetail = new FloraPathDetail();
                 _vines = new FloraVines();
                 _jointPlants = new FloraJointPlants();
@@ -462,6 +468,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _grass?.Dispose();
             _floraPass?.Dispose();
             _moss?.Dispose();
+            _lake?.Dispose();
             _pathDetail?.Dispose();
             _vines?.Dispose();
             _jointPlants?.Dispose();
@@ -474,6 +481,7 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
             _mossMaterials.Clear();
+            _lakeMaterials.Clear();
             if (_probe != null) { _probe.Release(); Destroy(_probe); }
             if (_probeRead != null) Destroy(_probeRead);
             if (Instance == this) Instance = null;
@@ -671,6 +679,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // all foliage copies, meshes, RTs, and GPU buffers stay alive (zero draws while parked).
             Apply(false, false, false);
             _moss?.UpdateGlobals(false, _applied);
+            _lake?.UpdateGlobals(false, _applied);
             _pathDetail?.UpdateGlobals(false);
             _parkedRoom = _room;
             _parkedPartsRef = _partsRef;
@@ -1212,12 +1221,58 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
             output.SceneKinds = kinds;
+
+            // Lane B548: a frozen lake (Macalania's set, a lake's level ice, no crystal trees) wears the lake on its own
+            // ice, snow and banks instead of the B404 pieces; --crystal-look=current|frost|rooted|accents keeps the old.
+            int iceTris = 0, crystalTrees = 0;
+            for (int mi = 0; mi < matCount; mi++)
+            {
+                if (kinds[mi] == SceneKind.GroundIce) iceTris += allTris[mi];
+                else if (kinds[mi] == SceneKind.CrystalTree) crystalTrees++;
+            }
+            bool lakeRoom = FloraLake.IsLakeRoom(setup.RegionSet, iceTris, crystalTrees);
+            var look = FloraMacalania.RoomLook(lakeRoom, FloraMacalania.LookArg);
+            var lakeKinds = new Dictionary<SceneKind, (int Mats, int Deep)>();
+            int lakeMats = 0, lakeDeep = 0, lakeTris = 0;
+            if (look == FloraMacalania.CrystalLook.Lake && setup.LakeSupported && setup.FoliageBuilt)
+            {
+                for (int mi = 0; mi < matCount; mi++)
+                {
+                    var info = setup.MatInfos[mi];
+                    if (!info.IsClassicMap || allTris[mi] == 0 || output.MatNeedsPlantCopy[mi] || skyTris[mi] * 2 > allTris[mi]) continue;
+                    if (!FloraLake.IsCandidate(kinds[mi], output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness)) continue;
+                    bool deep = FloraLake.IsDeepIce(kinds[mi], output.MatMeasures[mi]);
+                    output.MatNeedsLakeCopy[mi] = true;
+                    output.MatLakeDeep[mi] = deep;
+                    lakeMats++;
+                    if (deep) lakeDeep++;
+                    lakeTris += allTris[mi];
+                    var had = lakeKinds.TryGetValue(kinds[mi], out var kc) ? kc : default;
+                    lakeKinds[kinds[mi]] = (had.Mats + 1, had.Deep + (deep ? 1 : 0));
+                }
+            }
+            var lakeLine = new System.Text.StringBuilder();
+            lakeLine.Append("ffx flora lake: ").Append(setup.Room).Append(": ")
+                .Append(lakeRoom ? "frozen lake" : "not a lake").Append(" (ice ").Append(iceTris).Append(" tris, ")
+                .Append(crystalTrees).Append(" crystal tree mat(s)), look ").Append(look).Append(", ")
+                .Append(lakeMats).Append(" mat(s) ").Append(lakeTris).Append(" tris (").Append(lakeDeep).Append(" deep ice) [");
+            bool firstKind = true;
+            foreach (var kv in lakeKinds)
+            {
+                if (!firstKind) lakeLine.Append(", ");
+                firstKind = false;
+                lakeLine.Append(kv.Key).Append(' ').Append(kv.Value.Mats);
+                if (kv.Value.Deep > 0) lakeLine.Append(" (").Append(kv.Value.Deep).Append(" deep)");
+            }
+            lakeLine.Append("]; deep ice ").Append(lakeDeep > 0 ? "on" : "none").Append(", snow + wind on the rest");
+            output.LakeLog = lakeLine.ToString();
+
             var palette = FloraMacalania.Palette.From(sources);
             output.VineTint = FloraMacalania.VineTint(setup.RegionSet, palette);
             output.VineSkin = FloraMacalania.VineSkin(setup.RegionSet, palette);
 
             var anchors = new List<FloraMacalania.Anchor>();
-            if (setup.FoliageBuilt && !palette.IsEmpty)
+            if (setup.FoliageBuilt && !palette.IsEmpty && look != FloraMacalania.CrystalLook.Lake)
             {
                 for (int pi = 0; pi < setup.Parts.Count; pi++)
                 {
@@ -1245,12 +1300,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 ct.ThrowIfCancellationRequested();
                 output.Crystal = FloraMacalania.ComputeData(setup.RegionSet, anchors, palette, floor, setup.WaterLevel, setup.High, accept,
-                    FloraMacalania.Look);
+                    look);
             }
 
             var line = new System.Text.StringBuilder();
             line.Append("ffx flora set: ").Append(setup.Room).Append(": ").Append(setup.RegionSet)
-                .Append(" (look ").Append(FloraMacalania.Look).Append(')')
+                .Append(" (look ").Append(look).Append(')')
                 .Append(", palette ").Append(palette.Leaves.Count).Append(" leaf + ").Append(palette.Grounds.Count).Append(" ground colour(s)")
                 .Append(", vines ").Append(output.VineTint.w > .5f ? "crystal" : "general").Append(", kinds [");
             bool first = true;
@@ -1271,6 +1326,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     .Append(built.Groups.Count).Append(" draw(s), textures ").Append(TexturedSkins(palette)).Append("), ");
             line.Append("walk ").Append(walkArea.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" m², worker ")
                 .Append(((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" ms");
+            line.Append('\n').Append(output.LakeLog);
             if (RegionSetLog)
                 for (int mi = 0; mi < matCount; mi++)
                     if (setup.MatInfos[mi].IsClassicMap && allTris[mi] > 0)
@@ -1285,8 +1341,36 @@ namespace FFXU.Runtime.Looks.Foliage
                             .Append(", pieces ").Append(pieces[mi].Count).Append(" of ")
                             .Append(pieces[mi].Height.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append('x')
                             .Append(pieces[mi].Width.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" m, ")
-                            .Append(pieces[mi].Tris.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" tris)");
+                            .Append(pieces[mi].Tris.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" tris)")
+                            .Append(output.MatNeedsLakeCopy[mi] ? (output.MatLakeDeep[mi] ? " lake deep" : " lake") : "");
             output.RegionLog = line.ToString();
+        }
+
+        /// <summary>
+        /// Lane B548: every part with a lake material gets the lake in its swap (a part that already has a plan for its
+        /// plants, moss or paths takes it there; the others get a plan of their own). Sky parts never.
+        /// </summary>
+        private static void AddLakePlans(RoomSetup setup, WorkerOutput output)
+        {
+            bool any = false;
+            for (int mi = 0; mi < output.MatNeedsLakeCopy.Length && !any; mi++) any = output.MatNeedsLakeCopy[mi];
+            if (!any) return;
+            var planned = new Dictionary<ExtractedPart, PartPlan>();
+            for (int i = 0; i < output.PartPlans.Count; i++) planned[output.PartPlans[i].Part] = output.PartPlans[i];
+            for (int pi = 0; pi < setup.Parts.Count; pi++)
+            {
+                var p = setup.Parts[pi];
+                if (p.IsSky) continue;
+                bool hasLake = false;
+                for (int i = 0; i < p.MatIndices.Length && !hasLake; i++)
+                {
+                    int mi = p.MatIndices[i];
+                    hasLake = mi >= 0 && output.MatNeedsLakeCopy[mi];
+                }
+                if (!hasLake) continue;
+                if (planned.TryGetValue(p, out var plan)) plan.HasLake = true;
+                else output.PartPlans.Add(new PartPlan { Part = p, HasLake = true, Kinds = new FoliageKind[p.MeshData.SubmeshTris.Length] });
+            }
         }
 
         private static float Median(List<float>? values)
@@ -1333,6 +1417,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_parkedForBattle)
             {
                 _moss?.UpdateGlobals(false, _applied);
+                _lake?.UpdateGlobals(false, _applied);
                 _pathDetail?.UpdateGlobals(false);
                 return;
             }
@@ -1340,6 +1425,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (!Ready || (!_shown && !_pathShown && !_vinesShown))
             {
                 _moss?.UpdateGlobals(false, _applied);
+                _lake?.UpdateGlobals(false, _applied);
                 _pathDetail?.UpdateGlobals(false);
                 return;
             }
@@ -1377,6 +1463,7 @@ namespace FFXU.Runtime.Looks.Foliage
             Shader.SetGlobalFloat(GrassDebugId, GrassDebug ? 1 : 0);
             if (_on || _pathActive) FollowTextures();
             _moss?.UpdateGlobals(_on && MossOn, _applied);
+            _lake?.UpdateGlobals(_on && LakeOn, _applied);
             _pathDetail?.UpdateGlobals(_pathActive);
             DrawPlantShadows();
             if (StateView3D.ClassicCamera is { } camera)
@@ -1420,6 +1507,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 var t = kv.Key.GetTexture(TexId);
                 if (kv.Value.GetTexture(TexId) != t) kv.Value.SetTexture(TexId, t);
             }
+            foreach (var kv in _lakeMaterials)
+            {
+                if (kv.Value == null || kv.Key == null) continue;
+                var t = kv.Key.GetTexture(TexId);
+                if (kv.Value.GetTexture(TexId) != t) kv.Value.SetTexture(TexId, t);
+            }
             _pathDetail?.FollowTextures();
         }
 
@@ -1437,6 +1530,11 @@ namespace FFXU.Runtime.Looks.Foliage
         public bool DetailOn = GameSettings.Arg("flora-detail") != "off" && !GameSettings.Flag("flora-r6-only");
         /// <summary>Lane B404: the region set's pieces (Macalania's crystal set); <c>--flora-crystal=off</c> for a run.</summary>
         public bool CrystalOn = GameSettings.Arg("flora-crystal") != "off" && !GameSettings.Flag("flora-r6-only");
+        /// <summary>
+        /// Lane B548: Macalania's frozen lake on its own ice and snow (<c>--flora-lake=off</c> for a run leaves the
+        /// game's surfaces; <c>subtle|strong|ice|wind|snow|a,b,c</c> set the strengths, see <see cref="FloraLake"/>).
+        /// </summary>
+        public bool LakeOn = GameSettings.Arg("flora-lake") != "off" && !GameSettings.Flag("flora-r6-only");
         internal bool _grassSolo;
 
         /// <summary>Switches lane R9's flora layers live and updates moss material bindings immediately.</summary>
@@ -1521,7 +1619,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private sealed class PartPlan
         {
             public ExtractedPart Part = null!;
-            public bool HasPlants, HasMoss, HasPath;
+            public bool HasPlants, HasMoss, HasPath, HasLake;
             public FoliageKind[] Kinds = Array.Empty<FoliageKind>();
             public Vector4[]? Weights;
             public readonly List<int> PlantSubmeshes = new List<int>();
@@ -1546,6 +1644,10 @@ namespace FFXU.Runtime.Looks.Foliage
             public float[] MatMaxY = Array.Empty<float>();
             public bool[] MatNeedsPlantCopy = Array.Empty<bool>();
             public bool[] MatNeedsMossCopy = Array.Empty<bool>();
+            // Lane B548: the frozen lake's copies (deep: the lake's own level ice, with cracks seen down into it)
+            public bool[] MatNeedsLakeCopy = Array.Empty<bool>();
+            public bool[] MatLakeDeep = Array.Empty<bool>();
+            public string? LakeLog;
             public PathKind[] MatPathKinds = Array.Empty<PathKind>();
             public PathReliefMap?[] MatPathReliefs = Array.Empty<PathReliefMap?>();
             public readonly Dictionary<FoliageKind, int> Counts = new Dictionary<FoliageKind, int>();
@@ -1597,6 +1699,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly float? WaterLevel;
             public readonly Rect WaterArea;
             public readonly bool MossSupported;
+            // lane B548: whether FFXU/Flora/LakeMap runs here (set at the set-up's start, read by the worker)
+            public bool LakeSupported;
             public readonly bool HasSky;
             public readonly HashSet<Renderer> SkyRenderers;
             public readonly float WindStrength;
@@ -1645,11 +1749,12 @@ namespace FFXU.Runtime.Looks.Foliage
             public Material?[]? CreatedPlantMats;
             public Material?[]? CreatedMossMats;
             public Material?[]? CreatedPathMats;
+            public Material?[]? CreatedLakeMats;
             public readonly List<Swap> StagedSwaps = new List<Swap>();
             public readonly List<Material> OwnedMaterials = new List<Material>();
             public readonly List<Mesh> OwnedMeshes = new List<Mesh>();
             public int AssetStepCount;
-            public int PlantMatEnd, MossMatEnd, PathMatEnd, SwapEnd;
+            public int PlantMatEnd, MossMatEnd, PathMatEnd, LakeMatEnd, SwapEnd;
 
             // Timing stats
             public double PendingFrameMs;
@@ -1944,6 +2049,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
             _floraPass ??= new FloraDrawPass();
             _moss ??= new FloraMoss();
+            _lake ??= new FloraLake();
             _pathDetail ??= new FloraPathDetail();
             _vines ??= new FloraVines();
             _jointPlants ??= new FloraJointPlants();
@@ -1965,6 +2071,7 @@ namespace FFXU.Runtime.Looks.Foliage
             JointPlantsComputeMs = 0;
             var setup = new RoomSetup(_setupGen, _room, _applied, _appliedPathBuilt && _pathDetail.Supported, _appliedVinesBuilt,
                 WaterLevel, WaterArea, _moss.Supported, hasSky, skySet, AreaWind.Strength, seenVisible);
+            setup.LakeSupported = _lake.Supported;
             for (int i = 0; i < parts.Count; i++) setup.RawParts.Add(parts[i]);
             setup.Splitter.Begin(setup.RawParts.Count, idx => ExtractPart(setup, idx));
             _setup = setup;
@@ -2451,6 +2558,8 @@ namespace FFXU.Runtime.Looks.Foliage
             output.MatMaxY = new float[matCount];
             output.MatNeedsPlantCopy = new bool[matCount];
             output.MatNeedsMossCopy = new bool[matCount];
+            output.MatNeedsLakeCopy = new bool[matCount];
+            output.MatLakeDeep = new bool[matCount];
             output.MatPathKinds = new PathKind[matCount];
             output.MatPathReliefs = new PathReliefMap?[matCount];
 
@@ -3080,6 +3189,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 Func<Vector3, bool> aboveWater = at => !wlOpt.HasValue || !wArea.Contains(new Vector2(at.x, at.z))
                     || at.y > wlOpt.Value + FloraGroundSupport.MinAboveWater;
                 ComputeRegionSet(setup, output, floor, indoorRoom, aboveWater, tileCache, ct);
+                AddLakePlans(setup, output);
             }
 
             // Lane B179: record which raw parts were visible and which hidden parts carry flora-relevant terrain/plants
@@ -3103,6 +3213,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (mi < 0) continue;
                     var mk = output.MatKinds[mi];
                     if (mk == FoliageKind.Ground || mk == FoliageKind.Leaf || mk == FoliageKind.Grass || output.MatPathKinds[mi] != PathKind.None
+                        || output.MatNeedsLakeCopy[mi]
                         || (output.Crystal != null && output.SceneKinds != null && FloraMacalania.GrowsOn(output.SceneKinds[mi])))
                     { relevant = true; break; }
                 }
@@ -3135,39 +3246,45 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.CreatedPlantMats = new Material?[matCount];
             setup.CreatedMossMats = new Material?[matCount];
             setup.CreatedPathMats = new Material?[matCount];
+            setup.CreatedLakeMats = new Material?[matCount];
 
             // Build the budgeted main-thread Unity-asset creation plan:
             // [0 .. PlantMatEnd): create foliage Material copies
             // [PlantMatEnd .. MossMatEnd): create moss Material copies
             // [MossMatEnd .. PathMatEnd): bake path normal/height RTs & create path Material copies
-            // [PathMatEnd .. SwapEnd): Instantiate plant meshes + upload UV7, build Swap objects
+            // [PathMatEnd .. LakeMatEnd): create Macalania lake Material copies (lane B548)
+            // [LakeMatEnd .. SwapEnd): Instantiate plant meshes + upload UV7, build Swap objects
             // [SwapEnd .. SwapEnd + 6): walkField upload + 5 GPU GraphicsBuffer uploads (1 step each)
             var plantMatList = new List<int>();
             var mossMatList = new List<int>();
             var pathMatList = new List<int>();
+            var lakeMatList = new List<int>();
             for (int mi = 0; mi < matCount; mi++)
             {
                 if (output.MatNeedsPlantCopy[mi]) plantMatList.Add(mi);
                 if (output.MatNeedsMossCopy[mi]) mossMatList.Add(mi);
                 if (output.MatPathKinds[mi] != PathKind.None) pathMatList.Add(mi);
+                if (output.MatNeedsLakeCopy[mi]) lakeMatList.Add(mi);
             }
             setup.PlantMatEnd = plantMatList.Count;
             setup.MossMatEnd = setup.PlantMatEnd + mossMatList.Count;
             setup.PathMatEnd = setup.MossMatEnd + pathMatList.Count;
-            setup.SwapEnd = setup.PathMatEnd + output.PartPlans.Count;
+            setup.LakeMatEnd = setup.PathMatEnd + lakeMatList.Count;
+            setup.SwapEnd = setup.LakeMatEnd + output.PartPlans.Count;
             setup.AssetStepCount = setup.SwapEnd + 9;
 
             setup.Splitter.Begin(setup.AssetStepCount, step =>
             {
                 long began = Stopwatch.GetTimestamp();
-                RunAssetStep(setup, step, plantMatList, mossMatList, pathMatList);
+                RunAssetStep(setup, step, plantMatList, mossMatList, pathMatList, lakeMatList);
                 setup.AddMs(setup.LastAssetTag, began);
             });
             setup.Phase = SetupPhase.CreateUnityAssets;
             return true;
         }
 
-        private void RunAssetStep(RoomSetup setup, int step, List<int> plantMatList, List<int> mossMatList, List<int> pathMatList)
+        private void RunAssetStep(RoomSetup setup, int step, List<int> plantMatList, List<int> mossMatList, List<int> pathMatList,
+            List<int> lakeMatList)
         {
             var output = setup.Output!;
             if (step < setup.PlantMatEnd)
@@ -3216,16 +3333,29 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 return;
             }
+            if (step < setup.LakeMatEnd)
+            {
+                setup.LastAssetTag = "Assets:lakeMat";
+                int mi = lakeMatList[step - setup.PathMatEnd];
+                var m = setup.Materials[mi];
+                if (m != null && _lake != null)
+                {
+                    var lakeMat = _lake.CreateCopy(m, output.MatMeasures[mi].Triangles, output.MatLakeDeep[mi]);
+                    if (lakeMat != null) setup.CreatedLakeMats![mi] = lakeMat;
+                }
+                return;
+            }
             if (step < setup.SwapEnd)
             {
                 setup.LastAssetTag = "Assets:swapMesh";
-                var plan = output.PartPlans[step - setup.PathMatEnd];
+                var plan = output.PartPlans[step - setup.LakeMatEnd];
                 var p = plan.Part;
                 if (p.Renderer == null || p.Mesh == null) return;
                 var shared = p.SharedMaterials;
                 Material[]? look = null;
                 Material[]? withMoss = null;
                 Material[]? pathMats = null;
+                Material[]? withLake = null;
                 for (int i = 0; i < p.MatIndices.Length && i < shared.Length; i++)
                 {
                     int mi = p.MatIndices[i];
@@ -3247,6 +3377,12 @@ namespace FFXU.Runtime.Looks.Foliage
                     {
                         pathMats ??= (Material[])shared.Clone();
                         pathMats[i] = pathM;
+                    }
+                    var lakeM = setup.CreatedLakeMats![mi];
+                    if (lakeM != null)
+                    {
+                        withLake ??= (Material[])shared.Clone();
+                        withLake[i] = lakeM;
                     }
                 }
 
@@ -3274,11 +3410,13 @@ namespace FFXU.Runtime.Looks.Foliage
                     Foliage = look,
                     WithMoss = withMoss,
                     PathMats = pathMats,
+                    WithLake = withLake,
                     ClassicMesh = p.Mesh,
                     FoliageMesh = foliageMesh,
                     HasPlants = plan.HasPlants && look != null,
                     HasMoss = plan.HasMoss && withMoss != null,
                     HasPath = plan.HasPath && pathMats != null,
+                    HasLake = plan.HasLake && withLake != null,
                     IsSky = p.IsSky,
                 };
                 if (p.Renderer is SkinnedMeshRenderer skin)
@@ -3422,6 +3560,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 _materials[m] = (output.MatKinds[mi], setup.CreatedPlantMats![mi], output.MatMeasures[mi], output.MatMinY[mi], output.MatMaxY[mi]);
                 var mossMat = setup.CreatedMossMats![mi];
                 if (mossMat != null) _mossMaterials[m] = mossMat;
+                var lakeMat = setup.CreatedLakeMats![mi];
+                if (lakeMat != null) _lakeMaterials[m] = lakeMat;
             }
             for (int i = 0; i < output.GroundRefs.Count; i++)
             {
@@ -3486,6 +3626,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.TallTufts ?? 0)} tall-tuft(s) + {(_cover?.Clovers ?? 0)} clover(s), "
                 + $"{(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s) + {(_bushes?.GrassClumpCount ?? 0)} bush-grass(es), "
                 + $"moss {(_moss?.MaterialCount ?? 0)} mat(s) ({SandMossRefused} sand refused), "
+                + $"lake {(_lake?.MaterialCount ?? 0)} mat(s) ({(_lake?.DeepCount ?? 0)} deep ice, {(_lake?.TriangleCount ?? 0)} tris), "
                 + $"desert {RoomDesert} (sand ground {RoomSandGroundShare:F2}), sea flora {(SeaFloraRefused ? "refused (enclosed water)" : "allowed")}, "
                 + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, {PathUniqueBaked} baked, scale mean {PathMeanReliefScale:F2} max {PathMaxReliefScale:F2}, indoor {RoomIndoorFactor:F2} [sky={RoomHasSky}, ceil={RoomCeilingCoverage:F2}], bake {PathBakeMs:F1} ms), "
                 + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns, worker {JointPlantsComputeMs:F2} ms), "
@@ -3679,6 +3820,11 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (kv.Key != null) into.Add(kv.Key);
                 if (kv.Value != null) into.Add(kv.Value);
             }
+            foreach (var kv in _lakeMaterials)
+            {
+                if (kv.Key != null) into.Add(kv.Key);
+                if (kv.Value != null) into.Add(kv.Value);
+            }
             if (_pathDetail != null)
             {
                 foreach (var s in _pathDetail.Surfaces.Values)
@@ -3726,10 +3872,13 @@ namespace FFXU.Runtime.Looks.Foliage
                         var plants = on && s.HasPlants ? s.Foliage : null;
                         var paths = pathOn && s.HasPath ? s.PathMats : null;
                         var moss = on && MossOn && s.HasMoss ? s.WithMoss : null;
+                        // lane B548: the frozen lake wins over the paving relief on its ice and snow (plants first)
+                        var lake = on && LakeOn && s.HasLake ? s.WithLake : null;
                         for (int i = 0; i < classic.Length; i++)
                         {
                             var cm = classic[i];
                             if (plants != null && plants[i] != cm) dst[i] = plants[i];
+                            else if (lake != null && lake[i] != cm) dst[i] = lake[i];
                             else if (paths != null && paths[i] != cm) dst[i] = paths[i];
                             else if (moss != null && moss[i] != cm) dst[i] = moss[i];
                             else dst[i] = cm;
@@ -3783,6 +3932,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _materials.Clear();
             _mossMaterials.Clear();
             _moss?.Clear();
+            _lakeMaterials.Clear();
+            _lake?.Clear();
             _pathDetail?.Clear();
             _vines?.Clear();
             _jointPlants?.Clear();

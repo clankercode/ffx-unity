@@ -477,7 +477,7 @@ namespace FFXU.Tests.EditMode
         {
             // lane B65: Foliage/Flora swap FFXU/Classic/Map for their own copies on a room's first frame; switching
             // Shadows Off -> Low/High later re-runs ApplyMapCasters, which kept only the classic shader (bsvr00 21 -> 6)
-            foreach (var name in new[] { "ClassicMap", "FoliageMap", "FloraMossMap", "FloraPathMap" })
+            foreach (var name in new[] { "ClassicMap", "FoliageMap", "FloraMossMap", "FloraPathMap", "FloraLakeMap" })
             {
                 var shader = Resources.Load<Shader>(name);
                 Assert.IsNotNull(shader, name);
@@ -707,7 +707,8 @@ namespace FFXU.Tests.EditMode
                 var forward = pass.Match(text);
                 Assert.IsTrue(forward.Success, Path.GetFileName(path) + ": a forward pass");
                 StringAssert.Contains("multi_compile_fragment _ FFXU_SHADOWS", forward.Value, Path.GetFileName(path) + " compiles the shadow keyword");
-                bool wrapsClassic = text.Contains("FoliageSurface.hlsl") || text.Contains("FloraMossSurface.hlsl") || text.Contains("FloraPathSurface.hlsl");
+                bool wrapsClassic = text.Contains("FoliageSurface.hlsl") || text.Contains("FloraMossSurface.hlsl") || text.Contains("FloraPathSurface.hlsl")
+                    || text.Contains("FloraLakeSurface.hlsl");
                 Assert.IsTrue(wrapsClassic || text.Contains("FfxuMapShadow("), Path.GetFileName(path) + " applies the receive");
             }
         }

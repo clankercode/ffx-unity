@@ -1,0 +1,138 @@
+#nullable enable
+// FFXU (lane B548, macalania-lake): Macalania's frozen lake on its own ice and snow. Swaps the lake rooms' opaque
+// ice, snow and bank materials to FFXU/Flora/LakeMap (which wraps ClassicSurface.hlsl untouched): deep ice with
+// fracture planes seen down into it, snow that sparkles and lifts cold in the shade, and snow blowing low over the
+// ground in gusts. Which rooms and which materials are chosen by the scene classifier's kinds and the textures' own
+// colour, never by a list of rooms or material ids. Remastered look only.
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime.Looks.Foliage;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Looks.Flora
+{
+    internal sealed class FloraLake : IDisposable
+    {
+        private static readonly int ParamsId = Shader.PropertyToID("_FloraLakeParams");
+        internal static readonly int MatId = Shader.PropertyToID("_FloraLakeMat");
+
+        /// <summary>A frozen lake has at least this much level ice (triangles of <see cref="SceneKind.GroundIce"/>).</summary>
+        internal const int MinIceTriangles = 800;
+
+        private readonly Shader? _shader;
+        private readonly List<Material> _created = new List<Material>();
+
+        public int MaterialCount { get; private set; }
+        public int DeepCount { get; private set; }
+        public int TriangleCount { get; private set; }
+
+        public FloraLake() => _shader = Resources.Load<Shader>("FloraLakeMap");
+
+        public bool Supported => _shader != null && _shader.isSupported;
+
+        /// <summary>
+        /// Whether a room of the region's flora set is a frozen lake: Macalania's set, a lake's worth of level ice, and no
+        /// crystal trees (the crystal forest keeps the B404 set; the temple road and the woods' edges have little ice).
+        /// </summary>
+        public static bool IsLakeRoom(FloraSet set, int groundIceTriangles, int crystalTreeMaterials) =>
+            set == FloraSet.Macalania && groundIceTriangles >= MinIceTriangles && crystalTreeMaterials == 0;
+
+        /// <summary>
+        /// Whether a material of a lake room wears the lake: an opaque, unlit, solid surface of ice, snow, banks or
+        /// ice blocks (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and
+        /// stone in the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
+        /// </summary>
+        public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
+        {
+            if (m.Water || m.Cut || m.Triangles == 0) return false;
+            if (dstBlend > .5f || zWrite < .5f) return false;
+            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return false;
+            switch (kind)
+            {
+                case SceneKind.GroundIce:
+                case SceneKind.GroundCrystal:
+                case SceneKind.GroundRock:
+                case SceneKind.Mound:
+                case SceneKind.Wall:
+                    return true;
+                case SceneKind.Prop:
+                    // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
+                    return IsCool(m);
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>The texture's mean colour leans blue or lilac (ice or snow in the shade), not warm or green.</summary>
+        public static bool IsCool(in FoliageMeasures m) => m.TextureMeasured && m.MeanB > m.MeanR + .01f && m.MeanB >= m.MeanG - .02f;
+
+        /// <summary>
+        /// Whether the lake's own level ice (deep cracks seen down into it): ice or crystal ground whose texture is the
+        /// lake's saturated blue. Snowy ground, mounds, walls and blocks keep the sheen, sparkle and wind but no cracks.
+        /// </summary>
+        public static bool IsDeepIce(SceneKind kind, in FoliageMeasures m) =>
+            (kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal) && IsCool(m) && m.Saturation >= .18f;
+
+        /// <summary>The lake's strengths for a value of <c>--flora-lake=</c> (deep ice, wind, snow; each 0..2).</summary>
+        public static Vector3 ParseStrengths(string? value)
+        {
+            var v = (value ?? "").Trim().ToLowerInvariant();
+            switch (v)
+            {
+                case "subtle": return new Vector3(.6f, .55f, .65f);
+                case "strong": return new Vector3(1.45f, 1.6f, 1.35f);
+                case "ice": return new Vector3(1f, 0f, 0f);
+                case "wind": return new Vector3(0f, 1f, 0f);
+                case "snow": return new Vector3(0f, 0f, 1f);
+            }
+            var parts = v.Split(',');
+            if (parts.Length == 3
+                && float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float a)
+                && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float b)
+                && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float c)
+                && float.IsFinite(a) && float.IsFinite(b) && float.IsFinite(c))
+                return new Vector3(Mathf.Clamp(a, 0f, 2f), Mathf.Clamp(b, 0f, 2f), Mathf.Clamp(c, 0f, 2f));
+            return Vector3.one;
+        }
+
+        /// <summary>The strengths this run draws (<c>--flora-lake=subtle|strong|ice|wind|snow|a,b,c</c>; default 1, 1, 1).</summary>
+        internal static Vector3 Strengths = ParseStrengths(GameSettings.Arg("flora-lake"));
+
+        public Material? CreateCopy(Material classic, int triangles, bool deepIce)
+        {
+            if (_shader == null) return null;
+            var copy = new Material(_shader) { name = classic.name + " (lake)", hideFlags = HideFlags.DontSave };
+            copy.CopyPropertiesFromMaterial(classic);
+            copy.shaderKeywords = classic.shaderKeywords;
+            copy.renderQueue = classic.renderQueue;
+            copy.SetShaderPassEnabled("ShadowCaster", classic.GetShaderPassEnabled("ShadowCaster"));
+            copy.SetVector(MatId, new Vector4(deepIce ? 1f : 0f, 0f, 0f, 0f));
+            _created.Add(copy);
+            MaterialCount++;
+            if (deepIce) DeepCount++;
+            TriangleCount += triangles;
+            return copy;
+        }
+
+        /// <summary>The lake's globals: master strength by the foliage quality (0 while off), then deep ice, wind and snow.</summary>
+        public void UpdateGlobals(bool enabled, FoliageQuality quality)
+        {
+            float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
+            var s = Strengths;
+            Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
+        }
+
+        public void Clear()
+        {
+            for (int i = 0; i < _created.Count; i++)
+                if (_created[i] != null) CoreUtils.Destroy(_created[i]);
+            _created.Clear();
+            MaterialCount = 0;
+            DeepCount = 0;
+            TriangleCount = 0;
+        }
+
+        public void Dispose() => Clear();
+    }
+}
