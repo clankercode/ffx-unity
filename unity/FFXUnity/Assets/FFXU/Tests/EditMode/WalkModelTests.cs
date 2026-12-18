@@ -210,6 +210,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AShortFadeTailAtTheStartOfATalkDoesNotHandBack()
+        {
+            // reviewer, x-left sphere run 20261218-154328: the player talks to the sphere on the room-entry
+            // fade's last update. Control is lost while the fade still runs for one update, then it ends:
+            // a beat of a talk, not a scene. The gate must not hand back 15 updates later.
+            var g = new WalkModel.Gate();
+            Assert.That(g.Step(true, false, false, "bsvr00", fading: true), Is.True, "the room's fade-in runs under control");
+            Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.True, "one no-control update, the fade's tail");
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks * 4; i++)
+                Assert.That(g.Step(false, false, false, "bsvr00"), Is.True,
+                    $"the talk runs on with no fade, tick {i}");
+            Assert.That(g.Step(true, false, false, "bsvr00"), Is.True, "control back");
+            // a fade that does last still hands back afterwards
+            for (int i = 0; i < WalkModel.Gate.ConfirmTicks; i++)
+                Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.True, $"a sustained fade, tick {i}");
+            Assert.That(g.Step(false, false, false, "bsvr00", fading: true), Is.False, "and that one is a scene");
+        }
+
+        [Test]
         public void ASceneIsACutOrAFadeWhileThePlayerHasNoControl()
         {
             Assert.That(WalkModel.IsScene(playerControl: false, cut: true, fading: false), Is.True);
