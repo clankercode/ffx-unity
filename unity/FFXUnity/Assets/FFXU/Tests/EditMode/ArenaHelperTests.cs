@@ -691,6 +691,48 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        // Lane B537: a card's "N unknown" line makes its row taller, so the cards list's cap grows in proportion
+        // while any card carries that line (and is the old 90 when none does): the list shows as many region
+        // cards as before. Laid out for real, the cap holds two whole taller rows at the least.
+        [Test]
+        public void ArenaHelperTheCardsListGrowsItsCapWithTheUnknownLine()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            var cards = ArenaWindow(mod, "arena").Items[1];
+            Assert.That(cards.Cards[4].Sub, Is.EqualTo("11 unknown"));
+            float tall = 0f;
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout(); // real sizes: without a panel pass every row measures zero
+                foreach (var card in panel.Root.Query(name: "mod-card").ToList())
+                {
+                    var sub = card.Q<Label>(name: "mod-card-sub");
+                    if (sub == null || sub.resolvedStyle.display == DisplayStyle.None) continue;
+                    tall = Math.Max(tall, card.resolvedStyle.height + card.resolvedStyle.marginBottom);
+                }
+            }
+            TestContext.Out.WriteLine($"ArenaHelper cards: cap {cards.MaxHeight}, tallest row with its gap {tall:0.0}");
+            Assert.That(cards.MaxHeight, Is.EqualTo(135), "the cap grows while a card carries an unknown line");
+            Assert.That(cards.MaxHeight, Is.GreaterThanOrEqualTo(2 * tall), "two whole taller rows fit under the cap");
+
+            // every fiend met: no card carries the line, and the cap is the old one
+            for (int i = 0; i < _state.ArenaCaptures.Length; i++)
+                if (_state.ArenaCaptures[i] < 1) _state.ArenaCaptures[i] = 1;
+            _state.ArenaVersion++;
+            host.Fire(ModEvent.CapturesChanged);
+            cards = ArenaWindow(mod, "arena").Items[1];
+            foreach (var card in cards.Cards) Assert.That(card.Sub, Is.Empty, card.Title);
+            Assert.That(cards.MaxHeight, Is.EqualTo(90), "no taller rows: the old cap");
+            host.UnloadAll();
+        }
+
         // The counter chip: the region's name and completion-rule count under the minimap while the room lies
         // in a region (area 2+), " · N unknown" while fiends were never met; it hides outside them, including a
         // town whose room read still resolved (known with area 0).
