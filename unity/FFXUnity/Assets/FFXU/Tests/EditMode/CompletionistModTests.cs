@@ -247,8 +247,16 @@ namespace FFXU.Tests
             host.RunAction("completionist", "checklist");
             var win = mod.OpenWindows[0];
             int groups = FindItemById(win, "groups");
-            for (int gi = 1; gi <= 11; gi++) host.Click(win, groups, gi);
-            string texts = Texts(mod.OpenWindows[0]);
+            // Unfold one group at a time and fold it back: the host caps a window at 48 items, and all eleven
+            // unfolded at once (83 members) would stop the mod. The window object is reused across redraws.
+            var texts = "";
+            for (int gi = 1; gi <= 11; gi++)
+            {
+                host.Click(win, groups, gi);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                texts += Texts(win) + "\n";
+                host.Click(win, groups, gi);
+            }
             Assert.That(texts, Does.Contain("· Primer II"), "primers: the key-item name, else the numeral");
             Assert.That(texts, Does.Contain("✓ Tidus: Celestial Weapon"), "celestials: whose, and what");
             Assert.That(texts, Does.Contain("· Sphere 2 (Jecht Sphere)"), "jecht spheres are numbered in the game");
