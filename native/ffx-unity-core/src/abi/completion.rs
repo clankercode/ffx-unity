@@ -53,6 +53,28 @@ pub unsafe extern "C" fn ffxu_completion_navmap(g: *mut Game, out: *mut NavMap) 
     }
 }
 
+/// Reads the NavMap's whole destination list (`v18[0..=v16]`, the list's order) into `out` (`cap` bytes) and returns
+/// its row count, or 0 when the NavMap is not on its list, the list is longer than `cap` or any row is out of 1..=26
+/// (`out` is untouched then). Lane B463b (airship-map-design).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_completion_navmap_list(g: *mut Game, out: *mut u8, cap: i32) -> i32 {
+    let Ok(cap) = usize::try_from(cap) else { return 0 };
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return 0 };
+            let mut ids = [0u8; crate::completionist::NAVMAP_LIST_MAX];
+            let take = cap.min(ids.len());
+            let n = crate::completionist::navmap_list(shared.arena(), &mut ids[..take]);
+            // SAFETY: the caller passes `cap` writable bytes at `out`; n <= take <= cap.
+            std::ptr::copy_nonoverlapping(ids.as_ptr(), out, n);
+            i32::try_from(n).unwrap_or(0)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +85,12 @@ mod tests {
         unsafe {
             assert_eq!(ffxu_completion_read(ptr::null_mut(), ptr::null_mut()), 0);
             assert_eq!(ffxu_completion_navmap(ptr::null_mut(), ptr::null_mut()), 0);
+            let mut ids = [7u8; 4];
+            assert_eq!(ffxu_completion_navmap_list(ptr::null_mut(), ptr::null_mut(), 4), 0);
+            assert_eq!(ffxu_completion_navmap_list(ptr::null_mut(), ids.as_mut_ptr(), 4), 0, "no game");
+            assert_eq!(ffxu_completion_navmap_list(ptr::null_mut(), ids.as_mut_ptr(), 0), 0);
+            assert_eq!(ffxu_completion_navmap_list(ptr::null_mut(), ids.as_mut_ptr(), -1), 0);
+            assert_eq!(ids, [7u8; 4], "nothing written");
         }
     }
 }

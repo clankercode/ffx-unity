@@ -123,6 +123,27 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         /// <summary>
+        /// Lane B463b (airship-map-design): learns every row at once from the game's whole list (<paramref name="ids"/>,
+        /// <paramref name="count"/> rows in the list's order, as <c>ffxu_completion_navmap_list</c> hands them out), so a
+        /// drive goes straight to its row and a place the list lacks is <see cref="NavMapStepState.NotInList"/> without
+        /// a tap. Taught only when the list agrees with <paramref name="read"/> (the same length, and the cursor's row
+        /// holds the read's destination) and is the list being learned; anything else teaches nothing. Returns whether
+        /// it taught.
+        /// </summary>
+        public bool Teach(in NavMapRead read, byte[]? ids, int count)
+        {
+            if (ids == null || count <= 0 || count > ids.Length || count > MaxRows) return false;
+            if (!read.Active || read.LastRow != count - 1 || (uint)read.Row >= (uint)count || ids[read.Row] != read.DestId)
+                return false;
+            if (!IsThisList(read)) return false;
+            for (int r = 0; r < count; r++)
+                if (ids[r] < 1 || ids[r] > NavMapDestinations.Count) return false;
+            _lastRow = count - 1;
+            for (int r = 0; r < count; r++) _destOfRow[r] = ids[r];
+            return true;
+        }
+
+        /// <summary>
         /// The state for <paramref name="targetDest"/> after <see cref="Observe"/> of the same read, and the scan
         /// code to tap now (0 for none). Call once per frame; send the tap only when it is not 0.
         /// <paramref name="keysFree"/> says the input takes an Up/Down tap now (no tap of either queued, held or in its

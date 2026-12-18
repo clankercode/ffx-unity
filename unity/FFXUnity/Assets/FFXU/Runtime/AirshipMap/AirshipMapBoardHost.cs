@@ -36,6 +36,27 @@ namespace FFXU.Runtime.AirshipMap
         private static readonly byte[] NavRecord = new byte[NavMapRead.RecordBytes];
 
         /// <summary>
+        /// Lane B463b (airship-map-design): the game's whole NavMap list into the buffer, its row count back (0: none):
+        /// <see cref="ReadGameList"/> unless a test swaps it; null means the lock-step learns row by row.
+        /// </summary>
+        internal static Func<byte[], int>? NavMapListReader = ReadGameList;
+
+        /// <summary>The longest list the board reads (the script lists at most 25 rows).</summary>
+        internal const int ListMax = 64;
+        private static readonly byte[] ListBuffer = new byte[ListMax];
+
+        /// <summary>
+        /// Lane B463b: the game's whole NavMap list (destination ids in the list's order) into <paramref name="ids"/>,
+        /// its row count back. 0 without a started game, off the list, or on a native library without
+        /// <c>ffxu_completion_navmap_list</c>. One native call, no allocation.
+        /// </summary>
+        internal static int ReadGameList(byte[] ids)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return 0;
+            return game.CompletionNavMapList(ids);
+        }
+
+        /// <summary>
         /// B400's NavMap record from the running game, parsed (one native call, the one buffer reused: no allocation per
         /// frame). Inactive without a started game, while the NavMap is shut, or on a native library without the export.
         /// </summary>
@@ -92,8 +113,10 @@ namespace FFXU.Runtime.AirshipMap
             !input.IsScanTapBusy(NavMapLockStep.UpScan, now) && !input.IsScanTapBusy(NavMapLockStep.DownScan, now);
 
         /// <summary>One frame's facts from the snapshot, the reader and the input's Up/Down state (pure: the tests feed
-        /// them).</summary>
-        internal static BoardFacts FactsOf(Snapshot? s, Func<NavMapRead>? reader, bool keysFree = true)
+        /// them). Lane B463b: with a <paramref name="listReader"/>, the game's whole list too, on the frames the cursor
+        /// read is used (the host passes one only until the lock-step knows every row).</summary>
+        internal static BoardFacts FactsOf(Snapshot? s, Func<NavMapRead>? reader, bool keysFree = true,
+            Func<byte[], int>? listReader = null)
         {
             if (s == null || s.World.Map != AirshipMapData.NavMapRoom || s.World.MapChange || s.World.SceneLoading)
                 return default;
@@ -105,7 +128,9 @@ namespace FFXU.Runtime.AirshipMap
             // the list shut no read can be used either, so the native call is not made on those frames (on map 382 the
             // host otherwise reads every frame for the whole time the NavMap is up).
             NavMapRead read = reader != null && list && !ask ? reader() : default;
-            return new BoardFacts(true, list, ask, read, keysFree);
+            if (!read.Active || listReader == null) return new BoardFacts(true, list, ask, read, keysFree);
+            int rows = listReader(ListBuffer);
+            return new BoardFacts(true, list, ask, read, keysFree, ListBuffer, Math.Min(Math.Max(rows, 0), ListMax));
         }
 
         internal static bool LayerShown(Snapshot s, int id)
@@ -165,7 +190,8 @@ namespace FFXU.Runtime.AirshipMap
             // dialogue opens on window 1 in 34 rooms), so the holds are let go.
             if (GameHost.Instance is not { Started: true } host) { HoldGameUi(BoardPhase.Off); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            BoardFacts facts = FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now));
+            BoardFacts facts = FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now),
+                _flow.LockStep.AllRowsSeen ? null : NavMapListReader);
             BoardAction a = _flow.Tick(facts, now);
 
             _link.Step(Screen(), a);

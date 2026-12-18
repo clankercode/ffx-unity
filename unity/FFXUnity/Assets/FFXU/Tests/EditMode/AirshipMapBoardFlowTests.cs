@@ -428,6 +428,49 @@ namespace FFXU.Tests
             Assert.That(a.HoldInput, Is.False, "input goes back to the player on the main buttons");
         }
 
+        /// <summary>A list of real destination ids (1..26, the whole-list read checks them).</summary>
+        private static readonly int[] IdRows = { 19, 2, 22, 21, 16, 26 };
+
+        private static BoardFacts ListWithIds(int row)
+        {
+            var ids = new byte[64];
+            for (int i = 0; i < IdRows.Length; i++) ids[i] = (byte)IdRows[i];
+            var read = new NavMapRead(true, row, IdRows.Length - 1, IdRows[row]);
+            return new BoardFacts(true, true, false, read, true, ids, IdRows.Length);
+        }
+
+        [Test]
+        public void TheGamesWholeListRefusesAMissingPlaceAtOnce()
+        {
+            // Lane B463b: with the game's whole list read, a place it lacks goes back to the board on the next frame,
+            // with no tap: the player never watches the cursor walk the list for nothing.
+            var flow = new NavMapBoardFlow();
+            flow.Tick(ListWithIds(2), 0);
+            Assert.That(flow.Choose(9), Is.True);
+            var a = flow.Tick(ListWithIds(2), 1 / 60.0);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            Assert.That(a.TapScan, Is.EqualTo(0));
+            Assert.That(flow.LastRefusal, Does.Contain("not in the game's list"));
+        }
+
+        [Test]
+        public void TheGamesWholeListDrivesStraightToTheRow()
+        {
+            var flow = new NavMapBoardFlow();
+            int row = 5, ups = 0, downs = 0;
+            flow.Tick(ListWithIds(row), 0);
+            Assert.That(flow.Choose(2), Is.True);
+            for (int f = 1; f < 200 && flow.Phase == BoardPhase.Driving; f++)
+            {
+                var a = flow.Tick(ListWithIds(row), f / 60.0);
+                if (a.TapScan == NavMapLockStep.UpScan) { ups++; row--; }
+                if (a.TapScan == NavMapLockStep.DownScan) { downs++; row++; }
+            }
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            Assert.That(row, Is.EqualTo(1));
+            Assert.That((ups, downs), Is.EqualTo((4, 0)), "straight up from the last row");
+        }
+
         [Test]
         public void ChooseIsRefusedOffTheBoard()
         {
