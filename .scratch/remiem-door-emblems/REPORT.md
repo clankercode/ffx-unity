@@ -1,20 +1,27 @@
-blocked 235f8b1ad
+ready 2b17697b1
 
-B552 remiem-door-emblems: the owner's report is not reproduced, so there is no fix.
+The lit emblems are cut off by a depth tie with the door. A depth-tested overlay that writes no depth is now drawn nearer the camera, in both looks.
 
-**Built** (d6a60574d): dev-build self-test `--selftest-view-shot=DIR` (stills of a held room moment from chosen camera poses, both looks; `--view-fov`, `--view-wait-camera`) and `CameraModes.SetFreeFovForTest`, documented in `docs/dev-tools.md`. No product code changed.
+**What draws them.** Six effect draws of field program lmyt00-fp3: three flat cards at world x 746.79, flags 0x0b and 0x109, depth-tested, no depth write, the same in both looks.
 
-**Finding**: at the owner's exact camera (snapshot eye 567.84,-87.23,356.42, target 672.30,-103.90,358.14, FOV 37.16 degrees), devsave 84, held update 160, the Remiem door shows all three emblems whole in Remastered and in Classic.
+**Cause.** The cards lie on the door, which sits about 1.2e-4 units in front of the card plane. The two rasterise to depths that differ only by noise, so the card loses the tie along a ragged edge, in Classic as in Remastered.
 
-- 1280x720: |Remastered - Classic| mean 0.352/255 (p99 6, max 86). The door area differs by 1255 px, none on the emblems (side pillars and floor only).
-- Owner's window 2574x1347: mean 0.394, emblems whole.
-- x-left GPU, OpenGL Core (the owner's API), 1861x1011: mean 0.350, emblems whole; emblem boxes differ from the software still by mean 1.6-1.7/255.
-- Passes off: `--path-detail=off` and `--shadows=off` are pixel-identical to the baseline; `--ao=off` differs by mean 0.309 (floor and pillars). B503's depth offset has no code in the tree.
+**Fix** (90909e8d5). An overlay is drawn nearer by the larger of 16 steps of a 24-bit depth buffer and 0.05 world units, as a share of its own distance (0.062 units at the door's 180 units). Draws that write depth or are not depth-tested are not moved.
 
-**Commands**: `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/remiem-door-emblems tools/xleft.sh --host x-boss run --headless --fresh --timeout 170 -- --mute --devsave=84 --shot=OUT/view.png --hold-shot --selftest-view-shot=OUT/DIR --view-fov=37.16 "--view-pose=owner,567.84,87.23,356.42,672.30,103.90,358.14"` (PASS, every run; the same on x-left with `--api glcore`). `tools/unity.sh check` exit 0. `python3 -I tools/check-test-filter.py "<filter>"` exit 0. `tools/unity.sh test EditMode "Camera|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"` 242/242.
+**Reaching the moment.** No owner save: developer save 104, `--view-jump=290,1`, `--view-walk=700,358.0;745,357.5 --view-walk-keys --view-walk-seconds=25 --view-after=30`, then `--view-pose` cameras (a1104f196).
 
-**Pictures** (`.scratch/remiem-door-emblems/sheets/`): `sheet-owner-pose.png`, `sheet-owner-window.png`, `sheet-passes.png`, `sheet-emblem-zoom.png`, `sheet-look-diff.png`, `sheet-gpu-glcore.png`.
+**Stills**, OpenGL Core on x-left, 1861x1011; share of each emblem lit, Remastered, before -> after:
 
-**Known not to work**: the owner's moment is unreachable. Devsave 84 loads map 290 scenario 2400 and its game camera stays at (354.24, 83.69, 361.94) for 1974 updates, 213.7 from the owner's eye (`--view-wait-camera` FAIL). The owner was in event lm/lmyt0000 frame 223, story 2915. No new tests, sweep or cost run: no rule changed.
+- owner: 33.79/95.22/38.46 % -> 100 % each (Classic before 33.70/95.25/37.25 %)
+- 56 units: 6.32/4.63/0.00 % -> 100 %
+- 27 units: 11.16/-/0.00 % -> 100/-/100 %
 
-**Next lane needs**: a save inside that event at story 2915, or an owner screenshot. Then rerun the command above with `--view-wait-camera=567.84,87.23,356.42,3` in both looks.
+In words: before, the top emblem is two fragments, the lower-left nearly whole, the lower-right a fragment; at 56 units only a green sliver, at 27 units none. After, all are whole and match the no-depth-test picture. Depth dumps: the card is in front of the door at 99.98-100.00 % of every box. On Vulkan (x-left, x-boss, 2574x1347) the emblems are whole before and after.
+
+**Tests.** Build 0 errors. Filtered EditMode 46/46, also after merging ffxu-dev. Old shader: 44/46, failing `TheCardsMaterialCarriesThePull` and `TheShaderPullsTheVertexByAShareOfItsDistance`. Full EditMode before the merge: 6568 passed, 0 failed, 48 skipped.
+
+**Pictures.** `/data/shared/ffxu-runs/remiem-door-emblems/out/r3-gl-{off,ship,always,door,cards}`, `r3-vk-{off,ship,always}`, `r3-boss-{off,ship,ship720}`; sheets `.scratch/remiem-door-emblems/r3/{owner,near56,near27}-{remastered,classic}.png`.
+
+**Not verified.** The owner's exact pattern (top whole, lower two cut) was not reproduced; OpenGL at 2574x1347 is not available on x-left. An 8-step rule alone fixed the owner pose but not the close cameras. At 8 units the floor is 0.6 % of the distance. On Vulkan at 27 units, Classic, `always` differs by 14,742 px, cause unknown, not from the pull.
+
+**Owner recheck.** The lit door at 2574x1347.
