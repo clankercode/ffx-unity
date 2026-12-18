@@ -20,6 +20,14 @@ so the capture lands. Needs first: the mod API does not expose a reserve member'
 have to report it (like the reserve Steal/Mug flags) before a rule can ask. B523's `swap_has:<command>` is the shape
 such a rule would take once the data exists.
 
+## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
+Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
+all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
+Captured all; the owner said the item threshold is "best left for a separate ticket later", and the B524 brief
+made it a BACKLOG entry only. When picked up: a third list row in lib/autorun.lua plus a threshold control;
+counts come from the inventory reads the mod API already exposes; stop via the same captures_changed-style
+check on the inventory-changed event if one exists, else on battle_end loot.
+
 ## B464 autobattle-editor: LANDED de42659ca (lane c79a02c20)
 Owner request (build 206): a profile manager, rule editor and live flow chart for Smarter Autobattle; round 3 the
 owner's build-235 report ([P] did nothing, Resume made the UI vanish). muse-wonder lane, glm54-high review over four
