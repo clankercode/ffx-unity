@@ -111,7 +111,14 @@ namespace FFXU.Runtime.RoomMap
             {
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
-                if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
+                // lane B539: the save's room may still hold the game paused a moment after control shows (its opening):
+                // ask the pre-check until it clears, as FallingWaterPlace does, up to 60 s, before the jump itself
+                double askUntil = Time.realtimeSinceStartupAsDouble + 60;
+                string? refusal = host.Game!.MapJumpRefusal(target, entrance);
+                while (!string.IsNullOrEmpty(refusal) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
+                { yield return null; refusal = host.Game.MapJumpRefusal(target, entrance); }
+                if (!string.IsNullOrEmpty(refusal)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {refusal}"); yield break; }
+                if (!host.Game.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
                 while (!Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
