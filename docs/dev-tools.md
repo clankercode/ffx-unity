@@ -2192,7 +2192,8 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   motion with a window on a present leader) read every talk as a scene and put Tidus back for all of it. What only
   a story scene does is direct the shot, with a camera cut or a screen fade while the player has no control; none
   of the 35 interactions censused (31 in bsil00, bsvr00 and sins04 before the fix, 4 chests in omeg00 after) did
-  either. The walker now goes only for that, after 45 frames of it.
+  either. The walker now goes only for that, half a second after it (15 game updates); a fade that changes the
+  room is a walked exit, not a scene, and the walker goes with the player.
 - `census` (a save with control, any room through `--walk-jump`): Yuna in her wedding dress (`--walk-choice`) opens
   the game's menu once (the airship menu on the airship), then touches each talkable worker of the room in turn and
   follows its event with Confirm (Cancel in game menus) until control is back. One line per event,

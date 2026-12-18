@@ -2041,8 +2041,9 @@ The rules:
 - **When.** While the player has control, and through every interaction that takes it (a talk, a chest, a save
   sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
   Only a story scene — the script directs the shot, with a camera cut or a screen fade while the player has no
-  control — puts the story's Tidus back, after 45 frames of it, and control back brings the walker back. A room
-  change keeps it (a new room's fade-in is no scene: cuts and fades count there from the player's first control).
+  control — puts the story's Tidus back, half a second after it, and control back brings the walker back. A room
+  change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
+  control there).
   Battles, blitzball and the mini-games (the Jecht Shot,
   chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
   is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
@@ -2339,7 +2340,7 @@ end)
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
   turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
-  without control (45 frames); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
@@ -2932,7 +2933,7 @@ end)
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
   turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
-  without control (45 frames); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
