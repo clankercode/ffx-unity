@@ -2,6 +2,7 @@
 local M = {}
 
 local RULE_PRESETS = {
+    { id = "auto_revive", character = "any", when = "ally_ko", action = "auto_revive", target = "ko", label = "Auto-revive (Phoenix Down first)" },
   { id = "chest_steal",   character = "any",   when = "chest_stealable",                     action = "steal_chest", target = "chest",          label = "Chest: Steal" },
   { id = "chest_swap",    character = "any",   when = "chest_needs_thief",                   action = "swap:thief",  target = "default",        label = "Chest: Swap thief" },
   { id = "chest_protect", character = "any",   when = "chest_last_fiend",                    action = "defend",      target = "default",        label = "Chest: Protect last" },
@@ -72,7 +73,7 @@ function M.refresh_window(self, force)
 
   local sig = table.concat({
     title, state_text, last_text, next_text,
-    tostring(app.paused), tostring(app.store.folded or false),
+    tostring(app.paused), tostring(app.auto_revive), tostring(app.store.folded or false),
     tostring(app.store.drag_x or 0), tostring(app.store.drag_y or 0),
     table.concat(rule_rows, "|"),
   }, "\n")
@@ -87,6 +88,9 @@ function M.refresh_window(self, force)
       color = app.paused and "good" or "gold", on_click = function() app:toggle_pause() end },
     { "button", "Step 1 Turn" .. M.key_hint(app, "step"), id = "step", color = "accent",
       on_click = function() app:step_once() end },
+    { "button", (app.auto_revive and "Auto-revive: on" or "Auto-revive: off"), id = "auto_revive",
+      color = app.auto_revive and "good" or "muted",
+      on_click = function() app:set_auto_revive(not app.auto_revive) end },
     { "button", "Profile: " .. (app.profile_name or "default") .. " ▸",
       on_click = function() app:cycle_profile() end },
     { "button", "Editor: Profiles, Rules & Flow", id = "editor", color = "good",
@@ -167,6 +171,9 @@ function M.build_menu(self)
   ffxu.menu.row("sab-ctrl-run", "Execution", {
     { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick" .. key_note(app, "pause") },
     { id = "step", label = "Step 1 Turn", fn = function() app:step_once() end, description = "Run a single turn while paused" .. key_note(app, "step") },
+    { id = "auto_revive", label = app.auto_revive and "Auto-revive: on" or "Auto-revive: off",
+      fn = function() app:set_auto_revive(not app.auto_revive) end,
+      description = "Revive a KO'd ally first (Phoenix Down, then 1-MP Life); default on" },
     { id = "reset-pos", label = "Reset Window Pos", fn = function() app:reset_position() end, description = "Return the draggable window to top-right." },
   }, { section = "sab-controls" })
   track("sab-ctrl-run")

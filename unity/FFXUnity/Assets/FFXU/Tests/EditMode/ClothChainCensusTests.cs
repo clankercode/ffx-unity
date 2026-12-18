@@ -34,6 +34,8 @@ namespace FFXU.Tests.EditMode
             // braid (B305), Auron's coat, Lulu's belts and skirt, Rikku's cloth. Auron's coat strip flipped side 62 times a
             // minute under the first skin pass.
             ("c002", "c001"), ("c003", "c001"), ("c006", "c001"), ("c007", "c001"),
+            // Lane B534: Kimahri's tail and Wakka on Tidus's motions too: the census lists every member's chains.
+            ("c004", "c001"), ("c005", "c001"),
         };
 
         [TearDown]
