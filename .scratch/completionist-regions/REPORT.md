@@ -44,7 +44,7 @@ append ` (half-powered)` / ` (powered)`; undone chocobo appends ` — best m:ss.
 | Group | Member → line |
 |---|---|
 | primers (26) | key-item name when readable, else `Primer I` … `Primer XXVI` |
-| celestials (7) | `<Name>: <weapon> (Celestial Weapon)` — Tidus: Caladbolg, Yuna: Nirvana, Rikku: Godhand, Kimahri: Spear of Shaojin, Auron: Masamune, Lulu: Onions Knight, Wakka: World Champion (fallback `<Name>: Celestial Weapon`) |
+| celestials (7) | `<Name>: <weapon> (Celestial Weapon)` — Tidus: Caladbolg, Yuna: Nirvana, Rikku: Godhand, Kimahri: Spirit Lance, Auron: Masamune, Lulu: Onion Knight, Wakka: World Champion (fallback `<Name>: Celestial Weapon`) |
 | jecht (10) | `Sphere 1` … `Sphere 10 (Jecht Sphere)` |
 | aeons (8) | `Valefor (Aeon)`, `Ifrit (Aeon)`, `Ixion (Aeon)`, `Shiva (Aeon)`, `Bahamut (Aeon)`, `Anima (Aeon)`, `Yojimbo (Aeon)`, `Magus Sisters (Aeon)` |
 | dark_aeons (8) | `Dark Valefor (Dark Aeon)` … `Dark Magus Sisters (Dark Aeon)` |
@@ -85,7 +85,8 @@ Run `.scratch/xleft/20261218-144340-2018254.log` exit 0; stills in
   at ten`, `· Monster Arena: Every Arena Creatic…` — the third line is
   clipped by the card edge in the picture, though the log model line carries
   the full text ("Every Arena Creation beaten"). Cosmetic clip, not a
-  missing-member bug.
+  missing-member bug. (Review: fixed; see REVIEW.md, the card's lines are
+  wrapping text items now and a layout test holds it.)
 - `airship-row23.png` — "Zanarkand Ruins" highlighted; card **"Left in
   Zanarkand Ruins"** with 1 row: `· Dark Bahamut (Dark Aeon)` — exactly the
   owner's first report, now unambiguous.
@@ -113,7 +114,14 @@ place → row map here are independent of it.
 
 - Live celestial weapon names not seen in stills (devsave 108 celestials
   done; only the primers group unfolded) — see above.
-- Calm Lands card clips the longest arena line at the window edge (cosmetic).
+- Calm Lands card clipped the longest arena line at the window edge (cosmetic): fixed in review (REVIEW.md).
 - Native buses wall-clock test flake under load (passes alone); unrelated.
 - Run folders cleaned on x-boss and x-left (`clean --all`); stills above are
   the kept copies.
+
+## Review corrections (B554 review)
+
+- The census table named two weapons wrongly (Kimahri's is Spirit Lance, Lulu's
+  Onion Knight); the mod read them right from `w_name` record 0 all along. The
+  table above is corrected. The game's own record 0 in each installed language
+  was checked against the mod's mapping (`ffx-import wname <lang>`).
