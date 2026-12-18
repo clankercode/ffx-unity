@@ -7,8 +7,10 @@
 -- the exits; the battles F4 fights on the way are the point. The run stops on the condition, on any
 -- menu, on a room change and when F4 goes off — the host ends it for a menu, a scripted scene
 -- (talk, a chest, a cutscene beat), a room change and a long lost control, and pauses it through a
--- battle or a short lost control (the status then reads Paused). Event-driven only: no update or
--- frame handler (the 0 B/frame rule), one draw per relevant event, state kept in ffxu.store.
+-- battle, its results page (a battle's tail, skipped or waited for alike) or a short lost control
+-- (the status then reads Paused). A stop is news only while a run is on: a room entered or a menu
+-- opened between runs leaves the last line as it was. Event-driven only: no update or frame
+-- handler (the 0 B/frame rule), one draw per relevant event, state kept in ffxu.store.
 local M = {}
 
 local ID = "autorun"
@@ -68,8 +70,14 @@ function M.close(self)
 end
 
 function M.stop(self, why)
-  if ffxu.loop.state().running then ffxu.loop.stop() end
+  -- Only this mod's run can stop. A room entered or a menu opened while none is on (the save's own
+  -- room_enter at load, a menu between runs) is not news: it must not write "Stopped: ..." over
+  -- "Stopped" or over why the last run really ended (lane B553 review: both live stills read
+  -- "Stopped: room change" before Start was ever pressed).
+  local loop = ffxu.loop.state()
+  if not loop.running or loop.owner ~= ffxu.id then return end
   if why then self.note = why end
+  ffxu.loop.stop()
 end
 
 function M.refresh(self, force)
@@ -205,7 +213,10 @@ function M.wire(self)
     self:refresh(true)
   end)
   ffxu.on("loop_changed", function(on, why)
-    if not on and why then self.note = "Stopped: " .. why end
+    -- The host's echo of this mod's own stop() is "stopped": the reason was noted when the mod
+    -- stopped (menu opened, room change, the condition), and the echo must not write
+    -- "Stopped: stopped" over it (it lands one poll later, which is why no test saw it).
+    if not on and why and why ~= "stopped" then self.note = "Stopped: " .. why end
     self:refresh(true)
   end)
   ffxu.on("menu_open", function()

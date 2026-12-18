@@ -3439,6 +3439,85 @@ folded. Drag the grip at the bar's bottom-right corner: the window unfolds to th
 Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
 chevron. A restart of the game does not keep the fold (nor the place and size), as before.
 
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
+### 493. B523 smart-autobattle-2: the Smarter Autobattle panel and its default profile
+Build: the first build with B523. In battle, open the Smarter Autobattle panel: long rule labels wrap inside their list,
+and long button labels wrap in every mod window. Drag the panel onto the party panel: it is moved clear where you drop it,
+in both looks; at 720 px it scrolls in the room above the party panel. Fight a Malboro, Demonolith or Qactuar with the
+default profile: Provoke, Silence Buster and Hastega are used until the fiend has the status and not again, and the
+Provoke swap does not repeat each turn. With Auto-revive on, a KO'd Zombie is left alone and other KO'd members get a
+Phoenix Down (Life only when no Phoenix Down is usable). Question: did "Phoenix Down first, Life only at 1 MP" mean
+something else (for example, Life only when it is the cheaper choice)? It is a one-line change.
+
+### 494. B534 walk-model-physics-2: hair, sleeves, skirt and tail on the walking model
+Build: the first build with B534. Macalania (mcfr02), walking model on, Yuna then Kimahri, at x0.5 and x1: hair stays
+calm (no strands thrown or reset), sleeves hang along the arms and swing with them, the skirt stays outside the legs, and
+Kimahri's tail moves with him. Watch the first second of each walk and the stop: the skirt must not jump up and the
+sleeves must not stick out (at x0.5 the review saw the jump in 2 of 20 first runs; say if you see it).
+
+### 495. B554 completionist-regions: region cards say what is left
+Build: the first build with B554. On the airship's destination screen, put the cursor on Calm Lands: the card's third
+line wraps onto a second line ("· Monster Arena: Every Arena" / "Creation beaten") and nothing is cut, at any window
+size. Sin shows "Nothing left in this region."; Bevelle's to-dos are under Highbridge. In Korean, Esc › Mods › Checklist ›
+Celestial Weapons shows the game's own Korean weapon names, with no "{c:a}" in them.
+
+### 496. B541 walk-model-save-sphere: the walking model stays through a save sphere and other events
+Build: the first build with B541. Pick a walking model and touch a save sphere: the walker stays drawn through the sphere
+window and the save screen. Talks, chests, shops and signposts keep the walker too; a real story scene hands back to the
+game's model. Worth trying the Omega Ruins save sphere (the dev saves could not reach it), and a story scene that starts
+with no camera cut or fade: that one still keeps the walker (a known gap, in BACKLOG).
+
+### 497. B546 save-in-cutscene: save during an in-engine cutscene
+Build: the first build with B546. During an in-engine cutscene (a character walking into a room, for example) press F6,
+or use Esc › Saves › Quick save, or F12 Save now. The toast reads "Quick saved: Q-n · The save resumes at the room's
+entrance." Load that save: the question reads "Load Q-n? Leaves this cutscene; progress since your last save is lost.
+The save resumes at the room's entrance." on two lines (not a narrow column), and the room comes back at its entrance
+with the scene playing again from the start, with the same party and story. A save made during a movie still behaves
+as before (title-screen treatment).
+
+### 498. B551 hd-tidus-shirt-back: every cloth-carrying body bone has a collider
+Build: the first build with B551. In bjyt12 (Ruins, Fayth), Remastered look, high-detail models on, camera Free or
+Third: walk in a loop with Tidus's back to the camera, at x1 and at x2. The original report was the shirt clipping into
+his back mid-walk: watch the hood, collar and hem against his back, most of all when he turns. In any room with the
+full party, no cloth (Lulu's skirt, Auron's coat back, Yuna's sash) should sit further off the body than before. At x2
+the hood may still crease now and then; that is a known follow-up and happens with the new boxes off too.
+
+### 499. B555 cactuar-autosave: a running cactuar for the desert's autosave
+Build: the first build with B555. In the Sanubia desert (any bika room), change rooms so an autosave fires: the corner
+indicator is a small green chibi cactuar running with right-angled arms and legs, not the chocobo. It fades in with no
+hitch on the room change and fades out after about 3 s. Leave the desert: the next autosave shows the chocobo again.
+Check both looks (F7). The art is the Sprint design (shipped when no pick came by 17:10); the cactuar gallery still
+takes a pick, and swapping to Mochi or Dash is one line.
+
+### 500. B553 auto-run-after-battle: Auto-run Until goes on after a won battle
+Build: the first build with B553. F4 on in a field with random battles, open the Auto-run Until window and press
+Start. Before the first Start the State line reads plain "Stopped". Win a battle: with "Skip battle results in auto
+battle" on, the circle picks up again after the results; with it off, the line reads "Paused…" while the page is up and
+the run goes on after Confirm. Esc, F4 off or a room change ends it, and the toast names the mod and the reason (for
+example "Smarter Autobattle: auto-run: menu"). Worth trying: a lost battle, an escape, and a chest's gear exchange
+(none were run live).
+
+### 501. B544 autobattle-editor-followups: one notice when a mod is stopped for its budget
+Build: the first build with B544. When a mod takes too long and is stopped, one box appears top centre naming the mod
+("... took too long and was stopped; see Mods › Logs"), with the whole sentence (no "…") and no extra row in the pickup
+feed; it goes after about 6 s. Worth trying at 4:3, at UI 150% and in Classic (only the default look was seen live).
+Smarter Autobattle with a long profile should feel the same as before (same choices, fewer pauses per turn).
+
+### 502. B537 arena-region-counts: Arena Helper's regions show true progress and real names
+Build: the first build with B537. Open Arena Helper › Regions at the default size and again at 380x820: the list
+fills the panel under the tabs and scrolls inside it (no clipped last row). A region counts as done only when every
+fiend in it is at 10/10: Macalania with fiends at 9 and 8 shows its true fraction and is not dimmed; fiends not yet
+caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin and Omega Dungeon (area 14 uses the
+game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
+be unchanged.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

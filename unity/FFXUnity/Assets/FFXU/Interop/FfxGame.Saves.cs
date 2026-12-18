@@ -48,7 +48,9 @@ namespace FFXU.Interop
         public int SaveScreen => ffxu_save_screen(_game);
         public bool CloseSaveScreen() => ffxu_close_save_screen(_game) == 1;
         /// <summary>Whether a save can be made here, as of the game's last update: 0 unknown, 1 free control in the
-        /// field, 2 blocked (an event, a menu, a movie), 3 battle, 4 the title with its menu idle.</summary>
+        /// field, 7 a cutscene in a playable room (lane B546: the save loads at the room's entrance), 2 blocked (a movie,
+        /// a menu, a map change, a screen fade, a mini-game), 3 battle, 4 the title, 8 the game's own save screen,
+        /// 9 name entry, 10 a blitzball match (the frontend's <c>SaveRules.SaveReason</c> says each).</summary>
         public int SaveAvailability => ffxu_save_availability(_game);
         /// <summary>Whether a save can be loaded here, as of the game's last update (the check the load itself makes;
         /// lane B148): 0 unknown, 1 allowed (free control in the field, or the title's menu or Load page), 7 allowed,

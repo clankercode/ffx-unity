@@ -40,6 +40,9 @@ namespace FFXU.Modding
         private int _maxTurns = 6;
         private double _deadline;
         private bool _done;
+        private bool _battleAsked; // lane B544: a game over is looked for from the first battle request on
+        private string _saveArg = "";
+        private SelfTestGameOver.Watch _gameOver; // lane B544 review: this battle's game over, remembered (a flee/won battle never sets it)
 
         // One watcher for a whole run (modoff, loadmid): the same action is never counted twice across phases.
         private readonly List<ObservedAction> _watched = new List<ObservedAction>();
@@ -69,6 +72,7 @@ namespace FFXU.Modding
             t._shotDir = GameSettings.Arg("smart-ab-shots") ?? "smart-ab-shots";
             t._traceFile = GameSettings.Arg("smart-ab-trace") ?? "";
             t._maxTurns = Math.Max(1, GameSettings.Int("smart-ab-turns", 6));
+            t._saveArg = GameSettings.Arg("devsave") ?? "";
         }
 
         private void Start()
@@ -84,12 +88,24 @@ namespace FFXU.Modding
 
         private void Update()
         {
-            var s = GameHost.Instance?.View.Current;
+            var host = GameHost.Instance;
+            var s = host?.View.Current;
             if (_watch && s != null && s.World.Battle)
                 RecordPartyAction(BattleData.Shared, ref _wActor, ref _wCmd, ref _wTgts, _watched);
+            // lane B544: a game over ends the run at once, with the battle named; before, the run sat out its whole
+            // timeout on one (devsave 7, battle 88,0,12: B464's follow-up 9). Review: the watch remembers this
+            // battle's code 11, so the title-map half fires only for a battle that really was lost (a flee or a
+            // won battle back at the title/field is not it, and the results screen is not it either).
+            if (!_done && _battleAsked && host?.Game is { } g && s != null)
+            {
+                _gameOver.Note(s.World.Battle, g.LoadAvailability);
+                if (_gameOver.Line(s.World.Battle, g.LoadAvailability, s.World.Map, _battleArg, _saveArg) is { } lost)
+                    Finish(false, lost);
+            }
         }
 
-        private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
+        // Once the run is decided no wait goes on (a game over decided it from Update)
+        private bool Late() => _done || Time.realtimeSinceStartupAsDouble >= _deadline;
 
         private static void HideDebugOverlays()
         {
@@ -196,7 +212,7 @@ namespace FFXU.Modding
                     && MapPrefetch.IsMapLevel(s.World.Level)
                     && world.MapLevel == s.World.Level
                     && !s.World.MapChange && !s.World.SceneLoading && !world.LoadHolding
-                    && world.ModelsPending == 0;
+                    && world.ModelsPending == 0 && s.World.PlayerControl;
                 if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
                 if (!ready) settleFrom = -1;
                 if (settleFrom >= 0 && Time.realtimeSinceStartupAsDouble - settleFrom >= 1.2) break;
@@ -226,22 +242,56 @@ namespace FFXU.Modding
                 Finish(false, $"RequestBattle({_battleArg}) failed: {host.Game.LastError}");
                 yield break;
             }
+            _battleAsked = true;
+            _gameOver.Reset(); // lane B544 review: a second battle (loadmid) must not inherit the first's loss
 
-            // 4. Wait for battle to settle and first party command window to appear.
+            // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
+            // (Menus.BattleWindow) read 0 through this wait in the x-left runs, with and without --mods
+            // (lane B523 diagnosis, five runs; the battle view's BattleActive stayed false too), yet the
+            // native turn_ready, which needs that same flag, reported a ready turn later in the run that
+            // passed: the flag opens after the battle's opening, later than this wait can rely on. So
+            // mirror BattleWinShortcut's fallback: accept a live battle once it has run 45 game updates,
+            // whatever the window flags say.
             double bSettle = -1;
+            uint battleUpdates = 0, lastUpdate = 0;
+            bool battleSeen = false;
+            string lastDiag = "";
+            const string diagPrefix = "ffx smart-ab diag battle settle:";
             while (!Late())
             {
                 if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
                 var s = host.View.Current;
-                bool bReady = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
-                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0
-                    && s.Menus.BattleWindow != 0;
+                if (s != null && s.World.Battle)
+                {
+                    if (!battleSeen) { battleSeen = true; lastUpdate = s.Update; }
+                    else if (s.Update != lastUpdate) { lastUpdate = s.Update; battleUpdates++; }
+                }
+                bool curTurn = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
+                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0;
+                var bd = BattleData.Shared;
+                bool viewActive = bd.Available && bd.View.BattleActive;
+                bool windowOpen = s != null && s.Menus.BattleWindow != 0;
+                bool bReady = curTurn && (windowOpen || battleUpdates >= 45);
+                if (!bReady && s != null)
+                {
+                    string diag = $"{diagPrefix} battle={s.World.Battle} mapChange={s.World.MapChange} sceneLoading={s.World.SceneLoading} loadHolding={world.LoadHolding} levelMatch={world.MapLevel == s.World.Level} modelsPending={world.ModelsPending} window={s.Menus.BattleWindow} battleActive={viewActive} battleUpdates={battleUpdates}";
+                    if (diag != lastDiag)
+                    {
+                        Debug.Log(diag);
+                        lastDiag = diag;
+                    }
+                }
                 if (bReady && bSettle < 0) bSettle = Time.realtimeSinceStartupAsDouble;
                 if (!bReady) bSettle = -1;
                 if (bSettle >= 0 && Time.realtimeSinceStartupAsDouble - bSettle >= 1.0) break;
                 yield return null;
             }
-            if (Late()) { Finish(false, "timed out waiting for battle settle"); yield break; }
+            if (Late())
+            {
+                Finish(false, $"timed out waiting for battle settle (battleUpdates={battleUpdates} seen={battleSeen}; last: {lastDiag.Substring(diagPrefix.Length).Trim()})");
+                yield break;
+            }
+            Debug.Log($"ffx smart-ab: battle settled (battleUpdates={battleUpdates}, window={(host.View.Current?.Menus.BattleWindow ?? 0)})");
 
             DumpEnemies(BattleData.Shared);
         }
@@ -336,16 +386,52 @@ namespace FFXU.Modding
             int pa = -1, pc = -1;
             uint pt = 0;
 
+            // Step only steps a turn the mod has already held, so wait for the host to report a ready
+            // turn before pressing it (pressing early steps nothing and leaves the next turn preview-only).
+            double readyDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
+            string lastAbDiag = "";
+            const string abDiagPrefix = "ffx smart-ab diag turnready:";
+            bool turnReady = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < readyDeadline && !turnReady)
+            {
+                var ab = BattleData.Shared.AutoBattle;
+                turnReady = ab.Fetched && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0;
+                var sv = host.View.Current;
+                string diag = $"{abDiagPrefix} fetched={ab.Fetched} inBattle={ab.InBattle} auto={ab.AutoBattle} override={ab.OverrideActive} ready={ab.TurnReady} seq={ab.TurnSeq} actor={ab.Actor} window={(sv?.Menus.BattleWindow ?? 0)}";
+                if (diag != lastAbDiag)
+                {
+                    Debug.Log(diag);
+                    lastAbDiag = diag;
+                }
+                yield return null;
+            }
+            if (!turnReady)
+            {
+                Finish(false, $"paused, but no ready turn seen in 30 s (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
+                yield break;
+            }
+
             rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
             double stepDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            double lastStepPress = Time.realtimeSinceStartupAsDouble;
             while (!Late() && Time.realtimeSinceStartupAsDouble < stepDeadline && actions.Count < 1)
             {
-                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                if (RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions)) break;
+                // Nothing recorded while a turn is ready: either the press above came before the mod held
+                // this turn (it decides over a few frames, and Step only steps a held turn), or the turn
+                // moved on and the next one is held. Press again, 2 s apart, same turn or not.
+                var abNow = BattleData.Shared.AutoBattle;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (abNow.Fetched && abNow.TurnReady && abNow.TurnSeq != 0 && now - lastStepPress > 2.0)
+                {
+                    lastStepPress = now;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
                 yield return null;
             }
             if (actions.Count < 1)
             {
-                Finish(false, "Step 1 Turn did not produce a party action");
+                Finish(false, $"Step 1 Turn did not produce a party action (last: {lastAbDiag.Substring(abDiagPrefix.Length).Trim()})");
                 yield break;
             }
 
@@ -448,12 +534,24 @@ namespace FFXU.Modding
             yield return WaitFrames(8);
             if (rt.DrawnTitle("smart-autobattle", "flow") == null) { Finish(false, "flow window did not open"); yield break; }
 
-            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
-            yield return WaitFrames(12);
-            flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+            // Step only steps a turn the mod has already held, so press again (2 s apart) until the route is lit.
             string[] path = Array.Empty<string>();
-            for (int i = 0; i < flow!.Count; i++)
-                if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+            double flowDeadline = Time.realtimeSinceStartupAsDouble + 12.0, flowPress = -1.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < flowDeadline)
+            {
+                if (Time.realtimeSinceStartupAsDouble - flowPress > 2.0)
+                {
+                    flowPress = Time.realtimeSinceStartupAsDouble;
+                    rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+                }
+                yield return WaitFrames(12);
+                flow = null; foreach (var w in mod.OpenWindows) if (w.Id == "flow") flow = w;
+                if (flow == null) { Finish(false, "the flow window closed while stepping a turn"); yield break; }
+                path = Array.Empty<string>();
+                for (int i = 0; i < flow!.Count; i++)
+                    if (flow.Items[i].Kind == ModItemKind.Flow) path = flow.Items[i].FlowPath;
+                if (path.Length >= 2 && path[0] == "start") break;
+            }
             if (path.Length < 2 || path[0] != "start")
             { Finish(false, "the chart did not light the stepped turn's route (path: " + string.Join(",", path) + ")"); yield break; }
             yield return CapturePng("editor_flow_rem.png");

@@ -1301,12 +1301,15 @@ namespace FFXU.Runtime.Effects
             FfxGame game = null,
             string paramModel = null,
             int paramPs2Model = -1,
-            int paramPs2Piece = -1)
+            int paramPs2Piece = -1,
+            bool foreign = false)
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
-            var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece);
+            var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece, model.Parts);
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
+            // lane B534: another character's model hangs from its pins, not held to its bind pose by that character's strands
+            if (foreign) st.Params = ClothFallback.Foreign(st.Params);
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
             _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel, Slot = slot });
@@ -1852,8 +1855,15 @@ namespace FFXU.Runtime.Effects
             // lane B194: the game's cloth drives a high-detail surface through its c00x counterpart; a part with none
             // (cr has no transfer for it), and every part of a character the game did not draw, is driven by the C# cloth
             bool forced = key.Forced;
-            bool gameRuns = !forced && cur != null && cr != null;
+            // lane B534: another character's model on this actor (the walking model: Yuna's c102 on Tidus's c001). Its transfers
+            // come from that character's low-poly cloth, which the game never simulates for this actor: the C# cloth drives every
+            // part, with the other character's own cloth parameters
+            bool foreign = cr != null && WalkModel.IsCrossCharacter(a.Model, cr.LowModel);
+            bool gameRuns = !forced && !foreign && cur != null && cr != null;
             string visual = key.Visual;
+            // lane B534: the shown model is another character's (with or without a cloth retarget map): its surfaces hang
+            // from their pins rather than keep to that model's bind pose (ClothFallback.Foreign)
+            bool cross = foreign || WalkModel.IsCrossCharacter(a.Model, visual);
 
             bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
             bool any = false;
@@ -1924,11 +1934,11 @@ namespace FFXU.Runtime.Effects
                     segments++;
                     vertices += binds;
                 }
-                else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
+                else if ((forced || foreign || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
                     item, model, a.Model, a.Slot, ref next, out dirOffset, game,
-                    transfers ? a.Model : (visual != "" ? visual : a.Model),
+                    transfers ? (foreign ? cr.LowModel : a.Model) : (visual != "" ? visual : a.Model),
                     transfers ? xfer.LowSurface.Model : item.Surface.Model,
-                    transfers ? xfer.LowSurface.Piece : item.Surface.Piece))
+                    transfers ? xfer.LowSurface.Piece : item.Surface.Piece, cross))
                 {
                     any = true;
                     // the segment of a forced surface is taken, as a classic one's is (not unmatched)
@@ -1939,7 +1949,7 @@ namespace FFXU.Runtime.Effects
                         Measure(_fallback.Count - 1, cur, gi, gp >= 0 ? prev : null, gp, xfer);
                     }
                     e.Source = Source.Fallback; e.At = dirOffset + item.Surface.First; e.Count = item.Fallback.Topo.Count; e.Base = dirOffset;
-                    e.Xfer = transfers ? xfer : null; e.Check = !forced && transfers; e.Forced = forced;
+                    e.Xfer = transfers ? xfer : null; e.Check = !forced && !foreign && transfers; e.Forced = forced;
                     _entries.Add(e);
                 }
                 else
@@ -2625,7 +2635,47 @@ namespace FFXU.Runtime.Effects
             {
                 if (e.Model != model) continue;
                 sb.Append(" [sub ").Append(e.Item.Submesh).Append(' ').Append(e.Item.Surface.Piece).Append("x").Append(e.Item.Surface.Count)
-                  .Append(' ').Append(e.Source).Append(" base ").Append(e.Base).Append(']');
+                  .Append(' ').Append(e.Source).Append(" base ").Append(e.Base);
+                // lane B534: for a C# cloth surface, the body it collides with and how deep its free slots are in it now
+                if (e.Source == Source.Fallback && e.Item.Fallback is { } st)
+                {
+                    CompleteStep();
+                    ClothFallbackJob.ReadState(st, skin: true);
+                    var caps = ClothFallbackJob.CapsulesOf(st);
+                    sb.Append(" caps ").Append(ClothFallback.ActiveCapsules(st)).Append('/').Append(st.Capsules.Length)
+                      .Append(" live ").Append(caps.Length)
+                      .Append(st.Running ? " run" : " stop")
+                      .Append(" deep ").Append(ClothFallback.Deepest(st, caps).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+                      .Append(ClothFallback.Describe(st));
+                }
+                sb.Append(']');
+            }
+        }
+        /// <summary>
+        /// Lane B534 (self-test): adds each C# cloth surface's hang angle now (<see cref="ClothFallback.Hang"/>) to
+        /// <paramref name="into"/>, keyed by submesh, and (review B534, with <paramref name="depth"/>) how deep its
+        /// deepest free slot is in its body (<see cref="ClothFallbackJob.Deepest"/>). Waits for the step in flight, so
+        /// only self-tests call it.
+        /// </summary>
+        internal void SampleHangs(ClassicLibrary.Instance model, IDictionary<int, List<float>> into,
+            IDictionary<int, List<float>>? depth = null)
+        {
+            foreach (var e in _entries)
+            {
+                // only a surface stepping now: a stopped one (culled, or not started) keeps stale positions
+                if (e.Model != model || e.Source != Source.Fallback || e.Item.Fallback is not { Running: true } st) continue;
+                CompleteStep();
+                ClothFallbackJob.ReadState(st, skin: false);
+                float hang = ClothFallback.Hang(st);
+                if (hang < 0f) continue;
+                if (!into.TryGetValue(e.Item.Submesh, out var list)) into[e.Item.Submesh] = list = new List<float>(256);
+                list.Add(hang);
+                // review B534: the deepest free slot's share of its body's radius, as posed for this step
+                if (depth != null)
+                {
+                    if (!depth.TryGetValue(e.Item.Submesh, out var deep)) depth[e.Item.Submesh] = deep = new List<float>(256);
+                    deep.Add(ClothFallbackJob.Deepest(st));
+                }
             }
         }
         public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }

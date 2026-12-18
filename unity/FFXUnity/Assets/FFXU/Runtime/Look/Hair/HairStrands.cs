@@ -423,6 +423,13 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>Rest node positions this frame (skinned), filled by the caller before <see cref="HairStrandSolver.Step"/>.</summary>
         internal readonly Vector3[] Rest;
         internal readonly Vector3[] Pos, Vel, Target, PrevTarget, Old;
+        /// <summary>
+        /// Lane B534: last step's rest nodes, each node's rest velocity smoothed over one 30 Hz game update, and the
+        /// clamped acceleration it feels this step (<see cref="HairStrandSolver.Step"/>). <see cref="Vel"/> is the
+        /// velocity relative to the carrying body.
+        /// </summary>
+        internal readonly Vector3[] PrevRest, RestVel, Inertia;
+        internal bool RestVelKnown;
         /// <summary>The shader's rows: three per segment, <see cref="HairStrandSet.Rows"/> in all.</summary>
         internal readonly Vector4[] Rows = new Vector4[HairStrandSet.Rows];
         internal bool Initialized;
@@ -430,6 +437,13 @@ namespace FFXU.Runtime.Looks.Hair
         internal float LastMaxOffset;
         /// <summary>Diagnostics: true when the last step reset the strands to rest.</summary>
         internal bool LastSnapped;
+        /// <summary>
+        /// Lane B534 diagnostics: the largest distance a strand tip moved in the last step, in the world and measured from
+        /// its own root (the swing alone, without the body carrying it); zero after a reset.
+        /// </summary>
+        internal float LastTipTravel, LastTipSwing, LastRestSwing;
+        private readonly Vector3[] _tipWas, _swingWas, _restWas;
+        private bool _tipsKnown;
 
         internal HairStrandState(int count)
         {
@@ -437,6 +451,32 @@ namespace FFXU.Runtime.Looks.Hair
             int n = count * HairStrandSet.Nodes;
             Rest = new Vector3[n]; Pos = new Vector3[n]; Vel = new Vector3[n];
             Target = new Vector3[n]; PrevTarget = new Vector3[n]; Old = new Vector3[n];
+            PrevRest = new Vector3[n]; RestVel = new Vector3[n]; Inertia = new Vector3[n];
+            _tipWas = new Vector3[count]; _swingWas = new Vector3[count]; _restWas = new Vector3[count];
+        }
+
+        /// <summary>Lane B534: measures how far each tip moved since the last step (<see cref="LastTipTravel"/>).</summary>
+        internal void MeasureTips(bool reset)
+        {
+            int K = HairStrandSet.Nodes;
+            float travel = 0f, swing = 0f, restSwing = 0f;
+            for (int s = 0; s < Count; s++)
+            {
+                Vector3 tip = Pos[s * K + K - 1], rel = tip - Pos[s * K], restRel = Rest[s * K + K - 1] - Rest[s * K];
+                if (_tipsKnown && !reset)
+                {
+                    travel = Mathf.Max(travel, (tip - _tipWas[s]).magnitude);
+                    swing = Mathf.Max(swing, (rel - _swingWas[s]).magnitude);
+                    restSwing = Mathf.Max(restSwing, (restRel - _restWas[s]).magnitude);
+                }
+                _tipWas[s] = tip;
+                _swingWas[s] = rel;
+                _restWas[s] = restRel;
+            }
+            _tipsKnown = true;
+            LastTipTravel = travel;
+            LastTipSwing = swing;
+            LastRestSwing = restSwing;
         }
     }
 
@@ -485,8 +525,16 @@ namespace FFXU.Runtime.Looks.Hair
         /// world down, by <see cref="HangAmount"/> (standing upright the target is the rest shape itself); nodes spring to it with damping, keep their
         /// rest segment lengths, and are kept out of the head, neck, shoulders, torso and below the floor.
         /// </summary>
+        /// <remarks>
+        /// Lane B534 (owner: "yuna while walking has crazy hair physics"): the strand rides with its skinned rest
+        /// nodes, and only the swing relative to the body is simulated, against this frame's targets and colliders. The
+        /// swing feels the body's acceleration as the chain solvers do (<see cref="PartyHairSolver"/>): smoothed over
+        /// one 30 Hz game update and clamped to <see cref="PartyHairSolver.MaxInertiaAccel"/>. Integrated in the world,
+        /// a walk start (about 5 g at the root) flung Yuna's 2.4-unit tie up to 4.6 units off its rest shape, and nodes
+        /// lerped across substeps met colliders already at the frame's end.
+        /// </remarks>
         internal static void Step(HairStrandState st, Vector3 authoredDown, in HairColliders colliders, float floorY,
-            float dt, bool snap)
+            float dt, bool snap, float worldScale = 1f)
         {
             int K = HairStrandSet.Nodes;
             BuildTargets(st, authoredDown);
@@ -505,7 +553,10 @@ namespace FFXU.Runtime.Looks.Hair
                     st.Pos[n] = st.Target[n];
                     st.Vel[n] = Vector3.zero;
                     st.PrevTarget[n] = st.Target[n];
+                    st.PrevRest[n] = st.Rest[n];
+                    st.RestVel[n] = Vector3.zero;
                 }
+                st.RestVelKnown = false;
                 for (int s = 0; s < st.Count; s++) Constrain(st, s * K, colliders, floorY);
                 st.Initialized = true;
                 Measure(st);
@@ -526,36 +577,49 @@ namespace FFXU.Runtime.Looks.Hair
                 }
                 // Review (B305): the next step starts from here, not from where the targets were before the pause.
                 Array.Copy(st.Target, st.PrevTarget, st.Target.Length);
+                // Lane B534: nor from where the body was (no carry or inertia kick on the first step after it).
+                Array.Copy(st.Rest, st.PrevRest, st.Rest.Length);
+                st.RestVelKnown = false;
                 Measure(st);
                 return;
             }
 
+            // Lane B534: the body's move carries the whole strand (a steady walk or run is not a wind); what it feels of
+            // that move is the rest nodes' acceleration, smoothed over one game update (drawn frames interpolate 30 Hz
+            // updates) and clamped as the chain solvers clamp it, so a walk start or a stop swings the strand on with
+            // weight without flinging it over the head.
+            float scale = float.IsFinite(worldScale) && worldScale > 1e-4f ? worldScale : 1f;
+            float maxSpeed = MaxRestSpeed * scale, maxAccel = PartyHairSolver.MaxInertiaAccel * scale;
+            for (int n = 0; n < st.Pos.Length; n++)
+            {
+                Vector3 moved = st.Rest[n] - st.PrevRest[n];
+                st.Pos[n] += moved;
+                Vector3 raw = Vector3.ClampMagnitude(moved / dt, maxSpeed);
+                Vector3 smooth = st.RestVelKnown ? PartyHairSolver.SmoothRestVelocity(st.RestVel[n], raw, dt) : raw;
+                st.Inertia[n] = st.RestVelKnown ? -Vector3.ClampMagnitude((smooth - st.RestVel[n]) / dt, maxAccel) : Vector3.zero;
+                st.RestVel[n] = smooth;
+            }
+            st.RestVelKnown = true;
+
             int steps = Mathf.Clamp(Mathf.CeilToInt(dt / MaxSubstep), 1, MaxSubsteps);
             float h = dt / steps;
-            float invDt = 1f / dt;
-            for (int i = 0; i < steps; i++)
+            for (int s = 0; s < st.Count; s++)
             {
-                // The targets move from last frame's to this frame's across the substeps: smooth at any game speed.
-                float a = (i + 1f) / steps, a0 = i / (float)steps;
-                for (int s = 0; s < st.Count; s++)
+                int b = s * K;
+                st.Pos[b] = st.Target[b];
+                st.Vel[b] = Vector3.zero;
+                for (int i = 0; i < steps; i++)
                 {
-                    int b = s * K;
-                    st.Pos[b] = Vector3.Lerp(st.PrevTarget[b], st.Target[b], a);
-                    st.Vel[b] = Vector3.zero;
                     for (int k = 1; k < K; k++)
                     {
                         int n = b + k;
                         float t = k / (K - 1f);
                         float stiff = Mathf.Lerp(StiffRoot, StiffTip, t);
                         float damp = 2f * Damping * Mathf.Sqrt(stiff);
-                        // Review (B305): the spring pulls towards the target where this substep starts (the node's own
-                        // time; the end's put the strand a substep ahead of a moving body, more at low frame rates),
-                        // and damping acts on the velocity against the target's own (the body carrying the strand),
-                        // or a steady walk or run is a steady wind that trails the strand behind.
-                        Vector3 target = Vector3.Lerp(st.PrevTarget[n], st.Target[n], a0);
-                        Vector3 targetVel = (st.Target[n] - st.PrevTarget[n]) * invDt;
+                        // The swing against the body: spring to this frame's target, damped relative to the body, pushed
+                        // by the body's (clamped) acceleration.
                         st.Old[n] = st.Pos[n];
-                        st.Vel[n] += ((target - st.Pos[n]) * stiff - (st.Vel[n] - targetVel) * damp) * h;
+                        st.Vel[n] += ((st.Target[n] - st.Pos[n]) * stiff - st.Vel[n] * damp + st.Inertia[n]) * h;
                         st.Pos[n] += st.Vel[n] * h;
                     }
                     Constrain(st, b, colliders, floorY);
@@ -564,8 +628,12 @@ namespace FFXU.Runtime.Looks.Hair
                 }
             }
             Array.Copy(st.Target, st.PrevTarget, st.Target.Length);
+            Array.Copy(st.Rest, st.PrevRest, st.Rest.Length);
             Measure(st);
         }
+
+        /// <summary>Lane B534: a rest node faster than this (units/s at world scale 1) is clamped before its acceleration is taken.</summary>
+        internal const float MaxRestSpeed = 100f;
 
         private static void BuildTargets(HairStrandState st, Vector3 authoredDown)
         {
@@ -670,6 +738,7 @@ namespace FFXU.Runtime.Looks.Hair
             float max = 0f;
             for (int n = 0; n < st.Pos.Length; n++) max = Mathf.Max(max, (st.Pos[n] - st.Rest[n]).magnitude);
             st.LastMaxOffset = max;
+            st.MeasureTips(st.LastSnapped);
         }
 
         /// <summary>
