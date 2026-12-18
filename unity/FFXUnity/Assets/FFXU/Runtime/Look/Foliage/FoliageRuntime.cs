@@ -1247,8 +1247,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 for (int mi = 0; mi < matCount; mi++)
                 {
                     var info = setup.MatInfos[mi];
-                    if (!info.IsClassicMap || allTris[mi] == 0 || output.MatNeedsPlantCopy[mi] || skyTris[mi] * 2 > allTris[mi]) continue;
-                    if (!FloraLake.IsCandidate(kinds[mi], output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness)) continue;
+                    if (!info.IsClassicMap || allTris[mi] == 0) continue;
+                    var why = output.MatNeedsPlantCopy[mi] ? "plant" : skyTris[mi] * 2 > allTris[mi] ? "sky"
+                        : FloraLake.Refusal(kinds[mi], output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness);
+                    if (why != null) { output.MatLakeRefusal[mi] = why; continue; }
                     bool deep = FloraLake.IsDeepIce(kinds[mi], output.MatMeasures[mi]);
                     output.MatNeedsLakeCopy[mi] = true;
                     output.MatLakeDeep[mi] = deep;
@@ -1351,7 +1353,8 @@ namespace FFXU.Runtime.Looks.Foliage
                             .Append(pieces[mi].Height.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append('x')
                             .Append(pieces[mi].Width.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(" m, ")
                             .Append(pieces[mi].Tris.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)).Append(" tris)")
-                            .Append(output.MatNeedsLakeCopy[mi] ? (output.MatLakeDeep[mi] ? " lake deep" : " lake") : "");
+                            .Append(output.MatNeedsLakeCopy[mi] ? (output.MatLakeDeep[mi] ? " lake deep" : " lake")
+                                : output.MatLakeRefusal[mi] != null ? " lake no: " + output.MatLakeRefusal[mi] + LakeStates(setup.MatInfos[mi], output.MatMeasures[mi]) : "");
             output.RegionLog = line.ToString();
 
             // Lane B550: the region's hero pieces. Each wears the room's own material of its sort (its blue ice, snow, crystal
@@ -1430,6 +1433,15 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (planned.TryGetValue(p, out var plan)) plan.HasLake = true;
                 else output.PartPlans.Add(new PartPlan { Part = p, HasLake = true, Kinds = new FoliageKind[p.MeshData.SubmeshTris.Length] });
             }
+        }
+
+        /// <summary>Lane B548 (dev log): a refused lake material's render states, so the census names the gate's inputs.</summary>
+        private static string LakeStates(in MaterialInfo info, in FoliageMeasures m)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            float glow = Mathf.Max(info.Emissiveness.x, Mathf.Max(info.Emissiveness.y, info.Emissiveness.z));
+            return " (dst " + info.DstBlend.ToString("F0", c) + ", zw " + info.ZWrite.ToString("F0", c) + ", cut " + (info.AlphaTest ? 1 : 0)
+                + ", glow " + glow.ToString("F2", c) + ", cool " + (FloraLake.IsCool(m) ? 1 : 0) + ")";
         }
 
         private static float Median(List<float>? values)
@@ -1709,6 +1721,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // Lane B548: the frozen lake's copies (deep: the lake's own level ice, with cracks seen down into it)
             public bool[] MatNeedsLakeCopy = Array.Empty<bool>();
             public bool[] MatLakeDeep = Array.Empty<bool>();
+            public string?[] MatLakeRefusal = Array.Empty<string?>();
             public string? LakeLog;
             public PathKind[] MatPathKinds = Array.Empty<PathKind>();
             public PathReliefMap?[] MatPathReliefs = Array.Empty<PathReliefMap?>();
@@ -2634,6 +2647,7 @@ namespace FFXU.Runtime.Looks.Foliage
             output.MatNeedsMossCopy = new bool[matCount];
             output.MatNeedsLakeCopy = new bool[matCount];
             output.MatLakeDeep = new bool[matCount];
+            output.MatLakeRefusal = new string?[matCount];
             output.MatPathKinds = new PathKind[matCount];
             output.MatPathReliefs = new PathReliefMap?[matCount];
 

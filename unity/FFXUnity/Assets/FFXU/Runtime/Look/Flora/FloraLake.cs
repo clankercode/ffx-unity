@@ -15,6 +15,7 @@ namespace FFXU.Runtime.Looks.Flora
     internal sealed class FloraLake : IDisposable
     {
         private static readonly int ParamsId = Shader.PropertyToID("_FloraLakeParams");
+        private static readonly int ViewId = Shader.PropertyToID("_FloraLakeView");
         internal static readonly int MatId = Shader.PropertyToID("_FloraLakeMat");
 
         /// <summary>A frozen lake has at least this much level ice (triangles of <see cref="SceneKind.GroundIce"/>).</summary>
@@ -39,30 +40,43 @@ namespace FFXU.Runtime.Looks.Flora
             set == FloraSet.Macalania && groundIceTriangles >= MinIceTriangles && crystalTreeMaterials == 0;
 
         /// <summary>
-        /// Whether a material of a lake room wears the lake: an opaque, unlit, solid surface of ice, snow, banks or
-        /// ice blocks (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and
-        /// stone in the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
+        /// Whether a material of a lake room wears the lake: an unlit surface of ice, snow, banks or ice blocks that writes
+        /// depth (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and stone in
+        /// the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
         /// </summary>
-        public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
+        public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness) =>
+            Refusal(kind, m, dstBlend, zWrite, emissiveness) == null;
+
+        /// <summary>The blend factor of ordinary alpha blending (<see cref="BlendMode.OneMinusSrcAlpha"/>).</summary>
+        private const float AlphaBlendDst = (float)BlendMode.OneMinusSrcAlpha;
+
+        /// <summary>
+        /// Why a material of a lake room keeps the game's look (null: it wears the lake). Logged per material.
+        /// The lake's own sheets are often the game's soft-edged layers (alpha blended over the bed and writing depth, or
+        /// alpha cut at the shore): ground of ice, crystal, rock, banks and walls wears the lake with its own alpha and
+        /// blend kept (the shader changes colour only). Cut or blended props and cards, additive or multiplied blends, and
+        /// anything without a depth write keep the game's look.
+        /// </summary>
+        public static string? Refusal(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
         {
-            if (m.Water || m.Cut || m.Triangles == 0) return false;
-            if (dstBlend > .5f || zWrite < .5f) return false;
-            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return false;
-            switch (kind)
-            {
-                case SceneKind.GroundIce:
-                case SceneKind.GroundCrystal:
-                case SceneKind.GroundRock:
-                case SceneKind.Mound:
-                case SceneKind.Wall:
-                    return true;
-                case SceneKind.Prop:
-                    // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
-                    return IsCool(m);
-                default:
-                    return false;
-            }
+            if (m.Triangles == 0) return "empty";
+            if (m.Water) return "water";
+            bool ground = IsLakeGround(kind);
+            bool blended = dstBlend > .5f;
+            if (blended && (!ground || Mathf.Abs(dstBlend - AlphaBlendDst) > .5f)) return "blended";
+            if (m.Cut && !ground) return "cut";
+            if (zWrite < .5f) return "no depth write";
+            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return "glows";
+            if (ground) return null;
+            // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
+            if (kind == SceneKind.Prop) return IsCool(m) ? null : "warm prop";
+            return "kind";
         }
+
+        /// <summary>The ground kinds a lake wears: ice, crystal floor, rock, snow banks and walls.</summary>
+        public static bool IsLakeGround(SceneKind kind) =>
+            kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal || kind == SceneKind.GroundRock
+            || kind == SceneKind.Mound || kind == SceneKind.Wall;
 
         /// <summary>The texture's mean colour leans blue or lilac (ice or snow in the shade), not warm or green.</summary>
         public static bool IsCool(in FoliageMeasures m) => m.TextureMeasured && m.MeanB > m.MeanR + .01f && m.MeanB >= m.MeanG - .02f;
@@ -96,8 +110,14 @@ namespace FFXU.Runtime.Looks.Flora
             return Vector3.one;
         }
 
+        /// <summary>Whether a value of <c>--flora-lake=</c> asks for the mask view (red ice, green snow, blue deep cracks).</summary>
+        public static bool IsMaskView(string? value) => string.Equals((value ?? "").Trim(), "masks", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>The strengths this run draws (<c>--flora-lake=subtle|strong|ice|wind|snow|a,b,c</c>; default 1, 1, 1).</summary>
         internal static Vector3 Strengths = ParseStrengths(GameSettings.Arg("flora-lake"));
+
+        /// <summary>This run draws the masks instead of the look (<c>--flora-lake=masks</c>, for the census pictures).</summary>
+        internal static bool MaskView = IsMaskView(GameSettings.Arg("flora-lake"));
 
         public Material? CreateCopy(Material classic, int triangles, bool deepIce)
         {
@@ -121,6 +141,7 @@ namespace FFXU.Runtime.Looks.Flora
             float master = !enabled || quality == FoliageQuality.Off || MaterialCount == 0 ? 0f : (quality == FoliageQuality.High ? 1f : .8f);
             var s = Strengths;
             Shader.SetGlobalVector(ParamsId, new Vector4(master, s.x, s.y, s.z));
+            Shader.SetGlobalVector(ViewId, new Vector4(MaskView && master > 0f ? 1f : 0f, 0f, 0f, 0f));
         }
 
         public void Clear()
