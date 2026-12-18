@@ -263,8 +263,10 @@ namespace FFXU.Tests
                 // Wakka's turn finds it at once (a scan that ends on the first rule)
                 var wakka = B544Turn(host, services, 5, 4);
                 Assert.That(services.Modes[4], Is.EqualTo(AutoBattleState.ModeDefend), "Wakka's turn takes the rule");
-                // one resume, or two when the walk ran long on a loaded machine (the app yields then too)
-                Assert.That(wakka.calls, Is.LessThanOrEqualTo(2), "found on the first rule: " + wakka.calls + " resumes");
+                // three: the walk, the tail (the submit) and the panel are each their own resume since lane B523;
+                // more only when the walk ran long on a loaded machine (the app yields then too)
+                Assert.That(wakka.calls, Is.LessThanOrEqualTo(3), "found on the first rule: " + wakka.calls
+                    + " resumes (the walk, the tail, the panel)");
                 // Kimahri has no rule any more: the walk passes them all and writes the index as it passes
                 third = B544Turn(host, services, 6, 3);
                 Assert.That(services.Modes[5], Is.EqualTo(AutoBattleState.ModeFallback));
@@ -421,7 +423,9 @@ end
 -- false stands for nil (a list cannot hold it)
 local CHARS = { 'tidus', 'yuna', 'auron', 'kimahri', 'wakka', 'lulu', 'rikku', '0', '1', '2', '3', '4', '5', '6',
   'any', '*', '', 'ANY', 'Tidus', 'Rikku', 'zidane', '7', '17', '99', '-1', '3.0', ' kimahri', 'valefor', '8', false, true }
-local ACTORS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 99, -1, false }
+-- Every actor has an index (a party member's, or one the game does not have): a turn of the app's always does,
+-- and lib/std.lua notes what a member can do under that index (lane B523).
+local ACTORS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 99, -1 }
 local TERMS = { 'always', 'true', 'turn >= 2', 'turn == 3', 'turn < 5', 'turn > 1', 'turn <= 4', 'chest_stealable',
   'chest_needs_thief', 'chest_last_fiend', 'enemy_flying', 'enemy_armored', 'enemy_stealable', 'enemy_weak:fire',
   'enemy_weak:ice', 'enemy_hp_below:50', 'enemy_hp_below:90', 'ally_hp_below:40', 'ally_hp_below:100',
