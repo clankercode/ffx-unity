@@ -998,9 +998,9 @@ namespace FFXU.Runtime.Effects
                     Edges(t);
                     Tether(t, a);
                     float invH = 1f / h;
-                    // review B534: no Collide after the closing passes. With the push's speed (the substep's end against
-                    // its start) the cloth went above its pins for a second in 2 of 8 first runs at x0.5; with the push as
-                    // a place only the walker's sleeves rode up the arms (stand 54 deg against 17). The lane's order stays.
+                    Collide(t);   // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
+                    // review B534: kept. Without it the drawn skirt sits up to 0.93 of a radius inside a leg; the speed its
+                    // push gives (depth / h) is a follow-up (the review's notes)
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
