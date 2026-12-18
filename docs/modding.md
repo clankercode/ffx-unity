@@ -254,7 +254,10 @@ window's body scrolls for it, and the list keeps its share (45%). The pad's stic
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
 gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
 window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least. The words of a row wrap inside the list, at its spaces (a word too
+fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537), and in a window
+of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at every size the
+player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it never takes the
+room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too
 long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
 edge. A button's own label wraps the same way inside the button.
 
