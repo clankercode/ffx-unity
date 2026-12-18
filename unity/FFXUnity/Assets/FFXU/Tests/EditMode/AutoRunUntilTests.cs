@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using FFXU.Interop;
 using FFXU.Modding;
+using FFXU.Runtime;
 using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.Allocation;
@@ -741,6 +742,28 @@ ffxu.loop.stop()
                 return AllocCounter.Since(before);
             });
             Assert.That(alloc, Is.EqualTo(0), "the bundled mod must allocate 0 B/frame when idle");
+        }
+
+        [Test]
+        public void BattleMapTailIsNotARoomChange()
+        {
+            // Lane B553 (live, devsave 64): the battle flag falls a beat BEFORE the field reloads,
+            // while the level is still the battle map (/btlmap/...). Room tracking must stay frozen
+            // through that tail — the returned-to field compares against the pre-battle room (same
+            // room: no change), while a genuinely different field room still reports a change.
+            string last = "/map/bika/bika02/";
+            int lastMap = 137;
+            Assert.That(SceneHold.RoomAdvance("/map/bika/bika02/", 137, ref last, ref lastMap, false, false, false), Is.False,
+                "the same field room is not a change");
+            Assert.That(SceneHold.RoomAdvance("/btlmap/bika/bika01_a/", 137, ref last, ref lastMap, true, false, false), Is.False,
+                "the battle map during the battle is frozen");
+            Assert.That(last, Is.EqualTo("/map/bika/bika02/"), "frozen frames never advance the tracked room");
+            Assert.That(SceneHold.RoomAdvance("/btlmap/bika/bika01_a/", 137, ref last, ref lastMap, false, false, false), Is.False,
+                "the battle-map tail after the flag falls is still frozen (the live bug)");
+            Assert.That(SceneHold.RoomAdvance("/map/bika/bika02/", 137, ref last, ref lastMap, false, false, false), Is.False,
+                "returning to the pre-battle room is not a room change");
+            Assert.That(SceneHold.RoomAdvance("/map/bika/bika03/", 138, ref last, ref lastMap, false, false, false), Is.True,
+                "a genuine different field room still ends the run");
         }
 
         // The SmartAutobattleTests fake, copied: this file's host drives the bundled mod, which uses

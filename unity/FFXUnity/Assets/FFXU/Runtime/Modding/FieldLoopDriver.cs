@@ -99,16 +99,13 @@ namespace FFXU.Modding
             // previous frame: a room change only ends a run that is driving (see below). It freezes
             // while a battle or a map change is in flight — those pause the run, and the room they
             // land in is the same room (a battle reload is not a room change). MapLoading also
-            // freezes (the level string can flicker mid-load).
+            // freezes (the level string can flicker mid-load). Lane B553 (live): the battle flag also
+            // falls a beat BEFORE the field reloads, while the level is still the battle map
+            // (/btlmap/...) — frozen too, or the battle's tail read as a room change and ended the run.
             string level = s.World.Level;
             int map = s.World.Map;
-            bool roomFrozen = s.World.Battle || s.World.MapChange || s.World.MapLoading;
-            bool roomChanged = !roomFrozen && (level != _lastRoomLevel || map != _lastRoomMap);
-            if (!roomFrozen)
-            {
-                _lastRoomLevel = level;
-                _lastRoomMap = map;
-            }
+            bool roomChanged = SceneHold.RoomAdvance(level, map, ref _lastRoomLevel, ref _lastRoomMap,
+                s.World.Battle, s.World.MapChange, s.World.MapLoading);
 
             string owner = mh.LoopOwner ?? "";
             if (owner.Length == 0)
