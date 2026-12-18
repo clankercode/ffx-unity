@@ -70,6 +70,12 @@ Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/res
 bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
 CurrentApi/mod.toml to 51+ when it lands.
 
+## B523 smart-autobattle-2: capture-weapon swap idea (later, low priority)
+Owner (2026-12-17 reports batch): when a fiend still needs capturing, swap in a member with a capture weapon equipped
+so the capture lands. Needs first: the mod API does not expose a reserve member's equipped weapon, so the host would
+have to report it (like the reserve Steal/Mug flags) before a rule can ask. B523's `swap_has:<command>` is the shape
+such a rule would take once the data exists.
+
 ## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
 Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
 all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
