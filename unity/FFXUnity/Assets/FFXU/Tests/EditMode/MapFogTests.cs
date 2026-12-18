@@ -16,6 +16,18 @@ namespace FFXU.Tests.EditMode
 {
     public sealed class MapFogTests
     {
+        // Walks up from Assets/ so the file is found from the main tree and from the Unity mirror
+        // (.scratch/unity-mirror/FFXUnity), where a fixed "../../../" lands in .scratch/.
+        private static string RepoFile(string relative)
+        {
+            for (var dir = new DirectoryInfo(Application.dataPath); dir != null; dir = dir.Parent)
+            {
+                string path = Path.Combine(dir.FullName, relative);
+                if (File.Exists(path)) return path;
+            }
+            throw new FileNotFoundException($"{relative} not found above {Application.dataPath}");
+        }
+
         private static readonly int[] DiamondDx = { 0, -1, 0, 1, -2, -1, 0, 1, 2, -1, 0, 1, 0 };
         private static readonly int[] DiamondDz = { -2, -1, -1, -1, 0, 0, 0, 0, 0, 1, 1, 1, 2 };
 
@@ -1088,10 +1100,10 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapSelfTest.JumpRefusalIsTemporary("unknown map 0x999"), Is.False, "a real refusal fails at once");
             Assert.That(MapSelfTest.JumpRefusalIsTemporary("a screen fade is in progress"), Is.True, "the cost run's refusal");
             // the paused text must match the native refusal word for word
-            var rs = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/game.rs"));
+            var rs = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", "game.rs")));
             Assert.That(rs, Does.Contain($"\"{FFXU.Interop.FfxGame.MapJumpPaused}\""));
             // every live-gate refusal (check_gate) waits; no target refusal (check_target) does
-            var mj = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/map_jump.rs"));
+            var mj = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", "map_jump.rs")));
             string Body(string fn)
             {
                 int at = mj.IndexOf("pub fn " + fn + "(", System.StringComparison.Ordinal);
