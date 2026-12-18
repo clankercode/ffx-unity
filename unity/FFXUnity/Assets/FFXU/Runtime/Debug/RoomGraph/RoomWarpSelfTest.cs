@@ -173,14 +173,26 @@ namespace FFXU.Runtime.DebugTools
             double began = Time.realtimeSinceStartupAsDouble;
             uint lastUpdate = host.View.Current?.Update ?? 0;
             double lastUpdateAt = began;
-            while (Time.realtimeSinceStartupAsDouble - began < VisualSettleLimit)
+            // Review B545 (follow-up): the reveal hold can outlast VisualSettleLimit's window (bsvr00's 1727 ms hold
+            // plus the room's heavy first updates); while it holds, the budget is the load scale, not the settle one.
+            while (Time.realtimeSinceStartupAsDouble - began < VisualSettleLimit
+                || FoliageRuntime.Instance is { RevealHolding: true })
             {
                 var snap = host.View.Current;
                 if (snap != null)
                 {
                     if (snap.Update != lastUpdate) { lastUpdate = snap.Update; lastUpdateAt = Time.realtimeSinceStartupAsDouble; }
                     else if (Time.realtimeSinceStartupAsDouble - lastUpdateAt > 5.0) yield break;
-                    if (WarpWait.IsReady(host, expectedMap, requireControl: true))
+                    // Review B545 (follow-up): the landed room's foliage reveal hold pauses the game (updates stall, so
+                // the leader cannot walk) after the warp already reads landed with control; the stall break above
+                // then ends this wait early. Wait the hold out here at load scale instead: it releases once the
+                // room's foliage is ready, after which updates and walking resume.
+                if (FoliageRuntime.Instance is { RevealHolding: true })
+                {
+                    yield return null;
+                    continue;
+                }
+                if (WarpWait.IsReady(host, expectedMap, requireControl: true))
                     {
                         for (int i = 0; i < 12; i++) yield return null;
                         yield break;
