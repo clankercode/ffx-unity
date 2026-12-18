@@ -4,7 +4,10 @@
 // whose ring saw no battles live): settle the field, F4 on, the window shows, Start runs the leader
 // in a circle on the walk mesh (bounded, same room, real movement), three battles in a row pause at
 // and resume after (lane B553: the results page included), and the Esc menu and F4 off each stop it.
-// Optional: `[--auto-run-shots=DIR] [--auto-run-clip=DIR]`.
+// Stills (window_rem, running_rem, menu_rem, f4off_rem): `[--auto-run-shots=DIR]`; running_rem is taken
+// in the field right after the first resumed battle, with the run on. Optional: `[--auto-run-clip=DIR]`.
+// A run that ends while a battle's resume is awaited fails at once with the host's reason and the
+// last shape of the battle's tail (one `ffx auto-run selftest: tail` line per change of it).
 #nullable enable
 using System;
 using System.Collections;
@@ -187,6 +190,7 @@ namespace FFXU.Modding
             bool inBattle = false, awaitingResume = false;
             double path = 0.0, pathAtBattleEnd = 0.0, nextRestartAt = 0.0;
             float px = sx, pz = sz, maxR = 0f;
+            string tailSig = "", lastTail = "";
             double prevT = Time.realtimeSinceStartupAsDouble;
             string room = level0;
             runEnd = Time.realtimeSinceStartupAsDouble + 240.0;
@@ -210,16 +214,21 @@ namespace FFXU.Modding
                         awaitingResume = true;
                         pathAtBattleEnd = path;
                     }
+                    if (awaitingResume) TraceTail(s, st, ref tailSig, ref lastTail);
                 }
                 if (st.HasLeader && s != null && !s.World.Battle)
                 {
                     float dx = st.LeaderX - px, dz = st.LeaderZ - pz;
-                    path += Math.Sqrt(dx * dx + dz * dz);
+                    double step = Math.Sqrt(dx * dx + dz * dz);
+                    // A step too long for a walk is the field reloading after the battle (or a teleport):
+                    // not distance run, or it would count as the resume before the run made one.
+                    if (step <= MaxStep) path += step;
                     if (awaitingResume && path - pathAtBattleEnd > 30.0)
                     {
                         resumedBattles++;
                         awaitingResume = false;
                         Debug.Log($"ffx auto-run selftest: battle {resumedBattles} resumed (path {path:F0})");
+                        if (resumedBattles == 1) yield return CapturePng("running_rem.png"); // the run on, in the field, after a resumed battle
                     }
                     px = st.LeaderX; pz = st.LeaderZ;
                     float rx = st.LeaderX - sx, rz = st.LeaderZ - sz;
@@ -228,6 +237,19 @@ namespace FFXU.Modding
                 }
                 clip?.Frame(s?.Update ?? 0);
                 prevT = now;
+                // Lane B553 review: a run that ended while a battle's resume was awaited is the owner's bug.
+                // Fail at once with the host's own reason and the tail's last shape, not at the timeout
+                // with "resumedBattles < 3" (the lane's test could sit out its whole run on that).
+                if (awaitingResume && !rt.Host.LoopActive)
+                {
+                    string ended = $"the run ended while a battle's resume was awaited: ended ({rt.Host.LoopLastEnd}), driver {FieldLoopDriver.Instance?.LastStopReason ?? "-"}; "
+                        + $"path={path:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts}; last tail: {(lastTail.Length > 0 ? lastTail : "none traced")}";
+                    Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts} "
+                        + $"loopActive=False lastEnd={rt.Host.LoopLastEnd} room={room}");
+                    clip?.Close();
+                    Finish(false, ended);
+                    yield break;
+                }
                 // Lane B553 (live finding): a genuine scripted beat in the settle room can end a run
                 // ("ended (cutscene)" is now logged, at once). That is the rule working, not a battle
                 // death: restart the loop from the settled field and keep counting battles. But a run
@@ -255,11 +277,6 @@ namespace FFXU.Modding
             if (path < 50.0) { Finish(false, $"the leader barely moved (path {path:F0})"); yield break; }
             if (maxR > 260.0) { Finish(false, $"the run wandered (max radius {maxR:F0} from start)"); yield break; }
             if (room != level0) { Finish(false, $"the run left the room ({level0} -> {room})"); yield break; }
-            if (_clipDir.Length > 0)
-            {
-                yield return CapturePng("running_rem.png");
-            }
-
             // 4. The Esc menu stops the run (still running, or restarted below if a battle ended it).
             if (!rt.Host.LoopActive)
             {
@@ -302,6 +319,28 @@ namespace FFXU.Modding
                 && resumedBattles >= 3;
             Finish(ok, $"path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts} sawBattle={sawBattle} level={level0} map={map0} "
                 + $"menuStopped=true f4Stopped={f4Stopped} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
+        }
+
+        /// <summary>The longest leader move between two frames that is a walk (lane B553 review).</summary>
+        private const float MaxStep = 12f;
+
+        /// <summary>
+        /// Lane B553 review: one line each time the battle's tail changes shape while a resume is awaited: the
+        /// game's facts (battle flag, results screen, messages, control, loads, level) and the mod state the
+        /// host's rules read. The two tail seams a snapshot can show (a frame with the flag off and the results
+        /// not yet open; the screen closed while its windows are still listed) show here first.
+        /// </summary>
+        private static void TraceTail(Snapshot s, ModState st, ref string sig, ref string last)
+        {
+            string now = string.Concat(s.World.Battle ? "B" : "-", SceneHold.ResultsScreenOpen(s) ? "R" : "-", s.Messages.Count > 0 ? "M" : "-",
+                s.World.PlayerControl ? "P" : "-", s.World.MapChange ? "C" : "-", s.World.MapLoading ? "L" : "-", s.World.SceneLoading ? "S" : "-",
+                s.World.Level, "|", st.Menu ? "m" : "-", st.Movie ? "v" : "-", st.Control ? "p" : "-", st.Results ? "r" : "-", st.Scripted ? "s" : "-");
+            if (now == sig) return;
+            sig = now;
+            last = $"tail update={s.Update} battle={s.World.Battle} resultsScreen={SceneHold.ResultsScreenOpen(s)} battleTail={st.Results} msgs={s.Messages.Count} "
+                + $"pc={s.World.PlayerControl} control={st.Control} mapChange={s.World.MapChange} mapLoading={s.World.MapLoading} sceneLoading={s.World.SceneLoading} "
+                + $"menu={st.Menu} movie={st.Movie} scripted={st.Scripted} level={s.World.Level}";
+            Debug.Log("ffx auto-run selftest: " + last);
         }
 
         private IEnumerator WaitFrames(int n)
