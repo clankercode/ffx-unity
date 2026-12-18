@@ -112,8 +112,8 @@ namespace FFXU.Runtime.RoomMap
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
                 // lane B539: the save's room may still hold the game paused a moment after control shows (its opening):
-                // ask the pre-check again while its answer is only "not yet" (checking, paused), up to 60 s; any other
-                // refusal (a bad room or entrance) fails at once
+                // ask the pre-check again while its answer is only "not yet" (checking, paused, a fade or other live
+                // gate), up to 60 s; a target refusal (a bad room or entrance) fails at once
                 double askUntil = Time.realtimeSinceStartupAsDouble + 60;
                 string? refusal = host.Game!.MapJumpRefusal(target, entrance);
                 while (JumpRefusalIsTemporary(refusal) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
@@ -1149,9 +1149,11 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>Lane B539 review, testable: the --map-jump pre-check answers worth asking again (the gate not read
-        /// yet, or the save's room still paused); anything else is a real refusal and fails the check at once.</summary>
+        /// yet, the game paused, or any live-gate refusal: a fade, a room change, a cutscene); a target refusal (a bad
+        /// room or entrance) is real and fails the check at once.</summary>
         internal static bool JumpRefusalIsTemporary(string? refusal)
-            => refusal == FFXU.Interop.FfxGame.MapJumpChecking || refusal == FFXU.Interop.FfxGame.MapJumpPaused;
+            => refusal != null && (refusal == FFXU.Interop.FfxGame.MapJumpChecking || refusal == FFXU.Interop.FfxGame.MapJumpPaused
+                || System.Array.IndexOf(FFXU.Interop.FfxGame.MapJumpLiveRefusals, refusal) >= 0);
 
         /// <summary>
         /// Lane B539, testable: a census pixel is unrevealed geometry only when it is magenta AND the census pass's
