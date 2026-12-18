@@ -883,6 +883,36 @@ old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load
 (or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
 the load lands (`ffx selftest pose: PASS (load from the held summon landed ...)`).
 
+## Save in a cutscene
+
+Lane B546 (the 12-05 lane `cutscene-saveload`'s idea, on today's code): a scripted event that owns the screen in a
+playable room takes a quick save. The native rule (`abi/saves.rs`, `scene`) reads what the game reads: the event on and
+the player without control (the `ctrl` byte's low two bits `01`), the field menu enabled, no game menu open, no map
+jump queued, no screen fade (`g_FadeActive`'s screen slot only: a motion blur or a colour filter stays on through whole
+scenes), nothing held (a movie fade, the pause, a movie, a reserved menu), not a movie, not the Eternal Calm, no
+mini-game loop, and not a no-scene or opening room. It answers save code 7. The pack is made from the live state and
+the save loads at the room's entrance, so the room's event starts over. Still blocked, with their reasons: a plain
+movie ("Not during a movie"), a game menu, a map change, a screen fade, a mini-game, the opening (code 2, "Not right
+now"), a battle, the title, the game's own save screen, name entry, a blitzball match.
+
+The frontend's rule is one function (`Saves/SaveRules.cs`: `SaveReason`, `CanSave`), asked by F6, F12's Save now, the
+Esc menu's Saves page, the Quit page's "Quick save and quit" and the mods' `request_quick_save`. A save made in a
+cutscene is known by its details (`"scene":true` in the sidecar's metadata, `SaveEntry.MadeInScene`): its row's details
+say "Made in a cutscene: it loads at the room’s entrance, where the scene starts over.", its toast is "Quick saved:
+Q-24  ·  The save resumes at the room’s entrance." (two spaces around the dot, as the page's other toasts), and its
+load's question ends the same way. Undo-a-load keeps its rules: a load from a cutscene makes no quick save first.
+
+`--selftest-cutscene-save --devsave=6` (a fresh `--data-dir`, `--language=en --assume-focus`) waits for each
+developer save's cutscene (save code 7, at most `--cutscene-save-wait=60` seconds; `--cutscene-saves=6,22,71`, the
+booted save first) and makes a save there three ways, loading it after each: F6; Esc › Saves (Quick save enabled, the
+new row's details and its Load, the load's question, the load through it); F12's Save now. Each load must reach the
+room with its story value and party and put it back at its entrance (the room comes up at the event frame it came up
+at the first time; the scene plays again from where it began), with no title frame and no black stall past B95's cap.
+A developer save with no cutscene is named in the verdict and not saved in: 71 has none (free control as soon as its
+room is up; lane B148 uses it as a map change). With no cutscene anywhere the check fails.
+`--cutscene-save-ways=Key,Page,Now` picks the ways; `--cutscene-save-shots` writes stills
+`cutscene-save-<save>-<way>-<scene|toast|page|prompt|again>` to `selftest-shots/` in the data folder.
+
 ## Summons that never arrive (lane B434)
 
 At Evrae (`hiku15`) the summoner's walk to her spot (`system_01` battle script, handler 3, `ChrMoveToTarget`) ends more
@@ -2202,7 +2232,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2234,16 +2264,51 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
   8 s later (the airship cabin's script sometimes drops it).
+- `hair` (lane B534; e.g. developer save 54 with `--walk-jump=242,0`, Macalania woods, and `--camera=third`): for
+  each choice in `--walk-choices=A,B` (default `yuna,story`) and game speed in `--walk-speeds=` (default `0.5,1,2`),
+  walks 3 s and stands 1.5 s at 60 fps, then logs over the hanging hair strands per drawn frame the game time step, tip
+  travel (world), tip swing (from the strand's root: what the eye reads as the hair moving), head step, offset-chain
+  change, head tilt and offset from rest (mean, p95, max), with a picture mid-walk. `--walk-hair-max=U` fails a frame
+  whose swing is over U units (0 only measures). `--walk-probe=MODEL` measures, for `story`, a non-player actor drawn as
+  MODEL (developer save 73: real story Yuna, `c102`). `--walk-cam=behind|side` puts a close camera on the walker and
+  `--walk-clip=DIR` records a 60 fps clip with `trace.csv` (one row per frame) and `hair-CHOICE-xSPEED.rec` (the
+  probed strands' solver inputs and outputs per step, for offline replays). `--walk-stick=F` as for `wall`.
+  Review (B534): each C# cloth surface of the walker's hang from vertical is logged per window (`walk start`: the
+  first half second of game time, with the step off and the turn to the stick's way; `walk steady`; `stand`), with its
+  deepest slot's share of its body's radius. `--walk-trace=DIR` writes `hangs.csv` (one row per frame and surface)
+  without a clip's frames; `--walk-seconds=S` shortens the walk (3). `--no-cloth-body-last` ends the C# cloth's
+  starts with the tether pass instead of the body (a check).
 - `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
   control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
   the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
-  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (worker 16), a battle (`--battle=F,G,N`, or one met by chance; either is won through the battle-win gate),
+  a look switch and a room change
   (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
   `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
-  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
-  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
-  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
-  playing a scripted motion with a window open.
+  and skipped, never a failure; the run fails only when a battle never starts. A battle asked for or met by chance
+  is won through the battle-win gate (lane B525 (c): the kami03 walk's random encounters; `--battle-win`, or the
+  developer builds' default).
+- `census` and `sphere` (lane B541) settled the gate a second time. A live census found every event that takes
+  control alike: talks, chests, signposts, a save sphere and a story scene all clear the player flag while the
+  leader stays on its slot, open a window and play a motion outside the field table, so B525's rule (a scripted
+  motion with a window on a present leader) read every talk as a scene and put Tidus back for all of it. What only
+  a story scene does is direct the shot, with a camera cut or a screen fade while the player has no control; none
+  of the 35 interactions censused (31 in bsil00, bsvr00 and sins04 before the fix, 4 chests in omeg00 after) did
+  either. The walker now goes only for that, half a second after it (15 game updates), and a fade must still be
+  running when those updates expire — a fade that merely ends (a talk begun on a room's fade-in tail) is no scene;
+  a fade that changes the room is a walked exit, not a scene, and the walker goes with the player.
+- `census` (a save with control, any room through `--walk-jump`): Yuna in her wedding dress (`--walk-choice`) opens
+  the game's menu once (the airship menu on the airship), then touches each talkable worker of the room in turn and
+  follows its event with Confirm (Cancel in game menus) until control is back. One line per event,
+  `ffx walk-census: worker N type T: ...`: `frames`, those with the leader present and `walkerThrough`, those
+  drawn as the story's model (`handBack`, `bare`), `window`, `choice`, `menu`, `save`, `cut`, `fade`, `battle`,
+  `moved`, `shapes`, `motions` and `endedFree`. `--walk-talks=a,b-c` (or `all`) names the workers,
+  `--walk-extra=a,b-c` adds ids the game does not list (a save sphere's: find it by trying ids), `--walk-skip`
+  drops some and `--walk-census-max=S` caps each event (default 40 s). Observations only: the run passes when it
+  started and stops at a room change or an event that outlasts its cap.
+- `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
+  cancels out of the save screen and waits for control: every frame the game draws the leader must show the
+  walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
@@ -2293,7 +2358,8 @@ tools/test-box.sh (not published) --host local-box run --headless --fresh --time
 ## Lua eval (lane B530): one throwaway script in a running player
 
 `tools/lua.sh` runs a temporary Lua chunk in a hidden dev player and prints one JSON object
-(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T}`, or `{"ok":false,"error":"...","traceback":"..."}`,
+(`{"ok":true,"value":...,"log":[...],"frames":N,"ms":T,"over_ms":O}`, or
+`{"ok":false,"error":"...","traceback":"...","log":[...],"frames":N,"ms":T,"over_ms":O}`,
 exit 0/non-zero). It is not a mod: no folder, no Mods page row, no store, no toasts, and nothing is
 kept after the reply except one explicitly named session table (memory only). The chunk runs on
 the main thread in a fresh throwaway environment with the full current
@@ -2302,10 +2368,19 @@ in `log` (500 lines at most, 4096 characters each: the rest is counted in the la
 may span frames with `ffxu.dev.wait(n)` / `ffxu.dev.wait_until(fn)` up to
 `--timeout` (default 10000 ms, cap 120000); each slice has a `ModBudget` budget (default 200 ms,
 `--budget MS` up to the 2000 ms cap) and an over-budget script is killed with an error, never by
-stopping anything else. `frames` counts the slices a call used, one a frame: a script without a
-wait is 1 and `ffxu.dev.wait(30)` is 31. A waiting script never holds a frame (input, room loads
-and drawing go on under it, so a tap it queued is delivered before its next slice) and a wait
-never advances a paused game (`ffxu.dev.step(n)` does, on request).
+stopping anything else. The budget check stops a slice within 5 ms of its limit whatever the
+script does (plain Lua, allocation, a host call each turn:
+`LuaEvalTests.TheBudgetStopsWithinFiveMsOfItsLimit`). `ms` is the whole call's wall time, which
+also holds the sandbox built around the script and dropped again (a few milliseconds outside any
+budget; more on a first call or when the garbage collector runs); `over_ms` is how far past its
+budget a slice ran before the budget stopped it (0 when none was). In eval a host call is the
+script's own work: it gets no host credit (a mod's call does, lane B396), so a loop on one meets
+its budget too. Eval's instruction limit is 8 times a mod's, and a script stopped by it says so
+("ran past its N-instruction limit") instead of claiming its time ran out. `frames` counts the
+slices a call used, one a frame: a script without a wait is 1 and `ffxu.dev.wait(30)` is 31. A
+waiting script never holds a frame (input, room loads and drawing go on under it, so a tap it
+queued is delivered before its next slice) and a wait never advances a paused game
+(`ffxu.dev.step(n)` does, on request).
 
 ```
 tools/lua.sh start [--host local-box|test-box] [--idle SEC] [--devsave N] [-- player-args...]
@@ -2349,23 +2424,42 @@ a frame, innermost first, the chunk last. The innermost frame sits at the error;
 keeps a position for a lower frame only sometimes (not after a call that is a whole statement),
 so such a frame is named without one (`in function 'f (local)'`, `in main chunk`); a host
 function's frame is under its Lua name (`in function 'error'`). Both strings are cut (4096 and
-16384 characters, 64 frames). A named session table is small data: its
-copy keeps 2048 values at most (scalars, lists and string-keyed maps, 64 entries a table, strings
-cut at 4096 characters like a reply's), and at most 32 named sessions are held at once (a new
-name past that is refused; a name in use still works).
+16384 characters, 64 frames). A named session table is small data: its copy may weigh 65536 bytes
+as `EvalJson` counts them for the cap (a string 2 a character, a number 8, a true or false 1, a
+table 24, and 24 for every entry's slot), so arrays and maps are copied whole well past 64 entries
+(over 2000 numbers in one array). Where the cap cuts, the list or map being copied ends in a
+`"<cut: over the session's 65536-byte cap>"` value and the reply's `log` says so in one line;
+strings are cut at 4096 characters like a reply's, the depth is 6, and at most 32 named sessions
+are held at once (a new name past that is refused; a name in use still works).
 
 `ffxu.dev.*` (eval only, never offered to mods): typed memory reads/writes through FFXU's existing
 native arena path (`ffxu_eval_read`/`ffxu_eval_write`), whole or refused: a range that is not
 mapped, or lies outside the game image, raises an error and nothing is read as zeros or written
 (a read that comes back short is an error the same way).
 `u8/u16/u32/i32/f32` and `bytes(addr, n)` read (≤4096 bytes), `dump` is a hex dump. A write
-(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's next frame boundary
-and the call waits for its outcome (usually one frame); the reply's `log` then holds
+(`write_u8/u16/u32/i32/f32`, `write_bytes`) is queued for the game thread's frame boundary and
+the call waits for its outcome (usually one frame); while the game is paused it is applied on the
+frame where the game parks, and no update runs for it (lane B545: it used to wait about 60 host
+frames for one update). A write asked while the game thread is inside a long update (a room load)
+waits for that update to end: a write from outside would race the game's own code. The reply's
+`log` then holds
 `eval write: N bytes @0x... old=... new=...` (hex, the first 64 bytes of a side), or the script
 ends with the refusal. Shortcuts reuse the operations-menu/F12 code: `warp(map, entrance)`,
 `win_battle()`, `speed(x)`, `pause(on)`, `step(n)`, `tap("enter")`, `shot("name.png")` into the run
 folder. `win_battle()` asks through FFXU.Runtime's own gate, so the game's dev-only battle-win rule
 applies to it too.
+
+The game's request answers (`FfxGame.RequestResults()`: the queue empties when read, lane B456)
+have one drain since lane B545: `FFXU.Runtime.RequestAnswers` reads the queue once a frame for
+every listener and hands the batch to each, so no caller takes another's answer. The
+`--battle-win` shortcut, the F12 panel, the room graph and the host's developer-save read listen
+(`RequestAnswers.Pump` once a frame while each waits) and keep the answers of its own request. A
+self-test's coroutine asks on its own schedule: it calls `RequestAnswers.Take`, which reads at
+once and still hands the batch to every listener. Nothing else reads the queue itself (an EditMode
+test, `BattleWinSharedAnswersTests`, reads every source file for one that does). The answers
+carry no request id and are known by their kind: a "battle win: ..." line is the shortcut's unless
+the panel's own "Win this battle" asked for it; an "err ..." refusal may answer any request, so
+every waiting caller takes it, a warp's banner in the room graph included.
 
 Worked examples (no game-derived output shown):
 
@@ -2377,10 +2471,13 @@ Worked examples (no game-derived output shown):
 Round-trip cost is one main-thread frame plus the script's own work; the loop the docs' lanes use is
 in `docs/lanes/RULES.md` ("Probe with lua.sh").
 
-**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget, the wait shapes, the
-channel files, the caps), and the client's own `python3 -I tools/tests/test_lua_eval_client.py`
-(22 tests: the request and reply files, the test-box script under the local `sh`, start/stop/once
-with stand-in launchers; no player and no ssh).
+**Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget and its stop within
+5 ms, the instruction limit, the wait shapes, the channel files, the caps, the session copy's
+byte cap), `FFXU.Tests.BattleWinSharedAnswersTests` (the shared answer drain: two callers each
+get their own, a take on a self-test's own schedule, and a census that no source file reads the
+queue itself), and the client's own `python3 -I tools/tests/test_lua_eval_client.py` (26 tests:
+the request and reply files, the test-box script under the local `sh`, start/stop/once with
+stand-in launchers; no player and no ssh).
 
 ## Atel scripts viewer & live debugger
 

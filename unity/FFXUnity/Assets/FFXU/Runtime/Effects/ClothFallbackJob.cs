@@ -42,6 +42,8 @@ namespace FFXU.Runtime.Effects
         {
             /// <summary>Lane B243: the surface's place in the slot arena (<see cref="Memory.Slot"/>), and its edges' and capsules'.</summary>
             public int Slot, Count, Edge, EdgeCount, Cap, CapCount, Matrix, MatrixCount;
+            /// <summary>Lane B551: the surface's place in the box arena (<see cref="Memory.Box"/>) and how many boxes it holds.</summary>
+            public int Box, BoxCount;
             public int Rigid, Running, CanFromGame, CanFromGameOnNotFinite;
             public float Dt;
             /// <summary>
@@ -63,6 +65,8 @@ namespace FFXU.Runtime.Effects
             /// that far ahead of the state, at the state's velocity (<see cref="ClothFallback.LagAt"/>). 0 on any step.
             /// </summary>
             public float Lag;
+            /// <summary>Lane B534: 1 when a start ends with the body (<see cref="ClothFallback.BodyLast"/>).</summary>
+            public int BodyLast;
         }
 
         internal struct Result
@@ -91,7 +95,10 @@ namespace FFXU.Runtime.Effects
         private static NativeArray<float> _tether, _edgeLen, _capR, _capWr;
         private static NativeArray<Vector4> _gameCur, _texels;
         private static NativeArray<float3> _capA, _capB, _capWa, _capWb;
-        private static readonly Ranges Slots = new(), Edges = new(), Capsules = new();
+        /// <summary>Lane B551: the body's boxes in bind space (centre, unit axes, the surface's half extents) and in world space (with the margin).</summary>
+        private static NativeArray<int> _boxBone;
+        private static NativeArray<float3> _boxC, _boxU, _boxV, _boxW, _boxH, _boxWc, _boxWu, _boxWv, _boxWw, _boxWh;
+        private static readonly Ranges Slots = new(), Edges = new(), Capsules = new(), Boxes = new();
         private static readonly List<Memory> _live = new(), _retired = new();
         private static readonly Stack<Memory> _spare = new();
         // per frame: the surfaces' tasks and results, and the bones as drawn (a renderer's skin matrices, once each)
@@ -108,6 +115,8 @@ namespace FFXU.Runtime.Effects
         {
             internal ClothFallback.State? Owner;
             internal int Slot, Count, Edge, EdgeCount, Cap, CapCount;
+            /// <summary>Lane B551: its boxes' place in the box arena and how many it holds.</summary>
+            internal int Box, BoxCount;
             /// <summary>A rigid surface's one matrix in the frame's staging (<see cref="Pack"/>).</summary>
             internal int Matrix;
         }
@@ -326,6 +335,7 @@ namespace FFXU.Runtime.Effects
                 _tasks[k] = new Task
                 {
                     Slot = mem.Slot, Count = mem.Count, Edge = mem.Edge, EdgeCount = mem.EdgeCount, Cap = mem.Cap, CapCount = mem.CapCount,
+                    Box = mem.Box, BoxCount = mem.BoxCount,
                     Matrix = frame != null ? frame.Place : mem.Matrix, MatrixCount = frame != null ? frame.Bones.Length : 1,
                     Rigid = frame != null ? 0 : 1, Running = BatchStart[k] ? 0 : 1,
                     CanFromGame = canFromGame ? 1 : 0, CanFromGameOnNotFinite = canFromGameOnNotFinite ? 1 : 0,
@@ -336,6 +346,7 @@ namespace FFXU.Runtime.Effects
                     FollowDamping = cp.FollowDamping, TerminalGravity = cp.TerminalGravity, AirDamping = cp.AirDamping,
                     CompressStiffness = cp.CompressStiffness, SkinRetention = cp.SkinRetention,
                     Far = far, Lag = blendListed ? BatchLag[k] : 0f,
+                    BodyLast = ClothFallback.BodyLast ? 1 : 0,
                 };
             }
             _count = n;
@@ -355,6 +366,8 @@ namespace FFXU.Runtime.Effects
                 Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor, TetherLen = _tether,
                 EdgeA = _edgeA, EdgeB = _edgeB, EdgeLen = _edgeLen, CapBone = _capBone, CapA = _capA, CapB = _capB, CapR = _capR,
                 CapWa = _capWa, CapWb = _capWb, CapWr = _capWr, X = _x, V = _v, P = _p, Skin = _skin, Now = _now, Texels = _texels,
+                BoxBone = _boxBone, BoxC = _boxC, BoxU = _boxU, BoxV = _boxV, BoxW = _boxW, BoxH = _boxH,
+                BoxWc = _boxWc, BoxWu = _boxWu, BoxWv = _boxWv, BoxWw = _boxWw, BoxWh = _boxWh,
             };
             LastScheduled = TakeScheduled();
             long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -430,6 +443,9 @@ namespace FFXU.Runtime.Effects
             var radii = st.CapsuleRadius;
             int caps = 0;
             for (int c = 0; c < radii.Length; c++) if (radii[c] > 0f) caps++;
+            var halves = st.BoxHalf;
+            int boxes = 0;
+            for (int c = 0; c < halves.Length; c++) if (halves[c].x > 0f) boxes++;
             // review B243: rebuilt for another topology while it still held memory (the pack's Fits): the old ranges go back first
             if (st.Mem != null) Release(st);
             if (InFlight) { _pending.Complete(); InFlight = false; }
@@ -441,6 +457,8 @@ namespace FFXU.Runtime.Effects
             mem.Slot = Slots.Take(mem.Count);
             mem.Edge = mem.EdgeCount > 0 ? Edges.Take(mem.EdgeCount) : 0;
             mem.Cap = caps > 0 ? Capsules.Take(caps) : 0;
+            mem.BoxCount = boxes;
+            mem.Box = boxes > 0 ? Boxes.Take(boxes) : 0;
             FitArenas();
             int slot = mem.Slot, edge = mem.Edge;
             NativeArray<Vector3>.Copy(t.Rest, 0, _rest.Reinterpret<Vector3>(), slot, mem.Count);
@@ -461,6 +479,18 @@ namespace FFXU.Runtime.Effects
                 _capR[mem.Cap + n] = radii[c];
                 n++;
             }
+            var boxList = st.Boxes;
+            for (int c = 0, n = 0; c < boxList.Length; c++)
+            {
+                if (halves[c].x <= 0f) continue;
+                _boxBone[mem.Box + n] = boxList[c].Bone;
+                _boxC[mem.Box + n] = st.BoxCenter[c];
+                _boxU[mem.Box + n] = boxList[c].U;
+                _boxV[mem.Box + n] = boxList[c].V;
+                _boxW[mem.Box + n] = boxList[c].W;
+                _boxH[mem.Box + n] = halves[c];
+                n++;
+            }
             st.Mem = mem;
             _live.Add(mem);
             WriteState(st);
@@ -476,18 +506,23 @@ namespace FFXU.Runtime.Effects
             int caps = 0;
             var radii = st.CapsuleRadius;
             for (int c = 0; c < radii.Length; c++) if (radii[c] > 0f) caps++;
-            return mem.CapCount == caps;
+            int boxes = 0;
+            var halves = st.BoxHalf;
+            for (int c = 0; c < halves.Length; c++) if (halves[c].x > 0f) boxes++;
+            return mem.CapCount == caps && mem.BoxCount == boxes;
         }
 
         private static void FitArenas()
         {
-            int slots = Slots.Capacity, edges = Edges.Capacity, caps = Capsules.Capacity;
+            int slots = Slots.Capacity, edges = Edges.Capacity, caps = Capsules.Capacity, boxes = Boxes.Capacity;
             Fit(ref _rest, slots); Fit(ref _x, slots); Fit(ref _v, slots); Fit(ref _p, slots); Fit(ref _skin, slots); Fit(ref _now, slots);
             Fit(ref _weights, slots); Fit(ref _flags, slots); Fit(ref _anchor, slots); Fit(ref _tether, slots); Fit(ref _gameCur, slots);
             Fit(ref _texels, 2 * slots);
             Fit(ref _edgeA, edges); Fit(ref _edgeB, edges); Fit(ref _edgeLen, edges);
             Fit(ref _capBone, caps); Fit(ref _capA, caps); Fit(ref _capB, caps); Fit(ref _capR, caps);
             Fit(ref _capWa, caps); Fit(ref _capWb, caps); Fit(ref _capWr, caps);
+            Fit(ref _boxBone, boxes); Fit(ref _boxC, boxes); Fit(ref _boxU, boxes); Fit(ref _boxV, boxes); Fit(ref _boxW, boxes); Fit(ref _boxH, boxes);
+            Fit(ref _boxWc, boxes); Fit(ref _boxWu, boxes); Fit(ref _boxWv, boxes); Fit(ref _boxWw, boxes); Fit(ref _boxWh, boxes);
         }
 
         /// <summary>Grows <paramref name="a"/> to hold <paramref name="capacity"/> entries, keeping what it had (zero elsewhere).</summary>
@@ -539,6 +574,7 @@ namespace FFXU.Runtime.Effects
                 if (mem.Count > 0) Slots.Give(mem.Slot);
                 if (mem.EdgeCount > 0) Edges.Give(mem.Edge);
                 if (mem.CapCount > 0) Capsules.Give(mem.Cap);
+                if (mem.BoxCount > 0) Boxes.Give(mem.Box);
                 _live.Remove(mem);
                 _spare.Push(mem);
             }
@@ -600,6 +636,32 @@ namespace FFXU.Runtime.Effects
             return r;
         }
 
+        /// <summary>
+        /// Review B534 (diagnostics): <see cref="ClothFallback.Deepest"/> against the capsules as the job posed them for
+        /// the state's last step, with nothing allocated (the walk self-test asks every drawn frame). The positions must
+        /// be current (<see cref="ReadState"/>).
+        /// </summary>
+        internal static float Deepest(ClothFallback.State st)
+        {
+            var mem = st.Mem;
+            var t = st.Topo;
+            if (mem == null || t == null || !_capWa.IsCreated || st.X.Length < t.Count) return 0f;
+            float worst = 0f;
+            for (int c = 0; c < mem.CapCount; c++)
+            {
+                Vector3 a = _capWa[mem.Cap + c], b = _capWb[mem.Cap + c];
+                float r = _capWr[mem.Cap + c];
+                if (!(r > 1e-6f)) continue;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    float d = (r - ClothFallback.DistanceToSegment(st.X[i], a, b)) / r;
+                    if (d > worst) worst = d;
+                }
+            }
+            return worst;
+        }
+
         private static void Hook()
         {
             if (_hooked) return;
@@ -633,10 +695,13 @@ namespace FFXU.Runtime.Effects
             Slots.Clear();
             Edges.Clear();
             Capsules.Clear();
+            Boxes.Clear();
             Free(ref _tasks); Free(ref _results); Free(ref _matrices);
             Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin); Free(ref _now); Free(ref _weights); Free(ref _flags);
             Free(ref _anchor); Free(ref _tether); Free(ref _gameCur); Free(ref _texels); Free(ref _edgeA); Free(ref _edgeB); Free(ref _edgeLen);
             Free(ref _capBone); Free(ref _capA); Free(ref _capB); Free(ref _capR); Free(ref _capWa); Free(ref _capWb); Free(ref _capWr);
+            Free(ref _boxBone); Free(ref _boxC); Free(ref _boxU); Free(ref _boxV); Free(ref _boxW); Free(ref _boxH);
+            Free(ref _boxWc); Free(ref _boxWu); Free(ref _boxWv); Free(ref _boxWw); Free(ref _boxWh);
         }
 
         private static void Free<T>(ref NativeArray<T> a) where T : struct { if (a.IsCreated) a.Dispose(); a = default; }
@@ -648,7 +713,7 @@ namespace FFXU.Runtime.Effects
             [ReadOnly] public NativeArray<float3> Rest;
             [ReadOnly] public NativeArray<BoneWeight> Weights;
             [ReadOnly] public NativeArray<byte> Flags;
-            [ReadOnly] public NativeArray<int> Anchor, EdgeA, EdgeB, CapBone;
+            [ReadOnly] public NativeArray<int> Anchor, EdgeA, EdgeB, CapBone, BoxBone;
             [ReadOnly] public NativeArray<float> TetherLen, EdgeLen, CapR;
             /// <summary>The body's capsules in bind space (an end a buffer) and the surface's radius for each.</summary>
             [ReadOnly] public NativeArray<float3> CapA, CapB;
@@ -666,6 +731,9 @@ namespace FFXU.Runtime.Effects
             /// <summary>Lane B243: the capsules' world ends and radii (with the margin), placed at the start of each step.</summary>
             [NativeDisableParallelForRestriction] public NativeArray<float3> CapWa, CapWb;
             [NativeDisableParallelForRestriction] public NativeArray<float> CapWr;
+            /// <summary>Lane B551: the body's boxes in bind space (centre, unit axes, the surface's half extents) and in world space (with the margin).</summary>
+            [ReadOnly] public NativeArray<float3> BoxC, BoxU, BoxV, BoxW, BoxH;
+            [NativeDisableParallelForRestriction] public NativeArray<float3> BoxWc, BoxWu, BoxWv, BoxWw, BoxWh;
             /// <summary>Lane B241: the surface's atlas texels (its own slots only): both texels of each slot.</summary>
             [NativeDisableParallelForRestriction] public NativeArray<Vector4> Texels;
 
@@ -673,6 +741,13 @@ namespace FFXU.Runtime.Effects
             private float _scale;
 
             private static float3 Mul(float4x4 m, float3 p) => m.c0.xyz * p.x + m.c1.xyz * p.y + m.c2.xyz * p.z + m.c3.xyz;
+            /// <summary>A direction through a matrix, as <c>Matrix4x4.MultiplyVector</c>, then unit length (zero when it has none).</summary>
+            private static float3 Axis(float4x4 m, float3 d)
+            {
+                float3 a = m.c0.xyz * d.x + m.c1.xyz * d.y + m.c2.xyz * d.z;
+                float len = math.length(a);
+                return len > 1e-5f ? a / len : float3.zero;
+            }
             private static bool Fin(float3 p) => math.all(math.isfinite(p));
             private static bool Fin4(float4 p) => math.all(math.isfinite(p));
 
@@ -792,6 +867,17 @@ namespace FFXU.Runtime.Effects
                     CapWb[at] = Mul(m, CapB[at]);
                     CapWr[at] = on ? CapR[at] * _scale + margin : 0f;
                 }
+                for (int c = 0; c < t.BoxCount; c++)
+                {
+                    int at = t.Box + c, bone = BoxBone[at];
+                    bool on = (uint)bone < (uint)t.MatrixCount;
+                    var m = on ? Matrices[t.Matrix + bone] : float4x4.identity;
+                    BoxWc[at] = Mul(m, BoxC[at]);
+                    BoxWu[at] = Axis(m, BoxU[at]);
+                    BoxWv[at] = Axis(m, BoxV[at]);
+                    BoxWw[at] = Axis(m, BoxW[at]);
+                    BoxWh[at] = on ? BoxH[at] * _scale + margin : float3.zero;
+                }
             }
 
             /// <summary>
@@ -910,6 +996,8 @@ namespace FFXU.Runtime.Effects
                 for (int s = 0; s < steps; s++) Integrate(t, 1f / 30f, true);
                 for (int i = 0; i < n; i++) P[o + i] = (Flags[o + i] & 3) == 3 ? Now[o + i] : X[o + i];
                 for (int it = 0; it < 4; it++) { Collide(t); Edges(t); Tether(t, 1f); }
+                // review B534: the first frame after a cut, a warp, a load or a room change is drawn from this
+                if (t.BodyLast != 0) Collide(t);
                 bool allFin = true;
                 for (int i = 0; i < n; i++)
                 {
@@ -967,6 +1055,9 @@ namespace FFXU.Runtime.Effects
                     Edges(t);
                     Tether(t, a);
                     float invH = 1f / h;
+                    Collide(t);   // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
+                    // review B534: kept. Without it the drawn skirt sits up to 0.93 of a radius inside a leg; the speed its
+                    // push gives (depth / h) is a follow-up (the review's notes)
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
@@ -1029,8 +1120,30 @@ namespace FFXU.Runtime.Effects
 
             private void Collide(Task t)
             {
-                if (t.CapCount == 0) return;
+                if (t.CapCount == 0 && t.BoxCount == 0) return;
                 int o = t.Slot;
+                // lane B551: the boxes of the bones that are no tube: a slot inside one goes out through its nearest face
+                for (int c = 0; c < t.BoxCount; c++)
+                {
+                    int at = t.Box + c;
+                    float3 h = BoxWh[at];
+                    if (h.x <= 0f) continue;
+                    float3 centre = BoxWc[at], u = BoxWu[at], v = BoxWv[at], w = BoxWw[at];
+                    float3 ext = math.abs(u) * h.x + math.abs(v) * h.y + math.abs(w) * h.z;
+                    for (int i = 0; i < t.Count; i++)
+                    {
+                        if ((Flags[o + i] & 3) != 1) continue;
+                        float3 d = P[o + i] - centre;
+                        if (math.any(math.abs(d) > ext)) continue;
+                        float x = math.dot(d, u), y = math.dot(d, v), z = math.dot(d, w);
+                        float px = h.x - math.abs(x), py = h.y - math.abs(y), pz = h.z - math.abs(z);
+                        if (px <= 0f || py <= 0f || pz <= 0f) continue;
+                        if (px <= py && px <= pz) x = x >= 0f ? h.x : -h.x;
+                        else if (py <= pz) y = y >= 0f ? h.y : -h.y;
+                        else z = z >= 0f ? h.z : -h.z;
+                        P[o + i] = centre + u * x + v * y + w * z;
+                    }
+                }
                 for (int c = 0; c < t.CapCount; c++)
                 {
                     float rad = CapWr[t.Cap + c];
