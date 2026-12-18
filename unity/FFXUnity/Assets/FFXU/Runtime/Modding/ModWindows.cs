@@ -2331,8 +2331,8 @@ namespace FFXU.Modding
         private bool _padL2Held, _padR2Held;
 
         /// <summary>Test seam: the pad scroll's frame time, where an EditMode test has no frames (null: the game's
-        /// unscaled delta). Read once per scroll, boxed nowhere. Public like the other ForTest seams (they were made
-        /// before this assembly got its InternalsVisibleTo for the EditMode tests).</summary>
+        /// unscaled delta). Read once per scroll, boxed nowhere. Public like the other ForTest seams: this assembly
+        /// has no InternalsVisibleTo for the EditMode tests.</summary>
         public static float? PadScrollFrameForTest;
 
         /// <summary>
