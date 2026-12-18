@@ -614,7 +614,9 @@ The event `lightning` (no arguments) fires on the update where any of those five
 needs no `update` handler: reading `ffxu.state` from one costs garbage on every update, even when nothing changed.
 
 A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
-whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
+whatever the minimap's size setting; with no minimap drawn it keeps the last place the minimap gave (lane B526) and
+takes the top left corner until one was given, or after a room change (lane B547: a remembered place belongs to
+the room it was learned in).
 
 ### The bundled mod: Lightning dodges
 
@@ -2957,7 +2959,7 @@ end)
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
   the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
   and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
-  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to row numbers;
+  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list;
   the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
   chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
   Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old
