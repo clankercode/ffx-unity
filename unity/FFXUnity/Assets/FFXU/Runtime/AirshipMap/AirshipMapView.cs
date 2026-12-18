@@ -457,7 +457,9 @@ namespace FFXU.Runtime.AirshipMap
             {
                 Vector2 pointer = mouse.position.ReadValue();
                 pointer.y = Screen.height - pointer.y;
-                int near = AirshipMapMath.PickNearest(pointer, _screenPts, null, 60f);
+                // Hover only ever highlights a selectable (found) place: picking with no filter showed a hover
+                // state on a greyed pin whose click then did nothing.
+                int near = AirshipMapMath.PickNearest(pointer, _screenPts, _selectable, 60f);
                 int hover = AirshipMapMath.PointerHover(pointer, _lastPointer, _hover, near);
                 _lastPointer = pointer;
                 if (hover != _hover) { _hover = hover; SyncStates(); }
@@ -492,9 +494,9 @@ namespace FFXU.Runtime.AirshipMap
 
                 float extra = behind ? 0f : AirshipMapMath.EdgeFade(px, Screen.width, Screen.height, 60f);
                 bool guarded = _labels[i].State == AirshipLabelState.Active || _labels[i].State == AirshipLabelState.Selected;
+                // Delegate-free overload: the two lambdas this called with allocated per label per frame.
                 if (!behind && AirshipMapMath.AnchorOccluded(_world, cam.transform.position, anchor,
-                        p => AirshipMapMath.WorldToUv(p, GreyboxTerrain.MapSize),
-                        h => h * GreyboxTerrain.HeightScale))
+                        GreyboxTerrain.MapSize, GreyboxTerrain.HeightScale))
                     extra = Mathf.Min(extra, guarded ? 0.6f : _look.OccludedAlpha);
                 if (_labels[i].Crowded) extra = Mathf.Min(extra, _look.CrowdedAlpha);
 

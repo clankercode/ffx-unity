@@ -454,6 +454,28 @@ namespace FFXU.Runtime.AirshipMap
             return false;
         }
 
+        /// <summary>
+        /// The greybox stage's occlusion test (stage-local: <see cref="UvToWorld"/>/<see cref="WorldToUv"/> over
+        /// <paramref name="mapSize"/>, heights scaled by <paramref name="heightScale"/>): the same test as
+        /// <see cref="AnchorOccluded(AirshipMapWorld, Vector3, Vector3, System.Func{Vector3, Vector2}, System.Func{float, float})"/>
+        /// without the two per-frame delegates its callers used to allocate (one per label per frame).
+        /// </summary>
+        public static bool AnchorOccluded(AirshipMapWorld world, Vector3 cameraPos, Vector3 anchor,
+            float mapSize, float heightScale)
+        {
+            if (world == null) return false;
+            const int steps = 16;
+            for (int i = 1; i < steps; i++)
+            {
+                float t = i / (float)steps;
+                Vector3 p = Vector3.Lerp(cameraPos, anchor, t);
+                Vector2 uv = WorldToUv(p, mapSize);
+                if (uv.x < 0f || uv.x > 1f || uv.y < 0f || uv.y > 1f) continue;
+                if (p.y < world.HeightAt(uv.x, uv.y) * heightScale - 1e-3f) return true;
+            }
+            return false;
+        }
+
         /// <summary>Priority for overlap crowding; higher wins. Locked (not found) labels always yield.</summary>
         public static int Priority(AirshipLabelState state, bool found)
         {
