@@ -1044,11 +1044,13 @@ namespace FFXU.Runtime.Effects
             m.SetFloat(TexRenderTargetId, renderTarget ? 1f : 0f);
             // Lane B552: a depth-tested overlay that writes no depth (a lit card laid on a wall or door) is drawn
             // nearer the camera, so that it wins the depth tie with the surface it lies on: sixteen depth-buffer
-            // steps, or a twentieth of a unit when the camera is close (see EffectOverlay).
+            // steps or a twentieth of a unit when the camera is close, the steps share capped at a tenth of a
+            // percent of the distance so the pull stops growing with the distance squared far away (see EffectOverlay).
             m.SetInt("_ZTest", (int)EffectOverlay.TestFor(l)); m.SetInt("_ZWrite", EffectOverlay.WriteFor(l) ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
             m.SetFloat("_OverlayPull", EffectOverlay.PullFor(l));
             m.SetFloat("_OverlayPullScale", EffectOverlay.ScaleFor(l));
             m.SetFloat("_OverlayPullFloor", EffectOverlay.FloorFor(l));
+            m.SetFloat("_OverlayPullCap", EffectOverlay.MaxShareFor(l));
             m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
             m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
         }

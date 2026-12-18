@@ -34,6 +34,17 @@ namespace FFXU.Runtime.Effects
         internal const float Floor = 0.05f;
 
         /// <summary>
+        /// The largest share of its own distance the step term may pull an overlay by. The step term grows with
+        /// the distance squared while the raster noise it has to beat is a fixed handful of steps, so uncapped it
+        /// reaches 12.5% of the distance at the game's 65536 far plane: at that range the card would draw through
+        /// anything within thousands of units in front of it. A tenth of a percent is about three times the door's
+        /// 0.034% at 180 units, where the pull is unchanged, and keeps the far pull at 65 units at the far plane.
+        /// The cap binds on the steps term only (see <see cref="MaxShareFor"/>); the <see cref="Floor"/> is nearer
+        /// than it everywhere the floor dominates, and the dev fixed share passes through it untouched.
+        /// </summary>
+        internal const float MaxShare = 0.001f;
+
+        /// <summary>
         /// Whether a draw with this look is an overlay: it is depth-tested against the scene (not drawn always)
         /// and writes no depth of its own. A draw that writes depth is a surface of its own, and a draw that is
         /// not depth-tested is not in a tie with anything.
@@ -65,6 +76,10 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static float FloorFor(EffectDrawView.Look look) =>
             IsOverlay(look) && Mode != "off" && PullFor(look) == 0f ? Floor : 0f;
+
+        /// <summary>The share cap for the step term (<see cref="MaxShare"/>), zero exactly when the steps are.</summary>
+        internal static float MaxShareFor(EffectDrawView.Look look) =>
+            IsOverlay(look) && Mode != "off" && PullFor(look) == 0f ? MaxShare : 0f;
 
         /// <summary>
         /// Dev builds only, for before/after stills: <c>--fx-overlay-pull=off</c> draws the overlays where the
