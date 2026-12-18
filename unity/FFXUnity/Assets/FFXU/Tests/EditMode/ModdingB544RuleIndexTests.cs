@@ -151,6 +151,8 @@ namespace FFXU.Tests
             Assert.That(B544Field(done, "turns"), Is.EqualTo("1440"), "120 profiles of 12 turns, edited between them");
             int Kind(string name) => int.Parse(B544Field(done, name));
             Assert.That(Kind("unindexed"), Is.EqualTo(0), "the compared table was announced before every turn");
+            Assert.That(Kind("serial"), Is.GreaterThanOrEqualTo(100), "the profile's text was compared, as the joins wrote it and as string.format writes it");
+            Assert.That(Kind("serial_bad"), Is.EqualTo(0), string.Join("\n", lines.Where(l => l.Contains("SERIAL "))));
             Assert.That(Kind("indexed"), Is.GreaterThan(0), "turns with every rule of the profile written down");
             Assert.That(Kind("scanbuild"), Is.GreaterThan(0), "turns with some of them written down");
             Assert.That(Kind("stopped"), Is.GreaterThan(0), "some walks were stopped at their first ask");
@@ -249,7 +251,7 @@ namespace FFXU.Tests
             SabSettle(host); // the row's click draws the editor again, a slice a resume
             editor = B544Window(host, "editor");
             Assert.That(editor.Items[ItemIndex(editor, "f-character")].Text, Is.EqualTo("Character: kimahri"), "the first rule is selected");
-            host.Click(editor, ItemIndex(editor, "f-character"));
+            B544Click(host, editor, ItemIndex(editor, "f-character"), 0, "a rule's character is changed on 119 rules");
             SabSettle(host);
             var modNow = host.Find(Sab);
             string saved = B544RuleLines(host, "b544", l => l.Length > 0 && l[0].Contains("| wakka ")).FirstOrDefault() ?? "(no file)";
@@ -280,7 +282,7 @@ namespace FFXU.Tests
             // the rule is turned off from the battle panel's quick list: announced, and asked live by the next walk
             var panel = B544Window(host, "panel");
             Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
-            host.Click(panel, SabQuickList(), 1);
+            B544Click(host, panel, SabQuickList(), 1, "a rule is turned off from the quick list on 119 rules");
             SabSettle(host);
             Assert.That(B544RuleLines(host, "b544", l => l.Length > 0 && l[0].StartsWith("off ", StringComparison.Ordinal)).FirstOrDefault(),
                 Does.StartWith("off "), "the first rule is off");
@@ -292,13 +294,13 @@ namespace FFXU.Tests
             // turned on again, then moved down: wherever it stands, it is Wakka's, and nobody else's
             panel = B544Window(host, "panel");
             Assert.That(SabQuickList(), Is.GreaterThanOrEqualTo(0), "the panel lists its quick rules");
-            host.Click(panel, SabQuickList(), 1);
+            B544Click(host, panel, SabQuickList(), 1, "a rule is turned on from the quick list on 119 rules");
             SabSettle(host);
             editor = B544Window(host, "editor");
             host.Click(editor, ItemIndex(editor, "rules"), 1);
             SabSettle(host);
             editor = B544Window(host, "editor");
-            host.Click(editor, ItemIndex(editor, "r-down"));
+            B544Click(host, editor, ItemIndex(editor, "r-down"), 0, "a rule is moved down on 119 rules");
             SabSettle(host);
             string[] on = B544RuleLines(host, "b544", l => l.Length == 119 && l[1].Contains("| wakka "))
                 .Where(l => l.StartsWith("on ", StringComparison.Ordinal)).ToArray();
@@ -314,6 +316,30 @@ namespace FFXU.Tests
             Assert.That(host.Find(Sab).Running, Is.True);
             Assert.That(host.Find(Sab).StoppedForBudget, Is.False);
             Assert.That(SabErrors(), Is.Empty);
+        }
+
+        /// <summary>Clicks, and holds the click to less work than <see cref="ModBudget.FreeSteps"/>: a call under that is
+        /// never stopped for its time, however loaded the machine is, and a call over it is held to its 4 ms. A click
+        /// that changes one rule of a long profile saves the whole profile in the click (lane B544: on 119 rules the
+        /// save was at that edge, and the host stopped the mod for it on a loaded machine).</summary>
+        private long B544Click(ModHost host, ModWindow w, int index, int row, string what)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            host.Click(w, index, row);
+            watch.Stop();
+            var mod = host.Find(Sab);
+            var budget = mod.GetType().GetField("Budget", System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.GetValue(mod) as ModBudget;
+            Assert.That(budget, Is.Not.Null, "the mod's budget, for the click's work");
+            Assert.That(mod.Running, Is.True, what + ": the mod runs on (the click did " + budget.Steps + " steps in "
+                + watch.Elapsed.TotalMilliseconds.ToString("0.00") + " ms; error " + mod.Error + "; toasts "
+                + string.Join(" | ", SabToasts()) + "; errors " + SabErrors() + ")");
+            Assert.That(budget.Steps, Is.GreaterThan(0).And.LessThan(ModBudget.FreeSteps), what + ": the click did "
+                + budget.Steps + " steps; a call of " + ModBudget.FreeSteps + " steps or more is held to its "
+                + budget.BudgetMs.ToString("0.##") + " ms, and a loaded machine takes it over, which stops the mod");
+            TestContext.Out.WriteLine(what + ": " + budget.Steps + " steps, " + watch.Elapsed.TotalMilliseconds.ToString("0.00")
+                + " ms in the click (the free step count is " + ModBudget.FreeSteps + ")");
+            return budget.Steps;
         }
 
         /// <summary>The profile <paramref name="profile"/>'s rule lines (those that start "on " or "off "; its file
@@ -658,6 +684,33 @@ local function pause_stop()
   return false
 end
 
+-- The profile's text as the joins wrote it before lane B544 gave a rule's line to string.format (a pad a column
+-- was most of the work a click that changes a rule does before the host holds the call to its time): the same
+-- text, compared here on every random profile of up to 40 rules and on cases a file or a hand-made rule can hold.
+local OLD_SPACES = string.rep(' ', 40)
+local function old_pad(v, n)
+  v = tostring(v)
+  if #v < n then return v .. OLD_SPACES:sub(1, n - #v) end
+  return v
+end
+
+local function old_serialize(name, rules)
+  local out = {
+    '# Smarter Autobattle profile: ' .. tostring(name or 'custom'),
+    '# Format: [on|off] <id> | <character> | <when> | <action> | <target>',
+  }
+  for i = 1, #rules do
+    local r = rules[i]
+    out[#out + 1] = (r.enabled and 'on ' or 'off ')
+      .. old_pad(r.id or ('rule_' .. i), 15) .. ' | '
+      .. old_pad(r.character or 'any', 5) .. ' | '
+      .. old_pad(r.when or 'always', 35) .. ' | '
+      .. old_pad(r.action or 'fallback', 11) .. ' | '
+      .. tostring(r.target or 'default')
+  end
+  return table.concat(out, '\n') .. '\n'
+end
+
 local function run()
   local bad = check_characters() + check_chest() + check_positions()
   Rules.DECIDE_A_SLICE = 3 -- the scan of a 130-rule profile must stay in slices a resume can pay for
@@ -665,12 +718,34 @@ local function run()
   local total, stopped, early, unindexed, complete, scanbuild = 0, 0, 0, 0, 0, 0 -- complete: a turn on a ready index
   local defends, commands, swaps, fallbacks, with_skips, chests = 0, 0, 0, 0, 0, 0
   local scan_pauses, index_pauses = 0, 0
+  local serial, serial_bad = 0, 0
+  local function same_text(name, rules, where)
+    serial = serial + 1
+    local was, is = old_serialize(name, rules), Rules.serialize_profile(name, rules)
+    if was == is then return end
+    serial_bad = serial_bad + 1
+    complain('SERIAL ' .. where .. ': the joins wrote [' .. was .. '] where string.format writes [' .. is .. ']')
+  end
+  local cases = {
+    { id = 7, character = 1, when = 'always', action = 'defend', target = 3, enabled = true },
+    { id = 2.5, character = 'any', when = '', action = 'cmd:Dark Attack', target = false, enabled = false },
+    { id = string.rep('x', 40), character = string.rep('w', 6), when = string.rep('t', 36), enabled = true },
+    { id = -1, character = 1e15, when = 'turn >= 2', action = 'fallback', target = 1e21 },
+    {},
+    { id = '', character = 'tidus', when = 'always', action = 'cmd:Attack', target = 'first' },
+  }
+  same_text(nil, cases, 'a hand-made profile with numbers, empty and long fields, and a rule with nothing')
+  same_text('b544', cases, 'the same profile under a name')
   for p = 1, profiles do
     local size = rnd(10) < 6 and rnd(25) or (rnd(10) < 7 and 25 + rnd(36) or 100 + rnd(31))
     local scan = {}
     for i = 1, size do
       scan[i] = gen_rule(i, size)
       if i % 10 == 0 then ffxu.yield() end -- a profile is written ten rules a resume: no resume grows with it
+    end
+    if size <= 40 then
+      same_text(p, scan, 'profile ' .. p .. ' (' .. size .. ' rules) as made')
+      same_text(nil, scan, 'profile ' .. p .. ' without a name')
     end
     local indexed = copy_rules(scan)
     Rules.reindex(indexed)
@@ -684,6 +759,7 @@ local function run()
         -- half the turns: a turn that fell through to the end ran after the change, so the index is ready
         if rnd(2) == 0 then full_walk(indexed) last = last .. '+end' end
       end
+      if size <= 40 then same_text(p, scan, 'profile ' .. p .. ' after ' .. last) end
       ffxu.yield() -- the set-up and the first slice of a decide are a resume of their own
       local b = gen_battle()
       local ab = { actor = unmark(pick(ACTORS)), actor_str = 15 + rnd(30), actor_mag = 10 + rnd(25),
@@ -749,8 +825,9 @@ local function run()
   Rules.DECIDE_A_SLICE = SLICE
   local line = 'DONE profiles=%d turns=%d mismatches=%d stopped=%d early=%d unindexed=%d indexed=%d scanbuild=%d'
     .. ' defends=%d commands=%d swaps=%d fallbacks=%d with_skips=%d chest=%d scan_pauses=%d index_pauses=%d'
+    .. ' serial=%d serial_bad=%d'
   say(string.format(line, profiles, total, bad, stopped, early, unindexed, complete, scanbuild,
-    defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses))
+    defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses, serial, serial_bad))
 end
 
 -- 119 rules as the editor writes them: seven members and the any ones in turn; the last one always takes the turn.
