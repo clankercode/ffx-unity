@@ -16,6 +16,31 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
+Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
+memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
+(ecc21c720 a battle arena is not a room change; bd3003081 a failed field-list read waits 2 s, not every frame);
+614/616/0/2, revert check fails exactly the 4 new tests. Batch 208 POSTLAND OK. Follow-ups: (a) item-5 still not
+taken: needs a self-test step that asks Free in the field once the battle is on its way, then shoots the bar
+(`BattleFreeCameraSelfTest` has the in-battle shots); (b) F2's native failure path has no live check; (c) nits:
+`EncounterMapTracker.Reset()` test-only, `Step` counts a null game as asked, `MapPrefetch` keeps its own lookup, a
+redundant `[SetUp]` in BattleCamerasTests, one 162-character line in docs/modding.md.
+
+## B542 auron-menu-arm: LANDED 8729fc4f1 (lane 0047dbc99)
+Menu figures hide parts by the pose set they play (battle idle shows Auron's free arm, field idle the tucked arm);
+the game swaps only Auron's arm pair by motion set. Opus-high lane, Opus-medium review: land with follow-ups, no fixes;
+207/207, old rule fails 3/13 MenuFigure tests; StateView3D change only in the reserve-portrait branch. Batch 206
+POSTLAND OK. Follow-ups: (a) a reserve portrait's first frame cuts parts before its idle clip is known (not drawn
+until its first pose, so likely unseen); (b) a live battle run with Auron in reserve on his battle idle.
+
+## B540 ui-fixes-7: LANDED a19996693 (lane 46485d79d)
+Slider handle centred on the track with the fill ending at it (all eight sliders one style); the Sphere Grid dock is
+laid out from the footer's measured height. MiniMax-M4 trial lane, muse-ember review: land with follow-ups, 2 fixes
+(source scan catches qualified Slider constructions; footer reserve resets on close and the dock min is clamped).
+432/433 (1 skip), live slider + grid-stats PASS on x-boss. Batch 207 POSTLAND OK. Follow-ups: (a) a census against
+the game's own longest node strings if a node is ever taller than the stand-ins; (b) the footer's fixed strings
+("Unlocked by", hints) are English-only.
+
 ## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
 Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
 (learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
