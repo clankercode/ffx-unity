@@ -4,6 +4,7 @@ local Rules = require("lib.rules")
 local Logger = require("lib.logger")
 local Ui = require("lib.ui")
 local Editor = require("lib.editor")
+local Autorun = require("lib.autorun") -- lane B524: the field "Auto-run Until" window (API 51)
 
 local BUNDLED_PROFILES = { "default", "steal-first", "boss-safe", "plain" }
 
@@ -44,6 +45,7 @@ local app = {
 app.logger = Logger.new(app.store)
 app.ui = Ui.new(app)
 app.editor = Editor.new(app)
+app.autorun = Autorun.new(app)
 
 local function profile_path(name)
   return "profiles/" .. name .. ".txt"
@@ -847,3 +849,4 @@ end)
 seed_bundled_profiles()
 app:load_profile(app.profile_name, { sync = true })
 sync_takeover()
+app.autorun:wire() -- lane B524: field window + run stops (its own handlers)

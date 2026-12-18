@@ -613,7 +613,9 @@ The event `lightning` (no arguments) fires on the update where any of those five
 needs no `update` handler: reading `ffxu.state` from one costs garbage on every update, even when nothing changed.
 
 A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
-whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
+whatever the minimap's size setting; with no minimap drawn it keeps the last place the minimap gave (lane B526) and
+takes the top left corner until one was given, or after a room change (lane B547: a remembered place belongs to
+the room it was learned in).
 
 ### The bundled mod: Lightning dodges
 
@@ -2860,6 +2862,55 @@ window's `[×]` turns its setting off (`close_setting`); its size is saved with 
 start (the host migrates the setting; the player's own arena-helper choice wins, and capture-helper's dead
 `window` key is dropped from its file so the migration runs at most once).
 
+## API version 51
+
+`api = 51` in `mod.toml` (lane B524, auto-run-until). Everything in API 1 to 50 stays; a mod at `api = 50` or lower sees
+none of the API 51 additions.
+
+### `ffxu.loop`: a field circle one mod drives
+
+One mod at a time may ask the host to run the leader around a small circle in the field, on the room's walk mesh. The
+host owns the single run (which mod, which radius) and its gates; the driver plans a ring of waypoints that stays on
+open floor and clear of every exit, and steers the leader around it. The mod decides when to stop for its own reasons
+(a condition it watches, a setting the player turned off); the host ends the run when the field itself makes it
+impossible.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
+| `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
+| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
+| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
+
+A battle **pauses** a run (the ring is kept; steering resumes after it). Losing player control also pauses it — a
+trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
+about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
+when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk
+keeps the feet until it finishes, then the circle resumes. Stopping the owning mod releases its run silently (no
+event: the mod is going away). Events are queued and delivered outside any mod call — once a frame from the host tick,
+or at the end of a load — so a start or stop from inside a handler never resets that handler's budget.
+
+```lua
+-- run in circles until the region is fully captured
+ffxu.on('captures_changed', function()
+  local r, a = ffxu.state.arena_region, ffxu.state.arena
+  if ffxu.loop.state().running and r.known and a.known then
+    local max, all = a.max or 10, #r.fiends > 0
+    for _, f in ipairs(r.fiends) do if (a.captures[f.row + 1] or 0) < max then all = false end end
+    if all then ffxu.loop.stop() end
+  end
+end)
+local ok, why = ffxu.loop.start()
+if not ok then ffxu.ui.toast("Auto-run Until: " .. why) end
+```
+
+### The bundled mod: Smarter Autobattle's Auto-run Until
+
+With auto-battle on in the field, Smarter Autobattle shows a small draggable *Auto-run Until* window: state and region
+rows, a Start/Stop button, and the stop condition — *None* (run forever) or *Captured all in this region* (every
+capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
+checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
+idle rule stands): the host drives the walking, and the mod hears only events.
 
 ## Live reload
 
@@ -2911,7 +2962,7 @@ end)
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
   the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
   and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
-  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to row numbers;
+  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list;
   the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
   chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
   Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old

@@ -92,6 +92,38 @@ namespace FFXU.Runtime
         internal static ulong MenuDefault(string gameModel) =>
             string.Equals(gameModel, "c003", StringComparison.OrdinalIgnoreCase) ? 1UL << 1 : 0UL;
 
+        /// <summary>
+        /// Lane B542: the models of a character that go with its pose set rather than with its state: Auron's two right arms,
+        /// model 1 (the free arm in the sleeve, posed by his battle motions) and model 2 (the arm tucked in his coat, posed by
+        /// his field motions). The game swaps them as a pair (<c>Atel_SetChrAltParts</c>: one hidden, the other shown) and
+        /// the menus' <c>TkCh_Allocate</c> takes the field's pair. Only one of them looks right on a given pose: the free arm
+        /// on a field pose, or the tucked one on a battle pose, is an empty sleeve beside a stiff hand.
+        /// </summary>
+        internal static ulong PoseParts(string gameModel) =>
+            string.Equals(gameModel, "c003", StringComparison.OrdinalIgnoreCase) ? (1UL << 1) | (1UL << 2) : 0UL;
+
+        /// <summary>
+        /// Lane B542: of <see cref="PoseParts"/>, those the game hides on the character in a battle: Auron hides model 2 and
+        /// shows model 1 (logged by <c>--selftest-pose</c> in a battle: c003 on motion 0x31001, <c>hidden models 2</c>; in the
+        /// field on 0x31064, <c>hidden models 1</c>). Every other party model hides none of its models in either.
+        /// </summary>
+        internal static ulong BattleDefault(string gameModel) =>
+            string.Equals(gameModel, "c003", StringComparison.OrdinalIgnoreCase) ? 1UL << 2 : 0UL;
+
+        /// <summary>
+        /// Lane B542: <paramref name="game"/> (the hidden models of the character as the game has it) for a figure on a pose
+        /// of <paramref name="battlePose"/>'s set: its pose-set parts (<see cref="PoseParts"/>) as the game has them in a
+        /// battle (<see cref="BattleDefault"/>) or in the field and its menus (<see cref="MenuDefault"/>), the rest as they
+        /// are. Null (no pose of either set: the rest pose) keeps <paramref name="game"/>.
+        /// </summary>
+        internal static ulong ForPose(ulong game, string gameModel, bool? battlePose)
+        {
+            ulong pose = PoseParts(gameModel);
+            if (pose == 0UL || battlePose == null) return game;
+            ulong set = battlePose.Value ? BattleDefault(gameModel) : MenuDefault(gameModel) & pose;
+            return (game & ~pose) | set;
+        }
+
         /// <summary>For the checks: the hidden models of a mask as a list ("2 5").</summary>
         internal static string Describe(ulong mask)
         {
