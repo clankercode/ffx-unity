@@ -30,6 +30,7 @@ namespace FFXU.Modding
 
         private string _folder = "", _bundled = "", _shotsDir = "";
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private SelfTestInput _input;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -44,7 +45,7 @@ namespace FFXU.Modding
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "selftest-save-editor-attributes-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing the mod copies: " + e.Message);
                 return;
@@ -80,13 +81,21 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("SaveEditorAttributes");
             // developer saves only: the steps need one loaded at boot
             if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N: the steps run on a developer save"); return; }
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 240), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -108,7 +117,9 @@ namespace FFXU.Modding
             var lua = mods.Host;
             Log($"field ready: map={host.View.Current.World.Map} level={host.View.Current.World.Level}");
 
-            var s0 = Stats(host, Chr);
+            JObject s0 = null;
+            yield return SaveEditorRead.Reading(host, "stats:" + Chr, 3.0, json => s0 = json);
+            if (s0 == null) { Finish(false, "the stats of character " + Chr + " did not read"); yield break; }
             int str0 = (int?)s0["base_strength"] ?? -1, strMin = (int?)s0["min_strength"] ?? -1;
             int hp0 = (int?)s0["hp"] ?? -1, hpMax0 = (int?)s0["max_hp"] ?? -1;
             int mhp0 = (int?)s0["base_max_hp"] ?? -1, mhpLimit = (int?)s0["limit_max_hp"] ?? -1;
@@ -118,7 +129,9 @@ namespace FFXU.Modding
                     + $" base max HP {mhp0} worn {hpMax0} of {mhpLimit})");
                 yield break;
             }
-            var ab0 = Abilities(host, Chr);
+            JObject ab0 = null;
+            yield return SaveEditorRead.Reading(host, "abilities:" + Chr, 3.0, json => ab0 = json);
+            if (ab0 == null) { Finish(false, "the abilities of character " + Chr + " did not read"); yield break; }
             // An ability of Tidus's pages that is his to learn, and to let go again once learned: not learned, not one
             // he starts with and not one the sphere grid teaches (those stay: the game adds them back at every load),
             // on a page where another one is learned (the last one on a page stays). Since lane B490 a developer save
@@ -128,11 +141,11 @@ namespace FFXU.Modding
             // the match (the first live run of this step read the last row of the last page for an ability on page 1).
             int forgetCmd = -1, forgetTab = 0, forgetRow = 0;
             int pageNo = 0, rowNo = 0;
-            foreach (var tab in ab0["tabs"])
+            foreach (var tab in ab0["tabs"] ?? SaveEditorRead.None)
             {
                 pageNo++;
                 rowNo = 0;
-                foreach (var a in tab["abilities"])
+                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
                 {
                     rowNo++;
                     if (forgetCmd < 0 && (bool?)a["learned"] == false && (bool?)a["starting"] == false
@@ -410,9 +423,8 @@ namespace FFXU.Modding
 
         private static JObject Abilities(GameHost host, int chr) => Read(host, "abilities:" + chr.ToString(CultureInfo.InvariantCulture));
 
-        /// <summary>A save-editor section as JSON, or an empty object with no game.</summary>
-        private static JObject Read(GameHost host, string section) =>
-            host.Game.SaveEditorState(section, out string json) && !string.IsNullOrEmpty(json) ? JObject.Parse(json) : new JObject();
+        /// <summary>A save-editor section as JSON: empty while the read is not yet (<see cref="SaveEditorRead"/>; a FAIL line says why).</summary>
+        private static JObject Read(GameHost host, string section) => SaveEditorRead.Section(host, section) ?? new JObject();
 
         private static int Base(GameHost host, string stat) => (int?)Stats(host, Chr)["base_" + stat] ?? -1;
 
@@ -425,8 +437,8 @@ namespace FFXU.Modding
 
         private static bool? Learned(GameHost host, int cmd)
         {
-            foreach (var tab in Abilities(host, Chr)["tabs"])
-                foreach (var a in tab["abilities"])
+            foreach (var tab in Abilities(host, Chr)["tabs"] ?? SaveEditorRead.None)
+                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
                     if ((int?)a["cmd"] == cmd) return (bool?)a["learned"];
             return null;
         }
@@ -443,8 +455,8 @@ namespace FFXU.Modding
 
         private static JToken RowOf(GameHost host, int cmd)
         {
-            foreach (var tab in Abilities(host, Chr)["tabs"])
-                foreach (var a in tab["abilities"])
+            foreach (var tab in Abilities(host, Chr)["tabs"] ?? SaveEditorRead.None)
+                foreach (var a in tab["abilities"] ?? SaveEditorRead.None)
                     if ((int?)a["cmd"] == cmd) return a;
             return null;
         }
@@ -564,6 +576,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest save-editor-attributes: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);

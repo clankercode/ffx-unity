@@ -29,6 +29,7 @@ namespace FFXU.Modding
 
         private string _folder = "", _bundled = "", _shotsDir = "";
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private SelfTestInput _input;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -43,7 +44,7 @@ namespace FFXU.Modding
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "save-editor-lists-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing the mod copies: " + e.Message);
                 return;
@@ -82,11 +83,19 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("SaveEditorLists");
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 240), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -109,15 +118,17 @@ namespace FFXU.Modding
             var lua = mods.Host;
             Log($"field ready: map={host.View.Current.World.Map} level={host.View.Current.World.Level}");
 
-            var items0 = Read(host, "items");
+            JObject items0 = null;
+            yield return SaveEditorRead.Reading(host, "items", 3.0, json => items0 = json);
+            if (items0 == null) { Finish(false, "the items did not read"); yield break; }
             JToken heldItem = null;
-            foreach (var h in items0["held"])
+            foreach (var h in items0["held"] ?? SaveEditorRead.None)
             {
                 int count = (int?)h["count"] ?? 0;
                 if (count >= 1 && count < 98) { heldItem = h; break; }
             }
             int missingId = -1;
-            foreach (var id in items0["ids"])
+            foreach (var id in items0["ids"] ?? SaveEditorRead.None)
             {
                 if (!InBag(items0, (int)id)) { missingId = (int)id; break; }
             }
@@ -169,7 +180,8 @@ namespace FFXU.Modding
             yield return WaitFrames(8);
             yield return Shot("03-items-window");
             int tabIdx = KindIndex(win, ModItemKind.Tabs, 0), listIdx = KindIndex(win, ModItemKind.Cards, 0), stepIdx = KindIndex(win, ModItemKind.Tabs, 1);
-            int all = ((JArray)Read(host, "items")["ids"]).Count;
+            var allIds = Read(host, "items")["ids"] as JArray; // none while the read is not yet
+            int all = allIds != null ? allIds.Count : -1;
             int cards = win.Items[listIdx].Cards.Count;
             Log($"items window: {cards} cards ({all} ids), tabs={win.Items[tabIdx].Tabs.Count}, steps={win.Items[stepIdx].Tabs.Count}");
             if (cards != all || all != 112 || win.Items[tabIdx].Tabs.Count != 3 || win.Items[stepIdx].Tabs.Count != 6)
@@ -211,10 +223,12 @@ namespace FFXU.Modding
             lua.ClickTab(win, tabIdx, "key_items");
             yield return WaitTab(win, tabIdx, 1);
             yield return Shot("06-key-items");
-            var keys = Read(host, "key_items");
+            JObject keys = null;
+            yield return SaveEditorRead.Reading(host, "key_items", 3.0, json => keys = json);
+            if (keys == null) { Finish(false, "the key items did not read"); yield break; }
             int storyId = -1, plainId = -1;
             bool storyHeld0 = false;
-            foreach (var k in keys["items"])
+            foreach (var k in keys["items"] ?? SaveEditorRead.None)
             {
                 int id = (int)k["id"];
                 if (IsPrimer(id) || string.IsNullOrEmpty(mods.ItemName((uint)id))) continue;
@@ -275,15 +289,17 @@ namespace FFXU.Modding
             if (helper == null) { Finish(false, "the Primer Helper window did not open: " + helperError); yield break; }
             yield return WaitFrames(8);
             int known0 = HelperCount(helper.Title);
-            var primers = Read(host, "primers");
+            JObject primers = null;
+            yield return SaveEditorRead.Reading(host, "primers", 3.0, json => primers = json);
+            if (primers == null) { Finish(false, "the primers did not read"); yield break; }
             int primerN = -1;
             bool learn = true;
-            foreach (var p in primers["primers"])
+            foreach (var p in primers["primers"] ?? SaveEditorRead.None)
                 if ((bool?)p["known"] != true) { primerN = (int)p["n"]; break; }
             if (primerN < 0)
             {
                 learn = false;
-                foreach (var p in primers["primers"])
+                foreach (var p in primers["primers"] ?? SaveEditorRead.None)
                     if ((bool?)p["known"] == true) { primerN = (int)p["n"]; break; }
             }
             if (primerN < 1 || primerN > win.Items[listIdx].Cards.Count || known0 < 0)
@@ -316,7 +332,9 @@ namespace FFXU.Modding
             yield return Wait(() => !Free(host, ui), 10.0);
             yield return WaitFieldReady(host, deadline);
             if (_done) yield break;
-            var itemsEnd = Read(host, "items");
+            JObject itemsEnd = null;
+            yield return SaveEditorRead.Reading(host, "items", 5.0, json => itemsEnd = json);
+            if (itemsEnd == null) { Finish(false, "the items did not read after save+reload"); yield break; }
             int countEnd = CountOf(itemsEnd, heldId), missingEnd = CountOf(itemsEnd, missingId);
             bool? plainEnd = KeyHeld(host, plainId), storyEnd = KeyHeld(host, storyId), primerEnd = PrimersKnown(host, primerN);
             Log($"after save+reload: item 0x{heldId:x4} x{countEnd} (was x{heldBefore}), 0x{missingId:x4} x{missingEnd},"
@@ -332,20 +350,19 @@ namespace FFXU.Modding
 
         private static bool IsPrimer(int id) => id >= PrimerFirst && id <= PrimerLast;
 
-        /// <summary>A save-editor section as JSON, or an empty object with no game.</summary>
-        private static JObject Read(GameHost host, string section) =>
-            host.Game.SaveEditorState(section, out string json) && !string.IsNullOrEmpty(json) ? JObject.Parse(json) : new JObject();
+        /// <summary>A save-editor section as JSON: empty while the read is not yet (<see cref="SaveEditorRead"/>; a FAIL line says why).</summary>
+        private static JObject Read(GameHost host, string section) => SaveEditorRead.Section(host, section) ?? new JObject();
 
         private static int CountOf(JObject items, int id)
         {
-            foreach (var h in items["held"])
+            foreach (var h in items["held"] ?? SaveEditorRead.None)
                 if ((int?)h["item"] == id) return (int?)h["count"] ?? 0;
             return 0;
         }
 
         private static bool InBag(JObject items, int id)
         {
-            foreach (var h in items["held"])
+            foreach (var h in items["held"] ?? SaveEditorRead.None)
                 if ((int?)h["item"] == id) return true;
             return false;
         }
@@ -354,12 +371,12 @@ namespace FFXU.Modding
         private static int RowOfItem(JObject items, int id)
         {
             int n = 0;
-            foreach (var h in items["held"])
+            foreach (var h in items["held"] ?? SaveEditorRead.None)
             {
                 n++;
                 if ((int?)h["item"] == id) return n;
             }
-            foreach (var t in items["ids"])
+            foreach (var t in items["ids"] ?? SaveEditorRead.None)
             {
                 if (InBag(items, (int)t)) continue;
                 n++;
@@ -370,7 +387,7 @@ namespace FFXU.Modding
 
         private static bool? KeyHeld(GameHost host, int id)
         {
-            foreach (var k in Read(host, "key_items")["items"])
+            foreach (var k in Read(host, "key_items")["items"] ?? SaveEditorRead.None)
                 if ((int?)k["id"] == id) return (bool?)k["held"];
             return null;
         }
@@ -379,7 +396,7 @@ namespace FFXU.Modding
         private static int RowOfKey(ModRuntime mods, JObject keys, int id)
         {
             int n = 0;
-            foreach (var k in keys["items"])
+            foreach (var k in keys["items"] ?? SaveEditorRead.None)
             {
                 int value = (int)k["id"];
                 if (IsPrimer(value) || string.IsNullOrEmpty(mods.ItemName((uint)value))) continue;
@@ -391,7 +408,7 @@ namespace FFXU.Modding
 
         private static bool? PrimersKnown(GameHost host, int n)
         {
-            foreach (var p in Read(host, "primers")["primers"])
+            foreach (var p in Read(host, "primers")["primers"] ?? SaveEditorRead.None)
                 if ((int?)p["n"] == n) return (bool?)p["known"];
             return null;
         }
@@ -504,6 +521,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest save-editor-lists: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);

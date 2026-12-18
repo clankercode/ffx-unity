@@ -2,7 +2,6 @@
 #nullable enable
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace FFXU.Interop
 {
@@ -18,28 +17,23 @@ namespace FFXU.Interop
         private static extern int ffxu_save_editor_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
 
         /// <summary>
-        /// Read-only JSON query of a save-editor section (<c>"party"</c>, <c>"omega"</c>, ...).
-        /// Returns false when no game is loaded or the section is unavailable.
+        /// Read-only JSON query of a save-editor section (<c>"party"</c>, <c>"abilities:0"</c>, ...). Returns false when no
+        /// game is loaded or the section is unknown; <see cref="LastStateRead"/> then says which.
         /// </summary>
         public bool SaveEditorState(string section, out string json)
         {
             json = "";
-            if (_game == IntPtr.Zero || string.IsNullOrEmpty(section)) return false;
-            byte[] buffer = new byte[4096];
-            try
+            if (_game == IntPtr.Zero || string.IsNullOrEmpty(section))
             {
-                int n = ffxu_save_editor_state(_game, section, buffer, (uint)buffer.Length);
-                if (n < 0) return false;
-                if (n >= buffer.Length)
-                {
-                    buffer = new byte[n + 1];
-                    n = ffxu_save_editor_state(_game, section, buffer, (uint)buffer.Length);
-                    if (n < 0 || n >= buffer.Length) return false;
-                }
-                json = Encoding.UTF8.GetString(buffer, 0, n);
-                return true;
+                LastStateRead = "save editor '" + section + "': no game";
+                return false;
             }
-            catch (EntryPointNotFoundException) { return false; }
+            try { return TryReadText("save editor", section, (b, n) => ffxu_save_editor_state(_game, section, b, n), 16384, out json); }
+            catch (EntryPointNotFoundException)
+            {
+                LastStateRead = "save editor '" + section + "': the native library has no such reader";
+                return false;
+            }
         }
 
         /// <summary>

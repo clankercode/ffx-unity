@@ -34,6 +34,7 @@ namespace FFXU.Modding
         private bool _classic; // --save-editor-gear-look=classic: the whole run in the Classic look
         private string _prefix = ""; // shot filename prefix: "cla-" in the Classic look
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private SelfTestInput _input;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -50,7 +51,7 @@ namespace FFXU.Modding
             test._classic = GameSettings.Arg("save-editor-gear-look") == "classic";
             test._prefix = test._classic ? "cla-" : "";
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing the mod copies: " + e.Message);
                 return;
@@ -86,13 +87,21 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("SaveEditorGear");
             // developer saves only: the steps need one loaded at boot
             if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N: the steps run on a developer save"); return; }
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 420), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -117,21 +126,25 @@ namespace FFXU.Modding
                 Log($"look switched to {LiveLook.Label} for this run (--save-editor-gear-look=classic)");
             }
 
-            var gear0 = Gear(host);
+            JObject gear0 = null;
+            yield return SaveEditorRead.Reading(host, "gear", 3.0, json => gear0 = json);
+            if (gear0 == null) { Finish(false, "the gear did not read"); yield break; }
             JObject weapon = EquippedWeapon(gear0);
             if (weapon == null)
             { Finish(false, $"no weapon worn by character {Chr}: {gear0["used"]} pieces in use"); yield break; }
             int slot = (int)weapon["slot"], slots0 = (int)weapon["slots"], used0 = (int)weapon["used"];
             long record0 = (long)weapon["name_record"];
             var worn = new List<int>();
-            foreach (var a in weapon["abilities"])
+            foreach (var a in weapon["abilities"] ?? SaveEditorRead.None)
                 if (a.Type == JTokenType.Integer && !Empty((int)a)) worn.Add((int)a);
             string weaponName = WeaponName(host, record0, slot);
             Log($"gear before: {gear0["used"]} of {gear0["capacity"]} slots in use; Tidus's weapon is slot {slot}"
                 + $" '{weaponName}' (record {record0}), {used0}/{slots0} ability slots used:"
                 + Names(mods, worn));
 
-            var s0 = Stats(host, Chr);
+            JObject s0 = null;
+            yield return SaveEditorRead.Reading(host, "stats:" + Chr, 3.0, json => s0 = json);
+            if (s0 == null) { Finish(false, "the stats of character " + Chr + " did not read"); yield break; }
             int str0 = (int?)s0["strength"] ?? -1, max0 = (int?)s0["max_hp"] ?? -1, hp0 = (int?)s0["hp"] ?? -1;
             Log($"Tidus before: HP {hp0}/{max0}, Strength (with gear) {str0}");
             if (str0 < 0 || max0 < 0 || hp0 < 1)
@@ -376,14 +389,13 @@ namespace FFXU.Modding
 
         // ---- reads and lookups ----------------------------------------------------------------------------------------------------
 
-        /// <summary>The save editor's gear section as JSON, or an empty object with no game.</summary>
+        /// <summary>The save editor's gear section as JSON: empty while the read is not yet.</summary>
         private static JObject Gear(GameHost host) => Read(host, "gear");
 
         private static JObject Stats(GameHost host, int chr) => Read(host, "stats:" + chr.ToString(CultureInfo.InvariantCulture));
 
-        /// <summary>A save-editor section as JSON, or an empty object with no game.</summary>
-        private static JObject Read(GameHost host, string section) =>
-            host.Game.SaveEditorState(section, out string json) && !string.IsNullOrEmpty(json) ? JObject.Parse(json) : new JObject();
+        /// <summary>A save-editor section as JSON: empty while the read is not yet (<see cref="SaveEditorRead"/>; a FAIL line says why).</summary>
+        private static JObject Read(GameHost host, string section) => SaveEditorRead.Section(host, section) ?? new JObject();
 
         /// <summary>The gear row of equipment slot <paramref name="slot"/> in a gear section, or null.</summary>
         private static JObject RowOf(JObject gear, int slot)
@@ -622,6 +634,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest save-editor-gear: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);

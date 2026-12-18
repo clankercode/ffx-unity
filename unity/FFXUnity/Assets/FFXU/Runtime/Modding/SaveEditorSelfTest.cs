@@ -37,6 +37,7 @@ namespace FFXU.Modding
 
         private string _folder = "", _bundled = "", _shotsDir = "";
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private SelfTestInput _input;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -51,7 +52,7 @@ namespace FFXU.Modding
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "save-editor-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing save-editor mod copy: " + e.Message);
                 return;
@@ -79,11 +80,19 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("SaveEditor");
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 240), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -203,6 +212,7 @@ namespace FFXU.Modding
             yield return Wait(() => FrontSlot(host.Game, 1) == 2, 5.0);
             if (FrontSlot(host.Game, 1) != 2) { Finish(false, "Auron did not move to front slot 1"); yield break; }
             var partyAfter = ReadParty(host.Game);
+            if (partyAfter == null) { Finish(false, "SaveEditorState('party') failed after the swap"); yield break; }
             Log("party after swap: front=" + partyAfter["front"]?.ToString(Newtonsoft.Json.Formatting.None) + " reserve=" + partyAfter["reserve"]?.ToString(Newtonsoft.Json.Formatting.None));
             yield return CloseEscMenu(ui);
             if (_done) yield break;
@@ -588,6 +598,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest save-editor: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);
