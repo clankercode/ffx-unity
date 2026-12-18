@@ -595,6 +595,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -657,6 +658,7 @@ namespace FFXU.Modding
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
+            _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -1080,7 +1082,8 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
+            _state.Control = SceneHold.PlayerControl(w); // lane B444:
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
@@ -1949,7 +1952,10 @@ namespace FFXU.Modding
         public string BindKey(string modId, string modName, string name, string key, string label)
         {
             string refused = ModKeys.Bind(UserSettings.Current, modId, modName, name, key, label);
+            // B464 review: a refused bind was silent, and a mod went on showing a key it did not have (the owner's
+            // "[P] didn't work": the free camera had taken P). The line names who holds it.
             if (refused == null) Debug.Log($"ffx mods: {modId} bound {key} ({label})");
+            else Debug.Log($"ffx mods: {modId}: key {key} for '{name}' not bound: {refused}");
             return refused;
         }
 

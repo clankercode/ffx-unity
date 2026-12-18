@@ -269,5 +269,56 @@ namespace FFXU.Tests
                 .ToArray();
             Assert.That(offenders, Is.Empty, "use UiOrder.Forward / UiOrder.Settle / UiOrder.AddUnderFront, or say why on the line with 'order:'");
         }
+        // [[T2B
+        /// <summary>
+        /// B464 review: in battle the battle HUD (the party panel, the command menu) painted over a rule editor the player had
+        /// opened and hid its buttons. The layers of the windows the player works in go right over the game's UI tier (after
+        /// the battle results backdrop and the safe area), and stay under what must draw over them: battle feedback, Scan, the
+        /// Esc menu, toasts, the bug report. The mod layers that hold counters and HP bars keep their place under game UI
+        /// (<see cref="ModWindowsStayUnderGameUiAndScanStaysOverBattleOverlays"/>).
+        /// </summary>
+        [Test]
+        public void AModLayerOverTheBattleHudSitsOverGameUiAndUnderFeedbackScanAndTheFrontTier()
+        {
+            var root = new VisualElement();
+            var resultsBackdrop = Named("battle-results-backdrop");
+            var safe = Named(SafeArea.Name);
+            var scan = Named(UiOrder.ScanLayerName);
+            var menu = UiOrder.MarkFront(Named("pause-layer"));
+            var toast = UiOrder.MarkFront(Named("save-notice-safe"));
+            var report = UiOrder.MarkFront(Named("pc-report-layer"));
+            root.Add(resultsBackdrop); root.Add(safe); root.Add(scan); root.Add(menu); root.Add(toast); root.Add(report);
+            var modSafe = UiOrder.AddUnderGameUi(root, Named("mod-windows-safe"));
+
+            // built after the menu opened: they land last, over everything, until they are placed
+            var overFull = Named(UiOrder.OverHudFullLayerName); root.Add(overFull);
+            var overSafe = Named(UiOrder.OverHudLayerName); root.Add(overSafe);
+            Assert.That(UiOrder.PlaceOverGameUi(overFull, overSafe), Is.True, "moved from over everything to just over the game's UI");
+            Assert.That(root.IndexOf(overFull), Is.EqualTo(root.IndexOf(safe) + 1), "right after the safe area: over the results' backdrop and the battle HUD");
+            Assert.That(root.IndexOf(overSafe), Is.EqualTo(root.IndexOf(overFull) + 1), "the safe-area layer paints over the full-screen one");
+            Assert.That(UiOrder.PlaceOverGameUi(overFull, overSafe), Is.False, "in place: no second move, no rebuild");
+            Assert.That(root.IndexOf(modSafe), Is.LessThan(root.IndexOf(overFull)), "the mod windows without a control in them stay under the game's UI");
+            Assert.That(root.IndexOf(overSafe), Is.LessThan(root.IndexOf(scan)), "under Scan");
+            Assert.That(root.IndexOf(overSafe), Is.LessThan(root.IndexOf(menu)), "under the Esc menu");
+            Assert.That(root.IndexOf(overSafe), Is.LessThan(root.IndexOf(toast)), "under toasts");
+            Assert.That(root.IndexOf(overSafe), Is.LessThan(root.IndexOf(report)), "under the bug report");
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0), "the Esc menu's settle moves nothing");
+
+            // battle feedback made while such a window is open (a damage pop, a target mark) draws over it, as over the HUD
+            var pop = Named("ui-pop"); root.Add(pop);
+            Assert.That(UiOrder.PlaceUnderBattleModal(pop), Is.True);
+            Assert.That(root.IndexOf(overSafe), Is.LessThan(root.IndexOf(pop)), "damage pops draw over a window over the HUD");
+            Assert.That(root.IndexOf(pop), Is.LessThan(root.IndexOf(scan)));
+
+            // left alone: layers with no parent, and layers under a root with none of the game's UI in it
+            Assert.That(UiOrder.PlaceOverGameUi(Named("loose"), Named("loose2")), Is.False);
+            var other = new VisualElement();
+            var a = Named("a"); var b = Named("b");
+            other.Add(a); other.Add(b);
+            Assert.That(UiOrder.PlaceOverGameUi(a, b), Is.False, "no safe area in that root: nothing moves");
+            Assert.That(other.IndexOf(a), Is.EqualTo(0));
+        }
+        // T2B]]
+
     }
 }
