@@ -14,6 +14,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B524 auto-run-until: LANDED 28f0b4eed (lane 99bf6a525)
+Owner request (build 231, bika03): "Auto-run Until" in Smarter Autobattle, run in circles until a condition. API 51
+`ffxu.loop` (one owner, host-driven FieldLoopDriver, ring/leg planner on the walk mesh), lib/autorun.lua window with
+None / Captured all. muse-ember lane, muse-ember-high review: land with follow-ups, 4 fixes (cutscene ends the run at
+once, paused state + loop_changed paused/resumed, grace timestamp reset across runs, FieldLoopPlanner extracted with
+tests, short refusals). EditMode 542/543 (1 skip), live devsave 62 x-boss + x-left PASS; batch 204 POSTLAND OK.
+Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/resume, leg fallback steering, owner room
+bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
+CurrentApi/mod.toml to 51+ when it lands.
+
 ## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
 Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured
 all — stop when an item count exceeds a threshold (farming drops until stocks are full). B524 shipped None and
