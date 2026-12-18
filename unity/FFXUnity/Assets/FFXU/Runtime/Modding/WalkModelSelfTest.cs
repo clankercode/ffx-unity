@@ -1068,7 +1068,15 @@ namespace FFXU.Modding
                     t.Count(s, host);
                     if (!shotHold && (t.Window || t.GameMenu
                         || (t.NoControl > 60 && !s.World.Fading && !s.World.MapChange)))
-                    { shotHold = true; yield return Shot(shots + "-1-touch", scene: true); continue; }
+                    {
+                        shotHold = true;
+                        // review B541: the window fades in over its first updates; a shot on the first
+                        // window frame missed it entirely (lit room, no box). Let it settle first; the
+                        // event waits for input meanwhile, so nothing is confirmed away.
+                        yield return new WaitForSecondsRealtime(1f);
+                        yield return Shot(shots + "-1-touch", scene: true);
+                        continue;
+                    }
                     if (!shotMenu && t.GameMenu) { shotMenu = true; yield return Shot(shots + "-2-menu", scene: true); continue; }
                     if (s.World.Battle) { if (DriveBattle(host, s)) nextTap = now + 0.6; if (_won) t.Won = true; }
                     else if (!s.World.MapChange && now > nextTap)
