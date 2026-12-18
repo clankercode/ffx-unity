@@ -138,15 +138,20 @@ namespace FFXU.Modding
                 return;
             }
 
-            // A battle (or a held scene, a cutscene message, a map change) pauses steering only.
+            // A battle pauses steering only. Any other loss of control also pauses here; PollLoop
+            // ends the run (after its grace) if the loss is real, and steering resumes if it was
+            // a flicker. A message/cutscene message likewise only pauses.
             bool control = SceneHold.PlayerControl(s.World) && !s.World.Battle && !s.World.Paused
                 && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0;
             var state = runtime.State;
-            bool menuOpen = state != null && (state.Menu || state.Movie);
-            if (!control || menuOpen)
+            bool hardStop = state != null && (state.Menu || state.Movie);
+            if (hardStop && !_paused)
             {
-                // No control: a menu/cutscene ends the run at the host; a battle just pauses it here.
-                PauseSteering(s.World.Battle && !menuOpen);
+                Debug.Log($"ffx auto-run: pausing (menu) update={s.Update} battle={s.World.Battle} msgs={s.Messages.Count} pc={s.World.PlayerControl}");
+            }
+            if (!control || hardStop)
+            {
+                PauseSteering(s.World.Battle && !hardStop);
                 return;
             }
 

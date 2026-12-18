@@ -124,8 +124,21 @@ namespace FFXU.Modding
             if (_loopOwner == null) return;
             var s = _state;
             if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
-            if (!s.Control || !s.HasLeader) { EndLoop("no player control"); DrainLoopEvent(); }
+            if (!s.Control || !s.HasLeader)
+            {
+                // A battle pauses the run (the driver keeps the ring), so it must not arm the
+                // end either; any other loss of control ends it, after the grace below.
+                if (s.Battle) { _loopNoControlUpdates = 0; return; }
+                if (++_loopNoControlUpdates > 30) { EndLoop("no player control"); DrainLoopEvent(); }
+                return;
+            }
+            _loopNoControlUpdates = 0;
         }
+
+        // Grace on the end checks below (updates): a battle's first/last frames and the like flicker
+        // PlayerControl for a frame or two; ending the run on a flicker would kill it at random.
+        // A menu or movie is a deliberate open, not a flicker, so it ends the run at once.
+        private int _loopNoControlUpdates;
 
         /// <summary>A room change ends any run (the circle was planned for the old room's walk mesh).</summary>
         public void LoopRoomChanged()
