@@ -64,8 +64,9 @@ namespace FFXU.Runtime
             // Lane B541: a story scene (the script directs the shot: a camera cut or a fade while the player has no
             // control) is the only control-loss that puts Tidus back. Talks, chests, save spheres, shops and other
             // interactions keep the walker; windows and motions no longer tell them apart (the census found the same
-            // shape in all of them).
-            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame, view.Cut, s.World.Fading);
+            // shape in all of them). The gate counts game updates, not drawn frames.
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame, view.Cut,
+                s.World.Fading, s.Update);
             if (leader == null)
             {
                 _walkHeld = 0;

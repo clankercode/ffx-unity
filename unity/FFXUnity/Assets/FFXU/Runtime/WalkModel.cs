@@ -480,25 +480,47 @@ namespace FFXU.Runtime
         /// control (a talk, a chest, a save sphere, a lift ride, a battle, a room change): the leader's slot keeps
         /// the walker. Only a story scene in the same room (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a
         /// camera cut or a fade while the player has no control) puts the story's Tidus back, once it lasts
-        /// (<see cref="ConfirmFrames"/>), and only after the player has controlled the leader in this room. Never in
+        /// (<see cref="ConfirmTicks"/>), and only after the player has controlled the leader in this room. Never in
         /// battle (the battle draws the game's own party) nor in a mini-game (<see cref="IsMinigame"/>).
         /// </summary>
         public sealed class Gate
         {
-            private bool _on, _armed;
+            private bool _on, _armed, _cut, _carry;
             private string _level = "";
-            private int _pending;
+            private uint _update;
+            private int _pending, _exit;
 
             /// <summary>
-            /// Lane B541: frames without control a cut or a fade must be followed by before it counts as a scene. A
+            /// Lane B541: game updates without control that a cut or a fade must be followed by before it counts as a
+            /// scene: half a second at the game's 30 updates a second, whatever the frame rate or the game speed. A
             /// fade that gives control back at once is no scene.
             /// </summary>
-            public const int ConfirmFrames = 45;
+            public const int ConfirmTicks = 15;
+
+            /// <summary>
+            /// Lane B541: game updates after a fade's hand-back in which a change of room takes the walker along
+            /// instead: a walked exit loses control, fades, and changes the map shortly after.
+            /// </summary>
+            public const int ExitTicks = 90;
 
             public bool On => _on;
 
             /// <summary>
-            /// One drawn frame: returns whether the choice applies to the leader now. A mini-game
+            /// One game update (<paramref name="update"/>, the snapshot's update number): the same update drawn
+            /// again counts nothing, and updates skipped between two drawn frames count as that many ticks.
+            /// </summary>
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
+                bool cut, bool fading, uint update)
+            {
+                long gap = (long)update - (long)_update;
+                if (gap == 0) return _on;
+                _update = update;
+                return Advance(playerControl, battle, mapChange, level, minigame, cut, fading,
+                    gap < 0 || gap > 60 ? 1 : (int)gap);
+            }
+
+            /// <summary>
+            /// One tick (for the tests): returns whether the choice applies to the leader now. A mini-game
             /// (<paramref name="minigame"/>) is treated as battle: never drawn, and the state is kept for after it.
             /// Lane B541: <paramref name="cut"/> (a camera cut) and <paramref name="fading"/> (a screen fade) are a
             /// scene's direction while the player has no control (<see cref="IsScene"/>). Windows and motions are not
@@ -506,27 +528,45 @@ namespace FFXU.Runtime
             /// player controls the leader there, so its fade-in is no scene.
             /// </summary>
             public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame = false,
-                bool cut = false, bool fading = false)
+                bool cut = false, bool fading = false) =>
+                Advance(playerControl, battle, mapChange, level, minigame, cut, fading, 1);
+
+            /// <summary>Backwards-compatible step without a scene reading (a beat that cannot be a scene).</summary>
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame) =>
+                Advance(playerControl, battle, mapChange, level, minigame, false, false, 1);
+
+            private bool Advance(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
+                bool cut, bool fading, int ticks)
             {
                 bool sameRoom = level == _level;
+                // a walked exit: the fade handed back, the map changes a moment later, the walker goes with the player
+                // (settled one update on, when a battle's level is known to be one)
+                if (!sameRoom && _exit > 0) _carry = true;
                 _level = level;
                 if (!sameRoom) _armed = false;
-                if (battle || minigame) return false;
-                if (playerControl && !mapChange) { _on = true; _armed = true; _pending = 0; }
+                if (battle || minigame) { _pending = 0; _exit = 0; _carry = false; return false; }
+                if (_carry) { _carry = false; _exit = 0; _on = true; }
+                if (playerControl && !mapChange) { _on = true; _armed = true; _pending = 0; _exit = 0; _cut = false; }
                 else if (_on && _armed && !mapChange && sameRoom)
                 {
-                    if (_pending > 0) { if (--_pending == 0) _on = false; }
-                    else if (IsScene(playerControl, cut, fading)) _pending = ConfirmFrames;
+                    if (_pending > 0)
+                    {
+                        if (cut) _cut = true;
+                        _pending -= ticks;
+                        if (_pending <= 0) { _pending = 0; _on = false; _exit = _cut ? 0 : ExitTicks; }
+                    }
+                    else if (IsScene(playerControl, cut, fading)) { _pending = ConfirmTicks; _cut = cut; }
                 }
+                else if (!_on && _exit > 0 && sameRoom && !mapChange) _exit = cut ? 0 : _exit - ticks;
                 else _pending = 0;
                 return _on;
             }
 
-            /// <summary>Backwards-compatible step without a scene reading (a beat that cannot be a scene).</summary>
-            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame) =>
-                Step(playerControl, battle, mapChange, level, minigame, cut: false, fading: false);
-
-            public void Reset() { _on = false; _armed = false; _pending = 0; _level = ""; }
+            public void Reset()
+            {
+                _on = false; _armed = false; _cut = false; _carry = false;
+                _pending = 0; _exit = 0; _level = "";
+            }
         }
     }
 }
