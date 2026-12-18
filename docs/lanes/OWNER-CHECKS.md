@@ -3405,6 +3405,14 @@ your own keys/stick, change room or turn F4 off: it stops and the window says wh
 scene: it never steers through it ("Stopped: cutscene"); a short loss of control shows "Paused…" and resumes.
 Known: the item-count stop is a later ticket; battle pause/resume and Captured-all were proven in tests, not yet live.
 
+### 487. B463a airship-world-map: a 3D board of Spira for the airship's destination list (tech half, greybox)
+Build: the first build with B463a. Start the player with `--airship-map-board` (add it to the end of the line in
+`ffx.sh`). On the airship bridge open the destination list: a 3D board of Spira shows labelled places you have found.
+Pick one with mouse, keys or pad: the game's own "travel here?" question comes up for that place and you answer it
+yourself. Esc (or back) at any time, even while it is moving the cursor, gives the game's own list back. Known: the
+look is greybox (B463b is designing it); password places sit at stand-in spots; "Besaid - Ancient Road #2" draws just
+off the coast; the board is behind the flag until the design lands.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

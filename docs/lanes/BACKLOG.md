@@ -16,6 +16,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B463a airship-world-map: LANDED 42943e1e2 (lane 6a927ef2a)
+Tech half of B463: a 3D board of Spira on the airship (map 382) that drives the game's own destination list by taps
+(learned list, one tap in flight, never acts while the game's question is up), behind `--airship-map-board`.
+muse-wonder-full lane, muse-ember review: land with follow-ups, 4 fixes (Esc cancels a drive, no NavMap read while
+the list is shut, every search place checked against land within one cell, delegate-free label layout + hover only on
+selectable pins). 212/212, lockstep 9/9, sweep 3/3, open +1.70 ms main / +1.14 ms GPU; batch 205 POSTLAND OK.
+Follow-ups: (a) password places use stand-in uvs; (b) 19/20 vs bits 4/6 pairing unverified on a single-bit save;
+(c) default-on is a design call once B463b's Look lands; (d) profile the open cost if felt; (e) search_2 pin draws
+just off the sampled coastline (B463b).
+
 ## B524 auto-run-until: LANDED 28f0b4eed (lane 99bf6a525)
 Owner request (build 231, bika03): "Auto-run Until" in Smarter Autobattle, run in circles until a condition. API 51
 `ffxu.loop` (one owner, host-driven FieldLoopDriver, ring/leg planner on the walk mesh), lib/autorun.lua window with
