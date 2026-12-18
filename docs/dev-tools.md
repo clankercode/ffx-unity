@@ -2189,7 +2189,7 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   first half second of game time, with the step off and the turn to the stick's way; `walk steady`; `stand`), with its
   deepest slot's share of its body's radius. `--walk-trace=DIR` writes `hangs.csv` (one row per frame and surface)
   without a clip's frames; `--walk-seconds=S` shortens the walk (3). `--no-cloth-body-last` ends the C# cloth's
-  substeps and starts with the tether pass again (a check: what the body-last Collide costs and hides).
+  starts with the tether pass instead of the body (a check).
 - `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
   control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
   the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
