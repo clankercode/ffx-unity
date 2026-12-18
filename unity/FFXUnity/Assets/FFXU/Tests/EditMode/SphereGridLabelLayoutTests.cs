@@ -1718,5 +1718,79 @@ namespace FFXU.Tests
             }
         }
 
+
+        // Lane B540: the owner's "grid stats window and node info window overlap slightly for some heights of the
+        // node info" (airship bridge, 2738x1338). The node info strip is the footer (name, help, "Unlocked by" chips,
+        // hint line); its height grows with the node's text and with a narrower window, while the Grid Stats panel
+        // is docked at the bottom of the dock above it. The dock's bottom now follows the footer's measured height.
+        [Test]
+        public void StatsPanelNeverOverlapsTheNodeInfoFooterAtAnyFooterHeight()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var renderFooter = type.GetMethod("RenderFooter", Any)!;
+            var syncReserve = type.GetMethod("SyncFooterReserve", Any, null, Type.EmptyTypes, null)!;
+            var footer = host.Root.Q<VisualElement>("sphere-title")!;
+            var footerHelp = footer.Q<Label>(className: "sg-footer-help")!;
+            var stats = host.Root.Q<VisualElement>("sphere-stats-panel")!;
+            var dock = host.Root.Q<VisualElement>("sphere-dock-area")!;
+            var snap = new Snapshot();
+
+            var cases = new (string Label, int W, int H, float Scale, byte Mask, int ActiveChr, string[] Names, string Lang, string NodeName, string Help)[]
+            {
+                ("owner-2738x1338-85", 2738, 1338, 0.85f, 0x58, 3, EnglishSeven, "en", "Defense +3", "Raises Defense by 3 points."),
+                ("16:9-1920x1080", 1920, 1080, 1.0f, 0x7f, 0, EnglishSeven, "en", "Magic Defense +4", "Raises Magic Defense by 4 points."),
+                ("16:9-1280x720", 1280, 720, 1.0f, 0x7f, 6, EnglishSeven, "en", "Strength +4", "Raises Strength by 4 points."),
+                ("21:9-2560x1080", 2560, 1080, 1.0f, 0x7f, 2, LongSeven, "en", "Magic Defense +4", "Raises Magic Defense by 4 points."),
+                ("4:3-1024x768", 1024, 768, 1.0f, 0x7f, 3, EnglishSeven, "en", "Defense +3", "Raises Defense by 3 points."),
+                ("4:3-1024x768-150", 1024, 768, 1.5f, 0x7f, 3, LongSeven, "en", "Magic Defense +4", "Raises Magic Defense by 4 points."),
+                ("4:3-1024x768-jp", 1024, 768, 1.0f, 0x7f, 1, JapaneseSeven, "jp", "物理防御＋４", "物理防御が４ポイントアップします。"),
+                ("16:9-1920x1080-jp", 1920, 1080, 1.0f, 0x7f, 6, JapaneseSeven, "jp", "オートプロテス", "物理防御を自動で発動する。"),
+            };
+
+            var overlappedBefore = new List<string>();
+            foreach (var tc in cases)
+            {
+                BuildTestBoard(view, tc.Mask);
+                SetChrNames(view, tc.Names);
+                var text = BuildUiText(tc.Lang, tc.NodeName, tc.NodeName);
+                type.GetField("_footerCursor", Any)!.SetValue(view, int.MinValue);
+                renderFooter.Invoke(view, new object[] { snap, text, tc.ActiveChr, 0, false });
+                Ui.Text(footerHelp, tc.Help);
+                Ui.Show(footerHelp, true);
+
+                foreach (bool open in new[] { false, true })
+                {
+                    view.StatsPanelOpen = open;
+                    host.LayoutAt(tc.W, tc.H, tc.Scale, view);
+                    syncReserve.Invoke(view, null); // what the view's per-frame update does
+                    host.LayoutAt(tc.W, tc.H, tc.Scale, view);
+
+                    string ctx = $"{tc.Label} stats {(open ? "open" : "collapsed")}";
+                    Rect f = footer.worldBound, s = stats.worldBound, d = dock.worldBound;
+                    Assert.That(f.height, Is.GreaterThan(40f), $"{ctx}: footer not laid out ({f})");
+                    Assert.That(s.height, Is.GreaterThan(10f), $"{ctx}: stats panel not laid out ({s})");
+                    Assert.That(s.yMax, Is.LessThanOrEqualTo(f.yMin - 4f),
+                        $"{ctx}: Grid Stats overlaps the node info footer (stats={s}, footer={f})");
+                    Assert.That(d.yMax, Is.LessThanOrEqualTo(f.yMin),
+                        $"{ctx}: the dock runs into the node info footer (dock={d}, footer={f})");
+                    Assert.That(s.yMin, Is.GreaterThanOrEqualTo(d.yMin - 0.5f),
+                        $"{ctx}: Grid Stats leaves the dock at the top (stats={s}, dock={d})");
+
+                    // With the stylesheet's fixed 114 px reserve the dock (and the panel docked at its bottom) would
+                    // have ended below this footer's top: the case that used to overlap.
+                    float fixedDockBottom = host.Root.worldBound.yMax - 114f;
+                    if (fixedDockBottom > f.yMin + 1f && !overlappedBefore.Contains(tc.Label))
+                        overlappedBefore.Add(tc.Label);
+                }
+            }
+            Assert.That(overlappedBefore, Is.Not.Empty,
+                "the census has no footer taller than the fixed 114 px reserve, so it would not have caught the bug");
+        }
+
     }
 }
