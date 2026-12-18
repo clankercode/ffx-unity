@@ -1105,6 +1105,117 @@ fn headless_real_clock_and_besaid_devsave() {
             landed(&state(g), 0x46, answered, 30)
         });
     }
+    // Lane B546 (save in a cutscene): developer save 6 opens on Besaid's arrival scene, which gives
+    // no control for 45 s without a tap. The place allows a save there (code 7), the pack says it
+    // was made in a scene, and loading it puts the party back at the room's entrance, where the
+    // scene plays again from its first frames. A field save loaded over the scene ends it.
+    {
+        use crate::abi::saves::{ffxu_load_availability, ffxu_save_availability};
+        let _ = text(g, ffxu_request_results);
+        assert_eq!(unsafe { ffxu_request_devsave(g, 6) }, 1);
+        // Asked without the answer: read after the request, plus one (lane B468).
+        let asked = state(g)["updates"].as_u64().unwrap() + 1;
+        wait_to(g, "developer save 6's scene allows a save", || {
+            landed(&state(g), 70, asked, 0) && (unsafe { ffxu_save_availability(g) } == 7)
+        });
+        let scene = state(g);
+        let story = scene["story"].as_u64().unwrap();
+        eprintln!(
+            "B546: Besaid's arrival scene at event frame {}: save {}, load {}, story {}",
+            scene["event_frame"],
+            unsafe { ffxu_save_availability(g) },
+            unsafe { ffxu_load_availability(g) },
+            story
+        );
+        assert_eq!(unsafe { ffxu_load_availability(g) }, 7, "a load from here leaves the scene (lane B148)");
+        let mut cut = [0_u8; 0x6900];
+        let mut cut_metadata = [0; 1024];
+        assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+        wait_to(g, "the scene's save pack", || {
+            match unsafe {
+                ffxu_take_save_pack(
+                    g,
+                    cut.as_mut_ptr(),
+                    cut.len() as u32,
+                    cut_metadata.as_mut_ptr(),
+                    cut_metadata.len() as u32,
+                )
+            } {
+                0 => false,
+                1 => true,
+                other => panic!(
+                    "the scene did not pack a save: {other} ({})",
+                    unsafe { CStr::from_ptr(cut_metadata.as_ptr()) }.to_string_lossy()
+                ),
+            }
+        });
+        let details: serde_json::Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(cut_metadata.as_ptr()) }.to_bytes()).unwrap();
+        assert_eq!(details["scene"], true, "the pack says it was made in a scene: {details}");
+        assert_eq!(details["map"], 70, "{details}");
+        assert_eq!(u16::from_le_bytes([cut[0xfa], cut[0xfb]]), 70);
+        assert_eq!(
+            u16::from_le_bytes([cut[0xf8], cut[0xf9]]),
+            u16::from(cut[0x4c]),
+            "the scene's save loads at the entrance the party came in by"
+        );
+        assert_eq!(unsafe { ffxu_request_load_pack(g, cut.as_ptr(), cut.len() as u32, 1) }, 1);
+        wait_for(g, || {
+            load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+            load_code != 0
+        });
+        let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+        assert_eq!(load_code, 1, "{result}");
+        let answered = state(g)["updates"].as_u64().unwrap();
+        wait_to(g, "the scene's save landed in its room", || {
+            landed(&state(g), 70, answered, 0)
+        });
+        let restart = state(g);
+        eprintln!("B546: loaded at the room's entrance, event frame {}", restart["event_frame"]);
+        assert!(
+            restart["event_frame"].as_u64().is_some_and(|n| n < 90),
+            "not mid-scene: the room's event started over ({restart})"
+        );
+        wait_to(g, "the arrival scene plays again from its entrance", || {
+            (unsafe { ffxu_save_availability(g) } == 7)
+        });
+        assert_eq!(state(g)["story"], story, "the story the scene's save holds");
+        let mut again = [0_u8; 0x6900];
+        let mut again_metadata = [0; 1024];
+        assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+        wait_to(g, "a second pack in the restarted scene", || {
+            match unsafe {
+                ffxu_take_save_pack(
+                    g,
+                    again.as_mut_ptr(),
+                    again.len() as u32,
+                    again_metadata.as_mut_ptr(),
+                    again_metadata.len() as u32,
+                )
+            } {
+                0 => false,
+                1 => true,
+                other => panic!("the restarted scene did not pack a save: {other}"),
+            }
+        });
+        // the restarted room holds what the scene's save holds: party and gil
+        assert_eq!(&again[5..12], &cut[5..12], "party");
+        assert_eq!(&again[0x14..0x18], &cut[0x14..0x18], "gil");
+        eprintln!("B546: the restarted scene packs again, with the same party and gil");
+        assert_eq!(
+            unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
+            1
+        );
+        wait_for(g, || {
+            load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+            load_code != 0
+        });
+        assert_eq!(load_code, 1);
+        let answered = state(g)["updates"].as_u64().unwrap();
+        wait_to(g, "the field save loaded over the scene", || {
+            landed(&state(g), 0x46, answered, 30) && unsafe { ffxu_save_availability(g) } == 1
+        });
+    }
     // Lane R1: a fiend killed in a battle gives a death event (FFXU_TEST_BATTLE=1:
     // the fight takes about half a minute of taps on Enter).
     if std::env::var_os("FFXU_TEST_BATTLE").is_some() {
@@ -1205,3 +1316,4 @@ fn headless_real_clock_and_besaid_devsave() {
     std::mem::forget(guard);
     std::fs::remove_dir_all(docs).unwrap();
 }
+
