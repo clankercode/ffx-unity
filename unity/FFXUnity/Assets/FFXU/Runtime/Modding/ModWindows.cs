@@ -1382,7 +1382,8 @@ namespace FFXU.Modding
                 () => ResizeAvail(v),
                 size =>
                 {
-                    UnfoldToResize(v); // lane B538: a collapsed window has no body to size; the drag unfolds it first
+                    // lane B538: a collapsed window has no body to size; the drag unfolds it first, to the height it had
+                    if (UnfoldToResize(v)) return;
                     ApplyResized(v, size);
                 },
                 size =>
@@ -1394,13 +1395,18 @@ namespace FFXU.Modding
 
         /// <summary>Lane B538: the grip's drag (or a test's resize) on a collapsed window unfolds it first, as the player's
         /// own fold (through <see cref="ModHost.ToggleFold"/>): the mod's on_fold hears it and a window that remembers keeps
-        /// it. From there the drag sizes the window from the bar it was.</summary>
-        private void UnfoldToResize(View v)
+        /// it. True when it unfolded. Review B538: the drag then goes on from the height the window had (the spec's or the
+        /// player's size), not from the bar, so a resize that starts on a folded bar never throws that height away; a
+        /// window whose height is its content's has none to keep and is sized from the bar.</summary>
+        private bool UnfoldToResize(View v)
         {
             var w = v.Window;
-            if (w == null || !w.Collapsed) return;
+            if (w == null || !w.Collapsed) return false;
             _host.ToggleFold(w);
             ApplyFold(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (kept > 0f) v.Resize?.RebaseHeight(kept);
+            return true;
         }
 
         /// <summary>Applies a size from the grip (or a test) to the window and its element; the caps are re-checked by
@@ -1553,8 +1559,12 @@ namespace FFXU.Modding
             Vector2 cur = new Vector2(
                 v.Root.layout.width > 1f ? v.Root.layout.width : w.Width,
                 v.Root.layout.height > 1f ? v.Root.layout.height : (w.Height > 0f ? w.Height : min.y));
+            // as the grip's drag does on a collapsed window (lane B538): it unfolds first, and the size asked for is
+            // measured from the height the window had, not from the bar's
+            bool unfolded = UnfoldToResize(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (unfolded && kept > 0f) cur.y = kept;
             Vector2 next = WindowResize.Step(cur, Vector2.zero, new Vector2(tw - cur.x, th - cur.y), min, max, avail);
-            UnfoldToResize(v); // as the grip's drag does on a collapsed window (lane B538)
             ApplyResized(v, next);
             _host.WindowResized(w, next.x, next.y);
             return true;
