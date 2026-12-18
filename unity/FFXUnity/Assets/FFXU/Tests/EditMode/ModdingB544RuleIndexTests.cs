@@ -91,8 +91,9 @@ namespace FFXU.Tests
         /// <summary>The value of <paramref name="name"/> in a line of the harness's <c>name=value</c> fields.</summary>
         private static string B544Field(string line, string name)
         {
-            int at = line.IndexOf(name + "=", StringComparison.Ordinal);
+            int at = line.IndexOf(" " + name + "=", StringComparison.Ordinal); // a field whole: never the tail of a longer name
             Assert.That(at, Is.GreaterThanOrEqualTo(0), line + " says " + name);
+            at++;
             int end = line.IndexOf(' ', at);
             return line.Substring(at + name.Length + 1, (end < 0 ? line.Length : end) - at - name.Length - 1);
         }
