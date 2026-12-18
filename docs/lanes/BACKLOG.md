@@ -16,6 +16,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
+Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
+memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
+(ecc21c720 a battle arena is not a room change; bd3003081 a failed field-list read waits 2 s, not every frame);
+614/616/0/2, revert check fails exactly the 4 new tests. Batch 208 POSTLAND OK. Follow-ups: (a) item-5 still not
+taken: needs a self-test step that asks Free in the field once the battle is on its way, then shoots the bar
+(`BattleFreeCameraSelfTest` has the in-battle shots); (b) F2's native failure path has no live check; (c) nits:
+`EncounterMapTracker.Reset()` test-only, `Step` counts a null game as asked, `MapPrefetch` keeps its own lookup, a
+redundant `[SetUp]` in BattleCamerasTests, one 162-character line in docs/modding.md.
+
 ## B542 auron-menu-arm: LANDED 8729fc4f1 (lane 0047dbc99)
 Menu figures hide parts by the pose set they play (battle idle shows Auron's free arm, field idle the tucked arm);
 the game swaps only Auron's arm pair by motion set. Opus-high lane, Opus-medium review: land with follow-ups, no fixes;
