@@ -15,7 +15,8 @@ slab from the save sphere to the frame's edge. Melt from the snow on its top cam
 on the way down: a glaze a few centimetres thick, fluted where the water ran in channels, spreading as it falls,
 stepping out in low frozen ledges where the flow paused (each hung with short candles), and ending above the wall's
 foot in rounded tongues, lower where a channel carried more water. Over the rim it shows only as a thin rounded lip;
-two thin runners came down beside it. `--ledges 0` builds the plain fluted sheet without the ledges.
+two thin runners came down beside it. The default `--ledges 0` builds the plain fluted sheet the room ships;
+`--ledges 3` adds the three ledges (the gallery's option A).
 
 The camera sees this wall at a grazing angle (about 20 degrees off its face), so relief out of the wall shows nearly
 four times larger than width along it: the piece is built for that view, its shapes are ribs and ledges that read in
@@ -516,7 +517,7 @@ def preview(me, path, eye, target, fov):
 
 
 def main():
-    a = H.args({"out": "", "seed": 3, "ledges": 3, "name": NAME, "preview": "", "eye": "36.7,53.1,-633.3",
+    a = H.args({"out": "", "seed": 3, "ledges": 0, "name": NAME, "preview": "", "eye": "36.7,53.1,-633.3",
                 "target": "25.5,41.8,-534.5", "fov": 31.7})
     if not a["out"]:
         raise SystemExit("--out DIR is required")

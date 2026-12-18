@@ -24,7 +24,8 @@ namespace FFXU.Tests.EditMode
         {
             var errors = new List<string>();
             var list = FloraHeroes.ParsePlacements(
-                "# a comment\n\nmaca03 wall-seep maca03-wall-seep 66 42 -520 0 90 0 1.5 ice texscale=6 tint=1.2 rim=0.5 clear=0.5 # tail\n",
+                "# a comment\n\nmaca03 wall-seep maca03-wall-seep 66 42 -520 0 90 0 1.5 ice texscale=6 tint=1.2 rim=0.5 clear=0.5 " +
+                "glint=2 pale=0.5 core=0 # tail\n",
                 errors);
             Assert.That(errors, Is.Empty);
             Assert.That(list.Count, Is.EqualTo(1));
@@ -40,7 +41,13 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Tint, Is.EqualTo(1.2f));
             Assert.That(p.Rim, Is.EqualTo(.5f));
             Assert.That(p.Clear, Is.EqualTo(.5f));
+            Assert.That(p.Glint, Is.EqualTo(2f));
+            Assert.That(p.Pale, Is.EqualTo(.5f));
+            Assert.That(p.Core, Is.EqualTo(0f));
             Assert.That(p.Line, Is.EqualTo(3));
+            // the look keys a line leaves out keep the shader's own defaults
+            var bare = FloraHeroes.ParsePlacements("maca05 a b 0 0 0 0 0 0 1 ice\n", errors)[0];
+            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Core, bare.Tint }, Is.All.EqualTo(1f));
             // the matrix scales by metres: a mesh metre is 10 scene units, times the placement's own scale
             var m = p.ToWorld;
             Assert.That(m.MultiplyPoint3x4(Vector3.zero), Is.EqualTo(p.Position));
@@ -58,7 +65,7 @@ namespace FFXU.Tests.EditMode
                 "maca03 zero mesh 1 2 3 0 0 0 0 ice",                        // scale 0
                 "maca03 key mesh 1 2 3 0 0 0 1 ice glow=2",                  // unknown key
                 "maca03 bare mesh 1 2 3 0 0 0 1 ice texscale",               // not key=number
-                "MACA05 good mesh 1 2 3 0 0 0 1 Crystal texscale=0.01 tint=9 rim=-1 clear=-3"), errors);
+                "MACA05 good mesh 1 2 3 0 0 0 1 Crystal texscale=0.01 tint=9 rim=-1 clear=-3 glint=9 pale=-1 core=3"), errors);
             Assert.That(errors.Count, Is.EqualTo(6), string.Join("; ", errors));
             Assert.That(list.Count, Is.EqualTo(1));
             var p = list[0];
@@ -68,6 +75,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Tint, Is.EqualTo(4f), "tint is clamped");
             Assert.That(p.Rim, Is.EqualTo(0f), "rim is clamped");
             Assert.That(p.Clear, Is.EqualTo(0f), "clear is never negative");
+            Assert.That(p.Glint, Is.EqualTo(4f), "glint is clamped");
+            Assert.That(p.Pale, Is.EqualTo(0f), "pale is clamped");
+            Assert.That(p.Core, Is.EqualTo(1f), "core is a share");
         }
 
         [Test]
@@ -85,6 +95,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(FloraHeroes.ParseMesh("past", Tri + "t 0 1 3\n", out error), Is.Null);
             Assert.That(error, Does.Contain("past"));
             Assert.That(FloraHeroes.ParseMesh("nan", "v 0 0 NaN 0 1 0 0 0 0\nt 0 0 0\n", out error), Is.Null);
+            Assert.That(FloraHeroes.ParseMesh("negative", Tri + "t 0 -1 2\n", out error), Is.Null);
+            Assert.That(error, Does.Contain("not an index"));
+            // a record the format does not have (an OBJ face, a typo) is an error, not a skipped line
+            Assert.That(FloraHeroes.ParseMesh("face", Tri + "f 1 2 3\n", out error), Is.Null);
+            Assert.That(error, Does.Contain("not a v or t record"));
             Assert.That(FloraHeroes.ParseMesh("empty", "# nothing\n", out error), Is.Null);
             Assert.That(error, Does.Contain("no vertices"));
             // a zero normal becomes up, colours clamp to 0..1
@@ -92,6 +107,16 @@ namespace FFXU.Tests.EditMode
             Assert.That(odd, Is.Not.Null, error);
             Assert.That(odd!.Normals[0], Is.EqualTo(Vector3.up));
             Assert.That(odd.Colours[0], Is.EqualTo(new Color(1f, 0f, .3f, 1f)));
+        }
+
+        [Test]
+        public void AMeshPastTheVertexLimitIsRefused()
+        {
+            var text = new StringBuilder(65537 * 24);
+            for (int i = 0; i < 65536; i++) text.Append("v 0 0 0 0 1 0 0 0 0\n");
+            text.Append("t 0 1 2\n");
+            Assert.That(FloraHeroes.ParseMesh("big", text.ToString(), out string error), Is.Null);
+            Assert.That(error, Does.Contain("65535"));
         }
 
         [Test]
@@ -179,6 +204,10 @@ namespace FFXU.Tests.EditMode
             Assert.That(onlyWall.For(FloraHeroes.SkinKind.Ice)!.MaterialIndex, Is.EqualTo(7));
             Assert.That(onlyWall.For(FloraHeroes.SkinKind.Crystal)!.MaterialIndex, Is.EqualTo(7));
             Assert.That(onlyWall.For(FloraHeroes.SkinKind.Snow), Is.Null, "snow falls back to ice or crystal only");
+            // a wall piece wears only a wall: no ice or crystal stands in for rock
+            var onlyIce = FloraHeroes.ChooseSkins(new[] { Src(SceneKind.GroundIce, 205, .3f, .6f, 900, 2) });
+            Assert.That(onlyIce.For(FloraHeroes.SkinKind.Ice)!.MaterialIndex, Is.EqualTo(2));
+            Assert.That(onlyIce.For(FloraHeroes.SkinKind.Wall), Is.Null, "a wall piece never wears ice");
             var none = FloraHeroes.ChooseSkins(new FloraHeroes.SkinSource[0]);
             Assert.That(none.For(FloraHeroes.SkinKind.Wall), Is.Null);
         }
@@ -207,6 +236,14 @@ namespace FFXU.Tests.EditMode
             // a piece high over the floor (more than 3 m up) overhangs; it is never in the way
             var high = Matrix4x4.TRS(new Vector3(0f, 31f, 0f), Quaternion.identity, Vector3.one * FloraHeroes.UnitsPerMetre);
             Assert.That(float.IsPositiveInfinity(FloraHeroes.FloorClearance(cube, high, Field)), Is.True);
+            // every vertex counts: one thin tip among many high ones (a stride would step over it)
+            var tip = new StringBuilder();
+            for (int i = 0; i < 21; i++)
+                tip.Append(i == 13 ? "v 0.2 0 0 0 1 0 .5 .5 0\n" : "v 1 4 0 0 1 0 .5 .5 0\n");
+            tip.Append("t 0 1 2\n");
+            var tipMesh = FloraHeroes.ParseMesh("tip", tip.ToString(), out _)!;
+            var unit = Matrix4x4.Scale(Vector3.one * FloraHeroes.UnitsPerMetre);
+            Assert.That(FloraHeroes.FloorClearance(tipMesh, unit, Field), Is.EqualTo(.2f).Within(1e-4f));
 
             var skins = FloraHeroes.ChooseSkins(new[] { Src(SceneKind.GroundIce, 205, .3f, .6f, 900, 2) });
             var meshes = new Dictionary<string, string>
