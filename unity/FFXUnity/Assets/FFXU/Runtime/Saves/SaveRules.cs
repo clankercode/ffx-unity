@@ -17,15 +17,26 @@ namespace FFXU.Runtime.Saves
         /// a battle's game over, or before the game runs.</summary>
         internal static string LoadReason(int loadAvailability) => LoadRoute.Refusal(loadAvailability);
 
-        /// <summary>Saving: free control in the field or on the world map only (code 1).</summary>
-        internal static string SaveReason(int saveAvailability) => saveAvailability switch
+        /// <summary>Saving: free control in the field or on the world map (code 1), or a cutscene in a playable room
+        /// (code 7, lane B546), whose save is packed from the live state and loads at the room's entrance. The rest
+        /// say what blocks: a battle, the title, a plain movie (<paramref name="movie"/>: its picture is on screen, the
+        /// test the load's prompt makes), the game's own save screen, name entry, a blitzball match and a battle's game
+        /// over (the loader's own reasons, lane B148), and anything else that owns the screen (a menu, a map change, a
+        /// screen fade, a mini-game, the opening): not right now.</summary>
+        internal static string SaveReason(int saveAvailability, bool movie = false) => saveAvailability switch
         {
-            1 => "",
+            1 or 7 => "",
             3 => "Not in battle",
             4 => "Not on the title screen",
             0 => "Not available yet",
-            _ => "Not during a cutscene",
+            2 when movie => "Not during a movie",
+            >= 8 => LoadRoute.Refusal(saveAvailability),
+            _ => "Not right now",
         };
+
+        /// <summary>Whether a save can be made here: F6, F12's Save now, the Saves page's Quick save and the Quit page's
+        /// "Quick save and quit" all ask this rule.</summary>
+        internal static bool CanSave(int saveAvailability, bool movie = false) => SaveReason(saveAvailability, movie).Length == 0;
 
         /// <summary>"Loading is off here: not in battle."</summary>
         internal static string Refusal(string what, string reason) =>
@@ -162,9 +173,36 @@ namespace FFXU.Runtime.Saves
             return entry.Id == "0" ? $"{book} autosave" : $"{book} save {entry.Id}";
         }
 
-        /// <summary>The quick-save toast and status message ("Quick saved: Q-24").</summary>
-        internal static string QuickSavedNotice(SaveEntry entry) =>
-            entry.ShortName.Length != 0 ? $"Quick saved: {entry.ShortName}" : "Saved here.";
+        /// <summary>The details pane's note under the save (lane B546): a save made in a cutscene says so and where it
+        /// loads; any other Anywhere save loads at the room's entrance; a Classic save has no note.</summary>
+        internal static string DetailNote(SaveEntry entry) => entry.Classic ? ""
+            : entry.MadeInScene ? "Made in a cutscene: it loads at the room’s entrance, where the scene starts over."
+            : "Loads at the room’s entrance.";
+
+        /// <summary>What the details pane says about where the save loads (lane B546): <see cref="DetailNote"/>.</summary>
+        internal const string SceneNote = "The save resumes at the room’s entrance.";
+
+        /// <summary>Whether a save's metadata (the native pack's JSON, kept verbatim) says it was made in a cutscene
+        /// (<c>"scene":true</c>, lane B546). Read by hand: one key, no parser, and a save from before the lane has no
+        /// such key.</summary>
+        internal static bool MadeInScene(string metadata)
+        {
+            if (string.IsNullOrEmpty(metadata)) return false;
+            int i = metadata.IndexOf("\"scene\"", StringComparison.Ordinal);
+            if (i < 0) return false;
+            for (i += 7; i < metadata.Length && (metadata[i] == ' ' || metadata[i] == '\t'); i++) { }
+            if (i >= metadata.Length || metadata[i] != ':') return false;
+            for (i++; i < metadata.Length && (metadata[i] == ' ' || metadata[i] == '\t'); i++) { }
+            return i < metadata.Length && string.CompareOrdinal(metadata, i, "true", 0, 4) == 0;
+        }
+
+        /// <summary>The quick-save toast and status message ("Quick saved: Q-24"). A save made in a cutscene says where
+        /// it loads (lane B546).</summary>
+        internal static string QuickSavedNotice(SaveEntry entry)
+        {
+            string notice = entry.ShortName.Length != 0 ? $"Quick saved: {entry.ShortName}" : "Saved here.";
+            return entry.MadeInScene ? $"{notice}  ·  {SceneNote}" : notice;
+        }
 
         /// <summary>How a save is named inside a load confirmation prompt.</summary>
         internal static string PromptName(SaveEntry entry)
@@ -184,20 +222,26 @@ namespace FFXU.Runtime.Saves
             return BeforeLoadingLabel(target);
         }
 
-        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) => LoadPrompt(name, keepsProgress, unsaved, "");
+        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) => LoadPrompt(name, keepsProgress, unsaved, "", false);
 
         internal const string NoChangesNote = "Nothing has changed since your last save.";
+
+        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved, string leaves) => LoadPrompt(name, keepsProgress, unsaved, leaves, false);
 
         /// <summary>
         /// The load's question. <paramref name="leaves"/> (lane B148, <see cref="LoadRoute.Leaves"/>): what the load ends
         /// ("this cutscene", "this battle"); there no quick save can be made, so none is promised, and the progress since
-        /// the last save is lost.
+        /// the last save is lost. <paramref name="scene"/> (lane B546): the save was made in a cutscene, so it resumes at
+        /// the room's entrance; the question ends by saying so.
         /// </summary>
-        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved, string leaves) =>
-            leaves.Length != 0 ? $"Load {name}? Leaves {leaves}; progress since your last save is lost."
-            : keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."
-            : unsaved ? $"Load {name}? Unsaved progress will be lost."
-            : $"Load {name}? {NoChangesNote}";
+        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved, string leaves, bool scene)
+        {
+            string question = leaves.Length != 0 ? $"Load {name}? Leaves {leaves}; progress since your last save is lost."
+                : keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."
+                : unsaved ? $"Load {name}? Unsaved progress will be lost."
+                : $"Load {name}? {NoChangesNote}";
+            return scene ? $"{question} {SceneNote}" : question;
+        }
 
         /// <summary>Splits a confirmation prompt into its heading question and smaller note line (lane B390).</summary>
         internal static (string Heading, string Note) SplitPrompt(string text)
@@ -209,14 +253,15 @@ namespace FFXU.Runtime.Saves
         }
 
         /// <summary>Whether double-clicking a save row loads at once with no popup (lane B390): title screen Load, or
-        /// a Saves-page load whose prompt note says there is no unsaved progress. Never true on the Save screen.</summary>
+        /// a Saves-page load whose prompt note says there is no unsaved progress (a save made in a cutscene adds where
+        /// it resumes, lane B546). Never true on the Save screen.</summary>
         internal static bool InstantDoubleClickLoad(bool menuMode, bool saving, string prompt)
         {
             if (saving) return false;
             if (!menuMode) return true;
             if (string.IsNullOrEmpty(prompt)) return false;
             var (_, note) = SplitPrompt(prompt);
-            return string.Equals(note, NoChangesNote, StringComparison.OrdinalIgnoreCase)
+            return note.StartsWith(NoChangesNote, StringComparison.OrdinalIgnoreCase)
                 || note.IndexOf("no unsaved progress", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
