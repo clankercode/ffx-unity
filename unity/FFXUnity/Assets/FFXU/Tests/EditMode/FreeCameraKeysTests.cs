@@ -470,8 +470,13 @@ namespace FFXU.Tests
                 "the field's Free drawn in a battle is not Auto either");
 
             var (modes, host) = WiredModes();
+            // the bar's state reads the static Instance, which Awake sets in the game: a bare test object has no Awake,
+            // so it is pointed at this one (as the bar census does) and cleared after
+            var instance = typeof(CameraModes).GetProperty(nameof(CameraModes.Instance),
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
             try
             {
+                instance.SetValue(null, modes);
                 // the field's Free, as a random encounter finds it
                 modes.Ask(CameraMode.Free);
                 modes.LeaveForTest(host, CameraMode.Free);
@@ -489,7 +494,7 @@ namespace FFXU.Tests
                 Assert.That(CameraModes.Asked, Is.EqualTo(CameraMode.Game));
                 Assert.That(CameraModes.BattleFreeNow, Is.False);
             }
-            finally { Unwire(); }
+            finally { instance.SetValue(null, null); Unwire(); }
         }
 
         // ---- the toast's text and cost ----
