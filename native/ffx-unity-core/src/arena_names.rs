@@ -29,9 +29,22 @@
 //! area labels is the Area Conquest label, and one covering the discovered
 //! species labels is the Species Conquest label. Every binding is the game's
 //! own — no invented mapping.
+//!
+//! Lane B537 (arena-region-counts): the grid also carries the three areas its
+//! area pages leave out (11, 13, 14) as conditional cells — kind-0 cells past
+//! the ten labels that the cursor moves to but that open no page of their own
+//! (no confirm edge: the game jumps there by script). A conditional cell's pool
+//! text is a short script, not one string: a condition, the placeholder it
+//! shows while the area is locked, and the name it shows after, after the
+//! game's own name marker. The cells carry no area id, so each is bound to its
+//! area through the game's rooms: the census below finds which areas its rooms
+//! roll the fiends of and which save-screen place each lies in, and a cell
+//! names the area whose rooms lie in the place it names ([`same_place`]).
+//! Where no cell binds, the place itself names the area.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ffx_text::Language;
 use serde_json::json;
@@ -461,6 +474,354 @@ fn monster_names(ctx: &editor_mod::Ctx<'_>) -> std::collections::HashMap<u16, St
     out
 }
 
+/// The fiends one btl.bin field's random encounters can hold (ids masked to `0xfff`, empty slots
+/// skipped, once each), exactly as the runtime reads a room's (`ArenaRegion.FieldMonsters`): every
+/// formation with a weight in every group with a rate. The second value names the formation files
+/// that would not read (their fiends are simply not counted).
+fn field_monsters(
+    ctx: &editor_mod::Ctx<'_>,
+    table: &ffx_battle::EncounterTable,
+    fi: usize,
+) -> Result<(std::collections::BTreeSet<u16>, Vec<String>), String> {
+    let field = &table.fields[fi];
+    let block = &table.blocks[field.block];
+    let mut mons = std::collections::BTreeSet::new();
+    let mut unread = Vec::new();
+    for (gi, g) in block.iter().enumerate() {
+        if g.rate == 0 {
+            continue;
+        }
+        for (ki, x) in g.formations.iter().enumerate() {
+            if x.weight == 0 {
+                continue;
+            }
+            let Some(file) = table.formation_file(fi, gi, ki) else { continue };
+            let path = ffx_battle::formation_path(&file);
+            let parsed = ctx
+                .game
+                .original(&path)
+                .ok()
+                .and_then(|bytes| ffx_battle::FormationFile::parse(bytes).ok());
+            match parsed {
+                Some(parsed) => {
+                    for m in parsed.monsters().into_iter().flatten().flatten() {
+                        let n = m & 0xfff;
+                        if n > 0 {
+                            mons.insert(n);
+                        }
+                    }
+                }
+                None => unread.push(format!("{} {file}", field.name())),
+            }
+        }
+    }
+    Ok((mons, unread))
+}
+
+/// Whether a field rolls random encounters at all: a group with a rate holding a formation with a
+/// weight.
+fn rolls(table: &ffx_battle::EncounterTable, fi: usize) -> bool {
+    table.blocks[table.fields[fi].block]
+        .iter()
+        .any(|g| g.rate > 0 && g.formations.iter().any(|x| x.weight > 0))
+}
+
+/// The Area Conquest area holding the strict majority of the arena fiends among `mons` — the room
+/// rule of `ArenaRegion.ResolveInto`, each fiend voting its own row's area in the exe capture
+/// table — with the votes (the diagnostics print them). `None` when no fiend votes or the vote is
+/// tied: the census keeps ties out of the rooms, and a tied map names no area here.
+fn majority_area<'a>(
+    mons: impl IntoIterator<Item = &'a u16>,
+    exe: &[[u16; 4]],
+) -> Option<(u16, std::collections::BTreeMap<u16, u16>)> {
+    let mut votes: std::collections::BTreeMap<u16, u16> = std::collections::BTreeMap::new();
+    for &m in mons {
+        if let Some(row) = exe.iter().find(|row| row[0] == m) {
+            let a = row[2];
+            if a > 0 && a < AREA_ORIGINAL {
+                *votes.entry(a).or_insert(0) += 1;
+            }
+        }
+    }
+    // BTreeMap iterates by area id; an exact tie names nothing (the check below), so which of the
+    // tied areas `max_by_key` hands back does not matter.
+    let (best_area, best) = votes.iter().max_by_key(|(_, v)| **v)?;
+    let second = votes
+        .iter()
+        .filter(|(a, _)| **a != *best_area)
+        .map(|(_, v)| *v)
+        .max()
+        .unwrap_or(0);
+    (*best > second).then_some((*best_area, votes))
+}
+
+/// The room census, cached: the whole census per game folder and language.
+///
+/// Every Area Conquest area with the name the game's own rooms give it (lane B537), or no entry
+/// where its rooms do not agree by a strict majority. Read from the game's data alone, never from
+/// a table of our own:
+///
+/// 1. Every btl.bin encounter map (a field's `map` byte, the number the game's own encounter
+///    lookup rolls by) gets the union of its roll-capable fields' fiends, as the runtime reads the
+///    room (`ArenaRegion.MapFields`), and the area holding the strict majority of them
+///    ([`majority_area`]).
+/// 2. Every event of the map catalogue (`ffx_import`'s map table: the game's
+///    own event scripts) votes with each map its entrances open — the number
+///    the game's own encounter lookup rolls by — for its save-screen place's
+///    area part (the text before the place's separator: "North - Beach" →
+///    "North") with the area that map's fiends resolve to.
+/// 3. An area's place name is the strict majority of its rooms' votes, in the
+///    player's language.
+///
+/// The areas the keeper's screens name are in the result too: `arena_help`
+/// leaves them out of its answer, so the keeper's own name always wins. Kept
+/// per game folder and language (the map catalogue reads every event script once).
+fn census(game_dir: &Path, language: &str) -> Result<Arc<Census>, String> {
+    type Cache = std::collections::HashMap<(PathBuf, String), Arc<Census>>;
+    static CENSUS: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let lang = editor_mod::language_code(editor_mod::language(language)).to_owned();
+    let key = (game_dir.to_path_buf(), lang.clone());
+    if let Some(hit) = CENSUS
+        .get_or_init(|| std::sync::Mutex::new(Cache::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+    {
+        return Ok(Arc::clone(hit));
+    }
+    let built = Arc::new(census_with_votes(game_dir, &lang)?);
+    CENSUS
+        .get_or_init(|| std::sync::Mutex::new(Cache::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, Arc::clone(&built));
+    Ok(built)
+}
+
+/// [`census`] without the cache: the whole census, once. Also gives every
+/// area's votes (the place-area parts its rooms voted and how many events voted
+/// each) and every room that voted, for the binding and the tests.
+fn census_with_votes(game_dir: &Path, language: &str) -> Result<Census, String> {
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let exe = capture_table(game_dir)?;
+        let btl = ctx.game.original(ffx_battle::ENCOUNTER_TABLE)?;
+        let table = ffx_battle::EncounterTable::parse(&btl).map_err(|e| format!("{e}"))?;
+        // The fiends of every encounter map, unioned over its fields as a room's read unions them.
+        let mut by_map: std::collections::BTreeMap<i16, std::collections::BTreeSet<u16>> =
+            std::collections::BTreeMap::new();
+        for fi in 0..table.fields.len() {
+            if !rolls(&table, fi) {
+                continue;
+            }
+            let (mons, _) = field_monsters(ctx, &table, fi)?;
+            by_map.entry(table.fields[fi].map).or_default().extend(mons);
+        }
+        let importer = ffx_import::Importer::open(game_dir).map_err(|e| format!("archive: {e}"))?;
+        // The importer knows ffx-text's own codes (Spanish is `sp` there, `es` in FFXU).
+        let places = importer.place_names(ctx.language.code());
+        let catalogue = importer.map_table();
+        let mut votes: Votes = std::collections::BTreeMap::new();
+        let mut rooms: Vec<(String, u16, String)> = Vec::new();
+        for level in &catalogue.levels {
+            for event in &level.events {
+                let Some(index) = event.place_index else { continue };
+                let Some(part) = places
+                    .get(usize::from(index))
+                    .map(|p| ffx_import::maps::area_part(p).to_owned())
+                    .filter(|p| !p.is_empty())
+                else {
+                    continue;
+                };
+                let Ok(script) = ctx.game.original(&event.script) else { continue };
+                let Some(maps) = ffx_import::maps::entrance_maps(&script) else { continue };
+                let mut maps: Vec<i16> = maps
+                    .into_iter()
+                    .filter(|&m| m > 0)
+                    .map(|m| i16::try_from(m).unwrap_or(i16::MAX))
+                    .collect();
+                maps.sort_unstable();
+                maps.dedup();
+                // One event can open several maps: its place votes once for each area they
+                // resolve to (a map with no arena fiend, or a tie, names nothing).
+                let mut areas: Vec<u16> = Vec::new();
+                for map in maps {
+                    let Some(mons) = by_map.get(&map) else { continue };
+                    if let Some((area, _)) = majority_area(mons, &exe)
+                        && !areas.contains(&area)
+                    {
+                        areas.push(area);
+                    }
+                }
+                for area in areas {
+                    *votes.entry(area).or_default().entry(part.clone()).or_insert(0) += 1;
+                    rooms.push((event.name.clone(), area, part.clone()));
+                }
+            }
+        }
+        let names = votes
+            .iter()
+            .filter_map(|(area, counts)| {
+                let (name, best) = counts.iter().max_by_key(|(_, n)| **n)?;
+                let second = counts
+                    .iter()
+                    .filter(|(n, _)| *n != name)
+                    .map(|(_, v)| *v)
+                    .max()
+                    .unwrap_or(0);
+                (*best > second).then(|| (*area, name.clone()))
+            })
+            .collect();
+        #[cfg_attr(not(test), expect(unused_variables))]
+        let votes = votes;
+        Ok(Census {
+            names,
+            #[cfg(test)]
+            votes,
+            rooms,
+        })
+    })
+}
+
+/// One run of the room census: the place names, and every area's votes and every room that
+/// voted (its event name, the area it resolved to and the area part of its place).
+struct Census {
+    names: Vec<(u16, String)>,
+    /// The votes each place name was decided by: only the tests read them.
+    #[cfg(test)]
+    votes: Votes,
+    rooms: Vec<(String, u16, String)>,
+}
+
+/// An area's votes: each place-area part its rooms voted and how many events voted it.
+type Votes = std::collections::BTreeMap<u16, std::collections::BTreeMap<String, u32>>;
+
+/// The keeper grid's conditional cells' text indices, in the grid's order: kind-0 cells past
+/// the ten area labels that the cursor moves to (a movement edge) but that open no page of
+/// their own (no confirm edge: the game jumps to their pages by script). Three of them name
+/// the areas the area pages leave out (lane B537); the rest name conquest groups.
+fn conditional_cells(pages: &Pages, grid: usize) -> Vec<usize> {
+    (0..pages.count(grid))
+        .map(|r| pages.record(grid, r))
+        .filter(|rec| {
+            rec[0] == 0
+                && i16_at(rec, 0x16) >= (LABEL_FIRST + LABEL_COUNT) as i16
+                && (0..EDGE_CONFIRM).any(|e| edge_dest(rec, e) != 0)
+                && edge_dest(rec, EDGE_CONFIRM) == 0
+        })
+        .map(|rec| i16_at(rec, 0x16) as usize)
+        .collect()
+}
+
+/// A conditional text's name marker: the branches' text that follows it is the name the
+/// cell shows once its area is unlocked (before it comes the condition, with the
+/// placeholder it shows while locked).
+const NAME_MARK: [u8; 6] = [0x0b, 0xf2, 0x0b, 0xf2, 0x0b, 0xf3];
+/// The end of a branch of a conditional text.
+const BRANCH_END: [u8; 2] = [0x0b, 0xf0];
+/// How ffx-text prints a font slot no character of the table names: the word space in Korean.
+const SPACE_GLYPH: &str = "{c:a}";
+
+/// The name a conditional cell shows once its area is unlocked. Its pool text is a short
+/// script: a condition, the placeholder it shows while the area is locked, and the name —
+/// the text after the game's name marker, up to the branch's end code — so the game's
+/// decoder stops at the first zero byte of a control code's operand and the text is read
+/// run by run. `None` for a text with no name branch.
+fn conditional_name(charset: &ffx_text::Charset, text: &[u8]) -> Option<String> {
+    let at = |run: &[u8], mark: &[u8]| run.windows(mark.len()).position(|w| w == mark);
+    let run = text.split(|&b| b == 0).find(|run| at(run, &NAME_MARK).is_some())?;
+    let rest = &run[at(run, &NAME_MARK)? + NAME_MARK.len()..];
+    let end = at(rest, &BRANCH_END).unwrap_or(rest.len());
+    // The branch is the name, glyph for glyph. One slot of the font has no character of its own
+    // in some tables — the space between words (Korean writes it there; the Latin tables name that
+    // slot ' ') — and prints as `{c:a}`: it is a space. Any other control code ends the name.
+    let decoded = charset.decode(&rest[..end]);
+    let decoded = decoded.split(SPACE_GLYPH).collect::<Vec<&str>>().join(" ");
+    let name = decoded.split('{').next().unwrap_or("").trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `s` folded to its letters and digits, lower-cased (every separator, space and mark
+/// dropped: scripts that do not space their words fold to one run).
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// `s`'s words (runs of letters and digits), folded; one-letter words are not words.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .map(fold)
+        .filter(|w| w.chars().count() >= 2)
+        .collect()
+}
+
+/// Whether two names name the same place, as loosely as the game's own two namings of one
+/// area need (its save-screen place and its keeper label: a mountain's range against its
+/// peak, a ruin against the dungeon inside it): folded ([`fold`]) one contains the other
+/// (the shorter at least two characters), or they share a word.
+fn same_place(a: &str, b: &str) -> bool {
+    let (x, y) = (fold(a), fold(b));
+    let (short, long) = if x.len() <= y.len() { (&x, &y) } else { (&y, &x) };
+    (short.chars().count() >= 2 && long.contains(short.as_str()))
+        || words(a).iter().any(|w| words(b).contains(w))
+}
+
+/// The areas no keeper page names (lane B537), each with the game's own name in the
+/// player's language. A conditional cell of the keeper grid names the area most of whose
+/// rooms lie in the place it names ([`same_place`]: more than half of the area's rooms, and
+/// more than any other cell — one cell to one area); where no cell does, the area takes
+/// the place name its rooms agree on ([`census`]). An area with neither is left
+/// out, and its cards keep their structural name.
+fn unnamed_area_names(
+    ctx: &editor_mod::Ctx<'_>,
+    pool: &Pool<'_>,
+    pages: &Pages<'_>,
+    grid: usize,
+    game_dir: &Path,
+    language: &str,
+    unnamed: &[u16],
+) -> Vec<(u16, String)> {
+    let cells: Vec<(usize, String)> = conditional_cells(pages, grid)
+        .into_iter()
+        .filter_map(|idx| Some((idx, conditional_name(&ctx.charset, pool.text(idx).ok()?)?)))
+        .collect();
+    let Ok(census) = census(game_dir, language) else {
+        return Vec::new(); // no census: no area gets a name here
+    };
+    let mut taken: HashSet<usize> = HashSet::new();
+    unnamed
+        .iter()
+        .filter_map(|&area| {
+            let rooms: Vec<&str> = census
+                .rooms
+                .iter()
+                .filter(|(_, a, _)| *a == area)
+                .map(|(_, _, part)| part.as_str())
+                .collect();
+            // A cell the most rooms lie in the place of, by a clear majority, names the area;
+            // each cell names one area.
+            let mut votes: Vec<(usize, usize)> = cells
+                .iter()
+                .filter(|(idx, _)| !taken.contains(idx))
+                .map(|(idx, name)| (*idx, rooms.iter().filter(|part| same_place(name, part)).count()))
+                .collect();
+            votes.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+            let cell = match votes.as_slice() {
+                [best, rest @ ..] if best.1 * 2 > rooms.len() && rest.iter().all(|&(_, n)| n < best.1) => {
+                    Some(best.0)
+                }
+                _ => None,
+            };
+            taken.extend(cell);
+            cell.and_then(|idx| cells.iter().find(|(i, _)| *i == idx))
+                .map(|(_, name)| (area, name.clone()))
+                .or_else(|| census.names.iter().find(|(a, _)| *a == area).cloned())
+        })
+        .collect()
+}
+
 /// The keeper screens' area names bound to their capture rows, as JSON:
 /// `{"title": <pool t12>, "labels": [{"text_idx", "name", "rosters"}…]}` in
 /// keeper order (`t[15]` first), plus the capture table's own grouping of the
@@ -469,15 +830,20 @@ fn monster_names(ctx: &editor_mod::Ctx<'_>) -> std::collections::HashMap<u16, St
 /// 101 Species Conquest / 102 Area Conquest, and their rows) and `"conquest"`
 /// — every created fiend's conquest row with the game's own name of it, the
 /// monster name the keeper screens' conquest menus show for that fight (read
-/// through the kernel monster tables, the existing name resolvers).
+/// through the kernel monster tables, the existing name resolvers) — and
+/// `"areas"` (lane B537): every Area Conquest area no keeper page names, with
+/// the game's own name — the keeper grid's conditional cell bound to it
+/// through the game's rooms, else its rooms' place name
+/// ([`unnamed_area_names`]).
 ///
-/// The species groups and the three creations groups carry no text names in
-/// the game: the conquest screens draw their labels as prerendered pictures,
-/// and no text in the pool, the kernel tables or the exe names them (the
+/// The species groups and the three creations groups get no text names here:
+/// the conquest screens draw their labels as prerendered pictures, and the
 /// conquest sub-menus pair a fight row with a template block, never with its
-/// category; the capture table's pad column is zero and no category table
-/// follows it). So a group is its id plus its members; the conquest rows are
-/// what the game itself names, and they are named here.
+/// category (the capture table's pad column is zero and no category table
+/// follows it); the grid's conditional cells do name the three creations
+/// groups (lane B537 found them), but nothing names a species group. So a
+/// group is its id plus its members; the conquest rows are what the game
+/// itself names, and they are named here.
 pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<serde_json::Value, String> {
     let _ = mods_dir; // the help project is not a mod-editable file today
     editor_mod::with_game(game_dir, language, |ctx| {
@@ -504,11 +870,34 @@ pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<se
         // The groups and conquest rows come from the exe's capture table (the
         // same ids the live game table carries); without it the labels still
         // read and the groups come back empty.
-        let (species, creations, conquest) = match capture_table(game_dir) {
+        let (species, creations, conquest, areas) = match capture_table(game_dir) {
             Ok(exe) => {
                 let mut species = Vec::new();
                 let mut creations = Vec::new();
                 let mut conquest = Vec::new();
+                // Lane B537: the areas no keeper page names, each with the game's own name (the
+                // keeper grid's conditional cell for it, else its rooms' place). A keeper label's
+                // rows say which areas are named already: its own name always wins.
+                let labelled: HashSet<u16> = labels
+                    .iter()
+                    .filter_map(|l| l["rosters"].as_array())
+                    .flat_map(|rosters| rosters.iter().filter_map(|r| r.as_u64()))
+                    .filter_map(|r| usize::try_from(r).ok())
+                    .map(|r| exe[r][2])
+                    .filter(|&a| a > 0)
+                    .collect();
+                let mut unnamed: Vec<u16> = (0..usize::from(CAPTURABLE_LEN))
+                    .map(|r| exe[r][2])
+                    .filter(|&a| a > 0 && !labelled.contains(&a))
+                    .collect::<HashSet<u16>>()
+                    .into_iter()
+                    .collect();
+                unnamed.sort_unstable();
+                let areas: Vec<serde_json::Value> =
+                    unnamed_area_names(ctx, &pool, &pages, grid, game_dir, language, &unnamed)
+                        .into_iter()
+                        .map(|(area, name)| json!({ "area": area, "name": name }))
+                        .collect();
                 for sp in SPECIES_FIRST.. {
                     let fiends: Vec<u16> = (0..usize::from(CAPTURABLE_LEN))
                         .filter(|&r| exe[r][1] == sp)
@@ -540,9 +929,11 @@ pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<se
                         "name": names.get(&row[0]).cloned().unwrap_or_default(),
                     }));
                 }
-                (species, creations, conquest)
+                (species, creations, conquest, areas)
             }
-            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
+            // Without the exe's capture table there are no areas to name either: the labels
+            // still read, and the cards keep their structural names.
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         };
         Ok(json!({
             "title": ctx.charset.decode(pool.text(TITLE_IDX)?).trim_end().to_owned(),
@@ -550,6 +941,7 @@ pub fn arena_help(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<se
             "species": species,
             "creations": creations,
             "conquest": conquest,
+            "areas": areas,
         }))
     })
 }
@@ -596,7 +988,6 @@ mod tests {
         }
         assert_eq!(all.len(), 71, "ten area pages bind 71 distinct rows, got {}", all.len());
     }
-
 
     #[test]
     fn arena_help_japanese_reads_names() {
@@ -726,6 +1117,243 @@ mod tests {
             println!("row {r}: {} (area {}) {name:?}", c["monster"].as_u64().unwrap_or(0), exe[r][2]);
         }
         println!("{} conquests, all named by their fiends' monster names", conquest.len());
+    }
+
+    /// A page-records file with one list, for the rule tests: each record its kind, its text
+    /// index and its eight edge destinations (0 = absent).
+    fn pages_file(records: &[(u8, i16, [u32; 8])]) -> Vec<u8> {
+        let mut b = vec![0u8; 32];
+        b[4..8].copy_from_slice(&1u32.to_le_bytes());
+        b[8..12].copy_from_slice(&24u32.to_le_bytes());
+        b[24..28].copy_from_slice(&32u32.to_le_bytes());
+        b[28..30].copy_from_slice(&(records.len() as i16).to_le_bytes());
+        for (kind, idx, edges) in records {
+            let mut rec = [0u8; RECORD_STRIDE];
+            rec[0] = *kind;
+            rec[0x16..0x18].copy_from_slice(&idx.to_le_bytes());
+            for (e, dest) in edges.iter().enumerate() {
+                let at = EDGES_OFF + e * EDGE_STRIDE + 8;
+                rec[at..at + 4].copy_from_slice(&dest.to_le_bytes());
+            }
+            b.extend_from_slice(&rec);
+        }
+        b
+    }
+
+    /// A charset over the printable ASCII characters (no game table needed), and the game's byte
+    /// for each of `s`'s characters: ffx-text shows byte `b` from `0x30` up as the table's
+    /// character `b - 0x30`, so with the table starting at the space, byte `c + 0x10` shows `c`.
+    fn ascii_charset() -> ffx_text::Charset {
+        let mut table: Vec<u8> = (0x20u8..0x7f).collect();
+        table[10] = b' '; // a second space slot, as the Korean table has: no character of its own
+        ffx_text::Charset::from_table(&table, Language::English).expect("ascii table")
+    }
+
+    fn ascii_bytes(s: &str) -> Vec<u8> {
+        s.bytes().map(|c| c + 0x10).collect()
+    }
+
+    /// Lane B537's rule, on numbers and bytes only: the keeper grid's conditional cells are the
+    /// kind-0 cells past the ten labels that the cursor moves to and that open no page, and a
+    /// conditional text's name is the text after the game's name marker, up to the branch's
+    /// end — not the placeholder before it, and not the operand bytes around either (the
+    /// game's decoder stops at their zero bytes, so the text is read run by run).
+    #[test]
+    fn a_conditional_cell_names_its_marked_branch() {
+        let bytes = pages_file(&[
+            (0, 15, [0, 0, 0, 0, 0x100, 0, 0, 0]), // an area label: it opens a page
+            (0, 25, [0, 0x200, 0, 0, 0, 0, 0, 0]),  // a conditional cell: cursor moves, no page
+            (0, 26, [0, 0x200, 0, 0, 0x300, 0, 0, 0]), // "not ready yet": it confirms back
+            (0, 27, [0; 8]),                       // nothing reaches it
+            (1, 29, [0, 0x200, 0, 0, 0, 0, 0, 0]), // not a text cell
+        ]);
+        let pages = Pages::parse(&bytes).expect("pages parse");
+        assert_eq!(conditional_cells(&pages, 0), vec![25]);
+
+        let charset = ascii_charset();
+        let mut script = vec![0x0b, 0xf0, 0x00, 0x01, 0x03, 0x00, 0x0c, 0x00];
+        script.push(0);
+        script.extend_from_slice(&[0x0b, 0xf1, 0x0a, 0x52]);
+        script.extend_from_slice(&ascii_bytes("Locked"));
+        script.push(0);
+        script.extend_from_slice(&[0x0b, 0xf2, 0x0b, 0xf2, 0x0b, 0xf3]);
+        script.extend_from_slice(&ascii_bytes("North Peak"));
+        script.extend_from_slice(&[0x0b, 0xf0, 0, 0x01, 0x03]);
+        assert_eq!(conditional_name(&charset, &script).as_deref(), Some("North Peak"));
+        // A control code inside the branch ends the name too (some cells' name branch carries
+        // a trailing one), and the branch runs to the end of its text when nothing follows it.
+        let mut text = vec![0x0b, 0xf1, 0x0a, 0x52];
+        text.extend_from_slice(&ascii_bytes("Locked"));
+        text.push(0);
+        text.extend_from_slice(&[0x0b, 0xf2, 0x0b, 0xf2, 0x0b, 0xf3]);
+        text.extend_from_slice(&ascii_bytes("East Gate"));
+        text.extend_from_slice(&[0x1a, 0x1e]);
+        assert_eq!(conditional_name(&charset, &text).as_deref(), Some("East Gate"));
+        text.truncate(text.len() - 2);
+        text.extend_from_slice(&ascii_bytes(" Gatehouse"));
+        assert_eq!(conditional_name(&charset, &text).as_deref(), Some("East Gate Gatehouse"));
+        // Korean writes the space between its words in a font slot its table gives no character.
+        let mut spaced = vec![0x0b, 0xf2, 0x0b, 0xf2, 0x0b, 0xf3];
+        spaced.extend_from_slice(&ascii_bytes("East"));
+        spaced.push(0x3a);
+        spaced.extend_from_slice(&ascii_bytes("Gate"));
+        spaced.extend_from_slice(&[0x0b, 0xf0]);
+        assert_eq!(conditional_name(&charset, &spaced).as_deref(), Some("East Gate"));
+        // No name branch: a plain label, a placeholder alone, or an empty text.
+        assert_eq!(conditional_name(&charset, &ascii_bytes("Plain label")), None);
+        let mut locked = vec![0x0b, 0xf1, 0x0a, 0x52];
+        locked.extend_from_slice(&ascii_bytes("Locked"));
+        locked.extend_from_slice(&[0x0b, 0xf0, 0]);
+        assert_eq!(conditional_name(&charset, &locked), None);
+        assert_eq!(conditional_name(&charset, &[]), None);
+    }
+
+    /// Lane B537's binding rule, on made-up names: the game's save-screen place and its keeper
+    /// label name one area in two wordings (a range against its peak, a ruin against the
+    /// dungeon in it, a body against its inside), in scripts that space their words and in
+    /// scripts that do not — and never two different areas.
+    #[test]
+    fn a_keeper_label_and_its_place_name_the_same_place() {
+        for (label, place) in [
+            ("North Range", "North"),
+            ("Inside the Colossus", "Colossus"),
+            ("Sunken Gate", "Gate of the Sun"),
+            ("Mont Nordique", "Nordique"),
+            ("Rovine del Nord", "Rovine di Nord"),
+            ("北の山道", "北の山"),
+            ("『巨像』の内部", "巨像"),
+        ] {
+            assert!(same_place(label, place), "{label:?} should name the place {place:?}");
+            assert!(same_place(place, label), "… and the other way round");
+        }
+        for (a, b) in [
+            ("North Range", "Inside the Colossus"),
+            ("Sunken Gate", "South Gatehouse"),
+            ("北の山道", "巨像"),
+            ("A", "A"), // one character names nothing
+        ] {
+            assert!(!same_place(a, b), "{a:?} must not name the place {b:?}");
+        }
+    }
+
+    /// The keeper grid's conditional cells and the names they show, by text index.
+    fn keeper_conditional_names(game_dir: &Path, lang: &str) -> (Vec<usize>, Vec<(usize, String)>) {
+        editor_mod::with_game(game_dir, lang, |ctx| {
+            let pool_bytes = find_bytes(ctx.game, &pool_candidates(ctx.language), looks_like_pool, "text pool")?;
+            let pages_bytes = find_bytes(ctx.game, &pages_candidates(ctx.language), looks_like_pages, "page records")?;
+            let pool = Pool::parse(&pool_bytes)?;
+            let pages = Pages::parse(&pages_bytes)?;
+            let grid = find_grid_list(&pages)?;
+            let cells = conditional_cells(&pages, grid);
+            let names = cells
+                .iter()
+                .filter_map(|&idx| Some((idx, conditional_name(&ctx.charset, pool.text(idx).ok()?)?)))
+                .collect();
+            Ok((cells, names))
+        })
+        .expect("keeper grid reads")
+    }
+
+    /// Lane B537: the three areas the keeper's area pages do not name (11, 13, 14) get the
+    /// game's own name in every language: the keeper grid's conditional cell bound to the area
+    /// through the game's rooms, or — where no cell binds — the place name of the area's rooms.
+    /// Asserts structure: which areas lack a keeper page, that each has a name that is one of
+    /// those two, none shared or borrowed from an area page's label, that the owner's language
+    /// binds all three to the grid, and that most of each area's rooms lie in the place its
+    /// name names. Prints the cells, the votes and the rooms for the lane's own eyes.
+    #[test]
+    fn the_areas_no_keeper_page_names_get_the_grids_own_names() {
+        const LANGS: [&str; 8] = ["en", "jp", "fr", "de", "es", "it", "kr", "ch"];
+        const UNNAMED: [u16; 3] = [11, 13, 14];
+        let Some(game_dir) = test_support::game_dir("arena_names::unnamed_areas") else { return };
+        let exe = capture_table(&game_dir).expect("exe capture table parses");
+        let every: HashSet<u16> = (0..usize::from(CAPTURABLE_LEN))
+            .map(|r| exe[r][2])
+            .filter(|&a| a > 0)
+            .collect();
+        assert_eq!(every.len(), 13, "thirteen Area Conquest areas in the exe's table");
+        for lang in LANGS {
+            let v = arena_help(&game_dir, Path::new("/nonexistent"), lang).expect("arena help reads");
+            let census = census_with_votes(&game_dir, lang).expect("census reads");
+            let (cells, grid_names) = keeper_conditional_names(&game_dir, lang);
+            println!("{lang}: conditional cells {cells:?}");
+            for (idx, name) in &grid_names {
+                println!("{lang}: cell t{idx} names {name:?}");
+            }
+            for (area, counts) in &census.votes {
+                println!(
+                    "{lang}: area {area} votes {counts:?} -> place {:?}",
+                    census.names.iter().find(|(a, _)| a == area).map(|(_, n)| n)
+                );
+            }
+            let labels = v["labels"].as_array().expect("labels array");
+            let keeper: HashSet<&str> = labels
+                .iter()
+                .map(|l| l["name"].as_str().unwrap_or_default())
+                .collect();
+            let mut labelled = HashSet::new();
+            for l in labels {
+                for r in l["rosters"].as_array().expect("rosters array") {
+                    let row = usize::try_from(r.as_u64().expect("roster u64")).expect("roster usize");
+                    labelled.insert(exe[row][2]);
+                }
+            }
+            let unnamed: HashSet<u16> = every.difference(&labelled).copied().collect();
+            assert_eq!(
+                unnamed,
+                UNNAMED.into_iter().collect(),
+                "{lang}: the keeper's pages name every area but these"
+            );
+            let areas = v["areas"].as_array().expect("areas array");
+            let got: Vec<u16> = areas
+                .iter()
+                .map(|a| u16::try_from(a["area"].as_u64().expect("area u64")).expect("area u16"))
+                .collect();
+            assert_eq!(got, UNNAMED, "{lang}: exactly the unnamed areas are named, in id order");
+            let mut names: Vec<(u16, &str)> = Vec::new();
+            let mut bound = 0usize;
+            for a in areas {
+                let area = u16::try_from(a["area"].as_u64().expect("area u64")).expect("area u16");
+                let name = a["name"].as_str().unwrap_or_default();
+                assert!(!name.trim().is_empty(), "{lang}: area {area} has no name");
+                assert!(name.chars().count() <= 40, "{lang}: area {area} name too long");
+                assert!(
+                    name.chars().any(|ch| ch.is_alphabetic()),
+                    "{lang}: area {area} name {name:?} is a bare id"
+                );
+                assert!(!keeper.contains(name), "{lang}: area {area} repeats an area page's label");
+                let place = census.names.iter().find(|(a, _)| *a == area).map(|(_, n)| n.as_str());
+                let cell = grid_names.iter().find(|(_, n)| n == name);
+                println!(
+                    "{lang}: area {area} -> {name:?} (grid cell {:?}, rooms' place {place:?})",
+                    cell.map(|(i, _)| *i)
+                );
+                assert!(
+                    cell.is_some() || Some(name) == place,
+                    "{lang}: area {area}'s name {name:?} is neither a keeper grid label nor its rooms' place {place:?}"
+                );
+                bound += usize::from(cell.is_some());
+                names.push((area, name));
+            }
+            let distinct: HashSet<&str> = names.iter().map(|(_, n)| *n).collect();
+            assert_eq!(distinct.len(), names.len(), "{lang}: two areas share a name {names:?}");
+            println!("{lang}: {bound} of 3 names are the keeper grid's own labels");
+            for (area, name) in &names {
+                let rooms: Vec<&str> = census
+                    .rooms
+                    .iter()
+                    .filter(|(_, a, _)| a == area)
+                    .map(|(_, _, part)| part.as_str())
+                    .collect();
+                let lie = rooms.iter().filter(|part| same_place(name, part)).count();
+                println!("{lang}: area {area} {name:?}: {lie} of {} rooms lie in its place", rooms.len());
+                assert!(lie * 2 > rooms.len(), "{lang}: area {area} {name:?}: only {lie} of {} rooms lie in its place", rooms.len());
+            }
+            if lang == "en" {
+                // The owner's language: all three are the labels the keeper's own grid shows.
+                assert_eq!(bound, 3, "en: every unnamed area takes its keeper grid label");
+            }
+        }
     }
 
     // The census (lane B506, maca01 report): every btl.bin field that rolls random

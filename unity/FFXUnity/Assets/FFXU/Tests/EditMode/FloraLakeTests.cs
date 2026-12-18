@@ -121,9 +121,11 @@ namespace FFXU.Tests.EditMode
             // the lake's level ice is the floor walked on: whole cracks there and below it
             Assert.AreEqual(1f, FloraLake.DeepFloorFade(0f));
             Assert.AreEqual(1f, FloraLake.DeepFloorFade(-40f), "ice below the floor (a sunken shelf) keeps its cracks");
-            Assert.AreEqual(1f, FloraLake.DeepFloorFade(FloraLake.DeepFullAboveFloor), "a drift or ledge a little above the floor");
-            // ground rising well above the floor (a snow mountain's faces, a far ridge) carries none
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(FloraLake.DeepFullAboveFloor), "a floe or ledge a little above the floor");
+            // ground rising above the floor (a snow ridge across the lake, a mountain's faces) carries none
             Assert.AreEqual(0f, FloraLake.DeepFloorFade(FloraLake.DeepNoneAboveFloor));
+            Assert.AreEqual(0f, FloraLake.DeepFloorFade(34f), "maca00's far ridge, a median 3.4 m above the floor (r8 masks)");
+            Assert.AreEqual(1f, FloraLake.DeepFloorFade(-12f), "maca00's far lake, 1.2 m below the floor");
             Assert.AreEqual(0f, FloraLake.DeepFloorFade(600f), "a mountain face 60 m up");
             float mid = FloraLake.DeepFloorFade((FloraLake.DeepFullAboveFloor + FloraLake.DeepNoneAboveFloor) * .5f);
             Assert.That(mid, Is.InRange(.4f, .6f), "a soft fade between, never a cut line along a contour");
@@ -131,8 +133,10 @@ namespace FFXU.Tests.EditMode
             for (float h = -10f; h < 120f; h += 5f)
                 Assert.LessOrEqual(FloraLake.DeepFloorFade(h + 5f), FloraLake.DeepFloorFade(h), "fades only upward");
 
-            // near the floor any level ice may crack (a gentle lake shore, a tilted floe by the path) ...
+            // near the floor ice tilted up to about 28 degrees may crack (a gentle lake shore, a tilted floe by the path),
+            // never a ridge's or bank's steeper faces ...
             Assert.AreEqual(1f, FloraLake.DeepFloorFade(0f, 20f, .9f), 1e-4f);
+            Assert.AreEqual(0f, FloraLake.DeepFloorFade(0f, 20f, .8f), 1e-4f, "a bank's face by the path (37 degrees)");
             // ... far from it only ice lying flat: the frozen lake far out keeps its cracks, a mountain's foot or a far
             // drift at the floor's height (tilted 15-25 degrees) carries none
             Assert.AreEqual(1f, FloraLake.DeepFloorFade(0f, 600f, 1f), 1e-4f, "the far lake, flat");
@@ -152,6 +156,7 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FloraLake.DeepNoneAboveFloor, Define("LAKE_DEEP_ABOVE_NONE"));
             Assert.AreEqual(FloraLake.DeepFlatNear, Define("LAKE_DEEP_FLAT_NEAR"));
             Assert.AreEqual(FloraLake.DeepFlatFar, Define("LAKE_DEEP_FLAT_FAR"));
+            Assert.AreEqual(FloraLake.DeepFlatNearUp, Define("LAKE_DEEP_FLAT_NEAR_UP"), 1e-6f);
             Assert.AreEqual(FloraLake.DeepFlatUp, Define("LAKE_DEEP_FLAT_UP"), 1e-6f);
             StringAssert.Contains("crackable *= LakeFloorFade(v.world, N.y);", surface, "deep cracks fade by the floor's height and flatness");
             StringAssert.Contains("float deepK = iceK * crackable;", surface);
@@ -173,6 +178,9 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(FloraLake.IsMaskView(" Masks "), "the census mask view");
             Assert.IsFalse(FloraLake.IsMaskView("strong"));
             Assert.IsFalse(FloraLake.IsMaskView(null));
+            Assert.IsTrue(FloraLake.IsPlaceView(" Place "), "the place view (height, distance, tilt)");
+            Assert.IsFalse(FloraLake.IsPlaceView("masks"));
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("place"), "the place view keeps the default strengths");
             Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("masks"), "the mask view keeps the default strengths");
         }
 

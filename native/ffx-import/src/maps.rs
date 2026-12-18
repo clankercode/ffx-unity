@@ -180,21 +180,35 @@ fn level_folder(name: &str) -> Option<String> {
     Some(lower[start..end].to_owned())
 }
 
-/// An event script's entrances, entrance 0's map index and place index
-/// (`None`: not an event script).
-fn script_header(ebp: &[u8]) -> Option<(u16, Option<u16>, u16)> {
+/// An event script's entrance table: every entrance's map index, in the script's order — the
+/// maps the event can load (none for an event without a table; `None` for a file that is not an
+/// event script). An entrance is a 0x20-byte record whose first word is its map index, the
+/// number the game's encounter lookup rolls by in the room the entrance opens (a `btl.bin`
+/// field's own `map`; lane B537's room census joins the two by it).
+#[must_use]
+pub fn entrance_maps(ebp: &[u8]) -> Option<Vec<u16>> {
     if !ebp.starts_with(b"EV") {
         return None;
     }
     let hdr = u32_at(ebp, 4)? as usize;
     let first = u32_at(ebp, hdr + 4)? as usize;
     let end = u32_at(ebp, hdr + 8)? as usize;
-    let (entrances, map) = if first == 0 {
-        (0, None)
-    } else {
-        let n = u16::try_from(end.saturating_sub(first) / 0x20).unwrap_or(u16::MAX);
-        (n, u16_at(ebp, hdr + first))
-    };
+    if first == 0 {
+        return Some(Vec::new());
+    }
+    let n = end.saturating_sub(first) / 0x20;
+    (0..n).map(|i| u16_at(ebp, hdr + first + i * 0x20)).collect()
+}
+
+/// An event script's entrances, entrance 0's map index and place index
+/// (`None`: not an event script).
+fn script_header(ebp: &[u8]) -> Option<(u16, Option<u16>, u16)> {
+    let maps = entrance_maps(ebp)?;
+    let (entrances, map) = (
+        u16::try_from(maps.len()).unwrap_or(u16::MAX),
+        maps.first().copied(),
+    );
+    let hdr = u32_at(ebp, 4)? as usize;
     let place = u16_at(ebp, hdr + 0x1e)?;
     let place = if place & 0x8000 == 0 {
         place
@@ -642,12 +656,17 @@ mod tests {
         ebp[0x2e..0x30].copy_from_slice(&7u16.to_le_bytes());
         ebp[0x50..0x52].copy_from_slice(&301u16.to_le_bytes());
         assert_eq!(script_header(&ebp), Some((2, Some(301), 7)));
+        // every entrance's record starts with its own map index
+        assert_eq!(entrance_maps(&ebp), Some(vec![301, 0]));
+        ebp[0x70..0x72].copy_from_slice(&302u16.to_le_bytes());
+        assert_eq!(entrance_maps(&ebp), Some(vec![301, 302]));
         // bit 15: the place comes from the table at +0x28
         ebp[0x2e..0x30].copy_from_slice(&0x8000u16.to_le_bytes());
         ebp[0x38..0x3c].copy_from_slice(&0xc0u32.to_le_bytes());
         ebp[0xd0..0xd2].copy_from_slice(&42u16.to_le_bytes());
         assert_eq!(script_header(&ebp), Some((2, Some(301), 42)));
         assert_eq!(script_header(b"XX"), None);
+        assert_eq!(entrance_maps(b"XX"), None);
     }
 
     #[test]
