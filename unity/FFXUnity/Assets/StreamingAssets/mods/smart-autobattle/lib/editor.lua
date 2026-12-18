@@ -32,15 +32,17 @@ local ACTIONS = {
 }
 local WHENS = {
   "always", "chest_stealable", "chest_needs_thief", "chest_last_fiend",
-  "enemy_stealable", "enemy_flying", "enemy_armored", "enemy_poisoned", "enemy_zombie",
-  "enemy_sealable", "ally_hp_below:35", "ally_hp_below:50", "ally_hp_below:75",
+  "enemy_stealable", "enemy_flying", "enemy_armored",
+  "enemy_status:poison", "enemy_status:zombie", "enemy_status:haste", "enemy_not_status:poison",
+  "ally_status:haste", "ally_not_status:haste",
+  "ally_hp_below:35", "ally_hp_below:50", "ally_hp_below:75",
   "turn == 1", "turn == 2", "turn == 3",
   "cmd_available:Mug", "cmd_available:Steal",
   "ally_ko", "enemy:malboro", "enemy:demonolith", "enemy:qactuar", "enemy:qactuar+3",
+  "enemy_not_status:malboro:provoke", "enemy_not_status:demonolith:silence",
 }
 local TARGETS = {
-  "default", "first", "lowest_hp", "highest_hp", "flyer", "armored", "stealable",
-  "chest", "ally_lowest_hp", "ally_first", "ko",
+  "default", "first", "lowest_hp", "flyer", "armored", "stealable", "chest", "ally_lowest_hp", "ko",
 }
 
 local function profile_path(name) return "profiles/" .. name .. ".txt" end

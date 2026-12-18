@@ -305,6 +305,14 @@ end
 -- The party members who are KO'd and can be revived (the `ally_ko` condition, lib/std.lua's revive list),
 -- party order. A KO'd Zombie is left out: the game ignores Life and Phoenix Down on a Zombie until Holy Water
 -- cures it, so a revive spent there is lost, turn after turn (lane B523 review).
+-- Whether enemy entry <e> is one that the `enemy:<name>` term for <want> counts (nil: every enemy): the enemy's
+-- lower-cased name contains <want>. The turn's name map (ctx.enemy_names, built once a decide) is read first.
+function M.enemy_named(ctx, e, want)
+  if want == nil then return true end
+  local nm = ctx.enemy_names and ctx.enemy_names[e.index] or lower(e.name)
+  return nm ~= nil and nm:find(want, 1, true) ~= nil
+end
+
 function M.collect_ko(state_battlers)
   local out = {}
   if not state_battlers then return out end
@@ -431,6 +439,33 @@ local function compile_term(term)
   ename = tl:match("^enemy:(.+)$")
   if ename then return { kind = "enemy_count", name = ename, n = 1, text = t } end
 
+  -- Status terms (lane B523 review). <id> is a status as the host names it (ffxu.state.battlers[].statuses:
+  -- "provoke", "silence", "haste", "zombie", ...). `enemy_status:<id>[+N]` is true while at least N living
+  -- enemies have it (1 without +N); with a name, `enemy_status:<name>:<id>[+N]`, only the enemies `enemy:<name>`
+  -- counts do. `enemy_not_status:` takes the same forms and is true while at least N such enemies do not have
+  -- it, so a rule on a named fiend stays on until every one of them carries the status. `ally_status:<id>`:
+  -- some living party member has it; `ally_not_status:<id>`: some lacks it.
+  local sname, sid, scount = tl:match("^enemy_status:([a-z_]+):([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_status", name = sname, id = sid, n = tonumber(scount), text = t } end
+  sid, scount = tl:match("^enemy_status:([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_status", id = sid, n = tonumber(scount), text = t } end
+  sname, sid = tl:match("^enemy_status:([a-z_]+):([a-z_]+)$")
+  if sid then return { kind = "enemy_status", name = sname, id = sid, n = 1, text = t } end
+  sid = tl:match("^enemy_status:([a-z_]+)$")
+  if sid then return { kind = "enemy_status", id = sid, n = 1, text = t } end
+  sname, sid, scount = tl:match("^enemy_not_status:([a-z_]+):([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_not_status", name = sname, id = sid, n = tonumber(scount), text = t } end
+  sid, scount = tl:match("^enemy_not_status:([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_not_status", id = sid, n = tonumber(scount), text = t } end
+  sname, sid = tl:match("^enemy_not_status:([a-z_]+):([a-z_]+)$")
+  if sid then return { kind = "enemy_not_status", name = sname, id = sid, n = 1, text = t } end
+  sid = tl:match("^enemy_not_status:([a-z_]+)$")
+  if sid then return { kind = "enemy_not_status", id = sid, n = 1, text = t } end
+  sid = tl:match("^ally_status:([a-z_]+)$")
+  if sid then return { kind = "ally_status", id = sid, text = t } end
+  sid = tl:match("^ally_not_status:([a-z_]+)$")
+  if sid then return { kind = "ally_not_status", id = sid, text = t } end
+
   local cmd_name = t:match("^[Cc][Mm][Dd]_[Aa][Vv][Aa][Ii][Ll][Aa][Bb][Ll][Ee]:(.+)$")
   if cmd_name then return { kind = "cmd_available", want = trim(cmd_name), text = t } end
 
@@ -440,22 +475,41 @@ local function compile_term(term)
   return { kind = "never", text = t }
 end
 
--- The compiled terms of a rule's `when` (its ANDed '+' terms), cached on the rule by source text.
+-- The clauses of a `when`: what sits between its '+' signs, each trimmed, with a `+N` count kept on the term
+-- it belongs to (`enemy:qactuar+3` and `enemy_status:provoke+2` and `enemy_not_status:` terms are one term each). None for no `when`.
+local function split_when(src)
+  local out = {}
+  if src == nil or trim(src) == "" then return out end
+  for term in (trim(src) .. "+"):gmatch("([^+]*)%+") do
+    local piece = trim(term)
+    if piece:match("^%d+$") and #out > 0 then
+      local prev = lower(out[#out])
+      if prev:sub(1, 6) == "enemy:" or prev:sub(1, 13) == "enemy_status:"
+          or prev:sub(1, 17) == "enemy_not_status:" then
+        out[#out] = out[#out] .. "+" .. piece
+      else
+        out[#out + 1] = piece
+      end
+    else
+      out[#out + 1] = piece
+    end
+  end
+  return out
+end
+
+-- The compiled terms of a rule's `when` (its ANDed '+' terms), cached on the rule by source text. Also cached is
+-- the status a `enemy_not_status:<name>:<id>` term wants absent: the rule's `enemy:<name>` target pick prefers an
+-- enemy without it (lane B523 review).
 local function rule_terms(r)
   local src = r.when
   if r._terms_src == src then return r._terms end
-  local terms = {}
-  if src ~= nil and trim(src) ~= "" then
-    for term in (trim(src) .. "+"):gmatch("([^+]*)%+") do
-      -- `enemy:<name>+N` carries its own plus: a digit-only fragment right after an enemy: term is its count.
-      if trim(term):match("^%d+$") and #terms > 0 and trim(terms[#terms].text):lower():sub(1, 6) == "enemy:" then
-        terms[#terms] = compile_term(trim(terms[#terms].text) .. "+" .. trim(term))
-      else
-        terms[#terms + 1] = compile_term(term)
-      end
-    end
+  local clauses = split_when(src)
+  local terms, avoid = {}, nil
+  for i = 1, #clauses do
+    terms[i] = compile_term(clauses[i])
+    if avoid == nil and terms[i].kind == "enemy_not_status" and terms[i].name ~= nil then avoid = terms[i].id end
   end
-  r._terms, r._terms_src = terms, src
+  r._terms, r._terms_src, r._avoid = terms, src, avoid
   return terms
 end
 
@@ -532,11 +586,35 @@ local function eval_compiled(term, ctx)
     local want, need = term.name, term.n
     local count = 0
     for i = 1, #ctx.enemies do
-      local nm = ctx.enemy_names and ctx.enemy_names[ctx.enemies[i].index]
-      if nm and not ctx.enemies[i].chest_stealable and nm:find(want, 1, true) then
+      local e = ctx.enemies[i]
+      if not e.chest_stealable and M.enemy_named(ctx, e, want) then
         count = count + 1
         if count >= need then return true end
       end
+    end
+    return false
+  end
+  if kind == "enemy_status" or kind == "enemy_not_status" then
+    -- One pass over the living enemies (a chest is never counted): how many of the ones the term counts have
+    -- the status (ctx.statuses, the battlers that have any, by index), or lack it; true at the Nth.
+    local want, need, id = term.name, term.n, term.id
+    local positive = kind == "enemy_status"
+    local count = 0
+    for i = 1, #ctx.enemies do
+      local e = ctx.enemies[i]
+      if not e.chest_stealable and M.enemy_named(ctx, e, want)
+          and M.has_status(ctx.statuses and ctx.statuses[e.index], id) == positive then
+        count = count + 1
+        if count >= need then return true end
+      end
+    end
+    return false
+  end
+  if kind == "ally_status" or kind == "ally_not_status" then
+    local id = term.id
+    local positive = kind == "ally_status"
+    for i = 1, #ctx.allies do
+      if M.has_status(ctx.allies[i], id) == positive then return true end
     end
     return false
   end
@@ -574,10 +652,10 @@ M.CHEST_WAIT_TURNS = 8
 -- "Why skipped" lines kept for one decision (shown in the window and the log).
 M.MAX_SKIPPED = 2
 -- Rules a decide walks before it may end and be taken up again by its task's next resume (app:release_turn in
--- main.lua): at most this many failing `when`s run in any one call. Lane B523: six, not twelve — twelve
--- terms of three checks apiece, each reading host tables under load, could pass twenty thousand steps in one
--- resume, the host's free-work floor, and trip its budget on a busy machine. The walk is only ever cheaper
--- for it, and a decided turn is still decided in a handful of resumes.
+-- main.lua): at most this many failing `when`s run in any one call. Lane B523: three — with twelve, a slice of
+-- rules whose `when`s read the host's tables under load came too close to twenty thousand steps in one resume
+-- for comfort, the host's free-work floor past which a busy machine can stop the mod for its budget. The walk is
+-- only ever cheaper for it, and a decided turn is still decided in a handful of resumes.
 M.DECIDE_A_SLICE = 3
 
 function M.chest_wait_exhausted(memo, stealable_chest)
@@ -598,12 +676,9 @@ local function when_fails(expr, ctx, rule)
     end
     return nil
   end
-  if expr == nil then return nil end
-  local whole = trim(expr)
-  if whole == "" then return nil end
-  for term in (whole .. "+"):gmatch("([^+]*)%+") do
-    local failed = trim(term)
-    if not eval_single_term(failed, ctx) then return failed end
+  local clauses = split_when(expr)
+  for i = 1, #clauses do
+    if not eval_single_term(clauses[i], ctx) then return clauses[i] end
   end
   return nil
 end
@@ -612,12 +687,9 @@ function M.first_failed_term(expr, ctx) return when_fails(expr, ctx) end
 
 -- The compiled terms of <expr>, for tests and the editor's condition list (lane B523).
 function M.compile_when(expr)
+  local clauses = split_when(expr)
   local terms = {}
-  if expr ~= nil and trim(expr) ~= "" then
-    for term in (trim(expr) .. "+"):gmatch("([^+]*)%+") do
-      terms[#terms + 1] = compile_term(term)
-    end
-  end
+  for i = 1, #clauses do terms[i] = compile_term(clauses[i]) end
   return terms
 end
 
@@ -630,12 +702,19 @@ end
 
 -- A short reason for the first `when` term that failed. Nil when the rule is merely out of place: a chest
 -- term in a battle with no chest to steal from, or after the chest wait was given up.
+-- The status id at the end of a failed status term, without its `+N` count.
+local function status_of(rest) return (rest:gsub("%+%d+$", "")):match("([a-z_]+)$") end
+
 local function skip_reason(term, ctx)
   term = term or "when is false"
   if term:sub(1, 6) == "chest_" and (ctx.stealable_chest == nil or ctx.chest_given_up) then return nil end
   if term == "chest_stealable" then return "no chest to steal or no Steal" end
   if term == "chest_needs_thief" then return "no reserve thief" end
   if term == "chest_last_fiend" then return "a non-chest fiend is still up" end
+  if term:sub(1, 17) == "enemy_not_status:" then return "they all have " .. status_of(term:sub(18)) end
+  if term:sub(1, 13) == "enemy_status:" then return "none has " .. status_of(term:sub(14)) end
+  if term:sub(1, 16) == "ally_not_status:" then return "they all have " .. term:sub(17) end
+  if term:sub(1, 12) == "ally_status:" then return "none has " .. term:sub(13) end
   if term:sub(1, 6) == "enemy_" then return "no such enemy" end
   if term:sub(1, 14) == "cmd_available:" then return "no " .. term:sub(15) .. " command" end
   return term .. " is false"
@@ -645,7 +724,7 @@ function M.eval_when(expr, ctx) return when_fails(expr, ctx) == nil end
 
 
 -- Pick a target index for `target_spec` given `cmd` and active chest protection.
-function M.pick_target(target_spec, ctx, cmd, protect_chest)
+function M.pick_target(target_spec, ctx, cmd, protect_chest, rule)
   local spec = trim(target_spec or "default")
   local sl = lower(spec)
   local is_steal = cmd and (cmd.is_steal or lower(cmd.name) == "steal" or lower(cmd.name) == "mug")
@@ -712,10 +791,19 @@ function M.pick_target(target_spec, ctx, cmd, protect_chest)
     if ctx.ko and #ctx.ko > 0 then return ctx.ko[1].index end
   elseif sl:sub(1, 6) == "enemy:" then
     local want = sl:sub(7)
+    -- Given the rule that picks, its `enemy_not_status:<name>:<id>` term tells which of these enemies is still
+    -- wanted: one without the status comes first (Provoke goes to the Malboro that is not provoked yet).
+    local avoid = nil
+    if rule ~= nil and rule.when ~= nil then rule_terms(rule); avoid = rule._avoid end
+    local first = nil
     for i = 1, #ctx.enemies do
       local e = ctx.enemies[i]
-      if eligible(e) and lower(e.name):find(want, 1, true) then return e.index end
+      if eligible(e) and lower(e.name):find(want, 1, true) then
+        if not avoid or not M.has_status(ctx.statuses and ctx.statuses[e.index], avoid) then return e.index end
+        first = first or e.index
+      end
     end
+    return first
   end
 
   -- "first" or fallback when chest must be avoided
@@ -753,6 +841,14 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     if e.stealable then has_stealable = true end
   end
 
+  -- The battlers that carry statuses, by index (the entries whose `statuses` the host filled): read by the
+  -- status terms and by the target pick, gathered once here (lane B523 review).
+  local statuses = {}
+  for i = 1, #(state_battlers or {}) do
+    local b = state_battlers[i]
+    if b.statuses then statuses[b.index] = b end
+  end
+
   local ctx = {
     actor = actor,
     actor_str = ab_state.actor_str or 30,
@@ -769,6 +865,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     has_stealable = has_stealable,
     allies = allies,
     ko = M.collect_ko(state_battlers),
+    statuses = statuses,
     ab_state = ab_state,
     knows = (memo and memo.knows) or {},
     stealable_chest = stealable_chest,
@@ -853,7 +950,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           local cmd = M.find_steal_command(commands, act_l == "steal_prefer_mug")
           if not cmd then note_skip(ctx, r.id, act_l == "steal_prefer_mug" and "no usable Mug or Steal" or "no usable Steal") end
           if cmd then
-            local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
+            local tgt = M.pick_target(r.target, ctx, cmd, protect_chest, r)
             if tgt ~= nil then
               return {
                 mode = "command",
@@ -875,7 +972,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
             local skip_aoe = protect_chest and stealable_chest ~= nil and cmd.is_multi and cmd.is_damaging and not cmd.is_steal
             if skip_aoe then note_skip(ctx, r.id, "hits several targets while a chest is unspoiled") end
             if not skip_aoe then
-              local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
+              local tgt = M.pick_target(r.target, ctx, cmd, protect_chest, r)
               -- If chest guard requires avoiding the chest and no non-chest enemy exists, Defend instead of attacking chest!
               if protect_chest and stealable_chest ~= nil and not cmd.is_steal and not cmd.is_heal and tgt == nil then
                 return { mode = "defend", rule_id = r.id .. ":chest_guard", label = "Defend (chest)" }
