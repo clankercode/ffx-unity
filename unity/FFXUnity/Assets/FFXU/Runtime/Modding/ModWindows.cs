@@ -276,7 +276,7 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque, w.Collapsed);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
@@ -366,7 +366,7 @@ namespace FFXU.Modding
                     bool opaque = targetLayer == _overPc;
                     if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, opaque, w.Collapsed);
                         v.FrameClassic = _classic;
                         v.FrameOpaque = opaque;
                     }
@@ -985,7 +985,7 @@ namespace FFXU.Modding
             var hints = w.Follow >= 0 || w.AvoidHud || w.Draggable ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, v.FrameOpaque);
+            ModWindowFrame.Apply(v.Root, w.Bare, w.CurrentWidth, w.Style, _classic, v.FrameOpaque, w.Collapsed);
             v.FrameClassic = _classic;
             if (w.HasSize)
             {
@@ -994,7 +994,6 @@ namespace FFXU.Modding
                 float capW = Math.Min(w.MaxWidth > 0f ? w.MaxWidth : 1600f, layer != null && layer.layout.width > 40f ? layer.layout.width - 24f : 1600f);
                 float capH = Math.Min(w.MaxHeight > 0f ? w.MaxHeight : 1200f, layer != null && layer.layout.height > 40f ? layer.layout.height - 24f : 1200f);
                 st.width = w.SizeW;
-                st.height = w.SizeH;
                 st.maxWidth = Math.Max(capW, w.MinWidth);
                 st.maxHeight = Math.Max(capH, w.MinHeight);
                 v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
@@ -1003,7 +1002,6 @@ namespace FFXU.Modding
             {
                 // back to the spec's size (the frame applied it above; a size the grip dropped returns here too)
                 st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
-                st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
                 if (w.MaxHeight > 0f)
                 {
                     float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
@@ -1043,22 +1041,19 @@ namespace FFXU.Modding
                 v.BodyScroll.RemoveFromHierarchy();
                 v.BodyScroll = null;
             }
-            if (v.BodyScroll != null) v.BodyScroll.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
+            // (the wrap's own display while folded is ApplyFold's, below, with the body's)
             if (w.Style == ModWindowStyle.Blitz)
             {
                 v.Title.RemoveFromClassList("ui-title");
                 v.Title.AddToClassList("blitz-card-subhead");
                 v.Title.style.fontSize = 14;
-                v.Title.style.marginBottom = 3;
             }
             else
             {
                 v.Title.RemoveFromClassList("blitz-card-subhead");
                 v.Title.AddToClassList("ui-title");
                 v.Title.style.fontSize = 16;
-                v.Title.style.marginBottom = 4;
             }
-            ApplyFold(v);
             // Lane B422 (API 35): a closable window's [×], over its title's right end
             v.Title.style.paddingRight = w.Closable ? CloseSize + 4f : 0f;
             if (w.Closable)
@@ -1075,9 +1070,18 @@ namespace FFXU.Modding
             if (w.Resizable)
             {
                 if (v.Grip == null) MakeGrip(v);
-                if (v.Grip.parent != v.Root) v.Root.Add(v.Grip);
+                if (v.Grip.parent != v.Root)
+                {
+                    // Lane B538: in a collapsed bar the grip's corner meets the [×]'s; the cross stays over it
+                    int cross = v.Close != null && v.Close.parent == v.Root ? v.Root.IndexOf(v.Close) : v.Root.childCount;
+                    if (cross < v.Root.childCount) v.Root.Insert(cross, v.Grip); else v.Root.Add(v.Grip);
+                }
             }
             else if (v.Grip != null && v.Grip.parent != null) v.Grip.RemoveFromHierarchy();
+            // After the body swap: a window that opens folded (the mod's ask, or a remembered fold on a reopen) gets its
+            // scroll body here, and the fold hides it (lane B538). The title's gap over the body, the frame under the title
+            // and the height are all the fold's.
+            ApplyFold(v);
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
             {
@@ -1282,13 +1286,22 @@ namespace FFXU.Modding
             return l;
         }
 
-        /// <summary>Lane B395 + B421: the title shows a fold mark and drag border; body hides while collapsed.</summary>
+        /// <summary>The title's gap over the body: 4 px under a 16 px title, 3 under a blitz card's 14 px one.</summary>
+        private static float TitleGap(ModWindow w) => w.Style == ModWindowStyle.Blitz ? 3 : 4;
+
+        /// <summary>Lane B395 + B421: the title shows a fold mark and drag border; body hides while collapsed. Lane B538
+        /// (the owner, build 243): a collapsed window is then its title bar alone. The frame closes under the title (no
+        /// gap over a body that is not drawn) and the height is the bar's own, where a window with a height of its own
+        /// (the spec's, the player's size) kept that height before: an empty frame. The height stays on the window
+        /// (<see cref="ModWindow.Height"/>, <see cref="ModWindow.SizeH"/>) and is written back when it expands. Layout
+        /// and every fold call this, so the bar and its height change together with the click.</summary>
         private static void ApplyFold(View v)
         {
             var w = v.Window;
             bool hasTitle = w.Title.Length > 0;
             bool fold = w.Collapsible && hasTitle;
             bool drag = w.Draggable && hasTitle;
+            bool collapsed = w.Collapsed;
             v.Title.pickingMode = (fold || drag) ? PickingMode.Position : PickingMode.Ignore;
             v.Title.style.display = hasTitle ? DisplayStyle.Flex : DisplayStyle.None;
             v.Title.style.borderBottomWidth = drag ? 1 : 0;
@@ -1298,7 +1311,28 @@ namespace FFXU.Modding
             // widths), so the title's words sit at one x folded and open
             if (v.Title.text != w.Title) v.Title.text = w.Title;
             FoldMark.Set(v.FoldMark, fold, !w.Collapsed);
-            v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
+            // the body and, where it sits in one (a resizable or a capped window's), the scroll area that holds it: a bar
+            // has neither in it
+            var shown = collapsed ? DisplayStyle.None : DisplayStyle.Flex;
+            v.Body.style.display = shown;
+            var holder = v.Body;
+            while (holder.parent != null && holder.parent != v.Root) holder = holder.parent;
+            holder.style.display = shown;
+            v.Title.style.marginBottom = collapsed ? 0 : TitleGap(w);
+            if (!w.Bare) v.Root.style.paddingBottom = ModWindowFrame.BottomPadding(w.Style == ModWindowStyle.Blitz, collapsed);
+            ApplyHeight(v);
+        }
+
+        /// <summary>Lane B538: the window's height as drawn. Collapsed, it is the title bar's own: the height the window
+        /// would have (the spec's, or the size the player gave it) is not kept as an empty frame. Expanded, it is that
+        /// height again. The width is never the fold's to change.</summary>
+        private static void ApplyHeight(View v)
+        {
+            var w = v.Window;
+            var st = v.Root.style;
+            if (w.Collapsed) st.height = new StyleLength(StyleKeyword.Auto);
+            else if (w.HasSize) st.height = w.SizeH;
+            else st.height = w.Height > 0f ? new StyleLength(w.Height) : new StyleLength(StyleKeyword.Auto);
         }
 
         // ---- resize (lane B506, API 50) --------------------------------------------------------------------------------
@@ -1370,12 +1404,33 @@ namespace FFXU.Modding
                         : new Vector2(1600f, 1200f);
                 },
                 () => ResizeAvail(v),
-                size => ApplyResized(v, size),
+                size =>
+                {
+                    // lane B538: a collapsed window has no body to size; the drag unfolds it first, to the height it had
+                    if (UnfoldToResize(v)) return;
+                    ApplyResized(v, size);
+                },
                 size =>
                 {
                     ApplyResized(v, size);
                     if (v.Window != null) _host.WindowResized(v.Window, size.x, size.y);
                 });
+        }
+
+        /// <summary>Lane B538: the grip's drag (or a test's resize) on a collapsed window unfolds it first, as the player's
+        /// own fold (through <see cref="ModHost.ToggleFold"/>): the mod's on_fold hears it and a window that remembers keeps
+        /// it. True when it unfolded. Review B538: the drag then goes on from the height the window had (the spec's or the
+        /// player's size), not from the bar, so a resize that starts on a folded bar never throws that height away; a
+        /// window whose height is its content's has none to keep and is sized from the bar.</summary>
+        private bool UnfoldToResize(View v)
+        {
+            var w = v.Window;
+            if (w == null || !w.Collapsed) return false;
+            _host.ToggleFold(w);
+            ApplyFold(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (kept > 0f) v.Resize?.RebaseHeight(kept);
+            return true;
         }
 
         /// <summary>Applies a size from the grip (or a test) to the window and its element; the caps are re-checked by
@@ -1389,7 +1444,7 @@ namespace FFXU.Modding
             w.SizeW = size.x;
             w.SizeH = size.y;
             v.Root.style.width = size.x;
-            v.Root.style.height = size.y;
+            ApplyHeight(v);
         }
 
         /// <summary>The room the window still has in its layer, per axis from its pinned edge: a dragged (or
@@ -1528,6 +1583,11 @@ namespace FFXU.Modding
             Vector2 cur = new Vector2(
                 v.Root.layout.width > 1f ? v.Root.layout.width : w.Width,
                 v.Root.layout.height > 1f ? v.Root.layout.height : (w.Height > 0f ? w.Height : min.y));
+            // as the grip's drag does on a collapsed window (lane B538): it unfolds first, and the size asked for is
+            // measured from the height the window had, not from the bar's
+            bool unfolded = UnfoldToResize(v);
+            float kept = w.HasSize ? w.SizeH : w.Height;
+            if (unfolded && kept > 0f) cur.y = kept;
             Vector2 next = WindowResize.Step(cur, Vector2.zero, new Vector2(tw - cur.x, th - cur.y), min, max, avail);
             ApplyResized(v, next);
             _host.WindowResized(w, next.x, next.y);
@@ -2714,8 +2774,9 @@ namespace FFXU.Modding
         /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
         /// <param name="opaque">Kept from B422 (over FFXU's Esc menu). B464 makes every framed window opaque in both
         /// looks: a see-through frame lets the window behind read through, so the parameter no longer changes the alpha.</param>
+        /// <param name="collapsed">Lane B538: the window is folded to its title bar, so the frame closes under the title.</param>
         public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false,
-            bool opaque = false)
+            bool opaque = false, bool collapsed = false)
         {
             var st = root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -2738,7 +2799,7 @@ namespace FFXU.Modding
                 root.AddToClassList("blitz-card");
                 root.EnableInClassList("blitz-card-classic", classic);
                 st.backgroundColor = classic ? Color.black : (Color)new Color32(8, 20, 40, 255);
-                st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
+                st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = BottomPadding(true, collapsed);
                 st.minWidth = width > 0 ? auto : new StyleLength(170);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
@@ -2762,7 +2823,7 @@ namespace FFXU.Modding
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);
                 }
-                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
+                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = BottomPadding(false, collapsed);
                 st.minWidth = width > 0 ? auto : new StyleLength(160);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
                 // lane B291: unset (the default stretch); Auto lays children out as flex-end, so a window wider than its
@@ -2770,6 +2831,11 @@ namespace FFXU.Modding
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
             }
         }
+
+        /// <summary>The frame's bottom padding: 10 under a default frame's body, 8 under a blitz card's. A collapsed
+        /// window's is its top's (8, 6), so its title bar holds the title with as much room under it as over it (lane
+        /// B538).</summary>
+        internal static float BottomPadding(bool blitz, bool collapsed) => collapsed ? (blitz ? 6f : 8f) : (blitz ? 8f : 10f);
 
         /// <summary>A bar's head: <paramref name="label"/> at the left, <paramref name="value"/> at the right.</summary>
         public static VisualElement BarHead(Label label, Label value)
