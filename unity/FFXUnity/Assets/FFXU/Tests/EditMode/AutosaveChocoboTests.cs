@@ -460,6 +460,36 @@ namespace FFXU.Tests.EditMode
             Assert.That(a, Is.Not.EqualTo(b), $"{look}: the second step holds the other pose");
         }
 
+        // Review B555: the test above checks the pose numbers fed in; this one measures the limbs where the painter
+        // puts them (after lean, squash and arm lift), so a transform that bends a drawn joint off 90° goes red, and
+        // checks the sheet really is inked at every joint and hand/foot.
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void DrawnElbowsAndKneesAreRightAnglesAndInkedOnEveryFrame(int lookIndex)
+        {
+            var look = (AutosaveCactuarSprite.Look)lookIndex;
+            var pixels = AutosaveCactuarSprite.BuildPixels(look);
+            for (int f = 0; f < AutosaveCactuarSprite.FrameCount; f++)
+            {
+                var pts = AutosaveCactuarSprite.DrawnLimbPointsForTest(look, f);
+                for (int limb = 0; limb < 4; limb++)
+                {
+                    Vector2 root = pts[limb * 3], joint = pts[limb * 3 + 1], end = pts[limb * 3 + 2];
+                    float deg = Vector2.Angle(joint - root, end - joint);
+                    Assert.That(deg, Is.EqualTo(90f).Within(0.5f), $"{look} frame {f} limb {limb}: drawn joint angle");
+                    foreach (var p in new[] { joint, end })
+                    {
+                        int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
+                        Assert.That(x >= 0 && y >= 0 && x < AutosaveCactuarSprite.FrameWidth && y < AutosaveCactuarSprite.FrameHeight,
+                            Is.True, $"{look} frame {f} limb {limb}: point {p} inside the cell");
+                        var c = pixels[y * AutosaveCactuarSprite.SheetWidth + f * AutosaveCactuarSprite.FrameWidth + x];
+                        Assert.That(c.a, Is.GreaterThan(200), $"{look} frame {f} limb {limb}: inked at {p}");
+                    }
+                }
+            }
+        }
+
         [Test]
         public void SpriteSheetHasOriginalAnimatedChibiFramesWithDarkOutlineAndWarmYellowFill()
         {
