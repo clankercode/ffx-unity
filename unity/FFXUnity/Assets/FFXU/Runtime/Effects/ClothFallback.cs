@@ -334,8 +334,8 @@ namespace FFXU.Runtime.Effects
         /// Lane B534: whether a start ends with the body. A start (a cut, a warp, a load, a room change) ends with a
         /// <see cref="Collide"/> after its last tether pass, so the first frame after it is drawn outside the body; the
         /// start gives every slot speed zero afterwards, so that push is a place, not a speed. The substeps end with the
-        /// tether pass. <c>--no-cloth-body-last</c> ends a start with the tether pass instead (a check). The job's twin
-        /// reads the same switch; tests set it.
+        /// body as well, always (the lane's order). <c>--no-cloth-body-last</c> ends a start with the tether pass instead
+        /// (a check). The job's twin reads the same switch; tests set it.
         /// </summary>
         internal static bool BodyLast = !GameSettings.Flag("no-cloth-body-last");
 
@@ -1630,7 +1630,7 @@ namespace FFXU.Runtime.Effects
                 Collide(st);
                 Edges(st);
                 Tether(st, a);
-                // review B534: no Collide after the closing passes (the job's twin says why); a start still ends with it
+                Collide(st);   // lane B534: the body wins last (the job's twin does the same)
                 float invH = 1f / h;
                 for (int i = 0; i < n; i++)
                 {
