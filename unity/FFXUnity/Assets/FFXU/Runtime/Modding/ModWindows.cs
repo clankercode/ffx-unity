@@ -1124,6 +1124,9 @@ namespace FFXU.Modding
                 case ModItemKind.Button:
                 {
                     var button = new Button { focusable = false };
+                    // B523 review: a label too long for the button wraps inside it (the same rule as a list's rows); on one
+                    // line it was cut at the button's edges, mid-word
+                    button.style.whiteSpace = WhiteSpace.Normal;
                     button.style.marginTop = 3; button.style.marginBottom = 3;
                     button.style.marginLeft = 0; button.style.marginRight = 0;
                     button.style.backgroundColor = ButtonBack;
@@ -2174,9 +2177,13 @@ namespace FFXU.Modding
             {
                 int row = list.childCount + 1;
                 var b = new Button { focusable = false };
+                // B523 review: a row's words wrap inside the list (at its spaces; a word too long for the row breaks and
+                // goes on) and the row is as tall as its lines. A button keeps its words on one line: a rule's label wider
+                // than the list was cut at the list's edge, mid-word ("(malboro_sv").
+                b.style.whiteSpace = WhiteSpace.Normal;
                 b.style.unityTextAlign = TextAnchor.MiddleLeft;
                 b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
-                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad;
+                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad; b.style.paddingRight = ListPad;
                 b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
                 b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
                 b.style.fontSize = 15;
