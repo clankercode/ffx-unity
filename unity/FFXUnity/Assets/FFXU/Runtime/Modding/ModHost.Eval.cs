@@ -282,6 +282,11 @@ namespace FFXU.Modding
         /// (a script in a tight wait loop without a timeout of its own).</summary>
         public const int MaxFrames = 100000;
 
+        /// <summary>Lane B545: the log line that says a named session's copy was cut at <see cref="EvalJson.MaxSessionBytes"/>
+        /// (a "<see cref="EvalJson.CutMarker"/>" value marks where).</summary>
+        public const string SessionCutLine = "eval: the session's copy was cut at its byte cap (65536): a \"" + EvalJson.CutMarker +
+            "\" value marks where it was cut";
+
         /// <summary>
         /// Log lines a reply holds. The log is written up after the chunk's last slice, outside
         /// its budget, so it is bounded whatever the chunk printed; the rest is counted.
@@ -528,7 +533,10 @@ namespace FFXU.Modding
                         || (ret.Type == DataType.Tuple && Array.TrueForAll(ret.Tuple, v => v.Type == DataType.Void));
                     result.ValueJson = EvalJson.ToJson(nothing ? DynValue.Nil : ret, call.Mod.Script);
                     if (call.SessionTable != null && call.SessionName != null)
-                        _sessions[call.SessionName] = EvalJson.ToObject(DynValue.NewTable(call.SessionTable));
+                    {
+                        _sessions[call.SessionName] = EvalJson.ToObject(DynValue.NewTable(call.SessionTable), out bool cut);
+                        if (cut) _log?.Invoke(SessionCutLine); // lane B545: the copy is bounded, and says when the cap cut it
+                    }
                     result.Ok = true;
                     Finish(call);
                     return;
