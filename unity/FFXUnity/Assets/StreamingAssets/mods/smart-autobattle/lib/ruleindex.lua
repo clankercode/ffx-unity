@@ -6,27 +6,35 @@
 -- rules in the same order as the scan did and decides the same (the EditMode test
 -- ModdingTests.B544TheIndexedTurnDecidesWhatTheScanDoes compares the two on random profiles).
 --
--- The index is built from the rules as they are at one moment. The app announces every change of its rules
--- (main.lua hands this module to the rules with Rules.use_index; app:rules_changed and app:adopt_profile call
--- Rules.reindex), and a walk that yielded takes the new index when it goes on. A table that was never announced, or
--- is not the one announced last, is not indexed: it is scanned rule by rule, as before. What the index offers are
--- candidates only, and each is looked at as the scan looked at it, so a rule turned off, or given another
--- character, without an announcement is still passed over.
+-- The index is a prefix: it covers the first rules of the profile, as far as the turns have reached, and the turns
+-- write it themselves. A turn writes a rule down as it reaches it, so no one call of the mod grows with a profile
+-- (a turn that reaches far was a scan before, and still is, one rule at a time), and a turn that ends early, on one
+-- of its own rules, leaves the rest to the next one. Among the rules written down a turn skips the ones that are
+-- neither its character's nor "any"; those past them it looks at one by one, as before, and writes them down as it
+-- passes. A profile no turn ever walks to the end of is indexed as far as its turns go.
+--
+-- The app announces every change of its rules (main.lua hands this module to the rules with Rules.use_index;
+-- app:rules_changed and app:adopt_profile call Rules.reindex): what was written down is dropped then, and the
+-- turns that follow write it again. A table that was never announced, or is not the one announced last, is always
+-- walked whole. What the index offers are positions only, and each rule there is looked at as the scan looked at
+-- it, so a rule turned off without an announcement is still passed over, and a profile that grew or shrank without
+-- one is written down again from its first rule. A rule's character or id, or its place in the profile, changed in
+-- place without an announcement is the one thing the index cannot see.
 local M = {}
 
 local HUGE = math.huge
 local EMPTY = {}
 
--- The one indexed table: { rules = the table, gen = the changes announced for it, built = the gen it is indexed
--- as of, n = its length as indexed, any = the positions of the "any" rules, by = a character's rules' positions
--- (by actor), unnamed = those of rules naming a character the game does not know (they match only an actor that
--- is nil), chest = the positions of the rules that protect a chest, ids = a rule id's first position, noid = the
--- first position of a rule without an id, walks = per actor the positions a turn walks, walk_nil = the same for an
--- actor that is nil }.
+-- The one indexed table (the profile in use): { rules = the table, gen = the changes announced for it, len = its
+-- length as last seen, upto = how many of its first rules are written down, any = the positions of the "any" rules
+-- among them, by = a character's rules' positions among them (by actor), unnamed = those of rules naming a
+-- character the game does not know (they match only an actor that is nil), chest = the positions of the rules among
+-- them that may protect a chest, ids = a rule id's first position among them, noid = the first position of a rule
+-- among them without an id }.
 local cur = nil
 
 local function is_any(c)
-  return c == nil or c == "" or c == "any" or c == "*"
+  return not c or c == "" or c == "any" or c == "*"
 end
 
 local function add(lists, key, position)
@@ -38,177 +46,174 @@ local function add(lists, key, position)
   list[#list + 1] = position
 end
 
--- Both lists ascending, as one ascending list (they never share a position).
-local function merge(a, b)
-  if #a == 0 then return b end
-  if #b == 0 then return a end
-  local out, i, j = {}, 1, 1
-  while i <= #a and j <= #b do
-    if a[i] < b[j] then
-      out[#out + 1] = a[i]
-      i = i + 1
-    else
-      out[#out + 1] = b[j]
-      j = j + 1
-    end
-  end
-  while i <= #a do
-    out[#out + 1] = a[i]
-    i = i + 1
-  end
-  while j <= #b do
-    out[#out + 1] = b[j]
-    j = j + 1
-  end
-  return out
+local function fresh(ix)
+  ix.any, ix.by, ix.unnamed, ix.chest, ix.ids, ix.noid = {}, {}, {}, {}, {}, nil
 end
 
--- One pass over the rules, in order. Whose a rule is follows Rules.matches_character: "any" (nil, "", "any", "*")
--- is every actor's; a number is that actor's; a name is the party member or aeon it names; anything else is the
--- nil actor's only. The chest guard's question is asked here of every rule in order, as Rules.chest_guard_enabled
--- asked it (a rule that cannot be asked throws here, as it did there).
-local function build(Rules, rules)
-  local ix = cur
-  local any, by, unnamed, chest, ids = {}, {}, {}, {}, {}
-  local noid = nil
-  local n = #rules
-  for i = 1, n do
-    local r = rules[i]
-    if r.enabled and (r.when:find("chest_", 1, true) ~= nil or r.target == "chest") then chest[#chest + 1] = i end
-    local c = r.character
-    if is_any(c) then
-      any[#any + 1] = i
-    elseif type(c) == "number" then
-      if c == c then add(by, c, i) end -- a number that is not a number (NaN) is nobody's
-    elseif type(c) == "string" then
-      local num = tonumber(c)
-      if num then
-        if num == num then add(by, num, i) end
-      else
-        local id = Rules.CHARACTER_IDS[c:lower()]
-        if id ~= nil then add(by, id, i) else unnamed[#unnamed + 1] = i end
-      end
-    else
-      unnamed[#unnamed + 1] = i
-    end
-    local id = r.id
-    if id == nil then
-      noid = noid or i
-    elseif not (type(id) == "number" and id ~= id) and ids[id] == nil then
-      ids[id] = i
-    end
-  end
-  ix.n, ix.any, ix.by, ix.unnamed, ix.chest, ix.ids, ix.noid = n, any, by, unnamed, chest, ids, noid
-  ix.walks, ix.walk_nil = {}, nil
-  ix.built = ix.gen
+-- Whether what was written down of <ix> is still where it was written. A profile that grew or shrank with no
+-- announcement may have its rules anywhere now: what was written down is dropped here then (the turns that follow
+-- write it again from the first rule), as an announcement drops it.
+local function kept(ix)
+  if ix.len == #ix.rules then return true end
+  ix.upto, ix.len = 0, #ix.rules
+  fresh(ix)
+  return false
 end
 
--- The index of <rules>, built as of its last announcement; nil when <rules> is not indexed (never announced, or
--- another table was announced since): the scan. A change of the table's length without an announcement (a rule put
--- in or taken out by hand) is read as an announcement too.
-local function current(Rules, rules)
-  local ix = cur
-  if not ix or ix.rules ~= rules then return nil end
-  if ix.built ~= ix.gen or ix.n ~= #rules then build(Rules, rules) end
-  return ix
-end
-
---- Announces that <rules> changed in place, or is the profile in use now (another table than before). The rules
---- are indexed again at the next turn, not here.
+--- Announces that <rules> changed in place, or is the profile in use now (another table than before). What was
+--- written down is dropped here; the turns that follow write it again, a rule at a time as they reach them.
 function M.changed(rules)
   if type(rules) ~= "table" then
     cur = nil
-  elseif not cur or cur.rules ~= rules then
-    cur = { rules = rules, gen = 1, built = 0 }
+    return
+  end
+  if not cur or cur.rules ~= rules then
+    cur = { rules = rules, gen = 1, len = #rules, upto = 0 }
   else
-    cur.gen = cur.gen + 1
+    cur.gen, cur.upto, cur.len = cur.gen + 1, 0, #rules
+  end
+  fresh(cur)
+end
+
+-- One rule, at position <i>, as a turn looking at it sees it. Whose it is follows Rules.matches_character: "any"
+-- (nil, false, "", "any", "*") is every actor's; a number is that actor's; a name is the party member or aeon it
+-- names; anything else is the nil actor's only. A rule that may protect a chest is one whose when holds "chest_"
+-- or whose target is a chest (asked again, live, of these few).
+local function record(Rules, ix, rules, i)
+  local r = rules[i]
+  local when = r.when
+  if (type(when) == "string" and when:find("chest_", 1, true) ~= nil) or r.target == "chest" then
+    ix.chest[#ix.chest + 1] = i
+  end
+  local c = r.character
+  if is_any(c) then
+    ix.any[#ix.any + 1] = i
+  elseif type(c) == "number" then
+    if c == c then add(ix.by, c, i) end -- a number that is not a number (NaN) is nobody's
+  elseif type(c) == "string" then
+    local num = tonumber(c)
+    if num then
+      if num == num then add(ix.by, num, i) end
+    else
+      local id = Rules.CHARACTER_IDS[c:lower()]
+      if id ~= nil then add(ix.by, id, i) else ix.unnamed[#ix.unnamed + 1] = i end
+    end
+  else
+    ix.unnamed[#ix.unnamed + 1] = i
+  end
+  local id = r.id
+  if id == nil then
+    ix.noid = ix.noid or i
+  elseif not (type(id) == "number" and id ~= id) and ix.ids[id] == nil then
+    ix.ids[id] = i
   end
 end
 
--- The positions a turn of <actor> walks: the "any" rules' and its own character's, ascending. Kept per actor for
--- as long as the index is as announced.
-local function walk_of(ix, actor)
-  if actor == nil then
-    local w = ix.walk_nil
-    if not w then
-      w = merge(ix.any, ix.unnamed)
-      ix.walk_nil = w
-    end
-    return w
-  end
-  local w = ix.walks[actor]
-  if w then return w end
-  local own = (type(actor) == "number" and actor ~= actor) and EMPTY or (ix.by[actor] or EMPTY)
-  w = merge(ix.any, own)
-  if not (type(actor) == "number" and actor ~= actor) then ix.walks[actor] = w end
-  return w
+local function own_of(ix, actor)
+  if actor == nil then return ix.unnamed end
+  if type(actor) == "number" and actor ~= actor then return EMPTY end
+  return ix.by[actor] or EMPTY
 end
 
 local function step_all(i) return i + 1 end
 
---- What the walk of one turn steps with: next(i) is the position after <i> of the next rule the turn looks at, or
---- past the last one. <i> is the position just looked at, so the scan's next position is i + 1, and that is what
---- this is without an index (every rule is looked at). The walk looks at position 1 before its first step, whoever's
---- rule it is, so a candidate there is not offered again.
-function M.advancer(Rules, rules, actor)
-  local ix = current(Rules, rules)
-  if not ix then return step_all end
-  local w = walk_of(ix, actor)
-  local gen, k, m = ix.gen, (w[1] == 1) and 1 or 0, #w
-  local plain = false
+-- The walk of one turn. next(i) is the position after <i> of the next rule the turn looks at, or past the last
+-- one; it is asked for as the turn reaches <i>, before the rule there is looked at (so a rule is written down
+-- also when the turn ends on it). Among the rules written down (the first <upto>) the turn goes to the next of
+-- the "any" rules and of its own character's only; the walk looks at position 1 before its first step, whoever's
+-- rule it is, so one there is not offered again. Past them every rule is looked at, and written down as it is
+-- reached, as long as this walk began on the rules as announced: one announced again, or longer or shorter, while
+-- the walk yielded goes on from where the plain scan would be and writes nothing down.
+local function walker(Rules, ix, rules, actor)
+  local gen, any, own = ix.gen, ix.any, own_of(ix, actor)
+  local upto, na, no = ix.upto, #any, #own
+  local ka, ko, scan, live = 1, 1, upto == 0, true
   return function(i)
-    if not plain and (cur ~= ix or gen ~= ix.gen) then
-      -- The rules changed while the walk yielded: go on from where the scan would be, with the index as it is
-      -- now, or with the scan when the table is no longer the one announced.
-      if current(Rules, rules) then
-        w = walk_of(ix, actor)
-        gen, m = ix.gen, #w
-        k = 0
-        while k < m and w[k + 1] <= i do k = k + 1 end
-      else
-        plain = true
-      end
+    if live and (cur ~= ix or ix.gen ~= gen or ix.upto < upto or not kept(ix)) then
+      live = false -- announced again, longer or shorter with no announcement, or what was written down was
+      -- dropped, while the walk yielded
     end
-    if plain then return i + 1 end
-    k = k + 1
-    if k <= m then return w[k] end
-    return HUGE
+    if not live then return i + 1 end
+    if not scan then
+      while ka <= na and any[ka] <= i do ka = ka + 1 end
+      while ko <= no and own[ko] <= i do ko = ko + 1 end
+      local a, o = ka <= na and any[ka] or HUGE, ko <= no and own[ko] or HUGE
+      local nxt = a < o and a or o
+      if nxt <= upto then return nxt end
+      scan = true
+      if i < upto then return upto + 1 end -- nothing of the turn's until the end of what is written down
+    end
+    if i == ix.upto + 1 then
+      record(Rules, ix, rules, i)
+      ix.upto, ix.len = i, #rules
+    end
+    return i + 1
   end
 end
 
---- Whether one of <rules>' rules that is on protects a chest: asked of the rules the index knows may, or of every
---- rule in order (Rules.chest_guard_scan) when <rules> is not indexed.
+--- What the walk of one turn steps with: next(i) is the position after <i> of the next rule the turn looks at, or
+--- past the last one. <i> is the position just reached, so the plain walk's next position is i + 1: that is what
+--- this is for a table that was not announced, and past the rules written down of an announced one (which also
+--- writes the index). Among the rules written down only those that are the actor's character's or "any" are looked
+--- at, in profile order.
+function M.advancer(Rules, rules, actor)
+  local ix = cur
+  if not ix or ix.rules ~= rules then return step_all end
+  return walker(Rules, ix, rules, actor)
+end
+
+local function may_guard_chest(r)
+  return r.enabled and (r.target == "chest" or (type(r.when) == "string" and r.when:find("chest_", 1, true) ~= nil))
+end
+
+--- Whether one of <rules>' rules that is on protects a chest: asked of the rules written down that may, and of
+--- every rule past them in order (as Rules.chest_guard_scan asks all of them).
 function M.chest_guard(Rules, rules)
-  local ix = current(Rules, rules)
-  if not ix then return Rules.chest_guard_scan(rules) end
+  local ix = cur
+  if not ix or ix.rules ~= rules then return Rules.chest_guard_scan(rules) end
+  kept(ix)
   local chest = ix.chest
   for k = 1, #chest do
-    local r = rules[chest[k]]
-    if r.enabled and (r.when:find("chest_", 1, true) ~= nil or r.target == "chest") then return true end
+    if may_guard_chest(rules[chest[k]]) then return true end
+  end
+  for i = ix.upto + 1, #rules do
+    if may_guard_chest(rules[i]) then return true end
   end
   return false
 end
 
 --- The first position of a rule of <rules> whose id is <base>, nil when there is none; <base> nil finds the first
---- rule without an id. The rules are walked for it when <rules> is not indexed, as M.decide did.
+--- rule without an id. Found among the rules written down, and past them in order, as M.decide walked them before.
 function M.rule_position(rules, base)
   local ix = cur
-  if not ix or ix.rules ~= rules or ix.built ~= ix.gen or ix.n ~= #rules then
+  local at = nil
+  if not ix or ix.rules ~= rules then
     for i = 1, #rules do
       if rules[i].id == base then return i end
     end
     return nil
   end
-  if base == nil then return ix.noid end
-  if type(base) == "number" and base ~= base then return nil end
-  return ix.ids[base]
+  kept(ix)
+  if base == nil then
+    at = ix.noid
+  elseif not (type(base) == "number" and base ~= base) then
+    at = ix.ids[base]
+  end
+  if at then return at end
+  for i = ix.upto + 1, #rules do
+    if rules[i].id == base then return i end
+  end
+  return nil
 end
 
---- For tests and the log: whether <rules> is indexed, and as what. nil when it is not (the scan).
+--- For tests and the log: how far the index of <rules> is. nil when <rules> was not announced (always walked
+--- whole); else { complete = whether every rule of it is written down, gen = the changes announced, upto = the
+--- rules written down so far, n = the profile's length }.
 function M.status(rules)
   local ix = cur
-  if not ix or ix.rules ~= rules or ix.built ~= ix.gen or ix.n ~= #rules then return nil end
-  return { n = ix.n, any = #ix.any, chest = #ix.chest }
+  if not ix or ix.rules ~= rules then return nil end
+  kept(ix)
+  return { complete = ix.upto >= #rules, gen = ix.gen, upto = ix.upto, n = #rules }
 end
 
 return M

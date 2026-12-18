@@ -330,8 +330,8 @@ function M.chest_guard_scan(rules)
   return false
 end
 
--- Whether a rule that is on protects a chest. With the index only the rules that may be are asked again; the
--- answer is the same (lane B544).
+-- Whether a rule that is on protects a chest. With the index the rules it wrote down that may be are asked again,
+-- and the rest in order, as before; the answer is the same (lane B544).
 function M.chest_guard_enabled(rules)
   if Index then return Index.chest_guard(M, rules) end
   return M.chest_guard_scan(rules)
@@ -610,8 +610,9 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   local commands = ab_state.commands or {}
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
-  -- Lane B544: the walk steps with the index (lib/ruleindex.lua) and looks only at the rules that are the actor's
-  -- or "any"'s, in profile order; without one it steps to the next rule and looks at every rule, as before.
+  -- Lane B544: the walk steps with the index (lib/ruleindex.lua): among the rules it has written down it looks
+  -- only at the ones that are the actor's or "any"'s, in profile order, and past them at every one, as without an
+  -- index it does everywhere.
   local advance = step_next
   local looked = 0 -- rules looked at so far: a slice (DECIDE_A_SLICE) is so many of them
   if Index then advance = Index.advancer(M, rules, actor) end
@@ -638,6 +639,10 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   local i = 1
   while i <= #rules do
     local r = rules[i]
+    -- lane B544: where the walk goes from here is asked for as the rule is reached, before it is looked at (the
+    -- index writes a rule down when a walk reaches it, also when the walk then ends on it)
+    local next_i = advance(i)
+    looked = looked + 1
     if r.enabled and M.matches_character(r.character, actor) then
       ctx.custom_target = nil
       local failed = when_fails(r.when, ctx)
@@ -718,8 +723,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
         if why then note_skip(ctx, r.id, why) end
       end
     end
-    i = advance(i)
-    looked = looked + 1
+    i = next_i
     -- The decide may end after a slice (DECIDE_A_SLICE rules looked at): in a task a slice is a resume. False from
     -- the pause function ends it without a decision (see app:release_turn in main.lua).
     if pause and i <= #rules and looked % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
