@@ -409,25 +409,22 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Lane B525: whether losing control to a scripted scene (a cutscene that hand-animates the leader by
-        /// worker) must put the story's Tidus back. The owner (2026-12-17: "when opening chests and travelling on
-        /// moving platforms ... the character model changes back to tidus") keeps the walker through chests,
-        /// lifts, talks and platform rides. Live event numbers settled the shape (devsave 6, bsil00): at a chest
-        /// or talk beat the game takes control, HIDES the leader (motion 0) and opens a message window, with no
-        /// camera cut — so a window alone cannot mean "scene" (every chest would revert), and a hidden leader
-        /// infers nothing. A scene needs BOTH: a window open AND a present leader playing a scripted motion (not
-        /// its field moves, <see cref="MoveOf"/>): a leader the script animates must be the story's own, because
-        /// the script addresses it by worker. The bsil00 idle motion (0x10b8) is not in the field table, so it
-        /// reads as scripted by <see cref="MoveOf"/> alone — but it idles under the player's control, and the AND
-        /// keeps it from ever ending the walker.
+        /// Lane B541: whether this frame directs a story scene, the one loss of control that puts the story's Tidus
+        /// back. The owner (2026-12-18: "walking model doesn't stay the same for save spheres (but should)") keeps
+        /// the walker through every interaction. A live census (talks, chests, a save sphere, a story scene;
+        /// developer saves 6 and 71; rooms bsil00, bsvr00, sins04, bvyt04) found them alike frame by frame: control
+        /// lost, the player flag cleared, the leader on its slot, a window, a motion outside the field table. So no
+        /// window and no motion tells them apart (B525's rule read every talk as a scene). What only a scene does is
+        /// direct the shot: a camera cut or a screen fade while the player has no control. None of the 35 interactions
+        /// censused had either; the story scene faded a second in. Battles, map changes and other rooms are kept out
+        /// by <see cref="Gate.Step"/> and <see cref="EndsWalker"/>.
         /// </summary>
-        public static bool IsScene(uint leaderMotion, bool messagesOpen) =>
-            messagesOpen && leaderMotion != 0 && MoveOf(leaderMotion) == Move.None;
+        public static bool IsScene(bool playerControl, bool cut, bool fading) => !playerControl && (cut || fading);
 
         /// <summary>
-        /// Lane B525: one scripted-scene step's verdict for <see cref="Gate.Step"/>: the scene ends the walker only
-        /// while the player has no control, the room did not change and it is not a map change; anything else (a
-        /// chest, a platform, a talk with no window yet, a room change) keeps it.
+        /// One story-scene step's verdict for <see cref="Gate.Step"/>: the scene ends the walker only while the
+        /// player has no control, the room did not change and it is not a map change; anything else (a chest, a
+        /// platform, a save sphere, a room change) keeps it.
         /// </summary>
         public static bool EndsWalker(bool playerControl, bool mapChange, bool sameRoom, bool scene) =>
             !playerControl && !mapChange && sameRoom && scene;
@@ -489,43 +486,106 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// When the choice may be drawn. On while the player controls the leader; when control is lost (a talk, a chest,
-        /// a lift ride) the walker stays (the game hides the leader at those beats). Only a scripted scene in the same
-        /// room (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a present leader hand-animated by its script with
-        /// a window open) puts the story's Tidus back. A room change keeps the state. Never in battle (the battle draws
-        /// the game's own party), nor in a mini-game (<see cref="IsMinigame"/>).
+        /// When the choice may be drawn. On while the player controls the leader, and kept through every loss of
+        /// control (a talk, a chest, a save sphere, a lift ride, a battle, a room change): the leader's slot keeps
+        /// the walker. Only a story scene in the same room (<see cref="EndsWalker"/> over <see cref="IsScene"/>: a
+        /// camera cut or a fade while the player has no control) puts the story's Tidus back, once it lasts
+        /// (<see cref="ConfirmTicks"/>), and only after the player has controlled the leader in this room. Never in
+        /// battle (the battle draws the game's own party) nor in a mini-game (<see cref="IsMinigame"/>).
         /// </summary>
         public sealed class Gate
         {
-            private bool _on;
+            private bool _on, _armed, _cut, _carry;
             private string _level = "";
+            private uint _update;
+            private int _pending, _exit;
+
+            /// <summary>
+            /// Lane B541: game updates without control that a cut or a fade must be followed by before it counts as a
+            /// scene: half a second at the game's 30 updates a second, whatever the frame rate or the game speed. A
+            /// fade that gives control back at once is no scene — and neither is a fade that merely ends: a talk
+            /// begun on a room's fade-in tail must not hand back 15 updates later (reviewer, x-left sphere run
+            /// 20261218-154328). A fade counts only if it is still running when the confirm expires; a cut counts
+            /// from its onset.
+            /// </summary>
+            public const int ConfirmTicks = 15;
+
+            /// <summary>
+            /// Lane B541: game updates after a fade's hand-back in which a change of room takes the walker along
+            /// instead: a walked exit loses control, fades, and changes the map shortly after.
+            /// </summary>
+            public const int ExitTicks = 90;
 
             public bool On => _on;
 
             /// <summary>
-            /// One drawn frame: returns whether the choice applies to the leader now. A mini-game
+            /// One game update (<paramref name="update"/>, the snapshot's update number): the same update drawn
+            /// again counts nothing, and updates skipped between two drawn frames count as that many ticks.
+            /// </summary>
+            public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
+                bool cut, bool fading, uint update)
+            {
+                long gap = (long)update - (long)_update;
+                if (gap == 0) return _on;
+                _update = update;
+                return Advance(playerControl, battle, mapChange, level, minigame, cut, fading,
+                    gap < 0 || gap > 60 ? 1 : (int)gap);
+            }
+
+            /// <summary>
+            /// One tick (for the tests): returns whether the choice applies to the leader now. A mini-game
             /// (<paramref name="minigame"/>) is treated as battle: never drawn, and the state is kept for after it.
-            /// Lane B525: the B483 camera-cut trigger is replaced by the scripted-scene verdict
-            /// (<see cref="EndsWalker"/> over <see cref="IsScene"/>): a chest, a lift, a talk or a platform ride
-            /// keeps the walker; only a scene that hand-animates the present leader puts Tidus back. The cut
-            /// parameter of the old signature is gone (its last caller was the walk decision in StateView3D.Walk).
+            /// Lane B541: <paramref name="cut"/> (a camera cut) and <paramref name="fading"/> (a screen fade) are a
+            /// scene's direction while the player has no control (<see cref="IsScene"/>). Windows and motions are not
+            /// read: every interaction has them too. Another room (also after a battle's) disarms the gate until the
+            /// player controls the leader there, so its fade-in is no scene.
             /// </summary>
             public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame = false,
-                bool messagesOpen = false, uint leaderMotion = 0)
-            {
-                bool sameRoom = level == _level;
-                _level = level;
-                if (battle || minigame) return false;
-                if (playerControl && !mapChange) _on = true;
-                else if (EndsWalker(playerControl, mapChange, sameRoom, IsScene(leaderMotion, messagesOpen))) _on = false;
-                return _on;
-            }
+                bool cut = false, bool fading = false) =>
+                Advance(playerControl, battle, mapChange, level, minigame, cut, fading, 1);
 
             /// <summary>Backwards-compatible step without a scene reading (a beat that cannot be a scene).</summary>
             public bool Step(bool playerControl, bool battle, bool mapChange, string level, bool minigame) =>
-                Step(playerControl, battle, mapChange, level, minigame, messagesOpen: false, leaderMotion: 0);
+                Advance(playerControl, battle, mapChange, level, minigame, false, false, 1);
 
-            public void Reset() { _on = false; _level = ""; }
+            private bool Advance(bool playerControl, bool battle, bool mapChange, string level, bool minigame,
+                bool cut, bool fading, int ticks)
+            {
+                bool sameRoom = level == _level;
+                // a walked exit: the fade handed back, the map changes a moment later, the walker goes with the player
+                // (settled one update on, when a battle's level is known to be one)
+                if (!sameRoom && _exit > 0) _carry = true;
+                _level = level;
+                if (!sameRoom) _armed = false;
+                if (battle || minigame) { _pending = 0; _exit = 0; _carry = false; return false; }
+                if (_carry) { _carry = false; _exit = 0; _on = true; }
+                if (playerControl && !mapChange) { _on = true; _armed = true; _pending = 0; _exit = 0; _cut = false; }
+                else if (_on && _armed && !mapChange && sameRoom)
+                {
+                    if (_pending > 0)
+                    {
+                        if (cut) _cut = true;
+                        // a fade that ends before the confirm expires was no scene (a talk begun on the fade's
+                        // tail); a cut counts from its onset, fade or not
+                        if (!_cut && !fading) _pending = 0;
+                        else
+                        {
+                            _pending -= ticks;
+                            if (_pending <= 0) { _pending = 0; _on = false; _exit = _cut ? 0 : ExitTicks; }
+                        }
+                    }
+                    else if (IsScene(playerControl, cut, fading)) { _pending = ConfirmTicks; _cut = cut; }
+                }
+                else if (!_on && _exit > 0 && sameRoom && !mapChange) _exit = cut ? 0 : _exit - ticks;
+                else _pending = 0;
+                return _on;
+            }
+
+            public void Reset()
+            {
+                _on = false; _armed = false; _cut = false; _carry = false;
+                _pending = 0; _exit = 0; _level = "";
+            }
         }
     }
 }

@@ -68,14 +68,17 @@ namespace FFXU.Tests
             // B456 review: the game thread's answer queue empties when read. The trace line read it too, every 2 s, so an
             // "err no battle after 600 updates" that came in between went to the log only, and the wait sat out its
             // 60 s ("never started") instead of failing at once with the game's reason. Two reads in the harness: the
-            // clear before the request and the wait's own; nothing else may take an answer.
+            // clear before the request and the wait's own; nothing else may take an answer. Lane B545: both go
+            // through the shared drain (RequestAnswers.Take), so what they bring reaches the other callers as well;
+            // the queue itself is not read here (BattleWinSharedAnswersTests reads every source file for one that does).
             string source = File.ReadAllText(Path.Combine(UnityEngine.Application.dataPath,
                 "FFXU/Runtime/SelfTests/HostCostTest.cs"));
             int reads = 0;
-            for (int at = source.IndexOf("RequestResults()", StringComparison.Ordinal); at >= 0;
-                 at = source.IndexOf("RequestResults()", at + 1, StringComparison.Ordinal))
+            for (int at = source.IndexOf("RequestAnswers.Take(", StringComparison.Ordinal); at >= 0;
+                 at = source.IndexOf("RequestAnswers.Take(", at + 1, StringComparison.Ordinal))
                 reads++;
-            Assert.That(reads, Is.EqualTo(2), "the clear before the request and the battle wait's read");
+            Assert.That(reads, Is.EqualTo(2), "the clear before the request and the battle wait's read, each through the shared drain");
+            Assert.That(source, Does.Not.Contain("RequestResults()"), "nobody in the harness reads the queue itself");
             int line = source.IndexOf("private static string WaitLine(", StringComparison.Ordinal);
             Assert.That(line, Is.GreaterThan(0));
             int end = source.IndexOf("return line.ToString();", line, StringComparison.Ordinal);
