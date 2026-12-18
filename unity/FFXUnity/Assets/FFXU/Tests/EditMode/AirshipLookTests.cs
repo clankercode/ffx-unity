@@ -1,7 +1,7 @@
-// FFXU (lane B463b, airship-map-design): the looks' pure pieces: easing curves (never linear, ends pinned), tweens
-// that never jump on a retarget, every look's label contrast (active/selected at least 4.5:1, idle quieter but still
-// readable), the land field's coast and bands, the cut cards' outlines (closed loops) and the meshes' facing. Each
-// test names the broken variant it catches.
+// FFXU (lane B463b, airship-map-design): the airship screen's pure pieces: easing curves (never linear, ends pinned),
+// tweens that never jump on a retarget, the WCAG contrast measure, the one cursor that the keys, the pad and the mouse
+// share (steps, scrolling, wheel, hover, confirm, click, back), held-key repeats, the list's rows and marked places,
+// the compass bearing and the self-test's take names. Each test names the broken variant it catches.
 using System.Collections.Generic;
 using FFXU.Runtime.AirshipMapLooks;
 using NUnit.Framework;
@@ -72,16 +72,6 @@ namespace FFXU.Tests
             Assert.That(tw.Settled(0.5f), Is.False);
         }
 
-        [Test]
-        public void MotionTimingsAreInTheBriefsRanges()
-        {
-            // catches: a hover slower than 180 ms or a select outside 400-700 ms
-            Assert.That(LookDesign.HoverIn, Is.InRange(0.12f, 0.18f));
-            Assert.That(LookDesign.HoverOut, Is.InRange(0.10f, 0.18f));
-            Assert.That(LookDesign.SelectIn, Is.InRange(0.4f, 0.7f));
-            Assert.That(LookDesign.CameraMove, Is.InRange(0.4f, 0.7f));
-        }
-
         // ---------- colour ----------
 
         [Test]
@@ -93,307 +83,227 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void EveryLooksActiveAndSelectedLabelsReachFourAndAHalfToOne()
+        public void TheMotionTimingsAreEasedNotSnappedNorSluggish()
         {
-            // catches: a palette edit that leaves a chosen label hard to read
-            foreach (var d in LookDesign.All())
+            // catches: a hover or cursor move so short it reads as a pop, or so long the screen feels slow
+            foreach (float t in new[] { AirshipUiScreen.CursorMove, AirshipUiScreen.ScrollMove, AirshipUiScreen.HoverIn,
+                         AirshipUiScreen.HoverOut, AirshipUiScreen.ChooseOut })
+                Assert.That(t, Is.InRange(0.12f, 0.32f));
+            Assert.That(AirshipUiScreen.ChooseIn, Is.InRange(0.25f, 0.5f));
+            Assert.That(AirshipUiScreen.ReticleMove, Is.InRange(0.2f, 0.45f));
+            Assert.That(AirshipUiScreen.NeedleMove, Is.InRange(0.3f, 0.8f));
+        }
+
+        // ---------- the one cursor ----------
+
+        [Test]
+        public void StepsStopAtTheEndsAndScrollWithARowOfRoom()
+        {
+            // catches: a cursor that wraps or runs off the list, or a list that scrolls only once the cursor hits its edge
+            var c = new AirshipUiCursor(24, 10);
+            Assert.That(c.Step(-1), Is.False, "nothing above the first row");
+            for (int i = 0; i < 8; i++) Assert.That(c.Step(1), Is.True);
+            Assert.That(c.Index, Is.EqualTo(8));
+            Assert.That(c.Top, Is.EqualTo(0), "row 8 of 10 still has a row below it in view");
+            c.Step(1);
+            Assert.That(c.Index, Is.EqualTo(9));
+            Assert.That(c.Top, Is.EqualTo(1), "the next row stays in view");
+            for (int i = 0; i < 30; i++) c.Step(1);
+            Assert.That(c.Index, Is.EqualTo(23));
+            Assert.That(c.Top, Is.EqualTo(14), "the last page, no empty rows under it");
+            Assert.That(c.Step(1), Is.False);
+            for (int i = 0; i < 30; i++) c.Step(-1);
+            Assert.That(c.Index, Is.EqualTo(0));
+            Assert.That(c.Top, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheWheelMovesTheSameCursorOneRowANotch()
+        {
+            // catches: a wheel that scrolls the list on its own and leaves the keys' cursor behind
+            var c = new AirshipUiCursor(24, 10);
+            c.Step(1);
+            Assert.That(c.Wheel(3), Is.True);
+            Assert.That(c.Index, Is.EqualTo(4));
+            c.Wheel(-2);
+            Assert.That(c.Index, Is.EqualTo(2));
+            c.Step(1);
+            Assert.That(c.Index, Is.EqualTo(3), "keys carry on from where the wheel left the cursor");
+            Assert.That(c.Wheel(0), Is.False);
+        }
+
+        [Test]
+        public void HoverMovesTheCursorAndKeysCarryOnFromThere()
+        {
+            // catches: a hover kept apart from the keys' cursor (two highlights), or a hover that scrolls a shown row
+            var c = new AirshipUiCursor(24, 10);
+            Assert.That(c.Hover(6), Is.True);
+            Assert.That(c.Index, Is.EqualTo(6));
+            Assert.That(c.Top, Is.EqualTo(0), "a row in view is not scrolled to");
+            c.Step(1);
+            Assert.That(c.Index, Is.EqualTo(7));
+            Assert.That(c.Hover(20), Is.True, "a place on the map whose row is out of view");
+            Assert.That(c.Top + c.Visible, Is.GreaterThan(20), "the list scrolls to show its row");
+            Assert.That(c.Hover(20), Is.False, "the same row again is no change");
+            Assert.That(c.Hover(-1), Is.False);
+            Assert.That(c.Hover(24), Is.False);
+        }
+
+        [Test]
+        public void ConfirmChoosesThenFliesAndBackUnchoosesThenLeaves()
+        {
+            // catches: a confirm that flies at once (no second look), or a back that leaves with a choice in flight
+            var c = new AirshipUiCursor(24, 10);
+            c.Step(1);
+            c.Step(1);
+            Assert.That(c.Press(), Is.EqualTo(-1), "the first press chooses");
+            Assert.That(c.Chosen, Is.EqualTo(2));
+            Assert.That(c.Step(1), Is.False, "the cursor holds on a choice");
+            Assert.That(c.Hover(5), Is.False, "and the pointer cannot drag it off");
+            Assert.That(c.Press(), Is.EqualTo(2), "the second press flies there");
+            Assert.That(c.Back(), Is.False, "back un-chooses first");
+            Assert.That(c.Chosen, Is.EqualTo(-1));
+            Assert.That(c.Index, Is.EqualTo(2), "the cursor stays where it was");
+            Assert.That(c.Back(), Is.True, "then back leaves the screen");
+        }
+
+        [Test]
+        public void AClickChoosesAClickOnTheChosenRowFlies()
+        {
+            // catches: a click on a second place while one is chosen being lost, or a click that flies at once
+            var c = new AirshipUiCursor(24, 10);
+            Assert.That(c.Click(4), Is.EqualTo(-1));
+            Assert.That(c.Chosen, Is.EqualTo(4));
+            Assert.That(c.Index, Is.EqualTo(4));
+            Assert.That(c.Click(19), Is.EqualTo(-1), "another row moves the choice");
+            Assert.That(c.Chosen, Is.EqualTo(19));
+            Assert.That(c.Top + c.Visible, Is.GreaterThan(19), "its row scrolled into view");
+            Assert.That(c.Click(19), Is.EqualTo(19), "the chosen row again flies");
+            Assert.That(c.Click(-1), Is.EqualTo(-1), "a click on nothing does nothing");
+            Assert.That(c.Chosen, Is.EqualTo(19));
+        }
+
+        [Test]
+        public void EveryChangeBumpsTheVersionAndNoChangeDoesNot()
+        {
+            // catches: a change the screen never redraws for, or a redraw every frame for nothing
+            var c = new AirshipUiCursor(5, 3);
+            int v = c.Version;
+            c.Step(-1);
+            c.Hover(0);
+            c.Wheel(0);
+            Assert.That(c.Version, Is.EqualTo(v));
+            c.Step(1);
+            Assert.That(c.Version, Is.EqualTo(v + 1));
+            c.Press();
+            Assert.That(c.Version, Is.EqualTo(v + 2));
+            c.Back();
+            Assert.That(c.Version, Is.EqualTo(v + 3));
+        }
+
+        [Test]
+        public void AnEmptyListIgnoresEverything()
+        {
+            // catches: an index error on a NavMap with no destinations yet
+            var c = new AirshipUiCursor(0, 10);
+            Assert.That(c.Step(1), Is.False);
+            Assert.That(c.Wheel(2), Is.False);
+            Assert.That(c.Hover(0), Is.False);
+            Assert.That(c.Press(), Is.EqualTo(-1));
+            Assert.That(c.Click(0), Is.EqualTo(-1));
+            Assert.That(c.Chosen, Is.EqualTo(-1));
+            Assert.That(c.Back(), Is.True);
+        }
+
+        [Test]
+        public void AHeldKeyRepeatsAfterAPauseThenSteadily()
+        {
+            // catches: a held key that fires every frame (the list flies past) or never repeats
+            var r = new AirshipUiRepeat();
+            Assert.That(r.Update(1, 0f), Is.EqualTo(1), "the press itself");
+            Assert.That(r.Update(1, 0.2f), Is.EqualTo(0), "the pause");
+            Assert.That(r.Update(1, AirshipUiRepeat.FirstDelay), Is.EqualTo(1), "the first repeat");
+            Assert.That(r.Update(1, AirshipUiRepeat.FirstDelay + 0.01f), Is.EqualTo(0));
+            Assert.That(r.Update(1, AirshipUiRepeat.FirstDelay + AirshipUiRepeat.Interval), Is.EqualTo(1));
+            int n = 0;
+            for (float t = 1f; t < 2f; t += 1f / 60f) n += r.Update(1, t) != 0 ? 1 : 0;
+            Assert.That(n, Is.InRange(10, 13), "about one step every 85 ms over a second");
+            Assert.That(r.Update(0, 2f), Is.EqualTo(0));
+            Assert.That(r.Update(-1, 2.01f), Is.EqualTo(-1), "a new press is at once");
+            Assert.That(r.Update(1, 2.02f), Is.EqualTo(1), "and so is a change of direction");
+        }
+
+        // ---------- the list and the places ----------
+
+        [Test]
+        public void TheListFollowsTheGamesOrderAndLinksTheFourPlaces()
+        {
+            // catches: a place marked on the map whose row the cursor can never reach, or a row pointing at the wrong place
+            AirshipUiModel.Build(null, out var rows, out var places);
+            Assert.That(rows.Length, Is.EqualTo(AirshipUiModel.ListOrder.Length));
+            Assert.That(places.Length, Is.EqualTo(4));
+            for (int i = 0; i < rows.Length; i++)
             {
-                Assert.That(d.Contrast(2), Is.GreaterThanOrEqualTo(4.5f), d.Id + " active");
-                Assert.That(d.Contrast(3), Is.GreaterThanOrEqualTo(4.5f), d.Id + " selected");
-                Assert.That(d.Contrast(1), Is.GreaterThanOrEqualTo(4.5f), d.Id + " hover");
+                Assert.That(rows[i].DestId, Is.EqualTo(AirshipUiModel.ListOrder[i]));
+                Assert.That(rows[i].Name, Is.Not.Empty, "row " + i + " has a name");
             }
-        }
-
-        [Test]
-        public void IdleLabelsAreQuieterButStillRead()
-        {
-            // catches: an idle state as loud as active (no hierarchy) or one too faint to read (under 3:1)
-            foreach (var d in LookDesign.All())
+            var names = new HashSet<string>();
+            for (int k = 0; k < places.Length; k++)
             {
-                float idle = d.Contrast(0) * d.Idle.Alpha + (1f - d.Idle.Alpha);
-                Assert.That(idle, Is.GreaterThanOrEqualTo(3f), d.Id + " idle reads");
-                Assert.That(d.Idle.Scale, Is.LessThan(d.Hover.Scale), d.Id + " idle smaller");
-                Assert.That(d.Selected.Scale, Is.GreaterThan(d.Active.Scale), d.Id + " selected larger");
+                var p = places[k];
+                Assert.That(p.Row, Is.InRange(0, rows.Length - 1), p.Name + " has a row");
+                Assert.That(rows[p.Row].Mark, Is.EqualTo(k), p.Name + "'s row points back at it");
+                Assert.That(p.Uv.x, Is.InRange(0f, 1f));
+                Assert.That(p.Uv.y, Is.InRange(0f, 1f));
+                Assert.That(p.LeaderLength, Is.GreaterThan(20f), p.Name + "'s label hangs clear of its mark");
+                Assert.That(p.Side == 1 || p.Side == -1, Is.True);
+                Assert.That(names.Add(p.Name), Is.True, "four different places");
             }
+            int marked = 0;
+            foreach (var r in rows) if (r.Mark >= 0) marked++;
+            Assert.That(marked, Is.EqualTo(4), "only the four places' rows carry a mark");
         }
 
         [Test]
-        public void EachLookHasItsOwnIdeaTypefaceAndSmallPalette()
+        public void TheLiveNameWinsOverTheStandIn()
         {
-            // catches: two looks sharing a typeface or a label kind (not distinct art directions)
-            var fonts = new HashSet<string>();
-            var kinds = new HashSet<LookLabelKind>();
-            foreach (var d in LookDesign.All())
-            {
-                Assert.That(d.Name, Is.Not.Empty);
-                Assert.That(d.Idea, Is.Not.Empty);
-                Assert.That(fonts.Add(d.Font), Is.True, d.Id + " typeface");
-                Assert.That(kinds.Add(d.Labels), Is.True, d.Id + " label kind");
-                Assert.That(LookDesign.ById(d.Id), Is.Not.Null);
-            }
-        }
-
-        // ---------- field ----------
-
-        [Test]
-        public void TheSyntheticFieldHasACoastAndAHighland()
-        {
-            // catches: the signed distance with its sign flipped (sea read as land)
-            var f = LookField.Synthetic(96);
-            Assert.That(f.LandShare, Is.InRange(0.08f, 0.6f));
-            Assert.That(f.IsLand(new Vector2(0.42f, 0.55f)), Is.True, "the main hill is land");
-            Assert.That(f.IsLand(new Vector2(0.05f, 0.05f)), Is.False, "the corner is sea");
-            Assert.That(f.Sample(f.Height, 0.42f, 0.55f), Is.GreaterThan(f.Sample(f.Height, 0.30f, 0.40f)));
-            Assert.That(f.LandUv.xMin, Is.GreaterThan(0f));
-            Assert.That(f.LandUv.xMax, Is.LessThan(1f));
+            // catches: the game's own text for a discoverable place thrown away for the English stand-in
+            AirshipUiModel.Build(bit => bit == AirshipUiModel.PlaceBits[0] ? "LIVE" : null, out var rows, out var places);
+            Assert.That(places[0].Name, Is.EqualTo("LIVE"));
+            Assert.That(rows[places[0].Row].Name, Is.EqualTo("LIVE"));
+            Assert.That(places[1].Name, Is.Not.EqualTo("LIVE"));
         }
 
         [Test]
-        public void LandBandsAscendAndSplitTheLand()
+        public void BearingsGoClockwiseFromNorth()
         {
-            // catches: thresholds out of order (cards stacked under each other) or all on one height
-            var f = LookField.Synthetic(96);
-            var t = LookTerraces.LandQuantiles(f, 6);
-            Assert.That(t.Length, Is.EqualTo(6));
-            for (int k = 1; k < t.Length; k++) Assert.That(t[k], Is.GreaterThan(t[k - 1]));
-            var stack = LookTerraces.Make(f, 6, 2f, 0.3f, 0.7f, 0.5f);
-            Assert.That(stack.Count, Is.EqualTo(8));
-            for (int k = 1; k < stack.Count; k++) Assert.That(stack.Top[k], Is.GreaterThan(stack.Top[k - 1]));
-            var h = stack.Heights(f);
-            int top = 0;
-            for (int i = 0; i < h.Length; i++) if (h[i] >= stack.Top[stack.Count - 1] - 1e-4f) top++;
-            Assert.That(top, Is.GreaterThan(0), "the top card is cut somewhere");
+            // catches: a compass turned the wrong way (east at 270) or measured from east like screen angles
+            var c = AirshipUiModel.ViewCentre;
+            Assert.That(AirshipUiModel.Bearing(c + new Vector2(0f, 0.1f)), Is.EqualTo(0f).Within(0.01f), "north");
+            Assert.That(AirshipUiModel.Bearing(c + new Vector2(0.1f, 0f)), Is.EqualTo(90f).Within(0.01f), "east");
+            Assert.That(AirshipUiModel.Bearing(c + new Vector2(0f, -0.1f)), Is.EqualTo(180f).Within(0.01f), "south");
+            Assert.That(AirshipUiModel.Bearing(c + new Vector2(-0.1f, 0f)), Is.EqualTo(270f).Within(0.01f), "west");
+            Assert.That(AirshipUiModel.Bearing(c), Is.EqualTo(0f));
         }
 
         [Test]
-        public void CardOutlinesAreClosedLoops()
+        public void AlBhedIsTheGamesLetterSwapAndGridRefsStayOnTheBoard()
         {
-            // catches: a marching-squares case table slip (open outlines leave walls with gaps)
-            var f = LookField.Synthetic(64);
-            var stack = LookTerraces.Make(f, 4, 2f, 0.3f, 0.7f, 0.5f);
-            var grid = new float[f.N * f.N];
-            for (int k = 0; k < stack.Count; k++)
-            {
-                for (int i = 0; i < grid.Length; i++) grid[i] = stack.Field(k, f.Height[i], f.Signed[i]);
-                var ends = new Dictionary<Vector2Int, int>();
-                int segments = 0;
-                LookBake.MarchingSquares(grid, f.N, (a, b) =>
-                {
-                    segments++;
-                    Count(ends, a);
-                    Count(ends, b);
-                });
-                Assert.That(segments, Is.GreaterThan(0), "card " + k + " has an outline");
-                foreach (var kv in ends)
-                    Assert.That(kv.Value % 2, Is.EqualTo(0), "card " + k + " outline end at " + kv.Key + " is open");
-            }
-        }
-
-        private static void Count(Dictionary<Vector2Int, int> ends, Vector2 p)
-        {
-            var key = new Vector2Int(Mathf.RoundToInt(p.x * 1000f), Mathf.RoundToInt(p.y * 1000f));
-            ends.TryGetValue(key, out int n);
-            ends[key] = n + 1;
-        }
-
-        // ---------- meshes ----------
-
-        [Test]
-        public void SolidPiecesFaceOutward()
-        {
-            // catches: a winding that culls the outside of a pin (only its inside would draw)
-            foreach (var mesh in new[] { LookBake.Sphere(1f, 12, 8), LookBake.Cylinder(0.5f, 2f, 10), LookBake.Rim(-1f, 0f, 2f) })
-            {
-                var v = mesh.vertices;
-                var n = mesh.normals;
-                var t = mesh.triangles;
-                for (int i = 0; i < t.Length; i += 3)
-                {
-                    Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
-                    if (face.sqrMagnitude < 1e-12f) continue;
-                    Vector3 want = n[t[i]] + n[t[i + 1]] + n[t[i + 2]];
-                    Assert.That(Vector3.Dot(face, want), Is.GreaterThan(0f), mesh.name + " triangle " + i / 3);
-                }
-                Object.DestroyImmediate(mesh);
-            }
+            // catches: a cipher table off by one, or a grid reference past P·16 at the board's edge
+            Assert.That(UiArt.AlBhed("Fahrenheit"), Is.EqualTo("Vyrnahraed"));
+            Assert.That(UiArt.AlBhed("Mi’ihen 2"), Is.EqualTo("Se’erah 2"));
+            Assert.That(UiArt.Grid(new Vector2(0f, 0f)), Is.EqualTo("A·01"));
+            Assert.That(UiArt.Grid(new Vector2(1f, 1f)), Is.EqualTo("P·16"));
         }
 
         [Test]
-        public void TheFrameAndSheetFaceUp()
+        public void TheSelfTestNamesItsTakes()
         {
-            // catches: a board or bezel top wound downward (culled from above)
-            foreach (var mesh in new[] { LookBake.Frame(0.5f, 0f, 1.2f), LookBake.Sheet(0f, 3f) })
-            {
-                var v = mesh.vertices;
-                var t = mesh.triangles;
-                for (int i = 0; i < t.Length; i += 3)
-                {
-                    Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
-                    Assert.That(face.y, Is.GreaterThan(0f), mesh.name + " triangle " + i / 3);
-                }
-                Object.DestroyImmediate(mesh);
-            }
-        }
-
-        [Test]
-        public void TheFourStillPlacesAreSearchPlaces()
-        {
-            // catches: a still place that has no Search coordinate (it would sit at a made-up spot)
-            Assert.That(AirshipLookSelfTest.PlaceBits.Length, Is.EqualTo(4));
-            foreach (int bit in AirshipLookSelfTest.PlaceBits)
-            {
-                bool found = false;
-                foreach (var fact in FFXU.Runtime.AirshipMap.AirshipMapData.Destinations)
-                    if (fact.Bit == bit && !fact.IsPassword) found = true;
-                Assert.That(found, Is.True, "bit " + bit);
-            }
-            Assert.That(AirshipLookSelfTest.Looks("paper,chart").Count, Is.EqualTo(2));
-            Assert.That(AirshipLookSelfTest.Looks("nope").Count, Is.EqualTo(0));
-            Assert.That(AirshipLookSelfTest.Looks(null).Count, Is.EqualTo(LookDesign.All().Length));
-        }
-
-        // ---------- the looks on the core's seam ----------
-
-        [Test]
-        public void SeamLabelStylesReadAsTheCoreDrawsThem()
-        {
-            // catches: a seam style that passes on paper but fades below 4.5:1 (or idle/locked below 3:1) once the core
-            // multiplies its patch and opacity by Alpha; a locked place louder than an idle one
-            foreach (var d in LookDesign.All())
-            {
-                var look = LookSeam.For(d);
-                float Seen(FFXU.Runtime.AirshipMap.AirshipLabelStyle s)
-                {
-                    LookSeam.Seen(s, d.Ground, out Color text, out Color behind);
-                    return LookColour.Contrast(text, behind);
-                }
-                Assert.That(Seen(look.Hover), Is.GreaterThanOrEqualTo(4.5f), d.Id + " hover");
-                Assert.That(Seen(look.Active), Is.GreaterThanOrEqualTo(4.5f), d.Id + " active");
-                Assert.That(Seen(look.Selected), Is.GreaterThanOrEqualTo(4.5f), d.Id + " selected");
-                float idle = Seen(look.Idle), locked = Seen(look.Locked);
-                Assert.That(idle, Is.GreaterThanOrEqualTo(3f), d.Id + " idle reads");
-                Assert.That(locked, Is.GreaterThanOrEqualTo(3f), d.Id + " locked reads");
-                Assert.That(locked, Is.LessThan(idle), d.Id + " locked quieter than idle");
-                Assert.That(look.Locked.SizePx, Is.LessThan(look.Idle.SizePx), d.Id + " locked smaller");
-                Assert.That(look.Idle.SizePx, Is.LessThan(look.Selected.SizePx), d.Id + " selected larger");
-                Assert.That(look.Sky, Is.EqualTo(d.Clear), d.Id + " sky");
-            }
-        }
-
-        [Test]
-        public void SeamPinTargetsFollowTheCoreStates()
-        {
-            // catches: a hover that does not lift the pin, a selected pin not chosen, a found place left greyed
-            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Idle, true, out float deco, out float sel, out float locked);
-            Assert.That((deco, sel, locked), Is.EqualTo((0f, 0f, 0f)));
-            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Hover, true, out deco, out sel, out locked);
-            Assert.That((deco, sel, locked), Is.EqualTo((1f, 0f, 0f)));
-            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Selected, false, out deco, out sel, out locked);
-            Assert.That((deco, sel, locked), Is.EqualTo((1f, 1f, 1f)));
-            LookSeam.Timing(FFXU.Runtime.AirshipMap.AirshipLabelState.Selected, out float t, out LookCurve c);
-            Assert.That(t, Is.EqualTo(LookDesign.SelectIn));
-            Assert.That(c, Is.Not.EqualTo(LookCurve.OutBack), "the select's own curve; the pin's settle adds the overshoot");
-            LookSeam.Timing(FFXU.Runtime.AirshipMap.AirshipLabelState.Idle, out t, out _);
-            Assert.That(t, Is.EqualTo(LookDesign.HoverOut));
-        }
-
-        // a terraced island for the route tests: flat sea at 0, cards 0.5 high stepping up to 4 at the middle of the
-        // stage, every step a sharp edge (the paper look's cards; the drawn looks' relief is smoother than this)
-        private static float Terraces(Vector2 uv)
-        {
-            float d = Vector2.Distance(uv, new Vector2(0.5f, 0.5f));
-            return Mathf.Floor(Mathf.Clamp01(1f - d / 0.3f) * 8f) * 0.5f;
-        }
-
-        // the lowest clearance of a path over the ground: each segment checked every 0.02 stage units, across its width
-        private static float Clearance(Vector3[] path, System.Func<Vector2, float> ground, float across)
-        {
-            float worst = float.MaxValue;
-            for (int i = 0; i + 1 < path.Length; i++)
-            {
-                Vector3 a = path[i], b = path[i + 1];
-                int n = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(a, b) / 0.02f));
-                Vector2 side = new Vector2(-(b.z - a.z), b.x - a.x);
-                side = side.sqrMagnitude > 1e-12f ? side.normalized * across : Vector2.zero;
-                for (int k = 0; k <= n; k++)
-                {
-                    Vector3 p = Vector3.Lerp(a, b, k / (float)n);
-                    Vector2 c = new Vector2(p.x, p.z);
-                    foreach (Vector2 q in new[] { c, c + side, c - side })
-                    {
-                        Vector2 uv = q / LookField.StageSize + new Vector2(0.5f, 0.5f);
-                        worst = Mathf.Min(worst, p.y - ground(uv));
-                    }
-                }
-            }
-            return worst;
-        }
-
-        [Test]
-        public void SeamRoutesNeverPassThroughTheLand()
-        {
-            // catches: a route sampled too sparsely (48 points over 60 units cut through the chart's terraces), a route
-            // that drapes the thread over every card (the paper's red line stepping up each terrace), an arc whose
-            // cap leaves it under the land, ends that leave their places
-            Vector2 from = new Vector2(0.12f, 0.2f), to = new Vector2(0.86f, 0.74f);
-            var flown = LookSeam.ArchedRoute(from, to, Terraces, 0.35f, 0.18f, 0.8f, 7f);
-            var laid = LookSeam.DrapedRoute(from, to, Terraces, 0.17f, 0.22f);
-            Assert.That(Clearance(flown, Terraces, 0.09f), Is.GreaterThan(0.3f), "the paper thread clears every card");
-            Assert.That(Clearance(laid, Terraces, 0.11f), Is.GreaterThan(0.12f), "the drawn line rides over the relief");
-            Assert.That(Vector3.Distance(flown[0], LookField.Stage(from.x, from.y, Terraces(from) + 0.35f)), Is.LessThan(1e-3f));
-            Assert.That(Vector3.Distance(flown[flown.Length - 1], LookField.Stage(to.x, to.y, Terraces(to) + 0.35f)), Is.LessThan(1e-3f));
-            Assert.That(Vector3.Distance(laid[laid.Length - 1], LookField.Stage(to.x, to.y, Terraces(to) + 0.17f)), Is.LessThan(1e-3f));
-
-            // the thread is one smooth arc: its height never turns up again after it starts down (no stepping)
-            int turns = 0;
-            for (int i = 1; i + 1 < flown.Length; i++)
-            {
-                float d0 = flown[i].y - flown[i - 1].y, d1 = flown[i + 1].y - flown[i].y;
-                if (d0 < -1e-4f && d1 > 1e-4f) turns++;
-            }
-            Assert.That(turns, Is.EqualTo(0), "the thread dips and rises again");
-
-            // a cap too low to clear the island: the thread rides over the cards there instead of through them
-            var capped = LookSeam.ArchedRoute(from, to, Terraces, 0.35f, 0.18f, 0.5f, 1f);
-            Assert.That(Clearance(capped, Terraces, 0.09f), Is.GreaterThan(0.3f), "a capped arc still clears the land");
-        }
-
-        [Test]
-        public void SeamRouteTubeFacesOutAndDashesLeaveGaps()
-        {
-            // catches: a tube wound inward (culled from outside), dashes that do not leave gaps
-            Vector2 from = new Vector2(0.2f, 0.3f), to = new Vector2(0.8f, 0.6f);
-            var path = LookSeam.ArchedRoute(from, to, uv => 1f, 0.5f, 0.2f, 3f, 3f);
-            Assert.That(path[path.Length / 2].y, Is.EqualTo(4.5f).Within(0.05f), "the arc peaks at its middle");
-
-            var solid = new Mesh();
-            var dashed = new Mesh();
-            LookSeamRoutes.Tube(solid, path, 0.1f, 0f, 0f);
-            LookSeamRoutes.Tube(dashed, path, 0.1f, 1.4f, 0.9f);
-            Assert.That(dashed.triangles.Length, Is.GreaterThan(0));
-            Assert.That(dashed.triangles.Length, Is.LessThan(solid.triangles.Length), "dashes leave gaps");
-            var v = solid.vertices;
-            var t = solid.triangles;
-            for (int i = 0; i < t.Length; i += 3)
-            {
-                Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
-                if (face.sqrMagnitude < 1e-12f) continue;
-                // outward from the path: away from the nearest centre-line point
-                Vector3 centre = (v[t[i]] + v[t[i + 1]] + v[t[i + 2]]) / 3f;
-                float best = float.MaxValue;
-                Vector3 near = path[0];
-                for (int k = 0; k + 1 < path.Length; k++)
-                {
-                    Vector3 ab = path[k + 1] - path[k];
-                    float h = Mathf.Clamp01(Vector3.Dot(centre - path[k], ab) / Mathf.Max(ab.sqrMagnitude, 1e-9f));
-                    Vector3 p = path[k] + ab * h;
-                    float dd = (centre - p).sqrMagnitude;
-                    if (dd < best) { best = dd; near = p; }
-                }
-                Assert.That(Vector3.Dot(face, centre - near), Is.GreaterThan(0f), "triangle " + i / 3);
-            }
-            Object.DestroyImmediate(solid);
-            Object.DestroyImmediate(dashed);
+            // catches: a misspelt --airship-ui-takes silently showing every take, or a take shown twice
+            Assert.That(AirshipUiSelfTest.Takes(null).Count, Is.EqualTo(3));
+            Assert.That(AirshipUiSelfTest.Takes("console, glass,console"), Is.EqualTo(new[] { AirshipUiTake.Console, AirshipUiTake.Glass }));
+            Assert.That(AirshipUiSelfTest.Takes("nope").Count, Is.EqualTo(0));
+            Assert.That(AirshipUiSelfTest.Name(AirshipUiTake.Readout), Is.EqualTo("readout"));
         }
     }
 }
