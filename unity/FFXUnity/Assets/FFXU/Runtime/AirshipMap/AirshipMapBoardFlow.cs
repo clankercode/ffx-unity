@@ -30,10 +30,18 @@ namespace FFXU.Runtime.AirshipMap
         /// (<see cref="AirshipMapBoardHost.KeysFree"/>). A tap asked for while one is in flight would be refused.
         /// </summary>
         public readonly bool KeysFree;
+        /// <summary>
+        /// Lane B463b: the game's whole list (destination ids in the list's order), <see cref="ListCount"/> rows of it;
+        /// 0 rows when not read this frame (the lock-step then learns row by row from <see cref="Read"/>).
+        /// </summary>
+        public readonly byte[]? List;
+        public readonly int ListCount;
 
-        public BoardFacts(bool onNavMap, bool listShown, bool askShown, NavMapRead read, bool keysFree = true)
+        public BoardFacts(bool onNavMap, bool listShown, bool askShown, NavMapRead read, bool keysFree = true,
+            byte[]? list = null, int listCount = 0)
         {
             OnNavMap = onNavMap; ListShown = listShown; AskShown = askShown; Read = read; KeysFree = keysFree;
+            List = list; ListCount = list == null ? 0 : listCount;
         }
     }
 
@@ -120,6 +128,7 @@ namespace FFXU.Runtime.AirshipMap
         {
             if (!f.OnNavMap) { Enter(BoardPhase.Off, now); return default; }
             Learn(f.Read);
+            if (f.ListCount > 0) _step.Teach(f.Read, f.List, f.ListCount);
             switch (Phase)
             {
                 case BoardPhase.Off:

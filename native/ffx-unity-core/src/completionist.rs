@@ -464,6 +464,37 @@ pub fn navmap<S: Source>(src: &S) -> NavMap {
     NavMap { active: 1, row, last_row, dest_id, map_id }
 }
 
+/// The longest NavMap list [`navmap_list`] reads (the script lists at most 25 ids).
+pub const NAVMAP_LIST_MAX: usize = 64;
+
+/// Reads the NavMap's whole destination list (`v18[0..=v16]`, in the list's order) into `out` and returns its row
+/// count. 0 (and `out` untouched) for anything [`navmap`] reads as inactive, a list longer than `out`, or a row whose
+/// id is out of 1..=26, so a caller never gets part of a list. Lane B463b (airship-map-design): the board lists only
+/// the rows this save's list holds, and drives the cursor straight to one.
+#[must_use]
+pub fn navmap_list<S: Source>(src: &S, out: &mut [u8]) -> usize {
+    let nav = navmap(src);
+    if nav.active == 0 {
+        return 0;
+    }
+    let Ok(count) = usize::try_from(nav.last_row + 1) else { return 0 };
+    let mut ids = [0u8; NAVMAP_LIST_MAX];
+    if count > out.len() || count > ids.len() {
+        return 0;
+    }
+    let Some(vars) = Vars::find(src) else { return 0 };
+    for (row, id) in ids.iter_mut().enumerate().take(count) {
+        let Some(dest) = u32::try_from(row).ok().and_then(|r| vars.get_indexed(src, LIST_VAR, r)) else { return 0 };
+        let Ok(dest) = u8::try_from(dest) else { return 0 };
+        if !(1..=26).contains(&dest) {
+            return 0;
+        }
+        *id = dest;
+    }
+    out[..count].copy_from_slice(&ids[..count]);
+    count
+}
+
 /// Region key of a NavMap destination id (the regions the mod's "Left in ..." window groups by). The mapping is
 /// the airship destination -> region table of `.scratch/research/completionist/groups.md`.
 #[must_use]
@@ -752,6 +783,43 @@ mod tests {
         // destination id out of range: inactive
         assert_eq!(navmap(&with_event(0, 0, &[0], b"hi/hiku2100")).active, 0);
         assert_eq!(navmap(&with_event(0, 0, &[27], b"hi/hiku2100")).active, 0);
+    }
+
+    #[test]
+    fn navmap_list_reads_every_row_in_order() {
+        let dests = [26, 16, 1, 2, 19, 20, 22, 3];
+        let mut out = [0u8; 64];
+        // Wherever the cursor is, the whole list comes back in the list's order.
+        for row in [0, 4, 7] {
+            out.fill(0);
+            let n = navmap_list(&with_event(row, 7, &dests, b"hi/hiku2100"), &mut out);
+            assert_eq!(n, 8, "cursor on row {row}");
+            assert_eq!(&out[..8], &[26, 16, 1, 2, 19, 20, 22, 3]);
+            assert_eq!(out[8], 0, "nothing past the last row");
+        }
+        // A short save's list: one row.
+        assert_eq!(navmap_list(&with_event(0, 0, &[16], b"hi/hiku2100"), &mut out), 1);
+        assert_eq!(out[0], 16);
+    }
+
+    #[test]
+    fn navmap_list_never_hands_out_part_of_a_list() {
+        let dests = [26, 16, 1, 2, 19, 20, 22, 3];
+        let mut out = [9u8; 8];
+        // Not the NavMap, or the cursor read inactive: nothing, and the buffer untouched.
+        assert_eq!(navmap_list(&with_event(2, 7, &dests, b"ka/kami0000"), &mut out), 0);
+        assert_eq!(navmap_list(&with_event(8, 7, &dests, b"hi/hiku2100"), &mut out), 0);
+        assert_eq!(out, [9u8; 8]);
+        // A list longer than the buffer: nothing rather than its first rows.
+        let mut short = [0u8; 7];
+        assert_eq!(navmap_list(&with_event(2, 7, &dests, b"hi/hiku2100"), &mut short), 0);
+        assert_eq!(short, [0u8; 7]);
+        // One row's id out of 1..=26 (the cursor's row is fine): the list is not trusted.
+        let bad = [26, 16, 1, 2, 19, 0, 22, 3];
+        assert_eq!(navmap_list(&with_event(2, 7, &bad, b"hi/hiku2100"), &mut out), 0);
+        let bad = [26, 16, 1, 2, 19, 20, 22, 27];
+        assert_eq!(navmap_list(&with_event(2, 7, &bad, b"hi/hiku2100"), &mut out), 0);
+        assert_eq!(out, [9u8; 8]);
     }
 
     #[test]
