@@ -196,7 +196,7 @@ namespace FFXU.Modding
                     && MapPrefetch.IsMapLevel(s.World.Level)
                     && world.MapLevel == s.World.Level
                     && !s.World.MapChange && !s.World.SceneLoading && !world.LoadHolding
-                    && world.ModelsPending == 0;
+                    && world.ModelsPending == 0 && s.World.PlayerControl;
                 if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
                 if (!ready) settleFrom = -1;
                 if (settleFrom >= 0 && Time.realtimeSinceStartupAsDouble - settleFrom >= 1.2) break;
@@ -227,21 +227,51 @@ namespace FFXU.Modding
                 yield break;
             }
 
-            // 4. Wait for battle to settle and first party command window to appear.
+            // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
+            // (Menus.BattleWindow) can stay 0 through a live battle's first turns (BattleWinShortcut's
+            // 45-update fallback; lane B523 diagnosis: the window never read non-zero on x-left in five
+            // runs, with and without --mods, while the battle ran), so accept the battle view's own
+            // active flag once the battle is live instead of gating on the window alone.
             double bSettle = -1;
+            uint battleUpdates = 0, lastUpdate = 0;
+            bool battleSeen = false;
+            string lastDiag = "";
+            const string diagPrefix = "ffx smart-ab diag battle settle:";
             while (!Late())
             {
                 if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
                 var s = host.View.Current;
-                bool bReady = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
-                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0
-                    && s.Menus.BattleWindow != 0;
+                if (s != null && s.World.Battle)
+                {
+                    if (!battleSeen) { battleSeen = true; lastUpdate = s.Update; }
+                    else if (s.Update != lastUpdate) { lastUpdate = s.Update; battleUpdates++; }
+                }
+                bool curTurn = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
+                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0;
+                var bd = BattleData.Shared;
+                bool viewActive = bd.Available && bd.View.BattleActive;
+                bool windowOpen = s != null && s.Menus.BattleWindow != 0;
+                bool bReady = curTurn && (windowOpen || (viewActive && battleUpdates >= 45));
+                if (!bReady && s != null)
+                {
+                    string diag = $"{diagPrefix} battle={s.World.Battle} mapChange={s.World.MapChange} sceneLoading={s.World.SceneLoading} loadHolding={world.LoadHolding} levelMatch={world.MapLevel == s.World.Level} modelsPending={world.ModelsPending} window={s.Menus.BattleWindow} battleActive={viewActive} battleUpdates={battleUpdates}";
+                    if (diag != lastDiag)
+                    {
+                        Debug.Log(diag);
+                        lastDiag = diag;
+                    }
+                }
                 if (bReady && bSettle < 0) bSettle = Time.realtimeSinceStartupAsDouble;
                 if (!bReady) bSettle = -1;
                 if (bSettle >= 0 && Time.realtimeSinceStartupAsDouble - bSettle >= 1.0) break;
                 yield return null;
             }
-            if (Late()) { Finish(false, "timed out waiting for battle settle"); yield break; }
+            if (Late())
+            {
+                Finish(false, $"timed out waiting for battle settle (battleUpdates={battleUpdates} seen={battleSeen}; last: {lastDiag.Substring(diagPrefix.Length).Trim()})");
+                yield break;
+            }
+            Debug.Log($"ffx smart-ab: battle settled (battleUpdates={battleUpdates}, window={(host.View.Current?.Menus.BattleWindow ?? 0)})");
 
             DumpEnemies(BattleData.Shared);
         }
