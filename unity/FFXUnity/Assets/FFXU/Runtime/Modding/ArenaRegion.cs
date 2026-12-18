@@ -257,8 +257,8 @@ namespace FFXU.Modding
         /// native tests prove every label's rows agree on one. The room census's names (lane B537,
         /// <see cref="ArenaAreaHelp.Areas"/>) go in first: a keeper label below always wins its own area, and the
         /// census names follow a language change like the labels do. Pure and allocation-free; true when a name
-        /// changed. Rows the list has not read have area 0 and are skipped, as are labels the help gives
-        /// without rows.
+        /// changed, and false when the same help is joined again. Rows the list has not read have area 0 and are
+        /// skipped, as are labels the help gives without rows.
         /// </summary>
         public static bool JoinAreaNames(IList<int>? arenaAreas, ArenaAreaHelp? help, string[] areaNames)
         {
@@ -268,6 +268,9 @@ namespace FFXU.Modding
             {
                 int namedArea = named.Area;
                 if (namedArea <= 0 || namedArea >= areaNames.Length || named.Name.Length == 0) continue;
+                // A keeper label owns its area: a census name for it is never written, so joining twice does
+                // not flip the label's name away and back.
+                if (Labelled(arenaAreas, help, namedArea, areaNames.Length)) continue;
                 if (areaNames[namedArea] == named.Name) continue;
                 areaNames[namedArea] = named.Name;
                 changed = true;
@@ -286,6 +289,27 @@ namespace FFXU.Modding
                 changed = true;
             }
             return changed;
+        }
+
+        /// <summary>Whether one of the help's keeper labels names this Area Conquest area, through the arena list
+        /// (a label's rows agree on one area: the native tests prove it for the game's table).</summary>
+        private static bool Labelled(IList<int> arenaAreas, ArenaAreaHelp help, int area, int count)
+        {
+            foreach (ArenaAreaHelp.AreaLabel label in help.Labels)
+            {
+                foreach (int row in label.Rosters)
+                {
+                    if (row < 0 || row >= arenaAreas.Count) continue;
+                    int a = arenaAreas[row];
+                    // the label's own area (its first row that was read): this label's answer, not the next one's
+                    if (a > 0 && a < count)
+                    {
+                        if (a == area) return true;
+                        break;
+                    }
+                }
+            }
+            return false;
         }
     }
 
