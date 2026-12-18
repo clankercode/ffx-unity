@@ -10,9 +10,11 @@
 // remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x260
 // minimum, 200x320 while a card carries an "N unknown" line, with three full card rows inside), that a fold at a size the player left is the title bar alone
 // (it comes back folded from a close and expands to that size; lane B538), the Species and Creations tabs
-// switching (each Active after its click), and the first Regions card opening a fiend list. Pictures
+// switching (each Active after its click), every Regions card at once in a window as tall as the screen
+// (lane B537: the three census names are among them and no row is cut off), and the first Regions card
+// opening a fiend list. Pictures
 // <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-open</c>, <c>-collapsed</c>, <c>-reopened</c>,
-// <c>-expanded</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
+// <c>-expanded</c>, <c>-regions</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
 // <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
 // room — hidden where the room lies outside the Area Conquest regions, else drawn with the
 // region's game name (keeper screens or room census) and its count by the completion rule
@@ -409,6 +411,9 @@ namespace FFXU.Modding
             // the player left.
             yield return FoldLeg(mods, 380, 520);
             if (_finish) yield break;
+            // Lane B537: every region card at once, the three census names among them
+            yield return AllRegionsLeg(mods);
+            if (_finish) yield break;
             // back at the minimum for the tab shots below
             yield return ResizeClamped(mods, 220, 120);
             if (_finish) yield break;
@@ -448,10 +453,69 @@ namespace FFXU.Modding
             var winMin = mods.Window(ModId, WindowId);
             Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → clamped 220x120 at ({x0:F0},{y0:F0}), "
                 + $"{minRows} card rows fit at the minimum {winMin?.MinWidth:F0}x{winMin?.MinHeight:F0}, "
-                + $"tabs species+creations active, first region card {fiends} fiend rows; {foldNote}");
+                + $"tabs species+creations active, first region card {fiends} fiend rows; {foldNote}; {regionsNote}");
         }
 
         private string foldNote = "fold not checked";
+        private string regionsNote = "all regions not checked";
+
+        /// <summary>The areas no keeper screen lists: only the room census names them (lane B537).</summary>
+        private static readonly int[] CensusAreas = { 11, 13, 14 };
+
+        /// <summary>
+        /// Lane B537: a window as tall as the screen holds shows every Regions card at once, so the three areas only
+        /// the room census names are on screen with their completion-rule counts. Each of the three names must be read
+        /// from the game's data and carried by a card, and no card row may be cut off by the list.
+        /// Picture <c>TAG-window-regions</c>.
+        /// </summary>
+        private IEnumerator AllRegionsLeg(ModRuntime mods)
+        {
+            const float tw = 380, th = 820;
+            var win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window object is gone before the all-regions size: " + Describe(mods)); yield break; }
+            if (win.Count < 2 || win.Items[1].Kind != ModItemKind.Cards || win.Items[1].Cards.Count == 0)
+            { Finish(false, "the Regions tab's card list is not the window's second item: " + Describe(mods)); yield break; }
+            var cards = win.Items[1].Cards;
+            if (!mods.ResizeWindowForTest(ModId, WindowId, tw, th))
+            { Finish(false, $"ResizeWindowForTest({tw}x{th}) refused: {Describe(mods)}"); yield break; }
+            double until = Time.realtimeSinceStartupAsDouble + 2;
+            float last = -1;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (win == null) { Finish(false, "the window object is gone during the all-regions resize: " + Describe(mods)); yield break; }
+                if (Mathf.Abs(win.CurrentHeight - last) < 0.5f) break;
+                last = win.CurrentHeight;
+                yield return null;
+            }
+            yield return null; // one frame for the layout to settle
+            // the picture first: a failed count below leaves the tall window to measure
+            yield return Shot(Tag + "-window-regions");
+            if (_finish) yield break;
+            win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window object is gone at the all-regions size: " + Describe(mods)); yield break; }
+            int shown = mods.VisibleCardRows(win, 1);
+            var lines = new List<string>();
+            foreach (var c in cards)
+                lines.Add(c.Title + " " + c.Badge + (string.IsNullOrEmpty(c.Sub) ? "" : " · " + c.Sub));
+            Debug.Log($"ffx selftest arena-helper: {shown} of {cards.Count} region cards show at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: "
+                + string.Join(" | ", lines));
+            string missing = "", named = "";
+            var names = mods.State.ArenaAreaNames;
+            foreach (int area in CensusAreas)
+            {
+                string name = area < names.Length ? names[area] : null;
+                if (string.IsNullOrEmpty(name)) { missing += $" area {area} (its name is not read)"; continue; }
+                bool has = false;
+                foreach (var c in cards) if (c.Title == name) { has = true; break; }
+                if (has) named += (named.Length > 0 ? ", " : "") + name;
+                else missing += $" area {area} ('{name}' has no card)";
+            }
+            if (missing.Length > 0)
+            { Finish(false, $"the census names are not all on the Regions tab —{missing}: {Describe(mods)}"); yield break; }
+            if (shown < cards.Count)
+            { Finish(false, $"only {shown} of {cards.Count} region cards show at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: {Describe(mods)}"); yield break; }
+            regionsNote = $"{shown} region cards show at once at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}, the census names {named} among them";
+        }
 
         /// <summary>
         /// Lane B538 (the owner's report on build 243): at a size the player left (380x520 here), the title's fold is
