@@ -3346,6 +3346,57 @@ Build: the first build with B533. In the Macalania battle (Snow Wolf, Ice Flan, 
 sits just above its fiend from the first frame, with no slide in from elsewhere. Also try a flying fiend (Evil Eye)
 and an ordinary battle.
 
+### 478. B510 voice-line-missing: Cid's line plays once, under his own subtitle, at ×2 and ×4
+Build: the first build with B510. On the airship bridge (hiku08) at ×2, then ×4: Cid's "Hey, how you plan on getting
+inside?" is voiced exactly once, under his own subtitle, and Lulu's "Well? Let's go!" doesn't play under it. Lulu's line
+may be subtitle-only at those speeds (the window still closes early; that cause is a follow-up). At ×1 everything
+sounds as before.
+
+### 479. B519 ko-body-stays: a KO'd member's body stays down until revived, through an aeon's summon and dismissal
+Build: the first build with B519. In a battle, let a member be KO'd, summon an aeon, dismiss it, then revive: the body
+stays where it fell the whole time and gets up only at the revive. Also try Change while the aeon is out. Known gap:
+pressing F7 back to Remastered while the aeon is out brings no body back (follow-up).
+
+### 480. B535 capture-region-rooms: the Arena window shows the region you're in, in every room with encounters
+Build: the first build with B535. Open the Arena window and walk Macalania Woods mcfr01 → mcfr02 → mcfr04: in each room
+the region heading and all 10 fiends show without clicking, and a room with no encounters picks nothing. At the default
+window size only about 3 capture cards show; scroll or make the window taller.
+
+### 481. B536 exchange-stolen-autosale: no Stolen card in the gear exchange; auto battle skips it when every won piece is for sale
+Build: the first build with B536. (1) Win a battle with steals while your equipment is full (Sanubia Desert, bika03): in
+the gear exchange only "Equipment held" and "Equipment won" stand; the Stolen card fades out like gil and items. (2) With
+auto battle results on and every won piece marked for sale (or auto-mark on and remembered), the exchange is skipped,
+nothing is swapped, held gear is unchanged, and one log line names the pieces left behind. A piece not marked keeps the
+exchange open as before.
+
+### 482. B512 battle-entry-effect: the swirl, the white and the fade-in when a story battle starts
+Build: the first build with B512. Start a story battle (for example one where the party is placed for you) in both
+looks, at ×1 and again at ×2: streaks swirl from the middle of the screen out to the edges, the whole screen goes white,
+then the battle fades in through thin streaks. No white panel inset with a live border (the old artefact). At ×2 the
+white lasts the same number of game updates, so half as long on the clock.
+
+### 483. B501 map-fog-walls: the map's fog of war stands as walls only at the edge of what you have seen
+Build: the first build with B501. Open the map in Omega Ruins (omeg00/omeg01) and in a walked multi-level room (Sin's
+sins02), in both looks, and tilt to the steepest view: the corridor you walked is clear with a dark band under YOU, no
+flat fog slab over it; fog walls stand only where revealed ground meets unrevealed; unrevealed areas look like cloudy
+fog, not a solid sheet. Known: in omeg01 Classic at the steepest tilt a 6-pixel sliver can leak.
+
+### 484. B525 walk-model-keep: the walking model stays through chests, platforms, room changes and the Thunder Plains
+Build: the first build with B525. Pick Auron or Yuna as the walking model. In Sin (sins04) open a chest, ride a moving
+platform, then change rooms: the custom model stays through all three. On the Thunder Plains walk and dodge lightning:
+the custom model stays. Then watch a story scene: it still shows the game's own leader, not your chosen model. Known:
+sins04's chest and platform beats were checked by code only (no developer save there).
+
+### 485. B464 autobattle-editor: Smarter Autobattle profile manager, rule editor and flow chart
+Build: the first build with B464. In a battle (Macalania, F4 on) pause the mod with its button or **T** (P is now the
+free camera's pause): the turn waits; **Resume** keeps the mod and its panel, and **Step 1 Turn** lets one turn
+through. Esc › Mods › Profiles: the manager, rule editor and flow chart open over the Esc menu, stepped 40 px apart,
+title bars on screen. Profiles: create, copy, export, import, delete (second press). With a long profile the editor's
+rule list is its own scrolling box (wheel, scrollbar, right stick) and the buttons below it stay whole; in battle the
+editor draws over the party panel. Known: the mod's own panel still sits under the party panel, so a long quick-rule
+list runs under it at 720p; the editor opens over the left part of that panel at 720p (drag it); no node-graph editor
+yet.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

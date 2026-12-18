@@ -55,6 +55,17 @@ namespace FFXU.Runtime
             return flag ? 1 : 0;
         }
 
+        /// <summary>
+        /// Asks the core for a forced battle win on behalf of the lua-eval channel's
+        /// <c>ffxu.dev.win_battle</c> (lane B530), the way <c>SelfTestInput.RequestBattleWinForSelfTest</c>
+        /// does for self-tests: FFXU.Modding must never reference <see cref="Interop.FfxGame.RequestBattleWin"/>
+        /// itself (BattleUiTests.BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding). Refused
+        /// unless the run asked for the channel (<c>--lua-eval</c>); the dev-build gate in <c>FfxGame</c>
+        /// applies on top.
+        /// </summary>
+        internal static bool RequestBattleWinForEval(GameHost host) =>
+            GameSettings.Flag("lua-eval") && host.Game?.RequestBattleWin() == true;
+
         private void LateUpdate()
         {
             if (_remaining <= 0) { Destroy(gameObject); return; }

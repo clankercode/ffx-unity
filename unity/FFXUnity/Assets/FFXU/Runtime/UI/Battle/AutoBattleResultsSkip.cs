@@ -1,6 +1,7 @@
 // FFXU (lane B411, auto-battle-results): with auto battle on, the battle results go on by themselves.
 #nullable enable
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
@@ -62,13 +63,20 @@ namespace FFXU.Runtime.UI.Battle
         internal const uint GilCountState = 0x18;
         /// <summary>The closing wait: Confirm ends the results, or opens the equipment exchange when the gear is full.</summary>
         internal const uint SpoilsState = 0x1a;
+        /// <summary>Lane B536: the first state of the equipment exchange, whose Select leaves without a swap.</summary>
+        internal const uint ExchangeState = 0x1c;
+        /// <summary>B536 review: the exchange's list state (0x1c-0x1f slide in; the list itself is 0x20). Select leaves it too.</summary>
+        internal const uint ExchangeListState = 0x20;
+        /// <summary>Lane B536: the scan <see cref="BattleEndView"/> sends for the game's Select (its exchange's Done).</summary>
+        internal const int SelectScan = 0x31;
 
         /// <summary>
         /// Whether auto battle taps Confirm in results state <paramref name="state"/>: only where the game's controller
         /// reads it to go on, and never where it would answer for the player. The controller reads Confirm nowhere else
         /// before the close (0xb and 0x17 step on to 0xc and 0x18 in the same call, so a snapshot never shows them), and
-        /// the equipment exchange (0x1c-0x2b) is the player's. With the equipment full (<paramref name="gearFull"/>: the
-        /// spoils do not fit) the closing wait's Confirm opens that exchange, so from the gil count on nothing is tapped.
+        /// the equipment exchange is the player's. With the equipment full (<paramref name="gearFull"/>: the spoils do
+        /// not fit) the closing wait's Confirm opens that exchange, so from the gil count on nothing is tapped — unless
+        /// lane B536's one exception applies (<see cref="AllWonForSale"/>), read by the marks overload.
         /// </summary>
         internal static bool Taps(uint state, bool gearFull) => state switch
         {
@@ -76,6 +84,54 @@ namespace FFXU.Runtime.UI.Battle
             GilCountState or SpoilsState => !gearFull,
             _ => false,
         };
+
+        /// <summary>
+        /// Lane B536 (owner, build 236): whether auto battle taps in results state <paramref name="state"/> when the won
+        /// gear's marks are known. The ordinary waits are tapped as <see cref="Taps(uint,bool)"/> says. With the gear
+        /// full, the gil count and the spoils page are tapped only when every won piece is marked for sale
+        /// (<see cref="AllWonForSale"/>): the closing wait's Confirm then opens an exchange the skip immediately leaves
+        /// by Select (<see cref="TapsExchange"/>), leaving the pieces behind as the game does. Any piece not for sale,
+        /// or no mark data, and the results stop at the exchange as before. That is the only case the exchange is skipped.
+        /// </summary>
+        internal static bool Taps(uint state, bool gearFull, EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, bool picked = false)
+        {
+            if (state >= ExchangeState && state <= 0x2b) return TapsExchange(state, gearFull, marks, autoMark, wonRecords, wonCount, picked);
+            if (!gearFull) return Taps(state, gearFull);
+            if (state is ApCountState or ApPageState or GilPanelState) return true;
+            if (state is GilCountState or SpoilsState) return AllWonForSale(marks, autoMark, wonRecords, wonCount);
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B536: whether auto battle sends the game's Select in an exchange state — only in the exchange's first
+        /// state or its list state (0x20), with nothing picked, and only when every won piece is marked for sale. A piece
+        /// already picked is the player's swap to finish; Select there would abandon their pick, so it is never sent.
+        /// B536 review: the entry states (0x1c-0x1f) are a slide-in the game can run between two decoded snapshots —
+        /// the live legs saw the exchange first at 0x20 — and Select is the list state's own Done there (trigger 0x100
+        /// leaves it), so the skip answers there too rather than never.
+        /// </summary>
+        internal static bool TapsExchange(uint state, bool gearFull, EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, bool picked = false)
+            => (state == ExchangeState || state == ExchangeListState) && gearFull && !picked && AllWonForSale(marks, autoMark, wonRecords, wonCount);
+
+        /// <summary>
+        /// Lane B536: every won piece read from <paramref name="wonRecords"/> shows the sale mark the results screen
+        /// itself shows (<see cref="BattleEndView.WonGearMark"/>: the piece's own mark, or for sale when auto-marking
+        /// will mark it on arrival). No store, unreadable records (a claimed piece past the buffer never reads as
+        /// for sale rather than past the array), no piece, or one piece without the mark, and this is false: the
+        /// exchange stays the player's. B536 review: a piece carrying its own ForSale mark counts with auto-mark
+        /// off — the brief is every won piece marked for sale, and the screen shows that mark either way.
+        /// </summary>
+        internal static bool AllWonForSale(EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount)
+        {
+            if (marks == null || wonRecords == null || wonCount <= 0) return false;
+            if ((long)wonCount * WonGearCard.RecordBytes > wonRecords.Length) return false;
+            for (int i = 0; i < wonCount; i++)
+            {
+                var r = WonGearCard.Read(wonRecords, i);
+                if (BattleEndView.WonGearMark(marks, autoMark, wonRecords, wonCount, r.Id) != EquipmentMark.ForSale) return false;
+            }
+            return true;
+        }
 
         /// <summary>
         /// True while a script page is up: a message window opening, open, or open with its text shown (state 1, 2 or
