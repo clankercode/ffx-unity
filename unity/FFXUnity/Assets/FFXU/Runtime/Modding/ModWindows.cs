@@ -2878,13 +2878,18 @@ namespace FFXU.Modding
             var rows = new List<string>();
             for (int i = 0; i < v.Items.Count; i++)
             {
+                // Lane B537: braced on purpose. Unbraced, the else below bound to the row test inside the for loop, so
+                // no item but a list ever gave a row (a window of plain text read as empty: the live counter check).
                 if (v.Kinds[i] == ModItemKind.List)
+                {
                     for (int r = 0; r < v.Items[i].childCount; r++)
                         if (v.Items[i][r] is Button { } b) rows.Add(b.text);
+                }
                 else if (v.Items[i] is TextElement own) rows.Add(own.text); // a bare label item (a chip's count) is its own element
                 else
-                    foreach (var t in v.Items[i].Query<TextElement>().ToList())
-                        rows.Add(t.text);
+                {
+                    foreach (var t in v.Items[i].Query<TextElement>().ToList()) rows.Add(t.text);
+                }
             }
             return rows;
         }
