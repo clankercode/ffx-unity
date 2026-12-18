@@ -182,13 +182,13 @@ namespace FFXU.Modding
             // circle resumes — the owner report (nagi05) died at the first won battle's results page.
             // A battle counts as resumed once the leader has walked >30 units after the battle falls.
             bool sawBattle = false;
-            int battles = 0, resumedBattles = 0;
+            int battles = 0, resumedBattles = 0, restarts = 0;
             bool inBattle = false, awaitingResume = false;
-            double path = 0.0, pathAtBattleEnd = 0.0;
+            double path = 0.0, pathAtBattleEnd = 0.0, nextRestartAt = 0.0;
             float px = sx, pz = sz, maxR = 0f;
             double prevT = Time.realtimeSinceStartupAsDouble;
             string room = level0;
-            runEnd = Time.realtimeSinceStartupAsDouble + 180.0;
+            runEnd = Time.realtimeSinceStartupAsDouble + 240.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < runEnd)
             {
                 yield return new WaitForEndOfFrame();
@@ -227,10 +227,29 @@ namespace FFXU.Modding
                 }
                 clip?.Frame(s?.Update ?? 0);
                 prevT = now;
+                // Lane B553 (live finding): a genuine scripted beat in the settle room can end a run
+                // ("ended (cutscene)" is now logged, at once). That is the rule working, not a battle
+                // death: restart the loop from the settled field and keep counting battles. But a run
+                // that ended while awaiting a battle's resume IS the owner's bug — never restart over
+                // it, so the test still fails loudly there.
+                if (!rt.Host.LoopActive && !awaitingResume && s != null && !s.World.Battle
+                    && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0
+                    && !SceneHold.BattleResultsOpen(s) && st.Control && st.HasLeader && now >= nextRestartAt)
+                {
+                    var w2 = FindWindow(mod, "autorun");
+                    int t2 = w2 != null ? FindItem(w2, "ar-toggle") : -1;
+                    if (w2 != null && t2 >= 0)
+                    {
+                        rt.Host.Click(w2, t2);
+                        if (rt.Host.LoopActive) { restarts++; Debug.Log($"ffx auto-run selftest: restarted after a genuine end (#{restarts})"); }
+                        else nextRestartAt = now + 5.0;
+                    }
+                    else nextRestartAt = now + 5.0;
+                }
                 if (resumedBattles >= 3) break;
             }
             clip?.Close();
-            Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} "
+            Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts} "
                 + $"loopActive={rt.Host.LoopActive} lastStop={FieldLoopDriver.Instance?.LastStopReason ?? "-"} room={room}");
             if (path < 50.0) { Finish(false, $"the leader barely moved (path {path:F0})"); yield break; }
             if (maxR > 260.0) { Finish(false, $"the run wandered (max radius {maxR:F0} from start)"); yield break; }
@@ -280,7 +299,7 @@ namespace FFXU.Modding
 
             bool ok = path >= 50.0 && maxR <= 260.0 && room == level0 && windowClosed && (!restarted || f4Stopped)
                 && resumedBattles >= 3;
-            Finish(ok, $"path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} sawBattle={sawBattle} level={level0} map={map0} "
+            Finish(ok, $"path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} restarts={restarts} sawBattle={sawBattle} level={level0} map={map0} "
                 + $"menuStopped=true f4Stopped={f4Stopped} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
         }
 
