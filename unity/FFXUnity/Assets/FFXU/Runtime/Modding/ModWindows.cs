@@ -2889,6 +2889,9 @@ namespace FFXU.Modding
             return rows;
         }
 
+        /// <summary>EditMode tests: <see cref="DrawnRows"/>, the texts a shown window draws now.</summary>
+        public List<string> DrawnRowsForTest(ModWindow w) => DrawnRows(w);
+
         /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
         public bool PointerOverForTest => PointerOver;
 
