@@ -40,7 +40,7 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary><c>--map-</c> flags that modify a check without installing it. They still need a
         /// <see cref="CheckArgs"/> flag (or <c>--selftest-minimap-dev</c>) or nothing consumes them.</summary>
-        internal static readonly string[] ModifierArgs = { "map-bench-seconds", "map-chest-index", "map-chest-worker", "map-fog-instant", "map-fog-settings", "map-fog-tag", "map-jump", "map-layers", "map-name", "map-primer-worker", "map-settle", "map-walk" };
+        internal static readonly string[] ModifierArgs = { "map-bench-seconds", "map-chest-index", "map-chest-worker", "map-fog-instant", "map-fog-paint", "map-fog-settings", "map-fog-tag", "map-jump", "map-layers", "map-name", "map-primer-worker", "map-settle", "map-walk" };
 
         /// <summary>The startup fail-fast for map flags: an unknown <c>--map-</c> flag, or a modifier with no check
         /// to attach to, returns the FAIL line to log and quit on instead of waiting out the run's deadline.
@@ -76,6 +76,7 @@ namespace FFXU.Runtime.RoomMap
             _fogWalls = GameSettings.Arg("map-fog-walls");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
             MapRenderer.InstantFogForChecks = GameSettings.Flag("map-fog-instant");
+            MapView.FogPaintRadiusForChecks = float.TryParse(GameSettings.Arg("map-fog-paint"), NumberStyles.Float, CultureInfo.InvariantCulture, out var paint) ? paint : 0f;
         }
 
         private void Update()
@@ -107,7 +108,17 @@ namespace FFXU.Runtime.RoomMap
             {
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
-                if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
+                // lane B539: the title (/map/titl/titl02/) reports control while paused, before the developer save's room
+                // runs; the bench skips the encounter taps that used to cover that, so its jump was refused every time.
+                // Ask again until the game takes it (20 s at most), for every check
+                double askUntil = Time.realtimeSinceStartupAsDouble + 20;
+                bool taken;
+                while (!(taken = host.Game!.RequestMapJump(target, entrance)) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
+                {
+                    double next = Time.realtimeSinceStartupAsDouble + .25;
+                    while (Time.realtimeSinceStartupAsDouble < next) yield return null;
+                }
+                if (!taken) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game!.LastError}"); yield break; }
                 while (!Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
@@ -990,7 +1001,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         private sealed class CensusResult
         {
-            public int Baseline, Leaks, Revealed, Hidden;
+            public int Baseline, Leaks, Revealed, Hidden, Shaped;
             public string? SaveMask;
             // lane B501 diagnosis: the census's own ground-crossing map — every pixel painted by the reveal its
             // ray-plane crossing sampled (R) and that crossing's 40-unit cell fracs (G/B), the same encoding the
@@ -1015,10 +1026,13 @@ namespace FFXU.Runtime.RoomMap
             Debug.Log($"ffx map fog walls (start): level={map.Level} player={map.PlayerAt:F1} {map.FogSummary}");
             if (!map.FogRoomActive) { Finish(false, $"expected fog active in {map.Level}, got {map.FogSummary}"); yield break; }
             if (!map.FogMaskingNow) { Finish(false, $"expected fog masking on in {map.Level}, got {map.FogSummary}"); yield break; }
+            // lane B539: --map-fog-paint=RADIUS reveals the walkable cells near the player in the view's copy, so the
+            // look is judged on a half-explored room
+            if (MapView.FogPaintRadiusForChecks > 0f) Debug.Log($"ffx map fog paint: {map.PaintFogForChecks()} cell(s) within {MapView.FogPaintRadiusForChecks:F0}: {map.FogSummary}");
 
             var poses = new (string Name, float Yaw, float Pitch, float Zoom)[]
             {
-                ("room", 0f, 52f, 1f), ("steep", 0f, 24f, 1f), ("steep-side", 60f, 24f, 1f), ("top", 0f, 88f, 1f)
+                ("room", 0f, 52f, 1f), ("steep", 0f, 24f, 1f), ("steep-side", 60f, 24f, 1f), ("mid", 35f, 45f, 1f), ("top", 0f, 88f, 1f)
             };
             bool ok = true;
             var censusNotes = new StringBuilder();
@@ -1027,6 +1041,8 @@ namespace FFXU.Runtime.RoomMap
             // the same targets, so edges line up exactly)
             const int LeakLimit = 0;
             const int HiddenLimit = 0;
+            // lane B539: at least this share of the visible unexplored geometry must keep its shape (B501's slab: ~0)
+            const float ShapeMin = .35f;
             var failed = new List<string>();
             foreach (bool classic in new[] { false, true })
             {
@@ -1061,18 +1077,20 @@ namespace FFXU.Runtime.RoomMap
                     };
                     yield return FogCensus(map, census, late);
                     float share = census.Baseline > 0 ? (float)census.Leaks / census.Baseline : -1f;
-                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit}");
-                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}");
+                    float shapeShare = census.Baseline > 0 ? (float)census.Shaped / census.Baseline : 0f;
+                    Debug.Log($"ffx map fog census: look={look} pitch={pose.Pitch:F0} baseline={census.Baseline} leaks={census.Leaks} share={share:F6} limit={LeakLimit} revealed={census.Revealed} hidden={census.Hidden} hlimit={HiddenLimit} shaped={census.Shaped} shapeShare={shapeShare:F3} smin={ShapeMin:F2}");
+                    censusNotes.Append($" {look}@{pose.Pitch:F0}:{census.Baseline}/{census.Leaks}/{census.Hidden}/{shapeShare:F2}");
                     if (census.Baseline <= 0) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} no census baseline"); }
                     else if (census.Leaks > LeakLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} leaks={census.Leaks}/{census.Baseline} (share {share:F4})"); }
                     else if (census.Hidden > HiddenLimit) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} hidden={census.Hidden}/{census.Revealed} revealed fragments covered by the fog volume"); }
+                    else if (shapeShare < ShapeMin) { ok = false; failed.Add($"{look}@{pose.Pitch:F0} shapeShare={shapeShare:F3} < {ShapeMin:F2}: unexplored geometry lost its shape"); }
                 }
                 map.ForcedProgress = null;
                 for (int k = 0; k < 4; k++) yield return null;
             }
             Looks.LiveLook.Set(false, "fog-walls");
             map.PollFog(game);
-            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit}"
+            Finish(ok, $"level={map.Level} bits={map.FogRevealedBits} census({censusNotes}) limits leak={LeakLimit} hidden={HiddenLimit} shape>={ShapeMin:F2}"
                 + (failed.Count > 0 ? " FAILED: " + string.Join("; ", failed) : $"; pictures in {dir}"));
         }
 
@@ -1116,6 +1134,28 @@ namespace FFXU.Runtime.RoomMap
         internal static bool CensusBuried(float fogW, float groundReveal) => fogW < -.5f && groundReveal > MapFog.WallClearVisibility;
 
         /// <summary>
+        /// Lane B539 (map-fog-angles), testable: the census's third direction. The owner's report on B501 was that
+        /// unexplored space was a box over the room ("only looks okay from the top"): the leak rule alone passed a
+        /// slab that hid the room's shape. Unexplored geometry must now stay legible as a faint shape: the census
+        /// pixel's own fragment drew at its own depth in the normal render, with some ink presence but under half
+        /// (MapFog.ShapePresence caps it there). The room's shape-kept share is this count over the baseline.
+        /// </summary>
+        /// <summary>
+        /// Lane B539, testable: a census pixel is unrevealed geometry only when it is magenta AND the census pass's
+        /// aux winner is the magenta fragment itself (it writes w = 0). A faint revealed layer (a decal, a ground
+        /// mix) blends only a little colour over a magenta fragment but writes its own aux whole (w = its presence),
+        /// so the pixel stays magenta-ish while its depth and ink are the revealed layer's: counted, it is a false
+        /// leak (sins02 Classic@24, one pixel, census w 1.0, both before and after this lane).
+        /// </summary>
+        internal static bool CensusMarked(byte r, byte g, byte b, float censusW) => r >= 200 && g <= 60 && b >= 200 && censusW < .5f;
+
+        internal static bool CensusShapeKept(float w, float depth, float censusDepth)
+        {
+            float tol = Mathf.Max(.5f, censusDepth * .003f);
+            return w > .02f && w < .5f && Mathf.Abs(depth - censusDepth) <= tol;
+        }
+
+        /// <summary>
         /// The fog census at the current pose: a census pass (every room fragment drawn, unrevealed ones magenta)
         /// gives the visible unrevealed-geometry pixels and their depths; the normal render must then show something
         /// nearer at every one of those pixels (the fog volume, or geometry in front of it). Both passes read the same
@@ -1124,7 +1164,7 @@ namespace FFXU.Runtime.RoomMap
         private IEnumerator FogCensus(MapView map, CensusResult result, Func<bool> late)
         {
             result.Baseline = result.Leaks = 0;
-            result.Revealed = result.Hidden = 0;
+            result.Revealed = result.Hidden = result.Shaped = 0;
             var renderer = map.RendererForChecks;
             if (renderer == null || !renderer.FogPassActive) yield break;
             renderer.FogCensus = true;
@@ -1148,7 +1188,7 @@ namespace FFXU.Runtime.RoomMap
                 var a1 = auxNow.GetPixels();
                 Color32[]? mask = result.SaveMask != null ? new Color32[px.Length] : null;
                 List<int>? leakIdx = null; // only on the first leak, so the passing path allocates nothing
-                int baseline = 0, leaks = 0, revealed = 0, hidden = 0;
+                int baseline = 0, leaks = 0, revealed = 0, hidden = 0, shaped = 0;
                 // CPU-side twin of MapCommon.hlsl's MapFogReveal: the same saturate + clamp sample the GPU
                 // does, so a census pixel's reveal can be compared against what its lookup returned
                 static float CensusRevealSample(byte[]? mask, int n, bool bilinear, Vector4 rect, float wx, float wz)
@@ -1205,7 +1245,7 @@ namespace FFXU.Runtime.RoomMap
                 for (int i = 0; i < px.Length; i++)
                 {
                     var c = px[i];
-                    if (c.r < 200 || c.g > 60 || c.b < 200)
+                    if (!CensusMarked(c.r, c.g, c.b, a0[i].a))
                     {
                         // not census-marked: a revealed fragment if it has a finite depth (the aux clear writes
                         // 60000), i.e. the corridor under YOU — it must still show at least half strength
@@ -1257,6 +1297,7 @@ namespace FFXU.Runtime.RoomMap
                     }
                     baseline++;
                     float d0 = a0[i].b; // the aux z (view depth) in the Colour's blue, the aux w in its alpha
+                    if (CensusShapeKept(a1[i].a, a1[i].b, d0)) shaped++;
                     if (CensusLeaks(a1[i].a, a1[i].b, d0))
                     {
                         leaks++;
@@ -1400,6 +1441,7 @@ namespace FFXU.Runtime.RoomMap
                 result.Leaks = leaks;
                 result.Revealed = revealed;
                 result.Hidden = hidden;
+                result.Shaped = shaped;
                 if (mask != null && (leaks > 0 || hidden > 0))
                 {
                     var mtex = new Texture2D(scene.width, scene.height, TextureFormat.RGBA32, false, true)

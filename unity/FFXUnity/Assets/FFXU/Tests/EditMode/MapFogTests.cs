@@ -959,19 +959,158 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void RendererBuildsVolumeWallsWithRoomRangeDefaultsWhenNoBounds()
         {
+            // Lane B539: B501's box volume is off by default; switched on (for before/after pictures) it still builds
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealCell(bmp, 3, 5);
+            bool was = MapRenderer.DrawFogVolume;
+            MapRenderer.DrawFogVolume = true;
+            try
+            {
+                using var renderer = new MapRenderer();
+                Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true), Is.True);
+                Assert.That(renderer.FogVolumeWalls, Is.EqualTo(4), "one revealed cell -> 4 walls");
+                Assert.That(renderer.FogVolumeBottomY, Is.EqualTo(-40f).Within(1e-3f), "no walk/shell yet -> default bottom");
+                Assert.That(renderer.FogVolumeTopY, Is.EqualTo(0f).Within(1e-3f), "no walk/shell yet -> default top");
+
+                // revealing the neighbour grows the walls by exactly the two new edge walls
+                var more = (byte[])bmp;
+                RevealCell(more, 4, 5);
+                Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, more, true), Is.True);
+                Assert.That(renderer.FogVolumeWalls, Is.EqualTo(6));
+            }
+            finally { MapRenderer.DrawFogVolume = was; }
+        }
+
+        [Test]
+        public void FogVolumeIsOffAndNotBuiltByDefault()
+        {
+            // Lane B539 (owner, build 243 omeg00: "only looks okay from the top"): the box volume is gone from normal
+            // play. Off, SetFog builds no walls and a repeat call with the same bitmap is a no-op (no stale walls
+            // keep invalidating the room every poll).
+            Assert.That(MapRenderer.DrawFogVolume, Is.False, "the box volume is off in normal play");
             var bmp = new byte[MapFog.BitmapBytes];
             RevealCell(bmp, 3, 5);
             using var renderer = new MapRenderer();
-            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true), Is.True);
-            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(4), "one revealed cell -> 4 walls");
-            Assert.That(renderer.FogVolumeBottomY, Is.EqualTo(-40f).Within(1e-3f), "no walk/shell yet -> default bottom");
-            Assert.That(renderer.FogVolumeTopY, Is.EqualTo(0f).Within(1e-3f), "no walk/shell yet -> default top");
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, true, now: 1.0), Is.True);
+            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(0), "no walls while the volume is off");
+            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, bmp, false, now: 1.0), Is.False,
+                "an unchanged bitmap is a no-op with the volume off");
+        }
 
-            // revealing the neighbour grows the walls by exactly the two new edge walls
-            var more = (byte[])bmp;
-            RevealCell(more, 4, 5);
-            Assert.That(renderer.SetFog(true, false, 0f, 0f, 40f, more, true), Is.True);
-            Assert.That(renderer.FogVolumeWalls, Is.EqualTo(6));
+        [Test]
+        public void ShapePresenceKeepsUnexploredShapeFaintAndBelowHalf()
+        {
+            // Lane B539: unexplored geometry keeps its silhouette (ink presence > 0) but under half strength until
+            // the reveal's half-way point, so the census can tell a fogged shape from shown detail
+            Assert.That(MapFog.ShapePresence(0f), Is.EqualTo(.30f).Within(1e-5f));
+            Assert.That(MapFog.ShapePresence(1f), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(MapFog.ShapePresence(MapFog.WallClearVisibility), Is.LessThan(.5f));
+            Assert.That(MapFog.ShapePresence(-1f), Is.EqualTo(.30f).Within(1e-5f), "clamped");
+            for (float v = 0f; v < .5f; v += .05f)
+            {
+                Assert.That(MapFog.ShapePresence(v), Is.GreaterThan(.29f).And.LessThan(.5f), $"fogVis {v}");
+                // the census never counts an unexplored surface as a leak, with or without mist
+                Assert.That(MapSelfTest.CensusLeaks(MapFog.SurfacePresence(0f, v, 0f), 100f, 100f), Is.False, $"leak at fogVis {v}");
+                Assert.That(MapSelfTest.CensusShapeKept(MapFog.SurfacePresence(0f, v, 0f), 100f, 100f), Is.True, $"shape at fogVis {v}");
+                Assert.That(MapSelfTest.CensusShapeKept(MapFog.SurfacePresence(0f, v, 1f), 100f, 100f), Is.True, $"shape under full mist at fogVis {v}");
+            }
+            for (float v = 0f; v < 1f; v += .1f)
+                Assert.That(MapFog.ShapePresence(v + .1f), Is.GreaterThanOrEqualTo(MapFog.ShapePresence(v)), "monotonic");
+        }
+
+        [Test]
+        public void CensusShapeKeptNeedsTheFragmentItselfAtAFaintStrength()
+        {
+            // Lane B539: the census's third direction. B501's slab passed the leak test because something nearer
+            // (the volume) covered every unexplored pixel; the room's shape was gone. Shape kept = the census
+            // fragment itself drew at its own depth with faint ink (0 < w < .5).
+            float d0 = 2704f;
+            Assert.That(MapSelfTest.CensusShapeKept(.30f, d0, d0), Is.True, "faint relief at its own depth");
+            Assert.That(MapSelfTest.CensusShapeKept(.135f, d0 + 1f, d0), Is.True, "relief under thick mist");
+            Assert.That(MapSelfTest.CensusShapeKept(-1f, d0 - 200f, d0), Is.False, "a fog slab in front: shape lost");
+            Assert.That(MapSelfTest.CensusShapeKept(.6f, d0, d0), Is.False, "full strength: that is a leak, not a fogged shape");
+            Assert.That(MapSelfTest.CensusShapeKept(0f, 99999f, d0), Is.False, "nothing drew");
+            Assert.That(MapSelfTest.CensusShapeKept(.3f, d0 - 50f, d0), Is.False, "other geometry in front");
+        }
+
+        [Test]
+        public void CensusMarkedNeedsTheMagentaFragmentToOwnTheAux()
+        {
+            // Lane B539 (sins02 Classic@24, one pixel in every run before and after): a faint revealed layer over a
+            // census-marked fragment keeps the pixel magenta-ish but writes its own aux (w 1.0). That is revealed
+            // geometry at the layer's depth, not unrevealed geometry: never a census pixel, never a leak.
+            Assert.That(MapSelfTest.CensusMarked(255, 0, 255, 0f), Is.True, "the magenta fragment itself");
+            Assert.That(MapSelfTest.CensusMarked(240, 40, 230, 0f), Is.True, "magenta, lightly blended, still its aux");
+            Assert.That(MapSelfTest.CensusMarked(240, 40, 230, 1f), Is.False, "a revealed layer owns the aux");
+            Assert.That(MapSelfTest.CensusMarked(30, 60, 70, 0f), Is.False, "not magenta");
+        }
+
+        [Test]
+        public void GroundMistComesOnlyFromUnexploredGround()
+        {
+            // Lane B539: the mist is a layer MistHeight deep over the walkable floor. A revealed point seen across
+            // revealed ground carries none (nothing is ever drawn over explored space); unexplored surfaces carry at
+            // least the floor; a grazing view through unexplored ground gets thicker, never infinite
+            Assert.That(MapFog.Mist(0f, 0f, 1f, 1f), Is.EqualTo(0f), "explored, seen across explored ground");
+            Assert.That(MapFog.Mist(0f, 0f, .2f, 1f), Is.EqualTo(0f), "explored at a grazing angle");
+            Assert.That(MapFog.Mist(0f, 500f, 1f, 0f), Is.EqualTo(MapFog.MistFloor).Within(1e-5f), "tall unexplored wall: the floor");
+            float top = MapFog.Mist(1f, 0f, 1f, 0f), low = MapFog.Mist(1f, 0f, .2f, 0f), grazing = MapFog.Mist(1f, 0f, 0f, 0f);
+            Assert.That(low, Is.GreaterThan(top), "a low view crosses more mist");
+            Assert.That(grazing, Is.LessThanOrEqualTo(1f).And.GreaterThan(low - 1e-5f), "grazing is clamped by MistMinSine");
+            Assert.That(MapFog.Mist(1f, MapFog.MistHeight + 1f, 1f, .5f), Is.EqualTo(MapFog.MistFloor * .5f).Within(1e-5f),
+                "above the layer only the floor applies");
+            Assert.That(MapFog.Mist(.5f, 0f, 1f, 0f), Is.LessThan(top), "half-hidden ray, thinner mist");
+        }
+
+        [Test]
+        public void MistConstantsAreSharedWithTheShader()
+        {
+            // Lane B539: the C# twins pin the HLSL's numbers, so the census and tests judge the look the GPU draws
+            var hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            float Define(string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(hlsl, @"#define\s+" + name + @"\s+([0-9.]+)");
+                Assert.That(m.Success, Is.True, $"MapCommon.hlsl must #define {name}");
+                return float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Assert.That(Define("MAP_FOG_MIST_HEIGHT"), Is.EqualTo(MapFog.MistHeight));
+            Assert.That(Define("MAP_FOG_MIST_DENSITY"), Is.EqualTo(MapFog.MistDensity));
+            Assert.That(Define("MAP_FOG_MIST_FLOOR"), Is.EqualTo(MapFog.MistFloor));
+            string code = System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(hlsl, @"//[^\n]*", ""), @"\s+", "");
+            Assert.That(code, Does.Contain("floatMapFogShapePresence(floatfogVis){returnlerp(.30,1,fogVis*fogVis);}"));
+            Assert.That(code, Does.Contain("max(abs(v.y),.14)"), "the shallowest sine is MistMinSine");
+        }
+
+        [Test]
+        public void MapSurfacesDrawUnexploredGeometryInsteadOfDiscardingIt()
+        {
+            // Lane B539: the room keeps its shape from every orbit angle, so the surface and slab shaders no longer
+            // discard unexplored fragments; they draw relief under mist with capped ink presence. The walk layer
+            // (grid, rim, gate) still shows only on explored ground.
+            string Code(string file)
+            {
+                var src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/Resources", file));
+                src = System.Text.RegularExpressions.Regex.Replace(src, @"//[^\n]*", "");
+                return System.Text.RegularExpressions.Regex.Replace(src, @"\s+", "");
+            }
+            foreach (var file in new[] { "MapSurface.shader", "MapSlab.shader" })
+            {
+                var code = Code(file);
+                Assert.That(code, Does.Not.Contain("if(fogVis<.01"), $"{file} must not discard unexplored fragments");
+                Assert.That(code, Does.Contain("MapFogRevealSoft(i.world.xz)"), $"{file} reads the rounded reveal");
+                Assert.That(code, Does.Contain("MapFogMist("), $"{file} draws the ground mist");
+                Assert.That(code, Does.Contain("MapFogShapePresence(fogVis)"), $"{file} caps unexplored ink presence");
+                Assert.That(code, Does.Contain("MapFogFrontier(i.world.xz,reveal)"), $"{file} lights the edge of explored ground");
+            }
+            // Classic's visibility is a step, so its frontier must come from its own bilinear mask, not from fogVis
+            var common = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Map/MapCommon.hlsl"));
+            common = System.Text.RegularExpressions.Regex.Replace(common, @"\s+", "");
+            Assert.That(common, Does.Contain("floatMapFogFrontier(float2worldXZ,floatreveal)"));
+            Assert.That(common, Does.Contain("if(_MapFogStyle.x<.5){float2uv="), "Classic's frontier reads its own mask");
+            var walk = Code("MapWalk.shader");
+            Assert.That(walk, Does.Contain("if(fogVis<.01)discard;"), "the walk layer stays on explored ground only");
+            Assert.That(walk, Does.Contain("MapFogRevealSoft(i.world.xz)"), "the walk layer's edge matches the surfaces'");
         }
 
         [Test]

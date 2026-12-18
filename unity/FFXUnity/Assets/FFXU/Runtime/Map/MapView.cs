@@ -805,6 +805,50 @@ namespace FFXU.Runtime.RoomMap
             return ApplyPolledFog(in info, loading, now);
         }
 
+        /// <summary>
+        /// Lane B539 checks (<c>--map-fog-paint=RADIUS</c>, developer builds only): marks every walkable fog cell
+        /// within RADIUS world units of the player revealed in this view's copy of the bitmap (never the game's), so
+        /// the look can be judged on a half-explored room without walking it first. Off (0) in normal play.
+        /// </summary>
+        internal static float FogPaintRadiusForChecks { get; set; }
+
+        internal int PaintFogForChecks()
+        {
+            int painted = PaintFogBits();
+            if (painted > 0 && _renderer != null)
+            {
+                _fogRevealedBits += painted;
+                _renderer.SetFog(MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled), Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ,
+                    _fogCellSize, _fogBitmap, true, Time.realtimeSinceStartupAsDouble, snap: true);
+                FogUiRevision++;
+            }
+            return painted;
+        }
+
+        private int PaintFogBits()
+        {
+            float r = FogPaintRadiusForChecks;
+            if (r <= 0f || !_fogRoomActive || !_fogWalkableBuilt || !BuildFlavor.IsDev) return 0;
+            int painted = 0;
+            var p = _player;
+            for (int cz = 0; cz < MapFog.GridSize; cz++)
+            {
+                ulong row = _fogWalkableMask[cz];
+                if (row == 0) continue;
+                for (int cx = 0; cx < MapFog.GridSize; cx++)
+                {
+                    if ((row & (1UL << cx)) == 0) continue;
+                    float x = _fogOriginX + (cx + .5f) * _fogCellSize, z = _fogOriginZ - (cz + .5f) * _fogCellSize;
+                    if ((x - p.x) * (x - p.x) + (z - p.z) * (z - p.z) > r * r) continue;
+                    int bit = cz * MapFog.GridSize + cx;
+                    if ((_fogBitmap[bit >> 3] & (1 << (bit & 7))) != 0) continue;
+                    _fogBitmap[bit >> 3] |= (byte)(1 << (bit & 7));
+                    painted++;
+                }
+            }
+            return painted;
+        }
+
         internal bool ApplyPolledFog(in FfxGame.MapFogInfo info, bool loading, double now)
         {
             if (loading) _fogSnapNext = true;
@@ -843,6 +887,8 @@ namespace FFXU.Runtime.RoomMap
                     _fogWalkableTotal = MapFog.BuildWalkableCellMask(_walk, _fogOriginX, _fogOriginZ, _fogCellSize, _fogWalkableMask);
                     _fogWalkableBuilt = true;
                 }
+                // lane B539 checks: a fresh game bitmap would drop the painted cells, so paint again on each copy
+                if (bitmapChanged || originChanged) _fogRevealedBits += PaintFogBits();
                 _fogWalkableRevealed = _fogWalkableBuilt && _fogWalkableTotal > 0
                     ? MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask)
                     : 0;

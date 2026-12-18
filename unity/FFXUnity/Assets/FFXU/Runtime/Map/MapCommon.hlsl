@@ -63,6 +63,18 @@ float MapFogReveal(float2 worldXZ)
         : SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_PointClamp, saturate(uv), 0).r;
     return mask;
 }
+// Lane B539: the reveal as surfaces see it. Remastered rounds the bitmap's 40-unit cell corners with four extra
+// taps a little over half a mask texel out (the plan view's staircase becomes a soft rounded edge); Classic keeps
+// its crisp cells. Surfaces, slabs and the walk layer all read this, so their edges agree.
+float MapFogRevealSoft(float2 worldXZ)
+{
+    float r = MapFogReveal(worldXZ);
+    if (_MapFogStyle.x < .5) return r;
+    const float o = 22.0;
+    float ring = MapFogReveal(worldXZ + float2(o, o)) + MapFogReveal(worldXZ + float2(-o, o))
+        + MapFogReveal(worldXZ + float2(o, -o)) + MapFogReveal(worldXZ + float2(-o, -o));
+    return r * .4 + ring * .15;
+}
 // Lane B501: a fog wall fragment is dropped where its ground's visibility passes this (the reveal's half-way
 // point: Classic's hard step sits exactly there, Remastered's soft edge crosses it once), so a wall stands only at
 // the reveal edge and never over revealed ground. C# twin: MapFog.WallClearVisibility (the census's burial test).
@@ -77,6 +89,70 @@ float MapFogVeilNoise(float2 p)
     float a = sin(p.x * .017 + sin(p.y * .013) * 1.4) * cos(p.y * .019 - cos(p.x * .011) * 1.2);
     float b = sin((p.x + p.y) * .029) * cos((p.x - p.y) * .023);
     return saturate(.5 + .32 * a + .18 * b);
+}
+// Lane B539 (map-fog-angles): unexplored space is no longer a box over the room. Its geometry stays drawn as a
+// muted relief (shape only: no texture, no walk grid, no markers), under a mist that lies on the ground and
+// follows it. The mist is a layer MAP_FOG_MIST_HEIGHT deep over the nearest walkable floor (the floor field), so
+// it pools in hollows and thins up walls; its density is the unexplored share sampled along the view ray inside
+// that layer, so an edge seen at an angle is a soft curtain over the terrain, never a cell wall. C# twins:
+// MapFog.MistHeight / MistDensity / ShapePresence (the census and the tests).
+#define MAP_FOG_MIST_HEIGHT 34.0
+#define MAP_FOG_MIST_DENSITY .028
+#define MAP_FOG_MIST_FLOOR .30
+// how much ink (silhouette lines) and walk-layer presence an unexplored surface keeps: never above .5 below the
+// reveal's half-way point, so the census can tell a fogged shape from shown detail
+float MapFogShapePresence(float fogVis) { return lerp(.30, 1, fogVis * fogVis); }
+// the mist in front of a surface point: 0 clear, 1 thick; floorY is the nearest walkable floor's height
+float MapFogMist(float3 world, float floorY, float fogVis)
+{
+    float3 toEye = _MapEye - world;
+    float3 v = toEye / max(length(toEye), 1e-3);
+    float sinE = max(abs(v.y), .14);
+    float h = world.y - floorY;
+    // the layer's path toward the eye: from this point up through the top of the layer (a point above it
+    // still sees the layer edge-on if it is low, but the eye is always above, so only the rise counts)
+    float rise = clamp(MAP_FOG_MIST_HEIGHT - max(h, 0), 0, MAP_FOG_MIST_HEIGHT);
+    float path = rise / sinE;
+    float hidden = 0;
+    [unroll] for (int k = 0; k < 3; k++)
+    {
+        float2 p = world.xz + v.xz * (path * (k + .5) / 3);
+        hidden += 1 - MapFogVisibility(MapFogReveal(p));
+    }
+    hidden /= 3;
+    float drift = MapFogVeilNoise(world.xz * .7 + world.y * .3);
+    float mist = 1 - exp(-MAP_FOG_MIST_DENSITY * path * hidden * lerp(.75, 1.25, drift));
+    // a floor of mist on every unexplored surface, so tall shapes above the layer still read as unexplored
+    return saturate(max(mist, MAP_FOG_MIST_FLOOR * (1 - fogVis)));
+}
+// the mist's own colour: a pale cold haze, clearly lighter than the relief under it, so mist pooled on unexplored
+// floors reads as a layer over the room's shape and not as paint; two octaves of world-anchored drift
+float3 MapFogMistTone(float3 world)
+{
+    float n = MapFogVeilNoise(world.xz + world.y * .2) * .65 + MapFogVeilNoise(world.xz * 2.7 + 311) * .35;
+    return lerp(float3(.150, .265, .285), float3(.255, .385, .395), n);
+}
+// Lane B539: the frontier, 1 on the reveal's edge and 0 a little way to either side. Remastered reads it from the
+// rounded reveal; Classic from one bilinear tap of its own mask, so its band follows the crisp cell edges. Either
+// way the edge of explored ground is a lit line on the surfaces themselves, seen from any angle.
+float MapFogFrontier(float2 worldXZ, float reveal)
+{
+    float r = reveal;
+    if (_MapFogStyle.x < .5)
+    {
+        float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
+        r = SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_LinearClamp, saturate(uv), 0).r;
+    }
+    float e = saturate(1 - abs(r - .5) * 3.0);
+    return e * e * (3 - 2 * e);
+}
+#define MAP_FOG_FRONTIER_TONE float3(.600, .940, .850)
+// an unexplored surface's shape tone: lit by its normal only (no texture), a narrow cold range
+float3 MapFogReliefTone(float3 n)
+{
+    float key = saturate(dot(n, normalize(float3(-.35, .9, .25))));
+    float rim = saturate(1 - abs(n.y));
+    return lerp(float3(.026, .060, .078), float3(.100, .178, .196), saturate(key * .85 + rim * .3));
 }
 #endif
 #endif

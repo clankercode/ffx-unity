@@ -44,8 +44,9 @@ Shader "Hidden/FFXU/Map/Slab"
             {
                 if (_Side < .5 && i.colour.r > .5) discard; // the player cannot stand here
                 #ifdef FFXU_MAP_FOG
-                float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
-                if (fogVis < .01) discard;
+                // lane B539: unexplored floor stays drawn as relief under the ground mist
+                float reveal = MapFogRevealSoft(i.world.xz);
+                float fogVis = MapFogVisibility(reveal);
                 #endif
                 float3 n = normalize(cross(ddx(i.world), ddy(i.world)) + float3(0, 1e-6, 0));
                 if (_Side < .5 && n.y < 0) n = -n;
@@ -66,8 +67,11 @@ Shader "Hidden/FFXU/Map/Slab"
                     shown = 1 - fall;
                 }
                 #ifdef FFXU_MAP_FOG
-                col = lerp(_MapBack.rgb, col, fogVis);
-                shown *= fogVis;
+                col = lerp(MapFogReliefTone(n), col, fogVis);
+                float mist = MapFogMist(i.world, MapField(i.world).y, fogVis);
+                col = lerp(col, MapFogMistTone(i.world), mist);
+                col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (_Side < .5 ? 1 : shown));
+                shown *= MapFogShapePresence(fogVis) * (1 - .55 * mist);
                 #endif
                 Targets o;
                 o.colour = float4(MapLinear(col), 1);
