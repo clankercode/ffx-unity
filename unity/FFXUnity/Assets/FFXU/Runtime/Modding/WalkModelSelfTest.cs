@@ -255,16 +255,19 @@ namespace FFXU.Modding
 
         private double _lastLuma;
 
-        /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
-        /// <summary>Lane B534: each C# cloth surface of the walker's hang angle this frame, added per submesh.</summary>
-        private static void SampleHangs(IDictionary<int, List<float>> into)
+        /// <summary>
+        /// Lane B534: each C# cloth surface of the walker's hang angle, and (with <paramref name="depth"/>) how deep its
+        /// deepest free slot is in its body, this frame, added per submesh.
+        /// </summary>
+        private static void SampleHangs(IDictionary<int, List<float>> into, IDictionary<int, List<float>>? depth = null)
         {
             var l = Leader();
             if (l == null || StateView3D.Instance?.ActorModel(l.Slot) is not { } model
                 || Runtime.Effects.EffectsRuntime.Instance?.Cloth is not { } cloth) return;
-            cloth.SampleHangs(model, into);
+            cloth.SampleHangs(model, into, depth);
         }
 
+        /// <summary>What drives each of the walker's cloth surfaces (the game, the C# cloth, or nothing).</summary>
         private static string ClothSources()
         {
             var l = Leader();
@@ -529,6 +532,10 @@ namespace FFXU.Modding
         /// drawn frame the hair's game time step, strand tip travel and swing (from its root), head move and offset-chain
         /// change (mean, p95, max), and pictures mid-walk. Fails a frame whose strand swings further than
         /// <c>--walk-hair-max=U</c> units (0: only measure).
+        /// Review B534: the C# cloth surfaces' hang from vertical, and their depth in their body, are logged per window
+        /// (<see cref="HangWindow"/>: <c>walk start</c>, <c>walk steady</c>, <c>stand</c>), not over the whole walk.
+        /// <c>--walk-trace=DIR</c> writes <c>hangs.csv</c> (one row per frame and surface) without a clip's frames, and
+        /// <c>--walk-seconds=S</c> shortens the walk.
         /// </summary>
         private IEnumerator Hair(GameHost host)
         {
@@ -550,6 +557,8 @@ namespace FFXU.Modding
                 if (double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) speeds.Add(v);
             float limit = GameSettings.Float("walk-hair-max", 0f);
             float strength = Mathf.Clamp(GameSettings.Float("walk-stick", 0.55f), 0.05f, 1f);
+            // review B534: a shorter walk (real seconds) keeps a ×4 run inside the room
+            float walkSeconds = Mathf.Clamp(GameSettings.Float("walk-seconds", 3f), 0.5f, 30f);
             int prevCap = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
@@ -565,6 +574,10 @@ namespace FFXU.Modding
             Vector3 camFwd = Vector3.zero;
             // with a clip, a per-frame trace beside it (trace.csv): which frame each spike is on
             var trace = clip != null ? new System.Text.StringBuilder("frame,choice,speed,phase,dt_ms,tip_travel,tip_swing,head_step,chain_step,tilt,offset,snaps,yaw\n") : null;
+            // review B534: --walk-trace=DIR traces without the frames: hangs.csv, each C# cloth surface's hang and depth per frame
+            string traceDir = GameSettings.Arg("walk-trace") ?? "";
+            var hangTrace = clip == null && traceDir.Length > 0
+                ? new System.Text.StringBuilder("frame,choice,speed,phase,window,sub,hang_deg,deep\n") : null;
             try
             {
                 foreach (string raw in choices)
@@ -605,12 +618,20 @@ namespace FFXU.Modding
                         var head = new List<float>(512); var chain = new List<float>(512);
                         var tilt = new List<float>(512); var offset = new List<float>(512);
                         int snaps = 0, frames = 0;
-                        var hangs = new SortedDictionary<int, List<float>>();
+                        // review B534: per window (HangWindow), each surface's hang and its depth in its body
+                        var hangs = new SortedDictionary<int, List<float>>[3];
+                        var depths = new SortedDictionary<int, List<float>>[3];
+                        for (int w = 0; w < 3; w++)
+                        {
+                            hangs[w] = new SortedDictionary<int, List<float>>();
+                            depths[w] = new SortedDictionary<int, List<float>>();
+                        }
                         foreach (var (phase, seconds, held) in new[] { ("walk", 3.0, stick), ("stand", 1.5, Vector2.zero) })
                         {
                             GameInput.SyntheticStick = held * strength;
                             bool shot = false;
-                            for (double end = Time.realtimeSinceStartupAsDouble + seconds; Time.realtimeSinceStartupAsDouble < end;)
+                            double began = Time.realtimeSinceStartupAsDouble;
+                            for (double end = began + seconds; Time.realtimeSinceStartupAsDouble < end;)
                             {
                                 if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
                                 else yield return null;
@@ -625,7 +646,16 @@ namespace FFXU.Modding
                                 tilt.Add(PartyHairRuntime.ProbeTilt);
                                 offset.Add(PartyHairRuntime.ProbeOffset);
                                 snaps += PartyHairRuntime.ProbeSnaps;
-                                if (phase == "walk") SampleHangs(hangs);
+                                int window = HangWindow(phase, (float)((Time.realtimeSinceStartupAsDouble - began) * speed));
+                                SampleHangs(hangs[window], depths[window]);
+                                if (hangTrace != null)
+                                    foreach (var kv in hangs[window])
+                                    {
+                                        var list = kv.Value;
+                                        var deep = depths[window][kv.Key];
+                                        hangTrace.AppendFormat(CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6:0.0},{7:0.000}\n",
+                                            frames, choice, speed, phase, WindowNames[window], kv.Key, list[list.Count - 1], deep[deep.Count - 1]);
+                                    }
                                 if (trace != null)
                                 {
                                     float yaw = Leader() is { } tl && StateView3D.Instance?.RigView(tl.Slot) is { RootTransform: { } tr }
@@ -667,12 +697,17 @@ namespace FFXU.Modding
                             Stats(tilt), Stats(offset));
                         _lines.Add(line);
                         Debug.Log("ffx selftest walk-model: " + line);
-                        if (hangs.Count > 0)
+                        // review B534: each C# cloth surface's hang from vertical per window (the walk's start, its steady part,
+                        // standing), not one moment and not mixed: a turn's swing is not the walk's hang. Depth: the deepest
+                        // free slot's share of its body's radius over the window.
+                        for (int w = 0; w < 3; w++)
                         {
-                            // lane B534: each cloth surface's hang from vertical over the whole walk, not one moment
+                            if (hangs[w].Count == 0) continue;
                             var hb = new System.Text.StringBuilder();
-                            foreach (var kv in hangs) hb.Append(" [sub ").Append(kv.Key).Append(' ').Append(Stats(kv.Value)).Append(']');
-                            Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} cloth hang deg (walk):" + hb);
+                            foreach (var kv in hangs[w])
+                                hb.Append(" [sub ").Append(kv.Key).Append(' ').Append(DegStats(kv.Value)).Append(" deep max ")
+                                  .Append(Max(depths[w][kv.Key]).ToString("0.00", CultureInfo.InvariantCulture)).Append(']');
+                            Debug.Log($"ffx selftest walk-model: hair {choice} x{speed.ToString(CultureInfo.InvariantCulture)} cloth hang deg ({WindowNames[w]}):" + hb);
                         }
                     }
                 }
@@ -695,6 +730,13 @@ namespace FFXU.Modding
                 Debug.Log($"ffx selftest walk-model: hair clip {clip.Frames} frames ({clip.Skipped} skipped) in {clipDir}");
                 if (trace != null)
                     File.WriteAllText(Path.Combine(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir), "trace.csv"), trace.ToString());
+            }
+            if (hangTrace != null)
+            {
+                string hangDir = Path.IsPathRooted(traceDir) ? traceDir : Path.Combine(Paths.Data, traceDir);
+                Directory.CreateDirectory(hangDir);
+                File.WriteAllText(Path.Combine(hangDir, "hangs.csv"), hangTrace.ToString());
+                Debug.Log($"ffx selftest walk-model: hair trace: {Path.Combine(hangDir, "hangs.csv")}");
             }
             if (limit > 0f && worst > limit)
             { Finish(false, string.Join("; ", _lines) + $": a strand swung {worst:0.00} units in a frame ({worstAt}; limit {limit:0.00})"); yield break; }
@@ -732,6 +774,13 @@ namespace FFXU.Modding
                 if (f.Shown && f.Actor.Model.Length > 0) sb.Append(f.Actor.Slot).Append('=').Append(f.Actor.Model).Append(' ');
             return sb.ToString();
         }
+
+        // review B534: the hang windows live with the walk's rules (WalkModel.HangWindow), where the tests can read them
+        private static readonly string[] WindowNames = WalkModel.HangWindows;
+        private static int HangWindow(string phase, float gameSeconds) => WalkModel.HangWindow(phase, gameSeconds);
+
+        private static string DegStats(List<float> values) => string.Format(CultureInfo.InvariantCulture,
+            "mean {0:0.0} p95 {1:0.0} max {2:0.0}", Average(values), P95(values), Max(values));
 
         private static string Stats(List<float> values) => string.Format(CultureInfo.InvariantCulture,
             "mean {0:0.000} p95 {1:0.000} max {2:0.000}", Average(values), P95(values), Max(values));

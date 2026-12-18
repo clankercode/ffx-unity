@@ -2653,9 +2653,12 @@ namespace FFXU.Runtime.Effects
         }
         /// <summary>
         /// Lane B534 (self-test): adds each C# cloth surface's hang angle now (<see cref="ClothFallback.Hang"/>) to
-        /// <paramref name="into"/>, keyed by submesh. Waits for the step in flight, so only self-tests call it.
+        /// <paramref name="into"/>, keyed by submesh, and (review B534, with <paramref name="depth"/>) how deep its
+        /// deepest free slot is in its body (<see cref="ClothFallbackJob.Deepest"/>). Waits for the step in flight, so
+        /// only self-tests call it.
         /// </summary>
-        internal void SampleHangs(ClassicLibrary.Instance model, IDictionary<int, List<float>> into)
+        internal void SampleHangs(ClassicLibrary.Instance model, IDictionary<int, List<float>> into,
+            IDictionary<int, List<float>>? depth = null)
         {
             foreach (var e in _entries)
             {
@@ -2667,6 +2670,12 @@ namespace FFXU.Runtime.Effects
                 if (hang < 0f) continue;
                 if (!into.TryGetValue(e.Item.Submesh, out var list)) into[e.Item.Submesh] = list = new List<float>(256);
                 list.Add(hang);
+                // review B534: the deepest free slot's share of its body's radius, as posed for this step
+                if (depth != null)
+                {
+                    if (!depth.TryGetValue(e.Item.Submesh, out var deep)) depth[e.Item.Submesh] = deep = new List<float>(256);
+                    deep.Add(ClothFallbackJob.Deepest(st));
+                }
             }
         }
         public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }
