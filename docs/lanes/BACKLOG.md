@@ -7,6 +7,8 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 - (b) live check save-editor: `SaveEditorAttributesSelfTest.Learned` threw NullReferenceException right after the
   "forget" edit (the `abilities:` read returned a tab without `abilities`, or null), then the self-test waited out
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
+  Happened again in release 245 (same place, exit 124 after 314 s; passed alone; skipped again). B543
+  (flakes-244) has both logs.
 - (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
