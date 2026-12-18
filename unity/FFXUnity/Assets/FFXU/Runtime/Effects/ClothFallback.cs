@@ -311,10 +311,22 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static readonly float ForeignSkinRetention = ArgFloat("cloth-foreign-skin", 0f);
 
-        /// <summary>Lane B534: <paramref name="p"/> for a surface of another character's model (<see cref="ForeignSkinRetention"/>).</summary>
+        /// <summary>
+        /// Lane B534 round 3: the most edge compression stiffness a surface of another character's model keeps. The
+        /// borrowed strands' min/fix rods (sleeve 0.76) stop the HD sleeve, modelled sticking out from the arm, from
+        /// folding down: with its skin pull gone it still stood out 84° standing and 47° walking (live: ~45° behind
+        /// her). With none it hangs like real Yuna's. <c>--cloth-foreign-compress=F</c> sets it (a check).
+        /// </summary>
+        internal static readonly float ForeignCompress = ArgFloat("cloth-foreign-compress", 0f);
+
+        /// <summary>
+        /// Lane B534: <paramref name="p"/> for a surface of another character's model (<see cref="ForeignSkinRetention"/>,
+        /// <see cref="ForeignCompress"/>).
+        /// </summary>
         internal static ClothParams Foreign(ClothParams p)
         {
             p.SkinRetention = Mathf.Min(p.SkinRetention, ForeignSkinRetention);
+            p.CompressStiffness = Mathf.Min(p.CompressStiffness, ForeignCompress);
             return p;
         }
 
