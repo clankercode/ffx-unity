@@ -10,6 +10,9 @@ namespace FFXU.Runtime
     public sealed partial class StateView3D
     {
         private readonly WalkModel.Gate _walkGate = new WalkModel.Gate();
+        /// <summary>Lane B541: the slot the player was last flagged on in this room (-1: none yet), and that room.</summary>
+        private int _leaderSlot = -1;
+        private string _leaderRoom = "";
         /// <summary>The leader's slot drawn as <see cref="_walkVisual"/> this frame (-1: none).</summary>
         private int _walkSlot = -1;
         private string _walkVisual = "";
@@ -50,14 +53,19 @@ namespace FFXU.Runtime
             Actor? leader = null;
             foreach (var f in view.Actors())
                 if (f.Actor.Player && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
-            // Lane B525: a scripted scene (a cutscene animating the present leader by worker) is the only
-            // control-loss that puts Tidus back. At a chest/talk beat the game hides the leader (no actor) and
-            // opens a window, so the gate must learn the signals even when the leader is absent this frame —
-            // and a hidden leader (motion 0) never reads as a scene, so the walker simply waits it out.
-            bool messagesOpen = false;
-            foreach (var m in s.Messages) if (m.State != 0) { messagesOpen = true; break; }
-            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame,
-                messagesOpen, leader?.Motion ?? 0);
+            // Lane B541: every event that takes control clears the player flag while its actor stays on its slot, so
+            // the leader is also the actor on the slot the player was last flagged on. Another room starts over: until
+            // the player controls the leader there, its opening scene draws the story's own leader as before.
+            if (!string.Equals(_leaderRoom, s.World.Level, System.StringComparison.Ordinal)) { _leaderRoom = s.World.Level; _leaderSlot = -1; }
+            if (leader != null) _leaderSlot = leader.Slot;
+            else if (_leaderSlot >= 0)
+                foreach (var f in view.Actors())
+                    if (f.Actor.Slot == _leaderSlot && f.Actor.Model.Length > 0) { leader = f.Actor; break; }
+            // Lane B541: a story scene (the script directs the shot: a camera cut or a fade while the player has no
+            // control) is the only control-loss that puts Tidus back. Talks, chests, save spheres, shops and other
+            // interactions keep the walker; windows and motions no longer tell them apart (the census found the same
+            // shape in all of them).
+            bool on = chosen && _walkGate.Step(control, battle, s.World.MapChange, s.World.Level, minigame, view.Cut, s.World.Fading);
             if (leader == null)
             {
                 _walkHeld = 0;
