@@ -845,6 +845,36 @@ old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load
 (or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
 the load lands (`ffx selftest pose: PASS (load from the held summon landed ...)`).
 
+## Save in a cutscene
+
+Lane B546 (the 12-05 lane `cutscene-saveload`'s idea, on today's code): a scripted event that owns the screen in a
+playable room takes a quick save. The native rule (`abi/saves.rs`, `scene`) reads what the game reads: the event on and
+the player without control (the `ctrl` byte's low two bits `01`), the field menu enabled, no game menu open, no map
+jump queued, no screen fade (`g_FadeActive`'s screen slot only: a motion blur or a colour filter stays on through whole
+scenes), nothing held (a movie fade, the pause, a movie, a reserved menu), not a movie, not the Eternal Calm, no
+mini-game loop, and not a no-scene or opening room. It answers save code 7. The pack is made from the live state and
+the save loads at the room's entrance, so the room's event starts over. Still blocked, with their reasons: a plain
+movie ("Not during a movie"), a game menu, a map change, a screen fade, a mini-game, the opening (code 2, "Not right
+now"), a battle, the title, the game's own save screen, name entry, a blitzball match.
+
+The frontend's rule is one function (`Saves/SaveRules.cs`: `SaveReason`, `CanSave`), asked by F6, F12's Save now, the
+Esc menu's Saves page, the Quit page's "Quick save and quit" and the mods' `request_quick_save`. A save made in a
+cutscene is known by its details (`"scene":true` in the sidecar's metadata, `SaveEntry.MadeInScene`): its row's details
+say "Made in a cutscene: it loads at the room’s entrance, where the scene starts over.", its toast is "Quick saved:
+Q-24  ·  The save resumes at the room’s entrance." (two spaces around the dot, as the page's other toasts), and its
+load's question ends the same way. Undo-a-load keeps its rules: a load from a cutscene makes no quick save first.
+
+`--selftest-cutscene-save --devsave=6` (a fresh `--data-dir`, `--language=en --assume-focus`) waits for each
+developer save's cutscene (save code 7, at most `--cutscene-save-wait=60` seconds; `--cutscene-saves=6,22,71`, the
+booted save first) and makes a save there three ways, loading it after each: F6; Esc › Saves (Quick save enabled, the
+new row's details and its Load, the load's question, the load through it); F12's Save now. Each load must reach the
+room with its story value and party and put it back at its entrance (the room comes up at the event frame it came up
+at the first time; the scene plays again from where it began), with no title frame and no black stall past B95's cap.
+A developer save with no cutscene is named in the verdict and not saved in: 71 has none (free control as soon as its
+room is up; lane B148 uses it as a map change). With no cutscene anywhere the check fails.
+`--cutscene-save-ways=Key,Page,Now` picks the ways; `--cutscene-save-shots` writes stills
+`cutscene-save-<save>-<way>-<scene|toast|page|prompt|again>` to `selftest-shots/` in the data folder.
+
 ## Summons that never arrive (lane B434)
 
 At Evrae (`hiku15`) the summoner's walk to her spot (`system_01` battle script, handler 3, `ChrMoveToTarget`) ends more
@@ -2149,7 +2179,7 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|hair|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
 [--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
@@ -2198,13 +2228,34 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
 - `event` (lane B525; developer save 6, Besaid beach, chests unopened): with Auron chosen, logs one line per change of
   control, camera cut, message window, leader motion or drawn model (`ffx walk-event […]`, with the map, the level,
   the motion and its field move, and what is drawn as the leader) through a talk (Keepa, worker 7), a chest
-  (worker 16), a battle (`--battle=F,G,N`, won through `--battle-win`), a look switch and a room change
+  (worker 16), a battle (`--battle=F,G,N`, or one met by chance; either is won through the battle-win gate),
+  a look switch and a room change
   (`--walk-jump`, default Besaid village 17,0): pictures `event-talk-end`, `event-chest-end`, `event-battle-return`,
   `event-look` and `event-room-<map>.png`. Legs that cannot run (a chest already opened, a jump refused) are logged
-  and skipped, never a failure; the run fails only when a battle never starts. The numbers that settled the gate
-  (lane B525): at a talk or chest the game takes control, hides the leader (motion 0) and opens a window with no
-  camera cut; the idle motion 0x10b8 is not a field move, so the gate ends the walker only on a present leader
-  playing a scripted motion with a window open.
+  and skipped, never a failure; the run fails only when a battle never starts. A battle asked for or met by chance
+  is won through the battle-win gate (lane B525 (c): the kami03 walk's random encounters; `--battle-win`, or the
+  developer builds' default).
+- `census` and `sphere` (lane B541) settled the gate a second time. A live census found every event that takes
+  control alike: talks, chests, signposts, a save sphere and a story scene all clear the player flag while the
+  leader stays on its slot, open a window and play a motion outside the field table, so B525's rule (a scripted
+  motion with a window on a present leader) read every talk as a scene and put Tidus back for all of it. What only
+  a story scene does is direct the shot, with a camera cut or a screen fade while the player has no control; none
+  of the 35 interactions censused (31 in bsil00, bsvr00 and sins04 before the fix, 4 chests in omeg00 after) did
+  either. The walker now goes only for that, half a second after it (15 game updates), and a fade must still be
+  running when those updates expire — a fade that merely ends (a talk begun on a room's fade-in tail) is no scene;
+  a fade that changes the room is a walked exit, not a scene, and the walker goes with the player.
+- `census` (a save with control, any room through `--walk-jump`): Yuna in her wedding dress (`--walk-choice`) opens
+  the game's menu once (the airship menu on the airship), then touches each talkable worker of the room in turn and
+  follows its event with Confirm (Cancel in game menus) until control is back. One line per event,
+  `ffx walk-census: worker N type T: ...`: `frames`, those with the leader present and `walkerThrough`, those
+  drawn as the story's model (`handBack`, `bare`), `window`, `choice`, `menu`, `save`, `cut`, `fade`, `battle`,
+  `moved`, `shapes`, `motions` and `endedFree`. `--walk-talks=a,b-c` (or `all`) names the workers,
+  `--walk-extra=a,b-c` adds ids the game does not list (a save sphere's: find it by trying ids), `--walk-skip`
+  drops some and `--walk-census-max=S` caps each event (default 40 s). Observations only: the run passes when it
+  started and stops at a room change or an event that outlasts its cap.
+- `sphere` (`--walk-sphere=WORKER`, a save sphere's id as `census` lists it): touches it, confirms its window,
+  cancels out of the save screen and waits for control: every frame the game draws the leader must show the
+  walker. Pictures `sphere-1-touch`, `sphere-2-menu` and `sphere-3-end.png`.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
