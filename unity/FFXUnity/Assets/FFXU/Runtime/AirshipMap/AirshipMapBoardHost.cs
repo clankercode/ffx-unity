@@ -89,8 +89,10 @@ namespace FFXU.Runtime.AirshipMap
             for (int id = ListLayerFirst; id <= ListLayerLast && !list; id++) list = LayerShown(s, id);
             bool ask = LayerShown(s, AskLayer);
             // While the game asks, the script's cursor variables hold its two answers (row 0..1), not the list: that read
-            // would name the list's first row and make the lock-step forget every row it learned. No read then.
-            NavMapRead read = reader != null && !ask ? reader() : default;
+            // would name the list's first row and make the lock-step forget every row it learned. No read then. With
+            // the list shut no read can be used either, so the native call is not made on those frames (on map 382 the
+            // host otherwise reads every frame for the whole time the NavMap is up).
+            NavMapRead read = reader != null && list && !ask ? reader() : default;
             return new BoardFacts(true, list, ask, read, keysFree);
         }
 
