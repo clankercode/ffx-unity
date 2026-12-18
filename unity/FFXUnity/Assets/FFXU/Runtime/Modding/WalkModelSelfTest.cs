@@ -11,11 +11,12 @@ using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.ModelDetail;
 using Unity.Profiling;
 using UnityEngine;
+using Snapshot = FFXU.Api.Snapshot;
 
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// <c>--selftest-walk-model=walk|cutscene|wall|event|census|sphere --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
     /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
     /// drives its Settings › Mods row as the player does.
     /// <list type="bullet">
@@ -40,7 +41,18 @@ namespace FFXU.Modding
     /// <item><c>event</c> (lane B525; devsave 6, Besaid beach, chests unopened): with Auron chosen, logs one line per
     /// change of control, camera cut, message window, leader motion or drawn model through a talk (worker 7), a chest
     /// (worker 16), a battle, a look switch and a room change (<c>--walk-jump</c>, default 17,0); legs that cannot run
-    /// are logged and skipped, never a failure (pictures <c>event-*.png</c>).</item>
+    /// are logged and skipped, never a failure (pictures <c>event-*.png</c>). A random encounter during a wait is won
+    /// through the battle-win gate (lane B525 (c)).</item>
+    /// <item><c>census</c> (lane B541; any save whose leader is Tidus, any room through <c>--walk-jump</c>): with a
+    /// choice made (<c>--walk-choice=NAME</c>, default <c>yuna-wedding</c>) opens the game's menu once (on the airship:
+    /// the airship menu), then talks to each talkable worker of the room in turn (<c>--walk-talks=</c> list of ids and
+    /// <c>a-b</c> ranges or <c>all</c>; <c>--walk-skip=</c> never these), confirming dialogue and first choices and
+    /// cancelling out of game menus (<c>--walk-census-max=S</c> per event, default 40). One line per change of every
+    /// signal the gate reads and one summary line per interaction. Observations only: the run passes whenever it
+    /// started, and an event that outlasts its limit ends it.</item>
+    /// <item><c>sphere</c> (lane B541; <c>--walk-sphere=WORKER</c>, a save sphere's worker id as the census lists it):
+    /// touches it, confirms its window, cancels out of the save screen and waits for control: every frame the game
+    /// draws the leader it must be drawn as the walker (pictures <c>sphere-*.png</c>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -51,7 +63,10 @@ namespace FFXU.Modding
 
         private string _mode = "", _folder = "", _bundled = "", _stores = "", _shots = "";
         private int _costSeconds, _jumpMap = 17, _jumpEntrance;
+        private double _censusMax = 40;
         private bool _started, _finish;
+        private double _nextWin;
+        private readonly string[] _args = Environment.GetCommandLineArgs();
         private readonly List<string> _lines = new List<string>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -68,6 +83,7 @@ namespace FFXU.Modding
             test._shots = shots.Length == 0 ? Path.Combine(Paths.Data, "walk-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             test._costSeconds = GameSettings.Int("walk-cost", 0);
+            test._censusMax = Math.Clamp(GameSettings.Float("walk-census-max", 40f), 5f, 300f);
             if (GameSettings.Arg("walk-jump") is { Length: > 0 } jump)
             {
                 var p = jump.Split(',');
@@ -110,12 +126,13 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
-            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : _mode == "event" ? Event(host) : Unknown());
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host)
+                : _mode == "event" ? Event(host) : _mode == "census" ? Census(host) : _mode == "sphere" ? Sphere(host) : Unknown());
         }
 
         private IEnumerator Unknown()
         {
-            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene or wall)");
+            Finish(false, $"unknown mode '{_mode}' (use walk, cutscene, wall, event, census or sphere)");
             yield break;
         }
 
@@ -141,8 +158,8 @@ namespace FFXU.Modding
                 }
                 if (!queued)
                 {
-                    // event mode fails soft (its room leg logs the block); other modes fail as before
-                    if (_mode == "event") { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
+                    // the observing modes fail soft (their room steps log the block); other modes fail as before
+                    if (Soft) { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
                     Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break;
                 }
                 for (double end = Time.realtimeSinceStartupAsDouble + 8; Time.realtimeSinceStartupAsDouble < end;)
@@ -153,16 +170,15 @@ namespace FFXU.Modding
                 }
                 Debug.Log($"ffx selftest walk-model: the jump to room {_jumpMap} was queued but room {from} did not change in 8 s (ask {ask})");
             }
-            if (_mode == "event") { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed"); yield break; }
+            if (Soft) { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed"); yield break; }
             Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed");
         }
 
         /// <summary>
-        /// Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
-        /// While it waits, a battle runs: a random encounter mid-walk (Thunder Plains kami03) needs its
-        /// commands issued or it idles forever and the wait times out in the battle (seen 2026-12-18:
-        /// 120 s in <c>/btlmap/kami/kami00_a/</c>). Confirm taps drive the battle menus and dismiss its
-        /// results, as <c>EventBattle</c> does; taps only fire while the game is in a battle.
+        /// Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/></summary>
+        /// While it waits, a battle runs (<see cref="DriveBattle"/>): a random encounter mid-walk (Thunder Plains
+        /// kami03) needs its commands issued or it idles forever and the wait times out in the battle (seen
+        /// 2026-12-18: 120 s in <c>/btlmap/kami/kami00_a/</c>).
         /// </summary>
         private IEnumerator Until(Func<bool> ok, double seconds, string what)
         {
@@ -175,22 +191,62 @@ namespace FFXU.Modding
                 var host = GameHost.Instance;
                 var s = host?.View.Current;
                 if (host != null && s != null && s.World.Battle && Time.realtimeSinceStartupAsDouble > nextTap
-                    && SelfTestInput.TapIfIdle(host, 0x1c))
+                    && DriveBattle(host, s))
                     nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
                 yield return null;
             }
             _waitOk = true;
         }
 
-        private bool _waitOk;
+        private bool _waitOk, _won;
 
+        /// <summary>
+        /// Drives a battle the check fell into, one step. The battle-win gate ends it (<see
+        /// cref="SelfTestInput.RequestBattleWinForSelfTest"/>: a self-test run in a development build; asked again
+        /// 3 s later while the battle window is still up), and confirm taps drive the menus and the results meanwhile.
+        /// True when the win or a tap was sent; sets <see cref="_won"/>.
+        /// </summary>
+        private bool DriveBattle(GameHost host, Snapshot s)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (s.Menus.BattleWindow != 0 && !s.Menus.BattleEnd.Open && now > _nextWin)
+            {
+                _nextWin = now + 3.0;
+                if (SelfTestInput.RequestBattleWinForSelfTest(host, _args))
+                {
+                    if (!_won) Debug.Log($"ffx selftest walk-model: battle won through the battle-win gate at update {s.Update} map {s.World.Map}");
+                    _won = true;
+                    return true;
+                }
+            }
+            return SelfTestInput.TapIfIdle(host, 0x1c);
+        }
+
+        private static int _leaderSlot = -1;
+
+        /// <summary>The actor flagged as the player (<c>g_Player</c>) that has a model; remembers its slot.</summary>
         private static Actor? Leader()
         {
             if (GameHost.Instance?.View.Current is null) return null;
             foreach (var f in GameHost.Instance.View.Actors())
-                if (f.Actor.Player && f.Actor.Model.Length > 0) return f.Actor;
+                if (f.Actor.Player && f.Actor.Model.Length > 0) { _leaderSlot = f.Actor.Slot; return f.Actor; }
             return null;
         }
+
+        /// <summary>
+        /// The player's leader, or the actor on the slot the player was last flagged on: an event that takes control
+        /// (a save sphere) clears the flag while its actor stays in the room, so the census still has a leader to watch.
+        /// </summary>
+        private static Actor? AnyLeader()
+        {
+            var l = Leader();
+            if (l != null || _leaderSlot < 0 || GameHost.Instance?.View.Current is null) return l;
+            foreach (var f in GameHost.Instance.View.Actors())
+                if (f.Actor.Slot == _leaderSlot && f.Actor.Model.Length > 0) return f.Actor;
+            return null;
+        }
+
+        private bool Soft => _mode == "event" || _mode == "census" || _mode == "sphere";
 
         private static bool FieldReady()
         {
@@ -631,6 +687,10 @@ namespace FFXU.Modding
 
             public EventLog(GameHost host) => _host = host;
 
+            /// <summary>Census detail: also the leader's slot, model, player flag and visibility, the menus and each
+            /// open window, in every line.</summary>
+            public bool Detail;
+
             public void Mark(string phase)
             {
                 _phase = phase;
@@ -643,28 +703,45 @@ namespace FFXU.Modding
             private void Poll(bool force)
             {
                 var s = _host.View.Current;
-                var l = Leader();
+                var l = Detail ? AnyLeader() : Leader();
                 if (s == null) return;
                 int msgs = 0;
                 foreach (var m in s.Messages) if (m.State != 0) msgs++;
                 uint mg = _host.Game?.MinigameState() ?? 0;
                 string key = l != null && StateView3D.Instance is { } w ? w.PoolKeyForTest(l.Slot) ?? "-" : "-";
                 // the compared signal excludes upd (it changes every update): one line per transition, not per update
+                string pos = Detail && l != null ? " pos=" + (int)l.Position.x / 2 * 2 + "," + (int)l.Position.z / 2 * 2 : "";
                 string signal = $"map={s.World.Map} lvl={s.World.Level} ev={s.World.Event} ctrl={s.World.PlayerControl}/{SceneHold.PlayerControl(s.World)} " +
                     $"cut={_host.View.Cut} fade={s.World.Fading} batt={s.World.Battle} mapchg={s.World.MapChange} msgs={msgs} " +
                     $"mini={mg & 0xff} motion=0x{(l?.Motion ?? 0):x8} move={WalkModel.MoveOf(l?.Motion ?? 0)} " +
                     $"shown={WalkModel.ShownModel} status={WalkModel.Status} slot={StateView3D.Instance?.WalkSlotForTest} key={key}";
+                if (Detail) signal += DetailOf(s, l);
                 if (force || signal != _last)
                 {
                     _last = signal;
                     _lines++;
-                    string line = $"ffx walk-event [{_phase}] upd={s.Update} {signal}";
+                    string line = $"ffx walk-event [{_phase}] upd={s.Update} {signal}{pos}";
                     Debug.Log(line);
                     _events.Append(_phase).Append(' ').Append(line).Append(' ');
                 }
             }
 
             public string Summary() => $"{_lines} transitions logged";
+
+            private static string DetailOf(Snapshot s, Actor? l)
+            {
+                var b = new System.Text.StringBuilder(200);
+                b.Append(" pl=").Append(l?.Player).Append(" hid=").Append(l?.Hidden).Append(" drw=").Append(l?.Drawn)
+                    .Append(" lslot=").Append(l?.Slot).Append(" lmodel=").Append(l?.Model)
+                    .Append(" menu=").Append(s.Menus.MainMask.ToString("x")).Append('/').Append(s.Menus.SaveState.ToString("x"))
+                    .Append(" save=").Append(GameHost.Instance?.Game?.SaveAvailability)
+                    .Append(" story=").Append(s.World.Story);
+                foreach (var m in s.Messages)
+                    if (m.State != 0)
+                        b.Append(" win=").Append(m.Window).Append(':').Append(m.State).Append('/').Append(m.Mode.ToString("x"))
+                            .Append('/').Append(m.Flags.ToString("x")).Append('/').Append(m.Choice);
+                return b.ToString();
+            }
         }
 
         /// <summary>Polls the event log until <paramref name="ok"/> (after at least <paramref name="atLeast"/> seconds) or <paramref name="seconds"/> pass.</summary>
@@ -768,8 +845,10 @@ namespace FFXU.Modding
                     // after the fight the results screens wait for confirm; tap whenever the field is not free
                     // (the previous run's free=False: the taps fired, but a results/menu state kept the snapshot
                     // unfree and a queued map jump was then refused with "cannot warp during a battle")
-                    if (!FreeField() && Time.realtimeSinceStartupAsDouble > nextTap && SelfTestInput.TapIfIdle(host, 0x1c))
-                    { nextTap = Time.realtimeSinceStartupAsDouble + 1.0; tapped = true; }
+                    // a battle (the one asked for, or a random encounter) is won through the gate (<see cref="DriveBattle"/>)
+                    if (!FreeField() && Time.realtimeSinceStartupAsDouble > nextTap
+                        && (s.World.Battle ? DriveBattle(host, s) : SelfTestInput.TapIfIdle(host, 0x1c)))
+                    { nextTap = Time.realtimeSinceStartupAsDouble + (s.World.Battle ? 0.6 : 1.0); tapped = true; }
                     if (sawBattle && !s.World.Battle && FreeField() && Time.realtimeSinceStartupAsDouble - t0 > 3) break;
                 }
                 yield return null;
@@ -824,6 +903,328 @@ namespace FFXU.Modding
             yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 15, 0.5);
             _lines.Add($"room return: walker drawn in {_jumpMap} = {DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")} ({Describe()})");
             yield return Shot($"event-room-{_jumpMap}", scene: true);
+        }
+
+        // ---- census and the save sphere (lane B541) ----
+
+        private static string WalkerChoice() => GameSettings.Arg("walk-choice") is { Length: > 0 } c ? c : "yuna-wedding";
+
+        /// <summary>True when the leader's slot is drawn as the walker: the decision and the instance on it agree.</summary>
+        private static bool WalkerDrawn()
+        {
+            var l = AnyLeader();
+            if (l == null || StateView3D.Instance is not { } w) return false;
+            return WalkModel.Status == WalkModel.StatusShown && w.WalkSlotForTest == l.Slot
+                && w.PoolKeyForTest(l.Slot) == WalkModel.PoolKey(l.Model, WalkModel.ShownModel);
+        }
+
+        /// <summary>The pool key the chosen walker has on <paramref name="l"/>'s model (null: no walker for it).</summary>
+        private static string? WalkerKey(Actor l)
+        {
+            string? visual = WalkModel.Visual(l.Model, ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic,
+                WalkModel.ChoiceNeedsX2 && ModelDetailSettings.X2ArchiveAvailable);
+            return visual == null ? null : WalkModel.PoolKey(l.Model, visual);
+        }
+
+        private static int OpenMessages(Snapshot s)
+        {
+            int n = 0;
+            foreach (var m in s.Messages) if (m.State != 0) n++;
+            return n;
+        }
+
+        private static bool ChoiceOpen(Snapshot s)
+        {
+            foreach (var m in s.Messages) if (m.State != 0 && (m.Mode & 0x02) != 0) return true;
+            return false;
+        }
+
+        /// <summary>An event has taken the field: no control, an open window, a game menu, a battle or a room change.</summary>
+        private static bool EventStarted(Snapshot? s) =>
+            s != null && (!FreeField() || !SceneHold.PlayerControl(s.World) || SceneHold.GameMenu(s));
+
+        /// <summary>The ids in a <c>--walk-talks</c> or <c>--walk-skip</c> list (<c>7,16,20-30</c>); null when unset.</summary>
+        private static HashSet<int>? Ids(string name)
+        {
+            if (GameSettings.Arg(name) is not { Length: > 0 } text) return null;
+            var set = new HashSet<int>();
+            foreach (string part in text.Split(','))
+            {
+                string[] range = part.Split('-');
+                if (range.Length == 2 && int.TryParse(range[0], out int a) && int.TryParse(range[1], out int b))
+                    for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++) set.Add(i);
+                else if (int.TryParse(part, out int one)) set.Add(one);
+            }
+            return set;
+        }
+
+        /// <summary>
+        /// What one event did, counted per frame while the field was held (no control, or a game menu). <see
+        /// cref="Shapes"/> lists the combinations seen without control: <c>P</c> the leader is flagged as the player,
+        /// <c>N</c> no leader actor, <c>H</c> the leader hidden or not drawn, <c>S</c> a scripted motion (no field
+        /// move), <c>W</c> a window open, <c>C</c> a choice window, <c>M</c> a game menu, <c>V</c> the save screen.
+        /// </summary>
+        private sealed class EventTally
+        {
+            public int Kind, Frames, Held, NoControl, Present, PlayerFlagged, Hidden, WalkerThrough, HandBack, Bare, LongestHandBack, Run, FreeRun;
+            public int Confirms, Cancels;
+            public float Far;
+            private bool _placed;
+            private float _x, _z;
+            public string Refused = "", Story = "";
+            public bool Started, Window, Choice, GameMenu, SaveScreen, Cut, Fade, Battle, Won, MapChange, StoryChange, EndedFree;
+            public readonly SortedSet<string> Shapes = new SortedSet<string>();
+            public readonly List<string> Motions = new List<string>();
+
+            public void Count(Snapshot s, GameHost host)
+            {
+                Frames++;
+                var l = AnyLeader();
+                int open = OpenMessages(s);
+                bool control = SceneHold.PlayerControl(s.World), menu = SceneHold.GameMenu(s);
+                bool save = FFXU.Runtime.UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState);
+                if (host.View.Cut) Cut = true;
+                if (s.World.Fading) Fade = true;
+                if (s.World.Battle) { Battle = true; return; }   // the battle draws its own party: not counted
+                // how far the leader was moved from where it stood when the event began
+                if (l != null && !_placed) { _placed = true; _x = l.Position.x; _z = l.Position.z; }
+                if (l != null && _placed)
+                {
+                    float dx = l.Position.x - _x, dz = l.Position.z - _z;
+                    Far = Math.Max(Far, (float)Math.Sqrt(dx * dx + dz * dz));
+                }
+                if (s.World.MapChange) MapChange = true;
+                if (Story.Length > 0 && s.World.Story.ToString() != Story) StoryChange = true;
+                if (control && !menu && open == 0) { FreeRun++; return; }
+                FreeRun = 0;
+                Held++;
+                if (open > 0) Window = true;
+                if (ChoiceOpen(s)) Choice = true;
+                if (menu) GameMenu = true;
+                if (save) SaveScreen = true;
+                if (l == null) { if (!control) { NoControl++; Shapes.Add("N"); } return; }
+                Present++;
+                bool scripted = l.Motion != 0 && WalkModel.MoveOf(l.Motion) == WalkModel.Move.None;
+                if (!control)
+                {
+                    NoControl++;
+                    string shape = open > 0 ? (ChoiceOpen(s) ? "CW" : "W") : "";
+                    if (menu) shape += save ? "V" : "M";
+                    if (l.Player) { PlayerFlagged++; shape = "P" + shape; }
+                    if (l.Hidden != 0 || !l.Drawn) { Hidden++; shape = "H" + shape; }
+                    else if (scripted) shape = "S" + shape;
+                    Shapes.Add(shape);
+                }
+                if (scripted && Motions.Count < 12 && !Motions.Contains(l.Motion.ToString("x"))) Motions.Add(l.Motion.ToString("x"));
+                // what the slot shows while the game draws the leader: the walker, another model, or nothing
+                if (!GameStateView.Drawn(l)) return;
+                string? key = StateView3D.Instance?.PoolKeyForTest(l.Slot);
+                if (key != null && key == WalkerKey(l)) { WalkerThrough++; Run = 0; }
+                else if (string.IsNullOrEmpty(key)) Bare++;
+                else { HandBack++; if (++Run > LongestHandBack) LongestHandBack = Run; }
+            }
+
+            public string Line(int worker)
+            {
+                var b = new System.Text.StringBuilder(400);
+                b.Append("ffx walk-census: worker ").Append(worker).Append(" type ").Append(Kind).Append(": started=").Append(Started);
+                if (Refused.Length > 0) b.Append(" refused: ").Append(Refused);
+                b.Append(" frames=").Append(Frames).Append(" held=").Append(Held).Append(" noControl=").Append(NoControl)
+                    .Append(" present=").Append(Present).Append(" (player=").Append(PlayerFlagged).Append(" hidden=").Append(Hidden)
+                    .Append(") walkerThrough=").Append(WalkerThrough).Append(" handBack=").Append(HandBack).Append(" bare=").Append(Bare).Append(" (longest ")
+                    .Append(LongestHandBack).Append(") window=").Append(Window).Append(" choice=").Append(Choice).Append(" menu=")
+                    .Append(GameMenu).Append(" save=").Append(SaveScreen).Append(" moved=").Append(Far.ToString("0.0")).Append(" fade=").Append(Fade).Append(" cut=").Append(Cut).Append(" battle=").Append(Battle)
+                    .Append(" won=").Append(Won).Append(" mapChange=").Append(MapChange).Append(" storyChange=").Append(StoryChange)
+                    .Append(" confirms=").Append(Confirms).Append(" cancels=").Append(Cancels).Append(" shapes=")
+                    .Append(string.Join(",", Shapes)).Append(" motions=").Append(string.Join(",", Motions))
+                    .Append(" endedFree=").Append(EndedFree);
+                return b.ToString();
+            }
+        }
+
+        /// <summary>
+        /// Follows an event frame by frame (the tally, the log) until the field has been free again for 30 frames, at
+        /// least 1 s after the start, or <paramref name="seconds"/> pass. It confirms through dialogue and the first
+        /// choices (40 taps), cancels out of game menus (16 taps) and wins battles. With a <paramref name="shots"/> prefix
+        /// it takes a picture when control is first lost, when a game menu first shows, and at the end.
+        /// </summary>
+        private IEnumerator Follow(GameHost host, EventLog log, EventTally t, double seconds, string shots)
+        {
+            double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
+            bool shotHold = shots.Length == 0, shotMenu = shots.Length == 0;
+            _won = false;
+            while (Time.realtimeSinceStartupAsDouble - t0 < seconds && !_finish)
+            {
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    log.Poll();
+                    t.Count(s, host);
+                    if (!shotHold && (t.NoControl > 0 || t.GameMenu || t.Window))
+                    { shotHold = true; yield return Shot(shots + "-1-touch", scene: true); continue; }
+                    if (!shotMenu && t.GameMenu) { shotMenu = true; yield return Shot(shots + "-2-menu", scene: true); continue; }
+                    if (s.World.Battle) { if (DriveBattle(host, s)) nextTap = now + 0.6; if (_won) t.Won = true; }
+                    else if (!s.World.MapChange && now > nextTap)
+                    {
+                        if (SceneHold.GameMenu(s))
+                        {
+                            if (t.Cancels < 16 && SelfTestInput.TapIfIdle(host, 0x2d)) { t.Cancels++; nextTap = now + 0.8; }
+                        }
+                        else if (OpenMessages(s) > 0 && t.Confirms < 40 && SelfTestInput.TapIfIdle(host, 0x1c))
+                        { t.Confirms++; nextTap = now + 0.6; }
+                    }
+                    if (t.Started && t.FreeRun >= 30 && now - t0 > 1) { t.EndedFree = true; break; }
+                }
+                yield return null;
+            }
+            log.Poll();
+            if (shots.Length > 0) yield return Shot(shots + "-3-end", scene: true);
+        }
+
+        /// <summary>Asks for the worker's talk and follows what it starts (<see cref="Follow"/>).</summary>
+        private IEnumerator CensusTalk(GameHost host, EventLog log, int worker, EventTally t, string shots = "")
+        {
+            log.Mark($"w{worker}");
+            if (!host.Game!.PickupTestTalk(worker)) { t.Refused = host.Game.LastError; yield break; }
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            while (!EventStarted(host.View.Current) && Time.realtimeSinceStartupAsDouble - t0 <= 2 && !_finish) yield return null;
+            if (!EventStarted(host.View.Current)) yield break;
+            t.Started = true;
+            log.Mark($"w{worker}");
+            yield return Follow(host, log, t, _censusMax, shots);
+        }
+
+        private IEnumerator Census(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            string choice = WalkerChoice();
+            if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+            // the choice is on before the room is up, so a save that opens on a story scene is counted with it
+            var log = new EventLog(host) { Detail = true };
+            var opening = new EventTally();
+            log.Mark("opening");
+            double boot = Time.realtimeSinceStartupAsDouble;
+            while (!FieldReady() && !_finish)
+            {
+                log.Poll();
+                if (host.View.Current is { } s0) opening.Count(s0, host);
+                if (Time.realtimeSinceStartupAsDouble - boot > 120) { Finish(false, "waited 120 s for the field: " + Describe()); yield break; }
+                yield return null;
+            }
+            yield return Until(WalkerDrawn, 15, choice + " drawn");
+            if (!_waitOk) yield break;
+            opening.Started = true;
+            Debug.Log("ffx selftest walk-model: field: " + Describe());
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 })
+            {
+                yield return Jump(host);
+                if (!_waitOk) { Finish(false, $"cannot reach room {_jumpMap} (entry {_jumpEntrance}): the jump was refused"); yield break; }
+                yield return Until(FieldReady, 120, $"room {_jumpMap} with the player's control");
+                if (!_waitOk) yield break;
+            }
+            Debug.Log(opening.Line(-1).Replace("worker -1", "the opening"));
+
+            // the game's own menu once: on the airship it is the airship menu
+            int map = host.View.Current!.World.Map;
+            string story = host.View.Current.World.Story.ToString();
+            var menu = new EventTally { Story = story };
+            log.Mark("menu");
+            menu.Started = SelfTestInput.TapIfIdle(host, 0x2f);
+            yield return Follow(host, log, menu, Math.Min(_censusMax, 15), "");
+            string line = menu.Line(-1).Replace("worker -1 type 0: ", "the game menu: ");
+            _lines.Add(line);
+            Debug.Log(line);
+
+            var visited = new HashSet<int>();
+            HashSet<int>? only = Ids("walk-talks"), skip = Ids("walk-skip"), extra = Ids("walk-extra");
+            int workers = 0, kept = 0, handed = 0, nothing = 0;
+            string stop = "";
+            for (int pass = 1; pass <= 4 && stop.Length == 0 && !_finish; pass++)
+            {
+                var buffer = new FFXU.Interop.TalkTargetInfo[128];
+                int n = FreeField() ? host.Game!.ReadTalkTargets(buffer) : 0;
+                var fresh = new List<(int Id, byte Type)>(n);
+                for (int i = 0; i < n; i++)
+                {
+                    int id = buffer[i].WorkerId;
+                    bool wanted = (only == null || only.Contains(id)) && (skip == null || !skip.Contains(id));
+                    Debug.Log($"ffx walk-census: target w={id} type={buffer[i].WorkerType} slot={buffer[i].ActorSlot} "
+                        + $"pos=({buffer[i].PosX:0},{buffer[i].PosY:0},{buffer[i].PosZ:0}){(wanted ? "" : " (not visited)")}{(visited.Contains(id) ? " (visited)" : "")}");
+                    if (wanted && !visited.Contains(id)) fresh.Add((id, buffer[i].WorkerType));
+                }
+                // ids outside the talk list (a save sphere's touch trigger): asked in order, marked type 0
+                foreach (int id in extra ?? new HashSet<int>())
+                    if (!visited.Contains(id) && (skip == null || !skip.Contains(id))) fresh.Add((id, 0));
+                if (fresh.Count == 0) break;
+                foreach (var (id, kind) in fresh)
+                {
+                    if (kind == 0) Debug.Log($"ffx walk-census: target w={id} type=0 (extra)");
+                    visited.Add(id);
+                    var t = new EventTally { Kind = kind, Story = story };
+                    yield return CensusTalk(host, log, id, t);
+                    if (_finish) yield break;
+                    line = t.Line(id);
+                    _lines.Add(line);
+                    Debug.Log(line);
+                    workers++;
+                    if (!t.Started) nothing++;
+                    else if (t.HandBack > 0) handed++;
+                    else kept++;
+                    if (t.MapChange || host.View.Current is { } now && (now.World.Map != map || now.World.Battle || now.World.MapChange))
+                    { stop = $"stopped after worker {id}: the room changed"; break; }
+                    if (t.Started && !t.EndedFree) { stop = $"stopped after worker {id}: its event outlasted {_censusMax:0} s"; break; }
+                }
+            }
+            Finish(true, $"census of {workers} interactions in map {map}: {kept} kept the walker, {handed} handed it back, "
+                + $"{nothing} raised nothing; {stop}{log.Summary()}");
+        }
+
+        /// <summary>
+        /// Touches one worker (<c>--walk-sphere</c>, a save sphere), confirms its window, cancels out of the save
+        /// screen and waits for control: every frame the game draws the leader it must be drawn as the walker.
+        /// </summary>
+        private IEnumerator Sphere(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            if (GameSettings.Arg("walk-sphere") is not { Length: > 0 } text || !int.TryParse(text, out int worker))
+            { Finish(false, "sphere mode needs --walk-sphere=WORKER (a save sphere's worker id; the census mode lists them)"); yield break; }
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            if (GameSettings.Arg("walk-jump") is { Length: > 0 })
+            {
+                yield return Jump(host);
+                if (!_waitOk) { Finish(false, $"cannot reach room {_jumpMap} (entry {_jumpEntrance}): the jump was refused"); yield break; }
+                yield return Until(FieldReady, 120, $"room {_jumpMap} with the player's control");
+                if (!_waitOk) yield break;
+            }
+            string choice = WalkerChoice();
+            if (!Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+            yield return Until(WalkerDrawn, 15, choice + " drawn");
+            if (!_waitOk) yield break;
+            Debug.Log("ffx selftest walk-model: field: " + Describe());
+            var log = new EventLog(host) { Detail = true };
+            log.Mark("baseline");
+            var t = new EventTally { Story = host.View.Current?.World.Story.ToString() ?? "" };
+            yield return CensusTalk(host, log, worker, t, "sphere");
+            string line = t.Line(worker);
+            Debug.Log(line);
+            if (!t.Started)
+            {
+                Finish(false, t.Refused.Length > 0 ? $"worker {worker}: talk refused: {t.Refused}"
+                    : $"worker {worker}: nothing started within 2 s ({Describe()})");
+                yield break;
+            }
+            if (!t.EndedFree) { Finish(false, $"worker {worker}: the event did not end within {_censusMax:0} s: {line}"); yield break; }
+            if (t.HandBack > 0)
+            {
+                Finish(false, $"worker {worker}: the leader was drawn as another model for {t.HandBack} frames (longest run "
+                    + $"{t.LongestHandBack}): {line}");
+                yield break;
+            }
+            Finish(true, $"worker {worker}: the walker stayed through all {t.WalkerThrough} frames the game drew the leader: {line}");
         }
 
         // ---- cost ----
