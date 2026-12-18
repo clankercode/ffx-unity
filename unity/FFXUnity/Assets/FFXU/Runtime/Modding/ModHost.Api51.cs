@@ -127,22 +127,27 @@ namespace FFXU.Modding
             if (!s.Control || !s.HasLeader)
             {
                 // A battle pauses the run (the driver keeps the ring), so it must not arm the
-                // end either; any other loss of control ends it, after the grace below.
-                if (s.Battle) { _loopNoControlUpdates = 0; return; }
-                if (++_loopNoControlUpdates > 30)
+                // end either. Any other loss of control pauses the run (the driver stops
+                // steering); it ends the run only once the loss has lasted the grace below.
+                if (s.Battle) { _loopNoControlSince = -1; return; }
+                if (_loopNoControlSince < 0) _loopNoControlSince = s.Update;
+                if (s.Update - _loopNoControlSince > NoControlGraceUpdates)
                 {
                     UnityEngine.Debug.Log($"ffx auto-run: ending (no player control) control={s.Control} leader={s.HasLeader} battle={s.Battle} menu={s.Menu} movie={s.Movie} paused={s.Paused} map={s.Map} level={s.Level} update={s.Update}");
                     EndLoop("no player control"); DrainLoopEvent();
                 }
                 return;
             }
-            _loopNoControlUpdates = 0;
+            _loopNoControlSince = -1;
         }
 
-        // Grace on the end checks below (updates): a battle's first/last frames and the like flicker
-        // PlayerControl for a frame or two; ending the run on a flicker would kill it at random.
-        // A menu or movie is a deliberate open, not a flicker, so it ends the run at once.
-        private int _loopNoControlUpdates;
+        // Grace on a lost-control end, in game updates (~30 s at 30 updates a second): crossing a
+        // trigger zone that pauses the leader for a scripted beat (the game drops player control and
+        // the leader itself for a few seconds, then hands both back) must not kill a run — it pauses
+        // it, and the run resumes when control returns. A menu or movie is a deliberate open, not a
+        // beat, so it still ends the run at once (above).
+        private const int NoControlGraceUpdates = 900;
+        private long _loopNoControlSince = -1;
 
         /// <summary>A room change ends any run (the circle was planned for the old room's walk mesh).</summary>
         public void LoopRoomChanged()
