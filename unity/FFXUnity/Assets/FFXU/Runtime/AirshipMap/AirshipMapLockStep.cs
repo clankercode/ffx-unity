@@ -57,6 +57,9 @@ namespace FFXU.Runtime.AirshipMap
     /// at a time and waits for the cursor to move (or <see cref="RetapSeconds"/>) before the next, so a slow
     /// frame can never make it overshoot. Rows never seen are explored down, then up; it never relies on the
     /// list wrapping.
+    /// The list's length is fixed by the first read after <see cref="Reset"/>: a read of another length is not this
+    /// list (the game's Yes/No question reuses the cursor variables: row 0..1 of last row 1, live-chain-7), so it
+    /// neither teaches nor moves the lock-step. Only a Reset starts another list.
     /// </summary>
     internal sealed class NavMapLockStep
     {
@@ -73,7 +76,8 @@ namespace FFXU.Runtime.AirshipMap
 
         public NavMapLockStep() => Reset();
 
-        /// <summary>Forgets the learned rows (a new list: the screen reopened or the save changed).</summary>
+        /// <summary>Forgets the learned rows and the list's length (a new list: the game left its list, or the board saw
+        /// the list's read of another length with no pick in flight).</summary>
         public void Reset()
         {
             Array.Fill(_destOfRow, 0);
@@ -104,16 +108,16 @@ namespace FFXU.Runtime.AirshipMap
             }
         }
 
-        /// <summary>Records what the read shows (the row's destination, the list's length).</summary>
+        /// <summary>True when <paramref name="read"/> is of the list being learned (any active read before the first).</summary>
+        public bool IsThisList(in NavMapRead read) => read.Active && (_lastRow < 0 || read.LastRow == _lastRow);
+
+        /// <summary>Records what the read shows (the row's destination; the list's length on the first read).</summary>
         public void Observe(in NavMapRead read)
         {
             if (!read.Active || read.Row < 0 || read.LastRow < 0 || read.Row > read.LastRow) return;
-            if (read.LastRow != _lastRow)
-            {
-                // A list of another length is another list: what was learned no longer holds.
-                if (_lastRow >= 0) Array.Fill(_destOfRow, 0);
-                _lastRow = Math.Min(read.LastRow, MaxRows - 1);
-            }
+            // Another length is not this list (the game's question): nothing to learn from it. A new list comes by Reset.
+            if (!IsThisList(read)) return;
+            if (_lastRow < 0) _lastRow = Math.Min(read.LastRow, MaxRows - 1);
             if (read.Row < MaxRows) _destOfRow[read.Row] = read.DestId;
             if (_pendingFromRow >= 0 && read.Row != _pendingFromRow) _pendingFromRow = -1;
         }
@@ -126,6 +130,9 @@ namespace FFXU.Runtime.AirshipMap
         {
             tapScan = 0;
             if (!read.Active || targetDest <= 0 || read.LastRow < 0) return NavMapStepState.Idle;
+            // Not this list's read (the question's cursor, whose row 0 names the list's first destination): never on
+            // target, never a tap.
+            if (!IsThisList(read)) return NavMapStepState.Idle;
             if (read.DestId == targetDest) { _pendingFromRow = -1; return NavMapStepState.OnTarget; }
 
             int targetRow = RowOf(targetDest);

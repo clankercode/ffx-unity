@@ -128,7 +128,8 @@ namespace FFXU.Runtime.AirshipMap
                 _listLogged = facts.ListShown;
                 _phaseLogged = _flow.Phase;
                 Debug.Log("ffx airship-map board: list=" + (facts.ListShown ? "shown" : "hidden") + " phase=" + _flow.Phase
-                    + " reader=" + (NavMapReader != null ? "wired" : "none") + " active=" + facts.Read.Active);
+                    + " reader=" + (NavMapReader != null ? "wired" : "none") + " active=" + facts.Read.Active
+                    + " row=" + facts.Read.Row + " last=" + facts.Read.LastRow);
             }
         }
 

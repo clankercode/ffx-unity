@@ -134,6 +134,131 @@ namespace FFXU.Tests
             Assert.That(a.HoldInput, Is.False, "input goes back to the player on the main buttons");
         }
 
+        /// <summary>
+        /// The game's Yes/No question reuses the list's cursor variables: row 0..1 of last row 1, and v18[row] still
+        /// the list's table, so row 0 names the list's first destination (live-chain-6/7: "row=0 last=1 dest=16").
+        /// </summary>
+        private static readonly NavMapRead Answers = new NavMapRead(true, 0, 1, Rows[0]);
+
+        /// <summary>The list's layers up and the question's layer (29) not shown, but the read already its answers.</summary>
+        private static BoardFacts Lag(in NavMapRead read) => new BoardFacts(true, true, false, read);
+
+        private static void DriveTo(NavMapBoardFlow flow, ref int row, ref double t)
+        {
+            for (int f = 0; f < 200 && flow.Phase == BoardPhase.Driving; f++)
+            {
+                t += 1.0 / 60.0;
+                var a = flow.Tick(List(row), t);
+                if (a.TapScan == NavMapLockStep.DownScan) row++;
+                else if (a.TapScan == NavMapLockStep.UpScan) row--;
+            }
+        }
+
+        [Test]
+        public void TheQuestionsReadBeforeItShowsDoesNotUnlearnTheList()
+        {
+            // live-chain-7: the question showed 0.11 s after Confirm, and in those frames the read was already its answers
+            // while layer 29 was not yet in the snapshot. The rows learned on the way down must survive.
+            var flow = new NavMapBoardFlow();
+            int row = 0;
+            double t = 0;
+            flow.Tick(List(row), t);
+            Assert.That(flow.Choose(21), Is.True);
+            DriveTo(flow, ref row, ref t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            Assert.That(flow.LockStep.RowOf(21), Is.EqualTo(3));
+            for (int i = 0; i < 7; i++) flow.Tick(Lag(Answers), t += 1.0 / 60.0);
+            flow.Tick(new BoardFacts(true, true, true, default), t += 0.1);
+            Assert.That(flow.LockStep.RowOf(21), Is.EqualTo(3), "the question's read before it showed unlearned the list");
+            Assert.That(flow.LockStep.RowOf(2), Is.EqualTo(1));
+            Assert.That(flow.LockStep.RowOf(19), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheBoardComesBackOnlyOnTheListsOwnRead()
+        {
+            // After No the question's read can linger a frame or two with layer 29 gone: the board waits for the list's
+            // own read (its length), shows nothing and holds nothing meanwhile, and gives up to Off after the wait.
+            var flow = new NavMapBoardFlow();
+            flow.Tick(List(2), 0);
+            flow.Choose(22);
+            flow.Tick(List(2), 0.02);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            flow.Tick(new BoardFacts(true, true, true, default), 0.3);
+            var a = flow.Tick(Lag(Answers), 0.5);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), "the answers' read is not the list");
+            Assert.That(a.ShowBoard || a.HoldInput || a.TapScan != 0, Is.False);
+            a = flow.Tick(List(2), 0.55);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            Assert.That(a.ShowBoard && a.HoldInput, Is.True);
+            Assert.That(flow.LockStep.RowOf(22), Is.EqualTo(2));
+
+            var stuck = new NavMapBoardFlow();
+            stuck.Tick(List(2), 0);
+            stuck.Choose(22);
+            stuck.Tick(List(2), 0.02);
+            stuck.Tick(new BoardFacts(true, true, true, default), 0.3);
+            stuck.Tick(Lag(Answers), 0.5);
+            stuck.Tick(Lag(Answers), 0.5 + NavMapBoardFlow.AskWaitSeconds + 0.1);
+            Assert.That(stuck.Phase, Is.EqualTo(BoardPhase.Off), "the list's read never came back: Off, not stuck");
+        }
+
+        [Test]
+        public void AQuestionReadNeverConfirms()
+        {
+            // On the answers' read, row 0 names the list's first destination (19): that is the question's cursor, so a
+            // pick of 19 must not Confirm on it, only on the list's own row 0.
+            var flow = new NavMapBoardFlow();
+            int row = 3;
+            double t = 0;
+            flow.Tick(List(row), t);
+            Assert.That(flow.Choose(19), Is.True);
+            for (int f = 0; f < 30; f++)
+            {
+                var a = flow.Tick(Lag(Answers), t += 1.0 / 60.0);
+                Assert.That(a.TapScan, Is.Not.EqualTo(NavMapBoardFlow.ConfirmScan), "frame " + f);
+                Assert.That(a.TapScan, Is.EqualTo(0), "no taps on a read that is not the list's");
+            }
+            DriveTo(flow, ref row, ref t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            Assert.That(row, Is.EqualTo(0), "Confirm on the list's own row 0");
+        }
+
+        [Test]
+        public void AStrayReadBeforeTheListDoesNotBecomeIt()
+        {
+            // Before the list (the NavMap's main buttons) the cursor variables may read as a list of another length; that
+            // read must not become the list the board drives: the list's own read, Off or on the board, starts it afresh.
+            var flow = new NavMapBoardFlow();
+            flow.Tick(new BoardFacts(true, false, false, new NavMapRead(true, 1, 2, 5)), 0);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Off));
+            int row = 0;
+            double t = 0.1;
+            flow.Tick(List(row), t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            Assert.That(flow.Choose(92), Is.True);
+            DriveTo(flow, ref row, ref t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks));
+            Assert.That(row, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void ABoardThatTookAStrayReadLearnsTheList()
+        {
+            // The board took the list on a read that was not the list's (the answers, layer 29 not yet seen): on the board,
+            // with no pick in flight, the list's own read of another length starts the list afresh, so picks still work.
+            var flow = new NavMapBoardFlow();
+            flow.Tick(Lag(Answers), 0);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            int row = 0;
+            double t = 0.1;
+            flow.Tick(List(row), t);
+            Assert.That(flow.Choose(92), Is.True);
+            DriveTo(flow, ref row, ref t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), flow.LastRefusal);
+            Assert.That(row, Is.EqualTo(4));
+        }
+
         [Test]
         public void ChooseIsRefusedOffTheBoard()
         {
