@@ -3496,6 +3496,14 @@ hitch on the room change and fades out after about 3 s. Leave the desert: the ne
 Check both looks (F7). The art is the Sprint design (shipped when no pick came by 17:10); the cactuar gallery still
 takes a pick, and swapping to Mochi or Dash is one line.
 
+### 500. B553 auto-run-after-battle: Auto-run Until goes on after a won battle
+Build: the first build with B553. F4 on in a field with random battles, open the Auto-run Until window and press
+Start. Before the first Start the State line reads plain "Stopped". Win a battle: with "Skip battle results in auto
+battle" on, the circle picks up again after the results; with it off, the line reads "Paused…" while the page is up and
+the run goes on after Confirm. Esc, F4 off or a room change ends it, and the toast names the mod and the reason (for
+example "Smarter Autobattle: auto-run: menu"). Worth trying: a lost battle, an escape, and a chest's gear exchange
+(none were run live).
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
