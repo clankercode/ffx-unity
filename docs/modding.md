@@ -2944,8 +2944,9 @@ impossible.
 A battle **pauses** a run (the ring is kept; steering resumes after it), and the battle results page — the battle's
 tail, whose pages are message windows — **pauses** it the same way, whatever the results-skip setting (skipped or
 waited-for): it never ends the run as a cutscene, and the driver's stick stays still through it. A run a host or
-driver end stops is never silent: the mod gets a toast (`"<mod name>: auto-run stopped (<why>)"`) and the log names
-the reason (`ffx auto-run: ended (<why>) for <mod id>`); a plain Stop press needs no toast. Each pause, each change
+driver end stops is never silent: the mod gets a toast (`"<mod name>: auto-run: <why>"`, one row of the pickup
+feed: the reason whole, the name what gives when the row is short) and the log names the reason
+(`ffx auto-run: ended (<why>) for <mod id>`); a plain Stop press needs no toast. Each pause, each change
 of what holds the run and each resume is logged too (`ffx auto-run: paused (<battle|results|no player control>)`,
 `still paused (…)`, `resumed`). Losing player control also pauses it — a
 trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for

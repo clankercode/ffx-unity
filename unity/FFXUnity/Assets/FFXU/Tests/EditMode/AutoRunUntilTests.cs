@@ -373,7 +373,11 @@ ffxu.on('loop_changed', function(on, why) ffxu.log('ev:' .. tostring(on) .. ':' 
             Assert.That(host.LoopActive, Is.False, "the long lost control ends the run");
             var (_, status) = ItemText(w, "ar-status");
             Assert.That(status, Does.Contain("no player control"), "the window names the reason: " + status);
-            Assert.That(_services.Toasts.Exists(t => t.Contains("Auto-run Until") && t.Contains("no player control")), Is.True,
+            // Review: the toast is the host's own form (the mod's name, then "auto-run: <why>") and the reason
+            // comes out whole. The review's first wording, "auto-run stopped (<why>)", was wider than the pickup
+            // feed's row leaves beside a name, and the feed cut the reason itself off: "auto-run stopped (no…".
+            Assert.That(_services.Toasts.Exists(t => t.StartsWith("Smarter", StringComparison.Ordinal)
+                && t.EndsWith("auto-run: no player control", StringComparison.Ordinal)), Is.True,
                 "a toast names the reason too: " + string.Join("|", _services.Toasts));
         }
 
@@ -902,8 +906,8 @@ ffxu.loop.stop()
         [Test]
         public void EndToastNamesTheModAndIsBuiltOnlyAtTheEnd()
         {
-            // The host is every mod's: its toast names the mod whose loop ended ("<mod>: auto-run stopped
-            // (<why>)"), not one bundled mod's window. And nothing is built while the run runs or pauses.
+            // The host is every mod's: its toast names the mod whose loop ended ("<mod>: auto-run: <why>"),
+            // not one bundled mod's window. And nothing is built while the run runs or pauses.
             SeedRegion(0, 0);
             _state.Update = 100;
             var host = CreateHost();
@@ -936,9 +940,60 @@ ffxu.loop.stop()
             host.PollLoop();
             Assert.That(host.LoopActive, Is.False);
             Assert.That(_services.Toasts, Has.Count.EqualTo(1), string.Join("|", _services.Toasts));
-            Assert.That(_services.Toasts[0], Does.StartWith("Smarter Autobattle"), "the toast names the mod: " + _services.Toasts[0]);
-            Assert.That(_services.Toasts[0], Does.Contain("auto-run stopped (menu)"), "and the reason: " + _services.Toasts[0]);
-            Assert.That(_services.Toasts[0], Does.Not.Contain("Auto-run Until"), "not one mod's window title");
+            Assert.That(_services.Toasts[0], Is.EqualTo("Smarter Autobattle: auto-run: menu"),
+                "the toast names the mod and the reason, both whole while the row has room: " + _services.Toasts[0]);
+        }
+
+        [Test]
+        public void EveryEndReasonReachesTheToastWhole()
+        {
+            // Review: the pickup feed shows a toast on one row (376 px as the host measures it) and cuts what is
+            // too wide (ModHost.FitToast: what matters more than who). The review's first host wording,
+            // "auto-run stopped (<why>)", was wider than the row leaves beside a mod's name for five of the eight
+            // reasons, and the reason was what got cut ("Smarter Autobattle: auto-run stopped (no…"): an end
+            // that does not say why. The toast says "auto-run: <why>": every reason but the driver's longest
+            // comes out whole, and the mod's name is what gives when the row is short.
+            SeedRegion(0, 0);
+            _state.Update = 100;
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            var w = FindWindow(m, "autorun");
+
+            string ToastOf(Action end)
+            {
+                _services.Toasts.Clear();
+                host.Click(w, FindItem(w, "ar-toggle"));
+                Assert.That(host.LoopActive, Is.True, "the run starts");
+                end();
+                Assert.That(host.LoopActive, Is.False, "the run ends");
+                host.PollLoop(); // the loop_changed echo lands, as it does in the game
+                Assert.That(_services.Toasts, Has.Count.EqualTo(1), string.Join("|", _services.Toasts));
+                return _services.Toasts[0];
+            }
+
+            // The driver's ends
+            Assert.That(ToastOf(() => host.LoopDriverStopped("player took over")), Does.EndWith("auto-run: player took over"));
+            Assert.That(ToastOf(() => host.LoopDriverStopped("stuck")), Is.EqualTo("Smarter Autobattle: auto-run: stuck"));
+            Assert.That(ToastOf(() => host.LoopDriverStopped("no safe loop here")), Does.EndWith("auto-run: no safe loop here"));
+            // The one reason too wide for the row beside any name: the feed cuts it, marked with its ellipsis.
+            // The window's line and the log say it whole.
+            string long_ = ToastOf(() => host.LoopDriverStopped("no path around the circle"));
+            Assert.That(long_, Does.Contain("auto-run: no path").And.Contain("…"), long_);
+            // The host's ends
+            Assert.That(ToastOf(() => host.LoopRoomChanged()), Is.EqualTo("Smarter Autobattle: auto-run: room change"));
+            string lost = ToastOf(() =>
+            {
+                _state.Control = false;
+                host.PollLoop(); // arms the grace
+                _state.Update += 2000; // well past the 900-update grace
+                host.PollLoop();
+                _state.Control = true;
+            });
+            Assert.That(lost, Does.EndWith("auto-run: no player control"));
+            string scene = ToastOf(() => { _state.Scripted = true; host.PollLoop(); _state.Scripted = false; });
+            Assert.That(scene, Is.EqualTo("Smarter Autobattle: auto-run: cutscene"));
+            // Last: a menu closes the window, and nothing starts after it.
+            Assert.That(ToastOf(() => { _state.Menu = true; host.PollLoop(); }), Is.EqualTo("Smarter Autobattle: auto-run: menu"));
         }
 
         [Test]

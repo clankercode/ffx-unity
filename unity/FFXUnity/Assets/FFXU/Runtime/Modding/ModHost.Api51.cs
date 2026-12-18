@@ -119,11 +119,15 @@ namespace FFXU.Modding
             // follows from the loop_changed event). A plain Stop press needs no toast (the status says
             // so); every host- or driver-ended run gets one. Review: the host is every mod's, so the
             // toast is the host's own form (AnswerToast: the mod's name, then what happened, cut to the
-            // feed's one row), not one bundled mod's window title.
+            // feed's one row), not one bundled mod's window title. The row is one line, and what is too
+            // wide for it is cut (FitToast: what matters more than who), so what it says is as short as
+            // it can be and still say it: "auto-run: <why>". "auto-run stopped (<why>)" was wider than
+            // the row leaves beside a mod's name for five of the eight reasons, and the reason was what
+            // got cut ("auto-run stopped (no…"): an end that did not say why.
             if (!string.Equals(why, "stopped", StringComparison.Ordinal))
             {
                 var m = Find(owner);
-                if (m != null) AnswerToast(m, true, $"auto-run stopped ({why})", null);
+                if (m != null) AnswerToast(m, true, $"auto-run: {why}", null);
                 Debug.Log($"ffx auto-run: ended ({why}) for {owner}");
             }
         }
