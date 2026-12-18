@@ -15,6 +15,9 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>The board's margin around the land grid (stage units) and the paper board's thickness.</summary>
         public const float Margin = 3f, BoardDepth = 1.6f;
         public const float PinHeight = 3.1f, PinHead = 0.5f;
+        /// <summary>Pins whose shadows the look shaders draw: their <c>_AirshipPinFoot/_AirshipPinHead[12]</c> arrays (the
+        /// world has 9 places; stage 1's 8 slots left the ninth pin without a shadow).</summary>
+        public const int MaxPins = 12;
 
         public readonly LookDesign Design;
         public readonly LookField Field;
@@ -22,16 +25,32 @@ namespace FFXU.Runtime.AirshipMapLooks
         public readonly LookPlace[] Places;
         public readonly GameObject Root;
         private readonly int _layer;
+        private readonly float[] _ground;
         private Texture2D? _fieldTex;
         private readonly List<UnityEngine.Object> _owned = new List<UnityEngine.Object>();
         private readonly List<Material> _pinHeads = new List<Material>();
         private readonly List<Transform> _pins = new List<Transform>();
-        private readonly Vector4[] _pinFoot = new Vector4[8], _pinHead = new Vector4[8];
+        private readonly Vector4[] _pinFoot = new Vector4[MaxPins], _pinHead = new Vector4[MaxPins];
         private readonly Vector4[] _cardInfo = new Vector4[16], _cardColour = new Vector4[16];
         private bool _disposed;
 
         /// <summary>The paper look's pins: they ease with the labels (<see cref="PosePins"/>).</summary>
         public bool HasPins => _pins.Count > 0;
+        public int PinCount => _pins.Count;
+
+        /// <summary>The top of the diorama's ground (card, sheet) at a board point, in the root's space.</summary>
+        public float GroundAt(Vector2 uv) => Sample(_ground, Field.N, uv);
+
+        /// <summary>Place <paramref name="i"/>'s label anchor in world space: its pin's head, else its spot on the ground.</summary>
+        public Vector3 AnchorWorld(int i)
+        {
+            if ((uint)i >= (uint)Places.Length) return Root.transform.position;
+            return i < _pins.Count ? Places[i].Anchor : Root.transform.TransformPoint(Places[i].Ground);
+        }
+
+        /// <summary>Pin <paramref name="i"/>'s needle point at <paramref name="along"/> of its height (world space), or null.</summary>
+        public Vector3? PinPoint(int i, float along)
+            => (uint)i < (uint)_pins.Count ? _pins[i].TransformPoint(new Vector3(0f, PinHeight * along, 0f)) : (Vector3?)null;
 
         public LookDiorama(LookDesign design, LookField field, IList<LookPlace> places, Transform parent, int layer)
         {
@@ -40,12 +59,12 @@ namespace FFXU.Runtime.AirshipMapLooks
             _layer = layer;
             Root = new GameObject("FFXU airship look " + design.Id) { layer = layer, hideFlags = HideFlags.DontSave };
             Root.transform.SetParent(parent, false);
-            var ground = design.Terrain == LookTerrain.Cards ? BuildCards(design, field) : BuildSheet(design, field);
+            _ground = design.Terrain == LookTerrain.Cards ? BuildCards(design, field) : BuildSheet(design, field);
             Places = new LookPlace[places.Count];
             for (int i = 0; i < places.Count; i++)
             {
                 var p = places[i];
-                float y = Sample(ground, field.N, p.Uv);
+                float y = Sample(_ground, field.N, p.Uv);
                 p.Ground = LookField.Stage(p.Uv.x, p.Uv.y, y);
                 p.Anchor = p.Ground;
                 p.State = 0;
@@ -111,7 +130,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             Shader.SetGlobalVectorArray(IdPinHead, _pinHead);
         }
 
-        private Material Make(string shader)
+        internal Material Make(string shader)
         {
             var s = Resources.Load<Shader>(shader);
             if (s == null) throw new InvalidOperationException("look shader " + shader + " is missing");
@@ -121,7 +140,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             return m;
         }
 
-        private GameObject Add(string name, Mesh mesh, Material material)
+        internal GameObject Add(string name, Mesh mesh, Material material)
         {
             _owned.Add(mesh);
             return Piece(name, mesh, material);
@@ -310,7 +329,8 @@ namespace FFXU.Runtime.AirshipMapLooks
             CastPinShadows();
         }
 
-        private void CastPinShadows()
+        /// <summary>Hands the pins' feet and heads to the card shader's pin shadows (after any <see cref="PosePin"/>).</summary>
+        public void CastPinShadows()
         {
             for (int i = 0; i < _pins.Count; i++)
             {
@@ -323,15 +343,20 @@ namespace FFXU.Runtime.AirshipMapLooks
             Shader.SetGlobalVectorArray(IdPinHead, _pinHead);
         }
 
-        private void PosePin(int i, LookLabelLook look)
+        /// <summary>Poses one pin from an eased look: its head swells a touch and takes the state's colour. A place not yet
+        /// found (<paramref name="locked"/> 1) keeps a smaller head the board's own grey: set, but nothing to pick.</summary>
+        public void PosePin(int i, LookLabelLook look, float locked = 0f)
         {
+            if ((uint)i >= (uint)_pins.Count) return;
             var pin = _pins[i];
             // the pin stays set in the board; its head swells a touch and takes the state's colour
             var head = pin.GetChild(1);
-            float swell = 1f + 0.10f * Mathf.Clamp01(look.Deco) + 0.08f * look.Sel;
+            locked = Mathf.Clamp01(locked);
+            float swell = (1f + 0.10f * Mathf.Clamp01(look.Deco) + 0.08f * look.Sel) * (1f - 0.22f * locked);
             head.localScale = new Vector3(swell, swell, swell);
             var c = Color.Lerp(Design.Accent2, Color.Lerp(Design.Accent2, Design.Paper, 0.3f), Mathf.Clamp01(look.Deco) * (1f - Mathf.Clamp01(look.Sel)));
             c = Color.Lerp(c, Design.Accent, Mathf.Clamp01(look.Sel));
+            c = Color.Lerp(c, Color.Lerp(Design.Clear, Design.Ink, 0.25f), locked);
             _pinHeads[i].SetVector(IdColour, Lin(c));
             Places[i].Anchor = pin.TransformPoint(new Vector3(0f, PinHeight - PinHead * 1.6f, 0f));
         }
