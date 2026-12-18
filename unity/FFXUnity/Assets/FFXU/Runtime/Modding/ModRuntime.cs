@@ -9,6 +9,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
+using Media = FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
@@ -2351,7 +2352,10 @@ namespace FFXU.Modding
             if (GameHost.Instance?.Game is not { } game || Ui.Instance is not { } ui) return "the game is not running";
             if (!UserSettings.Current.AnywhereSaves) return "Save anywhere is off";
             if (ui.SaveBusy) return "a save or load is already in progress";
-            string reason = Runtime.Saves.SaveRules.SaveReason(game.SaveAvailability);
+            // lane B546 review: the same movie test as F6 (Ui.MovieOnScreen): a mod must not save under a movie's picture
+            string reason = Runtime.Saves.SaveRules.SaveReason(game.SaveAvailability,
+                Media.MovieView.Instance is { PictureVisible: true });
+
             if (reason.Length != 0) return reason;
             ui.SaveHere(game);
             return null;
