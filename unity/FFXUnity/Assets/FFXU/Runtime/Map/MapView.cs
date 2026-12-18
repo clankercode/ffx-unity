@@ -818,6 +818,7 @@ namespace FFXU.Runtime.RoomMap
             if (painted > 0 && _renderer != null)
             {
                 _fogRevealedBits += painted;
+                if (_fogWalkableBuilt && _fogWalkableTotal > 0) _fogWalkableRevealed = MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask);
                 _renderer.SetFog(MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled), Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ,
                     _fogCellSize, _fogBitmap, true, Time.realtimeSinceStartupAsDouble, snap: true);
                 FogUiRevision++;

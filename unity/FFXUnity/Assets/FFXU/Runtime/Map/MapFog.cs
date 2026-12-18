@@ -27,6 +27,10 @@ namespace FFXU.Runtime.RoomMap
         public const float MistDensity = .028f;
         /// <summary>Lane B539: the least mist an unexplored surface carries, whatever its height. HLSL twin: MAP_FOG_MIST_FLOOR.</summary>
         public const float MistFloor = .30f;
+        /// <summary>Lane B539 review: the most of the mist that may lie over fully explored ground (a curtain of
+        /// unexplored mist in front of it), so explored ground always keeps over half its presence.
+        /// HLSL twin: MAP_FOG_MIST_REVEALED_CAP.</summary>
+        public const float MistRevealedCap = .80f;
         /// <summary>Lane B539: the shallowest sight line the mist path uses (sine of the elevation), so a grazing view's
         /// path stays finite. HLSL twin: the .14 in MapFogMist.</summary>
         public const float MistMinSine = .14f;
@@ -56,6 +60,7 @@ namespace FFXU.Runtime.RoomMap
             float rise = Mathf.Clamp(MistHeight - Mathf.Max(heightAboveFloor, 0f), 0f, MistHeight);
             float path = rise / sinE;
             float mist = 1f - Mathf.Exp(-MistDensity * path * Mathf.Clamp01(hiddenAlongRay));
+            mist *= Mathf.Lerp(1f, MistRevealedCap, Mathf.Clamp01(fogVis));
             return Mathf.Clamp01(Mathf.Max(mist, MistFloor * (1f - Mathf.Clamp01(fogVis))));
         }
 

@@ -68,10 +68,12 @@ Shader "Hidden/FFXU/Map/Slab"
                 }
                 #ifdef FFXU_MAP_FOG
                 col = lerp(MapFogReliefTone(n), col, fogVis);
-                float mist = MapFogMist(i.world, MapField(i.world).y, fogVis);
+                float floorY = MapField(i.world).y;
+                float mist = MapFogMist(i.world, floorY, fogVis);
                 col = lerp(col, MapFogMistTone(i.world), mist);
-                col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (_Side < .5 ? 1 : shown));
-                shown *= MapFogShapePresence(fogVis) * (1 - .55 * mist);
+                col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (_Side < .5 ? 1 : shown)
+                    * MapFogFrontierGround(i.world.y - floorY));
+                shown *= MapFogShapePresence(fogVis) * (_MapFogCensus > .5 ? 1 : 1 - .55 * mist);
                 #endif
                 Targets o;
                 o.colour = float4(MapLinear(col), 1);

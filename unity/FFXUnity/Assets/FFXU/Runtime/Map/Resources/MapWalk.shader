@@ -80,10 +80,9 @@ Shader "Hidden/FFXU/Map/Walk"
                 float behind = step(aux.z * 1.03 + 3, i.pixel.y);
                 c.a *= lerp(1, _Width.z, behind);
                 #ifdef FFXU_MAP_FOG
-                // lane B501: where the fog volume stands in front of this floor/rim/gate pixel, it must not
-                // ghost through the wall — the aux w = negative mist strength marks fog, and its depth (aux z) covers this pixel
-                if (aux.w < -.5 && aux.z * 1.03 + 3 < i.pixel.y) discard;
-                c.a *= fogVis;
+                // lane B539: the grid, rim and gates show only on explored ground, and sit under the same mist
+                // curtain as the surface they lie on (B501's fog-volume occlusion is gone with the volume)
+                c.a *= fogVis * (1 - .55 * MapFogMist(i.world, MapField(i.world).y, fogVis));
                 #endif
                 c.rgb = MapLinear(c.rgb);
                 return c;
