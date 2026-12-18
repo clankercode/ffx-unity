@@ -259,6 +259,10 @@ screen or the name entry is up. Windows sit over the HUD and under every FFXU sc
 something to click in it (a button, a list with `on_select`, a tab) draws over the battle HUD too, still under Scan and
 every FFXU screen; one without (a counter, a bar) stays under the game's UI there, and out of battle every window does.
 One that sets `avoid_hud = true` has said the HUD comes first: it stays under the battle HUD too, buttons or not.
+The same holds where the player drags it: dragged onto the party panel, it is moved clear of it, whole, since it fits
+above it. And it is never taller than the room a bottom HUD panel leaves above it: at 720 px a long one is capped to
+the room above the party panel, and its body and its lists scroll inside that (B464's follow-up h). A window with no
+such room under it is whole again, and so is a list that fits again after one that did not (it had stood at 80 px).
 A window with a button, a list or `on_key` takes the mouse where it is drawn: a click on it never walks the party
 (click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
