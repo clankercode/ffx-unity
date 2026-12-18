@@ -25,7 +25,7 @@ namespace FFXU.Tests.EditMode
             var errors = new List<string>();
             var list = FloraHeroes.ParsePlacements(
                 "# a comment\n\nmaca03 wall-seep maca03-wall-seep 66 42 -520 0 90 0 1.5 ice texscale=6 tint=1.2 rim=0.5 clear=0.5 " +
-                "glint=2 pale=0.5 core=0 # tail\n",
+                "glint=2 pale=0.5 core=0 ice=0.25 # tail\n",
                 errors);
             Assert.That(errors, Is.Empty);
             Assert.That(list.Count, Is.EqualTo(1));
@@ -44,10 +44,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Glint, Is.EqualTo(2f));
             Assert.That(p.Pale, Is.EqualTo(.5f));
             Assert.That(p.Core, Is.EqualTo(0f));
+            Assert.That(p.Ice, Is.EqualTo(.25f));
             Assert.That(p.Line, Is.EqualTo(3));
             // the look keys a line leaves out keep the shader's own defaults
             var bare = FloraHeroes.ParsePlacements("maca05 a b 0 0 0 0 0 0 1 ice\n", errors)[0];
-            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Core, bare.Tint }, Is.All.EqualTo(1f));
+            Assert.That(new[] { bare.Rim, bare.Glint, bare.Pale, bare.Core, bare.Ice, bare.Tint }, Is.All.EqualTo(1f));
             // the matrix scales by metres: a mesh metre is 10 scene units, times the placement's own scale
             var m = p.ToWorld;
             Assert.That(m.MultiplyPoint3x4(Vector3.zero), Is.EqualTo(p.Position));
@@ -65,7 +66,7 @@ namespace FFXU.Tests.EditMode
                 "maca03 zero mesh 1 2 3 0 0 0 0 ice",                        // scale 0
                 "maca03 key mesh 1 2 3 0 0 0 1 ice glow=2",                  // unknown key
                 "maca03 bare mesh 1 2 3 0 0 0 1 ice texscale",               // not key=number
-                "MACA05 good mesh 1 2 3 0 0 0 1 Crystal texscale=0.01 tint=9 rim=-1 clear=-3 glint=9 pale=-1 core=3"), errors);
+                "MACA05 good mesh 1 2 3 0 0 0 1 Crystal texscale=0.01 tint=9 rim=-1 clear=-3 glint=9 pale=-1 core=3 ice=-2"), errors);
             Assert.That(errors.Count, Is.EqualTo(6), string.Join("; ", errors));
             Assert.That(list.Count, Is.EqualTo(1));
             var p = list[0];
@@ -78,6 +79,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(p.Glint, Is.EqualTo(4f), "glint is clamped");
             Assert.That(p.Pale, Is.EqualTo(0f), "pale is clamped");
             Assert.That(p.Core, Is.EqualTo(1f), "core is a share");
+            Assert.That(p.Ice, Is.EqualTo(0f), "ice is a share");
         }
 
         [Test]
