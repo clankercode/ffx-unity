@@ -516,10 +516,6 @@ function sab_test_decide(key)
   if app.editor then app.editor:refresh_flow() end
 end
 
--- A resume of a decision ends once it has run this long (os.clock), before the chart and the panel are shown:
--- they are the next resume's. A profile whose rules are decided before that is still decided in the first.
-local DECIDE_SECONDS = 0.0012
-
 -- Decides the open turn and submits it, or only shows what it would do (paused, and no Step pressed for this
 -- turn: the turn stays held). app:release_later starts it in a task: the walk through the rules yields every
 -- Rules.DECIDE_A_SLICE rules, so no one call of it grows with a profile, and none is near an event's budget.
@@ -540,12 +536,8 @@ function app:release_turn(turn_seq, actor, sliced)
     return done()
   end
   self.logger:observe_enemies(ab, ffxu.state.enemies)
-  local t0 = os.clock()
-  local cut = false -- the walk was cut: its last slice ran in this resume, and the chart is the next resume's
   local function pause()
     ffxu.yield()
-    t0 = os.clock()
-    cut = true
     return self.held_turn_seq == turn_seq -- false: the turn went meanwhile (the battle ended, F4 went off)
   end
   local function held_back()
@@ -557,14 +549,16 @@ function app:release_turn(turn_seq, actor, sliced)
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
     preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's
-  -- The chart and the pick are their own resume when the walk was cut, or ran long. (A 119-rule profile's last
-  -- slice with the chart and the pick on top of it was 18,000 steps: most of an event's free step count.)
-  -- A cut walk (or a slow last slice) ends this resume here: the submit, the log line and the panel
-  -- refresh are the next resume's own work, so no resume carries the walk and the tail together (lane
-  -- B523: on a loaded machine the tail alone took a task over its 4 ms budget and stopped the mod).
-  -- pause() yields, so on the next resume this task re-runs release_turn from the top and re-decides:
-  -- cheap, because the walk reuses the compiled terms and the gathered facts are the same turn's.
-  if sliced and (cut or os.clock() - t0 >= DECIDE_SECONDS) and not pause() then return done() end
+  -- In a task the walk and the tail (the submit, the log line and the panel) are two resumes, always, so no
+  -- resume carries both: a 119-rule profile's last slice with them on top of it was 18,000 steps, most of an
+  -- event's free step count, and on a loaded machine the tail alone took a task over its 4 ms budget and
+  -- stopped the mod (lane B523). The split first held only when the walk had been cut or had run long, so a
+  -- walk that ended in its first slice — a rule among the first Rules.DECIDE_A_SLICE matched, as the default
+  -- profile's auto-revive does on any turn with a member KO'd — still ran the tail on top of itself: one
+  -- resume of about 21,000 steps on an 8-enemy, 41-command turn, past the host's free step count, where
+  -- a loaded machine can stop the mod for its time (lane B523 review). pause() yields, and the task comes back
+  -- to this line with the decision made: nothing of the walk runs again.
+  if sliced and not pause() then return done() end
   -- Held: paused, and no Step pressed for this turn. Asked again after the walk, so a Pause pressed while a long
   -- profile was being walked holds the turn too.
   if held_back() then
@@ -634,12 +628,18 @@ function app:release_turn(turn_seq, actor, sliced)
         is_steal = is_steal,
       })
     end
-    -- Draw the panel here, in the turn's own resume (refresh_panel_now): one window rebuild is a few hundred
-    -- steps, and the panel must show this turn's action before the next frame reads it (B523).
-    self:refresh_panel_now()
   end
   -- not ok: both submits were refused; the turn stays where it is (held), for a Step or a Resume to try again
   done()
+  if ok then
+    -- The panel is its own resume when this is a task: the next frame's (lane B523 review). Drawn on top of the
+    -- submit, that resume was 21,000 steps on an 8-enemy, 41-command turn (the window's whole spec is charged
+    -- to the mod), past the host's free step count; after a cut walk the same tail alone was 7,450. The deciding
+    -- state ends above, before the yield, so a Step or a Pause in the frame between sees the turn as taken.
+    -- Without a task it is drawn here, in the turn's own call, as before.
+    if sliced then ffxu.yield() end
+    self:refresh_panel_now()
+  end
 end
 
 -- Hands the open turn to a task that decides it (app:release_turn). What a turn's own event, Resume and Step
