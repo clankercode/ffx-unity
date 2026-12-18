@@ -71,8 +71,17 @@ namespace FFXU.Runtime.AirshipMap
             if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
         }
 
-        /// <summary>One frame's facts from the snapshot and the reader (pure: the tests feed it snapshots).</summary>
-        internal static BoardFacts FactsOf(Snapshot? s, Func<NavMapRead>? reader)
+        /// <summary>
+        /// The input takes an Up/Down tap now: neither key has a synthetic tap queued, held, in its release gap or
+        /// wall-timed (<see cref="GameInput.IsScanTapBusy(int, double)"/>), so TapUpdatesIfIdle would queue it. One tap in
+        /// flight at a time, whichever way it went (live-chain-8: taps asked for while the last was held were refused).
+        /// </summary>
+        internal static bool KeysFree(GameInput input, double now) =>
+            !input.IsScanTapBusy(NavMapLockStep.UpScan, now) && !input.IsScanTapBusy(NavMapLockStep.DownScan, now);
+
+        /// <summary>One frame's facts from the snapshot, the reader and the input's Up/Down state (pure: the tests feed
+        /// them).</summary>
+        internal static BoardFacts FactsOf(Snapshot? s, Func<NavMapRead>? reader, bool keysFree = true)
         {
             if (s == null || s.World.Map != AirshipMapData.NavMapRoom || s.World.MapChange || s.World.SceneLoading)
                 return default;
@@ -82,7 +91,7 @@ namespace FFXU.Runtime.AirshipMap
             // While the game asks, the script's cursor variables hold its two answers (row 0..1), not the list: that read
             // would name the list's first row and make the lock-step forget every row it learned. No read then.
             NavMapRead read = reader != null && !ask ? reader() : default;
-            return new BoardFacts(true, list, ask, read);
+            return new BoardFacts(true, list, ask, read, keysFree);
         }
 
         internal static bool LayerShown(Snapshot s, int id)
@@ -96,8 +105,9 @@ namespace FFXU.Runtime.AirshipMap
         private void Update()
         {
             if (GameHost.Instance is not { Started: true } host) return;
-            BoardFacts facts = FactsOf(host.View.Current, NavMapReader);
-            BoardAction a = _flow.Tick(facts, Time.realtimeSinceStartupAsDouble);
+            double now = Time.realtimeSinceStartupAsDouble;
+            BoardFacts facts = FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now));
+            BoardAction a = _flow.Tick(facts, now);
 
             var view = AirshipMapView.Instance;
             if (a.ShowBoard && view != null && !view.IsOpen)
@@ -114,6 +124,8 @@ namespace FFXU.Runtime.AirshipMap
             }
 
             Hold(a.HoldInput);
+            // The flow asks for an Up/Down tap only when KeysFree said the input takes it, so this queues it (a refusal
+            // now would mean the keys turned busy within the frame: the lock-step's retap window covers that).
             if (a.TapScan == NavMapLockStep.UpScan || a.TapScan == NavMapLockStep.DownScan)
                 host.TapUpdatesIfIdle(a.TapScan, 2, quiet: true); // one walk of the cursor sounds once (B476)
             else if (a.TapScan != 0)

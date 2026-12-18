@@ -125,8 +125,12 @@ namespace FFXU.Runtime.AirshipMap
         /// <summary>
         /// The state for <paramref name="targetDest"/> after <see cref="Observe"/> of the same read, and the scan
         /// code to tap now (0 for none). Call once per frame; send the tap only when it is not 0.
+        /// <paramref name="keysFree"/> says the input takes an Up/Down tap now (no tap of either queued, held or in its
+        /// release gap): while it is false no tap is asked for and no retap wait starts, so the next row's tap goes
+        /// the frame the keys are free (live-chain-8: a tap asked for while the last was still held was refused, and the
+        /// retap wait made every row cost <see cref="RetapSeconds"/>).
         /// </summary>
-        public NavMapStepState Step(in NavMapRead read, int targetDest, double now, out int tapScan)
+        public NavMapStepState Step(in NavMapRead read, int targetDest, double now, out int tapScan, bool keysFree = true)
         {
             tapScan = 0;
             if (!read.Active || targetDest <= 0 || read.LastRow < 0) return NavMapStepState.Idle;
@@ -140,6 +144,8 @@ namespace FFXU.Runtime.AirshipMap
 
             // One tap in flight at a time: wait for the cursor to leave the row it was sent from.
             if (_pendingFromRow == read.Row && now - _pendingAt < RetapSeconds) return NavMapStepState.Moving;
+            // The input would refuse a tap now: ask for none, so no retap wait starts for a tap that never went.
+            if (!keysFree) return NavMapStepState.Moving;
 
             int dir;
             if (targetRow >= 0) dir = targetRow > read.Row ? 1 : -1;

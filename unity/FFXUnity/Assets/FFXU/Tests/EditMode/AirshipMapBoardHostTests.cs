@@ -178,6 +178,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheArrowKeysAreFreeOnlyWithNoTapOfEitherInFlight()
+        {
+            // live-chain-8: a tap asked for while the last one was still held or in its release gap was refused by
+            // TapUpdatesIfIdle, and the lock-step then waited a retap window per row. The board's facts say when the input
+            // takes an Up/Down tap: neither key queued, held or releasing (one tap in flight, whichever way it went).
+            const int Up = NavMapLockStep.UpScan, Down = NavMapLockStep.DownScan;
+            foreach (int scan in new[] { Down, Up })
+            {
+                var input = new FFXU.Runtime.GameInput();
+                Assert.That(AirshipMapBoardHost.KeysFree(input, 1.0), Is.True, "nothing in flight");
+                Assert.That(input.TapUpdatesIfIdle(scan, 2, quiet: true, now: 1.0), Is.True);
+                Assert.That(AirshipMapBoardHost.KeysFree(input, 1.0), Is.False, "queued: " + scan);
+                input.StepPacedTap(scan, 10, 1.02, focused: true, paused: false);
+                Assert.That(AirshipMapBoardHost.KeysFree(input, 1.02), Is.False, "held: " + scan);
+                input.StepPacedTap(scan, 12, 1.08, focused: true, paused: false);
+                Assert.That(AirshipMapBoardHost.KeysFree(input, 1.08), Is.False, "released, in its gap: " + scan);
+                input.StepPacedTap(scan, 14, 1.15, focused: true, paused: false);
+                Assert.That(AirshipMapBoardHost.KeysFree(input, 1.15), Is.True, "the gap is over: " + scan);
+            }
+            var s = Room(AirshipMapData.NavMapRoom, 11);
+            Assert.That(AirshipMapBoardHost.FactsOf(s, Live, keysFree: false).KeysFree, Is.False, "the facts carry it");
+            Assert.That(AirshipMapBoardHost.FactsOf(s, Live, keysFree: true).KeysFree, Is.True);
+        }
+
+        [Test]
         public void TheProbeReadsTheArrowCardNotTheFirstActor()
         {
             var s = Room(AirshipMapData.NavMapRoom, 11);

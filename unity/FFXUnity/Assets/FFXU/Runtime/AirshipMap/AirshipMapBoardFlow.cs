@@ -25,10 +25,15 @@ namespace FFXU.Runtime.AirshipMap
     {
         public readonly bool OnNavMap, ListShown, AskShown;
         public readonly NavMapRead Read;
+        /// <summary>
+        /// The input takes an Up/Down tap now: neither key has a tap queued, held or in its release gap
+        /// (<see cref="AirshipMapBoardHost.KeysFree"/>). A tap asked for while one is in flight would be refused.
+        /// </summary>
+        public readonly bool KeysFree;
 
-        public BoardFacts(bool onNavMap, bool listShown, bool askShown, NavMapRead read)
+        public BoardFacts(bool onNavMap, bool listShown, bool askShown, NavMapRead read, bool keysFree = true)
         {
-            OnNavMap = onNavMap; ListShown = listShown; AskShown = askShown; Read = read;
+            OnNavMap = onNavMap; ListShown = listShown; AskShown = askShown; Read = read; KeysFree = keysFree;
         }
     }
 
@@ -59,8 +64,22 @@ namespace FFXU.Runtime.AirshipMap
         public const int CancelScan = 0x2d;
         /// <summary>The game's question must show this soon after Confirm, else the tap was lost: back to the board.</summary>
         public const double AskWaitSeconds = 2.5;
-        /// <summary>Driving gives up (back to the board) when the cursor has not reached the row by then.</summary>
-        public const double DriveLimitSeconds = 8.0;
+        /// <summary>
+        /// Driving gives up (back to the board) when the list's cursor has not moved for this long: the game took its
+        /// input away or dropped every tap. Not a limit on the whole drive: a long list on a slow game takes as long as
+        /// it takes while the cursor keeps moving (live-chain-8: a fixed 8 s limit gave up on row 14 of 23).
+        /// </summary>
+        public const double DriveStallSeconds = 3.0;
+        /// <summary>The longest a drive can take while the cursor moves, for the self-test's wait: every row twice
+        /// (<see cref="MaxDriveMoves"/>) at a slow game's pace, plus one stall.</summary>
+        public static double DriveBoundSeconds(int lastRow) => MaxDriveMoves(lastRow) * 0.5 + DriveStallSeconds;
+        /// <summary>
+        /// No drive needs more row moves than down to the list's end and back up to its top, at most 2 × last row (the
+        /// lock-step explores down first, then up, one row a tap, and stops on the target the frame it reads it); two more
+        /// are slack. A cursor still moving past that is not going to the row (it bounces, or the list is not what the
+        /// reads say), so the drive ends.
+        /// </summary>
+        public static int MaxDriveMoves(int lastRow) => 2 * (lastRow + 1);
 
         private readonly NavMapLockStep _step = new NavMapLockStep();
         private int _target;
@@ -68,6 +87,9 @@ namespace FFXU.Runtime.AirshipMap
         private double _phaseAt;
         /// <summary>When GameAsks first waited for the list's own read after the question (NaN: not yet).</summary>
         private double _backAt = double.NaN;
+        /// <summary>Driving: the list's cursor row last read (-1 none yet), when it last moved, and how many moves.</summary>
+        private int _driveRow = -1, _driveMoves;
+        private double _movedAt;
 
         public BoardPhase Phase { get; private set; } = BoardPhase.Off;
         /// <summary>The destination id (1..26) being driven to or asked about, 0 when none.</summary>
@@ -119,7 +141,7 @@ namespace FFXU.Runtime.AirshipMap
                 case BoardPhase.Driving:
                 {
                     if (!f.ListShown) { Enter(BoardPhase.Off, now); return default; }
-                    var state = _step.Step(f.Read, _target, now, out int tap);
+                    var state = _step.Step(f.Read, _target, now, out int tap, f.KeysFree);
                     if (state == NavMapStepState.OnTarget)
                     {
                         Enter(BoardPhase.GameAsks, now);
@@ -132,7 +154,7 @@ namespace FFXU.Runtime.AirshipMap
                         Enter(BoardPhase.Board, now);
                         return new BoardAction(true, true, 0);
                     }
-                    if (now - _phaseAt > DriveLimitSeconds)
+                    if (DriveStalled(f.Read, now))
                     {
                         LastRefusal = "the game's cursor did not reach destination " + _target;
                         _target = 0;
@@ -178,11 +200,33 @@ namespace FFXU.Runtime.AirshipMap
             _step.Observe(read);
         }
 
+        /// <summary>
+        /// True when the drive should end: the list's cursor has not moved for <see cref="DriveStallSeconds"/>, or it has
+        /// moved more than <see cref="MaxDriveMoves"/> rows without reaching the target. Only the list's own reads count.
+        /// </summary>
+        private bool DriveStalled(in NavMapRead read, double now)
+        {
+            if (_step.IsThisList(read))
+            {
+                if (read.Row != _driveRow)
+                {
+                    // The first read is where the drive starts, not a move: the stall clock runs from the pick.
+                    if (_driveRow >= 0) { _driveMoves++; _movedAt = now; }
+                    _driveRow = read.Row;
+                }
+                if (_driveMoves > MaxDriveMoves(read.LastRow)) return true;
+            }
+            return now - _movedAt > DriveStallSeconds;
+        }
+
         private void Enter(BoardPhase phase, double now)
         {
             if (phase == Phase) return;
             Phase = phase;
             _phaseAt = now;
+            _movedAt = now;
+            _driveRow = -1;
+            _driveMoves = 0;
             _askSeen = false;
             _backAt = double.NaN;
             _cancelPending = false;

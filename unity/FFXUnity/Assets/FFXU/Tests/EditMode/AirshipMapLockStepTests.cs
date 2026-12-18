@@ -151,6 +151,28 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ABusyKeyHoldsTheNextTapWithoutStartingTheRetapWait()
+        {
+            // live-chain-8: the cursor moves on the first update a tap is held, while the key is still held (2 updates)
+            // and then in its release gap (2 more). A tap asked for then is refused by the input (TapUpdatesIfIdle); if
+            // the lock-step counts it as sent, it waits the whole retap window for a row that never comes: 0.6 s a row,
+            // 13 rows in the 8 s the board then gave a drive. While the keys are busy it must ask for nothing.
+            var step = new NavMapLockStep();
+            var r0 = new NavMapRead(true, 0, 3, 19);
+            step.Observe(r0);
+            Assert.That(step.Step(r0, 21, 0.0, out int first, keysFree: true), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(first, Is.EqualTo(NavMapLockStep.DownScan));
+            var r1 = new NavMapRead(true, 1, 3, 2); // moved on the hold's first update; the key is still busy
+            step.Observe(r1);
+            Assert.That(step.Step(r1, 21, 0.04, out int busy, keysFree: false), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(busy, Is.EqualTo(0), "no tap while the keys are busy: the input would refuse it");
+            step.Observe(r1);
+            Assert.That(step.Step(r1, 21, 0.14, out int next, keysFree: true), Is.EqualTo(NavMapStepState.Moving));
+            Assert.That(next, Is.EqualTo(NavMapLockStep.DownScan),
+                "the next row's tap goes as soon as the keys are free, not a retap window later");
+        }
+
+        [Test]
         public void AReadOfAnotherLengthIsNotThisList()
         {
             // The game's Yes/No question reuses the script's cursor variables (row 0..1 of last row 1, v18[row] still the
