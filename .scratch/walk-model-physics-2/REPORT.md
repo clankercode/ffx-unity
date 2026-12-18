@@ -11,7 +11,7 @@ which held the HD sleeves out as wings:
 - 678c8d7f8: a final Collide ends each substep, so the skirt stays outside the legs (depth 0.08-0.44 → 0.00).
 - 925943956, 631046fc6, 9e883e0c0: live diagnostics, including each surface's `hang` (degrees from vertical) and
   whole-walk stats (`cloth hang deg (walk)`, running surfaces only).
-- Hair and tail unchanged (hair self-test PASS, strand resets 0).
+- Hair and tail unchanged (self-test PASS, 0 resets).
 
 ## Sleeve angle live (every ×1 walk frame)
 Side / behind (runs 114029-2638037/8): sleeve 10 mean 20.9° / 20.4°, p95 55° / 53°; sleeve 11 mean 15.2° / 14.2°,
@@ -21,7 +21,7 @@ swing. For judging by eye: `side-sleeve-closeup.jpg` (round 2 / round 3 / real Y
 ## Sheets (×1, frames 66-429), `.scratch/walk-model-physics-2/sheets/`
 `side-` and `behind-before-after-real.jpg`, `side-skirt-closeup.jpg`, `side-` and `behind-fix2-fix3-real.jpg`,
 `side-sleeve-closeup.jpg`. Sleeves hang along the arms with no flap at 330/429; the skirt stays outside the legs.
-Real Yuna leads only in bvyt09, where the walker can't be shown, so the walker runs in mcfr02 (same camera and
+Real Yuna leads only in bvyt09, where the walker can't be shown; the walker runs in mcfr02 (same camera,
 speeds).
 
 ## Tests
