@@ -20,6 +20,11 @@ namespace FFXU.Tests
     /// </summary>
     public sealed class BattleCamerasTests
     {
+        /// <summary>The asked mode is the session's (static): each test starts from the game's camera, so the bar's
+        /// "free" (<see cref="CameraModes.BattleFreeNow"/> reads the asked mode too, lane B547) is each test's own.</summary>
+        [SetUp]
+        public void AskedIsTheGames() => CameraModes.ResetForTest();
+
         /// <summary>Lane B528 fix round 2: a long battler name for the CTB name-tag census bound (the tag
         /// the leader saw covered is the "now" row's; a longer name reaches further left, so census
         /// against a long one).</summary>
