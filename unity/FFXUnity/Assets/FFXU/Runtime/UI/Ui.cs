@@ -115,6 +115,7 @@ namespace FFXU.Runtime.UI
         private Image _saveNoticePicture;
         private LookToast _lookToast;
         private FreeCamToast _freeCamToast; // lane B497
+        private ModStopToast _modStopToast; // lane B544
         private IntroSkipHintView _introSkipHint;
         internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
         /// <summary>Lane B86: F7 look status toast (for checks).</summary>
@@ -123,6 +124,31 @@ namespace FFXU.Runtime.UI
         internal Rect LookToastBounds => _lookToast != null ? _lookToast.Bounds : default;
         /// <summary>Lane B497: the free camera's toast (game paused, battle controls), for the checks.</summary>
         internal FreeCamToast FreeCamToast => _freeCamToast;
+        /// <summary>Lane B544: the host's toast for a mod it stopped (for the checks).</summary>
+        internal ModStopToast ModStopToast => _modStopToast;
+
+        /// <summary>Lane B544: a mod's toast, said once where it belongs (<see cref="ModStopToast.SayToast"/>): a running
+        /// mod's own is the pickup feed's row; the host's toast for a mod it stopped is its own box over the game.
+        /// Review: a stop said before this Ui's box exists (boot) is held whole for the box, never the feed's cut
+        /// row (<see cref="ModStopToast.Hold"/>); the box says it when built (<see cref="SayHeldStop"/>).</summary>
+        internal void SayModToast(bool error, bool stopped, string row, string whole)
+        {
+            if (stopped && _modStopToast == null) { ModStopToast.Hold(whole, Time.realtimeSinceStartupAsDouble); return; }
+            ModStopToast.SayToast(error, stopped, Pickups, _modStopToast, FreeCamRowTaken(), row, whole,
+                Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Says a stop held from before the box existed (lane B544 review): whole, for
+        /// <see cref="ModStopToast.DurationSeconds"/> from now. The Awake calls it as the box is built.</summary>
+        internal void SayHeldStop()
+        {
+            string held = ModStopToast.TakePending();
+            if (held.Length == 0 || _modStopToast == null) return;
+            _modStopToast.Show(held, FreeCamRowTaken(), Time.realtimeSinceStartupAsDouble);
+        }
+
+        private bool FreeCamRowTaken() =>
+            _freeCamToast != null && _freeCamToast.Shown != FFXU.Runtime.Cameras.CameraModes.ToastNone;
         /// <summary>Lane B323: bottom-right intro / FMV skip hint (for self-tests and checks).</summary>
         internal IntroSkipHintView IntroSkipHint => _introSkipHint;
 
@@ -378,6 +404,8 @@ namespace FFXU.Runtime.UI
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
             _lookToast = new LookToast(_noticeLayer);
             _freeCamToast = new FreeCamToast(_noticeLayer); // lane B497: under the look toast, while it holds
+            _modStopToast = new ModStopToast(_noticeLayer); // lane B544: a stopped mod is news; nothing covers this
+            SayHeldStop(); // lane B544 review: a stop from before this box existed is said now, whole
             _introSkipHint = new IntroSkipHintView(root);
             if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
@@ -568,6 +596,7 @@ namespace FFXU.Runtime.UI
             double uiNow = Time.realtimeSinceStartupAsDouble;
             _lookToast?.Tick(uiNow);
             _freeCamToast?.Tick(FFXU.Runtime.Cameras.CameraModes.Instance is { } camModes ? camModes.Toast : FFXU.Runtime.Cameras.CameraModes.ToastNone);
+            _modStopToast?.Tick(FreeCamRowTaken(), uiNow); // lane B544
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page

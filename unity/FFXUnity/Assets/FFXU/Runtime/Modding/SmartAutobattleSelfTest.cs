@@ -40,6 +40,9 @@ namespace FFXU.Modding
         private int _maxTurns = 6;
         private double _deadline;
         private bool _done;
+        private bool _battleAsked; // lane B544: a game over is looked for from the first battle request on
+        private string _saveArg = "";
+        private SelfTestGameOver.Watch _gameOver; // lane B544 review: this battle's game over, remembered (a flee/won battle never sets it)
 
         // One watcher for a whole run (modoff, loadmid): the same action is never counted twice across phases.
         private readonly List<ObservedAction> _watched = new List<ObservedAction>();
@@ -69,6 +72,7 @@ namespace FFXU.Modding
             t._shotDir = GameSettings.Arg("smart-ab-shots") ?? "smart-ab-shots";
             t._traceFile = GameSettings.Arg("smart-ab-trace") ?? "";
             t._maxTurns = Math.Max(1, GameSettings.Int("smart-ab-turns", 6));
+            t._saveArg = GameSettings.Arg("devsave") ?? "";
         }
 
         private void Start()
@@ -84,12 +88,24 @@ namespace FFXU.Modding
 
         private void Update()
         {
-            var s = GameHost.Instance?.View.Current;
+            var host = GameHost.Instance;
+            var s = host?.View.Current;
             if (_watch && s != null && s.World.Battle)
                 RecordPartyAction(BattleData.Shared, ref _wActor, ref _wCmd, ref _wTgts, _watched);
+            // lane B544: a game over ends the run at once, with the battle named; before, the run sat out its whole
+            // timeout on one (devsave 7, battle 88,0,12: B464's follow-up 9). Review: the watch remembers this
+            // battle's code 11, so the title-map half fires only for a battle that really was lost (a flee or a
+            // won battle back at the title/field is not it, and the results screen is not it either).
+            if (!_done && _battleAsked && host?.Game is { } g && s != null)
+            {
+                _gameOver.Note(s.World.Battle, g.LoadAvailability);
+                if (_gameOver.Line(s.World.Battle, g.LoadAvailability, s.World.Map, _battleArg, _saveArg) is { } lost)
+                    Finish(false, lost);
+            }
         }
 
-        private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
+        // Once the run is decided no wait goes on (a game over decided it from Update)
+        private bool Late() => _done || Time.realtimeSinceStartupAsDouble >= _deadline;
 
         private static void HideDebugOverlays()
         {
@@ -226,6 +242,8 @@ namespace FFXU.Modding
                 Finish(false, $"RequestBattle({_battleArg}) failed: {host.Game.LastError}");
                 yield break;
             }
+            _battleAsked = true;
+            _gameOver.Reset(); // lane B544 review: a second battle (loadmid) must not inherit the first's loss
 
             // 4. Wait for battle to settle and first party command window to appear. BTL_WINDOW_OPEN
             // (Menus.BattleWindow) read 0 through this wait in the x-left runs, with and without --mods
