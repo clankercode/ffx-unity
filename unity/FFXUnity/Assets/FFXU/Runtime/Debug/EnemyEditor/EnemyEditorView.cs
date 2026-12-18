@@ -55,6 +55,8 @@ namespace FFXU.Runtime.DebugTools
         private readonly List<EnemyListRow> _filteredMonsters = new List<EnemyListRow>();
         private readonly List<EncounterFieldRow> _filteredFields = new List<EncounterFieldRow>();
         private EnemyModelPreview? _preview;
+        // Lane B547: the map the field list on screen was keyed by (LiveMapId when it was read; least value before one was)
+        private int _fieldsKey = int.MinValue;
 
         // UI Toolkit elements
         private VisualElement? _enemiesPane, _formationsPane;
@@ -119,6 +121,7 @@ namespace FFXU.Runtime.DebugTools
             ApplyMode();
             string gameDir = GameDir, modsDir = ModsDir, lang = LanguageCode;
             if (string.IsNullOrEmpty(gameDir)) { SetStatus("Game directory unavailable."); return; }
+            StepEncounterMap();
             int liveMap = LiveMapId;
             int? wantMonster = _state.CurrentMonster?.Id;
             int? wantField = _state.CurrentField?.Id;
@@ -164,6 +167,7 @@ namespace FFXU.Runtime.DebugTools
 
                     _state.BtlModified = loaded.BtlModified;
                     _state.CurrentMap = loaded.CurrentMap;
+                    _fieldsKey = liveMap; // lane B547: the list on screen is keyed as it was read
                     _state.CurrentMapFields.Clear();
                     _state.CurrentMapFields.AddRange(loaded.CurrentMapFields);
                     _state.Fields.Clear();
@@ -243,6 +247,11 @@ namespace FFXU.Runtime.DebugTools
 
         protected override void TickOpen()
         {
+            // Lane B547: the list is keyed by the shared encounter lookup. It lands once the player has control (the
+            // editor may open before), and the room can change under the open editor: then the list is read again with
+            // the key the game keys it by, the field on screen kept.
+            StepEncounterMap();
+            if (!IsLoading && LiveMapId != _fieldsKey) ReloadFields(selectCurrentMap: false, selectFieldId: _state.CurrentField?.Id);
             if (_mode == Mode.Enemies && _preview != null)
             {
                 _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
@@ -268,7 +277,24 @@ namespace FFXU.Runtime.DebugTools
 
         // ---- Paths & native data access -------------------------------------------------------------------------
 
-        private static int LiveMapId => GameHost.Instance?.View.Current?.World.Map ?? -1;
+        /// <summary>
+        /// Lane B547 (B535): the map the field list is keyed by. The game's random encounters roll by the jump map (the
+        /// shared <see cref="EncounterMapTracker"/>, asked once a room), not always by the room's event map number, so
+        /// "this map's fields" are the rows the jump map marks. Before the lookup was made for the room (the editor
+        /// opened before the player has control) the event map number stands in; made and empty (a town, an interior:
+        /// the game has no encounter map here), no map is current.
+        /// </summary>
+        internal static int FieldListMap(int eventMap, int jumpMap, bool asked) => !asked ? eventMap : jumpMap > 0 ? jumpMap : -1;
+        private static int LiveMapId => FieldListMap(GameHost.Instance?.View.Current?.World.Map ?? -1,
+            EncounterMapTracker.Shared.Map, EncounterMapTracker.Shared.Asked);
+
+        /// <summary>Brings the shared lookup up to date for the room the game is in (once a room, at control): the editor
+        /// is one of its readers.</summary>
+        private static void StepEncounterMap()
+        {
+            var s = GameHost.Instance?.View.Current;
+            EncounterMapTracker.Shared.Step(GameHost.Instance?.Game, s?.World.Map ?? -1, s != null && SceneHold.PlayerControl(s.World));
+        }
 
         internal void ReloadMonsters(int? selectId = null)
         {
@@ -387,8 +413,10 @@ namespace FFXU.Runtime.DebugTools
             if (string.IsNullOrEmpty(gameDir)) return;
             try
             {
-                string json = FfxGame.EditorFieldsList(gameDir, ModsDir, LanguageCode, LiveMapId);
+                int key = LiveMapId;
+                string json = FfxGame.EditorFieldsList(gameDir, ModsDir, LanguageCode, key);
                 _state.LoadFieldsListJson(json);
+                _fieldsKey = key;
                 RefreshFieldsList();
                 int target = selectFieldId
                     ?? (selectCurrentMap && _state.CurrentMapFields.Count > 0 ? _state.CurrentMapFields[0]
