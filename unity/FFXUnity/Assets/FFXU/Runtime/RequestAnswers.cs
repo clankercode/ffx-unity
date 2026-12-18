@@ -12,7 +12,10 @@ namespace FFXU.Runtime
     /// shortcut and the developer panel each drained it (and deferred to each other when both were up), as did the
     /// host's own read for a developer save. Here a frame's answers are read once and handed to every listener, each
     /// of which keeps what its own request asked for. Answers carry no request id: a listener knows its own by their
-    /// kind. Call <see cref="Pump"/> once a frame while the caller waits for an answer.
+    /// kind. Call <see cref="Pump"/> once a frame while the caller waits for an answer; a caller that asks on its
+    /// own schedule (a self-test's coroutine) reads with <see cref="Take"/>, which hands the batch to the listeners
+    /// as well as back to it. Nothing else reads the queue: <c>BattleWinSharedAnswersTests</c> reads every source
+    /// file for one that does.
     /// </summary>
     public static class RequestAnswers
     {
@@ -49,8 +52,23 @@ namespace FFXU.Runtime
         {
             if (_handing || Listeners.Count == 0 || frame == _frame) return Array.Empty<string>();
             _frame = frame;
-            string[] answers = drain() ?? Array.Empty<string>();
-            if (answers.Length == 0) return answers;
+            return Hand(drain());
+        }
+
+        /// <summary>
+        /// Reads the queue now, whatever was read this frame, for a caller that asks on its own schedule and keeps
+        /// no listener (a self-test's coroutine, which resumes after a frame's updates; the room graph before it
+        /// queues a jump): what came goes to every listener and back to the caller, so nobody's answer is taken
+        /// with it. With nobody listening it is the plain read.
+        /// </summary>
+        public static string[] Take(Func<string[]> drain) => Hand(drain());
+
+        /// <summary>Hands a batch, in order, to every listener still registered and returns it: as it is when the
+        /// queue was empty, or a listener asks while a batch is being handed out.</summary>
+        private static string[] Hand(string[] answers)
+        {
+            answers ??= Array.Empty<string>();
+            if (answers.Length == 0 || _handing) return answers;
             var listeners = Listeners.ToArray();
             _handing = true;
             try

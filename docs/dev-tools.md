@@ -2329,12 +2329,14 @@ applies to it too.
 The game's request answers (`FfxGame.RequestResults()`: the queue empties when read, lane B456)
 have one drain since lane B545: `FFXU.Runtime.RequestAnswers` reads the queue once a frame for
 every listener and hands the batch to each, so no caller takes another's answer. The
-`--battle-win` shortcut, the F12 panel and the host's developer-save read listen, and each keeps
-the answers of its own request; they carry no request id and are known by their kind (a
-"battle win: ..." line is the shortcut's unless the panel's own "Win this battle" asked for it; an
-"err ..." refusal may answer any request, so every waiting caller takes it). The self-tests
-(`*SelfTest.cs`) and the room graph still read the queue themselves: a caller waiting beside one
-of them can lose its answer.
+`--battle-win` shortcut, the F12 panel, the room graph and the host's developer-save read listen
+(`RequestAnswers.Pump` once a frame while each waits) and keep the answers of its own request. A
+self-test's coroutine asks on its own schedule: it calls `RequestAnswers.Take`, which reads at
+once and still hands the batch to every listener. Nothing else reads the queue itself (an EditMode
+test, `BattleWinSharedAnswersTests`, reads every source file for one that does). The answers
+carry no request id and are known by their kind: a "battle win: ..." line is the shortcut's unless
+the panel's own "Win this battle" asked for it; an "err ..." refusal may answer any request, so
+every waiting caller takes it, a warp's banner in the room graph included.
 
 Worked examples (no game-derived output shown):
 
@@ -2349,7 +2351,8 @@ in `docs/lanes/RULES.md` ("Probe with lua.sh").
 **Its tests:** `FFXU.Tests.LuaEvalTests` in EditMode (the gate, the budget and its stop within
 5 ms, the instruction limit, the wait shapes, the channel files, the caps, the session copy's
 byte cap), `FFXU.Tests.BattleWinSharedAnswersTests` (the shared answer drain: two callers each
-get their own), and the client's own `python3 -I tools/tests/test_lua_eval_client.py` (26 tests:
+get their own, a take on a self-test's own schedule, and a census that no source file reads the
+queue itself), and the client's own `python3 -I tools/tests/test_lua_eval_client.py` (26 tests:
 the request and reply files, the test-box script under the local `sh`, start/stop/once with
 stand-in launchers; no player and no ssh).
 

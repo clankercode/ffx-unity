@@ -255,7 +255,7 @@ namespace FFXU.Runtime.UI.Battle
                         Debug.Log($"ffx multipart: requested clean win of first battle at update {s.Update} map {s.World.Map}");
                         break;
                     }
-                    foreach (string res in host.Game.RequestResults())
+                    foreach (string res in RequestAnswers.Take(host.Game.RequestResults))
                     {
                         Debug.Log($"ffx multipart: win result: {res}");
                         if (res.StartsWith("err", StringComparison.Ordinal))

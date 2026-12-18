@@ -129,7 +129,7 @@ namespace FFXU.Runtime
                 case Phase.Jump:
                     // B309 review: room shown only; Approach waits for control itself (the old jump moved on at the map number)
                     if (WarpWait.IsReady(host, _map)) { Enter(Phase.Approach, now); return; }
-                    foreach (string r in game.RequestResults())
+                    foreach (string r in RequestAnswers.Take(game.RequestResults))
                     {
                         Debug.Log("ffx selftest tutorial: request result: " + r);
                         // the game thread refused (a fade, an effect): ask again once the field settles

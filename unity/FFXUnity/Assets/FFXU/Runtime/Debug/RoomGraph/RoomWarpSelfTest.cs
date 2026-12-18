@@ -487,7 +487,7 @@ namespace FFXU.Runtime.DebugTools
                 while (result == null && Time.realtimeSinceStartupAsDouble - began < StepLimit)
                 {
                     yield return null;
-                    foreach (string r in game.RequestResults()) result = r;
+                    foreach (string r in RequestAnswers.Take(game.RequestResults)) result = r;
                 }
             }
             yield return _input.WaitSeconds(0.35);

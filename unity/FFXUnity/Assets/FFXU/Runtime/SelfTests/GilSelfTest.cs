@@ -119,7 +119,7 @@ namespace FFXU.Runtime
         // ---- the field: a developer-save battle with Yuna first ----
         private void Field(FfxGame game, Snapshot s, double now)
         {
-            foreach (var line in game.RequestResults()) Debug.Log("ffx selftest gil: request result: " + line);
+            foreach (var line in RequestAnswers.Take(game.RequestResults)) Debug.Log("ffx selftest gil: request result: " + line);
             if (_inBattle)
             {
                 // a battle ended under a round (Yojimbo won it, or the foes did): the room takes no second battle
