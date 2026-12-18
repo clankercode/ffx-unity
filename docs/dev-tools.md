@@ -845,6 +845,36 @@ old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load
 (or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
 the load lands (`ffx selftest pose: PASS (load from the held summon landed ...)`).
 
+## Save in a cutscene
+
+Lane B546 (the 12-05 lane `cutscene-saveload`'s idea, on today's code): a scripted event that owns the screen in a
+playable room takes a quick save. The native rule (`abi/saves.rs`, `scene`) reads what the game reads: the event on and
+the player without control (the `ctrl` byte's low two bits `01`), the field menu enabled, no game menu open, no map
+jump queued, no screen fade (`g_FadeActive`'s screen slot only: a motion blur or a colour filter stays on through whole
+scenes), nothing held (a movie fade, the pause, a movie, a reserved menu), not a movie, not the Eternal Calm, no
+mini-game loop, and not a no-scene or opening room. It answers save code 7. The pack is made from the live state and
+the save loads at the room's entrance, so the room's event starts over. Still blocked, with their reasons: a plain
+movie ("Not during a movie"), a game menu, a map change, a screen fade, a mini-game, the opening (code 2, "Not right
+now"), a battle, the title, the game's own save screen, name entry, a blitzball match.
+
+The frontend's rule is one function (`Saves/SaveRules.cs`: `SaveReason`, `CanSave`), asked by F6, F12's Save now, the
+Esc menu's Saves page, the Quit page's "Quick save and quit" and the mods' `request_quick_save`. A save made in a
+cutscene is known by its details (`"scene":true` in the sidecar's metadata, `SaveEntry.MadeInScene`): its row's details
+say "Made in a cutscene: it loads at the room’s entrance, where the scene starts over.", its toast is "Quick saved:
+Q-24  ·  The save resumes at the room’s entrance." (two spaces around the dot, as the page's other toasts), and its
+load's question ends the same way. Undo-a-load keeps its rules: a load from a cutscene makes no quick save first.
+
+`--selftest-cutscene-save --devsave=6` (a fresh `--data-dir`, `--language=en --assume-focus`) waits for each
+developer save's cutscene (save code 7, at most `--cutscene-save-wait=60` seconds; `--cutscene-saves=6,22,71`, the
+booted save first) and makes a save there three ways, loading it after each: F6; Esc › Saves (Quick save enabled, the
+new row's details and its Load, the load's question, the load through it); F12's Save now. Each load must reach the
+room with its story value and party and put it back at its entrance (the room comes up at the event frame it came up
+at the first time; the scene plays again), with no title frame and no black stall past B95's cap. A developer save
+with no cutscene is named in the verdict and not saved in: 71 has none (free control as soon as its room is up; lane
+B148 uses it as a map change). With no cutscene anywhere the check fails. `--cutscene-save-ways=Key,Page,Now` picks
+the ways; `--cutscene-save-shots` writes stills `cutscene-save-<save>-<way>-<scene|toast|page|prompt|again>` to
+`selftest-shots/` in the data folder.
+
 ## Summons that never arrive (lane B434)
 
 At Evrae (`hiku15`) the summoner's walk to her spot (`system_01` battle script, handler 3, `ChrMoveToTarget`) ends more
