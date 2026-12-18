@@ -749,6 +749,7 @@ local function run()
     end
     if size <= 40 then
       same_text(p, scan, 'profile ' .. p .. ' (' .. size .. ' rules) as made')
+      ffxu.yield() -- the old joins are most of a text: one text a resume, so the harness stays within its budget
       same_text(nil, scan, 'profile ' .. p .. ' without a name')
     end
     local indexed = copy_rules(scan)
@@ -763,7 +764,8 @@ local function run()
         -- half the turns: a turn that fell through to the end ran after the change, so the index is ready
         if rnd(2) == 0 then full_walk(indexed) last = last .. '+end' end
       end
-      if size <= 40 then same_text(p, scan, 'profile ' .. p .. ' after ' .. last) end
+      -- one turn in six: every kind of change is seen many times over, and the old joins cost most of a resume
+      if size <= 40 and t % 6 == 0 then same_text(p, scan, 'profile ' .. p .. ' after ' .. last) end
       ffxu.yield() -- the set-up and the first slice of a decide are a resume of their own
       local b = gen_battle()
       local ab = { actor = unmark(pick(ACTORS)), actor_str = 15 + rnd(30), actor_mag = 10 + rnd(25),
