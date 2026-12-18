@@ -1013,6 +1013,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
                 phases = withCrystal;
             }
+            // Lane B548: a frozen-lake room (Macalania's lake look on its own ice and snow) measures the lake as one
+            // more phase, the lake off in every phase before it.
+            bool wLake = foliage.LakeOn;
+            bool lakePhase = !r12 && wLake && foliage.LakeMaterials > 0;
+            if (lakePhase)
+            {
+                var withLake = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withLake, phases.Length);
+                withLake[phases.Length] = ("+lake", true, false, false, true, true, true, true, true, true);
+                phases = withLake;
+            }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -1029,7 +1040,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
-                    if (crystalPhase) foliage.CrystalOn = k == phases.Length - 1;
+                    if (crystalPhase) foliage.CrystalOn = lakePhase ? k >= phases.Length - 2 : k == phases.Length - 1;
+                    if (lakePhase) foliage.LakeOn = k == phases.Length - 1;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1052,6 +1064,7 @@ namespace FFXU.Runtime.Looks.Foliage
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
             foliage.CrystalOn = wCrystal;
+            foliage.LakeOn = wLake;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();

@@ -1,0 +1,134 @@
+// FFXU (lane B548, macalania-lake): the frozen lake's rules. Which rooms are frozen lakes, which of their materials wear
+// the lake (and which of those are the lake's own deep ice), the strengths a run asks for, and the shader's passes.
+using System.IO;
+using System.Text.RegularExpressions;
+using FFXU.Runtime.Looks.Flora;
+using FFXU.Runtime.Looks.Foliage;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class FloraLakeTests
+    {
+        // the census of the lake rooms (B532 r2 logs): level ice triangles, crystal tree materials
+        [TestCase(21540, 0, true, TestName = "maca00 is a frozen lake")]
+        [TestCase(21182, 0, true, TestName = "maca02 is a frozen lake")]
+        [TestCase(1007, 0, true, TestName = "maca04 (the far lake under fog) is a frozen lake")]
+        [TestCase(2000, 3, false, TestName = "the crystal forest (crystal trees) is not")]
+        [TestCase(69, 0, false, TestName = "mcfr14 (a little snow) is not")]
+        public void AFrozenLakeIsMacalaniasSetWithLevelIceAndNoCrystalTrees(int iceTris, int crystalTrees, bool lake)
+        {
+            Assert.AreEqual(lake, FloraLake.IsLakeRoom(FloraSet.Macalania, iceTris, crystalTrees));
+        }
+
+        [Test]
+        public void OnlyMacalaniasSetHasFrozenLakes()
+        {
+            Assert.IsFalse(FloraLake.IsLakeRoom(FloraSet.Default, 50000, 0), "an icy room elsewhere keeps the general flora");
+        }
+
+        private static FoliageMeasures Measured(float r, float g, float b, float sat, int tris = 400) => new FoliageMeasures
+        {
+            TextureMeasured = true, MeanR = r, MeanG = g, MeanB = b, Saturation = sat, Triangles = tris,
+        };
+
+        private static readonly FoliageMeasures BlueIce = Measured(.20f, .36f, .52f, .32f);
+        private static readonly FoliageMeasures LilacSnow = Measured(.74f, .76f, .84f, .08f);
+        private static readonly FoliageMeasures WarmWood = Measured(.46f, .34f, .22f, .30f);
+
+        [Test]
+        public void IceSnowBanksAndIceBlocksWearTheLake()
+        {
+            foreach (var kind in new[] { SceneKind.GroundIce, SceneKind.GroundCrystal, SceneKind.GroundRock, SceneKind.Mound, SceneKind.Wall })
+                Assert.IsTrue(FloraLake.IsCandidate(kind, BlueIce, 0f, 1f, Vector4.zero), kind.ToString());
+            Assert.IsTrue(FloraLake.IsCandidate(SceneKind.Prop, LilacSnow, 0f, 1f, Vector4.zero), "a snow drift prop");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.Prop, WarmWood, 0f, 1f, Vector4.zero), "machina, tents and signs keep theirs");
+        }
+
+        [Test]
+        public void WaterSkyLightsPlantsCardsAndBlendsNeverWearTheLake()
+        {
+            foreach (var kind in new[] { SceneKind.Water, SceneKind.Sky, SceneKind.Light, SceneKind.CrystalTree, SceneKind.CrystalFoliage,
+                         SceneKind.Canopy, SceneKind.Undergrowth, SceneKind.Trunk, SceneKind.Backdrop })
+                Assert.IsFalse(FloraLake.IsCandidate(kind, BlueIce, 0f, 1f, Vector4.zero), kind.ToString());
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 1f, 1f, Vector4.zero), "blended");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 0f, 0f, Vector4.zero), "no depth write");
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, BlueIce, 0f, 1f, new Vector4(.6f, .6f, .6f, 0)), "glowing");
+            var water = BlueIce;
+            water.Water = true;
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, water, 0f, 1f, Vector4.zero), "the game's water");
+            var cut = BlueIce;
+            cut.Cut = true;
+            Assert.IsFalse(FloraLake.IsCandidate(SceneKind.GroundIce, cut, 0f, 1f, Vector4.zero), "alpha-cut cards");
+        }
+
+        [Test]
+        public void DeepIceIsTheLakesOwnBlueLevelIce()
+        {
+            Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundIce, BlueIce));
+            Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundCrystal, BlueIce), "the far frozen floor");
+            Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.GroundIce, LilacSnow), "snowy ground: sparkle and wind, no cracks");
+            Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.Mound, BlueIce), "banks and mounds: no cracks");
+            Assert.IsFalse(FloraLake.IsDeepIce(SceneKind.Wall, BlueIce), "walls: no cracks");
+        }
+
+        [Test]
+        public void StrengthsAreReadFromTheArgument()
+        {
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths(null));
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("nonsense"));
+            Assert.AreEqual(new Vector3(1f, 0f, 0f), FloraLake.ParseStrengths("ice"));
+            Assert.AreEqual(new Vector3(0f, 1f, 0f), FloraLake.ParseStrengths(" Wind "));
+            Assert.AreEqual(new Vector3(.5f, 2f, 0f), FloraLake.ParseStrengths(".5,9,-1"), "clamped to 0..2");
+            Assert.AreEqual(Vector3.one, FloraLake.ParseStrengths("NaN,1,1"));
+            var subtle = FloraLake.ParseStrengths("subtle");
+            var strong = FloraLake.ParseStrengths("strong");
+            Assert.Less(subtle.x, 1f);
+            Assert.Greater(strong.x, 1f);
+        }
+
+        [Test]
+        public void TheLakeShaderWrapsTheClassicSurfaceWithEveryPass()
+        {
+            var shader = Resources.Load<Shader>("FloraLakeMap");
+            Assert.IsNotNull(shader, "Resources/FloraLakeMap.shader");
+            Assert.AreEqual("FFXU/Flora/LakeMap", shader.name);
+            string dir = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora");
+            string text = File.ReadAllText(Path.Combine(dir, "Resources", "FloraLakeMap.shader"));
+            foreach (var mode in new[] { "UniversalForward", "DepthOnly", "DepthNormals", "ShadowCaster" })
+                Assert.IsTrue(Regex.IsMatch(text, "\"LightMode\"\\s*=\\s*\"" + mode + "\""), mode);
+            string surface = File.ReadAllText(Path.Combine(dir, "FloraLakeSurface.hlsl"));
+            StringAssert.Contains("#include \"Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl\"", surface);
+            StringAssert.Contains("SeeThroughClip(v.world, v.normal, v.clip);", surface, "the depth pass cuts as the see-through does");
+            StringAssert.Contains("float4 colour = Frag(v);", surface, "the game's colour first, the lake on top");
+            StringAssert.Contains("if (master <= .001) return colour;", surface, "off draws the game's surface exactly");
+        }
+
+        [Test]
+        public void MovingPatternsWrapWithTheWindClock()
+        {
+            // the wind clock wraps at 1024 s; a pattern moving along x repeats every `period` cells, and must move a whole
+            // number of periods in one clock so the wrap is seamless
+            string surface = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Flora", "FloraLakeSurface.hlsl"));
+            var periods = new System.Collections.Generic.HashSet<float>();
+            foreach (Match m in new Regex(@"LakeNoiseX\([^;]*?,\s*([\d.]+)\)").Matches(surface))
+                periods.Add(float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+            int count = 0;
+            foreach (Match m in new Regex(@"\bt\s*\*\s*\(([\d.]+)\s*\*\s*([\d.]+)\s*/\s*1024\.0\)").Matches(surface))
+            {
+                float turns = float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                float period = float.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                Assert.AreEqual(Mathf.Round(turns), turns, m.Value + ": a whole number of periods per clock");
+                Assert.IsTrue(periods.Contains(period), m.Value + ": moves by a pattern's own period " + string.Join(",", periods));
+                count++;
+            }
+            foreach (Match m in new Regex(@"\bt\s*\*\s*\(([\d.]+)\s*\*\s*FOLIAGE_W\)").Matches(surface))
+            {
+                float turns = float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                Assert.AreEqual(Mathf.Round(turns), turns, m.Value + ": whole turns per clock");
+            }
+            Assert.That(count, Is.GreaterThanOrEqualTo(2), "the snakes and the far haze");
+        }
+    }
+}

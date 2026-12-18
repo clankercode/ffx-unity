@@ -480,6 +480,28 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FloraMacalania.CrystalLook.Frost, FloraMacalania.ParseLook(" Frost "));
             Assert.AreEqual(FloraMacalania.CrystalLook.Rooted, FloraMacalania.ParseLook("rooted"));
             Assert.AreEqual(FloraMacalania.CrystalLook.Accents, FloraMacalania.ParseLook("ACCENTS"));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Lake, FloraMacalania.ParseLook("lake"));
+            Assert.IsNull(FloraMacalania.ParseLookArg("auto"), "auto lets each room take its own look");
+        }
+
+        [Test]
+        public void LakeRoomsTakeTheLakeAndTheOldLooksStayAskable()
+        {
+            // lane B548: a frozen lake wears the lake (no pieces); the forest keeps Current; an asked old look wins
+            Assert.AreEqual(FloraMacalania.CrystalLook.Lake, FloraMacalania.RoomLook(true, null));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Current, FloraMacalania.RoomLook(false, null));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Current, FloraMacalania.RoomLook(false, FloraMacalania.CrystalLook.Lake),
+                "the lake look needs a lake");
+            Assert.AreEqual(FloraMacalania.CrystalLook.Current, FloraMacalania.RoomLook(true, FloraMacalania.CrystalLook.Current));
+            Assert.AreEqual(FloraMacalania.CrystalLook.Frost, FloraMacalania.RoomLook(true, FloraMacalania.CrystalLook.Frost));
+        }
+
+        [Test]
+        public void TheLakeLookPlacesNoPieces()
+        {
+            var lake = BuildLook(FloraMacalania.CrystalLook.Lake);
+            Assert.AreEqual(0, lake.AllItems.Count, "the region gate gives a frozen lake no pieces of ours");
+            Assert.Greater(BuildLook(FloraMacalania.CrystalLook.Current).AllItems.Count, 0, "the same ground grows pieces in Current");
         }
 
         [Test]

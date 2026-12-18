@@ -29,6 +29,7 @@ namespace FFXU.Runtime.Looks
             "FFXU/Foliage/Map",
             "FFXU/Flora/MossMap",
             "FFXU/Flora/PathMap",
+            "FFXU/Flora/LakeMap",
         };
 
         private static readonly string[] ShadowedResourceShaders =
@@ -42,6 +43,7 @@ namespace FFXU.Runtime.Looks
             "FoliageMap",
             "FloraMossMap",
             "FloraPathMap",
+            "FloraLakeMap",
         };
 
         private static readonly string[] PlainResourceShaders =
