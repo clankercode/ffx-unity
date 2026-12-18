@@ -175,8 +175,11 @@ namespace FFXU.Tests
             // zero flag
             Assert.That(cards.Cards[3].Title, Is.EqualTo("Mid"), "display order 3,2,4,5..: card 4 is area 5");
             Assert.That(cards.Cards[4].Badge, Is.EqualTo("0/13"), "area 6 holds every tenth filler row (one moved to the creations)");
-            Assert.That(cards.Cards[4].Sub, Is.EqualTo("13 unknown"), "fiends never met are counted apart, never done");
-            Assert.That(cards.Cards[4].Mark, Is.EqualTo("0"), "nothing caught there yet");
+            // eleven capturable rows are never met; the two creation rows the filler files here are un-won
+            // fights (a 0/1 flag), never unknown, so this area is not the all-unknown one the zero flag
+            // stands for (the number-only tests below pin that flag)
+            Assert.That(cards.Cards[4].Sub, Is.EqualTo("11 unknown"), "fiends never met are counted apart, never done");
+            Assert.That(cards.Cards[4].Mark, Is.Empty, "not every fiend is unknown: no zero flag here");
             Assert.That(cards.Cards[4].Muted, Is.False, "unknown fiends do not make a region done");
             // areas with no name in the state keep structural names
             Assert.That(cards.Cards[9].Title, Is.EqualTo("Area 11"), "display order 3,2,4..14: card 10 is area 11");
