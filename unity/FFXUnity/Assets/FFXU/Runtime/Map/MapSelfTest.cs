@@ -90,8 +90,11 @@ namespace FFXU.Runtime.RoomMap
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 150);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
-            // the developer save, then the room and the player's control
-            while (!Late() && (host.View.Current is not { } s || !s.World.PlayerControl || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal))) yield return null;
+            // the developer save, then the room and the player's control. Lane B539: not the title's room
+            // (/map/titl/titl02/ reports control while paused, before the save loads); the encounter taps below used to
+            // cover that, but the bench skips them, so its --map-jump was refused, or taken and then undone by the save
+            while (!Late() && (host.View.Current is not { } s || !s.World.PlayerControl || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                || s.World.Level.StartsWith("/map/titl/", StringComparison.Ordinal))) yield return null;
             // a random battle would end a walk and unload the room (bika02 and azit03 have them): tap F3, the encounter
             // booster, until it reads none, as the sphere-load check does; the bench and drawer replay stand still, so keep them
             if (_bench == null && GameSettings.Arg("selftest-minimap-dev") == null)
@@ -108,17 +111,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
-                // lane B539: the title (/map/titl/titl02/) reports control while paused, before the developer save's room
-                // runs; the bench skips the encounter taps that used to cover that, so its jump was refused every time.
-                // Ask again until the game takes it (20 s at most), for every check
-                double askUntil = Time.realtimeSinceStartupAsDouble + 20;
-                bool taken;
-                while (!(taken = host.Game!.RequestMapJump(target, entrance)) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
-                {
-                    double next = Time.realtimeSinceStartupAsDouble + .25;
-                    while (Time.realtimeSinceStartupAsDouble < next) yield return null;
-                }
-                if (!taken) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game!.LastError}"); yield break; }
+                if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
                 while (!Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
