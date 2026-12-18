@@ -777,6 +777,17 @@ namespace FFXU.Tests
             chip = ArenaWindow(mod, "arena-counter");
             Assert.That(chip, Is.Not.Null);
             Assert.That(chip.Items[0].Text, Is.EqualTo("1/2 · 1 unknown"));
+            // ...and on screen: the drawn rows carry the chip's count. A bare label item is its own element, which
+            // the rows' search used to miss (the live counter check read nothing).
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+                Assert.That(views.DrawnRows(chip), Is.EqualTo(new[] { "1/2 · 1 unknown" }), "the count the screen draws");
+            }
             _state.ArenaCaptures[31] = 10;
             _state.ArenaVersion++;
             host.Fire(ModEvent.CapturesChanged);
