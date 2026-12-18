@@ -913,8 +913,7 @@ namespace FFXU.Runtime.UI
                             + "; open for " + unchecked(s.Update - _openedUpdate) + " game updates");
                         // Lane B536: one line when the exchange was left without a swap, naming the pieces left behind
                         if (SkipEmpty.ExchangeSkipped)
-                            UnityEngine.Debug.Log("ffx results: auto battle left the gear exchange (every won piece for sale); left behind: "
-                                + (SkipEmpty.LeftBehindText ?? ""));
+                            UnityEngine.Debug.Log(EmptyResultsSkip.ExchangeLeftLog(SkipEmpty.LeftBehindText));
                     }
                     _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
                     _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
