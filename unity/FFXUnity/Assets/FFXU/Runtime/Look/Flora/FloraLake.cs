@@ -44,11 +44,18 @@ namespace FFXU.Runtime.Looks.Flora
         /// ice blocks (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and
         /// stone in the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
         /// </summary>
-        public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
+        public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness) =>
+            Refusal(kind, m, dstBlend, zWrite, emissiveness) == null;
+
+        /// <summary>Why a material of a lake room keeps the game's look (null: it wears the lake). Logged per material.</summary>
+        public static string? Refusal(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
         {
-            if (m.Water || m.Cut || m.Triangles == 0) return false;
-            if (dstBlend > .5f || zWrite < .5f) return false;
-            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return false;
+            if (m.Triangles == 0) return "empty";
+            if (m.Water) return "water";
+            if (m.Cut) return "cut";
+            if (dstBlend > .5f) return "blended";
+            if (zWrite < .5f) return "no depth write";
+            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return "glows";
             switch (kind)
             {
                 case SceneKind.GroundIce:
@@ -56,12 +63,12 @@ namespace FFXU.Runtime.Looks.Flora
                 case SceneKind.GroundRock:
                 case SceneKind.Mound:
                 case SceneKind.Wall:
-                    return true;
+                    return null;
                 case SceneKind.Prop:
                     // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
-                    return IsCool(m);
+                    return IsCool(m) ? null : "warm prop";
                 default:
-                    return false;
+                    return "kind";
             }
         }
 

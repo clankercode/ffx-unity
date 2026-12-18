@@ -64,6 +64,20 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void EveryRefusalIsNamedForTheCensus()
+        {
+            Assert.IsNull(FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 1f, Vector4.zero));
+            Assert.AreEqual("blended", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 1f, 1f, Vector4.zero));
+            Assert.AreEqual("no depth write", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 0f, Vector4.zero));
+            Assert.AreEqual("glows", FloraLake.Refusal(SceneKind.GroundIce, BlueIce, 0f, 1f, new Vector4(.6f, 0, 0, 0)));
+            Assert.AreEqual("warm prop", FloraLake.Refusal(SceneKind.Prop, WarmWood, 0f, 1f, Vector4.zero));
+            Assert.AreEqual("kind", FloraLake.Refusal(SceneKind.Sky, BlueIce, 0f, 1f, Vector4.zero));
+            var cut = BlueIce;
+            cut.Cut = true;
+            Assert.AreEqual("cut", FloraLake.Refusal(SceneKind.GroundIce, cut, 0f, 1f, Vector4.zero));
+        }
+
+        [Test]
         public void DeepIceIsTheLakesOwnBlueLevelIce()
         {
             Assert.IsTrue(FloraLake.IsDeepIce(SceneKind.GroundIce, BlueIce));
