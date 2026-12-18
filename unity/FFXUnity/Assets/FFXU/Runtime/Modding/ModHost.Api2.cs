@@ -352,12 +352,32 @@ namespace FFXU.Modding
                 w.SizeH = sizeAskedH;
                 w.LayoutDirty = true;
             }
-            if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
-            else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
+            // Lane B538: a window that remembers comes back folded as the player left it (like its place and its size).
+            // The remembered fold keeps the ask it was made against: the same ask holds it (below, nothing changes); an
+            // ask of the mod's that changed wins, as it does for a place.
+            if (!collapsible)
+            {
+                if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; }
+                if (w.CollapsedSeen)
+                {
+                    // it was collapsible until now, so it unfolds here: a fold of its own no longer exists to come back
+                    if (w.Remember) ForgetFold(m.Id, w.Id);
+                    w.CollapsedSeen = false;
+                }
+            }
+            else if (added && remember && RememberedFold(m.Id, w.Id, out bool keptAsk, out bool keptFolded))
+            {
+                w.CollapsedSeen = true;
+                w.CollapsedAsked = keptAsk;
+                w.Collapsed = keptFolded;
+                w.LayoutDirty = true;
+            }
+            if (collapsible && (!w.CollapsedSeen || collapsed != w.CollapsedAsked))
             {
                 w.CollapsedSeen = true;
                 w.CollapsedAsked = collapsed;
                 if (w.Collapsed != collapsed) { w.Collapsed = collapsed; w.LayoutDirty = true; }
+                if (remember) RememberFold(m.Id, w.Id, collapsed, collapsed); // the mod's own ask is what a reopen compares with
             }
 
             var items = spec.Get("items");
