@@ -16,6 +16,25 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B539 map-fog-angles: LANDED 8350a02fb (lane 21e6c9df1)
+The room map's fog of war reads right from every angle, for every room. The B501 box (lid + cell walls) is off;
+unexplored geometry is drawn as untextured teal relief under a 34-unit ground mist (3 taps along the view ray), with a
+mint frontier band on the ground in both looks and a rounded reveal in Remastered. Census judges leaks, hidden and
+shape kept per pixel at low/mid/top poses; matrix on x-left 0 leaks, 0 hidden, shapeShare .93-1.00; GPU mean
+-0.025..+0.028 ms. Opus-high lane, Opus-high read-only review: land with follow-ups (5 findings, all fixed by the lane
+in a859e2044). Batch 212 POSTLAND OK. Follow-ups: (a) delete the dead B501 fog-volume code in a later tidy; (b) MapSlab
+has no census branch, so slab-only fog rooms get no census; (c) the Remastered reveal flash (~0.5 s mint band on a
+cell mid-fade) is owner check 492.
+
+## B538 mod-window-collapse: LANDED 766fce93f (lane d45531fef)
+Collapsing any framed mod window folds it to its title bar (host fix in ModWindows.cs, so all 11 collapsible windows
+in 7 mods); expanded size comes back, a `remember` window keeps its fold with place and size, and a resized,
+never-dragged window no longer reopens at 0,0. glm54 lane, glm54 review: land with follow-ups, 1 fix (dd804a4af: a
+resize drag on a folded bar unfolded to the minimum height; now unfolds to the height it had) + an every-update test
+(0 layouts, 0 B/tick); revert check fails 13/19 fold cases. Batch 209 POSTLAND OK 478/479 (1 skip). Follow-ups: (a)
+keep a `remember` window's place, size and fold across a game restart (owner's call); (b) a census test walking
+StreamingAssets/mods that folds every collapsible window; (c) a self-test leg dragging a folded window's grip.
+
 ## B547 small-leftovers: LANDED 31961b15e (lane 8901f531c)
 Five small follow-ups (B536 unnamed piece log, B506 row wording, B535 one encounter-map lookup, B526 under_minimap
 memory per room, B528 one battle free-camera state). glm54 lane, MiniMax-M4 review: land with follow-ups, 2 fixes
@@ -60,6 +79,12 @@ tests, short refusals). EditMode 542/543 (1 skip), live devsave 62 x-boss + x-le
 Follow-ups: (a) live proof still missing for Captured-all stop, battle pause/resume, leg fallback steering, owner room
 bika03; (b) game over has no dedicated loop end; (c) item-count condition (entry below); (d) B523 must reconcile
 CurrentApi/mod.toml to 51+ when it lands.
+
+## B523 smart-autobattle-2: capture-weapon swap idea (later, low priority)
+Owner (2026-12-17 reports batch): when a fiend still needs capturing, swap in a member with a capture weapon equipped
+so the capture lands. Needs first: the mod API does not expose a reserve member's equipped weapon, so the host would
+have to report it (like the reserve Steal/Mug flags) before a rule can ask. B523's `swap_has:<command>` is the shape
+such a rule would take once the data exists.
 
 ## B524 auto-run-until: item-count stop condition for Auto-run Until (not started)
 Owner request (build 231 report, Sanubia Desert West): a third Auto-run Until condition beside None and Captured

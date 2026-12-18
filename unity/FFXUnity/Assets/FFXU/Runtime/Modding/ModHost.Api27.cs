@@ -96,6 +96,7 @@ namespace FFXU.Modding
             if (w == null || !w.Collapsible) return;
             w.Collapsed = !w.Collapsed;
             w.LayoutDirty = true;     // every caller's fold is drawn (the view's own click also applies it at once)
+            if (w.Remember) RememberFold(w.ModId, w.Id, w.CollapsedAsked, w.Collapsed); // lane B538: kept like a place or a size
             WindowFolded(w);
         }
     }

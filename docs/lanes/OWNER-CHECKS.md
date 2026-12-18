@@ -3432,6 +3432,21 @@ room: it starts at the top left until that room's minimap places it. Press the f
 walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives the camera
 back; F pressed in battle shows the same, and F7 (look switch) changes neither.
 
+### 491. B538 mod-window-collapse: a collapsed mod window folds to its title bar
+Build: the first build with B538. Open the Monster Arena window and click the chevron: only the title bar stays
+(about 41 px at 720p); click again and the full height comes back. Drag the folded bar by its title: it moves and stays
+folded. Drag the grip at the bar's bottom-right corner: the window unfolds to the height it had and resizes from there.
+Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
+chevron. A restart of the game does not keep the fold (nor the place and size), as before.
+
+### 492. B539 map-fog-angles: the room map's fog of war reads right from every angle
+Build: the first build with B539. In Omega Ruins (or any room with unexplored parts), open the room map (M) and orbit it
+from the top down to a low angle. Unexplored parts stay as dim teal relief under a soft ground mist at every angle (no
+box lid or cell walls); explored ground keeps its texture and colour, and a mint band on the ground marks where explored
+ends. In Remastered the edge of the explored part is rounded, not a 40-unit staircase; Classic keeps crisp cells. Far or
+deep parts the map fades stay faded, not brighter than explored ones. Walk a few steps into new ground and watch the
+reveal: a cell mid-fade shows the mint band for about half a second. Say if that flash is unwanted.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
