@@ -1083,6 +1083,50 @@ end)", Toml("lt", 9));
                 "no field room, no minimap");
         }
 
+        /// <summary>
+        /// Lane B547 (B526): the place an <c>under_minimap</c> window remembers is its room's. A new room (another map
+        /// number, or another level name) starts over: the window takes the top left corner until the new room's minimap
+        /// gives a place, instead of standing where the old room's minimap was. The same room keeps it.
+        /// </summary>
+        [Test]
+        public void AnUnderMinimapWindowForgetsItsPlaceOnARoomChange()
+        {
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', width = 190, items = { {'row', 'Dodged', '4'} } })", Toml("um", 9));
+            var host = Load();
+            var w = Window(host, "um", "w");
+            Assert.That(w, Is.Not.Null);
+            var layer = new UnityEngine.UIElements.VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+            snap.World.Map = 62;
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+            var root = views.RootOfForTest(w);
+            Assert.That(root, Is.Not.Null);
+            views.PlaceUnderMinimapForTest(w, 100f, 40f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the room's minimap place");
+            Assert.That(root.style.top.value.value, Is.EqualTo(46f).Within(0.01f));
+
+            // the same room, a later frame (the minimap not drawn this frame): the place is kept
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.2, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(100f).Within(0.01f), "the same room keeps it");
+
+            // a new room by its map number, its minimap not drawn yet: the old room's place is not this room's
+            snap.World.Map = 82;
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.3, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "a new room: top left, until its minimap speaks");
+            Assert.That(root.style.top.value.value, Is.EqualTo(16f).Within(0.01f));
+
+            // the new room's minimap gives its own place; another level name is another room, the same map number or not
+            views.PlaceUnderMinimapForTest(w, 200f, 60f);
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.4, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(200f).Within(0.01f));
+            snap.World.Level = "besaid1000";
+            views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.5, paused: false);
+            Assert.That(root.style.left.value.value, Is.EqualTo(16f).Within(0.01f), "another level name is another room");
+        }
+
         /// <summary>Lane B526: an <c>under_minimap</c> window keeps the last minimap place when the minimap is briefly
         /// gone (a lightning strike takes control), instead of jumping to the top-left corner.</summary>
         [Test]

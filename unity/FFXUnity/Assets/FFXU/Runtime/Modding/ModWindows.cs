@@ -241,6 +241,7 @@ namespace FFXU.Modding
         public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
+            UnderMinimapRoom(s);
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
             _sphereActive = _sphereOpen && !hidden;
@@ -867,6 +868,25 @@ namespace FFXU.Modding
 
         /// <summary>The gap between the minimap's bottom edge and a window anchored under it.</summary>
         private const float UnderGap = 6f;
+
+        /// <summary>Lane B547 (B526): the room the under-minimap places were learned in (its map number and level name).</summary>
+        private int _underMinimapRoom = -1;
+        private string _underMinimapLevel = "";
+
+        /// <summary>
+        /// Lane B547 (B526): the place a window under the minimap remembers belongs to the room it was learned in. A new
+        /// room (another map number or level name) starts over, for every such window: until this room's minimap gives a
+        /// place the window takes the top left corner, as it does before any minimap was seen.
+        /// </summary>
+        private void UnderMinimapRoom(Snapshot s)
+        {
+            string level = s.World.Level ?? "";
+            if (s.World.Map == _underMinimapRoom && string.Equals(level, _underMinimapLevel, StringComparison.Ordinal)) return;
+            _underMinimapRoom = s.World.Map;
+            _underMinimapLevel = level;
+            foreach (var v in _views.Values)
+                if (v.HasUnderMinimapMemory) v.HasUnderMinimapMemory = false;
+        }
 
         /// <summary>
         /// Lane B248: a window anchored under FFXU's minimap sits at the minimap's left edge, under its bottom edge,
