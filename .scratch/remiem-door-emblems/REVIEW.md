@@ -1,10 +1,12 @@
 land with follow-ups
-reviewed head 5edfd23994ec90f1ae2d087871626254ad5cbcd2
+reviewed head b2fbc73c94ed14fa052cb2a06756e4048028a18c
 
 Review of lane B552 remiem-door-emblems at bd904617e plus the review-prompt commit (head
-5edfd2399 above). No code fixes: every finding below is either accepted behaviour with a
-follow-up or a documentation/test note. The lit door is whole in both looks on OpenGL Core
-and on Vulkan; the `off` stills reproduce the owner's clipped emblems.
+5edfd2399). One code fix followed the lead's request (follow-up 1 below): the pull's steps
+share is capped at a tenth of a percent of the distance (b2fbc73c9); follow-up 2 landed with
+it. Everything else is accepted behaviour with a follow-up or a documentation/test note. The
+lit door is whole in both looks on OpenGL Core and on Vulkan; the `off` stills reproduce the
+owner's clipped emblems.
 
 ## 1. The rule: what it reaches, and the worst case
 
@@ -46,8 +48,18 @@ world units), step = d*d/(2^23*|P[2][3]|), |P[2][3]| ~ 1):
 So a character or thin wall within 0.05 units in front of an overlay close up can be drawn
 through, and at 1000 units anything within ~1.9 units in front can. In practice overlays are
 laid on the surface they belong to, and the alternatives (a ragged depth tie) are worse; the
-risk is accepted, but the unbounded growth past 1000 units is a follow-up (below): a share
-cap would keep far vistas honest without affecting the door (180 units, 0.034%).
+risk is accepted, but the unbounded growth past 1000 units was a follow-up (below), now fixed:
+the steps share is capped at 0.1% of the distance (`EffectOverlay.MaxShare`, mirrored in the
+shader as `_OverlayPullCap`, applied to the steps term only). The cap binds where
+16*d/(2^23*|P[2][3]|) exceeds 0.1%, i.e. past ~524 units in game modes (|P[2][3]| ~ 1) or ~262
+in own modes (|P[2][3]| ~ 0.5):
+- capped: d=1000: 1.0 (0.1%, was 1.91); d=5000: 5.0 (0.1%, was 47.7);
+  d=20000: 20 (0.1%, was 763); d=65536: 65.5 (0.1%, was 8192);
+- unchanged up close: the 0.05 floor still dominates below ~160 units, and the door case
+  (180 units, 0.062 units, 0.034%; own modes 0.068%) sits well under the cap, so the pull
+  there is identical. The cap is ~3x the door's share: the tie noise to beat is a fixed
+  handful of steps at any distance, so at far range the capped pull still wins the tie by
+  orders of magnitude in steps while no longer drawing through anything far in front.
 
 Real-occluder test: I ran near-8 and behind-Tidus poses (save 104, GL) shipped vs
 `always`. Tidus ended up out of frame in both, so this is not the character-in-front case;
@@ -88,8 +100,14 @@ It passes under all three numeric plants above, which is expected: it guards the
 the shader math, not the constants. `TheCardsMaterialCarriesThePull` is behavioural for the
 C# side (real Shader.Find + Material + ApplyMaterialState + GetFloat) but, per the Quanta
 plant, it cannot catch a wrong constant. The numeric size is guarded only by
-`ThePullBeatsTheNoiseOfACoplanarSurface`, which is enough, but there is no test bound at all
-beyond 1000 units (follow-up below).
+`ThePullBeatsTheNoiseOfACoplanarSurface`, which is enough; it now bounds the pull out to
+the 65536 far plane as well (follow-ups 1-2, fix b2fbc73c9).
+
+Cap plant (after the fix): `MaxShare` 0.001 -> 1 (uncapped constant) and the shader's
+`min(steps, _OverlayPullCap)` line removed, filter `EffectOverlay` (10 tests): 8 passed /
+2 failed — `ThePullBeatsTheNoiseOfACoplanarSurface` (the extended far bound) and
+`TheShaderPullsTheVertexByAShareOfItsDistance` (the cap line gone). Plant reverted exactly
+(backup copies restored; the tree diff is the cap fix only).
 
 ## 3. Cost
 
@@ -123,7 +141,19 @@ REPORT's 14,742 px at 27 units Classic on Vulkan did not occur in either review 
 there is no evidence it was caused by the pull; most likely run-to-run variation or an
 earlier build state. No action.
 
-## Checks
+## Checks (fix b2fbc73c9)
+
+- `tools/unity.sh check`: ok (FFXU compile ok).
+- `python3 -I tools/check-test-filter.py --base ffxu-dev "EffectOverlay|EffectDraw|ClassicEffect"`:
+  ok, then `tools/unity.sh test EditMode "EffectOverlay|EffectDraw|ClassicEffect"`:
+  total 17, passed 17, failed 0, skipped 0 (result XML).
+- Uncapped plant: 8 passed / 2 failed under `EffectOverlay` (above), plant reverted.
+- Live (x-left GL, developer save 104, owner pose, run folders cleaned afterwards): all
+  three emblems whole in both looks with the cap; ship-vs-`always` 8 px (Remastered) /
+  4 px (Classic) >8 of 1,881,471; capped ship vs the pre-cap ship still: 7 px / 4 px >8 —
+  the door picture is unchanged. Stills viewed by me (.scratch/remiem-door-emblems/review/stills/cap-gl-*).
+
+## Checks (original review, at 5edfd2399)
 
 - `tools/unity.sh check`: ok (FFXU compile ok).
 - `python3 -I tools/check-test-filter.py --base ffxu-dev "<filter>"`: ok, then
@@ -146,11 +176,11 @@ earlier build state. No action.
 
 ## Follow-ups
 
-- Cap the pull's share at large distances (or bound it in the test past 1000 units): the
-  steps term grows with d squared and reaches 12.5% of the distance at the 65536 far plane.
-  A cap of, say, 0.1% would not touch the door case (0.034% at 180 units).
-- Extend `ThePullBeatsTheNoiseOfACoplanarSurface` past 1000 units once a cap lands, so the
-  bound is tested where the risk is.
+- ~~Cap the pull's share at large distances (or bound it in the test past 1000 units)~~:
+  done in b2fbc73c9 (0.1% cap on the steps share, mirrored in shader and constants; far
+  pull now 65.5 units at the 65536 far plane instead of 8192).
+- ~~Extend `ThePullBeatsTheNoiseOfACoplanarSurface` past 1000 units~~: done in b2fbc73c9
+  (bounds to 65536 units; fails against the uncapped plant).
 - A live capture with a real occluder within the pull distance of an overlay (character
   0.05 units in front of a lit card) would retire the analytic bound; the near-8 run above
   did not frame Tidus.
