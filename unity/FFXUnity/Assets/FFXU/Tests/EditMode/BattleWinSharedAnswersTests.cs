@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using FFXU.Runtime;
+using FFXU.Runtime.DebugTools;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
@@ -103,11 +104,12 @@ namespace FFXU.Tests
         [Test]
         public void EachCallerKnowsTheAnswersOfItsOwnRequest()
         {
-            // Answers carry no request id: they are known by their kind. A forced win's line is the --battle-win
-            // shortcut's unless the panel asked for the win itself; a refusal may answer any request.
+            // Review B545: answers carry no request id, so they are known by their kind — a refusal included: its
+            // text after "err " is the request's own reason, and only a caller waiting on that kind takes it.
             const string win = "battle win: battle 3 ended";
             Assert.That(BattleWinShortcut.IsWinAnswer(win), Is.True);
-            Assert.That(BattleWinShortcut.IsWinAnswer("err developer saves need a dev build"), Is.True, "a refusal can answer a win request");
+            Assert.That(BattleWinShortcut.IsWinAnswer("err battle win refused: not in a battle"), Is.True, "its own refusal");
+            Assert.That(BattleWinShortcut.IsWinAnswer("err developer saves need a dev build"), Is.False, "another kind's refusal is not this request's failure");
             Assert.That(BattleWinShortcut.IsWinAnswer("battle field 3 group 0 formation 0 started at frame 10 (asked 1 times)"), Is.False);
             Assert.That(BattleWinShortcut.IsWinAnswer("developer save 7 written"), Is.False);
 
@@ -115,7 +117,27 @@ namespace FFXU.Tests
             Assert.That(StateOverlay.OwnAnswer("battle leave: left", winAsked: false), Is.True);
             Assert.That(StateOverlay.OwnAnswer(win, winAsked: false), Is.False, "the shortcut's answer is not the panel's");
             Assert.That(StateOverlay.OwnAnswer(win, winAsked: true), Is.True, "the panel's own Win this battle button");
-            Assert.That(StateOverlay.OwnAnswer("err a battle is running", winAsked: false), Is.True, "a refusal is taken by every waiting caller");
+            Assert.That(StateOverlay.OwnAnswer("err developer save 7 could not be read", winAsked: false, devSaveAsked: true), Is.True, "the panel's own save refusal");
+            Assert.That(StateOverlay.OwnAnswer("err battle win refused: not in a battle", winAsked: false, devSaveAsked: true), Is.False, "a save wait is not settled by a win refusal");
+            Assert.That(StateOverlay.OwnAnswer("err a battle is running", winAsked: false, battleAsked: true), Is.True, "the panel's own battle refusal");
+            Assert.That(StateOverlay.OwnAnswer("err cannot warp while paused or during a movie", winAsked: false, battleAsked: true), Is.False, "a battle wait is not settled by a warp refusal");
+        }
+
+        [Test]
+        public void AKindedListenerIsHandedOnlyItsOwnAnswers()
+        {
+            var wins = new List<string>();
+            var warps = new List<string>();
+            RequestAnswers.Add(wins.AddRange, BattleWinShortcut.WinKinds);
+            RequestAnswers.Add(warps.AddRange, RoomGraphView.JumpKinds);
+            string[] batch =
+            {
+                "battle win: battle 3 ended", "err cannot warp while paused or during a movie",
+                "err battle win refused: battle is not active (status 2)", "developer save 7 written",
+            };
+            Assert.That(RequestAnswers.Pump(() => batch, 1), Is.EqualTo(batch), "the read itself is whole");
+            Assert.That(wins, Is.EqualTo(new[] { batch[0], batch[2] }), "the win listener keeps its kind, refusals included");
+            Assert.That(warps, Is.EqualTo(new[] { batch[1] }), "the warp listener keeps its kind, and no other's refusal");
         }
 
         [Test]

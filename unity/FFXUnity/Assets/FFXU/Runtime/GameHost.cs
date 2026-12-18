@@ -62,9 +62,10 @@ namespace FFXU.Runtime
 
         private void Awake()
         {
-            // Lane B545: the host takes the game's answers through the shared drain, like every other caller, so it
-            // drains no other caller's (the --battle-win shortcut's, the developer panel's).
-            RequestAnswers.Add(OnRequestAnswers);
+            // Lane B545, review B545: the host takes the game's answers through the shared drain, like every other
+            // caller, so it drains no other caller's (the --battle-win shortcut's, the developer panel's); its own
+            // answer is the developer save's, success and refusals alike, and only those close its wait.
+            RequestAnswers.Add(OnRequestAnswers, new[] { "developer save" });
             BindSceneHost();
         }
 

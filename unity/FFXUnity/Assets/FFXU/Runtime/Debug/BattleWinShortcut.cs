@@ -67,25 +67,28 @@ namespace FFXU.Runtime
             GameSettings.Flag("lua-eval") && host.Game?.RequestBattleWin() == true;
 
         /// <summary>
-        /// Whether an answer from the shared drain (<see cref="RequestAnswers"/>) answers a forced win: the game's
-        /// end-of-battle line, or a refusal ("err ...", which any request can get: answers carry no request id).
+        /// The answer prefixes of a forced win (review B545): the game's end-of-battle line and its refusals
+        /// ("battle win refused: ..."), so another kind's refusal (a panel's save, a warp) is not taken as this
+        /// request's own failure.
         /// </summary>
-        internal static bool IsWinAnswer(string answer) =>
-            answer.StartsWith("battle win:", StringComparison.Ordinal) || answer.StartsWith("err", StringComparison.Ordinal);
+        internal static readonly string[] WinKinds = { "battle win:", "battle win refused:" };
 
-        private void OnEnable() => RequestAnswers.Add(OnAnswers);
+        /// <summary>Whether an answer from the shared drain (<see cref="RequestAnswers"/>) answers a forced win.</summary>
+        internal static bool IsWinAnswer(string answer) =>
+            RequestAnswers.ForKind(new[] { answer }, WinKinds).Length > 0;
+
+        private void OnEnable() => RequestAnswers.Add(OnAnswers, WinKinds);
 
         private void OnDisable() => RequestAnswers.Remove(OnAnswers);
 
-        /// <summary>Lane B545: this shortcut's own answers out of a frame's; another caller's (the developer panel's)
-        /// are left to it.</summary>
+        /// <summary>Lane B545: this shortcut's own answers out of a frame's (the drain hands it only its kind's);
+        /// another caller's are left to it.</summary>
         private void OnAnswers(string[] answers)
         {
             foreach (string res in answers)
             {
-                if (!IsWinAnswer(res)) continue;
                 Debug.Log($"ffx battle-win: result: {res}");
-                if (res.StartsWith("err", StringComparison.Ordinal))
+                if (RequestAnswers.IsRefusal(res))
                     _sent = false;
             }
         }

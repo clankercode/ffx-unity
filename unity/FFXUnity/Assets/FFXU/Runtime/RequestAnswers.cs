@@ -16,24 +16,84 @@ namespace FFXU.Runtime
     /// own schedule (a self-test's coroutine) reads with <see cref="Take"/>, which hands the batch to the listeners
     /// as well as back to it. Nothing else reads the queue: <c>BattleWinSharedAnswersTests</c> reads every source
     /// file for one that does.
+    /// <para>Review B545: a refusal ("err ...") carries no request id either. A listener that names its kinds (see
+    /// <see cref="ForKind"/>) is handed only its own answers, a refusal included when its text starts with one of
+    /// them; one that named none gets the batch whole and classifies it itself.</para>
     /// </summary>
     public static class RequestAnswers
     {
-        private static readonly List<Action<string[]>> Listeners = new List<Action<string[]>>();
+        private sealed class Listener
+        {
+            public Action<string[]> Call;
+            public string[] Kinds;
+        }
+
+        private static readonly List<Listener> Listeners = new List<Listener>();
         private static int _frame = int.MinValue;
         private static bool _handing;
 
         /// <summary>Whether anyone waits for answers: only then is the queue worth reading.</summary>
         public static bool Wanted => Listeners.Count > 0;
 
-        public static void Add(Action<string[]> listener)
+        /// <summary>Registers <paramref name="listener"/> for every answer (the host's request log, a debug panel):
+        /// it classifies the batch itself. A refusal in it is never routed away from such a listener.</summary>
+        public static void Add(Action<string[]> listener) => Add(listener, null);
+
+        /// <summary>
+        /// Registers <paramref name="listener"/> for the answers whose line starts with one of
+        /// <paramref name="kinds"/> (review B545). A refusal's text after "err " is the request's own reason, so a
+        /// listener of one kind takes a refusal only when its text starts with one of its kinds: a refused battle
+        /// request is not taken as a failed warp, nor a failed warp as a failed save. The kind's success line and
+        /// its refusal share the prefix ("battle win:" / "battle win refused:"; "battle leave:" / "battle leave
+        /// refused:"; "map jump queued:" with the gate's own refusal texts).
+        /// </summary>
+        public static void Add(Action<string[]> listener, string[] kinds)
         {
             // A listener of a destroyed Unity object (an editor play without a domain reload) is dropped.
-            Listeners.RemoveAll(l => l.Target is UnityEngine.Object u && !u);
-            if (!Listeners.Contains(listener)) Listeners.Add(listener);
+            Listeners.RemoveAll(
+                l => l.Call.Target is UnityEngine.Object u && !u);
+            if (Find(listener) >= 0) return;
+            Listeners.Add(new Listener { Call = listener, Kinds = kinds });
         }
 
-        public static void Remove(Action<string[]> listener) => Listeners.Remove(listener);
+        private static int Find(Action<string[]> listener)
+        {
+            for (int i = 0; i < Listeners.Count; i++)
+                if (Listeners[i].Call == listener) return i;
+            return -1;
+        }
+
+        public static void Remove(Action<string[]> listener)
+        {
+            int at = Find(listener);
+            if (at >= 0) Listeners.RemoveAt(at);
+        }
+
+        /// <summary>Whether <paramref name="answer"/> is a refusal ("err ...").</summary>
+        public static bool IsRefusal(string answer) =>
+            answer.StartsWith("err ", StringComparison.Ordinal);
+
+        /// <summary>
+        /// The answers of one kind out of a batch (review B545): a success line by its prefix, a refusal when its
+        /// text after "err " starts with one of <paramref name="kinds"/>. A listener that named no kinds gets the
+        /// batch whole, as before.
+        /// </summary>
+        public static string[] ForKind(string[] answers, params string[] kinds)
+        {
+            if (kinds == null || kinds.Length == 0) return answers;
+            var own = new List<string>();
+            foreach (string answer in answers)
+                if (Owns(answer, kinds)) own.Add(answer);
+            return own.ToArray();
+        }
+
+        private static bool Owns(string answer, string[] kinds)
+        {
+            string text = IsRefusal(answer) ? answer.Substring(4) : answer;
+            foreach (string kind in kinds)
+                if (text.StartsWith(kind, StringComparison.Ordinal)) return true;
+            return false;
+        }
 
         /// <summary>Forgets every listener (a test).</summary>
         public static void Clear()
@@ -75,8 +135,10 @@ namespace FFXU.Runtime
             {
                 foreach (var listener in listeners)
                 {
-                    if (!Listeners.Contains(listener)) continue; // one that left while the batch was handed out
-                    try { listener(answers); }
+                    if (Find(listener.Call) < 0) continue; // one that left while the batch was handed out
+                    string[] batch = listener.Kinds == null ? answers : ForKind(answers, listener.Kinds);
+                    if (batch.Length == 0) continue; // another kind's answers: not this listener's to settle on
+                    try { listener.Call(batch); }
                     catch (Exception e) { Debug.LogException(e); }
                 }
             }

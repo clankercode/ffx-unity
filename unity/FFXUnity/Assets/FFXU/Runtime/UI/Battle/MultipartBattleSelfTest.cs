@@ -258,6 +258,8 @@ namespace FFXU.Runtime.UI.Battle
                     foreach (string res in RequestAnswers.Take(host.Game.RequestResults))
                     {
                         Debug.Log($"ffx multipart: win result: {res}");
+                        // Review B545: only this win's own refusal fails it, never another kind's.
+                        if (!BattleWinShortcut.IsWinAnswer(res)) continue;
                         if (res.StartsWith("err", StringComparison.Ordinal))
                         {
                             Finish(false, $"first battle win refused: {res}");
