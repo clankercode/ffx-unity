@@ -2091,10 +2091,14 @@ The rules:
 
 - **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
   is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
-- **When.** While the player has control. When control goes (a talk, a chest, a lift ride) the walker stays: at
-  those beats the game hides the leader, so nothing shows but the walker waiting. Only a scripted scene — the leader
-  present, animated by its script (not its field moves) with a window up — puts the story's Tidus back, and control
-  back brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot,
+- **When.** While the player has control, and through every interaction that takes it (a talk, a chest, a save
+  sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
+  Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
+  has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
+  control back brings the walker back. A room
+  change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
+  control there).
+  Battles, blitzball and the mini-games (the Jecht Shot,
   chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
   is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
   Tidus is ready (a few frames at most), so the leader never vanishes.
@@ -2389,7 +2393,8 @@ end)
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
-  turning it off put Tidus back. Live: `--selftest-walk-model`.
+  turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
@@ -2815,7 +2820,9 @@ if nav then ffxu.log(nav.destination .. " " .. nav.region) end
 While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
 `map` (the room the script changes to), and `region` (a region key; "" for an id the list never shows — the script
 lists 25 ids, 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, and never
-12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Cached the same way;
+12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Destination 16 is
+its own region, `sin` (the row is the game's "Sin"); Bevelle's members (`region = "bevelle"`: Bahamut, its cloister
+treasure, Primer XXII) sit under destination 18 (Highbridge), the row a player picks for Bevelle. Cached the same way;
 `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
 ## API version 50
@@ -3042,7 +3049,8 @@ end)
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
-  turning it off put Tidus back. Live: `--selftest-walk-model`.
+  turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18

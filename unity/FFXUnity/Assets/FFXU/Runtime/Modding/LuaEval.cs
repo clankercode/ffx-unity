@@ -30,6 +30,14 @@ namespace FFXU.Modding
         public readonly List<string> Log = new List<string>();
         public int Frames;
         public double Ms;
+        /// <summary>
+        /// Lane B545: how far past its budget, in milliseconds, a slice ran before the budget check stopped it: 0 when
+        /// no slice was stopped. The reply's <c>over_ms</c>. (<see cref="Ms"/> is the whole call: the sandbox built
+        /// around the script and dropped again are outside the budget.)
+        /// </summary>
+        public double OverMs;
+        /// <summary>Lane B545: the wall time of the script's own slices (waits between them not counted), for the tests.</summary>
+        public double SliceMs;
     }
 
     /// <summary>
@@ -118,14 +126,27 @@ namespace FFXU.Modding
     }
 
     /// <summary>
-    /// Lua values to JSON-safe objects and text: depth, entries-per-table and total-node caps,
-    /// cycles marked, read-only wrappers unwrapped to the table they read through.
+    /// Lua values to JSON-safe objects and text: depth, entries-per-table and total-node caps
+    /// (a session's copy: the byte cap <see cref="MaxSessionBytes"/>), cycles marked, read-only
+    /// wrappers unwrapped to the table they read through.
     /// </summary>
     public static class EvalJson
     {
         public const int MaxDepth = 6, MaxEntries = 64, MaxNodes = 512, MaxString = 4096;
-        /// <summary>Values at most in one named session's copy (it is kept for later calls, so it stays small data).</summary>
-        public const int MaxSessionNodes = 2048;
+        /// <summary>
+        /// The most one named session's copy may weigh, in bytes as this class counts them for the cap: a string 2 a
+        /// character, a number 8, a true or false 1, a table 24, and 24 for every entry's slot (a map's key: 2 a
+        /// character more). A copy is kept for later calls for as long as the player runs, so it stays small data.
+        /// Lists and maps are copied whole as far as the cap holds (lane B545: they used to stop at
+        /// <see cref="MaxEntries"/> entries whatever their size). The copy is made after the chunk's last slice,
+        /// outside its budget, so it stops at the cap: the list or map it cut ends in <see cref="CutMarker"/>, and
+        /// the reply's log says so (<see cref="EvalSession.SessionCutLine"/>).
+        /// </summary>
+        public const int MaxSessionBytes = 64 << 10;
+        /// <summary>What a cut session copy holds where the byte cap cut it: the last value of the list, or a map's
+        /// value under its own name.</summary>
+        public const string CutMarker = "<cut: over the session's 65536-byte cap>";
+        private const int Each = 24; // a table, and an entry's slot
 
         public static string ToJson(DynValue value, Script script = null)
         {
@@ -135,16 +156,20 @@ namespace FFXU.Modding
         }
 
         /// <summary>The reply object <c>tools/lua.sh</c> prints for a finished call.</summary>
-        public static string WrapValue(string valueJson, IReadOnlyList<string> log, int frames, double ms) =>
+        public static string WrapValue(string valueJson, IReadOnlyList<string> log, int frames, double ms, double overMs = 0) =>
             "{\"ok\":true,\"value\":" + valueJson + ",\"log\":" + ArrayJson(log) +
             ",\"frames\":" + frames.ToString(CultureInfo.InvariantCulture) +
-            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + "}";
+            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + OverJson(overMs) + "}";
 
-        public static string WrapError(string error, string traceback, IReadOnlyList<string> log, int frames, double ms) =>
+        public static string WrapError(string error, string traceback, IReadOnlyList<string> log, int frames, double ms, double overMs = 0) =>
             "{\"ok\":false,\"error\":" + StringJson(error ?? "") + ",\"traceback\":" + StringJson(traceback ?? "") +
             ",\"log\":" + ArrayJson(log) +
             ",\"frames\":" + frames.ToString(CultureInfo.InvariantCulture) +
-            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + "}";
+            ",\"ms\":" + ms.ToString("0.###", CultureInfo.InvariantCulture) + OverJson(overMs) + "}";
+
+        /// <summary>Lane B545: <c>over_ms</c>, how far past its budget a slice ran before the budget check stopped it.</summary>
+        private static string OverJson(double overMs) =>
+            ",\"over_ms\":" + (overMs > 0 ? overMs : 0).ToString("0.###", CultureInfo.InvariantCulture);
 
         private static string ArrayJson(IReadOnlyList<string> lines)
         {
@@ -159,65 +184,102 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// A plain-data copy (for a named session table): scalars, lists and string-keyed maps
-        /// only. It holds at most <see cref="MaxSessionNodes"/> values, tables and entries counted.
+        /// A plain-data copy (for a named session table): scalars, lists and string-keyed maps only, as far as
+        /// <see cref="MaxSessionBytes"/> holds.
         /// </summary>
-        public static object ToObject(DynValue value)
+        public static object ToObject(DynValue value) => ToObject(value, out _);
+
+        /// <summary>
+        /// As <see cref="ToObject(DynValue)"/>, and <paramref name="cut"/> says whether the byte cap cut the copy:
+        /// then the list or map it cut ends in <see cref="CutMarker"/>. Lists and maps are copied whole up to the cap;
+        /// the depth is at most <see cref="MaxDepth"/>; a string is kept as long as a reply's.
+        /// </summary>
+        public static object ToObject(DynValue value, out bool cut)
         {
-            int left = MaxSessionNodes;
-            return ToObject(value, 0, new HashSet<Table>(), MaxDepth, ref left);
+            var copy = new Copy();
+            object data = ToObject(value, 0, new HashSet<Table>(), MaxDepth, copy);
+            cut = copy.Cut;
+            return data;
         }
 
-        // The cap is the point: the copy is made after the chunk's last slice, outside its
-        // budget, so a wide tree built inside the budget must not be walked whole. Every value
-        // of the copy spends one unit before it exists (a table, or the slot an entry fills), so
-        // the copy cannot outgrow the cap whatever the table holds.
-        private static object ToObject(DynValue v, int depth, HashSet<Table> seen, int maxDepth, ref int left)
+        /// <summary>What one copy has used of <see cref="MaxSessionBytes"/>, and whether the cap cut it.</summary>
+        private sealed class Copy
         {
-            if (left <= 0) return null;
+            public int Bytes;
+            public bool Cut;
+
+            /// <summary>Takes <paramref name="bytes"/> for what comes next; false (and cut) when the cap has no room.</summary>
+            public bool Spend(int bytes)
+            {
+                if (Cut || bytes > MaxSessionBytes - Bytes)
+                {
+                    Cut = true;
+                    return false;
+                }
+                Bytes += bytes;
+                return true;
+            }
+        }
+
+        // The cap is the point: the copy is made after the chunk's last slice, outside its budget, so a wide tree
+        // built inside the budget must not be walked whole. Every value of the copy spends its bytes before it
+        // exists, and a walk stops at the first spend the cap refuses, so the copy cannot outgrow the cap.
+        private static object ToObject(DynValue v, int depth, HashSet<Table> seen, int maxDepth, Copy copy)
+        {
             switch (v.Type)
             {
-                case DataType.Boolean: left--; return v.Boolean;
-                case DataType.Number: left--; return v.Number;
-                case DataType.String: left--; return truncate(v.String); // as long as a reply's strings, no longer
+                case DataType.Boolean: return copy.Spend(1) ? (object)v.Boolean : null;
+                case DataType.Number: return copy.Spend(8) ? v.Number : null;
+                case DataType.String:
+                    string s = truncate(v.String); // as long as a reply's strings, no longer
+                    return copy.Spend(2 * s.Length) ? s : null;
                 case DataType.Table:
                     var t = Unwrap(v.Table);
                     if (t == null || depth >= maxDepth || !seen.Add(t)) return null;
-                    left--;
-                    try
-                    {
-                        // A list only when the keys are exactly 1..Length: read then by index, in order.
-                        int len = t.Length;
-                        bool isArray = len > 0;
-                        int keys = 0;
-                        if (isArray)
-                            foreach (var pair in t.Pairs)
-                                if (!IsIndex(pair.Key, len) || ++keys > len) { isArray = false; break; }
-                        if (isArray)
-                        {
-                            var list = new List<object>();
-                            for (int i = 1; i <= len && i <= MaxEntries && left > 0; i++)
-                            {
-                                left--;
-                                list.Add(ToObject(t.Get(i), depth + 1, seen, maxDepth, ref left));
-                            }
-                            return list;
-                        }
-                        var map = new Dictionary<string, object>(StringComparer.Ordinal);
-                        int lookedAt = 0;
-                        foreach (var pair in t.Pairs)
-                        {
-                            if (map.Count >= MaxEntries || left <= 0 || ++lookedAt > 4 * MaxEntries) break;
-                            string key = truncate(KeyString(pair.Key));
-                            if (map.ContainsKey(key)) continue; // two long keys cut to the same text
-                            left--;
-                            map[key] = ToObject(pair.Value, depth + 1, seen, maxDepth, ref left);
-                        }
-                        return map;
-                    }
+                    try { return copy.Spend(Each) ? CopyTable(t, depth, seen, maxDepth, copy) : null; }
                     finally { seen.Remove(t); }
                 default: return null; // nil, a function, a thread, userdata: not data
             }
+        }
+
+        // One pass in table order. The table is a list while the keys come as exactly 1, 2, 3... (the array part
+        // first); a key that is not the next index turns what was a list into a map, its earlier slots keyed by
+        // their number. Where the cap refused, the list or map ends in the cut marker; a table nested in it keeps
+        // what was copied of it, with its own marker.
+        private static object CopyTable(Table t, int depth, HashSet<Table> seen, int maxDepth, Copy copy)
+        {
+            int len = t.Length;
+            bool list = len > 0, cutHere = false;
+            var values = new List<object>();
+            var keys = new List<string>();
+            int n = 0;
+            var pairs = t.Pairs.GetEnumerator();
+            while (pairs.MoveNext())
+            {
+                var pair = pairs.Current;
+                bool index = list && n < len && pair.Key.Type == DataType.Number && pair.Key.Number == n + 1;
+                if (list && !index) list = false;
+                string key = index ? null : truncate(KeyString(pair.Key));
+                if (!copy.Spend(Each + 2 * (key?.Length ?? 0))) { cutHere = true; break; }
+                object value = ToObject(pair.Value, depth + 1, seen, maxDepth, copy);
+                values.Add(value);
+                keys.Add(key);
+                n++;
+                if (copy.Cut) { cutHere = value == null || pairs.MoveNext(); break; }
+            }
+            if (list)
+            {
+                if (cutHere) values.Add(CutMarker);
+                return values;
+            }
+            var map = new Dictionary<string, object>(StringComparer.Ordinal);
+            for (int i = 0; i < values.Count; i++)
+            {
+                string key = keys[i] ?? NumberJson(i + 1);
+                if (!map.ContainsKey(key)) map[key] = values[i]; // two long keys cut to the same text: the first stays
+            }
+            if (cutHere) map[CutMarker] = true;
+            return map;
         }
 
         private static bool IsIndex(DynValue key, int len) =>
