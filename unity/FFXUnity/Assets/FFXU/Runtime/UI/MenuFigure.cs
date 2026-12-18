@@ -127,52 +127,70 @@ namespace FFXU.Runtime.UI
         /// Review B511, the census's one comparison: whether a menu figure cuts what the field cuts for the same character.
         /// <paramref name="game"/>: the game's hidden models of the character as the field has them (null: the character
         /// is not in the room, so the game's rule for a menu character), <paramref name="clawOn"/>: the figure holds
-        /// Rikku's claw (its forearm is a menu's own cut, the game's <c>MsHideArm(6, 1)</c>, left out).
-        /// <paramref name="figureApplied"/> must be the parts rule's answer (<see cref="PartsMask(ulong?, string, string, bool)"/>).
-        /// Where the field shows the model the figure shows (<paramref name="sameModel"/>), the submeshes say it too: a
-        /// model the field cuts away (<paramref name="fieldCut"/>) is cut on the figure (<paramref name="figureCut"/>), and
-        /// a model of that model (<paramref name="present"/>) the figure cuts is cut in the field. Pure: for the tests.
+        /// Rikku's claw (its forearm is a menu's own cut, the game's <c>MsHideArm(6, 1)</c>, left out), <paramref
+        /// name="battlePose"/>: the pose set the figure plays (lane B542, <see cref="PoseOf"/>: its pose-set parts are that
+        /// set's, which the field may not show now). <paramref name="figureApplied"/> must be the parts rule's answer
+        /// (<see cref="PartsMask(ulong?, string, string, bool, bool?)"/>). Where the field shows the model the figure shows
+        /// (<paramref name="sameModel"/>), the submeshes say it too: a model the field cuts away (<paramref
+        /// name="fieldCut"/>) is cut on the figure (<paramref name="figureCut"/>), and a model of that model (<paramref
+        /// name="present"/>) the figure cuts is cut in the field, apart from the pose-set parts, which must be cut on the
+        /// figure exactly as its rule says. Pure: for the tests.
         /// </summary>
         internal static bool PartsAgree(ulong? game, string gameModel, string model, bool clawOn, ulong figureApplied,
-            ulong figureCut, bool sameModel, ulong fieldCut, ulong present)
+            ulong figureCut, bool sameModel, ulong fieldCut, ulong present, bool? battlePose = null)
         {
-            if (figureApplied != PartsMask(game, gameModel, model, clawOn)) return false;
+            if (figureApplied != PartsMask(game, gameModel, model, clawOn, battlePose)) return false;
             if (!sameModel) return true;
             ulong claw = clawOn && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase) ? 1UL << 1 : 0UL;
-            return (fieldCut & ~figureCut) == 0UL && (figureCut & ~claw & present & ~fieldCut) == 0UL;
+            // the pose-set parts by their ids on the game model itself (an outfit's ids differ, and its rule cuts all or none)
+            ulong pose = battlePose != null && string.Equals(gameModel, model, StringComparison.OrdinalIgnoreCase)
+                ? HiddenParts.PoseParts(gameModel) : 0UL;
+            if (((figureCut ^ figureApplied) & pose & present) != 0UL) return false;
+            return (fieldCut & ~pose & ~figureCut) == 0UL && (figureCut & ~claw & ~pose & present & ~fieldCut) == 0UL;
         }
 
         /// <summary>
-        /// The parts of a menu figure to cut away, as the field cuts them: the game's hidden models of the character
+        /// The parts of a menu figure to cut away, as the game shows the character: its hidden models
         /// (<paramref name="live"/>: its own actor's while it is in the room; null: the game's rule for a menu character,
-        /// <see cref="HiddenParts.MenuDefault"/>), Rikku's forearm (model 1) while her claw is on it (the game's
-        /// <c>MsHideArm(6, 1)</c>), by the shown model's ids
-        /// (<see cref="Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask"/>).
+        /// <see cref="HiddenParts.MenuDefault"/>), with the parts that go with a pose set as the game has them on the pose
+        /// the figure plays (lane B542, <paramref name="battlePose"/> from <see cref="PoseOf"/>, <see cref="HiddenParts.ForPose"/>:
+        /// on a battle idle Auron's free arm in the sleeve, not the one tucked in his coat; null keeps the game's), Rikku's
+        /// forearm (model 1) while her claw is on it (the game's <c>MsHideArm(6, 1)</c>), by the shown model's ids
+        /// (<see cref="Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask"/>). No allocation.
         /// </summary>
-        internal static ulong PartsMask(ulong? live, string gameModel, string visualModel, bool clawOn)
+        internal static ulong PartsMask(ulong? live, string gameModel, string visualModel, bool clawOn, bool? battlePose = null)
         {
-            ulong game = live ?? HiddenParts.MenuDefault(gameModel);
+            ulong game = HiddenParts.ForPose(live ?? HiddenParts.MenuDefault(gameModel), gameModel, battlePose);
             if (clawOn && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase)) game |= 1UL << 1;
             return Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(gameModel, visualModel, game);
         }
 
         /// <summary>
-        /// <see cref="PartsMask(ulong?, string, string, bool)"/> for the character as the game has it now: its own actor's
-        /// parts while it is in the room (<see cref="StateView3D.LiveHiddenMask"/>), else the game's rule; nothing cut
-        /// while the player turned hidden parts off.
+        /// Lane B542: the pose set of a figure posed by <paramref name="clip"/>: true for a battle idle
+        /// (<see cref="ReserveIdle.Clip.Kind"/> 0), false for the field idle the actor stood in (kind 1), null with no clip
+        /// (the rest pose: no set, the game's parts stay).
         /// </summary>
-        internal static ulong PartsMask(string gameModel, string visualModel, bool clawOn) =>
-            PartsMask(NoHiddenParts ? 0UL : StateView3D.Instance?.LiveHiddenMask(gameModel), gameModel, visualModel, clawOn);
+        internal static bool? PoseOf(ReserveIdle.Clip? clip) => clip == null ? (bool?)null : clip.Kind == 0;
+
+        /// <summary>
+        /// <see cref="PartsMask(ulong?, string, string, bool, bool?)"/> for the character as the game has it now: its own
+        /// actor's parts while it is in the room (<see cref="StateView3D.LiveHiddenMask"/>), else the game's rule, on the
+        /// pose set the figure plays; nothing of the game's cut while the player turned hidden parts off.
+        /// </summary>
+        internal static ulong PartsMask(string gameModel, string visualModel, bool clawOn, bool? battlePose = null) =>
+            NoHiddenParts ? PartsMask(0UL, gameModel, visualModel, clawOn)
+                : PartsMask(StateView3D.Instance?.LiveHiddenMask(gameModel), gameModel, visualModel, clawOn, battlePose);
 
         /// <summary>
         /// A party member staged whole on its own skeleton (the loading screen's party pool) gets the cuts every menu
-        /// figure gets (<see cref="PartsMask"/>; a staged model holds no weapon, so no claw). Returns the mask, to hand
-        /// to <see cref="RestoreParts"/>.
+        /// figure gets (<see cref="PartsMask(string, string, bool, bool?)"/> on the pose it plays, <paramref
+        /// name="battlePose"/>; a staged model holds no weapon, so no claw). Returns the mask, to hand to
+        /// <see cref="RestoreParts"/>.
         /// </summary>
         internal static ulong StageParts(HiddenParts hidden, ClassicLibrary.Instance instance, string gameModel,
-            string visualModel)
+            string visualModel, bool? battlePose = null)
         {
-            ulong mask = PartsMask(gameModel, visualModel, false);
+            ulong mask = PartsMask(gameModel, visualModel, false, battlePose);
             if (mask != 0UL) hidden.Apply(instance, mask, ~mask);
             return mask;
         }
