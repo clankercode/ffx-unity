@@ -3424,6 +3424,21 @@ Build: the first build with B540. In Settings › Audio and Interface, every sli
 the fill ends at the handle, and all eight move the same way (drag, click the track, keys, pad, wheel). In the Sphere
 Grid with Grid Stats open (T), the stats panel never covers the node-info footer, at 4:3 and wide, in both looks.
 
+### 490. B547 small-leftovers: "(no name)" in the exchange log, mod windows keep their place through a battle, Free carried into battle
+Build: the first build with B547. Win a battle whose gear-exchange results leave behind a piece with no name: the
+close log names it "(no name)" and never ends in an empty suffix. With an `under_minimap` mod window moved under the
+minimap, fight a battle and come back into the same room: the window is where it was; walk or load into another
+room: it starts at the top left until that room's minimap places it. Press the free-camera key (F) in the field and
+walk into a battle: the battle camera bar shows "Camera · free" with Free lit, and picking Auto gives the camera
+back; F pressed in battle shows the same, and F7 (look switch) changes neither.
+
+### 491. B538 mod-window-collapse: a collapsed mod window folds to its title bar
+Build: the first build with B538. Open the Monster Arena window and click the chevron: only the title bar stays
+(about 41 px at 720p); click again and the full height comes back. Drag the folded bar by its title: it moves and stays
+folded. Drag the grip at the bar's bottom-right corner: the window unfolds to the height it had and resizes from there.
+Close it with [x] and turn it on again: still folded, same place and size. The same for every other mod window with a
+chevron. A restart of the game does not keep the fold (nor the place and size), as before.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
