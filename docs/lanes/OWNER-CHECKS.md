@@ -3518,6 +3518,13 @@ caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin 
 game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
 be unchanged.
 
+### 503. B552 remiem-door-emblems: the lit emblems on the Remiem Temple door are whole
+Build: the first build with B552. At the Remiem Temple door once the emblems are lit (the moment in your earlier
+report), at your usual size (2574x1347) on OpenGL Core and in both looks: all three emblems (top, lower left, lower
+right) are whole, with no ragged cut-out edges and no missing fragments, from the normal camera and up close. Also
+glance at a few other field and battle effects (fires, ground glows, spell cards): nothing should show through a wall
+or a character standing in front of it.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
