@@ -3532,6 +3532,12 @@ blows low across the ice in gusts with a light haze; the snow sparkles and has a
 pieces are gone from the lake rooms (the forest keeps its own). Classic should look as before. If you prefer the old
 look, `--crystal-look=current` brings it back; say which you want.
 
+### 505. B550 macalania-hero-meshes: an icicle fringe at maca05 and a frozen seep at maca03
+Build: the first build with B550. In Remastered at your usual size: in maca05 an icicle fringe hangs under the rock
+lip (glaze runs down into icicles, the ends break off raggedly); in maca03 a frozen seep runs down the wall. Both take
+their colour from the room's own ice and sky. Classic should look as before. Say if either piece looks out of place,
+too bright or too grey.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

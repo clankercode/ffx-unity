@@ -16,6 +16,21 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B550 macalania-hero-meshes: LANDED b26d0daf3 (lane d47fc08e9/84be5c107)
+Two hero meshes of our own from Blender 5 generators (`tools/blender/macalania/`, seeded, no game data), shipped as
+text meshes in `Resources/Heroes/`: maca05 lip icicles (13,840 tris / 7,399 verts, 53 icicles, 30 fed by glaze
+flutes; ends break into ragged fingers) and the maca03 wall seep (6,326 / 3,356, plain sheet). Remastered only, visual
+only. Ice colour from the skin's lit mean hue and the room's sky level. Cost within noise (maca03 -0.031/+0.012 ms,
+maca05 -0.003/+0.015 ms main/GPU); sweep 3/3; filter 166/166; Classic unchanged. Opus xhigh lane; muse-ember review
+(land with follow-ups, fixes c4f9e44d1), glm54 medium delta review of round 2: land with follow-ups, no fixes.
+Batch 228 EditMode 6761/1/50: only `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations` (thread
+timing, 56000 B), rerun alone 11/11. Owner check 505. Gallery: ffxu/macalania-hero-meshes/. Follow-ups: (a) the
+shader takes the ice hue from `saturate(Curve(...))`, so bright skins clamp to grey: take it from the unclamped lit
+colour (`FloraHero.shader:101,120-123`) and retake the near shots; (b) branch on `_Ice` so `roomSeen` is not computed
+and dropped when ice=1; (c) the `Ice` doc at `FloraHeroes.cs:54` and `Foliage/README.md:165-166` describes the old
+rule; (d) nit-7 tests: `ApplyData`/`QueueDraws` lifetime, frustum culling, Classic gating; (e) no third piece (maca05
+falls spray held back).
+
 ## B548 macalania-lake: LANDED 3f2a004ba (lane a2722ad60)
 The owner's L3 pick from B532 built in the engine for Lake Macalania (maca00, maca02-05): deep ice with cracks seen
 down into the lake, by material class, near floor height and on level ice only; low wind streams with a haze in gusts;
