@@ -1072,8 +1072,7 @@ namespace FFXU.Tests.EditMode
                 // the free edge's mean against the pinned edge's mean: degrees from straight down
                 Vector3 top = Vector3.zero, tip = Vector3.zero;
                 for (int c = 0; c < w; c++) { top += st.X[c]; tip += st.X[(h - 1) * w + c]; }
-                Vector3 d = (tip - top) / w;
-                return Mathf.Atan2(new Vector2(d.x, d.z).magnitude, -d.y) * Mathf.Rad2Deg;
+                return ClothFallback.HangDegrees(top / w, tip / w);   // the measure the live cloth line prints
             }
             for (int f = 0; f < 180; f++) Step(st, 1f / 60f);
             float standing = Angle();
