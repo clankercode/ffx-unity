@@ -25,9 +25,6 @@ namespace FFXU.Modding
     internal sealed class FieldLoopDriver : MonoBehaviour
     {
         private const int RingPoints = 12;
-        private const float SnapTolerance = 6f;      // a ring point must snap within this of its ideal place
-        private const float ExitMargin = 25f;        // ring points stay this far from any exit trigger
-        private const float SnapRadius = 24f;        // nearest-open-floor search for the centre
         private const double NavRetrySeconds = 1.0;  // a room with no mesh yet is asked again after this, not per frame
         private const double StuckRetrySeconds = 2.0;
 
@@ -36,7 +33,6 @@ namespace FFXU.Modding
         private readonly AutoInputHold _hold = new AutoInputHold("the auto-run loop");
         private readonly List<Vector3> _ring = new List<Vector3>();
         private readonly List<Vector3> _path = new List<Vector3>();
-        private readonly List<Vector3> _scratch = new List<Vector3>();
         private readonly uint[] _kindMapBuf = new uint[WalkMesh.SwitchKinds];
 
         private WalkMeshNav? _nav;
@@ -236,133 +232,30 @@ namespace FFXU.Modding
         private Vector3 _ringCentre;
         private bool _isLeg;
 
-        /// <summary>
-        /// Plans the ring: centre on the leader's open floor, radii from the asked one down to the
-        /// smallest allowed, 12 points a ring, each snapped to open floor within tolerance and clear
-        /// of every exit, consecutive points joined by a walk-mesh path. First ring that holds wins.
-        /// </summary>
+        /// <summary>Plans the ring or leg (the planner, lane B524 review). Diagnostics name the centre.</summary>
         private bool TryPlanRing(Vector3 playerPos, out string why)
         {
             why = "";
             var nav = _nav;
             if (nav == null) return false;
-            if (!nav.NearestOpenPoint(playerPos, SnapRadius, out Vector3 centre, out _))
+            if (!nav.NearestOpenPoint(playerPos, FieldLoopPlanner.SnapRadius, out Vector3 centre0, out _))
             {
                 why = "the leader is not on open floor";
                 return false;
             }
             double asked = ModRuntime.Instance?.Host?.LoopRadius ?? ModHost.DefaultLoopRadius;
-            var tries = new[] { asked, 60.0, 45.0, 30.0, ModHost.MinLoopRadius };
-            var ring = new List<Vector3>(RingPoints);
-            string diag = "";
-            // Centres: the leader's floor first, then offsets toward the room's open-floor middle
-            // (a leader standing at a mesh edge has no centred circle; one whose centre sits in
-            // the middle of the floor often does). Offsets are toward OpenBounds' centre, capped.
-            var openCentre = centre;
-            if (nav.HasOpenFloor)
+            if (FieldLoopPlanner.TryPlan(nav, _exits, playerPos, asked, out var ring, out bool isLeg, out float radius, out Vector3 centre))
             {
-                openCentre = (nav.OpenBounds.min + nav.OpenBounds.max) * 0.5f;
-                openCentre.y = centre.y;
-            }
-            var offsets = new[] { 0.0, 0.5, 1.0 };
-            foreach (double off in offsets)
-            {
-                var c = new Vector3(centre.x + (openCentre.x - centre.x) * (float)off, centre.y,
-                    centre.z + (openCentre.z - centre.z) * (float)off);
-                if (!nav.NearestOpenPoint(c, SnapRadius, out Vector3 cand, out _)) continue;
-                if (off > 0 && (cand - centre).sqrMagnitude < 1f) continue; // same floor point as before
-                if (TryRingAt(cand, tries, ring, ref diag))
-                {
-                    _ringCentre = cand;
-                    _ringIndex = NearestRingIndex(playerPos);
-                    return true;
-                }
-            }
-            // No circle at any tried centre: fall back to a there-and-back leg, which still keeps
-            // the leader moving (encounters keep firing) on open floor clear of the exits.
-            if (TryPlanLeg(playerPos, centre))
-            {
+                _ring.Clear();
+                _ring.AddRange(ring);
+                _plannedRadius = radius;
+                _isLeg = isLeg;
                 _ringCentre = centre;
                 _ringIndex = NearestRingIndex(playerPos);
                 return true;
             }
             why = "no circle stays on the walk mesh clear of the exits here";
-            Debug.Log($"ffx auto-run: no ring at centre {centre} exits={_exits.Length}:{diag}");
-            return false;
-        }
-
-        /// <summary>Every radius at one centre: points snapped within tolerance, clear of exits,
-        /// consecutive pairs joined by a walk-mesh path clear of exits. First radius that holds wins
-        /// (sets _ring/_plannedRadius/_isLeg=false). Failures append to <paramref name="diag"/>.</summary>
-        private bool TryRingAt(Vector3 centre, double[] tries, List<Vector3> ring, ref string diag)
-        {
-            var nav = _nav;
-            foreach (double r in tries)
-            {
-                if (r < ModHost.MinLoopRadius - 0.01) continue;
-                ring.Clear();
-                bool ok = true;
-                string failAt = "";
-                for (int i = 0; i < RingPoints && ok; i++)
-                {
-                    double a = 2.0 * Math.PI * i / RingPoints;
-                    var ideal = new Vector3(centre.x + (float)(r * Math.Cos(a)), centre.y, centre.z + (float)(r * Math.Sin(a)));
-                    if (!nav.NearestOpenPoint(ideal, SnapTolerance + 2f, out Vector3 snapped, out _)) { ok = false; failAt = "nosnap"; break; }
-                    float dx = snapped.x - ideal.x, dz = snapped.z - ideal.z;
-                    if (dx * dx + dz * dz > SnapTolerance * SnapTolerance) { ok = false; failAt = "far:" + i; break; }
-                    if (NearExit(snapped)) { ok = false; failAt = "exit:" + i; break; }
-                    ring.Add(snapped);
-                }
-                for (int i = 0; ok && i < RingPoints; i++)
-                {
-                    var next = ring[(i + 1) % RingPoints];
-                    if (!nav.FindPath(ring[i], next, _scratch)) { ok = false; failAt = "path:" + i; break; }
-                    // The funnelled path must not wander near an exit either.
-                    for (int k = 0; k < _scratch.Count; k++)
-                        if (NearExit(_scratch[k])) { ok = false; failAt = "pathexit:" + i; break; }
-                    if (!ok) break;
-                }
-                if (!ok) { diag += $" r{r:F0}={failAt}"; continue; }
-                _ring.Clear();
-                _ring.AddRange(ring);
-                _plannedRadius = (float)r;
-                _isLeg = false;
-                return true;
-            }
-            diag += $" @({centre.x:F0},{centre.z:F0})";
-            return false;
-        }
-
-        /// <summary>Fallback when no circle fits: a point on open floor clear of exits whose
-        /// there-and-back path from the leader stays clear too, as a 2-point ring (walk out and
-        /// back). Tries points 40-240 units (XZ) away in 16 compass directions.</summary>
-        private bool TryPlanLeg(Vector3 playerPos, Vector3 centre)
-        {
-            var nav = _nav;
-            var leg = _scratch;
-            for (int ringI = 0; ringI < 6; ringI++)
-            {
-                float dist = 40f + ringI * 40f;
-                for (int k = 0; k < 16; k++)
-                {
-                    double a = 2.0 * Math.PI * k / 16;
-                    var ideal = new Vector3(centre.x + dist * (float)Math.Cos(a), centre.y, centre.z + dist * (float)Math.Sin(a));
-                    if (!nav.NearestOpenPoint(ideal, SnapRadius, out Vector3 pt, out _)) continue;
-                    if (NearExit(pt)) continue;
-                    if (!nav.FindPath(playerPos, pt, leg)) continue;
-                    bool clear = true;
-                    for (int i = 0; i < leg.Count; i++)
-                        if (NearExit(leg[i])) { clear = false; break; }
-                    if (!clear || leg.Count < 1) continue;
-                    _ring.Clear();
-                    _ring.Add(centre);
-                    _ring.Add(pt);
-                    _plannedRadius = dist;
-                    _isLeg = true;
-                    Debug.Log($"ffx auto-run: no circle fits; leg A={centre:F1} B={pt:F1} ({dist:F0} out) pathpoints={leg.Count}");
-                    return true;
-                }
-            }
+            Debug.Log($"ffx auto-run: no ring at centre {centre0} exits={_exits.Length}");
             return false;
         }
 
@@ -376,26 +269,6 @@ namespace FFXU.Modding
                 if (d < bestD) { bestD = d; best = i; }
             }
             return best;
-        }
-
-        private bool NearExit(Vector3 p)
-        {
-            for (int i = 0; i < _exits.Length; i++)
-            {
-                var e = _exits[i];
-                if (SegmentDistanceXZ(p, e.A, e.B) < ExitMargin) return true;
-            }
-            return false;
-        }
-
-        private static float SegmentDistanceXZ(Vector3 p, Vector3 a, Vector3 b)
-        {
-            float abx = b.x - a.x, abz = b.z - a.z;
-            float apx = p.x - a.x, apz = p.z - a.z;
-            float lenSq = abx * abx + abz * abz;
-            float t = lenSq > 1e-6f ? Math.Clamp((apx * abx + apz * abz) / lenSq, 0f, 1f) : 0f;
-            float dx = apx - abx * t, dz = apz - abz * t;
-            return (float)Math.Sqrt(dx * dx + dz * dz);
         }
 
         private void Steer(Snapshot s, Vector3 playerPos, ModHost mh)

@@ -2,7 +2,9 @@
 // (`start([spec])`, `stop()`, `state()`), and the `loop_changed` event. The host owns the single run
 // (which mod, which radius) and its gates; the driver (FieldLoopDriver, in FFXU.Modding) does the
 // walking. A battle pauses a run (it resumes after); losing player control pauses it too and ends it
-// only after ~900 updates without control returning. A menu, a cutscene or a room change ends it.
+// only after ~900 updates without control returning. A scripted scene (messages up: talk, a chest
+// dialogue, a cutscene beat), a menu or a room change ends it at once. A pause and its resume are
+// reported (loop_changed true,"paused"/"resumed", state().paused) once a loss lasts past 30 updates.
 // Stopping because a Lua-side condition is met (or F4 went off) is the mod's own
 // job, via stop() from its event handlers.
 using System;
@@ -28,6 +30,9 @@ namespace FFXU.Modding
         public bool LoopActive => _loopOwner != null;
         /// <summary>The asked-for radius of the running loop (world units), 0 while none runs.</summary>
         public double LoopRadius => _loopOwner != null ? _loopRadius : 0;
+        /// <summary>Whether the running loop is paused (in battle, or control lost past the report debounce).</summary>
+        public bool LoopPaused => _loopOwner != null && _loopPausedReported;
+        private bool _loopPausedReported;
 
         private void Api51(Mod m, Table ffxu)
         {
@@ -42,10 +47,11 @@ namespace FFXU.Modding
         {
             m.Budget.Charge(4);
             if (_loopOwner != null && !string.Equals(_loopOwner, m.Id, StringComparison.Ordinal))
-                return Answer(_loopOwner + " is running the loop");
+                return Answer(_loopOwner + " has the loop");
             var s = _state;
             if (s.Battle) return Answer("in battle");
             if (s.Menu || s.Paused || s.Movie) return Answer("a menu or cutscene is open");
+            if (s.Scripted) return Answer("in a cutscene");
             if (!s.Control || !s.HasLeader) return Answer("no player control");
             double radius = DefaultLoopRadius;
             if (a.Count > 0 && a[0].Type == DataType.Table)
@@ -59,6 +65,8 @@ namespace FFXU.Modding
             string previous = _loopOwner;
             _loopOwner = m.Id;
             _loopRadius = radius;
+            _loopNoControlSince = -1;
+            _loopPausedReported = false;
             if (previous == null) FireLoopChanged(true, "started");
             return DynValue.True;
         }
@@ -68,7 +76,7 @@ namespace FFXU.Modding
             m.Budget.Charge(4);
             if (_loopOwner == null) return DynValue.True;
             if (!string.Equals(_loopOwner, m.Id, StringComparison.Ordinal))
-                return Answer("the loop is not yours to stop (" + _loopOwner + " is running it)");
+                return Answer(_loopOwner + " has the loop");
             EndLoop("stopped");
             return DynValue.True;
         }
@@ -80,6 +88,7 @@ namespace FFXU.Modding
             t.Set("running", _loopOwner != null ? DynValue.True : DynValue.False);
             t.Set("owner", _loopOwner == null ? DynValue.Nil : DynValue.NewString(_loopOwner));
             t.Set("radius", DynValue.NewNumber(_loopOwner != null ? _loopRadius : 0));
+            t.Set("paused", _loopOwner != null && _loopPausedReported ? DynValue.True : DynValue.False);
             return DynValue.NewTable(t);
         }
 
@@ -89,6 +98,8 @@ namespace FFXU.Modding
             if (_loopOwner == null) return;
             _loopOwner = null;
             _loopRadius = 0;
+            _loopNoControlSince = -1;
+            _loopPausedReported = false;
             FireLoopChanged(false, why);
         }
 
@@ -122,23 +133,40 @@ namespace FFXU.Modding
         public void PollLoop()
         {
             DrainLoopEvent();
-            if (_loopOwner == null) return;
+            if (_loopOwner == null) { _loopNoControlSince = -1; _loopPausedReported = false; return; }
             var s = _state;
+            // A scripted scene is a deliberate beat, not a lost-control flicker: the driver already
+            // holds its stick still while messages are up, and the run ends here at once (the brief's
+            // rule), so no label can read "Running" through a cutscene.
+            if (s.Scripted) { EndLoop("cutscene"); DrainLoopEvent(); return; }
             if (s.Menu || s.Movie) { EndLoop("menu"); DrainLoopEvent(); return; }
-            if (!s.Control || !s.HasLeader)
+            if (s.Battle)
             {
                 // A battle pauses the run (the driver keeps the ring), so it must not arm the
-                // end either. Any other loss of control pauses the run (the driver stops
-                // steering); it ends the run only once the loss has lasted the grace below.
-                if (s.Battle) { _loopNoControlSince = -1; return; }
-                if (_loopNoControlSince < 0) _loopNoControlSince = s.Update;
-                if (s.Update - _loopNoControlSince > NoControlGraceUpdates)
+                // lost-control end; nor is a battle a flicker to debounce: report the pause now.
+                _loopNoControlSince = -1;
+                if (!_loopPausedReported) { _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent(); }
+                return;
+            }
+            if (!s.Control || !s.HasLeader)
+            {
+                // Any other loss of control pauses the run (the driver stops steering); it ends the
+                // run only once the loss has lasted the grace below. The pause is reported (once)
+                // after a short debounce, so a trigger-zone flicker never flaps the label.
+                if (_loopNoControlSince < 0 || s.Update < _loopNoControlSince) _loopNoControlSince = s.Update;
+                long lost = s.Update - _loopNoControlSince;
+                if (lost > NoControlGraceUpdates) { EndLoop("no player control"); DrainLoopEvent(); return; }
+                if (lost > PausedReportUpdates && !_loopPausedReported)
                 {
-                    EndLoop("no player control"); DrainLoopEvent();
+                    _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent();
                 }
                 return;
             }
             _loopNoControlSince = -1;
+            if (_loopPausedReported)
+            {
+                _loopPausedReported = false; FireLoopChanged(true, "resumed"); DrainLoopEvent();
+            }
         }
 
         // Grace on a lost-control end, in game updates (~30 s at 30 updates a second): crossing a
@@ -147,6 +175,9 @@ namespace FFXU.Modding
         // it, and the run resumes when control returns. A menu or movie is a deliberate open, not a
         // beat, so it still ends the run at once (above).
         private const int NoControlGraceUpdates = 900;
+        // A lost-control pause is told to mods (and the window) once it outlasts this many updates:
+        // shorter flickers pause the steering silently and resume without a flap.
+        private const int PausedReportUpdates = 30;
         private long _loopNoControlSince = -1;
 
         /// <summary>A room change ends any run (the circle was planned for the old room's walk mesh).</summary>
@@ -191,6 +222,8 @@ namespace FFXU.Modding
             {
                 _loopOwner = null;
                 _loopRadius = 0;
+                _loopNoControlSince = -1;
+                _loopPausedReported = false;
             }
         }
     }

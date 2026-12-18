@@ -5,8 +5,9 @@
 -- arena region at the capture max). Start hands the walking to FFXU's field loop driver
 -- (ffxu.loop, API 51), which runs the leader in a circle that stays on the walk mesh and clear of
 -- the exits; the battles F4 fights on the way are the point. The run stops on the condition, on any
--- menu, on a room change and when F4 goes off — the host also ends it for a menu, a cutscene, lost
--- player control or a room change, and pauses it through a battle. Event-driven only: no update or
+-- menu, on a room change and when F4 goes off — the host ends it for a menu, a scripted scene
+-- (talk, a chest, a cutscene beat), a room change and a long lost control, and pauses it through a
+-- battle or a short lost control (the status then reads Paused). Event-driven only: no update or
 -- frame handler (the 0 B/frame rule), one draw per relevant event, state kept in ffxu.store.
 local M = {}
 
@@ -89,7 +90,8 @@ function M.refresh(self, force)
 
   local status
   if running then
-    status = "Running…"
+    -- A resumed/paused loop_changed refreshes this; no frame handler is needed to learn it.
+    status = loop.paused and "Paused…" or "Running…"
   elseif self.note then
     status = self.note
   else
