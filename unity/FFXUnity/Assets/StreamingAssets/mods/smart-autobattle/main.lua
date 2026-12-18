@@ -5,6 +5,8 @@ local Logger = require("lib.logger")
 local Ui = require("lib.ui")
 local Editor = require("lib.editor")
 local Autorun = require("lib.autorun") -- lane B524: the field "Auto-run Until" window (API 51)
+local Index = require("lib.ruleindex") -- lane B544: the rules by character, so a turn does not look at every rule
+Rules.use_index(Index)
 
 local BUNDLED_PROFILES = { "default", "steal-first", "boss-safe", "plain" }
 
@@ -158,6 +160,7 @@ function app:adopt_profile(name, rules, problems, tell, sync)
   self.store.profile = name
   self.rules = rules
   self.rules_version = self.rules_version + 1
+  Rules.reindex(self.rules) -- lane B544: the rules in use are another table now
   if problems and #problems > 0 then
     -- A typo in a profile is told, never silently ignored (details go to the log).
     for i = 1, #problems do ffxu.log("profile " .. tostring(name) .. ": " .. problems[i]) end
@@ -345,6 +348,9 @@ end
 -- (the windows showed, and the click was made on, the profile in use). Only when that profile no longer exists
 -- (it was deleted or renamed) is the edit dropped: nothing is saved under a name that was just deleted.
 function app:rules_changed()
+  -- lane B544: first, before anything below can return: the rules in use changed in place (a rule's character or
+  -- its place changed), so the rules are indexed again at the next turn
+  Rules.reindex(self.rules)
   if self.loading then
     if self.load_kind == "replace" then return false end
     self.load_seq = self.load_seq + 1 -- the read in flight ends without adopting
