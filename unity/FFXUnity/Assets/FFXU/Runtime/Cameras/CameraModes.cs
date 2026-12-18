@@ -90,6 +90,12 @@ namespace FFXU.Runtime.Cameras
             _pitch = Mathf.Clamp(Normal(look.x), -89f, 89f);
             _freeFromCamera = false;
         }
+
+        /// <summary>Self-tests (lane B552): the free camera's field of view, which <see cref="PlaceFreeForTest"/> leaves alone.</summary>
+        internal void SetFreeFovForTest(float fov)
+        {
+            _freeFov = _freeFovWanted = Mathf.Clamp(fov, 1f, 170f);
+        }
         internal float Zoom { get => _zoom; set => _zoom = Mathf.Clamp(value, MinZoom, MaxZoom); }
         /// <summary>The walk mesh's floor field of the room is known (the boom's wall clamp works).</summary>
         internal bool HasWalls => _walk != null;

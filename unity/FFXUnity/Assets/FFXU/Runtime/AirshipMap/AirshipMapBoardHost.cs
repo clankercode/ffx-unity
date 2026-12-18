@@ -1,10 +1,13 @@
 // FFXU (lane B463a, airship-world-map): the live host of the 3D board on the airship's NavMap (map 382, METHOD.md
 // step 3). Each frame it gathers the facts (room, the game's list layers 10-12, its travel question L29, the NavMap
-// read), runs NavMapBoardFlow, and carries out its action: open/close the AirshipMapView, hold the player's input
+// read), runs NavMapBoardFlow, and carries out its action: open/close the board's screen, hold the player's input
 // from the game (GameHost.Capture) and claim Esc while the board is up, and send the one tap the flow asks for.
 // The NavMap read comes through NavMapReader, by default ReadGame: B400's one native read (FfxGame.CompletionNavMap,
 // ffxu_completion_navmap) parsed by NavMapRead.Parse. No game, a shut NavMap or an older native library read inactive,
 // and then the board never shows, so the game's own list stays exactly as it is.
+// Lane B463b (airship-map-design): the screen is an IAirshipMapScreen (AirshipMapScreens.Factory's, else the core's
+// AirshipMapView), linked by BoardScreenLink; and while the flow is not Off the game's own 2D overlay and its HELP line
+// are held hidden through the core's seams (MapLayers.SetUiOverlayHidden, MessageView.HideMessageWindow).
 #nullable enable
 using System;
 using FFXU.Api;
@@ -18,6 +21,11 @@ namespace FFXU.Runtime.AirshipMap
     {
         /// <summary>The game's list rows (layers 10..12) and its travel question (layer 29), map 382.</summary>
         internal const int ListLayerFirst = 10, ListLayerLast = 12, AskLayer = 29;
+        /// <summary>
+        /// The game's HELP line on the NavMap: message window 1. The script (hiku2100) opens only its help texts in
+        /// it; its question's text is windows 0 and 2, which stay the game's while it asks.
+        /// </summary>
+        internal const int HelpWindow = 1;
 
         /// <summary>
         /// The NavMap read (cursor row, last row, destination id under the cursor): <see cref="ReadGame"/> unless a test
@@ -41,9 +49,11 @@ namespace FFXU.Runtime.AirshipMap
         internal static AirshipMapBoardHost? Instance { get; private set; }
 
         private readonly NavMapBoardFlow _flow = new NavMapBoardFlow();
-        private bool _holding, _viewOwned;
+        /// <summary>Made in Awake: a field initialiser cannot take the flow.</summary>
+        private BoardScreenLink _link = null!;
+        private bool _holding;
         private Func<bool>? _previousClaim, _claim;
-        private AirshipMapView? _boundView;
+        private BoardPhase _uiHeldFor = BoardPhase.Off;
 
         internal NavMapBoardFlow Flow => _flow;
 
@@ -57,6 +67,7 @@ namespace FFXU.Runtime.AirshipMap
         private void Awake()
         {
             Instance = this;
+            _link = new BoardScreenLink(_flow);
             _previousClaim = PcMenuRouting.EscapeClaimed;
             _claim = () => _flow.Phase == BoardPhase.Board || _flow.Phase == BoardPhase.Driving
                 || _previousClaim?.Invoke() == true;
@@ -67,7 +78,8 @@ namespace FFXU.Runtime.AirshipMap
         {
             if (Instance == this) Instance = null;
             Hold(false);
-            Unbind();
+            HoldGameUi(BoardPhase.Off);
+            _link?.Unbind();
             if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
         }
 
@@ -104,27 +116,60 @@ namespace FFXU.Runtime.AirshipMap
             return false;
         }
 
+        /// <summary>
+        /// Lane B463b: the screen the board runs: the design lane's (<see cref="AirshipMapScreens.Factory"/>), else
+        /// the core's own view. Null: none, or one whose Unity object is gone (an interface reference does not see
+        /// Unity's null).
+        /// </summary>
+        internal static IAirshipMapScreen? Screen()
+        {
+            var screen = AirshipMapScreens.Factory?.Invoke() ?? AirshipMapView.Instance;
+            return screen is UnityEngine.Object { } unity && unity == null ? null : screen;
+        }
+
+        /// <summary>
+        /// Lane B463b: whether overlay layer <paramref name="layerId"/> stays on while the flow is in
+        /// <paramref name="phase"/> and the host holds the game's overlay hidden: none in Board and Driving (the 3D map
+        /// stands for the game's whole screen), in GameAsks the game's own question, so it shows on the bare map without
+        /// the old sidebar. Off holds nothing and keeps none.
+        /// </summary>
+        internal static bool KeepsOverlayLayer(BoardPhase phase, int layerId) =>
+            phase == BoardPhase.GameAsks && layerId == AskLayer;
+
+        private static readonly Predicate<int> AskLayerKeep = KeepsAskLayer;
+        private static bool KeepsAskLayer(int layerId) => KeepsOverlayLayer(BoardPhase.GameAsks, layerId);
+
+        /// <summary>
+        /// Lane B463b: the keep given <see cref="MapLayers.SetUiOverlayHidden"/> with the host's hold in
+        /// <paramref name="phase"/>: null (nothing kept) unless a layer stays (<see cref="KeepsOverlayLayer"/>). One
+        /// cached predicate, not a delegate per hold.
+        /// </summary>
+        internal static Predicate<int>? OverlayKeepFor(BoardPhase phase) =>
+            phase == BoardPhase.GameAsks ? AskLayerKeep : null;
+
+        /// <summary>
+        /// Lane B463b: whether the host holds the game's own screen (its 2D overlay and its HELP line) while the flow
+        /// is in <paramref name="phase"/>: in every phase but Off.
+        /// </summary>
+        internal static bool HoldsGameUi(BoardPhase phase) => phase != BoardPhase.Off;
+
+        /// <summary>
+        /// The log's word for the game's own screen while the flow is in <paramref name="phase"/> (lane B463b).
+        /// </summary>
+        private static string OverlayState(BoardPhase phase) =>
+            phase == BoardPhase.Off ? "game" : OverlayKeepFor(phase) == null ? "hidden" : "hidden,keep=" + AskLayer;
+
         private void Update()
         {
-            if (GameHost.Instance is not { Started: true } host) return;
+            // No started game: the flow cannot tick, and nothing of the game's screen may stay held (cutscene
+            // dialogue opens on window 1 in 34 rooms), so the holds are let go.
+            if (GameHost.Instance is not { Started: true } host) { HoldGameUi(BoardPhase.Off); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             BoardFacts facts = FactsOf(host.View.Current, NavMapReader, KeysFree(host.Input, now));
             BoardAction a = _flow.Tick(facts, now);
 
-            var view = AirshipMapView.Instance;
-            if (a.ShowBoard && view != null && !view.IsOpen)
-            {
-                _viewOwned = view.OpenLive();
-                if (_viewOwned) Bind(view);
-                else _flow.Cancel(); // the stage could not be built: give the game its list back
-            }
-            else if (!a.ShowBoard && _viewOwned && view != null && view.IsOpen)
-            {
-                view.Close();
-                _viewOwned = false;
-                Unbind();
-            }
-
+            _link.Step(Screen(), a);
+            HoldGameUi(_flow.Phase);
             Hold(a.HoldInput);
             // The flow asks for an Up/Down tap only when KeysFree said the input takes it, so this queues it (a refusal
             // now would mean the keys turned busy within the frame: the lock-step's retap window covers that).
@@ -143,7 +188,7 @@ namespace FFXU.Runtime.AirshipMap
                 _phaseLogged = _flow.Phase;
                 Debug.Log("ffx airship-map board: list=" + (facts.ListShown ? "shown" : "hidden") + " phase=" + _flow.Phase
                     + " reader=" + (NavMapReader != null ? "wired" : "none") + " active=" + facts.Read.Active
-                    + " row=" + facts.Read.Row + " last=" + facts.Read.LastRow);
+                    + " row=" + facts.Read.Row + " last=" + facts.Read.LastRow + " overlay=" + OverlayState(_flow.Phase));
             }
         }
 
@@ -158,26 +203,81 @@ namespace FFXU.Runtime.AirshipMap
             GameHost.Instance?.Capture(this, on);
         }
 
-        private void Bind(AirshipMapView view)
+        /// <summary>
+        /// Lane B463b: while the flow is not Off (<paramref name="phase"/>), the game's own screen gives way to the
+        /// board: its 2D overlay is held hidden (in GameAsks all but the game's question) and its HELP line with it. The
+        /// host is one owner of each seam, so another holder's hold stands when it releases. Set when the phase changes;
+        /// Off releases both.
+        /// </summary>
+        private void HoldGameUi(BoardPhase phase)
         {
-            if (_boundView == view) return;
-            Unbind();
-            _boundView = view;
-            view.PlaceConfirmed += OnPlaceConfirmed;
-            view.CancelRequested = OnCancel;
+            if (phase == _uiHeldFor) return;
+            _uiHeldFor = phase;
+            bool held = HoldsGameUi(phase);
+            MapLayers.SetUiOverlayHidden(this, held, OverlayKeepFor(phase));
+            MessageView.HideMessageWindow(this, HelpWindow, held);
+        }
+    }
+
+    /// <summary>
+    /// Lane B463b (airship-map-design): the board host's link to the screen it runs (<see cref="IAirshipMapScreen"/>).
+    /// While the flow shows the board, the link has the screen opened and bound: the place the player confirms on it is
+    /// the flow's pick (by its destination id), and the screen's cancel goes to the flow. Plain C#, so the EditMode tests
+    /// run it on a fake screen.
+    /// </summary>
+    internal sealed class BoardScreenLink
+    {
+        private readonly NavMapBoardFlow _flow;
+        private IAirshipMapScreen? _bound;
+        private bool _owned;
+
+        internal BoardScreenLink(NavMapBoardFlow flow) => _flow = flow;
+
+        /// <summary>The screen the link opened and is still bound to (null: none).</summary>
+        internal IAirshipMapScreen? Bound => _bound;
+
+        /// <summary>
+        /// One frame: carries <paramref name="action"/> out on <paramref name="screen"/> (null: none to run).
+        /// </summary>
+        internal void Step(IAirshipMapScreen? screen, BoardAction action)
+        {
+            if (action.ShowBoard)
+            {
+                if (screen == null || screen.IsOpen) return;
+                _owned = screen.OpenLive();
+                if (_owned) Bind(screen);
+                else _flow.Cancel(); // the stage could not be built: give the game its list back
+            }
+            else if (_owned && screen != null && screen.IsOpen)
+            {
+                screen.Close();
+                _owned = false;
+                Unbind();
+            }
         }
 
-        private void Unbind()
+        /// <summary>Lets the bound screen go: its events no longer reach the flow. Harmless twice.</summary>
+        internal void Unbind()
         {
-            if (_boundView == null) return;
-            _boundView.PlaceConfirmed -= OnPlaceConfirmed;
-            if (_boundView.CancelRequested == (Action)OnCancel) _boundView.CancelRequested = null;
-            _boundView = null;
+            var bound = _bound;
+            if (bound == null) return;
+            _bound = null;
+            bound.PlaceConfirmed -= OnPlaceConfirmed;
+            if (bound.CancelRequested == (Action)OnCancel) bound.CancelRequested = null;
+        }
+
+        private void Bind(IAirshipMapScreen screen)
+        {
+            if (_bound == screen) return;
+            Unbind();
+            _bound = screen;
+            screen.PlaceConfirmed += OnPlaceConfirmed;
+            screen.CancelRequested = OnCancel;
         }
 
         private void OnPlaceConfirmed(int index)
         {
-            var world = _boundView?.World;
+            var world = _bound?.World;
             if (world == null || (uint)index >= (uint)world.Places.Length) return;
             int dest = world.Places[index].DestId;
             if (!_flow.Choose(dest))

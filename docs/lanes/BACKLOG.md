@@ -16,6 +16,61 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B550 macalania-hero-meshes: LANDED b26d0daf3 (lane d47fc08e9/84be5c107)
+Two hero meshes of our own from Blender 5 generators (`tools/blender/macalania/`, seeded, no game data), shipped as
+text meshes in `Resources/Heroes/`: maca05 lip icicles (13,840 tris / 7,399 verts, 53 icicles, 30 fed by glaze
+flutes; ends break into ragged fingers) and the maca03 wall seep (6,326 / 3,356, plain sheet). Remastered only, visual
+only. Ice colour from the skin's lit mean hue and the room's sky level. Cost within noise (maca03 -0.031/+0.012 ms,
+maca05 -0.003/+0.015 ms main/GPU); sweep 3/3; filter 166/166; Classic unchanged. Opus xhigh lane; muse-ember review
+(land with follow-ups, fixes c4f9e44d1), glm54 medium delta review of round 2: land with follow-ups, no fixes.
+Batch 228 EditMode 6761/1/50: only `AllocationsTests.LeastBytesIsNotMovedByAnotherThreadsAllocations` (thread
+timing, 56000 B), rerun alone 11/11. Owner check 505. Gallery: ffxu/macalania-hero-meshes/. Follow-ups: (a) the
+shader takes the ice hue from `saturate(Curve(...))`, so bright skins clamp to grey: take it from the unclamped lit
+colour (`FloraHero.shader:101,120-123`) and retake the near shots; (b) branch on `_Ice` so `roomSeen` is not computed
+and dropped when ice=1; (c) the `Ice` doc at `FloraHeroes.cs:54` and `Foliage/README.md:165-166` describes the old
+rule; (d) nit-7 tests: `ApplyData`/`QueueDraws` lifetime, frustum culling, Classic gating; (e) no third piece (maca05
+falls spray held back).
+
+## B548 macalania-lake: LANDED 3f2a004ba (lane a2722ad60)
+The owner's L3 pick from B532 built in the engine for Lake Macalania (maca00, maca02-05): deep ice with cracks seen
+down into the lake, by material class, near floor height and on level ice only; low wind streams with a haze in gusts;
+snow sparkle, cold lift and a detail normal. No crystal pieces in the lake rooms (the forest keeps B549's);
+`--crystal-look=current` gives the old look. Census: crack cover maca00 37.3 -> 27.8%, maca02 53.7 -> 52.0%, shore ice
+kept 59-98%. Cost: GPU +2.16 ms (maca00) / +2.49 ms (maca02) at 1861x1024 on x-left; main +0.43-0.48 ms is GPU-bound
+frame gap, not CPU work. Opus xhigh lane, Opus high review: land with follow-ups, 1 fix (premultiplied wind sheets,
+59fa6ff82, with a test). Filter 277/277, sweep 7 15 27 3/3, Classic 0.024/255. Landed by hand (the review lived under
+`.scratch/macalania-lake/`, which land-batch.sh skipped; land-queue.sh now logs SKIP lines); batch 227 POSTLAND OK
+(293/293). Owner check 504. Gallery: ffxu/macalania-lake/. Follow-ups (LEFTOVERS.md): (a) **GPU cuts lane**: a local
+keyword so only deep-ice copies compile the crack block, skip `LakeCurtain` beyond depth 700, fewer `LakeWarp` octaves
+far off, bake the warp/crack field per room; (b) the stencil-128/SRP batching gap shared with moss, path and foliage;
+(c) `mcyt*` and Gagazet not covered (no region set / other set); (d) `FFXU/Flora/LakeMap` compiles 1024 variants, as
+the other flora map shaders do: a shared trimmed keyword set would shorten builds; (e) wind clip only 960x540.
+
+## B557 wallclock-tests: LANDED 083bea56f (lane 469b13e94)
+The four wall-clock speed asserts that kept failing releases under load (B523 worst turn and review turn, flora wrong
+places, HUD anim avoidance) now measure a ratio against a load-free reference taken in the same run (`LoadFreeTiming`),
+so a busy box slows both sides. Limits were read from measured idle/loaded ratios; a planted 3x slowdown turns all four
+red (34.9, 4.6, 2.948, 0.00264). Step-count asserts and B523PostlandWorstProfileResumesAreMeasured unchanged; what stays
+on the wall clock are does-not-hang bounds only. RULES bullet points at LoadFreeTiming. glm54 lane, glm54 medium
+review: land with follow-ups, 2 fixes (review-turn blocks taken in rounds after 1/10 loaded runs went red; HUD limit
+0.0018 -> 0.0021). Filter 531/532 (1 needs the game). Batch 225 POSTLAND OK. No owner check. Follow-ups: (a) limits
+were read on xsm's CPU: B556 x-left builds must re-read them there; (b) a turn's first-use JIT is no longer timed; (c)
+flora and HUD windows are about 50 ms each.
+
+## B552 remiem-door-emblems: LANDED 41b91353b (lane db901451c)
+The lit emblems are six effect draws of field program lmyt00-fp3 (three cards laid on the door, depth-tested, no
+depth write), cut off by a depth tie with the door in both looks. Every depth-tested, no-depth-write effect draw is now
+drawn nearer the camera by max(16 steps of a 24-bit depth buffer, 0.05 world units) as a share of its own distance,
+capped at 0.1% of the distance (review fix b2fbc73c9: uncapped it reached 12.5% at the far plane). Only the main
+colour pass; depth-writing, not-depth-tested, depth-clear and screen effects are not moved. Reached from developer
+save 104 with the new ViewShotSelfTest (--selftest-view-shot, dev builds only). OpenGL Core owner pose 34/95/38% lit
+-> 100% each; Vulkan whole before and after. MiniMax-M4 lane, muse-ember high review: land with follow-ups, 1 fix
+(the far cap). Batch 224 POSTLAND OK. Owner check 503. Follow-ups: (a) no live capture of a real occluder within the
+0.05-unit floor of an overlay (analytic bound only); (b) `EffectOverlay.Mode` re-parses the command line on every
+material creation (creation-time only); (c) `TheShaderPullsTheVertexByAShareOfItsDistance` is a shader-text test, the
+size is guarded only by `ThePullBeatsTheNoiseOfACoplanarSurface`; (d) the owner's exact clipping pattern and OpenGL at
+2574x1347 were not reproduced.
+
 ## B537 arena-region-counts: LANDED 3c75e9eb1 (lane ae62a9de0)
 One region rule for Arena Helper (API 52 `ffxu.area_completion`): done only when every fiend is at the arena max
 (10/10); unknown fiends counted apart and never make a region look done; Regions cards, Creations cards, the dimmed

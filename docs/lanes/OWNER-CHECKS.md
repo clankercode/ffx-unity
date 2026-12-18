@@ -3518,6 +3518,26 @@ caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin 
 game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
 be unchanged.
 
+### 503. B552 remiem-door-emblems: the lit emblems on the Remiem Temple door are whole
+Build: the first build with B552. At the Remiem Temple door once the emblems are lit (the moment in your earlier
+report), at your usual size (2574x1347) on OpenGL Core and in both looks: all three emblems (top, lower left, lower
+right) are whole, with no ragged cut-out edges and no missing fragments, from the normal camera and up close. Also
+glance at a few other field and battle effects (fires, ground glows, spell cards): nothing should show through a wall
+or a character standing in front of it.
+
+### 504. B548 macalania-lake: deep ice, wind and snow on Lake Macalania
+Build: the first build with B548. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake's
+ice shows cracks you can see down into, near floor height and on level ice only (shore ice keeps its own look); snow
+blows low across the ice in gusts with a light haze; the snow sparkles and has a soft cold sheen. The old crystal
+pieces are gone from the lake rooms (the forest keeps its own). Classic should look as before. If you prefer the old
+look, `--crystal-look=current` brings it back; say which you want.
+
+### 505. B550 macalania-hero-meshes: an icicle fringe at maca05 and a frozen seep at maca03
+Build: the first build with B550. In Remastered at your usual size: in maca05 an icicle fringe hangs under the rock
+lip (glaze runs down into icicles, the ends break off raggedly); in maca03 a frozen seep runs down the wall. Both take
+their colour from the room's own ice and sky. Classic should look as before. Say if either piece looks out of place,
+too bright or too grey.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

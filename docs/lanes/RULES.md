@@ -312,6 +312,16 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   measurement: `Allocations.LeastBytes` holds the collector off while it measures and asks again for
   such a window. A "nothing is kept alive" check collects a few times before it judges
   (`Garbage.AliveAfter`).
+- **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
+  No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a
+  loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against 50). Time the
+  work with `LoadFreeTiming.Least`, as `ClothFallbackTests` does, and hold its ratio (the work's ms for each ms of
+  the machine loop) to a limit measured, not chosen: above the highest of about ten loaded runs and below a 3x
+  slowdown planted in the work (about 2x-2.5x idle), with the idle ratio, the measured one and the raw ms printed.
+  Work that cannot run twice as it is gets a fresh setup per block, outside the timed part (`Least(prepare, work)`),
+  and several such works take their blocks in rounds, so one burst of load cannot sit on every block of one.
+  Step-count asserts stay as they are. A bound that only says "does not hang" (200 ms and up, on work that should
+  take about 0 ms) may stay on the wall clock.
 
 ## Definition of done (a lane's deliverable)
 

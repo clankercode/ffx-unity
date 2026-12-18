@@ -89,16 +89,11 @@ namespace FFXU.Runtime.AirshipMap
             {
                 AirshipDestinationFact d = all[i];
                 string name = nameForBit != null ? nameForBit(d.Bit) ?? "" : "";
-                // Password places have no Search coordinate; the probe (step 3) measures them from the
-                // game's marker. Greybox stand-ins spread them over the map so labels exist meanwhile.
-                Vector2 uv = d.IsPassword
-                    ? new Vector2(0.55f + 0.12f * d.PasswordNum, 0.45f + 0.13f * d.PasswordNum)
-                    : AirshipMapMath.SearchToUv(d.SearchX, d.SearchY);
                 places[i] = new AirshipMapPlace
                 {
                     Id = d.Id,
                     Name = string.IsNullOrEmpty(name) ? d.Id : name,
-                    Uv = uv,
+                    Uv = PlaceUv(d),
                     Found = discoverableMask >= 0 && (discoverableMask & (1 << d.Bit)) != 0,
                     Bit = d.Bit,
                     Map = MapForBit(d.Bit),
@@ -106,6 +101,32 @@ namespace FFXU.Runtime.AirshipMap
                 };
             }
             return places;
+        }
+
+        /// <summary>
+        /// The list-route arrow's point for discoverable <paramref name="bit"/>, in board uv
+        /// (<see cref="NavMapDestinations.ArrowAnchor"/> of the bit's list id, through <see cref="AirshipMapMath.FieldToUv"/>):
+        /// all 9 places have one, the password rows too. False when the bit has no list id or that id no point.
+        /// </summary>
+        public static bool PlaceAnchor(int bit, out Vector2 uv)
+        {
+            uv = default;
+            if (!NavMapDestinations.ArrowAnchor(NavMapDestinations.IdOfBit(bit), out Vector2 xz)) return false;
+            uv = AirshipMapMath.FieldToUv(xz.x, xz.y);
+            return true;
+        }
+
+        /// <summary>
+        /// Where a place stands on the board (lane B463b): the game's list-route arrow for its row (<see cref="PlaceAnchor"/>).
+        /// Only a bit without such a point falls back: a Search place to its Search trigger's centre, a password place to a
+        /// greybox stand-in spread over the map.
+        /// </summary>
+        internal static Vector2 PlaceUv(in AirshipDestinationFact d)
+        {
+            if (PlaceAnchor(d.Bit, out Vector2 uv)) return uv;
+            return d.IsPassword
+                ? new Vector2(0.55f + 0.12f * d.PasswordNum, 0.45f + 0.13f * d.PasswordNum)
+                : AirshipMapMath.SearchToUv(d.SearchX, d.SearchY);
         }
 
         /// <summary>Landing map ids for the discoverable bits (B355's disassembly table).</summary>
@@ -212,7 +233,7 @@ namespace FFXU.Runtime.AirshipMap
             return false;
         }
 
-        /// <summary>Every Search place (the ones with a measured position) that is not on land, by id; empty when all
+        /// <summary>Every Search place (the ones with a Search trigger) that is not on land, by id; empty when all
         /// six sit on land. The live census names them instead of passing a 5/6 count.</summary>
         internal static string[] WetSearchPlaces(AirshipMapWorld world)
         {
@@ -227,9 +248,9 @@ namespace FFXU.Runtime.AirshipMap
         }
 
         /// <summary>
-        /// How many of the Search places (the ones with a measured position; the password rows have stand-ins) sit
-        /// on land on this world's heights (<see cref="OnLand"/>: at the point or within one cell). On the game's
-        /// terrain it shows that places and land share a frame: a mirrored or shifted frame drops them into the sea.
+        /// How many of the Search places (the ones with a Search trigger; the password rows have none) sit on land on
+        /// this world's heights (<see cref="OnLand"/>: at the point or within one cell). On the game's terrain it shows
+        /// that places and land share a frame: a mirrored or shifted frame drops them into the sea.
         /// </summary>
         internal static int SearchPlacesOnLand(AirshipMapWorld world, out int searched)
         {
