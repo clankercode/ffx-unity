@@ -19,8 +19,10 @@ float4 _FloraLakeMat;
 // x: 1 draws the masks instead of the look (--flora-lake=masks: red ice, green snow, blue deep cracks); yzw unused
 float4 _FloraLakeView;
 
-// world units (10 = 1 m)
-#define LAKE_CELL 100.0
+// world units (10 = 1 m): the fracture network's plates (about 8 m), the long cracks crossing it (about 19 m apart,
+// on their own axes) and the small plates (about 2.6 m)
+#define LAKE_CELL 80.0
+#define LAKE_LONG 190.0
 #define LAKE_PLATE 26.0
 
 float LakeHash21(float2 p)
@@ -107,12 +109,13 @@ LakeEdgeHit LakeEdge(float2 q, float keep)
     return h;
 }
 
-// Cracks wander, kink and are jagged at hand scale, never grid-straight or smoothly curved: three octaves of
-// value-noise warp (about 9 m wander, 1 m kinks, 18 cm jags).
+// Cracks wander, bend, kink and are jagged at hand scale, never grid-straight or smoothly curved: four octaves of
+// value-noise warp (about 9 m wander, 3 m bends, 1 m kinks, 18 cm jags).
 float2 LakeWarp(float2 w)
 {
     w += (LakeNoise2(w * .011) - .5) * 40;
-    w += (LakeNoise2(w * .09 + 7.1) - .5) * 4;
+    w += (LakeNoise2(w * .032 + 1.7) - .5) * 15;
+    w += (LakeNoise2(w * .09 + 7.1) - .5) * 5;
     w += (LakeNoise2(w * .55 + 3.3) - .5) * .5;
     return w;
 }
@@ -231,6 +234,23 @@ float4 LakeFrag(Varyings v) : SV_Target
         float folds = LakeNoise(float2(alongBig * .07, dBig * .2) + big.cell * 13);
         curtain *= .5 + .8 * folds;
 
+        // the long cracks: a sparser network on its own turned axes, running across the plates for tens of metres (so
+        // the big network never reads as one tiling), brighter, with a deeper curtain
+        const float2x2 turn = float2x2(.8, -.6, .6, .8);
+        float2 wl = mul(turn, wq) + 913.7;
+        LakeEdgeHit lng = LakeEdge(wl / LAKE_LONG, .62);
+        float2 tl = float2(-lng.n.y, lng.n.x);
+        float dLong = abs(lng.s) * LAKE_LONG;
+        float varyL = .55 + .45 * smoothstep(.15, .7, LakeNoise(float2(dot(wl, tl) * .03, lng.cell * 41)));
+        float onLong = lng.on * smoothstep(.1, .35, LakeNoise(xz * .006 + 2.9));
+        float lineL = max(.15, px * .7);
+        crack += onLong * ((1 - smoothstep(lineL * .35, lineL, dLong)) * saturate(.15 / lineL * 1.6) + exp(-dLong / (3 + px * 1.2)) * .34)
+            * varyL * (.45 + .55 * farF);
+        // the long plane's veil, seen down through the ice (refraction: the ray meets it below and beside the line)
+        LakeEdgeHit lngR = lng;
+        lngR.n = mul(lng.n, turn); // back to world axes (the turn's transpose)
+        curtain = max(curtain, onLong * LakeCurtain(lngR, rd, down, LAKE_LONG, 22, 8) * varyL * (1 - smoothstep(260, 700, depth)));
+
         // the smaller plates: hairline cracks with a shallow plane, each plate a touch lighter or darker; and frost
         // feathering: fine slanted fronds growing off both lips of a big crack (a herringbone), short and thin
         float plate = 0, plateCurtain = 0, plateTone = 0, feather = 0;
@@ -259,8 +279,9 @@ float4 LakeFrag(Varyings v) : SV_Target
         float mottle = LakeNoise(deepAt.xz * .012 + 2.3) - .5;
 
         float3 ice = base * (1 + mottle * .16 + plateTone * .07);
-        float3 veil = lerp(base * float3(1.02, 1.1, 1.14), float3(.72, .86, .96) * (.45 + .55 * bright), .5);
-        ice = lerp(ice, veil, saturate((curtain * .85 + plateCurtain * .35) * deepS));
+        // the planes' veil: a cold blue-green light hanging in the ice
+        float3 veil = lerp(base * float3(1.0, 1.14, 1.12), float3(.6, .88, .9) * (.45 + .55 * bright), .55);
+        ice = lerp(ice, veil, saturate((curtain * 1.05 + plateCurtain * .4) * deepS));
         float3 lineCol = lerp(sky, float3(.95, .98, 1), .6) * (.7 + .35 * bright);
         ice = lerp(ice, lineCol, saturate((crack + plate * .5 + feather * .4) * deepS));
         result = lerp(result, ice, deepK);
