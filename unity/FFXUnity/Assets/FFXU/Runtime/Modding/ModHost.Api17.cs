@@ -68,20 +68,24 @@ namespace FFXU.Modding
         /// <summary>Bitmask of all 9 discoverable destinations in <c>SaveData + 0xc81</c> (<c>hiku2100</c> <c>v3</c>).</summary>
         public const uint AllMask = 0x07f5;
 
-        public static readonly ModAirshipDestination[] All =
+        /// <summary>
+        /// The 9 places, built from the runtime's one table (<c>AirshipMapData.Destinations</c>, lane B463a) so the
+        /// Lua API and the 3D airship map read the same facts; nothing is kept here.
+        /// </summary>
+        public static readonly ModAirshipDestination[] All = FromRuntimeTable(FFXU.Runtime.AirshipMap.AirshipMapData.Destinations);
+
+        internal static ModAirshipDestination[] FromRuntimeTable(FFXU.Runtime.AirshipMap.AirshipDestinationFact[] facts)
         {
-            // 6 Search box triggers in hiku2100 (workers 34..39, display X = abs(x), Y = abs(z))
-            new ModAirshipDestination("search_1", 0, 14, 60, 14),
-            new ModAirshipDestination("search_2", 2, 72, 36, 15),
-            new ModAirshipDestination("search_3", 7, 31, 75, 16),
-            new ModAirshipDestination("search_4", 8, 35, 58, 17),
-            new ModAirshipDestination("search_5", 9, 41, 59, 18),
-            new ModAirshipDestination("search_6", 10, 14, 43, 19),
-            // 3 Password branches in hiku2100 (l347, l350, l353 -> msgs 8, 9, 10; v3 bits 5, 4, 6 + v5 bits)
-            new ModAirshipDestination("password_1", 5, 1, 8, "11.128", ""),
-            new ModAirshipDestination("password_2", 4, 2, 9, "11.31", " #1"),
-            new ModAirshipDestination("password_3", 6, 3, 10, "11.31", " #2"),
-        };
+            var all = new ModAirshipDestination[facts.Length];
+            for (int i = 0; i < facts.Length; i++)
+            {
+                var f = facts[i];
+                all[i] = f.IsPassword
+                    ? new ModAirshipDestination(f.Id, f.Bit, f.PasswordNum, f.HikuMessageIndex, f.MacroPlaceKey ?? "", f.Suffix)
+                    : new ModAirshipDestination(f.Id, f.Bit, f.SearchX, f.SearchY, f.HikuMessageIndex);
+            }
+            return all;
+        }
 
         public static bool TryById(string id, out ModAirshipDestination dest)
         {
