@@ -48,3 +48,28 @@ data read at run time only, nothing game-derived in git.
 - `tools/unity.sh check`; `tools/unity.sh test EditMode "Airship|NavMap|WorldMap|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
 - Pictures and 60 fps clips with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/airship-world-map`, developer saves only (an
   airship save with some and with all destinations). Cost of the open screen (main + GPU, mean + p99).
+
+## Two lanes (owner 12-17 23:0x): method on muse-wonder-full, design on Opus
+
+The owner: "the technical how-to ... wonder full can do ... the visual stuff needs design sense which means it needs
+Opus (on high or xhigh). We must have Opus do the design bits or it'll end up ugly". So B463 is split:
+
+- **B463a airship-world-map (tech, muse-wonder-full, branch `lane/airship-world-map`)** owns the method: how the 3D
+  map scene is built and shown (where it lives, cameras, render path, how it replaces the game's list while the game
+  gets the same selection it would from its own list), place coordinates for every destination (from the game's
+  world map data at run time), locked/unlocked states, pad/keys/mouse input, camera moves between places, and the
+  label *mechanics* (screen-space or world-space, scale with distance/zoom, fade, occlusion, overlap avoidance, an
+  eased state machine idle → hover → active → selected). Files: `Runtime/AirshipMap/` (not `Look/`), tests, a
+  self-test that drives hover/select. It exposes a **style seam**: a `AirshipMapLook` (ScriptableObject or plain C#)
+  with materials, label fonts/colours/sizes per state, easing curves, terrain/sea/route renderers, so a look plugs in
+  without touching the core. First deliverable: `METHOD.md` + a greybox scene (plain shaded island, plain labels)
+  that renders the shared prototype view; tell the lead and the design lane (`lane-airship-map-design`) when it's on
+  the branch. No art decisions: greybox only.
+- **B463b airship-map-design (design, Opus xhigh, branch `lane/airship-map-design`)** owns every visual choice:
+  the 3-5 prototype looks (stage 1 + the choice gallery), then after the pick the chosen look, label typography and
+  colour states, motion and easing feel, and the `visual-review-and-fix` polish rounds. Files: `Runtime/AirshipMap/Look/`,
+  its shaders, our own textures/meshes. It merges `lane/airship-world-map` to build on the seam and asks B463a (via
+  the lead) for seam changes rather than editing the core. Until the greybox lands it can prototype looks in its own
+  scratch scene.
+
+The lead lands B463a first, then B463b on top.

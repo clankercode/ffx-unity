@@ -225,7 +225,8 @@ ffxu.ui.window("counter", {
                              -- window behind one never shows through it (a bare window has no frame, and stays clear).
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
-  collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
+  collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value.
+                             -- Folded, the window is its title bar alone; it expands to its height again (lane B538)
   on_fold = function(folded) end, -- (API 27) the player folded (true) or unfolded (false) it by its title
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
@@ -261,7 +262,9 @@ A window with a button, a list or `on_key` takes the mouse where it is drawn: a 
 (click-to-move) or reaches the game.
 A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
 chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
-folds or unfolds it at once.
+folds or unfolds it at once. Folded, the window is its title bar alone (lane B538): the frame closes under the title
+and the window's height goes with the body, whatever height it asked for or was resized to; it expands to that height
+again.
 
 **Fold marks** (lane B460). Every fold mark in a mod window is a drawn chevron in its own fixed-width box left of the
 words, never a glyph in the text, so the words sit at the same x folded and open: a `collapsible` window's title, a
@@ -613,7 +616,9 @@ The event `lightning` (no arguments) fires on the update where any of those five
 needs no `update` handler: reading `ffxu.state` from one costs garbage on every update, even when nothing changed.
 
 A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
-whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
+whatever the minimap's size setting; with no minimap drawn it keeps the last place the minimap gave (lane B526) and
+takes the top left corner until one was given, or after a room change (lane B547: a remembered place belongs to
+the room it was learned in).
 
 ### The bundled mod: Lightning dodges
 
@@ -1313,6 +1318,12 @@ Two optional fields of a titled window (see [Windows](#windows)). `collapsible =
 a chevron left of the title (in its own box, so the title never moves) points down while open and right while folded,
 and the body hides while folded. `collapsed = true` asks for it folded.
 
+Folded, the window is its **title bar alone** (lane B538, mod-window-collapse; the owner saw the Arena window's fold
+leave an empty frame in build 243). The frame closes under the title and the body's room goes with the body, whatever
+height the window asked for (`height`), was capped at (`max_height`) or was resized to (API 50): a bar is about 50 px at
+the default UI scale (48, or 53 under a draggable title's border) and about 40 in the Blitz style. The height is kept on the window and comes back when it expands, so the size
+the player dragged it to is saved and restored as before. The width never changes with a fold.
+
 | Field | What it does |
 | --- | --- |
 | `collapsible` | boolean, default false: a left click on the title folds or unfolds the body. It needs a title and is ignored on a bare window. |
@@ -1323,8 +1334,18 @@ after that only a *change* is. So a player's click holds: a mod that asks "folde
 does not fold the list again on its next update after the player opened it, only once its ask has been something else.
 A window that stops being `collapsible` unfolds and forgets the click.
 
-The fold costs nothing per frame: the title's mark and the body's visibility are written when the window is laid out and
-on the click. A `collapsible` window takes the mouse where it is drawn, as a window with a button does.
+A window that also **remembers** (`remember = true`, [API 35](#api-version-35)) keeps the player's fold as it keeps the
+place and the size (lane B538): made again while the mod runs, it comes back folded or open as the player left it. The
+fold is kept with the mod's `collapsed` ask it was made against: the same ask again holds the player's fold, and an
+ask that changed since wins. A window without `remember` opens as its `collapsed` asks, as it always did.
+
+On the bar itself the title still drags a `draggable` window, its `[×]` still closes it, and a `resizable` window's grip
+stays at its lower right corner: a drag of the grip unfolds the window first (as a click on the title would: `on_fold`
+runs) to the height it had, and sizes it from that height, so the size the player left is never replaced by the bar's
+(a window whose height is its content's has none to keep and is sized from the bar).
+
+The fold costs nothing per frame: the title's mark, the body's visibility and the height are written when the window is
+laid out and on the click. A `collapsible` window takes the mouse where it is drawn, as a window with a button does.
 
 ### The bundled mod: Airship Helper
 
@@ -1445,7 +1466,9 @@ for (256 at most, then `nil, why`) until the language changes; an answer costs a
 `on_fold = function(folded) ... end` on a `collapsible` window ([API 24](#api-version-24)) is called after the player
 folds (`true`) or unfolds (`false`) it by its title, under the event budget. Pass the state back as `collapsed` the next
 time the window opens and the player's fold lasts as long as the mod wants (Primer Helper keeps its NavMap window's
-for the session). A value that is not a function is an error.
+for the session). A window with `remember = true` does not need that for a close and a reopen while the mod runs: the
+host brings the fold back itself (lane B538, see [API 24](#api-version-24)). The callback also runs when the player
+drags a folded window's resize grip, which unfolds it first. A value that is not a function is an error.
 
 ## API version 28
 
@@ -1795,7 +1818,7 @@ have it too.
 | `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
 | `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
 | `close_setting = "key"` | [API 41](#api-version-41). The key of one of the mod's own On/Off settings (`ffxu.ui.settings`). A click on the `[×]` turns that setting off, as Settings › Mods does: the value is saved, `ffxu.settings` follows and the setting's `on_change` runs; then `on_close` runs. For a window its setting shows: the `[×]` and the setting stay in step, and the window stays away until the player turns the setting on again. It needs `closable = true`. |
-| `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
+| `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. With `collapsible = true` too, the fold is kept the same way (lane B538): the window reopens folded or open as the player left it, unless the mod's `collapsed` ask changed since. |
 
 The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
 edge at the nearest and 48 px of it in view whatever its size.
@@ -2794,6 +2817,10 @@ anchor's pinned side (a `top_right` window's right edge stays put and the window
 anchor grows both ways. Re-asking the window without `resizable` drops the player's size and returns it to its
 spec's.
 
+A folded window ([`collapsible`](#api-version-24)) keeps its size (lane B538): folded, it is its title bar alone, and it
+expands to that size again at the same place. The grip stays on the folded bar; a drag of it unfolds the window to the
+size it had and sizes it from there (the bar's height is never stored).
+
 ```lua
 -- a fiend list the player can widen, at least 200 wide
 ffxu.ui.window('fiends', {
@@ -2851,11 +2878,61 @@ Species Conquest groups the same way; Creations, the arena's own three groups. W
 chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 50); areas
 the keeper screens do not name (11, 13, 14) and the creations keep structural FFXU labels. Both are event-driven
 (`arena_region_changed`, `captures_changed`) plus one draw as the mod loads: no update or frame handler. The
-window's `[×]` turns its setting off (`close_setting`); its size is saved with its place (resizable +
-`remember`). A player who had capture-helper's *Region window* on gets *Arena window* turned on once at the next
-start (the host migrates the setting; the player's own arena-helper choice wins, and capture-helper's dead
-`window` key is dropped from its file so the migration runs at most once).
+window's `[×]` turns its setting off (`close_setting`); its size and its fold are saved with its place (resizable +
+`remember`; lane B538: folded, the window is its title bar alone, it comes back folded from a close, and it expands to
+the size at the place the player left). A player who had capture-helper's *Region window* on gets *Arena window*
+turned on once at the next start (the host migrates the setting; the player's own arena-helper choice wins, and
+capture-helper's dead `window` key is dropped from its file so the migration runs at most once).
 
+## API version 51
+
+`api = 51` in `mod.toml` (lane B524, auto-run-until). Everything in API 1 to 50 stays; a mod at `api = 50` or lower sees
+none of the API 51 additions.
+
+### `ffxu.loop`: a field circle one mod drives
+
+One mod at a time may ask the host to run the leader around a small circle in the field, on the room's walk mesh. The
+host owns the single run (which mod, which radius) and its gates; the driver plans a ring of waypoints that stays on
+open floor and clear of every exit, and steers the leader around it. The mod decides when to stop for its own reasons
+(a condition it watches, a setting the player turned off); the host ends the run when the field itself makes it
+impossible.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
+| `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
+| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
+| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
+
+A battle **pauses** a run (the ring is kept; steering resumes after it). Losing player control also pauses it — a
+trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
+about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
+when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk
+keeps the feet until it finishes, then the circle resumes. Stopping the owning mod releases its run silently (no
+event: the mod is going away). Events are queued and delivered outside any mod call — once a frame from the host tick,
+or at the end of a load — so a start or stop from inside a handler never resets that handler's budget.
+
+```lua
+-- run in circles until the region is fully captured
+ffxu.on('captures_changed', function()
+  local r, a = ffxu.state.arena_region, ffxu.state.arena
+  if ffxu.loop.state().running and r.known and a.known then
+    local max, all = a.max or 10, #r.fiends > 0
+    for _, f in ipairs(r.fiends) do if (a.captures[f.row + 1] or 0) < max then all = false end end
+    if all then ffxu.loop.stop() end
+  end
+end)
+local ok, why = ffxu.loop.start()
+if not ok then ffxu.ui.toast("Auto-run Until: " .. why) end
+```
+
+### The bundled mod: Smarter Autobattle's Auto-run Until
+
+With auto-battle on in the field, Smarter Autobattle shows a small draggable *Auto-run Until* window: state and region
+rows, a Start/Stop button, and the stop condition — *None* (run forever) or *Captured all in this region* (every
+capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
+checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
+idle rule stands): the host drives the walking, and the mod hears only events.
 
 ## Live reload
 
@@ -2907,11 +2984,18 @@ end)
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
   the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
   and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
-  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to row numbers;
+  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list;
   the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
   chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
   Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old
   setting, the dead key leaves capture-helper's file).
+- EditMode `ModdingTests` (`ModdingFoldViewTests.cs`, lane B538, mod-window-collapse): a folded framed window is its
+  title bar alone, per window kind (a spec's `height`, a resizable player's size, a `max_height` cap, auto height, the
+  Blitz style: 59 px and 44 px bars) and expands to its height again; the bundled Arena window's spec (420) and a
+  player's size (520); the fold is remembered like the size and stays on its anchor (a reopen comes back folded, the
+  same ask holds it, a changed ask wins), only while the window remembers and stays collapsible; a window resized but
+  never dragged reopens on its anchor, not at 0,0; a folded window still drags, closes and resizes (the grip's drag
+  unfolds it); a folded and an expanded window tick without allocating.
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the

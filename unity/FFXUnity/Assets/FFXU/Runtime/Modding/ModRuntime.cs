@@ -595,6 +595,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -657,6 +658,7 @@ namespace FFXU.Modding
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
+            _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -814,10 +816,9 @@ namespace FFXU.Modding
         // API 41 (lane B473): the arena fiends of the region the room lies in (ArenaRegion.cs)
         private readonly ArenaRegionTracker _region = new ArenaRegionTracker();
         private readonly ArenaRegionReader _regionReader = new ArenaRegionReader();
-        // Review B506 (over lane B535): the room the encounter lookup was asked for, and whether it was asked
-        // (once a room, at control — MapPrefetch's gate — so no per-frame native call).
-        private bool _regionChecked;
-        private int _regionRoom = -1;
+        // Review B506 (over lane B535): the room's encounter lookup (once a room, at control, so no per-frame native
+        // call) is the shared tracker's since lane B547 (EncounterMapTracker): the enemy editor's field list asks the
+        // same one, so a room is looked up once for both.
         private readonly FFXU.Runtime.UI.Arena.ArenaCapturesState _arenaList = new FFXU.Runtime.UI.Arena.ArenaCapturesState();
         private byte[] _arenaWire;
 
@@ -828,7 +829,7 @@ namespace FFXU.Modding
         /// </summary>
         private void RegionRead(FfxGame game)
         {
-            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; _regionChecked = false; _regionRoom = -1; return; }
+            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; return; }
             if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
             {
                 _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
@@ -840,14 +841,12 @@ namespace FFXU.Modding
             // controls the field. Before control the tracker settles from the level name (lane B506's stand-in);
             // once the jump map lands it replaces that answer. A room the lookup finds no field for settles
             // known and empty in the tracker.
-            if (_state.Map != _regionRoom) { _regionRoom = _state.Map; _regionChecked = false; _state.ArenaJumpMap = 0; }
-            if (!_regionChecked && _state.Control)
-            {
-                _regionChecked = true;
-                if (game.EncounterMaps() is { } encounters) _state.ArenaJumpMap = encounters.Map;
-            }
+            // The lookup itself is the shared tracker's (EncounterMapTracker, lane B547): whichever reader looks first
+            // asks, once a room at control, and the other takes the same answer.
+            _state.ArenaJumpMap = EncounterMapTracker.Shared.Step(game, _state.Map, _state.Control);
+            bool keyed = EncounterMapTracker.Shared.Asked;
             if (EditorReadContext(out string gameDir, out string lang))
-                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, _regionChecked);
+                _region.Read(_state, _regionReader, gameDir, Folder, lang, _state.ArenaJumpMap, keyed);
             else _region.Reset(_state);
         }
 
@@ -957,8 +956,6 @@ namespace FFXU.Modding
             _captures.Reset();
             _region.Reset(_state);
             _state.ArenaJumpMap = 0;
-            _regionChecked = false;
-            _regionRoom = -1;
             _wasPasswordEntry = false;
             _lastAirshipMask = int.MinValue;
             _lastAirshipCheatsAllowed = false;
@@ -1080,7 +1077,8 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
+            _state.Control = SceneHold.PlayerControl(w); // lane B444:
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
