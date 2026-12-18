@@ -796,7 +796,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
   - `weapons[1..3]`: whether that member's weapon has Capture.
 - `done, total = ffxu.area_progress(area)`: the game's Area Conquest count for one area: the area's fiends captured
-  at least once, and how many the area has. This is the arena keeper's own test (one capture of each).
+  at least once, and how many the area has. This is the arena keeper's own test (one capture of each). For progress
+  toward a region that is fully captured use `ffxu.area_completion` ([API version 52](#api-version-52)).
 - On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `arena_id`, the enemy's arena list row (0-based),
   and `captures`, that fiend's count; both `nil` for enemies the arena doesn't list and for party members.
 - Event `captures_changed()`: a capture count, the first three or their Capture weapons changed. `enemies_changed`
@@ -2829,7 +2830,7 @@ end
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.state.arena.area_names[area]` | read-only: the name the Monster Arena keeper's own screens show for the Area Conquest area (`area_names[12]` is "Kilika"), keyed by area id (2..14); an area the keeper has no screen for (the game's ids 11, 13 and 14) has no key. Filled once the arena list was read (the game's own area table is what joins a keeper label to its id). |
+| `ffxu.state.arena.area_names[area]` | read-only: the name the Monster Arena keeper's own screens show for the Area Conquest area (`area_names[12]` is "Kilika"), keyed by area id (2..14); the three areas whose cells open no keeper page of their own (the game's ids 11, 13 and 14) had no key here until API 52's host, which names them from the keeper's grid and the game's own rooms ([API version 52](#api-version-52)). Filled once the arena list was read (the game's own area table is what joins a keeper label to its id). |
 
 The names come from the game's help project (`help/mon_boku`, the keeper screens' text) — never from FFXU's own
 labels — so they follow the player's text language like `names` does. When a name fills or changes, the
@@ -2847,11 +2848,13 @@ end
 
 `StreamingAssets/mods/arena-helper` is FFXU's Arena window and Region counter (off by default; Settings › Mods turns
 each part on). With *Arena window* on, a resizable draggable window in the field lists the monster arena by tab:
-Regions, the thirteen Area Conquest areas with the game's own captured/total counts (`ffxu.area_progress`), the
-region the room lies in first and marked, each area's fiends with their captures once you pick one; Species, the
-Species Conquest groups the same way; Creations, the arena's own three groups. With *Region counter* on, a small
-chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 50); areas
-the keeper screens do not name (11, 13, 14) and the creations keep structural FFXU labels. Both are event-driven
+Regions, the thirteen Area Conquest areas, each with its done/total count by the completion rule
+(`ffxu.area_completion`, API 52: a region is done only when every fiend has 10/10; "N unknown" under the count while
+some of its fiends were never met), the region the room lies in first and marked, each area's fiends with their
+captures once you pick one; Species, the Species Conquest fights; Creations, the arena's own three groups, won/total.
+With *Region counter* on, a small chip under the minimap names the region the room lies in with the same count. Names
+are `area_names`' (API 50, all thirteen since API 52); the creations groups keep structural FFXU labels. Both are
+event-driven
 (`arena_region_changed`, `captures_changed`) plus one draw as the mod loads: no update or frame handler. The
 window's `[×]` turns its setting off (`close_setting`); its size is saved with its place (resizable +
 `remember`). A player who had capture-helper's *Region window* on gets *Arena window* turned on once at the next
@@ -2908,6 +2911,49 @@ capturable fiend of the room's region at the capture max). Any menu, a room chan
 checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
 idle rule stands): the host drives the walking, and the mod hears only events.
 
+## API version 52
+
+`api = 52` in `mod.toml` (lane B537, arena-region-counts). Everything in API 1 to 51 stays; a mod at `api = 51` or
+lower sees none of the API 52 additions.
+
+### `ffxu.area_completion`: a region by the completion rule
+
+One rule for a capture region's progress, wherever a mod shows it: **done = the area's fiends at the arena's maximum
+(10 captures) over the fiends the area has**. A fiend caught once is known but not done, so an area with one fiend
+at 9/10 is not done. `ffxu.area_progress` (API 13) stays what it was: the keeper's own test (one capture of each).
+
+| Name | What it does |
+| --- | --- |
+| `done, total, unknown = ffxu.area_completion(area)` | `done`: the area's fiends at `arena.max` captures (a created fiend's 0/1 flag counts as done at 1, so the arena's own groups, areas 100 to 102, are never unknown); `total`: the fiends the area has; `unknown`: its fiends with no capture at all (never met), counted apart — an unknown fiend is not done and does not change `done`. `0, 0, 0` before the arena list was read and for an area the list has no fiend for. |
+
+```lua
+-- the room's region: "8/10", " · 2 unknown" while some of its fiends were never met, " (done)" at the max
+local r = ffxu.state.arena_region
+if r.known then
+  local done, total, unknown = ffxu.area_completion(r.area)
+  local text = done .. "/" .. total .. (unknown > 0 and " · " .. unknown .. " unknown" or "")
+  if total > 0 and done >= total then text = text .. " (done)" end
+  ffxu.log("region " .. r.area .. " " .. text)
+end
+```
+
+### `ffxu.state.arena.area_names`: all thirteen areas
+
+The three Area Conquest areas whose keeper cells open no page of their own (the game's ids 11, 13 and 14) are named
+too now, in the player's language and from the game's own data: the label the keeper's own grid shows for the area
+once it is unlocked, bound to its id through the game's rooms (the fiends each room rolls, the area they belong to,
+the save-screen place the room lies in) — or, where no label binds, the place name of the area's rooms. No text is
+copied into FFXU. The bundled Arena helper shows these names in its Regions tab and Region counter, and counts
+every region by the completion rule.
+
+```lua
+-- every Area Conquest area by name and completion
+for area = 2, 14 do
+  local done, total = ffxu.area_completion(area)
+  print(area .. " " .. (ffxu.state.arena.area_names[area] or ("Area " .. area)) .. " " .. done .. "/" .. total)
+end
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2956,13 +3002,24 @@ end)
 - EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the
   Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
-  the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
-  and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
-  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list;
-  the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
-  chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
-  Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old
-  setting, the dead key leaves capture-helper's file).
+  the keeper screens have them, the zero flag, no flag and no dimming where the list has no fiends); picking an area
+  lists its fiends with captures/arena-max (the full one dimmed), picking again folds the list away with the pick
+  still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list; the Species tab
+  groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter chip under the
+  minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's Region window
+  migrates to it once (the player's own arena-helper choice wins, nothing moves without the old setting, the dead
+  key leaves capture-helper's file).
+- EditMode `ModdingTests` (`ModdingTests.cs`, `ArenaHelperTests.cs`, `ModdingApi50Tests.cs`, API 52, lane B537,
+  arena-region-counts): `ModState.AreaCompletion` on number-only rows (a region with one fiend at 9/10 is not done;
+  unknown fiends counted apart; created rows by their win flag; nothing before the list was read),
+  `ffxu.area_completion` from Lua (absent at API 51); the Arena helper's Regions tab and Region counter by the
+  completion rule ("8/10" with no dimming, "4/9 · 2 unknown", a done region dimmed, a never-met one flagged "0") and
+  the names of the areas no keeper page lists from `area_names`; `area_names` taking the names of areas 11, 13 and
+  14 under a keeper label's own name, following a language change. Native `arena_names` tests
+  (`tools/native.sh test arena_names`): the conditional-cell and name-branch rules on synthetic bytes, the
+  same-place rule on made-up names, and with the game: every language names areas 11, 13 and 14 by the keeper
+  grid's own label or its rooms' place name. Live: `--selftest-arena-helper=window` and `=counter` check the drawn
+  counts against the rule.
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
