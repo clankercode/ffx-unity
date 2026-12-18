@@ -78,6 +78,18 @@ namespace FFXU.Runtime.AirshipMapLooks
             return true;
         }
 
+        /// <summary>Puts the cursor on <paramref name="row"/> with nothing chosen, the list scrolled to show it (the
+        /// screen opening on the game's own cursor). False when the row is not in the list.</summary>
+        public bool Place(int row)
+        {
+            if ((uint)row >= (uint)Count) return false;
+            Index = row;
+            Chosen = -1;
+            Follow();
+            Version++;
+            return true;
+        }
+
         /// <summary>Confirm (key, pad, or a click on row <paramref name="row"/>; -1 for the cursor's row). Returns the
         /// chosen row, or -1 when nothing could be chosen.</summary>
         public int Confirm(int row = -1)

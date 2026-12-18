@@ -6,6 +6,7 @@
 // them from the game's place dictionary.
 #nullable enable
 using System;
+using System.Collections.Generic;
 using FFXU.Runtime.AirshipMap;
 using UnityEngine;
 
@@ -110,47 +111,68 @@ namespace FFXU.Runtime.AirshipMapLooks
         }
 
         /// <summary>The rows in list order and the four marked places, each place linked to its row.</summary>
-        internal static void Build(Func<int, string>? nameForBit, out AirshipUiRow[] rows, out AirshipUiPlace[] places)
-        {
-            rows = new AirshipUiRow[ListOrder.Length];
-            for (int i = 0; i < rows.Length; i++)
-            {
-                int id = ListOrder[i];
-                int bit = NavMapDestinations.BitOf(id);
-                string? live = bit >= 0 && nameForBit != null ? nameForBit(bit) : null;
-                var r = new AirshipUiRow
-                {
-                    DestId = id,
-                    Name = string.IsNullOrEmpty(live) ? StandInName(id) : live!,
-                    Region = RegionName(NavMapDestinations.RegionOf(id)),
-                };
-                r.AlBhed = UiArt.AlBhed(r.Name);
-                if (NavMapDestinations.ArrowAnchor(id, out Vector2 xz))
-                {
-                    r.Uv = AirshipMapMath.FieldToUv(xz.x, xz.y);
-                    r.HasUv = true;
-                }
-                rows[i] = r;
-            }
+        internal static void Build(Func<int, string>? nameForBit, out AirshipUiRow[] rows, out AirshipUiPlace[] places) =>
+            Build(ListOrder, ListOrder.Length, nameForBit, out rows, out places);
 
-            places = new AirshipUiPlace[PlaceBits.Length];
-            for (int k = 0; k < places.Length; k++)
+        /// <summary>
+        /// The rows of the game's own list (<paramref name="ids"/>, <paramref name="count"/> destination ids in the list's
+        /// order, as the board reads it: <c>ffxu_completion_navmap_list</c>) and the marked places this list holds, each
+        /// linked to its row. A marked place the list lacks (not found yet on this save) gets no mark. Ids out of 1..26
+        /// are skipped, so a row never stands for nothing.
+        /// </summary>
+        internal static void Build(IReadOnlyList<int> ids, int count, Func<int, string>? nameForBit,
+            out AirshipUiRow[] rows, out AirshipUiPlace[] places)
+        {
+            count = Math.Max(0, Math.Min(count, ids.Count));
+            var list = new List<AirshipUiRow>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int id = ids[i];
+                if (id < 1 || id > NavMapDestinations.Count) continue;
+                list.Add(Row(id, nameForBit));
+            }
+            rows = list.ToArray();
+
+            var marked = new List<AirshipUiPlace>(PlaceBits.Length);
+            for (int k = 0; k < PlaceBits.Length; k++)
             {
                 int bit = PlaceBits[k];
-                int row = Array.IndexOf(ListOrder, NavMapDestinations.IdOfBit(bit));
+                int dest = NavMapDestinations.IdOfBit(bit), row = -1;
+                for (int r = 0; r < rows.Length; r++) if (rows[r].DestId == dest) { row = r; break; }
+                if (row < 0) continue; // not in this save's list yet: nothing to fly to, so no mark
                 var p = new AirshipUiPlace
                 {
                     Bit = bit,
                     Row = row,
-                    Name = row >= 0 ? rows[row].Name : StandInName(NavMapDestinations.IdOfBit(bit)),
+                    Name = rows[row].Name,
                     LeaderAngle = LeaderAngles[k],
                     LeaderLength = LeaderLengths[k],
                     Side = LeaderSides[k],
                 };
                 AirshipMapData.PlaceAnchor(bit, out p.Uv);
-                if (row >= 0) rows[row].Mark = k;
-                places[k] = p;
+                rows[row].Mark = marked.Count;
+                marked.Add(p);
             }
+            places = marked.ToArray();
+        }
+
+        private static AirshipUiRow Row(int id, Func<int, string>? nameForBit)
+        {
+            int bit = NavMapDestinations.BitOf(id);
+            string? live = bit >= 0 && nameForBit != null ? nameForBit(bit) : null;
+            var r = new AirshipUiRow
+            {
+                DestId = id,
+                Name = string.IsNullOrEmpty(live) ? StandInName(id) : live!,
+                Region = RegionName(NavMapDestinations.RegionOf(id)),
+            };
+            r.AlBhed = UiArt.AlBhed(r.Name);
+            if (NavMapDestinations.ArrowAnchor(id, out Vector2 xz))
+            {
+                r.Uv = AirshipMapMath.FieldToUv(xz.x, xz.y);
+                r.HasUv = true;
+            }
+            return r;
         }
 
         /// <summary>The board's centre under the game's NavMap camera (field x 31, z -42) in uv: where the compass and

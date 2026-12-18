@@ -6,6 +6,7 @@
 // and nothing is posed once everything has settled.
 #nullable enable
 using System;
+using System.Collections.Generic;
 using FFXU.Runtime.AirshipMap;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -45,6 +46,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         // motion (seconds): quick enough to follow the keys, slow enough to read as movement
         internal const float CursorMove = 0.16f, ScrollMove = 0.22f, ReticleMove = 0.30f, HoverIn = 0.22f, HoverOut = 0.30f;
         internal const float ChooseIn = 0.34f, ChooseOut = 0.24f, NeedleMove = 0.55f, ReadoutIn = 0.26f, ReadoutFloor = 0.35f;
+        internal const float ShowIn = 0.22f, ShowOut = 0.16f;
 
         public AirshipUiTake Take { get; private set; }
 
@@ -123,7 +125,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         private VisualElement? _pointerMark;
 
         // ---- motion ----
-        private LookTween _cursorY, _scrollY, _retX, _retY, _retTravel, _retAlpha, _bearing, _readFade, _chosen, _up, _down;
+        private LookTween _cursorY, _scrollY, _retX, _retY, _retTravel, _retAlpha, _bearing, _readFade, _chosen, _up, _down, _shown;
         private float _bearingTarget;
         private int _seenVersion = -1, _shownRow = -1, _shownChosen = -2;
         private bool _dirty = true;
@@ -137,18 +139,26 @@ namespace FFXU.Runtime.AirshipMapLooks
         private Vector2? _lastPointer;
         private Vector2 _pointer = new Vector2(-100f, -100f);
 
-        internal static AirshipUiScreen Create(AirshipUiTake take)
+        /// <summary>
+        /// The screen in <paramref name="take"/>'s look. Its rows are the game's own list when one is given
+        /// (<paramref name="list"/>, <paramref name="count"/> destination ids in the list's order), else every destination
+        /// in the game's order (the pictures, and a game without the list read).
+        /// </summary>
+        internal static AirshipUiScreen Create(AirshipUiTake take, IReadOnlyList<int>? list = null, int count = 0)
         {
             var go = new GameObject("Airship UI " + take);
             var s = go.AddComponent<AirshipUiScreen>();
-            s.Build(take);
+            s.Build(take, list, count);
             return s;
         }
 
-        private void Build(AirshipUiTake take)
+        private void Build(AirshipUiTake take, IReadOnlyList<int>? list, int count)
         {
             Take = take;
-            AirshipUiModel.Build(AirshipMapData.NameForBit, out var rows, out var places);
+            AirshipUiRow[] rows;
+            AirshipUiPlace[] places;
+            if (list != null) AirshipUiModel.Build(list, count, AirshipMapData.NameForBit, out rows, out places);
+            else AirshipUiModel.Build(AirshipMapData.NameForBit, out rows, out places);
             Rows = rows;
             Places = places;
 
@@ -197,6 +207,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _up.Snap(0f);
             _down.Snap(Rows.Length > _visible ? 1f : 0f);
             _bearing.Snap(0f);
+            _shown.Snap(1f);
             foreach (var m in _marks) { m.Deco.Snap(0f); m.Sel.Snap(0f); }
             PlaceOnMap(force: true);
             Retarget(now, snap: true);
@@ -209,30 +220,62 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         // ================================================================== input
 
+        /// <summary>
+        /// A pick is in flight (the board drives the game's own cursor to it): the cursor holds still on the chosen row
+        /// and takes no steps, hovers, clicks or confirms. Back still leaves (the board drops the pick).
+        /// </summary>
+        public bool Locked { get; set; }
+
         /// <summary>Up (-1) or down (+1): the keys and the pad.</summary>
-        internal void Step(int dir) => Cursor.Step(dir);
+        internal void Step(int dir)
+        {
+            if (!Locked) Cursor.Step(dir);
+        }
 
         /// <summary>The mouse wheel (notches &gt; 0 down).</summary>
-        internal void Wheel(int notches) => Cursor.Wheel(notches);
+        internal void Wheel(int notches)
+        {
+            if (!Locked) Cursor.Wheel(notches);
+        }
 
         /// <summary>Confirm: choose the cursor's row; confirm a chosen row again to fly there.</summary>
         internal void ConfirmKey()
         {
+            if (Locked) return;
             int fly = Cursor.Press();
             if (fly >= 0) Flown?.Invoke(fly);
         }
 
-        /// <summary>Back: un-choose, else leave the screen.</summary>
+        /// <summary>Back: un-choose, else leave the screen; while a pick is in flight, leave at once.</summary>
         internal void BackKey()
         {
-            if (Cursor.Back()) BackedOut?.Invoke();
+            if (Locked || Cursor.Back()) BackedOut?.Invoke();
         }
+
+        /// <summary>
+        /// Shows or hides the whole screen, eased (<see cref="ShowIn"/>, <see cref="ShowOut"/>). A hidden screen reads no
+        /// devices; once faded out it is taken out of the panel's layout and drawing.
+        /// </summary>
+        internal void Show(bool on, bool snap = false)
+        {
+            To(ref _shown, on ? 1f : 0f, Now, on ? ShowIn : ShowOut, LookCurve.OutCubic, snap);
+            if (on) _root.style.display = DisplayStyle.Flex;
+            _dirty = true;
+        }
+
+        /// <summary>True while the screen is shown or fading in (not while it fades out).</summary>
+        internal bool Shown => _shown.Target > 0.5f;
+
+        /// <summary>Every cursor-driven value straight to where the cursor is (an opening screen starts settled on
+        /// the game's own row, not scrolling to it from the top).</summary>
+        internal void SnapToCursor() => Retarget(Now, snap: true);
 
         /// <summary>The pointer moved to <paramref name="p"/> (panel units). A resting pointer keeps the cursor where the keys
         /// put it; a moving one takes it to the row or place under it.</summary>
         internal void PointerMove(Vector2 p)
         {
             _pointer = p;
+            if (Locked) { _lastPointer = p; return; }
             int under = RowAt(p);
             int next = AirshipMapMath.PointerHover(p, _lastPointer, -1, under);
             _lastPointer = p;
@@ -247,6 +290,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>A click at <paramref name="p"/>: choose the row or place under it; click the chosen one again to fly.</summary>
         internal void Click(Vector2 p)
         {
+            if (Locked) return;
             int fly = Cursor.Click(RowAt(p));
             if (fly >= 0) Flown?.Invoke(fly);
         }
@@ -325,7 +369,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         private void Update()
         {
             float now = Now;
-            if (ReadDevices) ReadInput(now);
+            if (ReadDevices && Shown) ReadInput(now);
             PlaceOnMap(force: false);
             if (Cursor.Version != _seenVersion) Retarget(now, snap: false);
             if (_readNameFit) FitReadName();
@@ -451,7 +495,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (!_cursorY.Settled(now) || !_scrollY.Settled(now) || !_retX.Settled(now) || !_retY.Settled(now)
                 || !_retTravel.Settled(now) || !_retAlpha.Settled(now) || !_bearing.Settled(now) || !_readFade.Settled(now)
-                || !_chosen.Settled(now) || !_up.Settled(now) || !_down.Settled(now)) return true;
+                || !_chosen.Settled(now) || !_up.Settled(now) || !_down.Settled(now) || !_shown.Settled(now)) return true;
             foreach (var m in _marks) if (!m.Deco.Settled(now) || !m.Sel.Settled(now)) return true;
             return false;
         }
@@ -504,6 +548,9 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             _dirty = false;
             Poses++;
+            float shown = Mathf.Clamp01(_shown.Value(now));
+            _root.style.opacity = shown;
+            if (shown <= 0f && _shown.Settled(now)) _root.style.display = DisplayStyle.None;
             float cursor = _cursorY.Value(now), scroll = _scrollY.Value(now), chosen = Mathf.Clamp01(_chosen.Value(now));
             if (_rowsBox != null) _rowsBox.style.translate = new Translate(0f, -scroll);
             if (_cursorBar != null) _cursorBar.style.translate = new Translate(0f, cursor);
