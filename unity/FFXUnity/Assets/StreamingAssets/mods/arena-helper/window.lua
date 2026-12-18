@@ -37,7 +37,9 @@
 -- "Arena window" setting off (close_setting): Settings > Mods turns it on again. Resizable: the lower
 -- right grip drags the size, and the place and size come back where they were left (remember, API 50);
 -- the minimum (200x260) keeps every tab at three full card rows (200 tall fit only
--- two of the runtime-rendered rows; the editor measured finer — the live runs set the rule).
+-- two of the runtime-rendered rows; the editor measured finer — the live runs set the rule). A card that
+-- carries an "N unknown" line is taller (lane B537): while any does, the minimum is 200x320, so the three
+-- rows still fit.
 
 local ID = "arena"
 local TITLE = "Monster Arena"
@@ -211,8 +213,7 @@ local function draw()
 
   -- The cards list's cap (90) leaves the default-height window room for the fiends a pick unfolds under it
   -- (lane B535). A card with an "N unknown" line (lane B537) is about half as tall again, so while any card
-  -- carries that line and nothing is unfolded under the list, the cap grows in proportion: the list shows as
-  -- many region cards as it did without them.
+  -- carries that line and nothing is unfolded under the list, the cap is three whole rows (150).
   local taller = false
   for _, c in ipairs(cards) do if c.sub then taller = true break end end
   local unfolded = picked > 0 and open and tab ~= "species"
@@ -223,7 +224,7 @@ local function draw()
       { id = "species", label = "Species", active = tab == "species" },
       { id = "creations", label = "Creations", active = tab == "creations" },
     }, id = "tabs", on_click = function(tid) tab = tid sel = 0 draw() end },
-    { "cards", cards, id = "list", max_height = taller and not unfolded and 135 or 90, selected = picked,
+    { "cards", cards, id = "list", max_height = taller and not unfolded and 150 or 90, selected = picked,
       on_select = function(idx)
         local id = order[idx]
         if id == nil then return end
@@ -267,7 +268,8 @@ local function draw()
     title = TITLE, anchor = "top_right", y = 56, width = 260, height = 420,
     show = "field", avoid_hud = true,
     draggable = true, remember = true, closable = true, collapsible = true,
-    resizable = true, min_width = 200, min_height = 260, max_width = 520,
+    -- the minimum keeps three card rows: 260 for plain cards, 320 while any carries an "N unknown" line
+    resizable = true, min_width = 200, min_height = taller and 320 or 260, max_width = 520,
     close_setting = "window", -- the [x] turns "Arena window" (main.lua's setting) off
     on_close = function() drawn = nil end,
     items = items,
