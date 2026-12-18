@@ -128,8 +128,9 @@ namespace FFXU.Tests
         // is edited the way the editor and the quick list edit it (a rule turned off, given another character, moved,
         // deleted, one added), some of it without the announcement the app makes, and before half the turns a walk to
         // the end makes the index ready. The scan is the same decide on a copy of the profile that was never announced. A walk
-        // in ten is told to stop at its first ask: the scan stops three positions in, the index three of the rules it
-        // looks at, so the index may decide where the scan was stopped; the scan allowed to go on decides the same there.
+        // in ten is told to stop at its walk's first ask (the asks before the walk, the gathering's since lane B523's
+        // post-land fix, go on): the scan stops three positions in, the index three of the rules it looks at, so the
+        // index may decide where the scan was stopped; the scan allowed to go on decides the same there.
         // The smallest event budget there is: any call that runs the free step count of its own work is stopped,
         // whatever the machine's speed, so a resume that grew with the profile would fail this test.
         [Test]
@@ -172,16 +173,21 @@ namespace FFXU.Tests
         // What the index saves on a long profile. 119 rules as the editor writes them, one member's or "any"'s in turn,
         // the last one deciding every turn: the scan looks at all of them on every turn, the walk with the index at
         // the first (which writes the index) and after that at the actor's own and the "any" ones only: 31 of the 119
-        // here, each with a when to parse, so a turn costs under two thirds of the scan's steps and under a third of
-        // its resumes. A member with no rule of their own is the next test's (a twelfth of the scan's steps).
+        // here, each with a when to parse. What a turn costs before and after its walk is the floor: the same 56 turns
+        // on the last rule alone (the gathering is the same for both walks, and it grew in lane B523). Over the floor
+        // the walk with the index takes under three quarters of the scan's steps and under a third of its resumes: a
+        // rule that is passed over is cheap to look at since lane B523's review, so on a profile where a quarter of the
+        // rules are every actor's the saving is mostly resumes. A member with no rule of their own is the next test's.
         [Test]
         public void B544ALongProfilesTurnWalksOnlyTheActorsOwnRules()
         {
             var host = RuleIndexHost();
             var mod = host.Find(RuleIndexMod);
-            (int resumes, long steps, long most) scan = default, index = default;
+            (int resumes, long steps, long most) scan = default, index = default, floor = default;
             WithTinyEventBudget(() =>
             {
+                host.CallModForTest(mod, "z544_bench", DynValue.NewString("floor"));
+                floor = RuleIndexRun(host);
                 host.CallModForTest(mod, "z544_bench", DynValue.NewString("scan"));
                 scan = RuleIndexRun(host);
                 host.CallModForTest(mod, "z544_bench", DynValue.NewString("index"));
@@ -190,15 +196,25 @@ namespace FFXU.Tests
             var all = _services.Logs(RuleIndexMod);
             foreach (string line in all) TestContext.Out.WriteLine("rule index: " + line);
             var lines = all.Where(l => l.StartsWith("BENCH ", StringComparison.Ordinal)).ToList();
-            Assert.That(lines, Has.Count.EqualTo(2), string.Join(" | ", all));
-            Assert.That(B544Field(lines[0], "decided"), Is.EqualTo("56"), "the scan took every turn on the last rule");
-            Assert.That(B544Field(lines[1], "decided"), Is.EqualTo("56"), "and so does the index");
-            TestContext.Out.WriteLine("119 rules (104 one member's, 15 any), 56 turns, a slice of " + B544Field(lines[0], "slice")
+            Assert.That(lines, Has.Count.EqualTo(3), string.Join(" | ", all));
+            Assert.That(B544Field(lines[1], "decided"), Is.EqualTo("56"), "the scan took every turn on the last rule");
+            Assert.That(B544Field(lines[2], "decided"), Is.EqualTo("56"), "and so does the index");
+            Assert.That(B544Field(lines[0], "decided"), Is.EqualTo("56"), "and the floor on its one rule");
+            long scanWalk = scan.steps - floor.steps, indexWalk = index.steps - floor.steps;
+            int scanStops = scan.resumes - floor.resumes, indexStops = index.resumes - floor.resumes;
+            TestContext.Out.WriteLine("119 rules (104 one member's, 15 any), 56 turns, a slice of " + B544Field(lines[1], "slice")
                 + ": the scan " + scan.steps + " steps in " + scan.resumes + " resumes (the longest " + scan.most + "), the index "
-                + index.steps + " in " + index.resumes + " (the longest " + index.most + ")");
-            Assert.That(index.steps * 3, Is.LessThan(scan.steps * 2), "after its first turn a turn looks at its own rules and the any ones only: "
-                + index.steps + " steps against " + scan.steps);
-            Assert.That(index.resumes * 3, Is.LessThan(scan.resumes));
+                + index.steps + " in " + index.resumes + " (the longest " + index.most + "), a turn's fixed work " + floor.steps
+                + " steps in " + floor.resumes + " resumes");
+            Assert.That(scanWalk, Is.GreaterThan(0), "the scan's walk costs steps over the floor (" + scan.steps + " against "
+                + floor.steps + ")");
+            Assert.That(scanStops, Is.GreaterThan(0), "and resumes (" + scan.resumes + " against " + floor.resumes + ")");
+            Assert.That(indexWalk, Is.GreaterThan(0), "the indexed walk still looks at the actor's own rules and the any ones ("
+                + indexWalk + " steps over the floor)");
+            Assert.That(indexWalk * 4, Is.LessThan(scanWalk * 3), "after its first turn the walk looks at the actor's own rules and the any ones only: "
+                + indexWalk + " steps against " + scanWalk + ", over the floor's " + floor.steps);
+            Assert.That(indexStops * 3, Is.LessThan(scanStops), "and under a third of the walk's resumes: " + indexStops
+                + " against " + scanStops);
             Assert.That(index.most, Is.LessThan(ModBudget.FreeSteps), "no resume of it runs near the free step count");
         }
 
@@ -208,6 +224,9 @@ namespace FFXU.Tests
         // the ready index, walks nothing of the profile when none of it is the actor's. The edits the editor and the
         // panel's quick list make are announced, so the turn after each is the scan's answer again, and writes the
         // index again. All under the smallest event budget there is.
+        // Resumes are read against a turn's fixed ones (lane B523's post-land fix gave the gathering a resume of its
+        // own, and asks between its scans): the scan adds a resume a rule it looks at; a turn that finds its rule on
+        // the first, or walks a ready index, adds none. Wakka's turn, found on the first rule, is the measure.
         [Test]
         public void B544TheAppsTurnsWalkOnlyTheActorsOwnRules()
         {
@@ -219,7 +238,7 @@ namespace FFXU.Tests
             SabOpenStack(host); // its manager, opened after the file was written, lists the profile
             SabSelect(host, "profiles", "b544");
 
-            (int calls, long steps, long most) first = default, second = default, third = default;
+            (int calls, long steps, long most) first = default, second = default, third = default, wakka = default, again = default;
             WithTinyEventBudget(() =>
             {
                 // Auron has no rule: the first turn scans all 119, and reaches their end
@@ -235,15 +254,9 @@ namespace FFXU.Tests
                 Assert.That(services.Modes[3], Is.EqualTo(AutoBattleState.ModeDefend));
             });
             Assert.That(host.Find(Sab).StoppedForBudget, Is.False, "nor the mod was stopped for its budget");
-            Assert.That(first.calls, Is.GreaterThanOrEqualTo(8), "the first turn is the scan: 119 rules a slice a resume ("
-                + first.calls + " resumes, the longest " + first.most + " steps)");
             Assert.That(first.most, Is.LessThan(ModBudget.FreeSteps), "no resume of the scan runs near the free step count");
-            Assert.That(second.calls, Is.LessThanOrEqualTo(3), "the turn after is two or three resumes (" + second.calls + ")");
             Assert.That(second.steps * 2, Is.LessThan(first.steps), "and under half the scan's work (" + second.steps
                 + " steps against " + first.steps + ")");
-            TestContext.Out.WriteLine("Auron's turns on 119 rules that are not his: the first (the scan) " + first.calls + " resumes, "
-                + first.steps + " steps, the longest " + first.most + "; the second (the index) " + second.calls + " resumes, "
-                + second.steps + " steps, the longest " + second.most);
 
             // the first rule is given to Wakka in the editor (its character cycles on: kimahri, wakka): announced
             var editor = B544Window(host, "editor");
@@ -260,13 +273,9 @@ namespace FFXU.Tests
                 + EditorText("f-character") + "; toasts " + string.Join(" | ", SabToasts()) + "; errors " + SabErrors() + ")");
             WithTinyEventBudget(() =>
             {
-                // Wakka's turn finds it at once (a scan that ends on the first rule)
-                var wakka = B544Turn(host, services, 5, 4);
+                // Wakka's turn finds it at once (a scan that ends on the first rule): the turn's fixed resumes
+                wakka = B544Turn(host, services, 5, 4);
                 Assert.That(services.Modes[4], Is.EqualTo(AutoBattleState.ModeDefend), "Wakka's turn takes the rule");
-                // four at most: the gathering (a resume of its own since lane B523's post-land fix), the walk, the tail (the submit) and the panel;
-                // more only when the walk ran long on a loaded machine (the app yields then too)
-                Assert.That(wakka.calls, Is.LessThanOrEqualTo(4), "found on the first rule: " + wakka.calls
-                    + " resumes (the gathering, the walk, the tail, the panel)");
                 // Kimahri has no rule any more: the walk passes them all and writes the index as it passes
                 third = B544Turn(host, services, 6, 3);
                 Assert.That(services.Modes[5], Is.EqualTo(AutoBattleState.ModeFallback));
@@ -275,11 +284,29 @@ namespace FFXU.Tests
             WithTinyEventBudget(() =>
             {
                 // and Auron's next turn is short again
-                var auron = B544Turn(host, services, 7, 2);
+                again = B544Turn(host, services, 7, 2);
                 Assert.That(services.Modes[6], Is.EqualTo(AutoBattleState.ModeFallback));
-                Assert.That(auron.calls, Is.LessThanOrEqualTo(3), "the index is ready again: " + auron.calls + " resumes");
-                Assert.That(auron.steps * 2, Is.LessThan(third.steps), "and the turn is under half the scan's work");
             });
+
+            // the turn's fixed resumes: Wakka's turn looks at one rule and decides on it, so its walk asks nothing
+            int fixedResumes = wakka.calls;
+            Assert.That(fixedResumes, Is.LessThan(16), "a turn's fixed resumes are a handful (the gathering, the tail, the panel): "
+                + fixedResumes);
+            Assert.That(first.calls, Is.GreaterThanOrEqualTo(fixedResumes + 100), "the first turn is the scan: a resume a rule looked at ("
+                + first.calls + " resumes, the longest " + first.most + " steps)");
+            Assert.That(second.calls, Is.LessThanOrEqualTo(fixedResumes), "the turn after is the turn's fixed resumes only, as nothing of the profile is looked at ("
+                + second.calls + " against " + fixedResumes + ")");
+            Assert.That(third.calls, Is.GreaterThanOrEqualTo(fixedResumes + 100), "the turn after the edit is the scan again, a resume a rule looked at ("
+                + third.calls + " resumes)");
+            Assert.That(again.calls, Is.LessThanOrEqualTo(fixedResumes), "the index is ready again: " + again.calls
+                + " resumes against a turn's " + fixedResumes);
+            Assert.That(again.steps * 2, Is.LessThan(third.steps), "and the turn is under half of that scan's work (" + again.steps
+                + " steps against " + third.steps + ")");
+            TestContext.Out.WriteLine("Auron's turns on 119 rules that are not his: the first (the scan) " + first.calls + " resumes, "
+                + first.steps + " steps, the longest " + first.most + "; the second (the index) " + second.calls + " resumes, "
+                + second.steps + " steps, the longest " + second.most + "; a turn's fixed resumes, as Wakka's found on the first rule: "
+                + fixedResumes + "; the third (the scan after the edit) " + third.calls + " resumes, " + third.steps
+                + " steps; the fourth (the index) " + again.calls + " resumes, " + again.steps + " steps");
 
             // the rule is turned off from the battle panel's quick list: announced, and asked live by the next walk
             var panel = B544Window(host, "panel");
@@ -677,15 +704,24 @@ local function check_positions()
   return bad
 end
 
-local pauses = 0
+local pauses, before = 0, 0
 local function pause_go()
   pauses = pauses + 1
   ffxu.yield()
   return true
 end
+-- A walk told to stop at its first ask: the asks a decide makes before its walk go on (they are the turn's, not the
+-- walk's: lane B523's post-land fix gave the gathering asks of its own); the walk's first ask stops it.
 local function pause_stop()
   pauses = pauses + 1
-  return false
+  return pauses <= before
+end
+
+-- the asks a decide makes before its walk, on this battle: the same decide on a profile of no rules
+local function asks_before_the_walk(ab, b, aturn, bturn)
+  local n = 0
+  Rules.decide({}, ab, b.battlers, b.state_enemies, aturn, bturn, nil, function() n = n + 1 return true end)
+  return n
 end
 
 -- The profile's text as the joins wrote it before lane B544 gave a rule's line to string.format (a pad a column
@@ -786,6 +822,11 @@ local function run()
       end
       local pause = rnd(10) < 9 and pause_go or pause_stop
       pauses = 0
+      before = 0
+      if pause == pause_stop then
+        before = asks_before_the_walk(ab, b, aturn, bturn)
+        ffxu.yield() -- its gathering and the stopped walk's are a resume each
+      end
       local d1 = Rules.decide(scan, ab, b.battlers, b.state_enemies, aturn, bturn, memo1, pause)
       scan_pauses = scan_pauses + pauses
       pauses = 0
@@ -793,7 +834,7 @@ local function run()
       local d2 = Rules.decide(indexed, ab, b.battlers, b.state_enemies, aturn, bturn, memo2, pause)
       index_pauses = index_pauses + pauses
       total = total + 1
-      -- A walk told to stop at its first ask stops the scan three positions in and the index three of the rules it
+      -- A walk told to stop at its walk's first ask stops the scan three positions in and the index three of the rules it
       -- looks at: the index may decide among those where the scan was stopped. The scan allowed to go on (memo0, a
       -- copy of the same memo) must decide the same then: that is the app's walk in its first slice, unasked.
       local ref = d1
@@ -837,15 +878,16 @@ local function run()
 end
 
 -- 119 rules as the editor writes them: seven members and the any ones in turn; the last one always takes the turn.
+-- 'floor': that last rule alone, the same turns on it: what a turn costs before and after its walk.
 local function bench(which)
   local names = { 'tidus', 'yuna', 'auron', 'kimahri', 'wakka', 'lulu', 'rikku' }
   local rules = {}
-  for i = 1, 118 do
+  for i = 1, (which == 'floor' and 0 or 118) do
     rules[i] = { id = 'r' .. i, enabled = true, character = i % 8 == 0 and 'any' or names[(i % 7) + 1],
       when = 'turn >= 999', action = 'defend', target = 'default' }
     if i % 20 == 0 then ffxu.yield() end -- written twenty rules a resume
   end
-  rules[119] = { id = 'last', enabled = true, character = 'any', when = 'always', action = 'defend', target = 'default' }
+  rules[#rules + 1] = { id = 'last', enabled = true, character = 'any', when = 'always', action = 'defend', target = 'default' }
   local walked = copy_rules(rules) -- its own table: the scan's is never announced
   if which == 'index' then Rules.reindex(walked) end
   ffxu.yield() -- the profile is written; a turn's first slice is a resume of its own
@@ -859,7 +901,7 @@ local function bench(which)
   for t = 1, 56 do
     local ab = { actor = (t - 1) % 7, actor_str = 30, actor_mag = 20, commands = commands, enemies = enemies }
     local d = Rules.decide(walked, ab, {}, state_enemies, t, t, nil, pause_go)
-    if d and d.rule_index == 119 then decided = decided + 1 end
+    if d and d.rule_index == #walked then decided = decided + 1 end
     ffxu.yield()
   end
   say(string.format('BENCH %s slice=%d decided=%d', which, Rules.DECIDE_A_SLICE, decided))
