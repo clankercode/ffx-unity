@@ -12,7 +12,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void AllFloraShadersCompileWithoutErrors()
         {
-            string[] names = { "FoliageMap", "FoliageGrass", "FloraMossMap", "FloraCover", "FloraBush", "FloraUnderwater", "FloraDetail" };
+            string[] names = { "FoliageMap", "FoliageGrass", "FloraMossMap", "FloraLakeMap", "FloraCover", "FloraBush", "FloraUnderwater", "FloraDetail" };
             foreach (var name in names)
             {
                 var shader = Resources.Load<Shader>(name);
