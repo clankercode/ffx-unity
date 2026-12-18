@@ -2,6 +2,9 @@
 -- treasure-chest protection, and human-editable text profile parser/serializer.
 local M = {}
 
+-- Lane B523: shared battle routines profiles call (`auto_revive`, `swap_has:<name>`); see lib/std.lua.
+local Std = require("lib.std")
+
 M.CHARACTER_IDS = {
   tidus = 0, yuna = 1, auron = 2, kimahri = 3, wakka = 4, lulu = 5, rikku = 6,
   valefor = 8, ifrit = 9, ixion = 10, shiva = 11, bahamut = 12, anima = 13, yojimbo = 14,
@@ -45,7 +48,16 @@ function M.actor_name(idx, battlers)
 end
 
 -- Parse a plain-text profile file into an ordered list of rule tables.
-local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, steal_chest = true, steal_prefer_mug = true }
+local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, steal_chest = true, steal_prefer_mug = true, auto_revive = true }
+
+-- A known action may also be a routine verb with an argument: swap_has:<command> (lane B523) swaps in a
+-- reserve member known to have that command.
+local function known_action(act_l)
+  if KNOWN_ACTIONS[act_l] then return true end
+  if act_l:sub(1, 4) == "cmd:" then return true end
+  local what = act_l:match("^swap_has:(.+)$")
+  return what ~= nil and #what > 0
+end
 
 -- Parses a profile. Returns the rules and, second, the lines that were dropped and why
 -- ("line 12 unknown action \"xyz\""): a typo must be told, never silently ignored.
@@ -89,7 +101,7 @@ function M.parse_profile(text, pause)
       end
       if not bad then
         local act_l = lower(trim(action))
-        if not KNOWN_ACTIONS[act_l] and act_l:sub(1, 4) ~= "cmd:" then bad = 'unknown action "' .. action .. '"' end
+        if not known_action(act_l) then bad = 'unknown action "' .. action .. '"' end
       end
       if bad then
         problems[#problems + 1] = "line " .. lineno .. " " .. bad
@@ -158,10 +170,17 @@ function M.matches_character(rule_char, actor_idx)
   return M.CHARACTER_IDS[lower(rule_char)] == actor_idx
 end
 
--- Find a usable command in the actor's live menu catalog by name or numeric id.
-function M.find_command(commands, want)
+-- Find a usable command in the actor's live menu catalog by name or numeric id. <by_name>/<by_id> are the
+-- turn's maps (see command_maps): with them the lookup is one table read, without them it walks the catalog
+-- as before (callers outside a decide, tests included).
+function M.find_command(commands, want, by_name, by_id)
   if not commands or not want then return nil end
   local num = tonumber(want)
+  if num and by_id then return by_id[num] end
+  if by_name then
+    local c = by_name[lower(tostring(want))]
+    if c then return c end
+  end
   local want_l = lower(tostring(want))
   for i = 1, #commands do
     local c = commands[i]
@@ -171,6 +190,25 @@ function M.find_command(commands, want)
     end
   end
   return nil
+end
+
+-- One turn's command maps: usable commands by lower-cased name and by id, built once per decide (not once
+-- per rule term). A name/id the actor has twice keeps the first, as the walk found first before.
+function M.command_maps(commands)
+  local by_name, by_id = {}, {}
+  if commands then
+    for i = 1, #commands do
+      local c = commands[i]
+      if c.usable then
+        if c.name then
+          local key = lower(c.name)
+          if not by_name[key] then by_name[key] = c end
+        end
+        if c.id and not by_id[c.id] then by_id[c.id] = c end
+      end
+    end
+  end
+  return by_name, by_id
 end
 
 -- Find a usable steal command on the actor. Prefer non-damaging Steal for chests unless prefer_mug is true.
@@ -253,6 +291,40 @@ function M.collect_allies(state_battlers)
   return out
 end
 
+-- Whether battler <b> (a ffxu.state.battlers entry) has the status <id> (lower-case: "zombie", "provoke",
+-- "haste"). `statuses` is the host's read-only list of them (API 11); a battler with no list has none.
+function M.has_status(b, id)
+  local list = b and b.statuses
+  if not list then return false end
+  for i = 1, #list do
+    if list[i] == id then return true end
+  end
+  return false
+end
+
+-- The party members who are KO'd and can be revived (the `ally_ko` condition, lib/std.lua's revive list),
+-- party order. A KO'd Zombie is left out: the game ignores Life and Phoenix Down on a Zombie until Holy Water
+-- cures it, so a revive spent there is lost, turn after turn (lane B523 review).
+-- Whether enemy entry <e> is one that the `enemy:<name>` term for <want> counts (nil: every enemy): the enemy's
+-- lower-cased name contains <want>. The turn's name map (ctx.enemy_names, built once a decide) is read first.
+function M.enemy_named(ctx, e, want)
+  if want == nil then return true end
+  local nm = ctx.enemy_names and ctx.enemy_names[e.index] or lower(e.name)
+  return nm ~= nil and nm:find(want, 1, true) ~= nil
+end
+
+function M.collect_ko(state_battlers)
+  local out = {}
+  if not state_battlers then return out end
+  for i = 1, #state_battlers do
+    local b = state_battlers[i]
+    if not b.enemy and b.dead and not M.has_status(b, "zombie") then
+      out[#out + 1] = b
+    end
+  end
+  return out
+end
+
 -- Conservative upper-bound damage estimate used to avoid killing the last non-chest fiend
 -- while a Treasure Chest can still be stolen from (Owner note 2, rule 3).
 function M.estimate_max_damage(actor_str, actor_mag, cmd)
@@ -328,17 +400,128 @@ local function count_chest_state(enemies)
   return stealable_chest, non_chest_count, sole_non_chest
 end
 
--- Evaluate a single condition clause (terms separated by '+' are ANDed).
-local function eval_single_term(term, ctx)
+-- The compiled form of one `when` term (lane B523): the string work (trim, lower, patterns) is done once,
+-- when the term is first asked for, and cached on the rule; a decide then only reads fields. A term compiles
+-- to a table { kind = ..., ... } (kind "always" for the empty/true words). The cache lives on the rule table
+-- (r._terms) so an edited rule recompiles: the editor sets r.when directly, and a decide sees when ~= the
+-- cached source. Serialization and the panel rows read r.when, never the cache.
+local function compile_term(term)
   local t = trim(term)
   local tl = lower(t)
-  if tl == "" or tl == "always" or tl == "true" then return true end
+  if tl == "" or tl == "always" or tl == "true" then return { kind = "always", text = t } end
 
-  -- Turn script/macro conditions: turn == N, turn <= N, turn >= N
   local op, nstr = tl:match("^turn%s*([=<>]+)%s*(%d+)$")
-  if op and nstr then
-    local want = tonumber(nstr)
+  if op and nstr then return { kind = "turn", op = op, n = tonumber(nstr), text = t } end
+
+  if tl == "chest_stealable" then return { kind = "chest_stealable", text = t } end
+  if tl == "chest_needs_thief" then return { kind = "chest_needs_thief", text = t } end
+  if tl == "chest_last_fiend" then return { kind = "chest_last_fiend", text = t } end
+  if tl == "ally_ko" then return { kind = "ally_ko", text = t } end
+  if tl == "enemy_flying" then return { kind = "enemy_flying", text = t } end
+  if tl == "enemy_armored" then return { kind = "enemy_armored", text = t } end
+  if tl == "enemy_stealable" then return { kind = "enemy_stealable", text = t } end
+
+  local elem = tl:match("^enemy_weak:([a-z]+)$")
+  if elem then return { kind = "enemy_weak", bit = M.ELEMENT_BITS[elem], text = t } end
+
+  local e_pct = tl:match("^enemy_hp_below:(%d+)$")
+  if e_pct then return { kind = "enemy_hp_below", lim = tonumber(e_pct), text = t } end
+
+  local a_pct = tl:match("^ally_hp_below:(%d+)$")
+  if a_pct then return { kind = "ally_hp_below", lim = tonumber(a_pct), text = t } end
+
+  -- enemy:<name>[+N]: at least N living enemies whose name contains <name> (plain find, one entry per
+  -- battle actor; the +N default is 1, so `enemy:qactuar` is "a Qactuar is up" and `enemy:qactuar+3` is
+  -- the owner's three-Qactuars case). The name is lower-cased once here; the per-enemy match reads the
+  -- turn's name map (ctx.enemy_names), built once a decide.
+  local ename, ecount = tl:match("^enemy:(.+)%+(%d+)$")
+  if ename then return { kind = "enemy_count", name = ename, n = tonumber(ecount), text = t } end
+  ename = tl:match("^enemy:(.+)$")
+  if ename then return { kind = "enemy_count", name = ename, n = 1, text = t } end
+
+  -- Status terms (lane B523 review). <id> is a status as the host names it (ffxu.state.battlers[].statuses:
+  -- "provoke", "silence", "haste", "zombie", ...). `enemy_status:<id>[+N]` is true while at least N living
+  -- enemies have it (1 without +N); with a name, `enemy_status:<name>:<id>[+N]`, only the enemies `enemy:<name>`
+  -- counts do. `enemy_not_status:` takes the same forms and is true while at least N such enemies do not have
+  -- it, so a rule on a named fiend stays on until every one of them carries the status. `ally_status:<id>`:
+  -- some living party member has it; `ally_not_status:<id>`: some lacks it.
+  local sname, sid, scount = tl:match("^enemy_status:([a-z_]+):([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_status", name = sname, id = sid, n = tonumber(scount), text = t } end
+  sid, scount = tl:match("^enemy_status:([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_status", id = sid, n = tonumber(scount), text = t } end
+  sname, sid = tl:match("^enemy_status:([a-z_]+):([a-z_]+)$")
+  if sid then return { kind = "enemy_status", name = sname, id = sid, n = 1, text = t } end
+  sid = tl:match("^enemy_status:([a-z_]+)$")
+  if sid then return { kind = "enemy_status", id = sid, n = 1, text = t } end
+  sname, sid, scount = tl:match("^enemy_not_status:([a-z_]+):([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_not_status", name = sname, id = sid, n = tonumber(scount), text = t } end
+  sid, scount = tl:match("^enemy_not_status:([a-z_]+)%+(%d+)$")
+  if sid then return { kind = "enemy_not_status", id = sid, n = tonumber(scount), text = t } end
+  sname, sid = tl:match("^enemy_not_status:([a-z_]+):([a-z_]+)$")
+  if sid then return { kind = "enemy_not_status", name = sname, id = sid, n = 1, text = t } end
+  sid = tl:match("^enemy_not_status:([a-z_]+)$")
+  if sid then return { kind = "enemy_not_status", id = sid, n = 1, text = t } end
+  sid = tl:match("^ally_status:([a-z_]+)$")
+  if sid then return { kind = "ally_status", id = sid, text = t } end
+  sid = tl:match("^ally_not_status:([a-z_]+)$")
+  if sid then return { kind = "ally_not_status", id = sid, text = t } end
+
+  local cmd_name = t:match("^[Cc][Mm][Dd]_[Aa][Vv][Aa][Ii][Ll][Aa][Bb][Ll][Ee]:(.+)$")
+  if cmd_name then return { kind = "cmd_available", want = trim(cmd_name), text = t } end
+
+  local custom_name = t:match("^[Cc][Uu][Ss][Tt][Oo][Mm]:([a-z0-9_%-]+)$")
+  if custom_name then return { kind = "custom", name = custom_name, text = t } end
+
+  return { kind = "never", text = t }
+end
+
+-- The clauses of a `when`: what sits between its '+' signs, each trimmed, with a `+N` count kept on the term
+-- it belongs to (`enemy:qactuar+3` and `enemy_status:provoke+2` and `enemy_not_status:` terms are one term each). None for no `when`.
+local function split_when(src)
+  local out = {}
+  if src == nil or trim(src) == "" then return out end
+  for term in (trim(src) .. "+"):gmatch("([^+]*)%+") do
+    local piece = trim(term)
+    if piece:match("^%d+$") and #out > 0 then
+      local prev = lower(out[#out])
+      if prev:sub(1, 6) == "enemy:" or prev:sub(1, 13) == "enemy_status:"
+          or prev:sub(1, 17) == "enemy_not_status:" then
+        out[#out] = out[#out] .. "+" .. piece
+      else
+        out[#out + 1] = piece
+      end
+    else
+      out[#out + 1] = piece
+    end
+  end
+  return out
+end
+
+-- The compiled terms of a rule's `when` (its ANDed '+' terms), cached on the rule by source text. Also cached is
+-- the status a `enemy_not_status:<name>:<id>` term wants absent: the rule's `enemy:<name>` target pick prefers an
+-- enemy without it (lane B523 review).
+local function rule_terms(r)
+  local src = r.when
+  if r._terms_src == src then return r._terms end
+  local clauses = split_when(src)
+  local terms, avoid = {}, nil
+  for i = 1, #clauses do
+    terms[i] = compile_term(clauses[i])
+    if avoid == nil and terms[i].kind == "enemy_not_status" and terms[i].name ~= nil then avoid = terms[i].id end
+  end
+  r._terms, r._terms_src, r._avoid = terms, src, avoid
+  return terms
+end
+
+-- Evaluate one compiled term against the turn's ctx. The per-turn aggregates live on the ctx (built once a
+-- decide: has_flyer, cmd_by_name/cmd_by_id, enemy_names, ko), so a term is a table read or, for the enemy
+-- scans, one pass over the enemy facts the ctx already gathered.
+local function eval_compiled(term, ctx)
+  local kind = term.kind
+  if kind == "always" then return true end
+  if kind == "turn" then
     local cur = ctx.actor_turn or 1
+    local op, want = term.op, term.n
     if op == "==" or op == "=" then return cur == want end
     if op == "<=" then return cur <= want end
     if op == ">=" then return cur >= want end
@@ -346,49 +529,32 @@ local function eval_single_term(term, ctx)
     if op == ">" then return cur > want end
     return false
   end
-
-  if tl == "chest_stealable" then
+  if kind == "chest_stealable" then
     return ctx.stealable_chest ~= nil and ctx.actor_steal_cmd ~= nil
   end
-  if tl == "chest_needs_thief" then
+  if kind == "chest_needs_thief" then
     return ctx.stealable_chest ~= nil and ctx.actor_steal_cmd == nil and ctx.reserve_thief ~= nil
   end
-  if tl == "chest_last_fiend" then
+  if kind == "chest_last_fiend" then
     if ctx.stealable_chest == nil then return false end
     -- The wait for a steal was given up: fight on, the last non-chest fiend is fair game.
     if ctx.chest_given_up then return false end
     if ctx.non_chest_count == 0 then return true end
     if ctx.non_chest_count == 1 then
-      local atk = M.find_command(ctx.commands, 0x3000) or M.find_command(ctx.commands, "Attack")
+      local atk = M.find_command(ctx.commands, 0x3000, ctx.cmd_by_name, ctx.cmd_by_id)
+        or M.find_command(ctx.commands, "Attack", ctx.cmd_by_name, ctx.cmd_by_id)
       return M.would_kill_enemy(ctx.sole_non_chest, ctx.actor_str, ctx.actor_mag, atk)
     end
     return false
   end
-
-  if tl == "enemy_flying" then
-    for i = 1, #ctx.enemies do
-      local e = ctx.enemies[i]
-      if e.flying and not e.chest_stealable then return true end
-    end
-    return false
+  if kind == "ally_ko" then
+    return ctx.ko ~= nil and #ctx.ko > 0
   end
-  if tl == "enemy_armored" then
-    for i = 1, #ctx.enemies do
-      local e = ctx.enemies[i]
-      if e.armored and not e.chest_stealable then return true end
-    end
-    return false
-  end
-  if tl == "enemy_stealable" then
-    for i = 1, #ctx.enemies do
-      if ctx.enemies[i].stealable then return true end
-    end
-    return false
-  end
-
-  local elem = tl:match("^enemy_weak:([a-z]+)$")
-  if elem then
-    local bit = M.ELEMENT_BITS[elem]
+  if kind == "enemy_flying" then return ctx.has_flyer == true end
+  if kind == "enemy_armored" then return ctx.has_armored == true end
+  if kind == "enemy_stealable" then return ctx.has_stealable == true end
+  if kind == "enemy_weak" then
+    local bit = term.bit
     if not bit then return false end
     for i = 1, #ctx.enemies do
       local e = ctx.enemies[i]
@@ -396,10 +562,8 @@ local function eval_single_term(term, ctx)
     end
     return false
   end
-
-  local e_pct = tl:match("^enemy_hp_below:(%d+)$")
-  if e_pct then
-    local lim = tonumber(e_pct)
+  if kind == "enemy_hp_below" then
+    local lim = term.lim
     for i = 1, #ctx.enemies do
       local e = ctx.enemies[i]
       if not e.chest_stealable and e.hp and e.max_hp and e.max_hp > 0 then
@@ -408,10 +572,8 @@ local function eval_single_term(term, ctx)
     end
     return false
   end
-
-  local a_pct = tl:match("^ally_hp_below:(%d+)$")
-  if a_pct then
-    local lim = tonumber(a_pct)
+  if kind == "ally_hp_below" then
+    local lim = term.lim
     for i = 1, #ctx.allies do
       local a = ctx.allies[i]
       if a.hp and a.max_hp and a.max_hp > 0 and (a.hp * 100 / a.max_hp) < lim then
@@ -420,28 +582,68 @@ local function eval_single_term(term, ctx)
     end
     return false
   end
-
-  local cmd_name = t:match("^[Cc][Mm][Dd]_[Aa][Vv][Aa][Ii][Ll][Aa][Bb][Ll][Ee]:(.+)$")
-  if cmd_name then
-    return M.find_command(ctx.commands, trim(cmd_name)) ~= nil
+  if kind == "enemy_count" then
+    local want, need = term.name, term.n
+    local count = 0
+    for i = 1, #ctx.enemies do
+      local e = ctx.enemies[i]
+      if not e.chest_stealable and M.enemy_named(ctx, e, want) then
+        count = count + 1
+        if count >= need then return true end
+      end
+    end
+    return false
   end
-
-  local custom_name = t:match("^[Cc][Uu][Ss][Tt][Oo][Mm]:([a-z0-9_%-]+)$")
-  if custom_name and ffxu and ffxu.autobattle and ffxu.autobattle.eval_condition then
-    local plain_ctx = {
-      actor = ctx.actor,
-      actor_turn = ctx.actor_turn,
-      battle_turn = ctx.battle_turn,
-      enemy_count = #ctx.enemies,
-      ally_count = #ctx.allies,
-      has_chest = ctx.stealable_chest ~= nil,
-    }
-    local matched, custom_target = ffxu.autobattle.eval_condition(custom_name, plain_ctx)
-    if matched and custom_target then ctx.custom_target = custom_target end
-    return matched == true
+  if kind == "enemy_status" or kind == "enemy_not_status" then
+    -- One pass over the living enemies (a chest is never counted): how many of the ones the term counts have
+    -- the status (ctx.statuses, the battlers that have any, by index), or lack it; true at the Nth.
+    local want, need, id = term.name, term.n, term.id
+    local positive = kind == "enemy_status"
+    local count = 0
+    for i = 1, #ctx.enemies do
+      local e = ctx.enemies[i]
+      if not e.chest_stealable and M.enemy_named(ctx, e, want)
+          and M.has_status(ctx.statuses and ctx.statuses[e.index], id) == positive then
+        count = count + 1
+        if count >= need then return true end
+      end
+    end
+    return false
   end
-
+  if kind == "ally_status" or kind == "ally_not_status" then
+    local id = term.id
+    local positive = kind == "ally_status"
+    for i = 1, #ctx.allies do
+      if M.has_status(ctx.allies[i], id) == positive then return true end
+    end
+    return false
+  end
+  if kind == "cmd_available" then
+    return M.find_command(ctx.commands, term.want, ctx.cmd_by_name, ctx.cmd_by_id) ~= nil
+  end
+  if kind == "custom" then
+    if ffxu and ffxu.autobattle and ffxu.autobattle.eval_condition then
+      local plain_ctx = {
+        actor = ctx.actor,
+        actor_turn = ctx.actor_turn,
+        battle_turn = ctx.battle_turn,
+        enemy_count = #ctx.enemies,
+        ally_count = #ctx.allies,
+        has_chest = ctx.stealable_chest ~= nil,
+      }
+      local matched, custom_target = ffxu.autobattle.eval_condition(term.name, plain_ctx)
+      if matched and custom_target then ctx.custom_target = custom_target end
+      return matched == true
+    end
+    return false
+  end
   return false
+end
+
+-- Evaluate a single condition clause (terms separated by '+' are ANDed), as the tests and older callers ask:
+-- compiles the one term (uncached: a context built by hand has no rule to cache on) and evaluates it.
+local function eval_single_term(term, ctx)
+  return eval_compiled(compile_term(term), ctx)
 end
 
 -- Turns the chest rules hold back without any steal coming before they give up and fight on: a party
@@ -450,8 +652,11 @@ M.CHEST_WAIT_TURNS = 8
 -- "Why skipped" lines kept for one decision (shown in the window and the log).
 M.MAX_SKIPPED = 2
 -- Rules a decide walks before it may end and be taken up again by its task's next resume (app:release_turn in
--- main.lua): at most this many failing `when`s, about 4,000 steps, run in any one call.
-M.DECIDE_A_SLICE = 12
+-- main.lua): at most this many failing `when`s run in any one call. Lane B523: three — with twelve, a slice of
+-- rules whose `when`s read the host's tables under load came too close to twenty thousand steps in one resume
+-- for comfort, the host's free-work floor past which a busy machine can stop the mod for its budget. The walk is
+-- only ever cheaper for it, and a decided turn is still decided in a handful of resumes.
+M.DECIDE_A_SLICE = 3
 
 function M.chest_wait_exhausted(memo, stealable_chest)
   if not memo or not stealable_chest then return false end
@@ -460,19 +665,33 @@ end
 
 -- The first clause of an ANDed `when` that is false for `ctx`, or nil when the whole `when` holds (and for none).
 -- One walk: decide_inner walked every `when` that failed twice, once for the answer and once for the reason,
--- which was most of what a turn cost on a profile nothing in it matched (B464 review).
-local function when_fails(expr, ctx)
-  if expr == nil then return nil end
-  local whole = trim(expr)
-  if whole == "" then return nil end
-  for term in (whole .. "+"):gmatch("([^+]*)%+") do
-    local failed = trim(term)
-    if not eval_single_term(failed, ctx) then return failed end
+-- which was most of what a turn cost on a profile nothing in it matched (B464 review). With a rule table the
+-- walk runs its compiled terms (lane B523: built once, cached on the rule); with a bare expression (tests) it
+-- compiles on the spot.
+local function when_fails(expr, ctx, rule)
+  if rule then
+    local terms = rule_terms(rule)
+    for i = 1, #terms do
+      if not eval_compiled(terms[i], ctx) then return terms[i].text end
+    end
+    return nil
+  end
+  local clauses = split_when(expr)
+  for i = 1, #clauses do
+    if not eval_single_term(clauses[i], ctx) then return clauses[i] end
   end
   return nil
 end
 
 function M.first_failed_term(expr, ctx) return when_fails(expr, ctx) end
+
+-- The compiled terms of <expr>, for tests and the editor's condition list (lane B523).
+function M.compile_when(expr)
+  local clauses = split_when(expr)
+  local terms = {}
+  for i = 1, #clauses do terms[i] = compile_term(clauses[i]) end
+  return terms
+end
 
 local last_skipped
 local function note_skip(ctx, id, why)
@@ -483,12 +702,19 @@ end
 
 -- A short reason for the first `when` term that failed. Nil when the rule is merely out of place: a chest
 -- term in a battle with no chest to steal from, or after the chest wait was given up.
+-- The status id at the end of a failed status term, without its `+N` count.
+local function status_of(rest) return (rest:gsub("%+%d+$", "")):match("([a-z_]+)$") end
+
 local function skip_reason(term, ctx)
   term = term or "when is false"
   if term:sub(1, 6) == "chest_" and (ctx.stealable_chest == nil or ctx.chest_given_up) then return nil end
   if term == "chest_stealable" then return "no chest to steal or no Steal" end
   if term == "chest_needs_thief" then return "no reserve thief" end
   if term == "chest_last_fiend" then return "a non-chest fiend is still up" end
+  if term:sub(1, 17) == "enemy_not_status:" then return "they all have " .. status_of(term:sub(18)) end
+  if term:sub(1, 13) == "enemy_status:" then return "none has " .. status_of(term:sub(14)) end
+  if term:sub(1, 16) == "ally_not_status:" then return "they all have " .. term:sub(17) end
+  if term:sub(1, 12) == "ally_status:" then return "none has " .. term:sub(13) end
   if term:sub(1, 6) == "enemy_" then return "no such enemy" end
   if term:sub(1, 14) == "cmd_available:" then return "no " .. term:sub(15) .. " command" end
   return term .. " is false"
@@ -496,8 +722,9 @@ end
 
 function M.eval_when(expr, ctx) return when_fails(expr, ctx) == nil end
 
+
 -- Pick a target index for `target_spec` given `cmd` and active chest protection.
-function M.pick_target(target_spec, ctx, cmd, protect_chest)
+function M.pick_target(target_spec, ctx, cmd, protect_chest, rule)
   local spec = trim(target_spec or "default")
   local sl = lower(spec)
   local is_steal = cmd and (cmd.is_steal or lower(cmd.name) == "steal" or lower(cmd.name) == "mug")
@@ -560,12 +787,23 @@ function M.pick_target(target_spec, ctx, cmd, protect_chest)
         if eligible(e) and bit32.band(e.weak, bit) ~= 0 then return e.index end
       end
     end
+  elseif sl == "ko" then
+    if ctx.ko and #ctx.ko > 0 then return ctx.ko[1].index end
   elseif sl:sub(1, 6) == "enemy:" then
     local want = sl:sub(7)
+    -- Given the rule that picks, its `enemy_not_status:<name>:<id>` term tells which of these enemies is still
+    -- wanted: one without the status comes first (Provoke goes to the Malboro that is not provoked yet).
+    local avoid = nil
+    if rule ~= nil and rule.when ~= nil then rule_terms(rule); avoid = rule._avoid end
+    local first = nil
     for i = 1, #ctx.enemies do
       local e = ctx.enemies[i]
-      if eligible(e) and lower(e.name):find(want, 1, true) then return e.index end
+      if eligible(e) and lower(e.name):find(want, 1, true) then
+        if not avoid or not M.has_status(ctx.statuses and ctx.statuses[e.index], avoid) then return e.index end
+        first = first or e.index
+      end
     end
+    return first
   end
 
   -- "first" or fallback when chest must be avoided
@@ -580,12 +818,36 @@ end
 
 -- Decide the action for the current party turn.
 -- Returns `{ mode, command?, parent?, target?, member?, rule_id, label }`.
-local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause)
+local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause, opts)
   local actor = ab_state.actor
   local commands = ab_state.commands or {}
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
   local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
+
+  local cmd_by_name, cmd_by_id = M.command_maps(commands)
+  -- The turn's enemy facts, gathered once (lane B523): whether a flyer/armored/stealable fiend is up, and each
+  -- enemy's lower-cased name by index for the `enemy:<name>` terms. The chest facts exclude a stealable chest
+  -- from flying/armored, as the terms did before.
+  local has_flyer, has_armored, has_stealable = false, false, false
+  local enemy_names = {}
+  for i = 1, #enemies do
+    local e = enemies[i]
+    if e.name then enemy_names[e.index] = lower(e.name) end
+    if not e.chest_stealable then
+      if e.flying then has_flyer = true end
+      if e.armored then has_armored = true end
+    end
+    if e.stealable then has_stealable = true end
+  end
+
+  -- The battlers that carry statuses, by index (the entries whose `statuses` the host filled): read by the
+  -- status terms and by the target pick, gathered once here (lane B523 review).
+  local statuses = {}
+  for i = 1, #(state_battlers or {}) do
+    local b = state_battlers[i]
+    if b.statuses then statuses[b.index] = b end
+  end
 
   local ctx = {
     actor = actor,
@@ -594,8 +856,18 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     actor_turn = actor_turn or 1,
     battle_turn = battle_turn or 1,
     commands = commands,
+    cmd_by_name = cmd_by_name,
+    cmd_by_id = cmd_by_id,
     enemies = enemies,
+    enemy_names = enemy_names,
+    has_flyer = has_flyer,
+    has_armored = has_armored,
+    has_stealable = has_stealable,
     allies = allies,
+    ko = M.collect_ko(state_battlers),
+    statuses = statuses,
+    ab_state = ab_state,
+    knows = (memo and memo.knows) or {},
     stealable_chest = stealable_chest,
     non_chest_count = non_chest_count,
     sole_non_chest = sole_non_chest,
@@ -604,13 +876,25 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     skipped = {},
     chest_given_up = M.chest_wait_exhausted(memo, stealable_chest),
   }
+  -- ctx.knows is memo.knows itself when the memo carries one (preview_memo shares it): learning is a fact
+  -- about the party, not a turn count, so it is kept either way. Only a memo with none gets the new table.
+  if memo and memo.knows == nil then memo.knows = ctx.knows end
+  Std.learn(ctx, actor, commands)
+
+  -- The Auto-revive checkbox (lane B523): when on, the standard revive routine runs before the profile's
+  -- own rules, so a revive never waits behind a damaging rule. The profile verb of the same name still
+  -- works when the checkbox is off (the script said so explicitly); the UI shows only the boolean.
+  if opts and opts.auto_revive then
+    local d = Std.auto_revive(ctx)
+    if d then return d end
+  end
 
   local i = 1
   while i <= #rules do
     local r = rules[i]
     if r.enabled and M.matches_character(r.character, actor) then
       ctx.custom_target = nil
-      local failed = when_fails(r.when, ctx)
+      local failed = when_fails(r.when, ctx, r)
       if failed == nil then
         local act = trim(r.action)
         local act_l = lower(act)
@@ -619,6 +903,36 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           return { mode = "fallback", rule_id = r.id, label = "Fallback (vanilla)" }
         elseif act_l == "defend" then
           return { mode = "defend", rule_id = r.id, label = "Defend" }
+        elseif act_l == "auto_revive" then
+          -- The standard revive routine (lib/std.lua): Phoenix Down first, then Life at 1 MP. The battle
+          -- panel's Auto-revive checkbox (opts.auto_revive) is the one switch for it (lane B523, owner:
+          -- the battle panel carries a plain yes/no, default yes): off means no revive, from the implicit
+          -- pre-rules run or from this verb in a profile. Without opts (a scripted decide) the verb runs.
+          if opts and opts.auto_revive == false then
+            note_skip(ctx, r.id, "auto-revive is off (battle panel checkbox)")
+          else
+            local d = Std.auto_revive(ctx)
+            if d then
+              d.rule_id = r.id
+              return d
+            end
+            note_skip(ctx, r.id, "no Phoenix Down or 1-MP Life for a KO'd ally")
+          end
+        elseif act_l:sub(1, 9) == "swap_has:" then
+          local want = trim(act:sub(10))
+          -- The actor himself has it: swapping would waste the turn. Pass, and the profile's next rule
+          -- (the use itself) takes it.
+          local d = nil
+          if cmd_by_name[lower(want)] then
+            note_skip(ctx, r.id, "already has " .. want)
+          else
+            d = Std.swap_for(ctx, want)
+          end
+          if d then
+            d.rule_id = r.id
+            return d
+          end
+          note_skip(ctx, r.id, ab_state.swap_allowed and ("no reserve member known to have " .. want) or "party swap not allowed now")
         elseif act_l == "swap:thief" then
           local thief = ctx.reserve_thief
           if thief == nil then
@@ -636,7 +950,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           local cmd = M.find_steal_command(commands, act_l == "steal_prefer_mug")
           if not cmd then note_skip(ctx, r.id, act_l == "steal_prefer_mug" and "no usable Mug or Steal" or "no usable Steal") end
           if cmd then
-            local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
+            local tgt = M.pick_target(r.target, ctx, cmd, protect_chest, r)
             if tgt ~= nil then
               return {
                 mode = "command",
@@ -651,14 +965,14 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
           end
         elseif act_l:sub(1, 4) == "cmd:" then
           local want = trim(act:sub(5))
-          local cmd = M.find_command(commands, want)
+          local cmd = M.find_command(commands, want, cmd_by_name, cmd_by_id)
           if not cmd then note_skip(ctx, r.id, tostring(want) .. " not usable") end
           if cmd then
             -- Chest guard: never use an AoE/multi-target damaging move while a chest can still be stolen from.
             local skip_aoe = protect_chest and stealable_chest ~= nil and cmd.is_multi and cmd.is_damaging and not cmd.is_steal
             if skip_aoe then note_skip(ctx, r.id, "hits several targets while a chest is unspoiled") end
             if not skip_aoe then
-              local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
+              local tgt = M.pick_target(r.target, ctx, cmd, protect_chest, r)
               -- If chest guard requires avoiding the chest and no non-chest enemy exists, Defend instead of attacking chest!
               if protect_chest and stealable_chest ~= nil and not cmd.is_steal and not cmd.is_heal and tgt == nil then
                 return { mode = "defend", rule_id = r.id .. ":chest_guard", label = "Defend (chest)" }
@@ -700,7 +1014,7 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
     if non_chest_count == 0 then
       return { mode = "defend", rule_id = "chest_guard", label = "Defend (chest)" }
     end
-    local atk = M.find_command(commands, 0x3000) or M.find_command(commands, "Attack")
+    local atk = M.find_command(commands, 0x3000, cmd_by_name, cmd_by_id) or M.find_command(commands, "Attack", cmd_by_name, cmd_by_id)
     if non_chest_count == 1 and sole_non_chest and M.would_kill_enemy(sole_non_chest, ctx.actor_str, ctx.actor_mag, atk) then
       return { mode = "defend", rule_id = "chest_guard", label = "Defend (keep fiend alive)" }
     end
@@ -729,12 +1043,12 @@ end
 --- back only while a steal can still come (CHEST_WAIT_TURNS turns without one), then fight on. `pause`
 --- (optional) is called after every DECIDE_A_SLICE rules: it yields (a task's resume) and says whether to go
 --- on; a decide that ended there answers nil, and nothing of the turn counts.
-function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo, pause)
+function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo, pause, opts)
   local enemies = M.collect_enemies(ab_state, state_enemies)
   local chest = count_chest_state(enemies)
   local given_up = M.chest_wait_exhausted(memo, chest)
   last_skipped = nil
-  local d = decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause)
+  local d = decide_inner(rules, ab_state, state_battlers, enemies, actor_turn, battle_turn, memo, pause, opts)
   if d == nil then return nil end
   -- lane B464: which rule decided (1-based), for the live rule-flow chart; the chest-guard
   -- returns carry their rule's id with a ":..." suffix, the after-loop ones do not
