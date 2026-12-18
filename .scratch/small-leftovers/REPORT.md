@@ -1,54 +1,41 @@
-ready e3e0a5b2
+ready 23d44cac3
 
-# B207 small-leftovers
+# B547 small-leftovers: report
 
-Commits: 291faf05 (stage clips), 7c924ecb (paused pyreflies), e3e0a5b2 (docs).
+Five small code follow-ups, one commit each, on lane/small-leftovers.
 
-## 1. Stage draws ran the room's scenery and see-through clips
+## What was built
+1. B536 (0901a6c03): an unnamed piece left behind is logged "(no name)"; with no namer the log ends after its first
+   clause.
+2. B506 (8775a7905), wording only: window.lua's header, the manifest and docs/modding.md say what the code says:
+   "row N", N the 1-based arena-list row (API 41's list says "m123").
+3. B535 (bd6e7792e): one shared encounter-map lookup (EncounterMapTracker, once a room at control) for the region
+   read and the editor's field list, which now keys by it and reloads when it changes.
+4. B526 (c6b1a5d3b): a room change (map number or level name) clears every under_minimap window's memory: top left
+   until the new room's minimap gives a place.
+5. B528 (8460f6dfd, 8fdf03b04): BattleFreeNow is one state (the battle's free camera, or Free asked) for the bar's
+   indicator, Free and Auto: a field Free carried into a battle shows "Camera · free", and the bar's pick gives it
+   back.
+Docs 6fe097303; test fix bf871f268.
 
-- **Cause:** `RoomSceneryClip` and `SeeThroughClip` read `_FfxuSceneryBounds` and `_ffxu_see_from` through screen UV. Since B204, an offscreen pass's screen is the atlas, so these room globals clipped stage cells. Only some stages zeroed `_ffxu_see_from`, and none zeroed the scenery bounds.
-- **Fix:** a new `Runtime/OffscreenRoomClip.cs`. `Begin` saves both globals and sets them to zero in the pass's command buffer; `End` restores them. Every `OffscreenCameraGlobals.Apply` caller now uses it:
-  - SpoilsModelStage.cs:539/573
-  - PartyPickerStage.cs:1445/1456 (Begin/EndStudioGlobals)
-  - BattlePortraits.cs:714/736
-  - LoadingView.cs:603/617
-  - EnemyModelPreview.cs:389/411
-  - FireScreenProbe.cs:364/367
-  - MapRenderer.cs:821/856
-- The water mirror stays exempt; it keeps its own `_FfxuWaterMirror` skip.
-- **Tests** (OffscreenStageTests):
-  - `EveryOffscreenPassIsImmuneToTheRoomsScreenClips` is a census: every caller must pair Begin/End.
-  - `TheRoomClipIsOffForTheStageAndGivenBackAfter` runs a real command buffer and checks the globals are zero during the stage and restored after.
-- **Pictures** (`.scratch/small-leftovers/{before,after}/{results,picker}`, `cmp-results-glass.png`): zkrn03 (devsave 96) at 1680×720, results glass plus 12 party-picker shots. Before and after look the same; differences are 0.00–0.7% scattered pixels from animation timing. In these runs the scenery clip did not reach a stage cell, so the pictures show no regression but cannot show the fix. The tests are the proof.
+## Commands and results
+- check-test-filter: ok (the brief's filter missed the whole ModdingTests class; gained AutoBattleResultsSkip|ModdingTests
+  and RULES' guard words).
+- tools/unity.sh check: ok (first run CS0102, fixed in 8fdf03b04).
+- tools/unity.sh test EditMode "<filter>" on 0aae0fee0: 607 tests, 605 passed, 0 failed, 2 skipped ("when the game is
+  there").
+- ffxu-dev merged twice (0aae0fee0, 23d44cac3: other lanes' files only); tests not rerun after the second.
+- tools/unity.sh build linux64, tools/xleft.sh --host x-boss sync: ok.
+- Still for item 5: not taken. The hidden run (--camera=free --devsave=7 --battle=6,0,0) hit its 120 s limit on the
+  title: Free asked at launch is the field's Free, whose hold parks the game before the battle starts. A still needs a
+  self-test step.
 
-## 2. Burst-only pyrefly meshes rebuilt on paused frames
+## Known not to work, or not verified
+- RegionRead on the tracker has no EditMode test (Read needs a running game); the rules are unit-tested.
+- Item 4: no still (the difference lasts only until the new room's minimap is drawn); the EditMode test pins it.
+- MapPrefetch keeps its own once-per-room EncounterMaps call (it needs the groups).
+- REVIEW.md in .scratch is B207's.
 
-- **Cause:** in `PyreSmoke.TickInner`, the burst-only path (no placed flies) called `Build` every frame.
-- **Fix** (PyreSmoke.cs:843): when `Dt <= 0`, the mesh is not dirty, the jobs path is unchanged and `CameraChanged` is false, the frame keeps the mesh (`PausedBuildsSkipped`). `CameraChanged` now also compares pixel width, pixel height and aspect (1038/1052), which catches a resize or render-scale change. A gamma flip (F7), a new burst (Play/Kill) and a jobs switch still rebuild. Burst ages don't move while paused, so a speed change has nothing to rebuild.
-- **Test:** `BurstOnlyPausedFramesKeepTheMeshButRebuildWhenSomethingChanged`. It checks 11 paused frames are skipped with an identical mesh and 0 B allocated, and that a camera turn, resize, F7, jobs toggle, new burst or running frame each rebuilds once.
-
-## Checks
-
-- `unity.sh check`: compile ok.
-- EditMode filter `Pyre|PyreSmoke|Spoils|PartyPicker|Portrait|LoadingView|EnemyModel|SeeThrough|OffscreenStage`: 220/220 passed.
-- `xleft.sh sweep 7 15 27`: 3/3 PASS, exact map/update matches, mean difference median 6.888, worst 9.247.
-
-## Paused cost
-
-x-left, exclusive, RX 5700 XT, 1861×1024, 8 bursts held while paused, 5 segments with bursts and 5 without.
-
-| | before | after |
-|---|---|---|
-| main-thread work with bursts, mean / p95 | 3.068 / 3.524 ms | 2.793 / 3.158 ms |
-| bursts' own main-thread cost (with − without, mean) | +0.373 ms | +0.033 ms |
-| render thread, mean / p95 | 1.062 / 1.221 ms | 0.848 / 1.040 ms |
-| GPU, mean / p95 | 5.780 / 6.127 ms | 5.846 / 6.162 ms |
-| allocations a frame, with / without bursts | 213 / 209 B | 218 / 218 B |
-
-- GPU is flat: the same draw.
-- Allocations are the player's baseline; the bursts add nothing, and the skipped frame is 0 B in EditMode.
-- Logs: `.scratch/xleft/20261210-104714-1812582.log` (before), `.scratch/xleft/20261210-105418-1946813.log` (after).
-
-## Owner check
-
-Win a battle in a wide 2D room (21:9) on Remastered and open the results. The 3D spoils and portraits should show whole, with no cut edges. Pause during a battle with pyreflies rising, then press F7, resize the window and change ×1/×2/×4. The flies should stay put and redraw right after each change.
+## Left in .scratch
+.scratch/small-leftovers/: PROMPT.md, REPORT.md, scripts and logs; the EditMode XML in .scratch/, the run's log in
+.scratch/xleft/.
