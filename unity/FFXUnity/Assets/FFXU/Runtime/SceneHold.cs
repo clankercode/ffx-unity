@@ -75,6 +75,12 @@ namespace FFXU.Runtime
         /// the same bit <c>BattleEndView</c> reads to know the results are the game's own and open.</summary>
         internal const uint BattleResultsMask = 0x20000;
 
+        /// <summary>The game's battle results screen is up (<c>TkBtlEndCtrl</c> runs: its menu bit is in the main
+        /// mask), whatever it carries: a battle's results, a battle's empty results (most flees), a chest's gear
+        /// exchange. Review seam (lane B553): the first half of <see cref="BattleResultsOpen"/>.</summary>
+        internal static bool ResultsScreenOpen(Snapshot s) =>
+            s.Menus.BattleEnd.Open && (s.Menus.MainMask & BattleResultsMask) != 0;
+
         /// <summary>Lane B553: the battle results page is up, by the one rule every reader shares — the game's
         /// results screen is open (<see cref="BattleResultsMask"/>) in battle results form
         /// (<c>BattleEndView.IsBattleResults</c>: party rows, gil won or spoils). Its pages are message windows,
@@ -82,8 +88,18 @@ namespace FFXU.Runtime
         /// pauses through it (like the battle) instead of ending, whatever the results-skip setting (skipped
         /// results still pass through the page; unskipped results wait for the player's Confirm).</summary>
         internal static bool BattleResultsOpen(Snapshot s) =>
-            s.Menus.BattleEnd.Open && (s.Menus.MainMask & BattleResultsMask) != 0
-            && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
+            ResultsScreenOpen(s) && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
+
+        /// <summary>Review seam (lane B553): the field loop driver's control test (FieldLoopDriver.LateUpdate),
+        /// as the lane wrote it, so a test can read it without a game.</summary>
+        internal static bool LoopMaySteer(bool playerControl, bool battle, bool results, bool paused, bool mapChange,
+            bool sceneLoading, int messages) =>
+            playerControl && !battle && !paused && !mapChange && !sceneLoading && (messages == 0 || results);
+
+        /// <summary>Review seam (lane B553): whether a menu is open for mods (<c>ModState.Menu</c>), the Tick's
+        /// form of the rule as the lane wrote it at its two sites.</summary>
+        internal static bool ModMenu(bool pcMenu, bool escMenu, bool mainScreen, bool results) =>
+            pcMenu || escMenu || (mainScreen && !results);
 
         /// <summary>Lane B553: advances the tracked field room one frame; true only on a real field-room
         /// change. Tracking freezes while a battle, a map change or a scene load is in flight AND while
