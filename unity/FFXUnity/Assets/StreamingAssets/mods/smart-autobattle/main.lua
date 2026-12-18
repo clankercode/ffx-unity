@@ -5,6 +5,8 @@ local Logger = require("lib.logger")
 local Ui = require("lib.ui")
 local Editor = require("lib.editor")
 local Autorun = require("lib.autorun") -- lane B524: the field "Auto-run Until" window (API 51)
+local Index = require("lib.ruleindex") -- lane B544: the rules by character, so a turn does not look at every rule
+Rules.use_index(Index)
 
 local BUNDLED_PROFILES = { "default", "steal-first", "boss-safe", "plain" }
 
@@ -160,6 +162,7 @@ function app:adopt_profile(name, rules, problems, tell, sync)
   self.store.profile = name
   self.rules = rules
   self.rules_version = self.rules_version + 1
+  Rules.reindex(self.rules) -- lane B544: the rules in use are another table now
   if problems and #problems > 0 then
     -- A typo in a profile is told, never silently ignored (details go to the log).
     for i = 1, #problems do ffxu.log("profile " .. tostring(name) .. ": " .. problems[i]) end
@@ -347,6 +350,9 @@ end
 -- (the windows showed, and the click was made on, the profile in use). Only when that profile no longer exists
 -- (it was deleted or renamed) is the edit dropped: nothing is saved under a name that was just deleted.
 function app:rules_changed()
+  -- lane B544: first, before anything below can return: the rules in use changed in place (a rule's character or
+  -- its place changed), so the rules are indexed again at the next turn
+  Rules.reindex(self.rules)
   if self.loading then
     if self.load_kind == "replace" then return false end
     self.load_seq = self.load_seq + 1 -- the read in flight ends without adopting
@@ -546,6 +552,17 @@ function app:release_turn(turn_seq, actor, sliced)
   local bturn = self.battle_turn + 1
   local aturn = (self.actor_turns[actor] or 0) + 1
   self.chest_memo = self.chest_memo or {}
+  -- Post-land fix (B523): the decide's gathering (enemy/command facts, the chest scan and the auto-revive
+  -- routine) runs before its first slice yields, so on a 120-rule profile with a big battle it shared one
+  -- resume with that slice and reached 20,501 steps -- past the host's free-work floor, where a loaded
+  -- machine stops the mod for its 4 ms budget. The walk's own slices were already 3,496 steps; the gathered
+  -- facts are the turn's setup, not the walk, so they get a resume of their own: yield here, before them.
+  -- The gathering measured about 17,000 steps by itself, so decide also slices it at <pause> checkpoints
+  -- between its scans (see decide_inner); no resume carries gathering and walk together.
+  -- Nothing is re-read after the yield: <ab> and the arguments below are locals, and self.rules is whatever
+  -- profile is in use when the walk resumes -- an edit in between bumps rules_version and is picked up by
+  -- that walk whole, as an edit before meant.
+  if sliced and not pause() then return done() end
   local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, bturn,
     preview_memo(), sliced and pause or nil, { auto_revive = self.auto_revive })
   if not decision then return done() end -- ended by a pause: the next resume of the task is not this turn's

@@ -16,6 +16,150 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B537 arena-region-counts: LANDED 3c75e9eb1 (lane ae62a9de0)
+One region rule for Arena Helper (API 52 `ffxu.area_completion`): done only when every fiend is at the arena max
+(10/10); unknown fiends counted apart and never make a region look done; Regions cards, Creations cards, the dimmed
+state and the field counter all use it. Areas 11/13/14 named from the game's own text (keeper-grid cells bound to areas
+by a room census) in all 8 languages, no hand-made names. A `cards` list now fills the room its window leaves
+(`ModWindows.FitRoomItems`), `max_height` still a ceiling. glm54 lane (sent back twice for the clipped Regions list),
+muse-ember high review: land with follow-ups, no fixes; planted fixed-cap regression failed the layout test. Native
+1148/0/4, EditMode 689/691 (B523 wall-clock flake only). Batch 223 POSTLAND failed only on that flake (owned by B557).
+Owner check 502. Follow-ups: (a) no over-max (11/10) fixture in the AreaCompletion test; (b) mix-tracker and
+save-editor cards lists rest on their own tests, not a FitRoomItems layout assertion, and were not seen live; (c)
+Completionist's Api49 keeps a parallel `count>=10` tally over raw save bytes; (d) FitRoomItems per-tick allocation
+(a possible `Fitted` closure) not measured; (e) ArenaHelperSelfTest is not on SelfTestSteps.Start; (f) languages other
+than English not checked live (the native test covers all 8).
+
+## B544 autobattle-editor-followups: LANDED a71e93bcc (lane 053da79fe)
+B464 follow-ups (d, f, i): Smarter Autobattle rules indexed by character and "any" (same decisions as the scan: 120
+seeded profiles, 1,440 turns, 0 mismatches; Auron on 119 rules not his 125 resumes -> 7); a budget stop is one whole
+notice in a top-centre box, never also a feed row; a self-test that loses its battle FAILs at once naming the battle.
+glm54 lane, muse-ember high review: land with follow-ups, 2 fixes (a08837995 a stop before the UI's box exists is held
+whole for it; 4dc8318e9 game over only after the battle's code 11 is seen, so flee/win/title start never trip it). Four
+planted regressions each failed their tests; B523's resume pin untouched. EditMode 500/499/0/1; x-left live one box.
+Batch 222 POSTLAND OK. Owner check 501. Follow-ups: (a) wire SelfTestGameOver.Watch into the other ~26 battle
+self-tests; (b) a wide wrapped stop box can touch the top-right save notice on narrow screens; (c) Classic, 4:3 and
+UI 150% stop box not seen live; (d) in-place edits of app.rules outside the app verbs are not reindexed (docs line or
+debug assert); (e) rule-changing clicks under ModBudget.FreeSteps (the lane's "next lane" note).
+
+## B553 auto-run-after-battle: LANDED ae900e303 (lane 3c251dcc2)
+Auto-run Until pauses for a battle and its results page and resumes after, instead of ending. muse-ember lane, glm54
+medium review: land with follow-ups, 10 fix/test commits (one rule SceneHold.BattleResultsOpen for every caller, so a
+battle that gives nothing no longer reads as a menu; the driver stands still on any results page and off field rooms;
+one menu rule for tick and read; pause/resume/end logged with reasons, 0 B; toast "<mod>: auto-run: <why>"; the
+"Stopped: room change" still was the save's own room_enter at load). 603/600/0/3; x-left devsave 64 skip on PASS (3
+battles, 3 resumed, 0 restarts); skip off holds paused on the page. Batch 221 POSTLAND OK. Owner check 500. Follow-ups:
+(a) the one-update seam between the battle flag falling and the results opening (pause while the level is not a field
+room?); (b) a message on that update would end as "cutscene"; (c) no live self-test leg for the waited-for page (tap
+Confirm); (d) a chest's exchange within 900 updates of a battle reads as its tail (needs the game's chest flag, B461);
+(e) 220 "input held/let go" log lines a run; (f) ModRuntime.Read has no snapshot test; (g) not live: walk-on leg, a lost
+battle, an escape, a chest's exchange.
+
+## B543 flakes-244: LANDED 5927c9ebe (lane 2308f4c98)
+The release flakes of build 244: the LeastBytes judge holds off automatic collections while a window is open and asks
+again (at most 3 times) for a window a collection ran in; Garbage.AliveAfter runs bounded rounds; save-editor and
+curator self-tests run under SelfTestSteps (one FAIL line and exit 1 on a throw, timeout, end without verdict, throwing
+fail callback or inactive host); a half-built read is "not yet" within 3-5 s, then a FAIL with its reason. glm54 lane,
+muse-ember high review: land with follow-ups, 2 fixes (edaeb324c atomic floored hold, planted one-byte test, census
+widened to Runtime/SelfTests; 2c588fa5a Hold back to a struct: a class put +1 block in every sampler window).
+650/649/0/1, full EditMode 6739/6689/0/50, x-boss save-editor-attributes PASS. Batch 221 POSTLAND OK. No owner check.
+Follow-ups: (a) a harsher neighbour loop still goes red ~1/20000; (b) explicit GC.Collect under the hold unverified;
+(c) 131 other self-tests still run their own coroutine; (d) no warm-up exemption for first cold LeastBytes windows
+elsewhere; (e) B523WorstProfileOnABigBattleStaysWithinBudgetAndIsFast is a wall-clock budget (41 ms alone, 128-134 ms
+loaded vs 50): both reviews saw it fail under load.
+
+## B555 cactuar-autosave: LANDED 891b202c9 (lane 215df8ae0)
+The autosave indicator shows an original chibi cactuar (drawn in code, Sprint look) in bika rooms and the chocobo
+everywhere else: same window, fade and 15 fps clock, sheet built once on a worker, no per-frame work, scales with the
+UI; the Look enum swaps the design in one line. Opus xhigh lane, Opus-medium review: land with follow-ups, 2 fixes
+(69f9ce0a2/5886c4ff0: the first desert show waited ~400 ms on the main thread for the pixel worker started at room
+entry; now it appears once ready, during the fade-in. ce4634228: a test measures the drawn limbs at 90 deg +-0.5 for all
+three looks, not just the pose numbers). EditMode 77/77; x-left Remastered devsave 82 PASS, cactuar at frame ~20 as in
+Classic. Batch 218. Owner check 499. Follow-ups: (a) share one CreateTexture with the chocobo painter (a copy today);
+(b) pin the art with a hash of the shipped sheet so a silent revert goes red; (c) optional: start the worker a room
+before the desert so it shows on the fade's first frames.
+
+## B551 hd-tidus-shirt-back: LANDED f544b97cf (lane d089bff91)
+Every non-limb bone with at least 24 body vertices now gets a box collider for the C# cloth fallback (principal-axis
+fit, 2nd-98th percentile; per surface each face moves in so no bind-pose free slot starts inside; a box shrunk below a
+fifth is dropped for that part). Census over 16 party models: 178 cloth-carrying bones, 146 capsule, 32 box, 0 without,
+2 parts dropped (c005 m0p4 bone 35, c008 m0p9 bone 70, both modelled inside the bone's volume). The owner's clipping
+did not reproduce on ffxu-dev in the rooms a developer save reaches (bsil00, kino07); landed for the guarantee.
+MiniMax-M4 lane, muse-ember review: land with follow-ups, no fixes (Jacobi fit fuzzed 300 clouds, shrink fuzzed 10,000
+cases order-independent). EditMode 447/417/0/30; the 5 census-gated failures are identical on ffxu-dev. Batch 217.
+Owner check 498. Follow-ups: (a) x2 hood crease in the C# cloth (both modes): up to 8 substeps at x2 re-derive
+V=(P-X)/h after the push; try a substep cap by game dt, keeping the pre-collide velocity, or hood compress stiffness,
+with a red sheet-against-box test at dt=2/60; (b) PartyPickerStage keeps capsules only (deliberate; add boxes if menu
+figures get surface fallback); (c) HdSleeves accuracy self-test fails by ~0.01 at x1/x2/x4 on ffxu-dev too; (d) bjyt12
+never run live (no developer save reaches it); (e) the 5 census failures: missing x2_c001.glb, rig-map format 2 vs 3,
+three garment-hang checks against a stale cache.
+
+## B546 save-in-cutscene: LANDED 306820e7b (lane 07c10fa18)
+An Anywhere save made during an in-engine cutscene (save code 7) loads back to the same room, story and party at the
+room's entrance, where the scene replays once; F6, F12 Save now, Esc › Saves, the Quit page and mods' quick save all
+say so. glm54 lane, muse-ember review: land with follow-ups, 5 fixes (1dbceeead confirm dialog sizes to its note up
+to 380 px for every caller; 392926286 mods' quick save passes the movie test; 3b1fdbddd unknown codes answer "Not
+right now"; ce8e303c3 SceneHold holds code 7; e50bbc161 native rule tests for menus, airship, battle). Native
+1145/0/4, EditMode 168/168, x-left devsaves 6 and 22 PASS (3 ways each, scene replays, 0 s black). Batch 216.
+Owner check 497. Follow-ups: (a) F12 Save now asks the native pack directly with no C# SaveReason check: route it
+through the shared answer or reword docs/dev-tools.md's "same rule"; (b) the sphere return point, movies, blitzball
+and name entry are rule-tested only, never live; (c) a third live room (devsave 71 has no cutscene).
+
+## B541 walk-model-save-sphere: LANDED e61090e8a (lane b7021e24e, hand merge)
+The walking model stays the walker through every event that takes control and is not a real scene (talks, chests, save
+spheres, shops, signposts, battles won) and hands back in real story scenes: the leader is found by its last slot when
+the player flag clears, and a scene is a camera cut or a fade without control held 15 game updates. glm54 lane,
+muse-ember review: land with follow-ups, 4 fixes (71a26de0f, 9d485385e, 8f82e83ab, d0704192a: a fade must last to hand
+the walker back; a talk begun on a room-entry fade tail no longer hands back 15 updates later). 513/516 (3 skip); x-left
+sphere 2112/2112 walker frames, census 21/21, cutscene devsave 71 0 walker frames, sweep 3/3. Lead hand-merged
+WalkModelSelfTest/dev-tools.md with B534 (both sides' modes). Follow-ups: (a) a story scene with neither cut nor fade
+keeps the walker (the owner's earlier class): census such scenes before changing the rule; (b) one short cut inside a
+talk hands back after 15 updates (0 of 35 in the census; watch reports); (c) an EditMode test for the leader-by-last-slot
+lookup and an allocation guard on the gate; (d) the omeg00 sphere and the save screen with the walker were not shown
+live; (e) EndsWalker dead helper.
+
+## B545 lua-eval-followups: LANDED e9f96b486 (lane 3d7d2c40d)
+Lua eval follow-ups: paused writes apply at the park, budget stops within 5 ms with over_ms and the limit named, session
+copies to 65536 counted bytes with the cut marked, one answer drain for every caller. glm54 lane, muse-ember review:
+land with follow-ups, 4 fixes (ec0d74657: the shared drain is kind-routed, so an "err" no longer reaches every caller;
+e50ee99ec/4cfefdd04/d8326abfa: room-warp self-test waits outlast the foliage reveal hold). Native 1139/0/4, EditMode
+587/0/1; x-left devsave 7 paused write 0 updates over 38 frames, room-warp self-test exit 0. Batch 213 POSTLAND OK. No
+owner check. Follow-ups: (a) CopyTable's one-pass list detection assumes MoonSharp's enumeration order; (b)
+WarpWait.CoverUp does not check RevealHolding either (class fix for other warp waiters); (c) over_ms includes overhead
+outside the budget stop; (d) the full --selftest-room-warp matrix/refusal modes were not run.
+
+## B554 completionist-regions: LANDED c36e20f01 (lane 1c8dfe0ea)
+Every region card on the airship's destination screen says what is left to do there; Sin, Bevelle/Highbridge and Calm
+Lands sub-places split the same way in all three layers; Korean Celestial Weapon names come from the game's text.
+muse-ember lane, MiniMax-M4 review: land with follow-ups. Held during the B523 red, then batch 213 POSTLAND OK. Owner
+check 495. Follow-ups: (a) API 49's navmap().region changed destination 16 from bevelle to sin with no version bump or
+changelog note; (b) Korean names lose the space an aliased control code stood for (ffx-text decode / host Clean); (c)
+host list rows never wrap; (d) a wrapped card line has no hanging indent.
+
+## B534 walk-model-physics-2: LANDED 29053ec6a (lane a165d790e)
+Cloth on the walking model: the body wins last on a start (cut, warp, load, room change) and a character's own model and
+outfits are never foreign, so hair stays calm, sleeves hang and skirts stay outside the legs across x0.5-x4. Opus lane,
+glm54 review: land with follow-ups (792c67a91, 6e642f593 hang sampler per window, 2dd50db8f; two tries reverted). Batch
+211 failed only on B523; rechecked in batch 213 POSTLAND OK. Owner check 494. Follow-ups: (a) cap the speed the closing
+Collide's push gives and measure sleeves at x0.5/x1; (b) capsules between substeps so x2/x4 never put a sleeve inside
+for a frame; (c) the first 0.5 s of a walk and the stop; (d) Kimahri's sub 3 sits 0.30-0.34 of a radius inside his
+body; (e) finish the census folder so the c008/c005 garment tests stop skipping; (f) rig maps for the x2 models, c121's
+dress; (g) hair and tail numbers in the final report.
+
+## B523 smart-autobattle-2: LANDED ea4b40030 + post-land fix d5ba10696 (lane 81f67a43a)
+Smarter Autobattle: compiled rule terms, a named-fiend status rule set (Provoke/Silence Buster/Hastega), Auto-revive,
+panels that wrap and move clear of the party panel. muse-ember lane, glm54 review: land with follow-ups, 6 fixes. After
+the first land, B523WorstProfile failed in batch 211: the lane's own Lua put one resume at 20,501 steps, just over the
+host's 20,000-step free floor, so a loaded box stopped the mod for its 4 ms budget. muse-ember post-land fix (72ee58335):
+the turn's gathering gets its own resume and is sliced at pause checkpoints, the chest-guard scan is cached, a command
+map miss no longer rescans, one rule per walk slice; worst resume 20,501 -> 9,456 steps, budget stop gone at load 24,
+new pin B523PostlandWorstProfileResumesAreMeasured. Batch 213 POSTLAND OK. Owner check 493 (with the Phoenix Down
+question). Follow-ups: (a) named-fiend rules by monster_id, not a substring of the localized name; (b) a Holy Water
+routine for a KO'd Zombie and a test with an aeon out; (c) a decision takes 3-6 frames (about 42 for 119 rules): time-
+based slices or more than one per frame; (d) the turn's first resume still reads host state for about 13.5-14.5k steps;
+(e) swap_has does not guess unseen abilities; (f) B464 follow-up 18 (devsave 7 game over waits out the timeout); (g) the
+50 ms whole-turn assert is still a wall clock (36.5-40.5 ms recorded).
+
 ## B539 map-fog-angles: LANDED 8350a02fb (lane 21e6c9df1)
 The room map's fog of war reads right from every angle, for every room. The B501 box (lid + cell walls) is off;
 unexplored geometry is drawn as untextured teal relief under a 34-unit ground mist (3 taps along the view ray), with a
@@ -139,6 +283,13 @@ own wait's error, screenshots 0600. 396/396; native 1103/0/4; live x-boss: 20 ro
 pause/step, reads/writes, every refused script refused. Follow-ups: a real x-left run of the client's ssh path; shot
 pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops at ~65 ms; session copies truncate
 arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
+  Lane B545 (lua-eval-followups) closed: paused writes (applied where the game parks, no update), the budget stop
+  (within 5 ms; `over_ms` in the reply; an instruction-limit stop says so), session copies (whole to a 65536-byte cap,
+  a cut marker and a log line), one answer drain for every caller (`RequestAnswers`: the shortcut, the F12 panel,
+  the room graph and the host listen, the self-tests `Take`; a test reads every source file for a caller that reads
+  the queue itself) and the x-left ssh run. Still open: shot pixels unchecked; answers carry no request id, so an
+  "err ..." refusal is taken by every caller that waits; the call's own overhead around the slices (sandbox build, a
+  few milliseconds, more when the garbage collector runs) is outside the budget and shows in `ms`, not `over_ms`.
 
 ## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
 Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the

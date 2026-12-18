@@ -4,8 +4,11 @@
 // to open floor, clear of every exit trigger, consecutive points joined by a real walk-mesh path —
 // then steers the leader around it with GameInput.SyntheticStick, in the active view's frame,
 // exactly as click-to-move does (B70). A battle pauses the run (the ring is kept; steering stops
-// and resumes after). It ends the run, through the host, when no safe circle exists here, when the
-// leader is stuck twice running, or when the player takes the stick/pad/keys back.
+// and resumes after), and so does the battle results page after it (lane B553: a battle's tail). The
+// stick stays still through both (lane B553 review: a page waited for takes the player's Confirm,
+// which a steering driver read as a takeover), and off the field (the battle map of a battle's tail).
+// It ends the run, through the host, when no safe circle exists here, when the leader is stuck twice
+// running, or when the player takes the stick/pad/keys back.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -99,16 +102,13 @@ namespace FFXU.Modding
             // previous frame: a room change only ends a run that is driving (see below). It freezes
             // while a battle or a map change is in flight — those pause the run, and the room they
             // land in is the same room (a battle reload is not a room change). MapLoading also
-            // freezes (the level string can flicker mid-load).
+            // freezes (the level string can flicker mid-load). Lane B553 (live): the battle flag also
+            // falls a beat BEFORE the field reloads, while the level is still the battle map
+            // (/btlmap/...) — frozen too, or the battle's tail read as a room change and ended the run.
             string level = s.World.Level;
             int map = s.World.Map;
-            bool roomFrozen = s.World.Battle || s.World.MapChange || s.World.MapLoading;
-            bool roomChanged = !roomFrozen && (level != _lastRoomLevel || map != _lastRoomMap);
-            if (!roomFrozen)
-            {
-                _lastRoomLevel = level;
-                _lastRoomMap = map;
-            }
+            bool roomChanged = SceneHold.RoomAdvance(level, map, ref _lastRoomLevel, ref _lastRoomMap,
+                s.World.Battle, s.World.MapChange, s.World.MapLoading);
 
             string owner = mh.LoopOwner ?? "";
             if (owner.Length == 0)
@@ -137,17 +137,24 @@ namespace FFXU.Modding
             // A battle pauses steering only. Any other loss of control also pauses here; PollLoop
             // ends the run (after its grace) if the loss is real, and steering resumes if it was
             // a flicker. A message/cutscene message likewise only pauses.
-            bool control = SceneHold.PlayerControl(s.World) && !s.World.Battle && !s.World.Paused
-                && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0;
+            // Lane B553: the battle results page is a battle's tail (its pages are message windows), so
+            // it pauses steering like the battle does — the ring survives it either way, and the stick
+            // stays still through it (review): the Confirm a waited-for page takes is the player's, not a
+            // takeover. Nor does the driver steer off the field (the battle map of the battle's tail). The screen
+            // counts in every form it has (SceneHold.ResultsScreenOpen: a battle's results, a gear exchange): none
+            // of its pages is a frame to steer in, whichever of them also ends the run.
+            bool resultsScreen = SceneHold.ResultsScreenOpen(s);
+            bool control = SceneHold.LoopMaySteer(SceneHold.PlayerControl(s.World), s.World.Battle, resultsScreen, s.World.Paused,
+                s.World.MapChange, s.World.SceneLoading, s.Messages.Count, SceneHold.FieldRoom(s.World.Level));
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
             if ((hardStop || !control) && !_paused)
             {
-                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} paused={s.World.Paused} pc={s.World.PlayerControl} menu={state?.Menu} movie={state?.Movie}");
+                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} results={resultsScreen} paused={s.World.Paused} pc={s.World.PlayerControl} msgs={s.Messages.Count} level={s.World.Level} menu={state?.Menu} movie={state?.Movie}");
             }
             if (!control || hardStop)
             {
-                PauseSteering(s.World.Battle && !hardStop);
+                PauseSteering((s.World.Battle || resultsScreen) && !hardStop);
                 return;
             }
 
@@ -395,7 +402,7 @@ namespace FFXU.Modding
         {
             string level = s.World.Level;
             int map = s.World.Map;
-            if (!level.StartsWith("/map/", StringComparison.Ordinal)) return;
+            if (!SceneHold.FieldRoom(level)) return;
             if (_nav != null && _navLevel == level && _navMap == map) return;
 
             if (MapView.Instance is { RoomReady: true, RoomData: { } viewData } mv && mv.Level == level && viewData.Map == map)
