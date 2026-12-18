@@ -77,6 +77,25 @@ namespace FFXU.Runtime.UI
                 l.NearLeg.Lower - l.NearLeg.Upper, l.FarLeg.Lower - l.FarLeg.Upper);
         }
 
+        /// <summary>Tests (review): where frame <paramref name="frame"/>'s limbs are drawn, in sheet pixels of that frame's
+        /// cell: root, joint and end of the near arm, far arm, near leg and far leg (12 points), from the same code
+        /// that paints them (after the lean, squash and arm lift).</summary>
+        internal static Vector2[] DrawnLimbPointsForTest(Look look, int frame)
+        {
+            var style = StyleFor(look);
+            var painter = new Painter(style);
+            painter.SetPose(PoseAt(style, frame));
+            var points = new Vector2[12];
+            for (int i = 0; i < 4; i++)
+            {
+                painter.LimbGeometry(i < 2, i % 2 == 0, out var a, out var j, out var e);
+                points[i * 3] = a;
+                points[i * 3 + 1] = j;
+                points[i * 3 + 2] = e;
+            }
+            return points;
+        }
+
         // ---- Poses ---------------------------------------------------------------------------------------------
 
         /// <summary>One limb: the upper segment's and the lower segment's direction (radians, 0 = +x, pi/2 = up), in
@@ -319,12 +338,17 @@ namespace FFXU.Runtime.UI
 
             internal Painter(Style s) { _s = s; }
 
-            internal void Paint(Pose pose)
+            internal void SetPose(Pose pose)
             {
-                Array.Clear(_buf, 0, _buf.Length);
                 _p = pose;
                 _cos = Mathf.Cos(pose.Lean);
                 _sin = Mathf.Sin(pose.Lean);
+            }
+
+            internal void Paint(Pose pose)
+            {
+                Array.Clear(_buf, 0, _buf.Length);
+                SetPose(pose);
 
                 DrawShadow();
                 if (_s.SpeedLines > 0f) DrawSpeedLines();
@@ -578,35 +602,54 @@ namespace FFXU.Runtime.UI
 
             // -- limbs: two straight segments meeting at a square joint, with a rounded paw or foot at the end --
 
-            private void DrawArm(bool near)
+            private void DrawArm(bool near) => DrawLimb(true, near);
+
+            private void DrawLeg(bool near) => DrawLimb(false, near);
+
+            /// <summary>Where a limb's root, joint and end are drawn this frame (sheet pixels). The one source for both
+            /// the painter and <see cref="DrawnLimbPointsForTest"/>.</summary>
+            internal void LimbGeometry(bool arm, bool near, out Vector2 a, out Vector2 j, out Vector2 e) =>
+                LimbGeometry(arm, near, out a, out j, out e, out _, out _);
+
+            private void LimbGeometry(bool arm, bool near, out Vector2 a, out Vector2 j, out Vector2 e, out Vector2 u1,
+                out Vector2 u2)
             {
                 var s = _s;
-                // the shoulders sit on the body's round, a quarter turn either side of the face
-                float phi = near ? s.Turn - HalfPi : s.Turn + HalfPi;
-                var root = ToWorld(OnBody(phi, s.ShoulderY) * 0.92f + new Vector2(0f, s.ShoulderY * 0.08f));
-                var limb = near ? _p.Limbs.NearArm : _p.Limbs.FarArm;
-                // lift turns an arm that points left clockwise and one that points right anticlockwise (both up)
-                float lift = (Mathf.Cos(limb.Upper) < 0f ? -1f : 1f) * _p.ArmLift;
-                limb = new Limb(limb.Upper + lift, limb.Lower + lift);
-                DrawLimb(root, limb, s.UpperArm, s.Forearm, s.ArmRadius, s.HandRadius, near ? 0f : 0.30f);
+                Limb limb;
+                float upperLen, lowerLen;
+                if (arm)
+                {
+                    // the shoulders sit on the body's round, a quarter turn either side of the face
+                    float phi = near ? s.Turn - HalfPi : s.Turn + HalfPi;
+                    a = ToWorld(OnBody(phi, s.ShoulderY) * 0.92f + new Vector2(0f, s.ShoulderY * 0.08f));
+                    limb = near ? _p.Limbs.NearArm : _p.Limbs.FarArm;
+                    // lift turns an arm that points left clockwise and one that points right anticlockwise (both up)
+                    float lift = (Mathf.Cos(limb.Upper) < 0f ? -1f : 1f) * _p.ArmLift;
+                    limb = new Limb(limb.Upper + lift, limb.Lower + lift);
+                    upperLen = s.UpperArm;
+                    lowerLen = s.Forearm;
+                }
+                else
+                {
+                    float side = near ? -1f : 1f;
+                    a = ToWorld(new Vector2(side * s.HipX * Mathf.Cos(s.Turn), s.HipY));
+                    limb = near ? _p.Limbs.NearLeg : _p.Limbs.FarLeg;
+                    upperLen = s.Thigh;
+                    lowerLen = s.Shin;
+                }
+                u1 = Dir(WorldAngle(limb.Upper));
+                u2 = Dir(WorldAngle(limb.Lower));
+                j = a + u1 * upperLen;
+                e = j + u2 * lowerLen;
             }
 
-            private void DrawLeg(bool near)
+            private void DrawLimb(bool arm, bool near)
             {
                 var s = _s;
-                float side = near ? -1f : 1f;
-                var root = ToWorld(new Vector2(side * s.HipX * Mathf.Cos(s.Turn), s.HipY));
-                var limb = near ? _p.Limbs.NearLeg : _p.Limbs.FarLeg;
-                DrawLimb(root, limb, s.Thigh, s.Shin, s.LegRadius, s.FootRadius, near ? 0f : 0.30f);
-            }
-
-            private void DrawLimb(Vector2 a, Limb limb, float upperLen, float lowerLen, float r, float rEnd, float darken)
-            {
-                var s = _s;
-                var u1 = Dir(WorldAngle(limb.Upper));
-                var u2 = Dir(WorldAngle(limb.Lower));
-                var j = a + u1 * upperLen;
-                var e = j + u2 * lowerLen;
+                LimbGeometry(arm, near, out var a, out var j, out var e, out var u1, out var u2);
+                float r = arm ? s.ArmRadius : s.LegRadius;
+                float rEnd = arm ? s.HandRadius : s.FootRadius;
+                float darken = near ? 0f : 0.30f;
                 float pad = Mathf.Max(r, rEnd) + s.OutlineWidth + 2f;
                 int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(j.x, e.x)) - pad));
                 int x1 = Mathf.Min(W - 1, Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(j.x, e.x)) + pad));
