@@ -145,6 +145,30 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheWholeListIsReadOnlyWithAUsableCursorRead()
+        {
+            // Lane B463b: the game's whole list (ffxu_completion_navmap_list) is read on the frames the cursor read is
+            // used, never with the list shut or the question up, and by default from the game.
+            Assert.That(AirshipMapBoardHost.NavMapListReader, Is.Not.Null);
+            Assert.That(AirshipMapBoardHost.NavMapListReader!.Method.Name,
+                Is.EqualTo(nameof(AirshipMapBoardHost.ReadGameList)));
+            int lists = 0;
+            int Five(byte[] ids) { lists++; ids[0] = 26; ids[1] = 16; ids[2] = 21; ids[3] = 4; ids[4] = 5; return 5; }
+            var shut = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom), Live, true, Five);
+            var ask = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11, 29), Live, true, Five);
+            Assert.That(lists, Is.Zero, "no list read with the list shut or the question up");
+            Assert.That(shut.ListCount + ask.ListCount, Is.Zero);
+            var f = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11), Live, true, Five);
+            Assert.That(lists, Is.EqualTo(1));
+            Assert.That(f.ListCount, Is.EqualTo(5));
+            Assert.That(f.List![2], Is.EqualTo(21));
+            var none = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11), Live, true, _ => 0);
+            Assert.That(none.ListCount, Is.Zero, "no list (an older native library): row by row as before");
+            var odd = AirshipMapBoardHost.FactsOf(Room(AirshipMapData.NavMapRoom, 11), Live, true, _ => 500);
+            Assert.That(odd.ListCount, Is.EqualTo(AirshipMapBoardHost.ListMax), "a count past the buffer is clamped");
+        }
+
+        [Test]
         public void WhileTheGameAsksTheReadIsNotTheList()
         {
             // Live (live-chain-6): with the question (layer 29) up, B400's record reads row 0 of last row 1, the script's

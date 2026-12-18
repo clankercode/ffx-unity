@@ -214,6 +214,65 @@ namespace FFXU.Tests
             Assert.That(tap, Is.EqualTo(0));
         }
 
+        private static byte[] Ids(params int[] dests)
+        {
+            var b = new byte[64];
+            for (int i = 0; i < dests.Length; i++) b[i] = (byte)dests[i];
+            return b;
+        }
+
+        [Test]
+        public void ATaughtListGoesStraightToARowAbove()
+        {
+            // Lane B463b: the whole list read at once. The cursor sits on row 4 and the target (row 1) was never seen:
+            // row by row the lock-step would explore down first; taught, it goes straight up, one tap a row.
+            int[] dests = { 19, 2, 22, 21, 16, 26 }; // real destination ids (1..26): Teach checks them
+            var list = new FakeList(dests, row: 4);
+            var step = new NavMapLockStep();
+            var read = list.Read();
+            step.Observe(read);
+            Assert.That(step.Teach(read, Ids(dests), dests.Length), Is.True);
+            Assert.That(step.AllRowsSeen, Is.True);
+            Assert.That(step.RowOf(2), Is.EqualTo(1));
+            Assert.That(Drive(list, step, 2), Is.EqualTo(NavMapStepState.OnTarget));
+            Assert.That(list.Taps, Is.EqualTo(3), "three Ups, no exploring below");
+        }
+
+        [Test]
+        public void ATaughtListRefusesAMissingPlaceWithoutATap()
+        {
+            int[] dests = { 19, 2, 22, 21 };
+            var list = new FakeList(dests, row: 2);
+            var step = new NavMapLockStep();
+            var read = list.Read();
+            step.Observe(read);
+            Assert.That(step.Teach(read, Ids(dests), dests.Length), Is.True);
+            Assert.That(step.Step(read, 9, 0, out int tap), Is.EqualTo(NavMapStepState.NotInList));
+            Assert.That(tap, Is.EqualTo(0), "known at once: no walk through the list");
+        }
+
+        [Test]
+        public void TeachIgnoresAListThatDisagreesWithTheRead()
+        {
+            int[] dests = { 19, 2, 22, 21 };
+            var read = new NavMapRead(true, 1, 3, 2);
+            var step = new NavMapLockStep();
+            Assert.That(step.Teach(read, Ids(19, 2, 22), 3), Is.False, "another length than the cursor's list");
+            Assert.That(step.Teach(read, Ids(19, 5, 22, 21), 4), Is.False, "the cursor's row holds another id");
+            Assert.That(step.Teach(read, Ids(19, 2, 0, 21), 4), Is.False, "a row out of 1..26");
+            Assert.That(step.Teach(read, Ids(19, 2, 27, 21), 4), Is.False, "a row out of 1..26");
+            Assert.That(step.Teach(read, null, 4), Is.False);
+            Assert.That(step.Teach(read, Ids(dests), 0), Is.False);
+            Assert.That(step.Teach(default, Ids(dests), 4), Is.False, "an inactive read");
+            Assert.That(step.AllRowsSeen, Is.False, "nothing was taught");
+            // The list being learned has 4 rows: the question's 2-row read is not it, so its list teaches nothing.
+            step.Observe(read);
+            var question = new NavMapRead(true, 0, 1, 19);
+            Assert.That(step.Teach(question, Ids(19, 2), 2), Is.False);
+            Assert.That(step.Teach(read, Ids(dests), 4), Is.True);
+            Assert.That(step.DestOf(3), Is.EqualTo(21));
+        }
+
         [Test]
         public void ExploresUpwardFromTheLastRow()
         {

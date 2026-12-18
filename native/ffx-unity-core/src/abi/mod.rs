@@ -11,7 +11,7 @@ mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original soundtrack s
 mod ability_curator; // lane B431 (ability-unlearn): Ability Curator ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
-mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_completion_navmap
+mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_completion_navmap (+ _list, B463b)
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)
