@@ -161,6 +161,9 @@ namespace FFXU.Modding
         /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
         public int VisibleCardRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
+        /// <summary>How many drawn rows of an item sit fully inside a shown window (review B535: the unfolded fiends must be on screen, not below the fold).</summary>
+        public int VisibleRows(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleRowsForTest(w, itemIndex) : 0;
         /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
         public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
         /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
@@ -592,6 +595,7 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
             _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
@@ -654,6 +658,7 @@ namespace FFXU.Modding
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
             _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
+            _host.PollLoop(); // lane B524: a menu/cutscene/lost control ends a field loop; loop_changed fires here
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -798,7 +803,7 @@ namespace FFXU.Modding
         private void CaptureRead(FfxGame game)
         {
             FfxGame.CaptureRecord record = default;
-            _captureValid = RunningApi(13) && game.Capture(out record, _capture);
+            _captureValid = ApiWanted(13) && game.Capture(out record, _capture);
             if (_captureValid) _captures.Read(_state, record, _capture);
             else _captures.Clear(_state);
         }
@@ -825,7 +830,7 @@ namespace FFXU.Modding
         /// </summary>
         private void RegionRead(FfxGame game)
         {
-            if (!RunningApi(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; _regionChecked = false; _regionRoom = -1; return; }
+            if (!ApiWanted(41)) { _region.Reset(_state); _state.ArenaJumpMap = 0; _regionChecked = false; _regionRoom = -1; return; }
             if (_state.ArenaKnown && !_state.ArenaMonstersKnown)
             {
                 _arenaWire ??= new byte[FfxGame.ArenaCapturesBytes];
@@ -1034,6 +1039,36 @@ namespace FFXU.Modding
 
         // ---- the state --------------------------------------------------------------------------------------------
 
+        /// <summary>Lane B530: the eval server is installed, so the state reads an eval script may read run for it
+        /// too (<see cref="ApiWanted"/>): an eval session runs with the mod loader off, so no running mod asks.
+        /// Only the read path looks at this; the tick-time features stay with the running mods. False in every
+        /// other run, so nothing extra is read there.</summary>
+        internal bool EvalWanted { get; set; }
+
+        /// <summary>Whether API <paramref name="api"/>'s state is read this frame: a running mod asks for it, or eval does.</summary>
+        private bool ApiWanted(int api) => RunningApi(api) || EvalWanted;
+
+        /// <summary>
+        /// Lane B530 (lua-eval): refreshes <see cref="State"/> from the current snapshot even
+        /// while the mod loader is off (<c>--no-mods</c> / automated runs), so an eval call
+        /// reads the same state a mod would. Read-only cost only while eval is on.
+        /// </summary>
+        internal void ReadStateForEval()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
+            Read(game, s, Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Lane B530: a warp refusal for ffxu.dev.warp, or null when the jump was queued
+        /// (the same pre-check the operations menu's Warp row uses).</summary>
+        internal string RequestWarp(int map, int entrance)
+        {
+            if (GameHost.Instance?.Game is not { } game) return "the game is not running";
+            string refusal = game.MapJumpRefusal(map, entrance);
+            if (refusal != null) return refusal;
+            return game.RequestMapJump(map, entrance) ? null : (game.LastError is { Length: > 0 } why ? why : "warp refused");
+        }
+
         private void Read(FfxGame game, Snapshot s, double now)
         {
             var w = s.World;
@@ -1047,7 +1082,8 @@ namespace FFXU.Modding
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.AutoBattle = s.Boosters.AutoBattle;
-            _state.Control = SceneHold.PlayerControl(w); // lane B444: a held scene (a recorded sphere) is the game's
+            _state.Control = SceneHold.PlayerControl(w); // lane B444:
+            _state.Scripted = s.Messages.Count > 0; // lane B524 review: messages up = a scripted scene (talk/chest/cutscene) a held scene (a recorded sphere) is the game's
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
@@ -1101,10 +1137,10 @@ namespace FFXU.Modding
             // read only while a running mod asks for API 13
             CaptureRead(game);
             RegionRead(game);
-            _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
+            _state.BattleScene = w.Battle && ApiWanted(14) ? game.BattleScene() : 0u;
             // API 46 (lane B516): the Magic Urn battles' shared pick and outcome, read live only in the urn formations
             // while a running mod asks for API 46; nowhere else does an urn exist
-            if (w.Battle && RunningApi(46))
+            if (w.Battle && ApiWanted(46))
             {
                 var urn = game.MagicUrn();
                 _state.MagicUrnKnown = urn.Known != 0;
@@ -1916,7 +1952,10 @@ namespace FFXU.Modding
         public string BindKey(string modId, string modName, string name, string key, string label)
         {
             string refused = ModKeys.Bind(UserSettings.Current, modId, modName, name, key, label);
+            // B464 review: a refused bind was silent, and a mod went on showing a key it did not have (the owner's
+            // "[P] didn't work": the free camera had taken P). The line names who holds it.
             if (refused == null) Debug.Log($"ffx mods: {modId} bound {key} ({label})");
+            else Debug.Log($"ffx mods: {modId}: key {key} for '{name}' not bound: {refused}");
             return refused;
         }
 
@@ -2297,7 +2336,7 @@ namespace FFXU.Modding
                 return releaseRefused ? (host.Game?.LastError is { Length: > 0 } why ? why : "the game refused") : null;
             }
             if (!_pauseOwners.TryGetValue(owner, out var token))
-                _pauseOwners[owner] = token = new PauseHolds.Owner(owner is ModHost.Mod mod ? "mod " + mod.Id : "mod");
+                _pauseOwners[owner] = token = new PauseHolds.Owner(owner is ModHost.Mod mod ? "mod " + mod.Id : owner is LuaEvalServer ? "lua-eval" : "mod");
             host.HoldPause(token, true, out bool refused);
             if (refused)
             {
@@ -3329,7 +3368,7 @@ namespace FFXU.Modding
 
         private void MixEvents(FfxGame game)
         {
-            if (!RunningApi(28)) return;
+            if (!ApiWanted(28)) return;
             EnsureMixNameLanguage();
             var list = BattleData.Shared.View.List;
             bool mixMenu = _state.Battle && list.Open && list.Kind != 1 && list.Window == 0x14;

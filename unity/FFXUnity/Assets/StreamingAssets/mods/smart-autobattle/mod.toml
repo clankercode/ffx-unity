@@ -1,14 +1,16 @@
-# FFXU bundled Lua mod (lane B432, API 31): Smarter Autobattle.
+# FFXU bundled Lua mod (lane B432, API 31; profile manager/editor/flow lane B464, API 48;
+# field Auto-run Until window lane B524, API 51): Smarter Autobattle.
 # Replaces the game's F4 auto-battle with customizable per-character rules, scripts/macros,
-# treasure-chest steal/swap/protect logic, a draggable in-battle control window, and JSONL battle logging.
+# treasure-chest steal/swap/protect logic, a draggable in-battle control window, a field window
+# that runs the leader in a circle until a condition (none, or captured-all), and JSONL battle logging.
 # On by default (not a cheat mod; only acts when the player turns F4 auto-battle on).
 # With all rules disabled or deleted, reproduces the game's exact auto-battle pick.
 id = "smart-autobattle"
 name = "Smarter Autobattle"
-version = "1.0.0"
+version = "1.2.0"
 author = "FFXU"
-api = 31
-description = "Customizable F4 auto-battle rules, scripts, chest stealing, draggable HUD, and battle log."
+api = 51
+description = "Customizable F4 auto-battle rules, scripts, chest stealing, draggable HUD, profile/rule editor with live flowchart, field Auto-run Until window, and battle log."
 enabled = true
 keep_store = true
 

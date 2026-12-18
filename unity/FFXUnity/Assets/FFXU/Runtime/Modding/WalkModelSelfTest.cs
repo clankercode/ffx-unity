@@ -15,7 +15,7 @@ using UnityEngine;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-walk-model=walk|cutscene --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// <c>--selftest-walk-model=walk|cutscene|wall|event --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
     /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
     /// drives its Settings › Mods row as the player does.
     /// <list type="bullet">
@@ -37,6 +37,10 @@ namespace FFXU.Modding
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
     /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
     /// stands S seconds after each direction (idle).</item>
+    /// <item><c>event</c> (lane B525; devsave 6, Besaid beach, chests unopened): with Auron chosen, logs one line per
+    /// change of control, camera cut, message window, leader motion or drawn model through a talk (worker 7), a chest
+    /// (worker 16), a battle, a look switch and a room change (<c>--walk-jump</c>, default 17,0); legs that cannot run
+    /// are logged and skipped, never a failure (pictures <c>event-*.png</c>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -106,7 +110,7 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
-            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : Unknown());
+            StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host) : _mode == "event" ? Event(host) : Unknown());
         }
 
         private IEnumerator Unknown()
@@ -135,7 +139,12 @@ namespace FFXU.Modding
                     if (Time.realtimeSinceStartupAsDouble > end) break;
                     for (double next = Time.realtimeSinceStartupAsDouble + .25; Time.realtimeSinceStartupAsDouble < next;) yield return null;
                 }
-                if (!queued) { Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
+                if (!queued)
+                {
+                    // event mode fails soft (its room leg logs the block); other modes fail as before
+                    if (_mode == "event") { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break; }
+                    Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) refused for 10 s: {why}"); yield break;
+                }
                 for (double end = Time.realtimeSinceStartupAsDouble + 8; Time.realtimeSinceStartupAsDouble < end;)
                 {
                     // A view gone (the loading screen) or another room: the game is leaving.
@@ -144,17 +153,30 @@ namespace FFXU.Modding
                 }
                 Debug.Log($"ffx selftest walk-model: the jump to room {_jumpMap} was queued but room {from} did not change in 8 s (ask {ask})");
             }
+            if (_mode == "event") { Debug.Log($"ffx selftest walk-model: RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed"); yield break; }
             Finish(false, $"RequestMapJump({_jumpMap},{_jumpEntrance}) was queued 4 times but room {from} never changed");
         }
 
-        /// <summary>Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
+        /// <summary>
+        /// Waits for <paramref name="ok"/>; fails after <paramref name="seconds"/>. Sets <see cref="_waitOk"/>.</summary>
+        /// While it waits, a battle runs: a random encounter mid-walk (Thunder Plains kami03) needs its
+        /// commands issued or it idles forever and the wait times out in the battle (seen 2026-12-18:
+        /// 120 s in <c>/btlmap/kami/kami00_a/</c>). Confirm taps drive the battle menus and dismiss its
+        /// results, as <c>EventBattle</c> does; taps only fire while the game is in a battle.
+        /// </summary>
         private IEnumerator Until(Func<bool> ok, double seconds, string what)
         {
             _waitOk = false;
             double end = Time.realtimeSinceStartupAsDouble + seconds;
+            double nextTap = 0;
             while (!ok())
             {
                 if (Time.realtimeSinceStartupAsDouble > end) { Finish(false, $"waited {seconds:0} s for {what}: {Describe()}"); yield break; }
+                var host = GameHost.Instance;
+                var s = host?.View.Current;
+                if (host != null && s != null && s.World.Battle && Time.realtimeSinceStartupAsDouble > nextTap
+                    && SelfTestInput.TapIfIdle(host, 0x1c))
+                    nextTap = Time.realtimeSinceStartupAsDouble + 0.6;
                 yield return null;
             }
             _waitOk = true;
@@ -280,6 +302,10 @@ namespace FFXU.Modding
                 ModelDetailSettings.NotifyChanged();
                 foreach (var (value, member, outfit) in choices)
                 {
+                    // a random encounter can still be running at a leg boundary (Thunder Plains kami03);
+                    // wait it out (Until drives its menus with confirm taps) instead of failing on no leader.
+                    yield return Until(FieldReady, 120, "the field again after a random encounter");
+                    if (!_waitOk) yield break;
                     if (!Choose(value)) { Finish(false, $"the mod has no '{Row}' row to set to {value}"); yield break; }
                     if (WalkModel.ChosenMember != member || WalkModel.ChosenOutfit != outfit)
                     { Finish(false, $"row {value} chose {WalkModel.ChosenMember}/{WalkModel.ChosenOutfit}"); yield break; }
@@ -290,19 +316,34 @@ namespace FFXU.Modding
                     if (want == null) { Finish(false, $"{value} in {lookName} picks no model for {leader.Model}"); yield break; }
                     yield return Until(() => DrawnAs(want), 10, $"{value} drawn as {want} in {lookName}");
                     if (!_waitOk) yield break;
-                    // walk: the walker moves with the leader, and the leader moves
+                    // walk: the walker moves with the leader, and the leader moves. A random encounter
+                    // mid-walk (Thunder Plains kami03) rightly suppresses the walker for the battle; that
+                    // is not a keep failure, so `kept` is only judged in the field (and the leg re-waits
+                    // for the field before the second pass). The leg still fails when the walker is not
+                    // drawn as chosen with control, after the battle settles.
                     Vector3 from = Leader()!.Position;
                     GameInput.SyntheticStick = new Vector2(0.2f, 1f);
                     double walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
                     bool kept = true;
-                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd)
+                    {
+                        if (FieldReady()) kept &= DrawnAs(want);
+                        yield return null;
+                    }
                     GameInput.SyntheticStick = Vector2.zero;
                     float moved = Vector3.Distance(from, Leader()!.Position);
                     yield return Shot($"{value}-{lookName}");
+                    yield return Until(FieldReady, 120, "the field again after a random encounter");
+                    if (!_waitOk) yield break;
                     GameInput.SyntheticStick = new Vector2(-0.2f, -1f);
                     walkEnd = Time.realtimeSinceStartupAsDouble + 1.0;
-                    while (Time.realtimeSinceStartupAsDouble < walkEnd) { kept &= DrawnAs(want); yield return null; }
+                    while (Time.realtimeSinceStartupAsDouble < walkEnd)
+                    {
+                        if (FieldReady()) kept &= DrawnAs(want);
+                        yield return null;
+                    }
                     GameInput.SyntheticStick = Vector2.zero;
+                    if (FieldReady()) kept &= DrawnAs(want);
                     string line = $"{value} {lookName}: drawn as {want} ({WalkModel.PoolKey(leader.Model, want)}), walked {moved:0.0} units, "
                         + $"kept while walking {kept}";
                     _lines.Add(line);
@@ -532,6 +573,257 @@ namespace FFXU.Modding
             if (!_waitOk) yield break;
             yield return Shot("cutscene-control");
             Finish(true, before + $"; then drawn as {want} with control");
+        }
+
+        // ---- event (lane B525): what the leader is drawn as through every way control is lost or the room is rebuilt ----
+
+        /// <summary>
+        /// Lane B525 evidence mode: with Auron chosen, logs one line per game update when any of (control, cut,
+        /// fading, message count, leader motion, minigame reason, shown model/status) changes, through: a chest
+        /// (worker 16, Besaid beach), a talk (Keepa, worker 7), a battle forced with <c>--battle-win</c> and won, a
+        /// Classic/Remastered look switch, and the <c>--walk-jump</c> room change. The mode never fails on what it
+        /// observes (it logs it), excepting harness steps: it proves which model is drawn at each event.
+        /// </summary>
+        private IEnumerator Event(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            // --battle=FIELD,GROUP,FORMATION rides along for the battle leg (the brief's Garuda 8,0,4 on save 7)
+            int[] bf = { 8, 0, 4 };
+            if (GameSettings.Arg("battle") is { Length: > 0 } b)
+            {
+                var p = b.Split(',');
+                if (p.Length == 3 && int.TryParse(p[0], out int f) && int.TryParse(p[1], out int g) && int.TryParse(p[2], out int n))
+                    bf = new[] { f, g, n };
+            }
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            if (!Choose("auron")) { Finish(false, "cannot choose auron"); yield break; }
+            yield return Until(() => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"),
+                15, "auron drawn");
+            if (!_waitOk) yield break;
+            Debug.Log("ffx selftest walk-model event: field: " + Describe());
+
+            var log = new EventLog(host);
+            log.Mark("baseline");
+
+            yield return EventTalk(host, log);
+            if (_finish) yield break;
+            yield return EventChest(host, log);
+            if (_finish) yield break;
+            yield return EventBattle(host, log, bf);
+            if (_finish) yield break;
+            yield return EventLook(host, log);
+            if (_finish) yield break;
+            yield return EventRoom(host, log);
+            if (_finish) yield break;
+
+            Finish(true, "event log: " + log.Summary());
+        }
+
+        /// <summary>Per-update transition logger for the <c>event</c> mode: one line per change of any drawn-relevant signal.</summary>
+        private sealed class EventLog
+        {
+            private readonly GameHost _host;
+            private string _last = "", _phase = "";
+            private int _lines;
+            private readonly System.Text.StringBuilder _events = new System.Text.StringBuilder();
+
+            public EventLog(GameHost host) => _host = host;
+
+            public void Mark(string phase)
+            {
+                _phase = phase;
+                _last = "";
+                Poll(force: true);
+            }
+
+            public void Poll() => Poll(force: false);
+
+            private void Poll(bool force)
+            {
+                var s = _host.View.Current;
+                var l = Leader();
+                if (s == null) return;
+                int msgs = 0;
+                foreach (var m in s.Messages) if (m.State != 0) msgs++;
+                uint mg = _host.Game?.MinigameState() ?? 0;
+                string key = l != null && StateView3D.Instance is { } w ? w.PoolKeyForTest(l.Slot) ?? "-" : "-";
+                // the compared signal excludes upd (it changes every update): one line per transition, not per update
+                string signal = $"map={s.World.Map} lvl={s.World.Level} ev={s.World.Event} ctrl={s.World.PlayerControl}/{SceneHold.PlayerControl(s.World)} " +
+                    $"cut={_host.View.Cut} fade={s.World.Fading} batt={s.World.Battle} mapchg={s.World.MapChange} msgs={msgs} " +
+                    $"mini={mg & 0xff} motion=0x{(l?.Motion ?? 0):x8} move={WalkModel.MoveOf(l?.Motion ?? 0)} " +
+                    $"shown={WalkModel.ShownModel} status={WalkModel.Status} slot={StateView3D.Instance?.WalkSlotForTest} key={key}";
+                if (force || signal != _last)
+                {
+                    _last = signal;
+                    _lines++;
+                    string line = $"ffx walk-event [{_phase}] upd={s.Update} {signal}";
+                    Debug.Log(line);
+                    _events.Append(_phase).Append(' ').Append(line).Append(' ');
+                }
+            }
+
+            public string Summary() => $"{_lines} transitions logged";
+        }
+
+        /// <summary>Polls the event log until <paramref name="ok"/> (after at least <paramref name="atLeast"/> seconds) or <paramref name="seconds"/> pass.</summary>
+        private IEnumerator UntilLogged(EventLog log, Func<bool> ok, double seconds, double atLeast = 0)
+        {
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - t0 < seconds)
+            {
+                log.Poll();
+                if (Time.realtimeSinceStartupAsDouble - t0 >= atLeast && ok()) { _waitOk = true; yield break; }
+                yield return null;
+            }
+            _waitOk = ok();
+        }
+
+        /// <summary>Free field: the player controls, no battle/map transition, and no OPEN message window (closed
+        /// entries stay in the snapshot's list, so the open count is the test, as in PickupSelfTest.Open).</summary>
+        private static bool FreeField()
+        {
+            var s = GameHost.Instance?.View.Current;
+            if (s is not { } w || !w.World.PlayerControl || w.World.Battle || w.World.MapChange || w.World.MapLoading || w.World.Paused) return false;
+            foreach (var m in w.Messages) if (m.State != 0) return false;
+            return true;
+        }
+
+        private IEnumerator EventTalk(GameHost host, EventLog log)
+        {
+            log.Mark("talk");
+            logSeenTalk = false;
+            if (!host.Game!.PickupTestTalk(7)) { _lines.Add($"talk: SKIPPED (request refused: {host.Game.LastError})"); Debug.Log("ffx selftest walk-model event: talk leg skipped: " + host.Game.LastError); yield break; }
+            Debug.Log($"ffx selftest walk-model event: talk to worker 7 asked at update {host.View.Current?.Update}");
+            double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
+            while (Time.realtimeSinceStartupAsDouble - t0 < 45)
+            {
+                log.Poll();
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    foreach (var m in s.Messages) if (m.State != 0) { logSeenTalk = true; break; }
+                    if (s.Messages.Count > 0 && Time.realtimeSinceStartupAsDouble > nextTap && SelfTestInput.TapIfIdle(host, 0x1c))
+                        nextTap = Time.realtimeSinceStartupAsDouble + 0.6; // confirm: advance Keepa's lines
+                    if (logSeenTalk && FreeField() && Time.realtimeSinceStartupAsDouble - t0 > 3) break;
+                }
+                yield return null;
+            }
+            log.Poll();
+            _lines.Add($"talk: started={logSeenTalk} back to free field with walker={(DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"))}");
+            yield return Shot("event-talk-end", scene: true);
+        }
+
+        private bool logSeenTalk;
+
+        private IEnumerator EventChest(GameHost host, EventLog log)
+        {
+            log.Mark("chest");
+            bool sawCtrlLoss = false, sawMsg = false, sawCut = false, sawScripted = false, sawWalkerDuringLoss = false;
+            if (!host.Game!.PickupTestTalk(16)) { _lines.Add($"chest: SKIPPED (request refused: {host.Game.LastError})"); Debug.Log("ffx selftest walk-model event: chest leg skipped: " + host.Game.LastError); yield break; }
+            Debug.Log($"ffx selftest walk-model event: chest worker 16 asked at update {host.View.Current?.Update}");
+            double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
+            while (Time.realtimeSinceStartupAsDouble - t0 < 30)
+            {
+                log.Poll();
+                var s = host.View.Current;
+                var l = Leader();
+                if (s != null)
+                {
+                    bool ctrl = SceneHold.PlayerControl(s.World);
+                    if (!ctrl) sawCtrlLoss = true;
+                    int msgs = 0; foreach (var m in s.Messages) if (m.State != 0) msgs++;
+                    if (msgs > 0) sawMsg = true;
+                    if (host.View.Cut) sawCut = true;
+                    if (l != null && WalkModel.MoveOf(l.Motion) == WalkModel.Move.None && l.Motion != 0) sawScripted = true;
+                    if (!ctrl && WalkModel.Status == WalkModel.StatusShown) sawWalkerDuringLoss = true;
+                    if (msgs > 0 && Time.realtimeSinceStartupAsDouble > nextTap && SelfTestInput.TapIfIdle(host, 0x1c))
+                        nextTap = Time.realtimeSinceStartupAsDouble + 0.6; // confirm (Enter): advance/dismiss the pickup window
+                    if (sawCtrlLoss && FreeField() && Time.realtimeSinceStartupAsDouble - t0 > 3) break;
+                }
+                yield return null;
+            }
+            string line = $"chest: controlLost={sawCtrlLoss} messages={sawMsg} cut={sawCut} scriptedMotion={sawScripted} walkerShownDuringLoss={sawWalkerDuringLoss} free={FreeField()} drawn={DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")}";
+            _lines.Add(line);
+            Debug.Log("ffx selftest walk-model event: " + line);
+            yield return Shot("event-chest-end", scene: true);
+            yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 10, 0.5);
+        }
+
+        private IEnumerator EventBattle(GameHost host, EventLog log, int[] bf)
+        {
+            log.Mark("battle");
+            if (!host.Game!.RequestBattle(bf[0], bf[1], bf[2])) { Finish(false, $"battle refused: {host.Game.LastError}"); yield break; }
+            Debug.Log($"ffx selftest walk-model event: battle {bf[0]},{bf[1]},{bf[2]} asked at update {host.View.Current?.Update}");
+            bool sawBattle = false, sawWalkerInBattle = false, tapped = false;
+            double t0 = Time.realtimeSinceStartupAsDouble, nextTap = 0;
+            while (Time.realtimeSinceStartupAsDouble - t0 < 90)
+            {
+                log.Poll();
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    if (s.World.Battle) { sawBattle = true; if (WalkModel.Status == WalkModel.StatusShown) sawWalkerInBattle = true; }
+                    // after the fight the results screens wait for confirm; tap whenever the field is not free
+                    // (the previous run's free=False: the taps fired, but a results/menu state kept the snapshot
+                    // unfree and a queued map jump was then refused with "cannot warp during a battle")
+                    if (!FreeField() && Time.realtimeSinceStartupAsDouble > nextTap && SelfTestInput.TapIfIdle(host, 0x1c))
+                    { nextTap = Time.realtimeSinceStartupAsDouble + 1.0; tapped = true; }
+                    if (sawBattle && !s.World.Battle && FreeField() && Time.realtimeSinceStartupAsDouble - t0 > 3) break;
+                }
+                yield return null;
+            }
+            string line = $"battle: sawBattle={sawBattle} walkerInBattle={sawWalkerInBattle} confirmTapped={tapped} free={FreeField()}";
+            _lines.Add(line);
+            Debug.Log("ffx selftest walk-model event: " + line);
+            if (!sawBattle) { Finish(false, line + ": the battle never started"); yield break; }
+            yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 15, 0.5);
+            _lines.Add($"battle return: drawn as walker after = {DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")} ({Describe()})");
+            yield return Shot("event-battle-return", scene: true);
+        }
+
+        private IEnumerator EventLook(GameHost host, EventLog log)
+        {
+            log.Mark("look");
+            bool wasClassic = LiveLook.Classic;
+            LiveLook.Set(!wasClassic, "selftest-walk-model-event");
+            Debug.Log($"ffx selftest walk-model event: look switched to {(LiveLook.Classic ? "Classic" : "Remastered")}");
+            yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 15, 0.5);
+            _lines.Add($"look switch: walker drawn in new look = {DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")} ({Describe()})");
+            yield return Shot("event-look", scene: true);
+            LiveLook.Set(wasClassic, "selftest-walk-model-event");
+            yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 15, 0.5);
+            _lines.Add($"look back: walker drawn = {DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")} ({Describe()})");
+        }
+
+        private IEnumerator EventRoom(GameHost host, EventLog log)
+        {
+            log.Mark("room");
+            // a still-settling battle/results state refuses the jump (last run: "cannot warp during a battle"):
+            // re-wait for a free field first, and fail soft — the room leg's failure must not discard the earlier
+            // legs' lines (Finish above carries _lines; a blocked room is harness state, logged, not a FAIL)
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            while (!FreeField() && Time.realtimeSinceStartupAsDouble - t0 < 30)
+            {
+                log.Poll();
+                if (Time.realtimeSinceStartupAsDouble - t0 > 1 && SelfTestInput.TapIfIdle(host, 0x1c)) { }
+                yield return null;
+            }
+            int from = host.View.Current!.World.Map;
+            yield return Jump(host);
+            if (!_waitOk)
+            {
+                string line = $"room {from} -> {_jumpMap}: JUMP BLOCKED (free={FreeField()})";
+                _lines.Add(line);
+                Debug.Log("ffx selftest walk-model event: " + line);
+                yield break;
+            }
+            yield return UntilLogged(log, () => host.View.Current is { } s && s.World.Map == _jumpMap && FreeField(), 120, 1);
+            _lines.Add($"room {from} -> {_jumpMap}: free={FreeField()}");
+            yield return UntilLogged(log, () => DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?"), 15, 0.5);
+            _lines.Add($"room return: walker drawn in {_jumpMap} = {DrawnAs(WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, LiveLook.Classic, false) ?? "?")} ({Describe()})");
+            yield return Shot($"event-room-{_jumpMap}", scene: true);
         }
 
         // ---- cost ----

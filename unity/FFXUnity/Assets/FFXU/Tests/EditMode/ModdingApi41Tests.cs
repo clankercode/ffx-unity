@@ -9,7 +9,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Modding;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.Arena;
 using NUnit.Framework;
 using UnityEngine.UIElements;
@@ -88,11 +90,15 @@ namespace FFXU.Tests
                 Names = new Dictionary<int, string> { [123] = "Ragora", [124] = "Killer Bee" },
             };
 
+            /// <summary>Every map the reader was asked for, in order (lane B535: the jump map, never the event map).</summary>
+            public readonly System.Collections.Generic.List<int> Asked = new System.Collections.Generic.List<int>();
+
             /// <summary>The level name the tracker passed to the last read (lane B506).</summary>
             public string LastLevel = "";
 
             public ArenaRegionRead Read(int map, string level, string gameDir, string modsDir, string language, bool keyedByJumpMap = false)
             {
+                Asked.Add(map);
                 LastLevel = level;
                 LastKeyed = keyedByJumpMap;
                 LastKey = map;
@@ -328,6 +334,96 @@ namespace FFXU.Tests
             Assert.That(state.ArenaRegionKnown, Is.False);
         }
 
+        // Lane B535: the census over the game's battle fields (btl.bin, read straight from the archive): every
+        // room with random encounters resolves, by its battle-map number, to its fiends' area. Numbers only.
+        [Test]
+        public void Api41RealShapedRoomsResolveToTheirArea()
+        {
+            int[] monsters = new int[139], areas = new int[139];
+            for (int i = 0; i < monsters.Length; i++) monsters[i] = 1000 + i;
+            void Fiend(int row, int monster, int area) { monsters[row] = monster; areas[row] = area; }
+            // Macalania Woods: rows 20..22 (area 8); the kino01 fiends (what mcfr04's event map 221 wrongly keys) at area 5
+            Fiend(20, 81, 8); Fiend(21, 87, 8); Fiend(22, 3, 8);
+            Fiend(30, 6, 5);
+            // Mi'ihen Highroad (area 4) and the Thunder Plains (area 9)
+            Fiend(40, 1, 4); Fiend(41, 17, 4);
+            Fiend(50, 209, 9); Fiend(51, 181, 9);
+
+            // mcfr00/mcfr01/mcfr02 (battle maps 310/311/312) and the mcfr04 room (jump map 312): one fiend list
+            int[] mcfr = { 3, 26, 33, 81, 87, 217 };
+            Assert.That(ArenaRegion.Resolve(mcfr, monsters, areas, out int area, out int[] rows), Is.True);
+            Assert.That(area, Is.EqualTo(8));
+            Assert.That(rows, Is.EqualTo(new[] { 20, 21, 22 }));
+            // the wrong key (kino01, battle map 221) gives a different area: the old bug, in numbers
+            Assert.That(ArenaRegion.Resolve(new[] { 6, 24, 44, 60, 79, 214 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(5));
+
+            // mihn00 (210), mihn07 (217), mihn08 (218); mihn04 (214) and mihn05 (215) add three more
+            Assert.That(ArenaRegion.Resolve(new[] { 1, 10, 35, 55, 78, 193 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(4));
+            Assert.That(ArenaRegion.Resolve(new[] { 1, 10, 17, 23, 35, 55, 59, 78, 193 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(4));
+
+            // kami00 (300); kami03 (303) adds 181
+            Assert.That(ArenaRegion.Resolve(new[] { 7, 25, 36, 61, 80, 209 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(9));
+            Assert.That(ArenaRegion.Resolve(new[] { 7, 25, 36, 61, 80, 181, 209 }, monsters, areas, out area, out _), Is.True);
+            Assert.That(area, Is.EqualTo(9));
+        }
+
+        /// <summary>Lane B535 census, through the tracker's own reads: for every battle field of the game, the reader
+        /// keyed by the field's battle-map number returns exactly the field's random-encounter monsters, and every
+        /// random field resolves to an area against a synthetic arena list. Skipped without the game folder.</summary>
+        [Test]
+        public void Api41EveryFieldResolvesByItsBattleMapWhenTheGameIsThere()
+        {
+            string? gameDir = Paths.Game;
+            if (string.IsNullOrEmpty(gameDir) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+                Assert.Ignore("FFX_GAME_DIR not available in this test environment");
+            string modsDir = Path.Combine(_dir, "mods");
+            string listJson = FfxGame.EditorFieldsList(gameDir!, modsDir, "en", -1);
+            // the fields list's rows as (id, battle map) pairs, scanned as numbers (the test assembly has no JSON lib)
+            var fields = new List<(int Id, int Map)>();
+            int at = listJson.IndexOf("\"rows\"", StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), "the game's fields list");
+            while (true)
+            {
+                int idAt = listJson.IndexOf("\"id\":", at, StringComparison.Ordinal);
+                if (idAt < 0) break;
+                idAt += 5;
+                int idEnd = idAt;
+                while (idEnd < listJson.Length && (char.IsDigit(listJson[idEnd]) || listJson[idEnd] == '-')) idEnd++;
+                int mapAt = listJson.IndexOf("\"map\":", idEnd, StringComparison.Ordinal);
+                Assert.That(mapAt, Is.GreaterThanOrEqualTo(0), "a field row's battle map");
+                mapAt += 6;
+                int mapEnd = mapAt;
+                while (mapEnd < listJson.Length && (char.IsDigit(listJson[mapEnd]) || listJson[mapEnd] == '-')) mapEnd++;
+                fields.Add((int.Parse(listJson.Substring(idAt, idEnd - idAt)), int.Parse(listJson.Substring(mapAt, mapEnd - mapAt))));
+                at = mapEnd;
+            }
+            Assert.That(fields.Count, Is.GreaterThan(0), "the game's battle fields");
+            var reader = new ArenaRegionReader();
+            int random = 0;
+            foreach (var (id, map) in fields)
+            {
+                var read = reader.Read(map, "", gameDir!, modsDir, "en", keyedByJumpMap: true);
+                Assert.That(read.Ok, Is.True, $"field {id} (battle map {map}) read");
+                int[] direct = ArenaRegion.FieldMonsters(FfxGame.EditorFieldGet(gameDir!, modsDir, "en", id));
+                Assert.That(read.Monsters, Is.EqualTo(direct), $"field {id} (battle map {map}) by its battle map");
+                if (direct.Length == 0) continue;
+                random++;
+                int[] arenaMonsters = new int[139], arenaAreas = new int[139];
+                for (int i = 0; i < arenaMonsters.Length; i++) { arenaMonsters[i] = 1000 + i; arenaAreas[i] = 2; }
+                for (int i = 0; i < direct.Length && i < arenaMonsters.Length; i++) { arenaMonsters[i] = direct[i]; arenaAreas[i] = 2; }
+                Assert.That(ArenaRegion.Resolve(direct, arenaMonsters, arenaAreas, out int area, out int[] areaRows), Is.True,
+                    $"field {id} (battle map {map}) resolves");
+                Assert.That(area, Is.EqualTo(2), $"field {id} (battle map {map}) area");
+                Assert.That(areaRows, Is.Not.Empty, $"field {id} (battle map {map}) rows");
+            }
+            Assert.That(random, Is.GreaterThan(0), "the game has rooms with random encounters");
+            TestContext.Out.WriteLine($"B535 census: {fields.Count} fields, {random} with random encounters, all resolve by battle map");
+        }
+
         [Test]
         public void Api41MapFieldsAreTheRowsOfOneMapNumber()
         {
@@ -414,7 +510,7 @@ namespace FFXU.Tests
             Assert.That(_services.Logs("old40"), Does.Contain("nil nil"), "a mod at API 40 has neither table");
             Assert.That(Own41("new41")[0], Is.EqualTo("true | 3 | 2 | 31=Ragora 3/10 | 40=Killer Bee 10/10 | m123,124 | false 3"),
                 "read-only: the area stays 3");
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(50), "50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(51), "51 B524 (auto-run-until); 50 is arena-helper (B506); 47 is save-editor-5 (B518); 46 is magic-urn-helper (B516); 43 is save-editor-3 (B499); 49 B400 (completionist); 48 B464 is in flight; 42 is jecht-sphere-ten (B485); 41 is mods-requests-2 (B473; 38 B483, 39 B484, 40 B487)");
             host.UnloadAll();
         }
 
