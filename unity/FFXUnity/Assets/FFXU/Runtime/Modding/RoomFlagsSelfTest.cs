@@ -32,6 +32,7 @@ namespace FFXU.Modding
 
         private string _folder = "", _bundled = "", _stores = "", _shotsDir = "";
         private bool _done;
+        private GameHost _host; // for a FAIL line: what its last read answered
         private uint _frameAtClick;
         private SelfTestInput _input;
         private Bounds? _gateOpen;
@@ -51,7 +52,7 @@ namespace FFXU.Modding
             test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "room-flags-shots")
                 : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
             try { test.Prepare(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            catch (Exception e)
             {
                 test.Finish(false, "preparing the room-flags copy: " + e.Message);
                 return;
@@ -79,11 +80,19 @@ namespace FFXU.Modding
 
         private void Start()
         {
+            // Lane B543: anything thrown before the steps run would end the check with no verdict line: a FAIL line then.
+            try { Begin(); }
+            catch (Exception e) { Finish(false, "the check did not start: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        private void Begin()
+        {
             if (_done) return;
             _input = new SelfTestInput("RoomFlags");
             var host = GameHost.Instance;
+            _host = host;
             if (host == null) { Finish(false, "no GameHost"); return; }
-            StartCoroutine(Run(host));
+            SelfTestSteps.Start(this, Run(host), GameSettings.Int("selftest-timeout", 300), detail => Finish(false, detail));
         }
 
         private IEnumerator Run(GameHost host)
@@ -405,6 +414,7 @@ namespace FFXU.Modding
         {
             if (_done) return;
             _done = true;
+            if (!ok) detail += SaveEditorRead.Why(_host);
             _input?.Dispose();
             Debug.Log($"ffx selftest room-flags: {(ok ? "PASS" : "FAIL")} ({detail})");
             SelfTestExit.Quit(ok ? 0 : 1);
