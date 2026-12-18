@@ -233,23 +233,32 @@ namespace FFXU.Tests
         /// <summary>
         /// The census of the class, read from the sources: every toast the host shows for a mod comes from one place,
         /// <c>ModHost.Toast(mod, row, error, whole)</c>, and every text it is given was cut by the host first; and the
-        /// mod runtime has one way into the pickup feed. A new call that goes past either fails here.
+        /// mod runtime has one way into the pickup feed (lane B544: <c>ModRuntime.Toast</c> hands its row to
+        /// <c>Ui.SayModToast</c>, which gives it to <c>ModStopToast.SayToast</c>: into the feed, or into the stop's own
+        /// box; each of the three is called from one place). A new call that goes past either fails here.
         /// </summary>
         [Test]
         public void EveryToastTheHostShowsForAModGoesThroughTheHostsCut()
         {
-            string folder = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Modding");
+            string runtime = Path.Combine(Application.dataPath, "FFXU", "Runtime");
+            string folder = Path.Combine(runtime, "Modding");
+            string sayFile = Path.Combine(runtime, "UI", "ModStopToast.cs"); // where a mod's row enters the feed (lane B544)
             const string helper = "private void Toast(Mod m, string row, bool error, string whole = null)";
             const string feedCall = "_services.Toast(";
+            const string sayToast = "internal static void SayToast(bool error, bool stopped, PickupFeed? feed, ModStopToast? box, bool rowTaken,";
+            const string inTheFeed = "feed?.Add(error ? (byte)10 : (byte)1, 0, 1, row";
             var call = new Regex(@"(?<![\w.])Toast\(m,\s*(?<first>\w+)", RegexOptions.CultureInvariant);
+            var row = new Regex(@"\b(?:feed|Pickups)\?\.Add\(", RegexOptions.CultureInvariant);
             var cutBy = new HashSet<string>(StringComparer.Ordinal) { "ModToast", "FitToast", "CheatRefusalToast", "CutTo" };
+            var links = new Dictionary<string, int> { { "SayToast(", 0 }, { "SayModToast(", 0 } }; // a declaration and one call each
             int shown = 0, calls = 0, rows = 0;
             var problems = new List<string>();
-            foreach (string file in Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories))
+            foreach (string file in Directory.GetFiles(runtime, "*.cs", SearchOption.AllDirectories))
             {
                 string src = File.ReadAllText(file);
                 string name = Path.GetFileName(file);
-                if (Path.GetDirectoryName(file) == folder && name.StartsWith("ModHost", StringComparison.Ordinal))
+                bool inModding = Path.GetDirectoryName(file) == folder;
+                if (inModding && name.StartsWith("ModHost", StringComparison.Ordinal))
                 {
                     int at = src.IndexOf(helper, StringComparison.Ordinal);
                     foreach (Match m in Regex.Matches(src, @"_services\.Toast\("))
@@ -264,18 +273,24 @@ namespace FFXU.Tests
                         calls++;
                     }
                 }
-                foreach (Match m in Regex.Matches(src, @"\b(?:feed|Pickups)\.Add\("))
+                foreach (string link in new[] { "SayToast(", "SayModToast(" })
+                    links[link] += Regex.Matches(src, @"\b" + Regex.Escape(link)).Count;
+                if (!inModding && file != sayFile) continue;
+                foreach (Match m in row.Matches(src))
                 {
                     rows++;
-                    if (name != "ModRuntime.cs" || src.IndexOf("public void Toast(string modId, string text, bool error)", StringComparison.Ordinal) < 0
-                        || !src.Substring(m.Index, Math.Min(64, src.Length - m.Index)).StartsWith("feed.Add(error ? (byte)10 : (byte)1, 0, 1, text", StringComparison.Ordinal))
-                        problems.Add($"{name}: a row of the pickup feed is added outside ModRuntime.Toast");
+                    if (file != sayFile || m.Index < src.IndexOf(sayToast, StringComparison.Ordinal)
+                        || !src.Substring(m.Index, Math.Min(inTheFeed.Length, src.Length - m.Index)).StartsWith(inTheFeed, StringComparison.Ordinal))
+                        problems.Add($"{name}: a row of the pickup feed is added outside ModStopToast.SayToast, the mod runtime's one way in");
                 }
             }
-            TestContext.Out.WriteLine($"{shown} place shows a toast, {calls} calls of it, {rows} way into the feed");
+            TestContext.Out.WriteLine($"{shown} place shows a toast, {calls} calls of it, {rows} way into the feed, "
+                + $"{links["SayToast("]} say it, {links["SayModToast("]} hand it on");
             Assert.That(shown, Is.EqualTo(1), "one place shows a toast: the helper");
             Assert.That(calls, Is.EqualTo(6), "a mod's own toast, a stopped mod, a refused clip, a refused cheat, and a cheat's two answers");
             Assert.That(rows, Is.EqualTo(1), "the mod runtime's one way into the pickup feed");
+            Assert.That(links["SayToast("], Is.EqualTo(2), "ModStopToast.SayToast is declared once and called from the Ui alone (lane B544)");
+            Assert.That(links["SayModToast("], Is.EqualTo(2), "Ui.SayModToast is declared once and called from the mod runtime alone (lane B544)");
             Assert.That(problems, Is.Empty);
         }
 
