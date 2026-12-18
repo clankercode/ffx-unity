@@ -1031,23 +1031,40 @@ namespace FFXU.Runtime.Looks.Foliage
             // off in every phase before it.
             bool wCrystal = foliage.CrystalOn;
             bool crystalPhase = !r12 && wCrystal && foliage.CrystalCount > 0;
+            int crystalAt = int.MaxValue;
             if (crystalPhase)
             {
                 var withCrystal = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
                 Array.Copy(phases, withCrystal, phases.Length);
                 withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
                 phases = withCrystal;
+                crystalAt = phases.Length - 1;
             }
             // Lane B548: a frozen-lake room (Macalania's lake look on its own ice and snow) measures the lake as one
             // more phase, the lake off in every phase before it.
             bool wLake = foliage.LakeOn;
             bool lakePhase = !r12 && wLake && foliage.LakeMaterials > 0;
+            int lakeAt = int.MaxValue;
             if (lakePhase)
             {
                 var withLake = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
                 Array.Copy(phases, withLake, phases.Length);
                 withLake[phases.Length] = ("+lake", true, false, false, true, true, true, true, true, true);
                 phases = withLake;
+                lakeAt = phases.Length - 1;
+            }
+            // Lane B550: a room with hero pieces measures them as the last phase, the pieces off in every phase before
+            // it, so +heroes minus the phase before is their own cost.
+            bool wHeroes = foliage.HeroesOn;
+            bool heroesPhase = !r12 && wHeroes && foliage.HeroCount > 0;
+            int heroesAt = int.MaxValue;
+            if (heroesPhase)
+            {
+                var withHeroes = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withHeroes, phases.Length);
+                withHeroes[phases.Length] = ("+heroes", true, false, false, true, true, true, true, true, true);
+                phases = withHeroes;
+                heroesAt = phases.Length - 1;
             }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
@@ -1065,8 +1082,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
-                    if (crystalPhase) foliage.CrystalOn = lakePhase ? k >= phases.Length - 2 : k == phases.Length - 1;
-                    if (lakePhase) foliage.LakeOn = k == phases.Length - 1;
+                    // each added layer stays on in every phase after its own
+                    if (crystalPhase) foliage.CrystalOn = k >= crystalAt;
+                    if (lakePhase) foliage.LakeOn = k >= lakeAt;
+                    if (heroesPhase) foliage.HeroesOn = k >= heroesAt;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1090,6 +1109,7 @@ namespace FFXU.Runtime.Looks.Foliage
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
             foliage.CrystalOn = wCrystal;
             foliage.LakeOn = wLake;
+            foliage.HeroesOn = wHeroes;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();
@@ -1099,9 +1119,9 @@ namespace FFXU.Runtime.Looks.Foliage
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
             _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}, path={10}m, joints={11}, vines={12}):",
+                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}, path={10}m, joints={11}, vines={12}, heroes={13}):",
                 seconds, Screen.width, Screen.height, foliage.Plants, foliage.Blades, foliage.CoverCount, foliage.MossMaterials, foliage.BushCount, foliage.UnderwaterCount, foliage.DetailCount,
-                foliage.PathMaterials, foliage.JointPlantCount, foliage.VineCount));
+                foliage.PathMaterials, foliage.JointPlantCount, foliage.VineCount, foliage.HeroCount));
             for (int k = 0; k < phases.Length; k++)
             {
                 gpuS[k].Sort(); mainWorkS[k].Sort(); renderS[k].Sort(); gapS[k].Sort();
