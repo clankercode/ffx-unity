@@ -1934,7 +1934,10 @@ namespace FFXU.Modding
             // over the game while the Ui has one, since a battle covers the pickup feed and its row is one line, cut.
             bool stopped = error && _host?.Find(modId) is { Running: false };
             string overGame = stopped && _host?.ToastWhole(modId) is { Length: > 0 } wholeLine ? wholeLine : text;
-            Ui.Instance?.SayModToast(error, stopped, text, overGame);
+            // lane B544 review: before the Ui exists (boot) a stop was said nowhere; hold it whole for its box
+            // (Ui.SayHeldStop at build), never the feed's cut row. A running mod's toast is not held.
+            if (Ui.Instance != null) Ui.Instance.SayModToast(error, stopped, text, overGame);
+            else if (stopped) ModStopToast.Hold(overGame, Time.realtimeSinceStartupAsDouble);
             if (stopped) Debug.Log($"ffxu mods: {modId} is stopped; said over the game: {overGame}");
             // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list, as it was said
             // before the pickup feed's one row cut it (lane B379: the note has the room)

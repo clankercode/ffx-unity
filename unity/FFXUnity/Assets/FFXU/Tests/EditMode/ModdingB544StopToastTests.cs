@@ -129,5 +129,51 @@ namespace FFXU.Tests
                 Assert.That(words.yMax, Is.LessThanOrEqualTo(box.yMax + 0.5f), "the last row ends in the box");
             }
         }
+
+        // Review: a stop before the game's Ui has its box (boot: mods load while the Ui is deferred) is held whole
+        // for the box, never the feed's cut row, and the box says it when built -- once, whole, fresh-timed. The
+        // latest stop wins while held, as the box replaces. A held line is taken once.
+        [Test]
+        public void B544ReviewAStopBeforeTheBoxExistsIsHeldWholeForIt()
+        {
+            const string whole = "Boot Mod took too long and was stopped; see Mods › Logs";
+            Assert.That(ModStopToast.TakePending(), Is.EqualTo(""), "nothing held at the start");
+            ModStopToast.Hold(whole, 50.0);
+            Assert.That(ModStopToast.Pending, Is.EqualTo(whole), "the stop is held whole for the box");
+            Assert.That(ModStopToast.PendingAt, Is.EqualTo(50.0));
+            ModStopToast.Hold("Later Mod stopped: x", 51.0);
+            Assert.That(ModStopToast.Pending, Is.EqualTo("Later Mod stopped: x"), "the latest stop wins while held");
+
+            var toast = new ModStopToast(new VisualElement());
+            ModStopToast.Hold(whole, 52.0);
+            string held = ModStopToast.TakePending();
+            toast.Show(held, rowTaken: false, now: 60.0);
+            Assert.That(toast.Shown, Is.True, "the built box says the held stop");
+            Assert.That(toast.Text, Is.EqualTo(whole), "whole, the mod named first");
+            Assert.That(toast.Until, Is.EqualTo(66.0), "a fresh six seconds from when it is said");
+            Assert.That(ModStopToast.TakePending(), Is.EqualTo(""), "taken once: never said twice");
+        }
+
+        // Review: two stops at once, and the same mod stopping again inside the window: one notice each time, the
+        // box replaces and re-times, and the feed never gains a row beside it (SayToast with a box). The next
+        // stop names its own mod -- the first stop's line is gone, never queued behind it.
+        [Test]
+        public void B544ReviewTwoStopsAtOnceAreOneNoticeEach()
+        {
+            using (var panel = new ToastPanel())
+            {
+                var feed = new PickupFeed(panel.Root);
+                var toast = new ModStopToast(panel.Root);
+                ModStopToast.SayToast(true, true, feed, toast, false, "A cut…", "Mod A took too long and was stopped; see Mods › Logs", 100.0);
+                ModStopToast.SayToast(true, true, feed, toast, false, "B cut…", "Mod B took too long and was stopped; see Mods › Logs", 100.5);
+                Assert.That(feed.Count, Is.EqualTo(0), "no feed row for either stop");
+                Assert.That(toast.Text, Does.Contain("Mod B took too long"), "the second stop replaces the first, naming its mod");
+                Assert.That(toast.Until, Is.EqualTo(106.5), "and re-times");
+                // the same mod again a few seconds later: one notice, fresh time, still no feed row
+                ModStopToast.SayToast(true, true, feed, toast, false, "B cut…", "Mod B took too long and was stopped; see Mods › Logs", 103.0);
+                Assert.That(feed.Count, Is.EqualTo(0));
+                Assert.That(toast.Until, Is.EqualTo(109.0));
+            }
+        }
     }
 }

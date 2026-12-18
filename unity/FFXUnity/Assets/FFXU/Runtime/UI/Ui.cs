@@ -128,10 +128,24 @@ namespace FFXU.Runtime.UI
         internal ModStopToast ModStopToast => _modStopToast;
 
         /// <summary>Lane B544: a mod's toast, said once where it belongs (<see cref="ModStopToast.SayToast"/>): a running
-        /// mod's own is the pickup feed's row; the host's toast for a mod it stopped is its own box over the game.</summary>
-        internal void SayModToast(bool error, bool stopped, string row, string whole) =>
+        /// mod's own is the pickup feed's row; the host's toast for a mod it stopped is its own box over the game.
+        /// Review: a stop said before this Ui's box exists (boot) is held whole for the box, never the feed's cut
+        /// row (<see cref="ModStopToast.Hold"/>); the box says it when built (<see cref="SayHeldStop"/>).</summary>
+        internal void SayModToast(bool error, bool stopped, string row, string whole)
+        {
+            if (stopped && _modStopToast == null) { ModStopToast.Hold(whole, Time.realtimeSinceStartupAsDouble); return; }
             ModStopToast.SayToast(error, stopped, Pickups, _modStopToast, FreeCamRowTaken(), row, whole,
                 Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Says a stop held from before the box existed (lane B544 review): whole, for
+        /// <see cref="ModStopToast.DurationSeconds"/> from now. The Awake calls it as the box is built.</summary>
+        internal void SayHeldStop()
+        {
+            string held = ModStopToast.TakePending();
+            if (held.Length == 0 || _modStopToast == null) return;
+            _modStopToast.Show(held, FreeCamRowTaken(), Time.realtimeSinceStartupAsDouble);
+        }
 
         private bool FreeCamRowTaken() =>
             _freeCamToast != null && _freeCamToast.Shown != FFXU.Runtime.Cameras.CameraModes.ToastNone;
@@ -391,6 +405,7 @@ namespace FFXU.Runtime.UI
             _lookToast = new LookToast(_noticeLayer);
             _freeCamToast = new FreeCamToast(_noticeLayer); // lane B497: under the look toast, while it holds
             _modStopToast = new ModStopToast(_noticeLayer); // lane B544: a stopped mod is news; nothing covers this
+            SayHeldStop(); // lane B544 review: a stop from before this box existed is said now, whole
             _introSkipHint = new IntroSkipHintView(root);
             if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
