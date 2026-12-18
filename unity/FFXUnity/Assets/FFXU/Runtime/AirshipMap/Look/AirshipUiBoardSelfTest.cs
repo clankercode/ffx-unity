@@ -165,12 +165,17 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (keyFirst > 0) { var p0 = picks[keyFirst]; picks.RemoveAt(keyFirst); picks.Insert(0, p0); }
             int pointerFirst = picks.FindIndex(p => p.place >= 0);
             if (pointerFirst > 1) { var p1 = picks[pointerFirst]; picks.RemoveAt(pointerFirst); picks.Insert(1, p1); }
+            // the last pointer pick always goes on its row in the list, so a click on a row is tested in every run, not
+            // only when the camera happens to leave a mark under a panel (board5: every mark was in the open)
+            int firstPointer = picks.FindIndex(p => p.place >= 0), rowPick = picks.FindLastIndex(p => p.place >= 0);
+            if (rowPick == firstPointer) rowPick = -1;
 
-            int asked = 0, lockedSeen = 0, markPicks = 0, listPicks = 0;
+            int asked = 0, lockedSeen = 0, markPicks = 0, listPicks = 0, pickNo = -1;
             bool shotAsk = false, shotChosen = false;
             var first = Read();
             foreach (var (row, place) in picks)
             {
+                pickNo++;
                 if (flow.Phase != BoardPhase.Board || !ours.IsOpen)
                 {
                     yield return OpenBoard(host, ours, flow, "before row " + row);
@@ -195,30 +200,44 @@ namespace FFXU.Runtime.AirshipMapLooks
                     yield return Pause(AirshipUiScreen.LabelSwap + 0.1);
                     if (!s.LabelsClear(out string why)) { Finish(false, $"before {name}: {why}"); yield break; }
                     var aim = new Vector2(3f, 2f);
-                    bool onMark = s.MarkClear(place) && s.RowAt(s.MarkAt(place) + aim) == row;
-                    if (!onMark)
-                    {
-                        for (int guard = 0; guard < 64 && (row < s.Cursor.Top || row >= s.Cursor.Top + s.Cursor.Visible); guard++)
-                        {
-                            s.Wheel(row < s.Cursor.Top ? -1 : 1);
-                            yield return Pause(KeyGap);
-                        }
-                        yield return Pause(0.3); // the list's scroll eases
-                    }
+                    bool onMark = false;
                     Vector2 Target() => onMark ? s.MarkAt(place) + aim : s.RowCentre(row) + new Vector2(-60f, 1f);
-                    Vector2 from = Target() + (onMark ? new Vector2(260f, -150f) : new Vector2(320f, 90f));
-                    for (int f = 0; f <= 30; f++)
+                    string where = "";
+                    Vector2 at = default;
+                    int under = -1;
+                    // Two tries at most: a mark at a panel's edge can still be carried under it by the camera's last ease
+                    // while the pointer comes in (board4: Sanubia Sands at x 476, the readout's list cover ends at 468 + the
+                    // diamond's pad). The mark then fades and takes no click, so the player picks it on its row instead.
+                    for (int attempt = 0; attempt < 2; attempt++)
                     {
-                        float t = f / 30f, e = 1f - (1f - t) * (1f - t) * (1f - t);
-                        s.PointerMove(Vector2.Lerp(from, Target(), e));
-                        yield return null;
+                        onMark = attempt == 0 && pickNo != rowPick && s.MarkClear(place) && s.RowAt(s.MarkAt(place) + aim) == row;
+                        if (!onMark)
+                        {
+                            for (int guard = 0; guard < 64 && (row < s.Cursor.Top || row >= s.Cursor.Top + s.Cursor.Visible); guard++)
+                            {
+                                s.Wheel(row < s.Cursor.Top ? -1 : 1);
+                                yield return Pause(KeyGap);
+                            }
+                            yield return Pause(0.3); // the list's scroll eases
+                        }
+                        Vector2 from = Target() + (onMark ? new Vector2(260f, -150f) : new Vector2(320f, 90f));
+                        for (int f = 0; f <= 30; f++)
+                        {
+                            float t = f / 30f, e = 1f - (1f - t) * (1f - t) * (1f - t);
+                            s.PointerMove(Vector2.Lerp(from, Target(), e));
+                            yield return null;
+                        }
+                        double hold = Now + 0.3;
+                        while (Now < hold) { s.PointerMove(Target()); yield return null; }
+                        where = onMark ? "mark" : "row in the list";
+                        at = Target();
+                        under = s.RowAt(at);
+                        if (under == row || !onMark) break;
+                        Say(string.Format(CultureInfo.InvariantCulture,
+                            "{0}: {1}'s mark went under a panel on the way in (at {2:F0},{3:F0}); picked on its row instead",
+                            take, name, at.x, at.y));
                     }
-                    double hold = Now + 0.3;
-                    while (Now < hold) { s.PointerMove(Target()); yield return null; }
-                    string where = onMark ? "mark" : "row in the list";
                     if (s.Cursor.Index != row) { Finish(false, $"the pointer on {name}'s {where} left the cursor on row {s.Cursor.Index}, not {row}"); yield break; }
-                    Vector2 at = Target();
-                    int under = s.RowAt(at);
                     s.Click(at);
                     yield return Pause(0.45);
                     if (s.Cursor.Chosen != row)
@@ -256,14 +275,23 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
                 if (flow.TargetDest != dest) { Finish(false, $"the board drives to destination {flow.TargetDest}, the pick was {dest}"); yield break; }
 
-                // the drive: the screen holds still on the pick (a step does nothing), and the game asks about that row
+                // the drive: the screen holds still on the pick (a step does nothing), and the game asks about that row.
+                // The row Confirm went in on is the list's read up to the frame the board confirms (the first frame seen
+                // in GameAsks: the board ticks before this test in the same frame). After Confirm the script readies its
+                // question on the same cursor variables, and for a frame or two before the question shows the read is row
+                // 0 of the list's length (board4: "destination 16" after a confirm on row 5), so later reads say nothing.
                 double limit = Now + NavMapBoardFlow.DriveBoundSeconds(first.LastRow) + NavMapBoardFlow.AskWaitSeconds + 3.0;
                 NavMapRead listRead = Read();
-                bool lockChecked = false;
+                bool lockChecked = false, confirmSeen = false;
                 while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
                        && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
                 {
                     yield return null;
+                    if (!confirmSeen && (flow.Phase == BoardPhase.Driving || flow.Phase == BoardPhase.GameAsks))
+                    {
+                        if (Read() is { Active: true } r && r.LastRow == first.LastRow) listRead = r;
+                        confirmSeen = flow.Phase == BoardPhase.GameAsks;
+                    }
                     if (!lockChecked && flow.Phase == BoardPhase.Driving && ours.IsOpen)
                     {
                         lockChecked = true;
@@ -272,7 +300,6 @@ namespace FFXU.Runtime.AirshipMapLooks
                         if (s.Cursor.Index != row || s.Cursor.Chosen != row) { Finish(false, "a key step moved the pick while the board drove"); yield break; }
                         lockedSeen++;
                     }
-                    if (!Facts().AskShown && Read() is { Active: true } r && r.LastRow == first.LastRow) listRead = r;
                 }
                 if (!(flow.Phase == BoardPhase.GameAsks && Facts().AskShown))
                 {
@@ -338,24 +365,27 @@ namespace FFXU.Runtime.AirshipMapLooks
             yield return Pause(0.5);
             yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-left-{_size}.png");
 
+            if (rowPick >= 0 && listPicks == 0) { Finish(false, "no pointer pick went on a row in the list"); yield break; }
             Finish(true, $"{take}: rows = the game's list ({ids.Count}); {asked} of {picks.Count} picks brought the game's own cursor "
                 + $"to their destination (each asked, each answered No; held still while driven {lockedSeen}x; pointer picks {markPicks} on map marks, "
                 + $"{listPicks} on list rows); Back un-chose, then left the list");
         }
 
-        /// <summary>Waits (at most 4 s) until place <paramref name="place"/>'s mark has moved under half a panel unit
-        /// for 12 frames running: the game's camera has finished easing.</summary>
+        /// <summary>Waits (at most 6 s) until place <paramref name="place"/>'s mark has stayed within half a panel unit of
+        /// one spot for 20 frames running: the game's camera has finished easing. The drift is measured from that spot,
+        /// not frame to frame: the ease's slow tail moves under half a unit a frame and still carried a mark several units
+        /// (board4, readout).</summary>
         private static IEnumerator MarkSettles(AirshipUiScreen s, int place)
         {
-            double until = Now + 4.0;
-            Vector2 was = s.MarkAt(place);
+            double until = Now + 6.0;
+            Vector2 anchor = s.MarkAt(place);
             int still = 0;
-            while (still < 12 && Now < until)
+            while (still < 20 && Now < until)
             {
                 yield return null;
                 Vector2 at = s.MarkAt(place);
-                still = (at - was).sqrMagnitude < 0.25f ? still + 1 : 0;
-                was = at;
+                if ((at - anchor).sqrMagnitude < 0.25f) still++;
+                else { still = 0; anchor = at; }
             }
         }
 
