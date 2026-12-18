@@ -740,7 +740,7 @@ namespace FFXU.Tests
             host.Fire(ModEvent.CapturesChanged);
             host.ClickCard(win, 1, 2); // picking the same card again folds the list away
             win = ArenaWindow(mod, "arena");
-            Assert.That(win.Items.Count, Is.EqualTo(2), "folded: the tabs and the cards");
+            Assert.That(win.Count, Is.EqualTo(2), "folded: the tabs and the cards (Count is the live length)");
             cards = win.Items[1];
             foreach (var card in cards.Cards) Assert.That(card.Sub, Is.Empty, card.Title);
             Assert.That(cards.MaxHeight, Is.EqualTo(90), "no taller rows: the old cap");
