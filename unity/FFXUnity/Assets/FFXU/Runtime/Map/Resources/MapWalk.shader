@@ -52,7 +52,7 @@ Shader "Hidden/FFXU/Map/Walk"
             float4 Frag(Varyings i) : SV_Target
             {
                 #ifdef FFXU_MAP_FOG
-                float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
+                float fogVis = MapFogVisibility(MapFogRevealSoft(i.world.xz));
                 if (fogVis < .01) discard;
                 #endif
                 float4 c = _Colour;
