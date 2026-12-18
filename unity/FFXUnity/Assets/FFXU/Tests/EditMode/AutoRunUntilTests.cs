@@ -808,8 +808,9 @@ ffxu.loop.stop()
         [Test]
         public void ResultsRuleCoversEveryBattleTailAndOnlyThose()
         {
-            // The one rule every reader shares (SceneHold.BattleResultsOpen): the game's results screen is
-            // open and it is not the gear exchange.
+            // The one rule every reader shares (SceneHold.BattleResultsOpen): the game's results screen is open and a
+            // battle is behind it. By what it carries first (BattleEndView.IsBattleResults, lane B461).
+            SceneHold.Clear();
             var won = new BattleEnd { Open = true, State = 0x1a, GilWon = 120 };
             won.Items.Add(new ItemStack { Id = 0x2000, Count = 1 });
             Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(won)), Is.True, "a won battle's results");
@@ -818,16 +819,37 @@ ffxu.loop.stop()
             for (short c = 0; c < 3; c++) flee.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
             Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(flee)), Is.True, "a flee's results carry the party's rows");
 
-            var nothing = new BattleEnd { Open = true, State = 0x13 };
-            Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(nothing)), Is.True,
-                "a results page that carries nothing (a boss that gives nothing, B461) is still a battle's tail, not a menu");
-
             var chest = new BattleEnd { Open = true, State = 0x20, GearFull = true };
             Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(chest)), Is.False, "a chest's gear exchange: no battle behind it");
             var bitOff = new BattleEnd { Open = true, State = 0x1a, GilWon = 120 };
             Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(bitOff, 0)), Is.False, "the screen's menu bit is off: the game's screen is not up");
             var shut = new BattleEnd { State = 0x1a, GilWon = 120 };
             Assert.That(SceneHold.BattleResultsOpen(ResultsScreen(shut)), Is.False, "the screen is closed");
+
+            // And by the battle behind it: a battle no party member took a turn in, or one that gives nothing at all,
+            // carries none of the three (lane B461), and the snapshot has no other word for a chest. The lane's rule
+            // read such a page as a menu: a won battle ended the run as "cutscene".
+            var nothing = new BattleEnd { Open = true, State = 0x13 };
+            uint gap = SceneHold.BattleTailUpdates;
+            var battle = new Snapshot { Update = 10 };
+            battle.World.Battle = true;
+            battle.World.Level = "/btlmap/btl_123/";
+            SceneHold.Tick(battle, 0);
+            var tail = ResultsScreen(nothing);
+            tail.Update = 20;
+            tail.World.Level = "/btlmap/btl_123/";
+            Assert.That(SceneHold.BattleResultsOpen(tail), Is.True, "a results page that carries nothing is still a battle's tail");
+
+            tail.Update = 20 + gap + 50; // the page is still up, waited for: past the gap from the battle itself
+            SceneHold.Tick(tail, 0);
+            Assert.That(SceneHold.BattleResultsOpen(tail), Is.True, "a page waited for stays that battle's tail");
+
+            // The memory is bounded: a screen that opens more than the gap after the battle, or the screen, was last
+            // seen is judged by what it carries. A chest's exchange then is no battle's results.
+            var onField = ResultsScreen(chest);
+            onField.Update = tail.Update + gap + 1;
+            Assert.That(SceneHold.BattleResultsOpen(onField), Is.False, "a chest's gear exchange on the field, long after");
+            SceneHold.Clear();
         }
 
         [Test]

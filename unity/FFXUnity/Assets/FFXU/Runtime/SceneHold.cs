@@ -76,28 +76,60 @@ namespace FFXU.Runtime
         internal const uint BattleResultsMask = 0x20000;
 
         /// <summary>The game's battle results screen is up (<c>TkBtlEndCtrl</c> runs: its menu bit is in the main
-        /// mask), whatever it carries: a battle's results, a battle's empty results (most flees), a chest's gear
-        /// exchange. Review seam (lane B553): the first half of <see cref="BattleResultsOpen"/>.</summary>
+        /// mask), whatever it carries: a battle's results, a battle's empty results (most flees), the equipment
+        /// exchange (a battle's spoils that do not fit, or a chest's gear). The field loop's driver stands still
+        /// for all of it.</summary>
         internal static bool ResultsScreenOpen(Snapshot s) =>
             s.Menus.BattleEnd.Open && (s.Menus.MainMask & BattleResultsMask) != 0;
 
-        /// <summary>Lane B553: the battle results page is up, by the one rule every reader shares — the game's
-        /// results screen is open (<see cref="BattleResultsMask"/>) in battle results form
-        /// (<c>BattleEndView.IsBattleResults</c>: party rows, gil won or spoils). Its pages are message windows,
-        /// so a results page also sets "messages up", but it is a battle's tail, not a scripted scene: the auto-run
-        /// pauses through it (like the battle) instead of ending, whatever the results-skip setting (skipped
-        /// results still pass through the page; unskipped results wait for the player's Confirm).</summary>
+        /// <summary>
+        /// The battle results screen is up and a battle is behind it: the one rule every reader shares (the host's
+        /// <c>ModState.Results</c>, the field loop's host, its driver and its self-test). The snapshot alone tells a
+        /// battle's results from a chest's gear exchange only by what they carry (<c>BattleEndView.IsBattleResults</c>:
+        /// party rows, gil won, spoils), and a battle no party member took a turn in, or one that gives nothing at
+        /// all, carries none of the three (lane B461: the game's own word for a chest is not in the snapshot). So the
+        /// rule also remembers the battle: <see cref="Tick"/> saw the battle flag, or this screen, within
+        /// <see cref="BattleTailUpdates"/>. A screen like that is a battle's tail whatever it carries.
+        ///
+        /// A battle's tail, the equipment exchange a battle's spoils open included, pauses the auto-run (like the
+        /// battle) instead of ending it, whatever the results-skip setting (skipped results still pass through the
+        /// page; unskipped results wait for the player's Confirm). Its pages are message windows, so they also set
+        /// "messages up". A chest's exchange has no battle behind it and carries nothing: it is no battle's tail,
+        /// and the screen's menu bit makes it a menu (lane B553 review: the lane's rule read a page that carries
+        /// nothing as one, and a won battle ended the run as "cutscene").
+        /// </summary>
         internal static bool BattleResultsOpen(Snapshot s) =>
-            ResultsScreenOpen(s) && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
+            ResultsScreenOpen(s) && (BattleTail(s.Update) || UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd));
+
+        /// <summary>
+        /// How long after the battle flag, or the results screen, was last seen a results screen still counts as that
+        /// battle's tail, in game updates (~30 s at 30 a second): the return to the field after an escape takes
+        /// seconds, and no battle shows results later than that. Past it a screen is judged by what it carries alone.
+        /// </summary>
+        internal const uint BattleTailUpdates = 900;
+        private const uint Never = uint.MaxValue;
+
+        /// <summary>The update <see cref="Tick"/> last saw the battle flag or the results screen on (<see cref="Never"/>
+        /// before any, and after <see cref="Clear"/>).</summary>
+        private static uint _tailLast = Never;
+
+        /// <summary>Whether the results screen of this update is a battle's tail by the battle remembered (see
+        /// <see cref="BattleResultsOpen"/>).</summary>
+        private static bool BattleTail(uint update) => _tailLast != Never && update - _tailLast <= BattleTailUpdates;
+
+        /// <summary>A field room's level ("/map/..."): the only levels the field loop's room tracking, walk meshes
+        /// and steering are for (a battle map is not one).</summary>
+        internal static bool FieldRoom(string level) => level.StartsWith("/map/", StringComparison.Ordinal);
 
         /// <summary>
         /// Lane B553 review: whether the field loop driver may steer this frame (FieldLoopDriver.LateUpdate). The
-        /// player has the control (the game's flag, outside a scene hold), the level is a field room (the battle
-        /// map of a battle's tail is not), nothing is in flight (a battle, the battle results page, a pause, a
-        /// map change, a scene load) and no message window is up. The results page is a battle's tail, so the
-        /// driver stands still through it as through the battle: with results-skip off the player presses Confirm
-        /// there, and a driver that steered read that press as "player took over" and ended the run (its stick
-        /// would also have reached a gear exchange's list).
+        /// player has the control (the game's flag, outside a scene hold), the level is a field room, nothing is in
+        /// flight (a battle, the battle results screen in any of its forms (<see cref="ResultsScreenOpen"/>), a
+        /// pause, a map change, a scene load) and no message window is up. The results page is a battle's tail, so
+        /// the driver stands still through it as through the battle: with results-skip off the player presses
+        /// Confirm there, and a driver that steered read that press as "player took over" and ended the run (its
+        /// stick would also have reached a gear exchange's list). The battle map of a battle's tail (the flag is
+        /// off, the field is not back yet) is not a field room.
         /// </summary>
         internal static bool LoopMaySteer(bool playerControl, bool battle, bool results, bool paused, bool mapChange,
             bool sceneLoading, int messages, bool fieldRoom) =>
@@ -118,8 +150,7 @@ namespace FFXU.Runtime
         internal static bool RoomAdvance(string level, int map, ref string lastLevel, ref int lastMap,
             bool battle, bool mapChange, bool mapLoading)
         {
-            bool frozen = battle || mapChange || mapLoading
-                || !level.StartsWith("/map/", StringComparison.Ordinal);
+            bool frozen = battle || mapChange || mapLoading || !FieldRoom(level);
             if (frozen) return false;
             bool changed = level != lastLevel || map != lastMap;
             lastLevel = level;
@@ -132,6 +163,9 @@ namespace FFXU.Runtime
         {
             if (s == null) { Clear(); return; }
             var w = s.World;
+            // Lane B553 review: the battle behind the results screen (BattleResultsOpen). The flag says so while it
+            // is on, and so does the screen while it is up (a page waited for stays that battle's tail).
+            if (w.Battle || ResultsScreenOpen(s)) _tailLast = s.Update;
             if (w.Map != _map || !string.Equals(w.Level, _level, StringComparison.Ordinal))
             {
                 _map = w.Map;
@@ -186,6 +220,7 @@ namespace FFXU.Runtime
             _told = false;
             _drawnRun = 0;
             Holds = false;
+            _tailLast = Never;
         }
     }
 }
