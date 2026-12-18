@@ -22,8 +22,9 @@ fn run_json(
     .unwrap_or(-1)
 }
 
-/// `{"title", "labels": [{"text_idx", "name", "rosters"}...]}` in keeper
-/// order; see `crate::arena_names::arena_help`.
+/// `{"title", "labels": [{"text_idx", "name", "rosters"}...], "areas": [{"area",
+/// "name"}...]}`: the labels in keeper order, and (lane B537) the game's own name of every Area
+/// Conquest area no keeper page lists; see `crate::arena_names::arena_help`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_editor_arena_help(
     game_dir: *const c_char,
