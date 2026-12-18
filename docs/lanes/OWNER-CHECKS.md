@@ -3525,6 +3525,13 @@ right) are whole, with no ragged cut-out edges and no missing fragments, from th
 glance at a few other field and battle effects (fires, ground glows, spell cards): nothing should show through a wall
 or a character standing in front of it.
 
+### 504. B548 macalania-lake: deep ice, wind and snow on Lake Macalania
+Build: the first build with B548. On Lake Macalania (maca00, maca02-05) in Remastered at your usual size: the lake's
+ice shows cracks you can see down into, near floor height and on level ice only (shore ice keeps its own look); snow
+blows low across the ice in gusts with a light haze; the snow sparkles and has a soft cold sheen. The old crystal
+pieces are gone from the lake rooms (the forest keeps its own). Classic should look as before. If you prefer the old
+look, `--crystal-look=current` brings it back; say which you want.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,

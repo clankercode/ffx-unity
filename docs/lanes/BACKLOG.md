@@ -16,6 +16,21 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B548 macalania-lake: LANDED 3f2a004ba (lane a2722ad60)
+The owner's L3 pick from B532 built in the engine for Lake Macalania (maca00, maca02-05): deep ice with cracks seen
+down into the lake, by material class, near floor height and on level ice only; low wind streams with a haze in gusts;
+snow sparkle, cold lift and a detail normal. No crystal pieces in the lake rooms (the forest keeps B549's);
+`--crystal-look=current` gives the old look. Census: crack cover maca00 37.3 -> 27.8%, maca02 53.7 -> 52.0%, shore ice
+kept 59-98%. Cost: GPU +2.16 ms (maca00) / +2.49 ms (maca02) at 1861x1024 on x-left; main +0.43-0.48 ms is GPU-bound
+frame gap, not CPU work. Opus xhigh lane, Opus high review: land with follow-ups, 1 fix (premultiplied wind sheets,
+59fa6ff82, with a test). Filter 277/277, sweep 7 15 27 3/3, Classic 0.024/255. Landed by hand (the review lived under
+`.scratch/macalania-lake/`, which land-batch.sh skipped; land-queue.sh now logs SKIP lines); batch 227 POSTLAND OK
+(293/293). Owner check 504. Gallery: ffxu/macalania-lake/. Follow-ups (LEFTOVERS.md): (a) **GPU cuts lane**: a local
+keyword so only deep-ice copies compile the crack block, skip `LakeCurtain` beyond depth 700, fewer `LakeWarp` octaves
+far off, bake the warp/crack field per room; (b) the stencil-128/SRP batching gap shared with moss, path and foliage;
+(c) `mcyt*` and Gagazet not covered (no region set / other set); (d) `FFXU/Flora/LakeMap` compiles 1024 variants, as
+the other flora map shaders do: a shared trimmed keyword set would shorten builds; (e) wind clip only 960x540.
+
 ## B557 wallclock-tests: LANDED 083bea56f (lane 469b13e94)
 The four wall-clock speed asserts that kept failing releases under load (B523 worst turn and review turn, flora wrong
 places, HUD anim avoidance) now measure a ratio against a load-free reference taken in the same run (`LoadFreeTiming`),
