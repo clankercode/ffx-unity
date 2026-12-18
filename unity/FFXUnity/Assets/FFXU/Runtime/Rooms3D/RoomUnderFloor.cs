@@ -95,6 +95,33 @@ namespace FFXU.Runtime.Rooms3D
             if (renderer != null) renderer.EnqueuePass(_pass);
         }
 
+        /// <summary>Reads the active colour target's size (the render graph's descriptor in a player, a stand-in in tests).</summary>
+        internal interface IColourSize { Vector2Int Read(); }
+
+        /// <summary>
+        /// Size of the private depth target. The pass is queued on every camera, and a camera drawing straight to the
+        /// back buffer (no intermediate target: the airship map's stage camera, lane B463a) has a colour handle with no
+        /// descriptor: reading it throws inside the render graph, and URP drops that camera's whole frame (985 exceptions
+        /// in one live run, no stage drawn). Such a camera is sized from its own target, and its colour is never read.
+        /// </summary>
+        internal static Vector2Int TargetSize<T>(bool backBuffer, T colour, Vector2Int camera) where T : struct, IColourSize
+        {
+            Vector2Int s = backBuffer ? camera : colour.Read();
+            return new Vector2Int(Mathf.Max(1, s.x), Mathf.Max(1, s.y));
+        }
+
+        private readonly struct GraphColourSize : IColourSize
+        {
+            private readonly RenderGraph _graph;
+            private readonly TextureHandle _colour;
+            public GraphColourSize(RenderGraph graph, TextureHandle colour) { _graph = graph; _colour = colour; }
+            public Vector2Int Read()
+            {
+                var d = _graph.GetTextureDesc(_colour);
+                return new Vector2Int(d.width, d.height);
+            }
+        }
+
         private sealed class Data
         {
             public Mesh? Mesh;
@@ -111,10 +138,13 @@ namespace FFXU.Runtime.Rooms3D
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 var resources = frameData.Get<UniversalResourceData>();
-                var cam = frameData.Get<UniversalCameraData>().camera;
+                var camData = frameData.Get<UniversalCameraData>();
+                var cam = camData.camera;
                 if (!resources.activeColorTexture.IsValid() || _material == null || _clear == null) return;
-                var colour = graph.GetTextureDesc(resources.activeColorTexture);
-                var desc = new TextureDesc(colour.width, colour.height)
+                var size = TargetSize(resources.isActiveTargetBackBuffer,
+                    new GraphColourSize(graph, resources.activeColorTexture),
+                    new Vector2Int(camData.cameraTargetDescriptor.width, camData.cameraTargetDescriptor.height));
+                var desc = new TextureDesc(size.x, size.y)
                 {
                     colorFormat = GraphicsFormat.R32_SFloat,
                     name = "FFXU under-floor depth",
