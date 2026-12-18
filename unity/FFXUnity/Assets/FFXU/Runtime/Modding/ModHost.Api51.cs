@@ -129,7 +129,11 @@ namespace FFXU.Modding
                 // A battle pauses the run (the driver keeps the ring), so it must not arm the
                 // end either; any other loss of control ends it, after the grace below.
                 if (s.Battle) { _loopNoControlUpdates = 0; return; }
-                if (++_loopNoControlUpdates > 30) { EndLoop("no player control"); DrainLoopEvent(); }
+                if (++_loopNoControlUpdates > 30)
+                {
+                    UnityEngine.Debug.Log($"ffx auto-run: ending (no player control) control={s.Control} leader={s.HasLeader} battle={s.Battle} menu={s.Menu} movie={s.Movie} paused={s.Paused} map={s.Map} level={s.Level}");
+                    EndLoop("no player control"); DrainLoopEvent();
+                }
                 return;
             }
             _loopNoControlUpdates = 0;
