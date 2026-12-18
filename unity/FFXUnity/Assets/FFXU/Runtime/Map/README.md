@@ -110,6 +110,15 @@ even when FFXU's minimap is hidden.
   veil: ink fades out with the mist standing in front, and `MapWalk`'s floor/rim/gates are discarded where the fog
   volume stands in front of them, so nothing ghosts through a wall. Both looks share the volume (Classic crisp cells,
   Remastered the soft mask), and the reveal fade still animates it.
+- **Relief under ground mist (lane B539, `MapCommon.hlsl`):** the B501 box read as a slab once orbited (flat lid, cell
+  walls as a staircase, the room's shape gone), so it is off (`MapRenderer.DrawFogVolume`, neither built nor drawn).
+  `MapSurface`/`MapSlab` keep drawing unexplored geometry, but only as form: a cold relief tone lit by the normal
+  (`MapFogReliefTone`), no texture or hue; ink presence is capped (`MapFogShapePresence`, .30 at fully unexplored).
+  A mist layer `MapFog.MistHeight` (34) deep lies on the floor field, its density the unexplored share sampled 3 times
+  along the view ray inside the layer (`MapFogMist`), with a .30 floor on every unexplored surface. Remastered reads the
+  reveal with 4 extra taps 22 units out (`MapFogRevealSoft`) to round cell corners; a bright frontier band
+  (`MapFogFrontier`, Classic from its own bilinear tap) marks where explored meets unexplored in both looks. The
+  `--map-fog-walls` census now also counts *shape kept* (unexplored pixels still drawing a faint shape, ≥ .35).
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
   party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
   people and creatures) stay hidden in unrevealed cells until walked near.
@@ -327,6 +336,10 @@ FFXUnity.x86_64 --devsave=64 --language=en --assume-focus --mute --data-dir=<scr
 # fog-of-war check (lane B371): in Sin (devsave 109, sins02) or Omega Ruins (--map-jump=0x102,0): captures minimap,
 # room map and Esc map before/after walking in both looks, verifies hidden-minimap reveal, toggle off, and save/reload
 FFXUnity.x86_64 --devsave=109 --language=en --assume-focus --mute --data-dir=<scratch> --map-fog-check=<dir>
+# fog census at every angle (lanes B501, B539): top, mid (45°) and low poses in both looks; FAIL on any leak
+# (unexplored detail at full strength), any hidden explored pixel, or shape kept under .35. --map-fog-paint=R
+# (developer builds only) reveals a radius around the player first, so a fresh save has a frontier to look at
+FFXUnity.x86_64 --devsave=108 --map-jump=0x10f,0 --mute --data-dir=<scratch> --map-fog-walls=<dir> --map-fog-paint=260
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
