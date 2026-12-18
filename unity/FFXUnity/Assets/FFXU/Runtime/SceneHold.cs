@@ -71,6 +71,20 @@ namespace FFXU.Runtime
         /// <summary>The player has control as FFXU takes it: the game's flag, unless the game holds the scene.</summary>
         internal static bool PlayerControl(World w) => w.PlayerControl && !Holds;
 
+        /// <summary>The main-menu bit of the game's battle results screen (<c>g_TkMenuMainActiveMask</c> 0x20000),
+        /// the same bit <c>BattleEndView</c> reads to know the results are the game's own and open.</summary>
+        internal const uint BattleResultsMask = 0x20000;
+
+        /// <summary>Lane B553: the battle results page is up, by the one rule every reader shares — the game's
+        /// results screen is open (<see cref="BattleResultsMask"/>) in battle results form
+        /// (<c>BattleEndView.IsBattleResults</c>: party rows, gil won or spoils). Its pages are message windows,
+        /// so a results page also sets "messages up", but it is a battle's tail, not a scripted scene: the auto-run
+        /// pauses through it (like the battle) instead of ending, whatever the results-skip setting (skipped
+        /// results still pass through the page; unskipped results wait for the player's Confirm).</summary>
+        internal static bool BattleResultsOpen(Snapshot s) =>
+            s.Menus.BattleEnd.Open && (s.Menus.MainMask & BattleResultsMask) != 0
+            && UI.BattleEndView.IsBattleResults(s.Menus.BattleEnd);
+
         /// <summary>Takes this frame's snapshot and the game's save availability (once a frame, before input is read).</summary>
         internal static void Tick(Snapshot? s, int saveAvailability)
         {

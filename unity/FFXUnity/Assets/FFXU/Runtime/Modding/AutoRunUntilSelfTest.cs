@@ -1,8 +1,9 @@
 // FFXU (lane B524, auto-run-until): live player self-test for the Auto-run Until field window.
 // `--selftest-auto-run-until=run --devsave=62 --mods` on an encounter field (Sanubia Desert West,
 // bika03, map 138): settle the field, F4 on, the window shows, Start runs the leader in a circle on
-// the walk mesh (bounded, same room, real movement), a battle pauses the run and it resumes after,
-// and the Esc menu and F4 off each stop it. Optional: `[--auto-run-shots=DIR] [--auto-run-clip=DIR]`.
+// the walk mesh (bounded, same room, real movement), three battles in a row pause at and resume
+// after (lane B553: the results page included), and the Esc menu and F4 off each stop it.
+// Optional: `[--auto-run-shots=DIR] [--auto-run-clip=DIR]`.
 #nullable enable
 using System;
 using System.Collections;
@@ -177,12 +178,17 @@ namespace FFXU.Modding
             if (rt.Host.LoopOwner != "smart-autobattle") { Finish(false, $"loop owner is {rt.Host.LoopOwner ?? "null"}, wanted smart-autobattle"); yield break; }
 
             FrameClip? clip = _clipDir.Length > 0 ? new FrameClip(ResolvePath(_clipDir), 3600) : null;
-            bool sawBattle = false, resumedAfterBattle = false, battleOver = false;
-            double path = 0.0;
+            // Lane B553: the run must survive THREE battles in a row — battle, results page, then the
+            // circle resumes — the owner report (nagi05) died at the first won battle's results page.
+            // A battle counts as resumed once the leader has walked >30 units after the battle falls.
+            bool sawBattle = false;
+            int battles = 0, resumedBattles = 0;
+            bool inBattle = false, awaitingResume = false;
+            double path = 0.0, pathAtBattleEnd = 0.0;
             float px = sx, pz = sz, maxR = 0f;
             double prevT = Time.realtimeSinceStartupAsDouble;
             string room = level0;
-            runEnd = Time.realtimeSinceStartupAsDouble + 45.0;
+            runEnd = Time.realtimeSinceStartupAsDouble + 180.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < runEnd)
             {
                 yield return new WaitForEndOfFrame();
@@ -191,14 +197,29 @@ namespace FFXU.Modding
                 if (s != null)
                 {
                     room = s.World.Level;
-                    if (s.World.Battle && !battleOver) sawBattle = true;
-                    if (sawBattle && !s.World.Battle) battleOver = true;
+                    if (s.World.Battle)
+                    {
+                        if (!inBattle) { battles++; }
+                        inBattle = true;
+                        sawBattle = true;
+                    }
+                    else if (inBattle)
+                    {
+                        inBattle = false;
+                        awaitingResume = true;
+                        pathAtBattleEnd = path;
+                    }
                 }
                 if (st.HasLeader && s != null && !s.World.Battle)
                 {
                     float dx = st.LeaderX - px, dz = st.LeaderZ - pz;
                     path += Math.Sqrt(dx * dx + dz * dz);
-                    if (battleOver) resumedAfterBattle = path > 50.0;
+                    if (awaitingResume && path - pathAtBattleEnd > 30.0)
+                    {
+                        resumedBattles++;
+                        awaitingResume = false;
+                        Debug.Log($"ffx auto-run selftest: battle {resumedBattles} resumed (path {path:F0})");
+                    }
                     px = st.LeaderX; pz = st.LeaderZ;
                     float rx = st.LeaderX - sx, rz = st.LeaderZ - sz;
                     float r = (float)Math.Sqrt(rx * rx + rz * rz);
@@ -206,10 +227,11 @@ namespace FFXU.Modding
                 }
                 clip?.Frame(s?.Update ?? 0);
                 prevT = now;
-                if (path > 400.0 && (sawBattle || now > runEnd - 20.0)) break;
+                if (resumedBattles >= 3) break;
             }
             clip?.Close();
-            Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} sawBattle={sawBattle} resumed={resumedAfterBattle} room={room}");
+            Debug.Log($"ffx auto-run: sampled path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} "
+                + $"loopActive={rt.Host.LoopActive} lastStop={FieldLoopDriver.Instance?.LastStopReason ?? "-"} room={room}");
             if (path < 50.0) { Finish(false, $"the leader barely moved (path {path:F0})"); yield break; }
             if (maxR > 260.0) { Finish(false, $"the run wandered (max radius {maxR:F0} from start)"); yield break; }
             if (room != level0) { Finish(false, $"the run left the room ({level0} -> {room})"); yield break; }
@@ -256,8 +278,9 @@ namespace FFXU.Modding
             bool windowClosed = rt.DrawnTitle("smart-autobattle", "autorun") == null;
             yield return CapturePng("f4off_rem.png");
 
-            bool ok = path >= 50.0 && maxR <= 260.0 && room == level0 && windowClosed && (!restarted || f4Stopped);
-            Finish(ok, $"path={path:F0} maxR={maxR:F0} sawBattle={sawBattle} resumed={resumedAfterBattle} level={level0} map={map0} "
+            bool ok = path >= 50.0 && maxR <= 260.0 && room == level0 && windowClosed && (!restarted || f4Stopped)
+                && resumedBattles >= 3;
+            Finish(ok, $"path={path:F0} maxR={maxR:F0} battles={battles} resumedBattles={resumedBattles} sawBattle={sawBattle} level={level0} map={map0} "
                 + $"menuStopped=true f4Stopped={f4Stopped} windowClosed={windowClosed} clipFrames={(clip?.Frames ?? 0)}");
         }
 
