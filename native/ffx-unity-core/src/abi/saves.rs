@@ -1045,6 +1045,35 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_is_no_game_menu_screen_whatever_its_slot_or_room() {
+        // Lane B546 review, the brief's cases by name: any active menu slot refuses a scene, the sphere
+        // grid's (0x80000, distinct from name entry's 0x4000 above) and the main menu's (0x1) included, and
+        // the airship's navigation screen (room 382, in NO_SCENE_ROOMS) refuses in its own room too.
+        let f = scene_facts();
+        for menus in [0x0008_0000u32, 0x1, 0xffff_ffff] {
+            assert!(!scene_rule(SceneFacts { menus, ..f }), "menu mask {menus:#x}");
+        }
+        assert!(!scene_rule(SceneFacts { map: 382, ..f }), "the airship");
+        // a scripted event that also leaves the control bit on (0x83: event + control + bit 7) is the
+        // player's now, not a scene
+        assert!(!scene_rule(SceneFacts { ctrl: 0x83, ..f }), "ctrl 0x83 has the control bit");
+    }
+
+    #[test]
+    fn a_battle_never_answers_a_scene_save_code() {
+        // Lane B546 review: a battle transition or a battle's game over is field 3, so save_rule never sees
+        // "scene" there whatever else is true; the save names the battle (3), never 7.
+        let base = SavePlace {
+            field: 3,
+            scene: true,
+            save_screen: true,
+            name_entry: true,
+            blitz_match: true,
+        };
+        assert_eq!(save_rule(base), 3, "a battle (transition or game over alike)");
+    }
+
+    #[test]
     fn a_blocked_field_is_a_cutscene_to_save_in_or_names_what_blocks() {
         let base = SavePlace {
             field: 2,
