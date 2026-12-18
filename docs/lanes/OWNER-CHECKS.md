@@ -3510,6 +3510,14 @@ Build: the first build with B544. When a mod takes too long and is stopped, one 
 feed; it goes after about 6 s. Worth trying at 4:3, at UI 150% and in Classic (only the default look was seen live).
 Smarter Autobattle with a long profile should feel the same as before (same choices, fewer pauses per turn).
 
+### 502. B537 arena-region-counts: Arena Helper's regions show true progress and real names
+Build: the first build with B537. Open Arena Helper › Regions at the default size and again at 380x820: the list
+fills the panel under the tabs and scrolls inside it (no clipped last row). A region counts as done only when every
+fiend in it is at 10/10: Macalania with fiends at 9 and 8 shows its true fraction and is not dimmed; fiends not yet
+caught show as "N unknown". The last three regions read Mt. Gagazet, Inside Sin and Omega Dungeon (area 14 uses the
+game's own grid wording, not "Omega Ruins"). Also glance at the Mix Tracker and Save Editor lists: their heights should
+be unchanged.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
