@@ -26,27 +26,22 @@ namespace FFXU.Interop
         /// under its cursor, with the rules' answer for that row), <c>"character:N"</c> (N in 0..6: that party member's
         /// four Abilities-page tabs and the unlearned list), <c>"keep"</c> (the kept-unlearned set) or
         /// <c>"command:CHR:CMD"</c> (decimal: the rules' answer for one ability of one party member). Returns false when
-        /// no game is loaded or the section is unknown.
+        /// no game is loaded or the section is unknown; <see cref="LastStateRead"/> then says which.
         /// </summary>
         public bool AbilityCuratorState(string section, out string json)
         {
             json = "";
-            if (_game == IntPtr.Zero || string.IsNullOrEmpty(section)) return false;
-            byte[] buffer = new byte[8192];
-            try
+            if (_game == IntPtr.Zero || string.IsNullOrEmpty(section))
             {
-                int n = ffxu_ability_curator_state(_game, section, buffer, (uint)buffer.Length);
-                if (n < 0) return false;
-                if (n >= buffer.Length)
-                {
-                    buffer = new byte[n + 1];
-                    n = ffxu_ability_curator_state(_game, section, buffer, (uint)buffer.Length);
-                    if (n < 0 || n >= buffer.Length) return false;
-                }
-                json = Encoding.UTF8.GetString(buffer, 0, n);
-                return true;
+                LastStateRead = "ability curator '" + section + "': no game";
+                return false;
             }
-            catch (EntryPointNotFoundException) { return false; }
+            try { return TryReadText("ability curator", section, (b, n) => ffxu_ability_curator_state(_game, section, b, n), 8192, out json); }
+            catch (EntryPointNotFoundException)
+            {
+                LastStateRead = "ability curator '" + section + "': the native library has no such reader";
+                return false;
+            }
         }
 
         /// <summary>

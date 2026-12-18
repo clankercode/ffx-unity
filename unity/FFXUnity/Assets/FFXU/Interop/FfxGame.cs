@@ -665,7 +665,7 @@ namespace FFXU.Interop
             return 0;
         }
 
-        private delegate int TextResult(byte[] buffer, uint capacity);
+        internal delegate int TextResult(byte[] buffer, uint capacity);
         private delegate int BinaryTextResult(out NativeMethods.Buffer bytes, byte[] buffer, uint capacity);
         private static int Bit(bool value) => value ? 1 : 0;
 
@@ -688,6 +688,81 @@ namespace FFXU.Interop
                     if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
                     if (length < buffer.Length) return Encoding.UTF8.GetString(buffer, 0, length);
                     var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
+
+        /// <summary>
+        /// Why the last state read that came back empty (<see cref="SaveEditorState"/>, <see cref="AbilityCuratorState"/>)
+        /// did: what the native reader answered. Null after a read that came back. For the FAIL line of a check that
+        /// waited on it.
+        /// </summary>
+        internal string? LastStateRead { get; private set; }
+
+        /// <summary>Notes, as <see cref="LastStateRead"/>, a state read that came back with something no one can use (not JSON).</summary>
+        internal void NoteStateRead(string why) => LastStateRead = why;
+
+        /// <summary>The largest buffer one <see cref="AskText"/> rents.</summary>
+        internal const int MostBytes = 16 * 1024 * 1024;
+
+        /// <summary>The most times one <see cref="AskText"/> asks.</summary>
+        internal const int MostAsks = 8;
+
+        /// <summary>
+        /// <see cref="ReadText"/> for a reader whose answer is the game's state right now and that answers a negative number
+        /// for no (lane B543): false then, with <see cref="LastStateRead"/> saying what the reader answered; never an exception.
+        /// </summary>
+        private bool TryReadText(string reader, string section, TextResult call, int firstBytes, out string text)
+        {
+            if (AskText(call, firstBytes, out text, out int answer))
+            {
+                LastStateRead = null;
+                return true;
+            }
+            LastStateRead = DescribeRead(reader, section, answer);
+            return false;
+        }
+
+        /// <summary>The FAIL line's words for a state read that did not come back.</summary>
+        internal static string DescribeRead(string reader, string section, int answer) =>
+            reader + " '" + section + "': " + (answer < 0
+                ? "the native reader answered " + answer + (answer == -1 ? " (no game is loaded)"
+                    : answer == -2 ? " (the section is unknown)" : "")
+                : answer == 0 ? "the native reader answered nothing (a panic in the plugin)"
+                : "the answer kept growing: " + answer + " B after " + MostAsks + " asks");
+
+        /// <summary>
+        /// Runs <paramref name="call"/> with a pooled buffer of <paramref name="firstBytes"/> bytes or more until the text
+        /// fits. A reader answers the text's length when the buffer is too small; as the answer is the game's state right
+        /// now it can change between two asks (forgetting an ability makes <c>abilities:0</c> one byte longer, and release
+        /// 244's live check asked right as the edit landed), so the buffer grows and the reader is asked again, at most
+        /// <see cref="MostAsks"/> times. A negative answer (no) or 0 (nothing written) is handed back in
+        /// <paramref name="answer"/> with false.
+        /// </summary>
+        internal static bool AskText(TextResult call, int firstBytes, out string text, out int answer)
+        {
+            text = "";
+            answer = 0;
+            var pool = ArrayPool<byte>.Shared;
+            byte[] buffer = pool.Rent(firstBytes);
+            try
+            {
+                for (int asks = 1; ; asks++)
+                {
+                    buffer[0] = 0;
+                    int length = call(buffer, (uint)buffer.Length);
+                    answer = length;
+                    if (length <= 0) return false;
+                    if (length < buffer.Length)
+                    {
+                        text = Encoding.UTF8.GetString(buffer, 0, length);
+                        return true;
+                    }
+                    if (asks == MostAsks || length > MostBytes) return false;
+                    byte[] larger = pool.Rent(Math.Max(length + 1, Math.Min(MostBytes, buffer.Length * 2)));
                     pool.Return(buffer);
                     buffer = larger;
                 }
