@@ -750,6 +750,152 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
+        // Lane B537 (the lead's review of the stills): the cards list takes the room the window leaves under the tabs,
+        // at every size the player drags it to — its box ends at the panel's content bottom and it scrolls inside that.
+        // It was capped at three rows whatever the window's size, with the panel empty under it, and the count of cards
+        // "inside the window" passed because it did not look at the list's own box. Regions, Species and Creations share
+        // the layout; a list scrolled to its end shows its last card.
+        [Test]
+        public void ArenaHelperTheCardsListFillsThePanelBelowTheTabs()
+        {
+            _state = ArenaHelperState();
+            _state.ArenaRegionArea = 0; // a room outside the regions: no card is picked, nothing is unfolded
+            // Species: as long a list as the Regions one (the game has fourteen fights), so that it scrolls too
+            int extra = 0;
+            for (int row = 130; row < _state.ArenaMonsters.Length && extra < 12; row++, extra++)
+            {
+                _state.ArenaMonsters[row] = 200 + extra; _state.ArenaAreas[row] = 101; _state.ArenaSpecies[row] = 1000;
+                _state.ArenaCaptures[row] = 0; _state.ArenaNames[row] = "Fight " + (extra + 4);
+            }
+            Assert.That(extra, Is.GreaterThanOrEqualTo(8), "the stand-in has its long Species list");
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win, Is.Not.Null);
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                // the room a list is given is read from the layout of the frame before (ModWindows.FitRoomItems), so a
+                // change shows after a tick and a layout pass
+                void Draw(int passes = 3)
+                {
+                    for (int i = 0; i < passes; i++)
+                    {
+                        now += 0.05;
+                        views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: now, paused: false);
+                        panel.Layout();
+                    }
+                }
+                Draw();
+                foreach (var (w, h) in new[] { (260f, 420f), (380f, 820f) })
+                {
+                    panel.Root.style.height = h + 180f; // the layer's room: the grip's path clamps a size to it
+                    Draw(1);
+                    Assert.That(views.ResizeWindowForTest(win, w, h), Is.True, $"the grip path resizes to {w}x{h}");
+                    Draw();
+                    Assert.That((win.CurrentWidth, win.CurrentHeight), Is.EqualTo((w, h)).Within(0.5f), $"the window is {w}x{h}");
+                    foreach (string tab in new[] { "regions", "species", "creations" })
+                    {
+                        host.ClickTab(win, 0, tab);
+                        Draw();
+                        int index = -1, count = 0;
+                        for (int i = 0; i < win.Count; i++)
+                            if (win.Items[i].Kind == ModItemKind.Cards) { index = i; count = win.Items[i].Cards.Count; break; }
+                        Assert.That(index, Is.GreaterThanOrEqualTo(0), $"{tab}: the tab has its cards list");
+                        float gap = views.CardsFillGapForTest(win, index);
+                        int shown = views.VisibleCardRowsForTest(win, index);
+                        TestContext.Out.WriteLine($"ArenaHelper {tab} at {w}x{h}: {count} cards, {shown} whole inside the list, "
+                            + $"the list's bottom {gap:0.0} px over the panel's content bottom");
+                        Assert.That(gap, Is.InRange(-0.5f, 8f), $"{tab} at {w}x{h}: the list's box ends at the panel's content bottom");
+                        Assert.That(shown, Is.GreaterThanOrEqualTo(Math.Min(3, count)), $"{tab} at {w}x{h}: whole cards show");
+                        if (tab != "creations" && h > 600f)
+                            Assert.That(shown, Is.GreaterThanOrEqualTo(8), $"{tab} at {w}x{h}: eight cards show without scrolling");
+                    }
+                }
+
+                // Regions at 380x820, scrolled to its end: the last area's card (area 14) is whole inside the list
+                host.ClickTab(win, 0, "regions");
+                Draw();
+                ModItem cards = win.Items[1];
+                Assert.That(cards.Kind, Is.EqualTo(ModItemKind.Cards));
+                string last = cards.Cards[cards.Cards.Count - 1].Title;
+                Assert.That(views.ScrollCardsForTest(win, 1, 1e6f), Is.True, "the list scrolls");
+                Draw(2);
+                Assert.That(views.CardsScrollRemainForTest(win, 1), Is.LessThanOrEqualTo(1f), "the list is at its end");
+                Assert.That(views.VisibleCardTitlesForTest(win, 1), Does.Contain(last), "the last card shows whole at the end");
+            }
+            host.UnloadAll();
+        }
+
+        // Lane B537 (the lead's review): with a picked region's fiends unfolded under the cards list the two share the
+        // panel by the runtime's rule for a list another item follows: the fiends may take most of the first screen (a
+        // long list is cut there and the window's body scrolls the rest), the cards list keeps the other part — never
+        // less than three whole cards, at the window's minimum too. Before, the list was a fixed 90 px at every size:
+        // under two of the taller cards.
+        [Test]
+        public void ArenaHelperAnUnfoldedRegionKeepsThreeWholeCardsAboveItsFiends()
+        {
+            _state = ArenaHelperState();
+            var host = LoadArenaHelper(true);
+            var mod = host.Find(ArenaHelper);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            ModWindow win = ArenaWindow(mod, "arena");
+            Assert.That(win, Is.Not.Null);
+            Assert.That(win.Items.Count, Is.EqualTo(5), "the room's region (Kilika, two fiends) opens unfolded");
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Draw(int passes = 3)
+                {
+                    for (int i = 0; i < passes; i++)
+                    {
+                        now += 0.05;
+                        views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: now, paused: false);
+                        panel.Layout();
+                    }
+                }
+                void Check(string what)
+                {
+                    int index = -1, heading = -1, rows = 0;
+                    for (int i = 0; i < win.Count; i++)
+                    {
+                        if (win.Items[i].Kind == ModItemKind.Cards) index = i;
+                        else if (win.Items[i].Kind == ModItemKind.Text && heading < 0) heading = i;
+                        else if (win.Items[i].Kind == ModItemKind.Row) rows++;
+                    }
+                    Assert.That(index, Is.GreaterThanOrEqualTo(0), "the cards list is drawn");
+                    int cards = views.VisibleCardRowsForTest(win, index);
+                    int shown = 0;
+                    for (int i = heading + 1; i < win.Count; i++)
+                        if (win.Items[i].Kind == ModItemKind.Row && views.VisibleRowsForTest(win, i) > 0) shown++;
+                    TestContext.Out.WriteLine($"ArenaHelper {what}: {cards} cards whole above {shown}/{rows} fiend rows, "
+                        + $"the heading {(views.VisibleRowsForTest(win, heading) > 0 ? "shown" : "cut")}");
+                    Assert.That(cards, Is.GreaterThanOrEqualTo(3), $"{what}: three whole cards stay above the fiends");
+                    Assert.That(views.VisibleRowsForTest(win, heading), Is.GreaterThanOrEqualTo(1), $"{what}: the fiends' heading is on screen");
+                    Assert.That(shown, Is.GreaterThanOrEqualTo(1), $"{what}: the first fiend rows are on screen");
+                }
+                Draw();
+                Check("at the default size, two fiends");
+                host.ClickCard(win, 1, 3); // card 3 is area 4: its eleven fiends, none met
+                Draw();
+                win = ArenaWindow(mod, "arena");
+                Assert.That(win.Items.Count, Is.EqualTo(14), "eleven fiend rows and their heading are unfolded under the list");
+                Check("at the default size, eleven fiends");
+                Assert.That(views.ResizeWindowForTest(win, 200, 100), Is.True, "the grip path resizes below the minimum");
+                Draw();
+                Assert.That(win.CurrentHeight, Is.EqualTo(win.MinHeight).Within(0.5f), "the below-minimum request clamps to the minimum");
+                Check($"at the minimum {win.CurrentWidth:0}x{win.CurrentHeight:0}, eleven fiends");
+            }
+            host.UnloadAll();
+        }
+
         // The counter chip: the region's name and completion-rule count under the minimap while the room lies
         // in a region (area 2+), " · N unknown" while fiends were never met; it hides outside them, including a
         // town whose room read still resolved (known with area 0).
