@@ -316,6 +316,7 @@ namespace FFXU.Tests.EditMode
             using var indicator = new AutosaveChocobo(root);
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
             indicator.SetRoomForTest("bika02");
+            indicator.WaitForDesertPixelsForTest(); // review B555: the first show no longer waits for the worker
             indicator.Tick(10.0, 13.0);
             Assert.That(indicator.DesertForTest, Is.True, "bika02 is desert");
             Assert.That(indicator.SheetForTest, Is.Not.Null);
@@ -356,33 +357,170 @@ namespace FFXU.Tests.EditMode
             Assert.That(AutosaveChocobo.IsDesertRoom(null), Is.False);
         }
 
-        [Test]
-        public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline()
+        // Lane B555: every look drawn for the owner's pick (Sprint, Mochi, Dash) is a full sheet of green, outlined,
+        // animated frames that stay inside their cells; the shipped one is what BuildPixels() draws.
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void CactuarSheetHasGreenAnimatedFramesWithDarkOutline(int lookIndex)
         {
-            var pixels = AutosaveCactuarSprite.BuildPixels();
+            var look = (AutosaveCactuarSprite.Look)lookIndex;
+            var pixels = AutosaveCactuarSprite.BuildPixels(look);
             Assert.That(pixels.Length, Is.EqualTo(AutosaveCactuarSprite.SheetWidth * AutosaveCactuarSprite.SheetHeight));
+            Assert.That(AutosaveCactuarSprite.SheetWidth, Is.EqualTo(AutosaveCactuarSprite.FrameWidth * AutosaveCactuarSprite.FrameCount));
+            Assert.That(AutosaveCactuarSprite.FrameCount, Is.EqualTo(AutosaveChocoboSprite.FrameCount), "same clock as the chocobo");
+            const int margin = 3;
             for (int f = 0; f < AutosaveCactuarSprite.FrameCount; f++)
             {
-                int xOff = f * AutosaveCactuarSprite.FrameWidth, green = 0, dark = 0, opaque = 0, diff = 0;
+                int xOff = f * AutosaveCactuarSprite.FrameWidth, green = 0, dark = 0, opaque = 0, diff = 0, edge = 0;
                 for (int y = 0; y < AutosaveCactuarSprite.FrameHeight; y++)
                 for (int x = 0; x < AutosaveCactuarSprite.FrameWidth; x++)
                 {
                     var c = pixels[y * AutosaveCactuarSprite.SheetWidth + xOff + x];
                     if (c.a > 200) { opaque++; if (c.g > 100 && c.g > c.r + 20 && c.g > c.b + 20) green++; if (c.r < 70 && c.g < 70 && c.b < 50) dark++; }
+                    if (c.a > 0 && (x < margin || y < margin || x >= AutosaveCactuarSprite.FrameWidth - margin || y >= AutosaveCactuarSprite.FrameHeight - margin)) edge++;
                     if (f > 0) { var p = pixels[y * AutosaveCactuarSprite.SheetWidth + (f - 1) * AutosaveCactuarSprite.FrameWidth + x]; if (Math.Abs(c.r - p.r) + Math.Abs(c.g - p.g) + Math.Abs(c.a - p.a) > 24) diff++; }
                 }
-                Assert.That(opaque, Is.GreaterThan(1500), $"frame {f} silhouette");
-                Assert.That(green, Is.GreaterThan(900), $"frame {f} green cactus");
-                Assert.That(dark, Is.GreaterThan(150), $"frame {f} outline");
-                if (f > 0) Assert.That(diff, Is.GreaterThan(120), $"frame {f} animates");
+                Assert.That(opaque, Is.GreaterThan(3500), $"{look} frame {f} silhouette");
+                Assert.That(green, Is.GreaterThan(2000), $"{look} frame {f} green cactus");
+                Assert.That(dark, Is.GreaterThan(900), $"{look} frame {f} outline");
+                Assert.That(edge, Is.EqualTo(0), $"{look} frame {f} stays inside its cell (mips never bleed a neighbour)");
+                if (f > 0) Assert.That(diff, Is.GreaterThan(1200), $"{look} frame {f} animates");
             }
+            Assert.That(AutosaveCactuarSprite.BuildPixels(look), Is.EqualTo(pixels), $"{look} draws the same sheet every time");
             string preview = Environment.GetEnvironmentVariable("FFXU_CACTUAR_PREVIEW");
-            if (!string.IsNullOrEmpty(preview))
+            if (!string.IsNullOrEmpty(preview) && look == AutosaveCactuarSprite.Shipped)
             {
                 var tex = new Texture2D(AutosaveCactuarSprite.SheetWidth, AutosaveCactuarSprite.SheetHeight, TextureFormat.RGBA32, false);
                 try { tex.SetPixels32(pixels); tex.Apply(false, false); Directory.CreateDirectory(Path.GetDirectoryName(preview)); File.WriteAllBytes(preview, tex.EncodeToPNG()); }
                 finally { UnityEngine.Object.DestroyImmediate(tex); }
             }
+        }
+
+        [Test]
+        public void CactuarSheetIsTheShippedLookAsAMippedTrilinearTexture()
+        {
+            var pixels = AutosaveCactuarSprite.BuildPixels();
+            Assert.That(pixels, Is.EqualTo(AutosaveCactuarSprite.BuildPixels(AutosaveCactuarSprite.Shipped)));
+            var tex = AutosaveCactuarSprite.CreateTexture(pixels);
+            try
+            {
+                Assert.That(tex.width, Is.EqualTo(AutosaveCactuarSprite.SheetWidth));
+                Assert.That(tex.height, Is.EqualTo(AutosaveCactuarSprite.SheetHeight));
+                Assert.That(tex.mipmapCount, Is.EqualTo(AutosaveChocoboSprite.MipCount));
+                Assert.That(tex.filterMode, Is.EqualTo(FilterMode.Trilinear));
+                Assert.That(tex.wrapMode, Is.EqualTo(TextureWrapMode.Clamp));
+                Assert.That(tex.name, Does.Contain("Cactuar"));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(tex); }
+        }
+
+        // Lane B555: in a desert room the cactuar runs through a whole autosave window with 0 B allocated per frame, as
+        // the chocobo does (the sheet is drawn once, on a worker, when the room is entered).
+        [Test]
+        public void ZeroGcPerFrameWhileTheCactuarIsShown()
+        {
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            indicator.SetLevel("/map/bika/bika02/");
+            indicator.WaitForDesertPixelsForTest();
+            indicator.Tick(1.0, 4.0);
+            indicator.Tick(1.25, 4.0);
+            indicator.Tick(3.9, 4.0);
+            indicator.Tick(4.0, 4.0);
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Cactuar"));
+
+            indicator.Tick(50.0, 53.0);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 1; i <= 185; i++)
+            {
+                indicator.SetLevel("/map/bika/bika02/");
+                indicator.Tick(50.0 + i * (1.0 / 60.0), 53.0);
+            }
+            long shown = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(shown, Is.EqualTo(0L), "shown cactuar indicator must allocate 0 B per frame");
+        }
+
+        // Lane B555 (owner: "the distinctive bent limbs (90deg joints)"): every elbow and knee of every look is a right
+        // angle on every frame, and the two steps hold different poses (the swap is the run).
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void CactuarElbowsAndKneesAreRightAnglesOnEveryFrame(int lookIndex)
+        {
+            var look = (AutosaveCactuarSprite.Look)lookIndex;
+            for (int f = 0; f < AutosaveCactuarSprite.FrameCount; f++)
+            {
+                var turns = AutosaveCactuarSprite.JointTurnsForTest(look, f);
+                for (int i = 0; i < 4; i++)
+                    Assert.That(Mathf.Abs(turns[i]), Is.EqualTo(Mathf.PI * 0.5f).Within(1e-4f), $"{look} frame {f} limb {i}");
+            }
+            var a = AutosaveCactuarSprite.JointTurnsForTest(look, 0);
+            var b = AutosaveCactuarSprite.JointTurnsForTest(look, AutosaveCactuarSprite.StepFrames);
+            Assert.That(a, Is.Not.EqualTo(b), $"{look}: the second step holds the other pose");
+        }
+
+        // Review B555: the test above checks the pose numbers fed in; this one measures the limbs where the painter
+        // puts them (after lean, squash and arm lift), so a transform that bends a drawn joint off 90° goes red, and
+        // checks the sheet really is inked at every joint and hand/foot.
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void DrawnElbowsAndKneesAreRightAnglesAndInkedOnEveryFrame(int lookIndex)
+        {
+            var look = (AutosaveCactuarSprite.Look)lookIndex;
+            var pixels = AutosaveCactuarSprite.BuildPixels(look);
+            for (int f = 0; f < AutosaveCactuarSprite.FrameCount; f++)
+            {
+                var pts = AutosaveCactuarSprite.DrawnLimbPointsForTest(look, f);
+                for (int limb = 0; limb < 4; limb++)
+                {
+                    Vector2 root = pts[limb * 3], joint = pts[limb * 3 + 1], end = pts[limb * 3 + 2];
+                    float deg = Vector2.Angle(joint - root, end - joint);
+                    Assert.That(deg, Is.EqualTo(90f).Within(0.5f), $"{look} frame {f} limb {limb}: drawn joint angle");
+                    foreach (var p in new[] { joint, end })
+                    {
+                        int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
+                        Assert.That(x >= 0 && y >= 0 && x < AutosaveCactuarSprite.FrameWidth && y < AutosaveCactuarSprite.FrameHeight,
+                            Is.True, $"{look} frame {f} limb {limb}: point {p} inside the cell");
+                        var c = pixels[y * AutosaveCactuarSprite.SheetWidth + f * AutosaveCactuarSprite.FrameWidth + x];
+                        Assert.That(c.a, Is.GreaterThan(200), $"{look} frame {f} limb {limb}: inked at {p}");
+                    }
+                }
+            }
+        }
+
+        // Review B555: the cactuar's pixels start on a worker when a desert room is entered, which is the moment the
+        // game's room-change autosave fires. The first show must not wait on that worker on the main thread (the
+        // chocobo's start-up worker has ~80 ms of head start; this one has none): it skips the sprite until the
+        // pixels are ready (the fade-in starts at 0 alpha), then uploads them.
+        [Test]
+        public void FirstDesertShowNeverWaitsForTheCactuarWorker()
+        {
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            var gate = new System.Threading.Tasks.TaskCompletionSource<Color32[]>();
+            indicator.SetDesertPixelsForTest(gate.Task);
+            indicator.SetRoomForTest("bika02");
+            var pixels = AutosaveCactuarSprite.BuildPixels();
+            using var release = new System.Threading.Timer(_ => gate.TrySetResult(pixels), null, 400, System.Threading.Timeout.Infinite);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            indicator.Tick(10.0, 13.0);
+            indicator.Tick(10.02, 13.0);
+            sw.Stop();
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(200), "the show waited for the cactuar worker");
+            Assert.That(indicator.SheetForTest, Is.Null, "no sheet until the worker is done");
+            Assert.That(indicator.Visible, Is.True, "the indicator still runs its clock");
+
+            Assert.That(gate.Task.Wait(5000), Is.True);
+            indicator.Tick(10.1, 13.0);
+            Assert.That(indicator.SheetForTest, Is.Not.Null);
+            Assert.That(indicator.SheetForTest!.name, Does.Contain("Cactuar"), "uploaded once the pixels are ready");
         }
 
         [Test]
