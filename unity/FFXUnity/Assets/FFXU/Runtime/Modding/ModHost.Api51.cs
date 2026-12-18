@@ -1,8 +1,9 @@
 // FFXU (lane B524, auto-run-until): mod API 51 — `ffxu.loop`, a field auto-run circle one mod drives
 // (`start([spec])`, `stop()`, `state()`), and the `loop_changed` event. The host owns the single run
 // (which mod, which radius) and its gates; the driver (FieldLoopDriver, in FFXU.Modding) does the
-// walking. A battle pauses a run (it resumes after); a menu, a cutscene, losing player control or a
-// room change ends it. Stopping because a Lua-side condition is met (or F4 went off) is the mod's own
+// walking. A battle pauses a run (it resumes after); losing player control pauses it too and ends it
+// only after ~900 updates without control returning. A menu, a cutscene or a room change ends it.
+// Stopping because a Lua-side condition is met (or F4 went off) is the mod's own
 // job, via stop() from its event handlers.
 using System;
 using MoonSharp.Interpreter;
@@ -133,7 +134,6 @@ namespace FFXU.Modding
                 if (_loopNoControlSince < 0) _loopNoControlSince = s.Update;
                 if (s.Update - _loopNoControlSince > NoControlGraceUpdates)
                 {
-                    UnityEngine.Debug.Log($"ffx auto-run: ending (no player control) control={s.Control} leader={s.HasLeader} battle={s.Battle} menu={s.Menu} movie={s.Movie} paused={s.Paused} map={s.Map} level={s.Level} update={s.Update}");
                     EndLoop("no player control"); DrainLoopEvent();
                 }
                 return;
