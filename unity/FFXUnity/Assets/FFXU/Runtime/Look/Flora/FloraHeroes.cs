@@ -291,6 +291,8 @@ namespace FFXU.Runtime.Looks.Flora
         {
             public int MaterialIndex = -1;
             public SceneKind Kind;
+            /// <summary>The texture's mean luminance (0..1).</summary>
+            public float Luminance;
             public Color Mean, Glow, Light;
             public bool HasLight;
         }
@@ -319,6 +321,11 @@ namespace FFXU.Runtime.Looks.Flora
         internal const float SnowMaxSaturation = .15f;
         /// <summary>The blues of Macalania's ice (hue in degrees): cyan-blue to blue-violet.</summary>
         internal const float IceHueMin = 185f, IceHueMax = 240f;
+        /// <summary>A texture's mean luminance (0..1) at or under which a blue surface reads as tinted rock, and at or over
+        /// which as ice; the ice skin weighs each candidate between the two (a dark one counts .15 of its triangles).</summary>
+        internal const float IceDarkLum = .2f, IceLightLum = .5f;
+        /// <summary>A blue wall's share of its triangles in the ice skin's choice (rock walls are ice's last resort).</summary>
+        internal const float WallAsIce = .1f;
 
         /// <summary>
         /// Picks the room's material per skin, judged by what the texture looks like, not only what it is: ice is the most
@@ -359,7 +366,13 @@ namespace FFXU.Runtime.Looks.Flora
                 case SkinKind.Ice:
                     if (s.Saturation < SnowMaxSaturation || s.Hue < IceHueMin || s.Hue > IceHueMax) return 0f;
                     if (s.Kind == SceneKind.CrystalFoliage || s.Kind == SceneKind.CrystalTree) return 0f;
-                    return s.Triangles * (s.IceShader ? 4f : 1f);
+                    {
+                        // in a room tinted blue all over (the lake: rock, ice and snow all hue ~205) the most used blue is
+                        // its rock; ice is the lighter blue, and a wall wears ice only when nothing else is blue
+                        float score = s.Triangles * (s.IceShader ? 4f : 1f);
+                        if (s.Kind == SceneKind.Wall) score *= WallAsIce;
+                        return score * Mathf.Lerp(.15f, 1f, Mathf.InverseLerp(IceDarkLum, IceLightLum, s.Luminance));
+                    }
                 case SkinKind.Snow:
                     if (s.Saturation >= SnowMaxSaturation || s.Luminance < .45f) return 0f;
                     return s.Kind == SceneKind.GroundIce || s.Kind == SceneKind.Mound || (s.Kind >= SceneKind.GroundSoil && s.Kind <= SceneKind.GroundIce)
@@ -375,6 +388,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             MaterialIndex = s.MaterialIndex,
             Kind = s.Kind,
+            Luminance = s.Luminance,
             Mean = s.Mean,
             Glow = s.Glow.maxColorComponent > 0f ? s.Glow : s.Mean,
             Light = s.Light,
@@ -435,7 +449,9 @@ namespace FFXU.Runtime.Looks.Flora
                 if (skin == null) { log.Append(" (the room has no skin for it)"); continue; }
                 float clear = sampleField != null ? FloorClearance(mesh, p.ToWorld, sampleField) : float.PositiveInfinity;
                 log.Append(" ").Append(mesh.TriangleCount).Append(" tris, ").Append(p.Skin.ToString().ToLowerInvariant());
-                if (skin.Kind != SceneKind.Unknown) log.Append(" from mat ").Append(skin.MaterialIndex).Append(' ').Append(skin.Kind);
+                if (skin.Kind != SceneKind.Unknown)
+                    log.Append(" from mat ").Append(skin.MaterialIndex).Append(' ').Append(skin.Kind)
+                        .Append(" lum ").Append(skin.Luminance.ToString("F2", CultureInfo.InvariantCulture));
                 log.Append(", clear ").Append(float.IsInfinity(clear) ? "inf" : clear.ToString("F1", CultureInfo.InvariantCulture)).Append(" m");
                 if (clear < p.Clear) { log.Append(" (under ").Append(p.Clear.ToString("F1", CultureInfo.InvariantCulture)).Append(" m: not drawn)"); continue; }
                 plan.Pieces.Add(new Planned { Placement = p, Mesh = mesh, Skin = skin, ClearMetres = clear });
