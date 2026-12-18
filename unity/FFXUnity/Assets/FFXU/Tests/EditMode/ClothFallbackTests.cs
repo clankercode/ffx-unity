@@ -996,6 +996,37 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
+        /// Lane B534 (the owner: "sleeves stand out like wings"): another character's cloth borrowed the drawn
+        /// character's strand parameters, and an anchored skirt strand keeps skin retention near 1, which held the
+        /// borrowed surface at its bind pose. <see cref="ClothFallback.Foreign"/> caps it, so the sheet hangs.
+        /// </summary>
+        [Test]
+        public void ForeignClothDropsBorrowedSkinRetentionAndHangs()
+        {
+            var anchored = new FFXU.Interop.ClothStrandParam
+            {
+                model = 2, strand = 14, gravity = 1000f, damping = 0.20f,
+                fixedPts = 17, totalPts = 36, anchors = 17, collisions = 0,
+                maxRods = 52, minRods = 0, fixRods = 0,
+            };
+            var own = ClothFallback.ClothParams.FromStrand(anchored);
+            var foreign = ClothFallback.Foreign(own);
+            Assert.That(own.SkinRetention, Is.GreaterThan(0.5f), "the strand's own skin retention");
+            Assert.That(foreign.SkinRetention, Is.EqualTo(ClothFallback.ForeignSkinRetention).Within(1e-6f));
+            Assert.AreEqual(own.TerminalGravity, foreign.TerminalGravity, "only skin retention changes");
+            Assert.AreEqual(own.FollowDamping, foreign.FollowDamping);
+
+            var t = Sheet(4, 5);
+            var held = Rig(t, out _); held.Params = own;
+            var hung = Rig(t, out _); hung.Params = foreign;
+            for (int f = 0; f < 120; f++) { Step(held, 1f / 60f); Step(hung, 1f / 60f); }
+            int tip = t.Count - 1;
+            TestContext.WriteLine($"tip y: own {held.X[tip].y:F2}, foreign {hung.X[tip].y:F2}");
+            Assert.That(hung.X[tip].y, Is.LessThan(-0.7f * 4), "the foreign sheet's tip hangs below its pins");
+            Assert.That(hung.X[tip].y, Is.LessThan(held.X[tip].y - 1f), "and well below the held one");
+        }
+
+        /// <summary>
         /// Lane B534, the census: every cloth surface of the party models (c001..c008, c101..c108) gets body capsules
         /// from the model's other parts, and Yuna's skirt (c102 submeshes 2 and 16) has live capsules within reach of
         /// its free slots (the legs inside it). Reports, per surface, its free slots, capsules and live capsules. Before the fix every
