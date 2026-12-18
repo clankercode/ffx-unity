@@ -982,24 +982,37 @@ namespace FFXU.Tests.EditMode
                 HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
                     ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
 
-            long ticks = 0;
             const int frames = 1000;
             long alloc = AllocCounter.Available ? Allocations.LeastBytes(() =>
             {
                 long beforeAlloc = AllocCounter.TotalBytes();
-                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                const int frames = 1000;
                 for (int i = 0; i < frames; i++)
                     HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
                         ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
-                ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
                 return AllocCounter.Since(beforeAlloc);
             }) : 0;
-            double usPerFrame = ticks * 1_000_000.0 / System.Diagnostics.Stopwatch.Frequency / frames;
-            UnityEngine.Debug.Log($"[HudAvoidance bench] 4 fiends + boss band + 7 keep-outs: {usPerFrame:F2} us/frame, {alloc} B over {frames} frames");
+            // The cost against the machine's speed at the moment (LoadFreeTiming, lane B557): 0.00108 of the machine
+            // loop a frame on an idle box (3.5 ms for 1000 against 3.3 ms), 0.00135 with a busy loop pinned to every
+            // logical CPU. The old limit of 200 us a frame was 57x the idle figure and measured the box. 2.5x the
+            // idle figure is the limit, under the 3x of a busy loop planted in the timed work (0.0032).
+            const double FramePerMachineMs = 0.0027;
+            var least = LoadFreeTiming.Least(() =>
+            {
+                for (int i = 0; i < frames; i++)
+                    HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
+                        ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
+            });
+            double usPerFrame = least.WorkMs * 1000.0 / frames;
+            string cost = $"{usPerFrame:F2} us/frame ({least.WorkMs:0.00} ms for {frames} with the machine loop at "
+                + $"{least.MachineMs:0.00} ms, {least.Ratio / frames:F5} of it a frame; "
+                + $"an idle box gives about 0.00108, the limit {FramePerMachineMs})";
+            UnityEngine.Debug.Log("[HudAvoidance bench] 4 fiends + boss band + 7 keep-outs: " + cost
+                + $", {alloc} B over {frames} frames");
+            TestContext.WriteLine("[HudAvoidance bench] " + cost);
             if (AllocCounter.Available)
                 Assert.That(alloc, Is.EqualTo(0), $"HudFollowLayout.Place must allocate 0 bytes in steady state (allocated {alloc} B)");
-            Assert.That(usPerFrame, Is.LessThan(200.0), $"HudFollowLayout.Place should stay well under 200 us/frame (got {usPerFrame:F2} us)");
+            Assert.That(least.Ratio / frames, Is.LessThan(FramePerMachineMs),
+                "HudFollowLayout.Place should stay quick: " + cost);
         }
     }
 }
