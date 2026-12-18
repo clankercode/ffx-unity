@@ -16,6 +16,16 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B539 map-fog-angles: LANDED 8350a02fb (lane 21e6c9df1)
+The room map's fog of war reads right from every angle, for every room. The B501 box (lid + cell walls) is off;
+unexplored geometry is drawn as untextured teal relief under a 34-unit ground mist (3 taps along the view ray), with a
+mint frontier band on the ground in both looks and a rounded reveal in Remastered. Census judges leaks, hidden and
+shape kept per pixel at low/mid/top poses; matrix on x-left 0 leaks, 0 hidden, shapeShare .93-1.00; GPU mean
+-0.025..+0.028 ms. Opus-high lane, Opus-high read-only review: land with follow-ups (5 findings, all fixed by the lane
+in a859e2044). Batch 212 POSTLAND OK. Follow-ups: (a) delete the dead B501 fog-volume code in a later tidy; (b) MapSlab
+has no census branch, so slab-only fog rooms get no census; (c) the Remastered reveal flash (~0.5 s mint band on a
+cell mid-fade) is owner check 492.
+
 ## B538 mod-window-collapse: LANDED 766fce93f (lane d45531fef)
 Collapsing any framed mod window folds it to its title bar (host fix in ModWindows.cs, so all 11 collapsible windows
 in 7 mods); expanded size comes back, a `remember` window keeps its fold with place and size, and a resized,
