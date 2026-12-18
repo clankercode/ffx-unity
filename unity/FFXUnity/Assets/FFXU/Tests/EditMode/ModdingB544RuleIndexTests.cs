@@ -126,7 +126,9 @@ namespace FFXU.Tests
         // profiles of 0 to 130 rules, 12 turns each, each turn on a random battle state; between the turns the profile
         // is edited the way the editor and the quick list edit it (a rule turned off, given another character, moved,
         // deleted, one added), some of it without the announcement the app makes, and before half the turns a walk to
-        // the end makes the index ready. The scan is the same decide on a copy of the profile that was never announced.
+        // the end makes the index ready. The scan is the same decide on a copy of the profile that was never announced. A walk
+        // in ten is told to stop at its first ask: the scan stops three positions in, the index three of the rules it
+        // looks at, so the index may decide where the scan was stopped; the scan allowed to go on decides the same there.
         // The smallest event budget there is: any call that runs the free step count of its own work is stopped,
         // whatever the machine's speed, so a resume that grew with the profile would fail this test.
         [Test]
@@ -150,7 +152,9 @@ namespace FFXU.Tests
             Assert.That(Kind("unindexed"), Is.EqualTo(0), "the compared table was announced before every turn");
             Assert.That(Kind("indexed"), Is.GreaterThan(0), "turns with every rule of the profile written down");
             Assert.That(Kind("scanbuild"), Is.GreaterThan(0), "turns with some of them written down");
-            Assert.That(Kind("stopped"), Is.GreaterThan(0), "some walks were ended by a pause");
+            Assert.That(Kind("stopped"), Is.GreaterThan(0), "some walks were stopped at their first ask");
+            Assert.That(Kind("early"), Is.GreaterThan(0), "the index decided within its first slice where the scan was stopped at its "
+                + "first ask, and what the scan allowed to go on decided");
             Assert.That(Kind("defends"), Is.GreaterThan(0));
             Assert.That(Kind("commands"), Is.GreaterThan(0));
             Assert.That(Kind("swaps"), Is.GreaterThan(0));
@@ -614,7 +618,7 @@ local function run()
   local bad = check_characters() + check_chest() + check_positions()
   Rules.DECIDE_A_SLICE = 3 -- the scan of a 130-rule profile must stay in slices a resume can pay for
   local profiles, turns = 120, 12
-  local total, stopped, unindexed, complete, scanbuild = 0, 0, 0, 0, 0 -- complete: a turn on a ready index
+  local total, stopped, early, unindexed, complete, scanbuild = 0, 0, 0, 0, 0, 0 -- complete: a turn on a ready index
   local defends, commands, swaps, fallbacks, with_skips, chests = 0, 0, 0, 0, 0, 0
   local scan_pauses, index_pauses = 0, 0
   for p = 1, profiles do
@@ -647,11 +651,12 @@ local function run()
       if st == nil then unindexed = unindexed + 1
       elseif st.complete then complete = complete + 1
       else scanbuild = scanbuild + 1 end
-      local memo1, memo2 = nil, nil
+      local memo1, memo2, memo0 = nil, nil, nil
       if rnd(2) == 0 then
         memo1 = { chest_wait = rnd(11) }
         if rnd(2) == 0 then memo1.chest_index = 20 + rnd(4) end
         memo2 = { chest_wait = memo1.chest_wait, chest_index = memo1.chest_index }
+        memo0 = { chest_wait = memo1.chest_wait, chest_index = memo1.chest_index }
       end
       local pause = rnd(10) < 9 and pause_go or pause_stop
       pauses = 0
@@ -662,35 +667,44 @@ local function run()
       local d2 = Rules.decide(indexed, ab, b.battlers, b.state_enemies, aturn, bturn, memo2, pause)
       index_pauses = index_pauses + pauses
       total = total + 1
-      local ok, why = same(d1, d2)
-      if ok and memo1 then ok, why = same(memo1, memo2) end
+      -- A walk told to stop at its first ask stops the scan three positions in and the index three of the rules it
+      -- looks at: the index may decide among those where the scan was stopped. The scan allowed to go on (memo0, a
+      -- copy of the same memo) must decide the same then: that is the app's walk in its first slice, unasked.
+      local ref = d1
+      if d1 == nil and d2 ~= nil then
+        early = early + 1
+        ffxu.yield() -- the third decide's first slice is a resume of its own
+        ref = Rules.decide(scan, ab, b.battlers, b.state_enemies, aturn, bturn, memo0, pause_go)
+      end
+      local ok, why = same(ref, d2)
+      if ok and memo1 then ok, why = same(memo0, memo2) end
       if not ok then
         bad = bad + 1
         if bad <= 5 then
           complain(string.format('MISMATCH profile %d (%d rules) turn %d after %s: %s', p, #scan, t, last, why))
         end
-      elseif d1 == nil then
-        stopped = stopped + 1
-      elseif d1.mode == 'defend' then
-        defends = defends + 1
-      elseif d1.mode == 'command' then
-        commands = commands + 1
-      elseif d1.mode == 'swap' then
-        swaps = swaps + 1
-      else
-        fallbacks = fallbacks + 1
       end
-      if d1 ~= nil then
-        if #d1.skipped > 0 then with_skips = with_skips + 1 end
-        if d1.chest_guard then chests = chests + 1 end
+      if d1 == nil then stopped = stopped + 1 end
+      if ok and ref ~= nil then
+        if ref.mode == 'defend' then
+          defends = defends + 1
+        elseif ref.mode == 'command' then
+          commands = commands + 1
+        elseif ref.mode == 'swap' then
+          swaps = swaps + 1
+        else
+          fallbacks = fallbacks + 1
+        end
+        if #ref.skipped > 0 then with_skips = with_skips + 1 end
+        if ref.chest_guard then chests = chests + 1 end
       end
       ffxu.yield()
     end
   end
   Rules.DECIDE_A_SLICE = SLICE
-  local line = 'DONE profiles=%d turns=%d mismatches=%d stopped=%d unindexed=%d indexed=%d scanbuild=%d'
+  local line = 'DONE profiles=%d turns=%d mismatches=%d stopped=%d early=%d unindexed=%d indexed=%d scanbuild=%d'
     .. ' defends=%d commands=%d swaps=%d fallbacks=%d with_skips=%d chest=%d scan_pauses=%d index_pauses=%d'
-  say(string.format(line, profiles, total, bad, stopped, unindexed, complete, scanbuild,
+  say(string.format(line, profiles, total, bad, stopped, early, unindexed, complete, scanbuild,
     defends, commands, swaps, fallbacks, with_skips, chests, scan_pauses, index_pauses))
 end
 
