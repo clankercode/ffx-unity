@@ -61,6 +61,17 @@ namespace FFXU.Runtime.AirshipMapLooks
         private Func<Texture?>? _redraw;
         private Action<ScriptableRenderContext, Camera>? _begin, _end;
         private bool _aoWas, _aoTouched;
+        // The stage's picture changes only when its camera moves, the screen's size changes, a pin eases (the paper look)
+        // or its texture is made again: nothing in its shaders runs on time. Its camera draws only then (and one frame
+        // after), and the texture keeps the last picture in between (the stage-1 cost run drew it every frame: +1.4-2.1 ms
+        // GPU and +3 ms main thread at 1440p for a still view).
+        private int _drawFrames;
+        private Vector3 _drawnPos;
+        private Quaternion _drawnRot;
+        private int _drawnW = -1, _drawnH = -1;
+        private bool _pinsEasing = true;
+        /// <summary>Frames the stage camera drew since the look was shown (for the cost run's report).</summary>
+        public int DrawnFrames { get; private set; }
 
         private LookTween _cx, _cz, _dist, _az, _el;
         private float _overviewDistance = 150f;
@@ -200,6 +211,9 @@ namespace FFXU.Runtime.AirshipMapLooks
                 return null;
             }
             _cam.targetTexture = _rt;
+            // a new texture is empty: draw into it this frame
+            RequestDraw();
+            if (_cam != null && _world != null) _cam.enabled = true;
             return _rt;
         }
 
@@ -240,6 +254,10 @@ namespace FFXU.Runtime.AirshipMapLooks
             _labels = new LookLabels(_root!, design, Places);
             FrameOverview();
             Overview(snap: true);
+            DrawnFrames = 0;
+            _drawnW = _drawnH = -1;
+            _pinsEasing = true;
+            RequestDraw();
             if (_cam != null) _cam.enabled = true;
             if (_root != null) _root.style.display = DisplayStyle.Flex;
             Present();
@@ -349,16 +367,46 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <summary>Sea kept round the land's bounds in the overview (stage units).</summary>
         public const float LandMargin = 5f;
 
+        /// <summary>The stage's picture changed: its camera draws this frame and the next.</summary>
+        private void RequestDraw() => _drawFrames = Math.Max(_drawFrames, 2);
+
         private void LateUpdate()
         {
             if (_world == null || _cam == null) return;
             float now = Now;
             PoseCamera(now);
+            var t = _cam.transform;
+            bool moved = t.position != _drawnPos || t.rotation != _drawnRot;
+            bool resized = Screen.width != _drawnW || Screen.height != _drawnH;
+            if (moved || resized)
+            {
+                _drawnPos = t.position; _drawnRot = t.rotation;
+                _drawnW = Screen.width; _drawnH = Screen.height;
+                Shader.SetGlobalFloat(IdPxScale, Screen.height / 1080f);
+                RequestDraw();
+            }
             Present();
-            for (int i = 0; i < _pins.Count && i < Places.Length; i++) PosePin(i, now);
-            if (_pins.Count > 0) CastPinShadows();
-            Shader.SetGlobalFloat(IdPxScale, Screen.height / 1080f);
-            _labels?.Tick(now, _cam);
+            // the paper look's pins swell and take their state's colour as the labels ease, and once more when they settle
+            // (the stage-2 cost run: re-asking a draw whenever one was pending kept the paper stage drawing every frame)
+            if (_pins.Count > 0)
+            {
+                bool easing = _labels != null && !_labels.Settled(now);
+                if (easing || _pinsEasing || moved || resized)
+                {
+                    for (int i = 0; i < _pins.Count && i < Places.Length; i++) PosePin(i, now);
+                    CastPinShadows();
+                    RequestDraw();
+                }
+                _pinsEasing = easing;
+            }
+            _labels?.Tick(now, _cam, moved || resized);
+            bool draw = _drawFrames > 0;
+            if (_cam.enabled != draw) _cam.enabled = draw;
+            if (draw)
+            {
+                _drawFrames--;
+                DrawnFrames++;
+            }
         }
 
         // ---- states ----

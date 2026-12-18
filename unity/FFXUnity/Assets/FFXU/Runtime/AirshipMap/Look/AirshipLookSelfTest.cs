@@ -171,10 +171,16 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
                 if (costSeconds > 0)
                 {
+                    // the open screen as it mostly is (the view still, the selection stepping place to place), then the
+                    // worst case: the camera never at rest (easing between the board and a place, back to back)
                     for (int i = 0; i < stageView.Places.Length; i++) stageView.SetState(i, 0, snap: true);
                     stageView.Overview(snap: true);
-                    yield return Cost(stageView, design, costSeconds, cost);
+                    yield return Cost(stageView, design, costSeconds, cost, moving: false);
                     if (_finished) yield break;
+                    stageView.Overview(snap: true);
+                    yield return Cost(stageView, design, costSeconds, cost, moving: true);
+                    if (_finished) yield break;
+                    stageView.Overview(snap: true);
                 }
             }
             stageView.Hide();
@@ -303,7 +309,7 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         /// <summary>One cost phase: the stage hidden (<paramref name="design"/> null) or showing that look, with the
         /// selection stepping place to place each second.</summary>
-        private IEnumerator Cost(LookStage stage, LookDesign? design, int seconds, List<string> lines)
+        private IEnumerator Cost(LookStage stage, LookDesign? design, int seconds, List<string> lines, bool moving = false)
         {
             int wasRate = Application.targetFrameRate, wasVsync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
@@ -318,8 +324,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             var gpu = new List<double>(8192);
             var gap = new List<double>(8192);
             yield return Pause(1.0);
-            double start = Now, next = Now + 1.0;
-            int sel = 0;
+            double start = Now, next = Now + 1.0, nextMove = Now;
+            int sel = 0, drawn0 = stage.DrawnFrames;
+            bool atPlace = false;
             while (Now - start < seconds)
             {
                 if (design != null && Now >= next && stage.Places.Length > 0)
@@ -328,6 +335,13 @@ namespace FFXU.Runtime.AirshipMapLooks
                     stage.SetState(sel % stage.Places.Length, 0);
                     sel++;
                     stage.SetState(sel % stage.Places.Length, 3);
+                }
+                if (moving && design != null && Now >= nextMove && stage.Places.Length > 0)
+                {
+                    nextMove = Now + LookDesign.CameraMove;
+                    if (atPlace) stage.Overview(snap: false);
+                    else stage.Focus(sel % stage.Places.Length, snap: false);
+                    atPlace = !atPlace;
                 }
                 yield return null;
                 gap.Add(Time.unscaledDeltaTime * 1000.0);
@@ -346,10 +360,11 @@ namespace FFXU.Runtime.AirshipMapLooks
             lines.Add(string.Format(CultureInfo.InvariantCulture,
                 "cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms p99={6:F3}ms | "
                 + "render mean={7:F3}ms p99={8:F3}ms | gpu mean={9:F3}ms p95={10:F3}ms p99={11:F3}ms | "
-                + "frame_gap mean={12:F3}ms p99={13:F3}ms",
-                design != null ? design.Id : "hidden", gap.Count, Screen.width, Screen.height,
+                + "frame_gap mean={12:F3}ms p99={13:F3}ms | stage_draws={14}",
+                design == null ? "hidden" : moving ? design.Id + "-moving" : design.Id, gap.Count, Screen.width, Screen.height,
                 Mean(main), Pct(main, 0.95), Pct(main, 0.99), Mean(render), Pct(render, 0.99),
-                Mean(gpu), Pct(gpu, 0.95), Pct(gpu, 0.99), Mean(gap), Pct(gap, 0.99)));
+                Mean(gpu), Pct(gpu, 0.95), Pct(gpu, 0.99), Mean(gap), Pct(gap, 0.99),
+                design != null ? stage.DrawnFrames - drawn0 : 0));
             Say(lines[lines.Count - 1]);
         }
 

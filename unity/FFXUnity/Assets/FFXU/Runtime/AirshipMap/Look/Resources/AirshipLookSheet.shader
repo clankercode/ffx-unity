@@ -154,13 +154,16 @@ Shader "FFXU/AirshipLook/Sheet"
             half4 Frag(Varyings i) : SV_Target
             {
                 float4 fld = SampleField(i.uv);
-                // HLSL's ?: runs both sides, so a clip() inside Vellum also cut the chart's glass edge (round 3); the
-                // deckle clip is made here, on the vellum's alpha only
-                half4 vellum = Vellum(i, fld);
-                half4 chart = Chart(i, fld);
-                bool isVellum = _Style < 0.5;
-                clip(isVellum ? vellum.a - 0.001 : 1.0);
-                return isVellum ? vellum : chart;
+                // one style per pixel, a real branch on the material's uniform: HLSL's ?: runs both sides, which ran a
+                // clip() inside Vellum for the chart too (round 3: its glass edge was cut) and drew both styles for every
+                // pixel (the stage-1 cost run). The deckle clip is the vellum's alone.
+                [branch] if (_Style < 0.5)
+                {
+                    half4 vellum = Vellum(i, fld);
+                    clip(vellum.a - 0.001);
+                    return vellum;
+                }
+                return Chart(i, fld);
             }
             ENDHLSL
         }
