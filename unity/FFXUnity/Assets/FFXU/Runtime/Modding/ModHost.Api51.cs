@@ -69,6 +69,7 @@ namespace FFXU.Modding
             _loopRadius = radius;
             _loopNoControlSince = -1;
             _loopPausedReported = false;
+            ForgetHold();
             if (previous == null) FireLoopChanged(true, "started");
             return DynValue.True;
         }
@@ -94,6 +95,10 @@ namespace FFXU.Modding
             return DynValue.NewTable(t);
         }
 
+        /// <summary>The reason the last run ended ("" before any): the host's and the driver's words alike, "stopped"
+        /// for a Stop press. For whoever asks after the fact (the self-test).</summary>
+        public string LoopLastEnd { get; private set; } = "";
+
         /// <summary>Ends the run and tells every mod that handles it (only on a real transition).</summary>
         private void EndLoop(string why)
         {
@@ -103,6 +108,8 @@ namespace FFXU.Modding
             _loopRadius = 0;
             _loopNoControlSince = -1;
             _loopPausedReported = false;
+            ForgetHold();
+            LoopLastEnd = why;
             FireLoopChanged(false, why);
             // Lane B553: an end is never silent — the owner's toast names the reason (its status line
             // follows from the loop_changed event). A plain Stop press needs no toast (the status says
@@ -156,6 +163,7 @@ namespace FFXU.Modding
                 // cutscene — whatever the results-skip setting, skipped or waited-for alike. A battle
                 // itself also raises messages on overdrive/level-up beats, so this branch is FIRST.
                 _loopNoControlSince = -1;
+                Hold(s.Battle ? BattleHold : ResultsHold, s.Update);
                 if (!_loopPausedReported) { _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent(); }
                 return;
             }
@@ -175,6 +183,7 @@ namespace FFXU.Modding
                 if (lost > PausedReportUpdates && !_loopPausedReported)
                 {
                     _loopPausedReported = true; FireLoopChanged(true, "paused"); DrainLoopEvent();
+                    Hold(NoControlHold, _loopNoControlSince);
                 }
                 return;
             }
@@ -183,6 +192,44 @@ namespace FFXU.Modding
             {
                 _loopPausedReported = false; FireLoopChanged(true, "resumed"); DrainLoopEvent();
             }
+            Release();
+        }
+
+        // Lane B553 review: the log of a run's pauses (the brief: "Log each pause/resume/end with its reason").
+        // One line when something first holds the run, one when what holds it changes (a battle, then its
+        // results page), one when it runs again, naming the first hold and how long the stretch lasted. A loss
+        // of control shorter than the report debounce never logs: it pauses the steering silently, as before.
+        // The strings are built on those edges only; a poll that changes nothing allocates nothing.
+        private const string BattleHold = "battle", ResultsHold = "results", NoControlHold = "no player control";
+        private string _loopHold;             // what holds the run this poll ("battle", "results", "no player control"); null while it runs
+        private string _loopHoldFirst;        // the first hold of this stretch
+        private long _loopHoldFirstSince = -1; // the update it began
+
+        private void Hold(string why, long since)
+        {
+            if (_loopHoldFirst == null)
+            {
+                _loopHoldFirst = why;
+                _loopHoldFirstSince = since;
+                Debug.Log($"ffx auto-run: paused ({why}) update={since}");
+            }
+            else if (!string.Equals(_loopHold, why, StringComparison.Ordinal))
+                Debug.Log($"ffx auto-run: still paused ({why}) update={since}");
+            _loopHold = why;
+        }
+
+        private void Release()
+        {
+            if (_loopHoldFirst != null)
+                Debug.Log($"ffx auto-run: resumed update={_state.Update} (after {_loopHoldFirst}, {_state.Update - _loopHoldFirstSince} updates)");
+            ForgetHold();
+        }
+
+        private void ForgetHold()
+        {
+            _loopHold = null;
+            _loopHoldFirst = null;
+            _loopHoldFirstSince = -1;
         }
 
         // Grace on a lost-control end, in game updates (~30 s at 30 updates a second): crossing a
@@ -240,6 +287,7 @@ namespace FFXU.Modding
                 _loopRadius = 0;
                 _loopNoControlSince = -1;
                 _loopPausedReported = false;
+                ForgetHold();
             }
         }
     }
