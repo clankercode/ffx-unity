@@ -75,13 +75,14 @@ Shader "FFXU/Flora/LakeMap"
             Tags { "LightMode"="DepthOnly" }
             Cull [_Cull]
             ZTest [_ZTest]
-            ZWrite On
+            ZWrite [_ZWrite]
             ColorMask 0
             AlphaToMask [_AlphaToMask]
             HLSLPROGRAM
             #pragma vertex LakeVert
             #pragma fragment LakeDepthFrag
             #pragma target 3.5
+            #pragma multi_compile_local _ FFX_ALPHA_TEST // the lake's alpha-cut shore sheets cut their depth too
             #pragma multi_compile_local _ FFX_UV_ANIM
             #pragma multi_compile_local _ FFX_UV1
             #pragma multi_compile_local _ FFX_UV_MORPH

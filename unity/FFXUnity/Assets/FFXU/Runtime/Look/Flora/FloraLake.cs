@@ -40,37 +40,43 @@ namespace FFXU.Runtime.Looks.Flora
             set == FloraSet.Macalania && groundIceTriangles >= MinIceTriangles && crystalTreeMaterials == 0;
 
         /// <summary>
-        /// Whether a material of a lake room wears the lake: an opaque, unlit, solid surface of ice, snow, banks or
-        /// ice blocks (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and
-        /// stone in the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
+        /// Whether a material of a lake room wears the lake: an unlit surface of ice, snow, banks or ice blocks that writes
+        /// depth (the shader then changes only its cool ice-blue and snow-white texels, so soil, roots, wood and stone in
+        /// the same texture keep the game's colour). Never water, sky, light cards, plants or crystal cards.
         /// </summary>
         public static bool IsCandidate(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness) =>
             Refusal(kind, m, dstBlend, zWrite, emissiveness) == null;
 
-        /// <summary>Why a material of a lake room keeps the game's look (null: it wears the lake). Logged per material.</summary>
+        /// <summary>The blend factor of ordinary alpha blending (<see cref="BlendMode.OneMinusSrcAlpha"/>).</summary>
+        private const float AlphaBlendDst = (float)BlendMode.OneMinusSrcAlpha;
+
+        /// <summary>
+        /// Why a material of a lake room keeps the game's look (null: it wears the lake). Logged per material.
+        /// The lake's own sheets are often the game's soft-edged layers (alpha blended over the bed and writing depth, or
+        /// alpha cut at the shore): ground of ice, crystal, rock, banks and walls wears the lake with its own alpha and
+        /// blend kept (the shader changes colour only). Cut or blended props and cards, additive or multiplied blends, and
+        /// anything without a depth write keep the game's look.
+        /// </summary>
         public static string? Refusal(SceneKind kind, in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness)
         {
             if (m.Triangles == 0) return "empty";
             if (m.Water) return "water";
-            if (m.Cut) return "cut";
-            if (dstBlend > .5f) return "blended";
+            bool ground = IsLakeGround(kind);
+            bool blended = dstBlend > .5f;
+            if (blended && (!ground || Mathf.Abs(dstBlend - AlphaBlendDst) > .5f)) return "blended";
+            if (m.Cut && !ground) return "cut";
             if (zWrite < .5f) return "no depth write";
             if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return "glows";
-            switch (kind)
-            {
-                case SceneKind.GroundIce:
-                case SceneKind.GroundCrystal:
-                case SceneKind.GroundRock:
-                case SceneKind.Mound:
-                case SceneKind.Wall:
-                    return null;
-                case SceneKind.Prop:
-                    // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
-                    return IsCool(m) ? null : "warm prop";
-                default:
-                    return "kind";
-            }
+            if (ground) return null;
+            // ice blocks and drifts at the banks (cool texture); never the machina, tents or signs
+            if (kind == SceneKind.Prop) return IsCool(m) ? null : "warm prop";
+            return "kind";
         }
+
+        /// <summary>The ground kinds a lake wears: ice, crystal floor, rock, snow banks and walls.</summary>
+        public static bool IsLakeGround(SceneKind kind) =>
+            kind == SceneKind.GroundIce || kind == SceneKind.GroundCrystal || kind == SceneKind.GroundRock
+            || kind == SceneKind.Mound || kind == SceneKind.Wall;
 
         /// <summary>The texture's mean colour leans blue or lilac (ice or snow in the shade), not warm or green.</summary>
         public static bool IsCool(in FoliageMeasures m) => m.TextureMeasured && m.MeanB > m.MeanR + .01f && m.MeanB >= m.MeanG - .02f;
