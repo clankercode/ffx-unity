@@ -351,6 +351,7 @@ namespace FFXU.Tests
                 Assert.That(win.Collapsed, Is.True, kind + ": the click folds it");
                 Tick();
                 float bar = root.layout.height;
+                TestContext.WriteLine($"{kind}: expanded {w0:0.0}x{h0:0.0}, folded bar {bar:0.0}");
                 Assert.That(root[1].style.display.value, Is.EqualTo(DisplayStyle.None), "the body hides");
                 Assert.That(bar, Is.EqualTo(TitleBarHeight(root, title)).Within(0.6f), kind + ": the title bar alone, not a frame");
                 Assert.That(bar, Is.LessThan(64f), kind + ": a bar");
@@ -711,15 +712,18 @@ namespace FFXU.Tests
                 Assert.That(win.Collapsed, Is.True, "a click on the grip leaves the bar folded");
                 Assert.That(win.HasSize, Is.False);
 
-                // a drag of the grip unfolds the window and sizes it from the bar
+                // a drag of the grip unfolds the window to the height it had and sizes it from there (review B538: not
+                // from the bar, which would throw the height away): 420 + 300, as far as the layer's room below its top
+                float room = 720f - root.layout.y - 8f;
+                float tall = Math.Min(420f + 300f, room);
                 Pointer(grip, EventType.MouseDown, g);
                 Pointer(grip, EventType.MouseDrag, g + new Vector2(40, 300));
                 Assert.That(win.Collapsed, Is.False, "the grip's drag unfolds it");
                 Pointer(grip, EventType.MouseUp, g + new Vector2(40, 300));
                 Assert.That(win.HasSize, Is.True);
-                Assert.That((win.SizeW, win.SizeH), Is.EqualTo((300f, bar + 300f)).Within(1f), "sized from the bar by the drag");
+                Assert.That((win.SizeW, win.SizeH), Is.EqualTo((300f, tall)).Within(1f), "sized from the height it had by the drag");
                 Tick();
-                Assert.That(root.layout.height, Is.EqualTo(bar + 300f).Within(0.5f));
+                Assert.That(root.layout.height, Is.EqualTo(tall).Within(0.5f));
 
                 // folded again: a drag of the title moves the bar and keeps it folded
                 Fold();
@@ -746,6 +750,71 @@ namespace FFXU.Tests
                 Assert.That((again.DragX, again.DragY), Is.EqualTo((x0 - 40f, y0 + 30f)).Within(0.5f));
                 Tick();
                 Assert.That(views.RootOfForTest(again).layout.height, Is.EqualTo(bar).Within(0.6f));
+            }
+            host.UnloadAll();
+        }
+
+        // Review B538: a resize that starts on a folded bar never replaces the height the player left with the bar's. A
+        // small drag (a slip of the mouse beside the [×]) unfolds the window to that height, plus the drag. A window
+        // whose height is its content's has none to keep: there the drag sizes it from the bar, as any resize does.
+        [TestCase("spec")]
+        [TestCase("player")]
+        [TestCase("auto")]
+        public void AResizeFromAFoldedBarKeepsTheHeightThePlayerLeft(string kind)
+        {
+            Write("foldgrip", "local items = {}\n" +
+                "for i = 1, 20 do items[#items + 1] = { 'text', 'row ' .. i } end\n" +
+                "ffxu.ui.window('w', { title = 'Monster Arena', anchor = 'top_right', y = 56, width = 260" +
+                (kind == "spec" ? ", height = 500" : "") + ",\n" +
+                "  draggable = true, remember = true, closable = true, collapsible = true,\n" +
+                "  resizable = true, min_width = 200, min_height = 260, max_width = 520, items = items })\n",
+                Toml("foldgrip", ModManifest.CurrentApi));
+            var host = Load();
+            var m = host.Find("foldgrip");
+            Assert.That(m.Running, Is.True, m.Error);
+            var win = m.OpenWindows[0];
+            using (var panel = new ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Tick()
+                {
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: now, paused: false);
+                    now += 0.05;
+                    panel.Layout();
+                }
+                Tick();
+                var root = views.RootOfForTest(win);
+                if (kind == "player")
+                {
+                    Assert.That(views.ResizeWindowForTest(win, 300, 500), Is.True, "the grip path resizes");
+                    Tick();
+                    Assert.That((root.layout.width, root.layout.height), Is.EqualTo((300f, 500f)).Within(0.5f), "the player's size");
+                }
+                float w0 = root.layout.width, h0 = root.layout.height;
+                Assert.That(h0, Is.GreaterThan(260f), kind + ": a body taller than the minimum");
+                Tap(root[0], root[0].worldBound.center);
+                Assert.That(win.Collapsed, Is.True, kind + ": folded");
+                Tick();
+                float bar = root.layout.height;
+                Assert.That(bar, Is.LessThan(64f), kind + ": the title bar alone");
+
+                // a small drag of the grip: it unfolds the window and keeps the height it had
+                var grip = root.Q("mod-window-resize");
+                Vector2 g = grip.worldBound.center;
+                Pointer(grip, EventType.MouseDown, g);
+                Pointer(grip, EventType.MouseDrag, g + new Vector2(6, 6));
+                Pointer(grip, EventType.MouseUp, g + new Vector2(6, 6));
+                Assert.That(win.Collapsed, Is.False, kind + ": the grip's drag unfolds it");
+                float kept = kind == "auto" ? Math.Max(bar + 6f, 260f) : h0 + 6f;
+                Assert.That((win.SizeW, win.SizeH), Is.EqualTo((w0 + 6f, kept)).Within(1f),
+                    kind + ": the height the player left, plus the drag (the bar's is never stored)");
+                Tick();
+                Assert.That(root.layout.height, Is.EqualTo(kept).Within(0.5f), kind + ": drawn at it\n" + Dump(root));
             }
             host.UnloadAll();
         }
@@ -790,6 +859,71 @@ namespace FFXU.Tests
                     return FFXU.Runtime.Allocation.AllocCounter.Since(before);
                 });
                 Assert.That(bytes, Is.EqualTo(0L), $"steady frames with the window {(collapsed ? "collapsed" : "expanded")} allocated {bytes} B over 30 frames");
+            }
+            host.UnloadAll();
+        }
+
+        // Review B538: a mod that draws its window on every update (several of the bundled ones do) leaves the folded
+        // bar alone. The same ask holds the player's fold, the host asks for no new layout (the height is written by
+        // Layout and by the fold, never per update), the bar does not move, and the view's tick allocates nothing.
+        [Test]
+        public void AModThatDrawsItsWindowEveryUpdateLeavesTheFoldedBarAlone()
+        {
+            Write("foldevery", "ffxu.on('update', function()\n" +
+                "  ffxu.ui.window('w', { title = 'Monster Arena', anchor = 'top_right', y = 56, width = 260, height = 420,\n" +
+                "    draggable = true, remember = true, collapsible = true, collapsed = false,\n" +
+                "    resizable = true, min_width = 200, min_height = 260, max_width = 520,\n" +
+                "    items = { {'text', 'row'} } })\n" +
+                "end)\n", Toml("foldevery", ModManifest.CurrentApi));
+            var host = Load();
+            var m = host.Find("foldevery");
+            Assert.That(m.Running, Is.True, m.Error);
+            host.Fire(ModEvent.Update);
+            var win = m.OpenWindows[0];
+            using (var panel = new ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                double now = 1.0;
+                void Tick()
+                {
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: now, paused: false);
+                    now += 0.016;
+                    panel.Layout();
+                }
+                Tick();
+                var root = views.RootOfForTest(win);
+                var title = root[0] as Label;
+                Assert.That(root.layout.height, Is.EqualTo(420f).Within(0.5f), "the spec's height");
+                Tap(title, title.worldBound.center);
+                Assert.That(win.Collapsed, Is.True, "the player's click folds it");
+                Tick();
+                float bar = root.layout.height;
+                Assert.That(bar, Is.LessThan(64f), "the title bar alone");
+
+                long worst = 0;
+                int layouts = 0;
+                for (int i = 0; i < 30; i++)
+                {
+                    host.Fire(ModEvent.Update); // the mod draws the window again, with the same ask
+                    if (win.LayoutDirty) layouts++;
+                    long bytes = FFXU.Tests.Allocations.LeastBytes(() =>
+                    {
+                        long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: now, paused: false);
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                    });
+                    worst = Math.Max(worst, bytes);
+                    now += 0.016;
+                }
+                panel.Layout();
+                Assert.That(win.Collapsed, Is.True, "the same ask holds the player's fold");
+                Assert.That(layouts, Is.EqualTo(0), "no update asked for a new layout (nothing writes the height per update)");
+                Assert.That(root.layout.height, Is.EqualTo(bar).Within(0.01f), "still the bar");
+                Assert.That(worst, Is.EqualTo(0L), $"the view's tick after an update allocated {worst} B");
             }
             host.UnloadAll();
         }
