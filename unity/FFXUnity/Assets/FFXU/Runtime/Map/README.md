@@ -117,8 +117,12 @@ even when FFXU's minimap is hidden.
   A mist layer `MapFog.MistHeight` (34) deep lies on the floor field, its density the unexplored share sampled 3 times
   along the view ray inside the layer (`MapFogMist`), with a .30 floor on every unexplored surface. Remastered reads the
   reveal with 4 extra taps 22 units out (`MapFogRevealSoft`) to round cell corners; a bright frontier band
-  (`MapFogFrontier`, Classic from its own bilinear tap) marks where explored meets unexplored in both looks. The
-  `--map-fog-walls` census now also counts *shape kept* (unexplored pixels still drawing a faint shape, ≥ .35).
+  (`MapFogFrontier`, Classic from its own bilinear tap) marks where explored meets unexplored in both looks; it keeps
+  to the ground (`MapFogFrontierGround`, gone 14 units above or below the floor field), so a wall at the edge gets a lit
+  foot, not a lit face. Geometry the map fades (far, high, deep) takes its mist out with it. Over explored ground the
+  mist is capped at `MapFog.MistRevealedCap` (.8), and the walk layer sits under the same mist. The
+  `--map-fog-walls` census now also counts *shape kept* (unexplored pixels still drawing a faint shape, ≥ .35), and its
+  hidden direction counts explored fragments whose presence the mist cut under half (`CensusMistBuried`).
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
   party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
   people and creatures) stay hidden in unrevealed cells until walked near.
@@ -337,7 +341,8 @@ FFXUnity.x86_64 --devsave=64 --language=en --assume-focus --mute --data-dir=<scr
 # room map and Esc map before/after walking in both looks, verifies hidden-minimap reveal, toggle off, and save/reload
 FFXUnity.x86_64 --devsave=109 --language=en --assume-focus --mute --data-dir=<scratch> --map-fog-check=<dir>
 # fog census at every angle (lanes B501, B539): top, mid (45°) and low poses in both looks; FAIL on any leak
-# (unexplored detail at full strength), any hidden explored pixel, or shape kept under .35. --map-fog-paint=R
+# (unexplored ink at half strength or more), any explored pixel the mist cut under half, or shape kept under .35.
+# The other poses are pictures only. --map-fog-paint=R
 # (developer builds only) reveals a radius around the player first, so a fresh save has a frontier to look at
 FFXUnity.x86_64 --devsave=108 --map-jump=0x10f,0 --mute --data-dir=<scratch> --map-fog-walls=<dir> --map-fog-paint=260
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and

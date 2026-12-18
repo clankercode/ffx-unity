@@ -112,10 +112,11 @@ namespace FFXU.Runtime.RoomMap
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
                 // lane B539: the save's room may still hold the game paused a moment after control shows (its opening):
-                // ask the pre-check until it clears, as FallingWaterPlace does, up to 60 s, before the jump itself
+                // ask the pre-check again while its answer is only "not yet" (checking, paused), up to 60 s; any other
+                // refusal (a bad room or entrance) fails at once
                 double askUntil = Time.realtimeSinceStartupAsDouble + 60;
                 string? refusal = host.Game!.MapJumpRefusal(target, entrance);
-                while (!string.IsNullOrEmpty(refusal) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
+                while (JumpRefusalIsTemporary(refusal) && !Late() && Time.realtimeSinceStartupAsDouble < askUntil)
                 { yield return null; refusal = host.Game.MapJumpRefusal(target, entrance); }
                 if (!string.IsNullOrEmpty(refusal)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {refusal}"); yield break; }
                 if (!host.Game.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
@@ -1064,7 +1065,8 @@ namespace FFXU.Runtime.RoomMap
                     yield return Shot(dir, $"{look}-{pose.Name}");
                     // lane B501: diag still runs the census — its leak mask (green = census-revealed ground
                     // under fog w ≤ -.5) is the comparison target for the shader's own reveal tint
-                    if (pose.Name != "steep" && pose.Name != "top") continue;
+                    // lane B539: the owner's 45° view is censused too, not only pictured
+                    if (pose.Name != "steep" && pose.Name != "mid" && pose.Name != "top") continue;
                     var census = new CensusResult
                     {
                         SaveMask = $"{dir}/{look}-{pose.Pitch:F0}-leakmask.png",
@@ -1134,12 +1136,23 @@ namespace FFXU.Runtime.RoomMap
         internal static bool CensusBuried(float fogW, float groundReveal) => fogW < -.5f && groundReveal > MapFog.WallClearVisibility;
 
         /// <summary>
-        /// Lane B539 (map-fog-angles), testable: the census's third direction. The owner's report on B501 was that
-        /// unexplored space was a box over the room ("only looks okay from the top"): the leak rule alone passed a
-        /// slab that hid the room's shape. Unexplored geometry must now stay legible as a faint shape: the census
-        /// pixel's own fragment drew at its own depth in the normal render, with some ink presence but under half
-        /// (MapFog.ShapePresence caps it there). The room's shape-kept share is this count over the baseline.
+        /// Lane B539 review, testable: the hidden direction now that nothing writes a negative w. A revealed fragment
+        /// that won the normal render at its own depth is buried by the mist when its presence (<paramref name="w"/>)
+        /// fell under half its mist-free presence (<paramref name="censusW"/>: the census pass writes presence without
+        /// the mist term). MapFog.MistRevealedCap keeps explored ground above that by design, so a change that lets the
+        /// mist bury explored ground fails here. A different fragment winning (nearer geometry) is depth, not mist.
         /// </summary>
+        internal static bool CensusMistBuried(float w, float depth, float censusW, float censusDepth)
+        {
+            float tol = Mathf.Max(.5f, censusDepth * .003f);
+            return Mathf.Abs(depth - censusDepth) <= tol && censusW > .02f && w < .5f * censusW;
+        }
+
+        /// <summary>Lane B539 review, testable: the --map-jump pre-check answers worth asking again (the gate not read
+        /// yet, or the save's room still paused); anything else is a real refusal and fails the check at once.</summary>
+        internal static bool JumpRefusalIsTemporary(string? refusal)
+            => refusal == FFXU.Interop.FfxGame.MapJumpChecking || refusal == FFXU.Interop.FfxGame.MapJumpPaused;
+
         /// <summary>
         /// Lane B539, testable: a census pixel is unrevealed geometry only when it is magenta AND the census pass's
         /// aux winner is the magenta fragment itself (it writes w = 0). A faint revealed layer (a decal, a ground
@@ -1149,6 +1162,13 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         internal static bool CensusMarked(byte r, byte g, byte b, float censusW) => r >= 200 && g <= 60 && b >= 200 && censusW < .5f;
 
+        /// <summary>
+        /// Lane B539 (map-fog-angles), testable: the census's third direction. The owner's report on B501 was that
+        /// unexplored space was a box over the room ("only looks okay from the top"): the leak rule alone passed a
+        /// slab that hid the room's shape. Unexplored geometry must now stay legible as a faint shape: the census
+        /// pixel's own fragment drew at its own depth in the normal render, with some ink presence but under half
+        /// (MapFog.ShapePresence caps it there). The room's shape-kept share is this count over the baseline.
+        /// </summary>
         internal static bool CensusShapeKept(float w, float depth, float censusDepth)
         {
             float tol = Mathf.Max(.5f, censusDepth * .003f);
@@ -1252,7 +1272,17 @@ namespace FFXU.Runtime.RoomMap
                         if (a0[i].b < 50000)
                         {
                             revealed++;
-                            if (!CensusShows(a1[i].a))
+                            if (CensusMistBuried(a1[i].a, a1[i].b, a0[i].a, a0[i].b))
+                            {
+                                hidden++;
+                                if (mask != null) mask[i] = new Color32(0, 255, 0, 255);
+                                if (greenLogged < 12)
+                                {
+                                    greenLogged++;
+                                    Debug.Log($"ffx map fog census: misted ({i % scene.width},{i / scene.width}) w={a1[i].a:0.000} censusW={a0[i].a:0.000} depth={a1[i].b:0}");
+                                }
+                            }
+                            else if (!CensusShows(a1[i].a))
                             {
                                 // fog stands in front — burial only when this pixel's own ground is revealed
                                 bool buried = true;

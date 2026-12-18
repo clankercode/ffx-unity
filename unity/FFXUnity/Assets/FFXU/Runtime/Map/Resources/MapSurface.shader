@@ -102,15 +102,19 @@ Shader "Hidden/FFXU/Map/Surface"
             // no texture and no hue), and the ground mist settles over it, thickest on unexplored floors
             float3 relief = lerp(MapFogReliefTone(n), _MapBack.rgb, fade);
             col = lerp(relief, col, fogVis);
-            float mist = MapFogMist(i.world, field.y, fogVis);
-            col = lerp(col, lerp(MapFogMistTone(i.world), _MapBack.rgb, fade * .6), mist);
-            // the frontier: a lit line where explored meets unexplored, on the surface itself and over the mist
-            col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (1 - fade));
+            // geometry the map fades out (far, high or deep) takes the mist out with it, so faded unexplored
+            // shapes never read brighter than faded explored ones
+            float mist = MapFogMist(i.world, field.y, fogVis) * (1 - fade);
+            col = lerp(col, MapFogMistTone(i.world), mist);
+            // the frontier: a lit line where explored meets unexplored, on the ground and over the mist
+            col = lerp(col, MAP_FOG_FRONTIER_TONE, MapFogFrontier(i.world.xz, reveal) * .62 * (1 - fade)
+                * MapFogFrontierGround(i.world.y - field.y));
             #endif
             Targets o;
             o.colour = float4(MapLinear(col), cover);
             #ifdef FFXU_MAP_FOG
-            o.aux = float4(MapOctEncode(n), i.depth, (1 - fade) * MapFogShapePresence(fogVis) * (1 - .55 * mist));
+            // the census pass writes the mist-free presence, so the census can tell how much the mist took
+            o.aux = float4(MapOctEncode(n), i.depth, (1 - fade) * MapFogShapePresence(fogVis) * (_MapFogCensus > .5 ? 1 : 1 - .55 * mist));
             #else
             o.aux = float4(MapOctEncode(n), i.depth, 1 - fade);
             #endif

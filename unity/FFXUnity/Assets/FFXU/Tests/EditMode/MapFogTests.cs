@@ -1060,6 +1060,35 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapFog.Mist(1f, MapFog.MistHeight + 1f, 1f, .5f), Is.EqualTo(MapFog.MistFloor * .5f).Within(1e-5f),
                 "above the layer only the floor applies");
             Assert.That(MapFog.Mist(.5f, 0f, 1f, 0f), Is.LessThan(top), "half-hidden ray, thinner mist");
+            // review: explored ground behind a full unexplored curtain keeps over half its presence (the census's
+            // hidden direction), at any angle
+            float curtain = MapFog.Mist(1f, 0f, 0f, 1f);
+            Assert.That(curtain, Is.LessThanOrEqualTo(MapFog.MistRevealedCap + 1e-5f), "mist over explored ground is capped");
+            Assert.That(MapFog.SurfacePresence(0f, 1f, curtain), Is.GreaterThan(.5f * MapFog.SurfacePresence(0f, 1f, 0f)),
+                "explored ground under the thickest curtain is never buried");
+        }
+
+        [Test]
+        public void CensusMistBuriedJudgesTheRevealedFragmentAgainstItsOwnMistFreePresence()
+        {
+            // Lane B539 review: the hidden direction must be able to fail now that nothing writes a negative w
+            Assert.That(MapSelfTest.CensusMistBuried(.40f, 100f, 1f, 100f), Is.True, "mist cut the explored fragment under half");
+            Assert.That(MapSelfTest.CensusMistBuried(.60f, 100f, 1f, 100f), Is.False, "over half: shown");
+            Assert.That(MapSelfTest.CensusMistBuried(.40f, 60f, 1f, 100f), Is.False, "a nearer fragment won: depth, not mist");
+            Assert.That(MapSelfTest.CensusMistBuried(0f, 100f, 0f, 100f), Is.False, "a fully faded fragment has nothing to bury");
+            Assert.That(MapSelfTest.CensusMistBuried(.04f, 100f, .1f, 100f), Is.True, "a faint fragment is judged against its own presence");
+        }
+
+        [Test]
+        public void MapJumpRetriesOnlyTemporaryRefusals()
+        {
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(FFXU.Interop.FfxGame.MapJumpChecking), Is.True);
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(FFXU.Interop.FfxGame.MapJumpPaused), Is.True);
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary(null), Is.False, "allowed: jump now");
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary("unknown map 0x999"), Is.False, "a real refusal fails at once");
+            // the paused text must match the native refusal word for word
+            var rs = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/game.rs"));
+            Assert.That(rs, Does.Contain($"\"{FFXU.Interop.FfxGame.MapJumpPaused}\""));
         }
 
         [Test]
@@ -1076,6 +1105,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(Define("MAP_FOG_MIST_HEIGHT"), Is.EqualTo(MapFog.MistHeight));
             Assert.That(Define("MAP_FOG_MIST_DENSITY"), Is.EqualTo(MapFog.MistDensity));
             Assert.That(Define("MAP_FOG_MIST_FLOOR"), Is.EqualTo(MapFog.MistFloor));
+            Assert.That(Define("MAP_FOG_MIST_REVEALED_CAP"), Is.EqualTo(MapFog.MistRevealedCap));
             string code = System.Text.RegularExpressions.Regex.Replace(
                 System.Text.RegularExpressions.Regex.Replace(hlsl, @"//[^\n]*", ""), @"\s+", "");
             Assert.That(code, Does.Contain("floatMapFogShapePresence(floatfogVis){returnlerp(.30,1,fogVis*fogVis);}"));
@@ -1111,6 +1141,11 @@ namespace FFXU.Tests.EditMode
             var walk = Code("MapWalk.shader");
             Assert.That(walk, Does.Contain("if(fogVis<.01)discard;"), "the walk layer stays on explored ground only");
             Assert.That(walk, Does.Contain("MapFogRevealSoft(i.world.xz)"), "the walk layer's edge matches the surfaces'");
+            Assert.That(walk, Does.Contain("MapFogMist(i.world,"), "the walk layer sits under the same mist");
+            foreach (var file in new[] { "MapSurface.shader", "MapSlab.shader" })
+                Assert.That(Code(file), Does.Contain("MapFogFrontierGround("), $"{file}: the frontier keeps to the ground");
+            Assert.That(Code("MapSurface.shader"), Does.Contain("MapFogMist(i.world,field.y,fogVis)*(1-fade)"),
+                "faded geometry takes its mist out with it");
         }
 
         [Test]

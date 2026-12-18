@@ -54,7 +54,7 @@ float4x4 _MapFogClipToPlane;
 float _MapFogCensus;
 TEXTURE2D(_MapFogTex);
 // The lookup clamps to the grid: geometry beyond it (a corridor poking past the grid's edge) follows the
-// nearest edge cell's reveal, and the fog volume grown to the room's bounds hides it while unexplored.
+// nearest edge cell's reveal, so it is drawn as unexplored relief until that edge cell is revealed.
 float MapFogReveal(float2 worldXZ)
 {
     float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
@@ -64,7 +64,7 @@ float MapFogReveal(float2 worldXZ)
     return mask;
 }
 // Lane B539: the reveal as surfaces see it. Remastered rounds the bitmap's 40-unit cell corners with four extra
-// taps a little over half a mask texel out (the plan view's staircase becomes a soft rounded edge); Classic keeps
+// taps 22 units out (about half a cell; the plan view's staircase becomes a soft rounded edge); Classic keeps
 // its crisp cells. Surfaces, slabs and the walk layer all read this, so their edges agree.
 float MapFogRevealSoft(float2 worldXZ)
 {
@@ -99,8 +99,12 @@ float MapFogVeilNoise(float2 p)
 #define MAP_FOG_MIST_HEIGHT 34.0
 #define MAP_FOG_MIST_DENSITY .028
 #define MAP_FOG_MIST_FLOOR .30
-// how much ink (silhouette lines) and walk-layer presence an unexplored surface keeps: never above .5 below the
-// reveal's half-way point, so the census can tell a fogged shape from shown detail
+// the most of the mist that may lie over fully explored ground (a curtain of unexplored mist seen in front of it):
+// explored ground always shows through, so the census's hidden direction (presence under half its mist-free
+// value) cannot be met by design and catches any change that buries explored ground
+#define MAP_FOG_MIST_REVEALED_CAP .80
+// how much ink (silhouette lines) an unexplored surface keeps: never above .5 below the reveal's half-way point,
+// so the census can tell a fogged shape from shown detail
 float MapFogShapePresence(float fogVis) { return lerp(.30, 1, fogVis * fogVis); }
 // the mist in front of a surface point: 0 clear, 1 thick; floorY is the nearest walkable floor's height
 float MapFogMist(float3 world, float floorY, float fogVis)
@@ -122,6 +126,7 @@ float MapFogMist(float3 world, float floorY, float fogVis)
     hidden /= 3;
     float drift = MapFogVeilNoise(world.xz * .7 + world.y * .3);
     float mist = 1 - exp(-MAP_FOG_MIST_DENSITY * path * hidden * lerp(.75, 1.25, drift));
+    mist *= lerp(1, MAP_FOG_MIST_REVEALED_CAP, fogVis);
     // a floor of mist on every unexplored surface, so tall shapes above the layer still read as unexplored
     return saturate(max(mist, MAP_FOG_MIST_FLOOR * (1 - fogVis)));
 }
@@ -146,6 +151,10 @@ float MapFogFrontier(float2 worldXZ, float reveal)
     float e = saturate(1 - abs(r - .5) * 3.0);
     return e * e * (3 - 2 * e);
 }
+// the frontier keeps to the ground: full on the floor field, gone by MAP_FOG_FRONTIER_RISE above or below it, so a
+// wall standing at the edge gets a lit foot, never a lit face over its whole height (heightAboveFloor: world.y - floor)
+#define MAP_FOG_FRONTIER_RISE 14.0
+float MapFogFrontierGround(float heightAboveFloor) { return 1 - smoothstep(2, MAP_FOG_FRONTIER_RISE, abs(heightAboveFloor)); }
 #define MAP_FOG_FRONTIER_TONE float3(.600, .940, .850)
 // an unexplored surface's shape tone: lit by its normal only (no texture), a narrow cold range
 float3 MapFogReliefTone(float3 n)
