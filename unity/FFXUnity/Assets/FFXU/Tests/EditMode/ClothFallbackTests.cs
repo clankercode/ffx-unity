@@ -333,7 +333,7 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
-        private static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0, int room = 0)
+        internal static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0, int room = 0)
         {
             var results = new List<ClothFallbackJob.Result>();
             ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
@@ -843,7 +843,7 @@ namespace FFXU.Tests.EditMode
         /// <paramref name="radius"/>, hanging down y from the waist at y 0; the waist row is pinned (red 0.2), all on bone 0.
         /// Slot ids in uv2.x (surface First 0). One submesh: every vertex is cloth, as in a party model's cloth part.
         /// </summary>
-        private static Mesh SkirtMesh(int ring, int rows, float radius)
+        internal static Mesh SkirtMesh(int ring, int rows, float radius)
         {
             var verts = new List<Vector3>();
             var uv = new List<Vector2>();
@@ -880,7 +880,7 @@ namespace FFXU.Tests.EditMode
         /// A leg: a tube of radius <paramref name="radius"/> round x = <paramref name="x"/>, from y <paramref name="top"/>
         /// down to <paramref name="bottom"/>, all on bone 1.
         /// </summary>
-        private static Mesh LegMesh(float x, float radius, float top, float bottom, Matrix4x4[] bind, int ring = 8, int rows = 8)
+        internal static Mesh LegMesh(float x, float radius, float top, float bottom, Matrix4x4[] bind, int ring = 8, int rows = 8)
         {
             var verts = new List<Vector3>();
             var weights = new List<BoneWeight>();
