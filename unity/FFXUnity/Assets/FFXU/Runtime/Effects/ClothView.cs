@@ -1301,12 +1301,15 @@ namespace FFXU.Runtime.Effects
             FfxGame game = null,
             string paramModel = null,
             int paramPs2Model = -1,
-            int paramPs2Piece = -1)
+            int paramPs2Piece = -1,
+            bool foreign = false)
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
             var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece, model.Parts);
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
+            // lane B534: another character's model hangs from its pins, not held to its bind pose by that character's strands
+            if (foreign) st.Params = ClothFallback.Foreign(st.Params);
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
             _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel, Slot = slot });
@@ -1858,6 +1861,9 @@ namespace FFXU.Runtime.Effects
             bool foreign = cr != null && WalkModel.IsCrossCharacter(a.Model, cr.LowModel);
             bool gameRuns = !forced && !foreign && cur != null && cr != null;
             string visual = key.Visual;
+            // lane B534: the shown model is another character's (with or without a cloth retarget map): its surfaces hang
+            // from their pins rather than keep to that model's bind pose (ClothFallback.Foreign)
+            bool cross = foreign || WalkModel.IsCrossCharacter(a.Model, visual);
 
             bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
             bool any = false;
@@ -1932,7 +1938,7 @@ namespace FFXU.Runtime.Effects
                     item, model, a.Model, a.Slot, ref next, out dirOffset, game,
                     transfers ? (foreign ? cr.LowModel : a.Model) : (visual != "" ? visual : a.Model),
                     transfers ? xfer.LowSurface.Model : item.Surface.Model,
-                    transfers ? xfer.LowSurface.Piece : item.Surface.Piece))
+                    transfers ? xfer.LowSurface.Piece : item.Surface.Piece, cross))
                 {
                     any = true;
                     // the segment of a forced surface is taken, as a classic one's is (not unmatched)

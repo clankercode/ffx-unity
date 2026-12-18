@@ -301,6 +301,27 @@ namespace FFXU.Runtime.Effects
             }
         }
 
+        /// <summary>
+        /// Lane B534: the most skin retention a surface of another character's model keeps (the walking model: Yuna's
+        /// c102 on Tidus). Its parameters are the other character's low-poly strands, whose pull toward the skin holds the
+        /// game's own low-poly cloth near a pose that hangs; the HD mesh's bind pose has the arms out and the sleeves and
+        /// skirt skinned stiff to them, so the same pull holds them out like a wing (live: sleeves 0.07 units off their
+        /// skin, skirt through the legs). Such a surface hangs from its pins under gravity instead.
+        /// <c>--cloth-foreign-skin=F</c> sets it (a check).
+        /// </summary>
+        internal static readonly float ForeignSkinRetention = ArgFloat("cloth-foreign-skin", 0f);
+
+        /// <summary>Lane B534: <paramref name="p"/> for a surface of another character's model (<see cref="ForeignSkinRetention"/>).</summary>
+        internal static ClothParams Foreign(ClothParams p)
+        {
+            p.SkinRetention = Mathf.Min(p.SkinRetention, ForeignSkinRetention);
+            return p;
+        }
+
+        private static float ArgFloat(string name, float fallback) =>
+            float.TryParse(GameSettings.Arg(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v)
+            && float.IsFinite(v) ? v : fallback;
+
         private static HashSet<string> ParseForced(string? arg)
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
