@@ -61,13 +61,6 @@ namespace FFXU.Modding
         private ClickToMoveMath.WalkProgress _progress;
         private int _stuckCount;
         private double _nextTryAt;
-        // B524 diagnostics (to remove before ready): per-frame trace of the driver's control facts
-        // while driving, so a live stop can be read frame by frame.
-        private bool _traceOn;
-        private bool _tracePc, _traceCtl, _traceLdr, _traceBat, _tracePau, _traceMsg, _traceHard;
-        private uint _traceUpd = uint.MaxValue;
-        private Vector3 _tracePos;
-        private bool _traceFirst = true;
 
         /// <summary>Diagnostic: ring points planned for the current run (0 while none).</summary>
         internal int PlannedPoints => _planned ? _ring.Count : 0;
@@ -145,7 +138,6 @@ namespace FFXU.Modding
                 return;
             }
 
-            _traceOn = true; // B524 diagnostics
             // A battle pauses steering only. Any other loss of control also pauses here; PollLoop
             // ends the run (after its grace) if the loss is real, and steering resumes if it was
             // a flicker. A message/cutscene message likewise only pauses.
@@ -153,10 +145,9 @@ namespace FFXU.Modding
                 && !s.World.MapChange && !s.World.SceneLoading && s.Messages.Count == 0;
             var state = runtime.State;
             bool hardStop = state != null && (state.Menu || state.Movie);
-            Trace(s, control, state, hardStop); // B524 diagnostics
             if ((hardStop || !control) && !_paused)
             {
-                Debug.Log($"ffx auto-run: pausing update={s.Update} pc={s.World.PlayerControl} holds={SceneHold.Holds} battle={s.World.Battle} paused={s.World.Paused} menu={state?.Menu} movie={state?.Movie} mapchange={s.World.MapChange} sceneload={s.World.SceneLoading} msgs={s.Messages.Count} event={s.World.Event} evframe={s.World.EventFrame} faded={s.World.Fading} assets={s.World.AssetsLoading} chars={s.World.CharactersLoading} leaderX={state?.LeaderX:F1} leaderZ={state?.LeaderZ:F1} hasLdr={state?.HasLeader}");
+                Debug.Log($"ffx auto-run: pausing update={s.Update} battle={s.World.Battle} paused={s.World.Paused} pc={s.World.PlayerControl} menu={state?.Menu} movie={state?.Movie}");
             }
             if (!control || hardStop)
             {
@@ -179,28 +170,6 @@ namespace FFXU.Modding
                 Steer(s, playerPos, mh);
             }
             _paused = false;
-        }
-
-        // B524 diagnostics: while driving, log the first frame of each new update when any traced
-        // fact differs from the previous frame's (or the leader crossed 100 units from the trace
-        // anchor away), so a live stop can be read update by update. Turned on by the first plan.
-        private void Trace(Snapshot s, bool control, ModState? state, bool hardStop)
-        {
-            if (!_traceOn) return;
-            bool pc = s.World.PlayerControl;
-            bool ctl = state != null && state.Control;
-            bool ldr = state != null && state.HasLeader;
-            if (s.Update == _traceUpd && !_traceFirst) return;
-            if (!_traceFirst && pc == _tracePc && ctl == _traceCtl && ldr == _traceLdr
-                && s.World.Battle == _traceBat && s.World.Paused == _tracePau
-                && (s.Messages.Count > 0) == _traceMsg && hardStop == _traceHard) return;
-            Vector3 pos = state != null ? new Vector3(state.LeaderX, state.LeaderY, state.LeaderZ) : Vector3.zero;
-            Debug.Log($"ffx auto-run: trace upd={s.Update} pc={pc} ctl={ctl} ldr={ldr} bat={s.World.Battle} pau={s.World.Paused} msgs={s.Messages.Count} hard={hardStop} ev={s.World.Event} pos={pos:F1}");
-            _traceFirst = false;
-            _tracePc = pc; _traceCtl = ctl; _traceLdr = ldr;
-            _traceBat = s.World.Battle; _tracePau = s.World.Paused;
-            _traceMsg = s.Messages.Count > 0; _traceHard = hardStop;
-            _traceUpd = s.Update;
         }
 
         /// <summary>Nothing running: give the stick and the auto-input hold back, forget the plan.</summary>
