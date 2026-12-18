@@ -162,6 +162,20 @@ namespace FFXU.Modding
         /// <summary>How many card rows of an item sit fully inside a shown window (for the self-test's minimum check).</summary>
         public int VisibleCardRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleCardRowsForTest(w, itemIndex) : 0;
+        /// <summary>Lane B537 (the lead's review): the titles of a shown cards item's cards that are whole inside the
+        /// list's own box; null when it is none.</summary>
+        public List<string> VisibleCardTitles(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.VisibleCardTitlesForTest(w, itemIndex) : null;
+        /// <summary>Lane B537: how far a shown window's scroll item's bottom sits over the panel's content bottom, in
+        /// panel units (NaN when the window is not drawn or the item is no scroll area).</summary>
+        public float CardsFillGap(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.CardsFillGapForTest(w, itemIndex) : float.NaN;
+        /// <summary>Lane B537: what a shown window's scroll item has below its box, in panel units (0 at its end).</summary>
+        public float CardsScrollRemain(ModWindow w, int itemIndex) =>
+            _windows != null ? _windows.CardsScrollRemainForTest(w, itemIndex) : float.NaN;
+        /// <summary>Lane B537: scrolls a shown window's scroll item by panel units as the wheel does.</summary>
+        public bool ScrollCards(ModWindow w, int itemIndex, float by) =>
+            _windows != null && _windows.ScrollCardsForTest(w, itemIndex, by);
         /// <summary>How many drawn rows of an item sit fully inside a shown window (review B535: the unfolded fiends must be on screen, not below the fold).</summary>
         public int VisibleRows(ModWindow w, int itemIndex) =>
             _windows != null ? _windows.VisibleRowsForTest(w, itemIndex) : 0;
