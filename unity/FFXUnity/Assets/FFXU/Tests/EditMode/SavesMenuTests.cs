@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -454,6 +455,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(SaveRules.SaveReason(0), Is.EqualTo("Not available yet"));
             Assert.That(SaveRules.SaveReason(8), Is.EqualTo(SaveRules.LoadReason(8)), "the game's own save screen: the loader's reason");
             Assert.That(SaveRules.SaveReason(11), Is.EqualTo(SaveRules.LoadReason(11)), "a battle's game over: the loader's reason");
+            // lane B546 review: codes the native side does not define (and a negative) must not borrow the loader's
+            // game-over text; they say the general refusal, and CanSave stays false
+            Assert.That(SaveRules.SaveReason(12), Is.EqualTo("Not right now"), "an unknown code above 11");
+            Assert.That(SaveRules.SaveReason(-1), Is.EqualTo("Not right now"), "a negative code");
+            Assert.That(SaveRules.CanSave(12), Is.False);
             Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(2, movie: true)), Is.EqualTo("Saving is off here: not during a movie."));
             Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(7)), Is.Empty);
 
@@ -463,6 +469,28 @@ namespace FFXU.Tests.EditMode
             Assert.That(movie.Load.Enabled, Is.True);
             Assert.That(movie.QuickSave.Text, Is.EqualTo("Quick save · Not during a movie"));
             Assert.That(movie.QuickSave.Enabled, Is.False);
+        }
+
+        [Test]
+        public void SaveReasonAndCanSaveAllocateNothingPerCall()
+        {
+            // SaveRules is asked every frame by the HUD and the Saves page (lane B546 review: the new movie
+            // parameter and the code-7 arm must not allocate either)
+            if (!AllocCounter.Available) return;
+            SaveRules.SaveReason(7); SaveRules.SaveReason(2, true); // warm any one-off state
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 200; i++)
+                {
+                    SaveRules.SaveReason(7);
+                    SaveRules.SaveReason(2, true);
+                    SaveRules.CanSave(7);
+                    SaveRules.CanSave(12);
+                }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(bytes, Is.EqualTo(0), "SaveReason/CanSave must allocate 0 bytes per call");
         }
 
         [Test]
