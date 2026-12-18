@@ -112,21 +112,36 @@ end
 -- column, and quicker joined (5 us a row against 35). But the joins were most of the work a click may do before
 -- the host holds it to its time (ModBudget.FreeSteps), and a click that changes one rule saves the whole profile
 -- in the click: on 119 rules that was the edge, and a loaded machine took the click over its 4 ms, which stopped
--- the mod and took its windows with it (lane B544). The widths pad a column as the pads did: spaces behind a
--- shorter value, a longer one left as it is.
+-- the mod and took its windows with it (lane B544). One string.format a row is about a third of the joins' steps.
+-- The widths pad a column as the pads did: spaces behind a shorter value, a longer one left as it is.
 local LINE = "%s%-15s | %-5s | %-35s | %-11s | %s"
 
-function M.serialize_profile(name, rules)
+-- The text of a profile. `stringy` sends each value through tostring first.
+local function profile_text(name, rules, stringy)
   local out = {
     "# Smarter Autobattle profile: " .. tostring(name or "custom"),
     "# Format: [on|off] <id> | <character> | <when> | <action> | <target>",
   }
   for i = 1, #rules do
     local r = rules[i]
-    out[#out + 1] = string.format(LINE, r.enabled and "on " or "off ", r.id or ("rule_" .. i),
-      r.character or "any", r.when or "always", r.action or "fallback", r.target or "default")
+    local id, who, when, act, target = r.id or ("rule_" .. i), r.character or "any", r.when or "always",
+      r.action or "fallback", r.target or "default"
+    if stringy then
+      id, who, when, act, target = tostring(id), tostring(who), tostring(when), tostring(act), tostring(target)
+    end
+    out[#out + 1] = string.format(LINE, r.enabled and "on " or "off ", id, who, when, act, target)
   end
   return table.concat(out, "\n") .. "\n"
+end
+
+function M.serialize_profile(name, rules)
+  -- A rule of the app has strings (parse_profile and the editor make them) or nothing, and string.format takes a
+  -- number as its text too: that is the quick way. A rule made in Lua may carry something else (a boolean), which
+  -- string.format refuses: then every value goes through tostring, as the pads had it. The second run raises again
+  -- whatever was wrong with `rules` itself, as the one run did before.
+  local ok, text = pcall(profile_text, name, rules, false)
+  if ok then return text end
+  return profile_text(name, rules, true)
 end
 
 -- One rule as one row of the battle panel's list, and of the rule editor's. Both lists are built by
