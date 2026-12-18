@@ -57,6 +57,9 @@ namespace FFXU.Runtime.DebugTools
         private EnemyModelPreview? _preview;
         // Lane B547: the map the field list on screen was keyed by (LiveMapId when it was read; least value before one was)
         private int _fieldsKey = int.MinValue;
+        // Lane B547 review: the key whose read failed last, and when it may be asked again (never every frame)
+        private int _fieldsFailedKey = int.MinValue;
+        private double _fieldsRetryAt = 0.0;
 
         // UI Toolkit elements
         private VisualElement? _enemiesPane, _formationsPane;
@@ -251,7 +254,9 @@ namespace FFXU.Runtime.DebugTools
             // editor may open before), and the room can change under the open editor: then the list is read again with
             // the key the game keys it by, the field on screen kept.
             StepEncounterMap();
-            if (!IsLoading && LiveMapId != _fieldsKey) ReloadFields(selectCurrentMap: false, selectFieldId: _state.CurrentField?.Id);
+            if (!IsLoading && FieldsReadWanted(LiveMapId, _fieldsKey, _fieldsFailedKey,
+                    Time.realtimeSinceStartupAsDouble, _fieldsRetryAt))
+                ReloadFields(selectCurrentMap: false, selectFieldId: _state.CurrentField?.Id);
             if (_mode == Mode.Enemies && _preview != null)
             {
                 _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
@@ -285,6 +290,18 @@ namespace FFXU.Runtime.DebugTools
         /// the game has no encounter map here), no map is current.
         /// </summary>
         internal static int FieldListMap(int eventMap, int jumpMap, bool asked) => !asked ? eventMap : jumpMap > 0 ? jumpMap : -1;
+
+        /// <summary>Seconds a key whose read failed waits before the field list is asked for it again.</summary>
+        internal const double FieldsRetrySeconds = 2.0;
+
+        /// <summary>
+        /// Lane B547 review: whether the field list is read again this frame. It is read when the live key is not the
+        /// one on screen, except while a read for that same key failed less than <see cref="FieldsRetrySeconds"/> ago:
+        /// a failing native read is not asked again every frame the editor is open (it is asked again after the wait,
+        /// or as soon as the room's key is another one).
+        /// </summary>
+        internal static bool FieldsReadWanted(int liveKey, int shownKey, int failedKey, double now, double retryAt) =>
+            liveKey != shownKey && !(liveKey == failedKey && now < retryAt);
         private static int LiveMapId => FieldListMap(GameHost.Instance?.View.Current?.World.Map ?? -1,
             EncounterMapTracker.Shared.Map, EncounterMapTracker.Shared.Asked);
 
@@ -411,19 +428,26 @@ namespace FFXU.Runtime.DebugTools
         {
             string gameDir = GameDir;
             if (string.IsNullOrEmpty(gameDir)) return;
+            int key = LiveMapId;
             try
             {
-                int key = LiveMapId;
                 string json = FfxGame.EditorFieldsList(gameDir, ModsDir, LanguageCode, key);
                 _state.LoadFieldsListJson(json);
                 _fieldsKey = key;
+                _fieldsFailedKey = int.MinValue;
                 RefreshFieldsList();
                 int target = selectFieldId
                     ?? (selectCurrentMap && _state.CurrentMapFields.Count > 0 ? _state.CurrentMapFields[0]
                     : _filteredFields.Count > 0 ? _filteredFields[0].Id : -1);
                 if (target >= 0) SelectFieldById(target);
             }
-            catch (Exception e) { SetStatus("Load fields failed: " + e.Message); }
+            catch (Exception e)
+            {
+                // review B547: the list on screen is still the old key's; this key waits before it is asked again
+                _fieldsFailedKey = key;
+                _fieldsRetryAt = Time.realtimeSinceStartupAsDouble + FieldsRetrySeconds;
+                SetStatus("Load fields failed: " + e.Message);
+            }
         }
 
         private void LoadFieldDetail(int fieldId)
