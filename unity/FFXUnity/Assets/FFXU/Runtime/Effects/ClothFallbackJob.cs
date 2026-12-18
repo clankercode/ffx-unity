@@ -63,6 +63,8 @@ namespace FFXU.Runtime.Effects
             /// that far ahead of the state, at the state's velocity (<see cref="ClothFallback.LagAt"/>). 0 on any step.
             /// </summary>
             public float Lag;
+            /// <summary>Lane B534: 1 when a start ends with the body (<see cref="ClothFallback.BodyLast"/>).</summary>
+            public int BodyLast;
         }
 
         internal struct Result
@@ -336,6 +338,7 @@ namespace FFXU.Runtime.Effects
                     FollowDamping = cp.FollowDamping, TerminalGravity = cp.TerminalGravity, AirDamping = cp.AirDamping,
                     CompressStiffness = cp.CompressStiffness, SkinRetention = cp.SkinRetention,
                     Far = far, Lag = blendListed ? BatchLag[k] : 0f,
+                    BodyLast = ClothFallback.BodyLast ? 1 : 0,
                 };
             }
             _count = n;
@@ -598,6 +601,32 @@ namespace FFXU.Runtime.Effects
             var r = new (Vector3, Vector3, float)[mem.CapCount];
             for (int c = 0; c < r.Length; c++) r[c] = (_capWa[mem.Cap + c], _capWb[mem.Cap + c], _capWr[mem.Cap + c]);
             return r;
+        }
+
+        /// <summary>
+        /// Review B534 (diagnostics): <see cref="ClothFallback.Deepest"/> against the capsules as the job posed them for
+        /// the state's last step, with nothing allocated (the walk self-test asks every drawn frame). The positions must
+        /// be current (<see cref="ReadState"/>).
+        /// </summary>
+        internal static float Deepest(ClothFallback.State st)
+        {
+            var mem = st.Mem;
+            var t = st.Topo;
+            if (mem == null || t == null || !_capWa.IsCreated || st.X.Length < t.Count) return 0f;
+            float worst = 0f;
+            for (int c = 0; c < mem.CapCount; c++)
+            {
+                Vector3 a = _capWa[mem.Cap + c], b = _capWb[mem.Cap + c];
+                float r = _capWr[mem.Cap + c];
+                if (!(r > 1e-6f)) continue;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    float d = (r - ClothFallback.DistanceToSegment(st.X[i], a, b)) / r;
+                    if (d > worst) worst = d;
+                }
+            }
+            return worst;
         }
 
         private static void Hook()
@@ -910,6 +939,8 @@ namespace FFXU.Runtime.Effects
                 for (int s = 0; s < steps; s++) Integrate(t, 1f / 30f, true);
                 for (int i = 0; i < n; i++) P[o + i] = (Flags[o + i] & 3) == 3 ? Now[o + i] : X[o + i];
                 for (int it = 0; it < 4; it++) { Collide(t); Edges(t); Tether(t, 1f); }
+                // review B534: the first frame after a cut, a warp, a load or a room change is drawn from this
+                if (t.BodyLast != 0) Collide(t);
                 bool allFin = true;
                 for (int i = 0; i < n; i++)
                 {
@@ -967,6 +998,9 @@ namespace FFXU.Runtime.Effects
                     Edges(t);
                     Tether(t, a);
                     float invH = 1f / h;
+                    Collide(t);   // lane B534: the body wins last, so the closing tether pass cannot pull a skirt back into a leg
+                    // review B534: kept. Without it the drawn skirt sits up to 0.93 of a radius inside a leg; the speed its
+                    // push gives (depth / h) is a follow-up (the review's notes)
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
