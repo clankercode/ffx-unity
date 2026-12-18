@@ -3413,6 +3413,17 @@ yourself. Esc (or back) at any time, even while it is moving the cursor, gives t
 look is greybox (B463b is designing it); password places sit at stand-in spots; "Besaid - Ancient Road #2" draws just
 off the coast; the board is behind the flag until the design lands.
 
+### 488. B542 auron-menu-arm: Auron's free arm hangs out of his coat in the menus
+Build: the first build with B542. In the party chooser (Sphere Grid › Choose a member and the other triangle-menu
+pages) and in the battle reserve portraits, Auron's free arm hangs out of his coat sleeve with a relaxed hand, in both
+Remastered and Classic: no empty sleeve, no stiff hand across his chest. Walking in the field, the arm is still tucked
+in the coat, as in the game.
+
+### 489. B540 ui-fixes-7: slider handles on the track; Grid Stats clear of the footer
+Build: the first build with B540. In Settings › Audio and Interface, every slider handle sits centred on its track,
+the fill ends at the handle, and all eight move the same way (drag, click the track, keys, pad, wheel). In the Sphere
+Grid with Grid Stats open (T), the stats panel never covers the node-info footer, at 4:3 and wide, in both looks.
+
 ## Done
 
 439. **Moonflow wharf stall: keep the NPC in front of the painted counter, or hide him? (yes/no)** (B437 npc-over-2d,
