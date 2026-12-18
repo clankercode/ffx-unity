@@ -330,6 +330,14 @@ namespace FFXU.Runtime.Effects
             return p;
         }
 
+        /// <summary>
+        /// Lane B534: whether the body wins last. Each substep ends with a <see cref="Collide"/> after the closing tether
+        /// pass, so that pass cannot pull a skirt back into a leg it was just pushed out of, and a start (a cut, a warp, a
+        /// load, a room change) ends that way too. <c>--no-cloth-body-last</c> ends with the tether pass instead (a check:
+        /// the cost of that pass, and the depth it hides). The job's twin reads the same switch; tests set it.
+        /// </summary>
+        internal static bool BodyLast = !GameSettings.Flag("no-cloth-body-last");
+
         private static float ArgFloat(string name, float fallback) =>
             float.TryParse(GameSettings.Arg(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v)
             && float.IsFinite(v) ? v : fallback;
@@ -1570,6 +1578,8 @@ namespace FFXU.Runtime.Effects
             // remove residual per-step gravity sag on the initial drawn frame while respecting capsules
             for (int i = 0; i < t.Count; i++) st.P[i] = t.Rep[i] >= 0 && t.Pinned[i] ? st.Skin[i] : st.X[i];
             for (int it = 0; it < 4; it++) { Collide(st); Edges(st); Tether(st, 1f); }
+            // review B534: the first frame after a cut, a warp, a load or a room change is drawn from this
+            if (BodyLast) Collide(st);
             for (int i = 0; i < t.Count; i++) { if (t.Rep[i] >= 0) st.X[i] = st.P[i]; st.V[i] = Vector3.zero; }
             if (!AllFinite(st)) { for (int i = 0; i < t.Count; i++) { st.X[i] = st.Skin[i]; st.V[i] = Vector3.zero; } }
         }
@@ -1619,7 +1629,7 @@ namespace FFXU.Runtime.Effects
                 Collide(st);
                 Edges(st);
                 Tether(st, a);
-                Collide(st);   // lane B534: the body wins last (the job's twin does the same)
+                if (BodyLast) Collide(st);   // lane B534: the body wins last (the job's twin does the same)
                 float invH = 1f / h;
                 for (int i = 0; i < n; i++)
                 {
