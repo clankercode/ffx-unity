@@ -302,7 +302,25 @@ function M.find_healthy_reserve_thief(ab_state)
   return best
 end
 
-function M.chest_guard_enabled(rules)
+-- Lane B544: the rules by character (lib/ruleindex.lua), so that a turn does not look at every rule. main.lua
+-- hands it over once it is loaded (M.use_index) and says when the profile in use changed (M.reindex). While there
+-- is none (the rules run on their own: tests, tools), every rule is looked at on every turn, as before.
+local Index = nil
+
+--- Lane B544: hands over the index by character (lib/ruleindex.lua).
+function M.use_index(index) Index = index end
+
+--- Lane B544: says that <rules>, the profile in use, changed in place or is another one. It is indexed again at
+--- the next turn, not here. Every change of the app's rules goes through app:rules_changed or app:adopt_profile.
+function M.reindex(rules)
+  if Index then Index.changed(rules) end
+end
+
+-- Without an index a turn steps to the next rule.
+local function step_next(i) return i + 1 end
+
+-- Every rule asked, in order (as the decide always did before the index).
+function M.chest_guard_scan(rules)
   for i = 1, #rules do
     local r = rules[i]
     if r.enabled and (r.when:find("chest_", 1, true) ~= nil or r.target == "chest") then
@@ -310,6 +328,13 @@ function M.chest_guard_enabled(rules)
     end
   end
   return false
+end
+
+-- Whether a rule that is on protects a chest. With the index only the rules that may be are asked again; the
+-- answer is the same (lane B544).
+function M.chest_guard_enabled(rules)
+  if Index then return Index.chest_guard(M, rules) end
+  return M.chest_guard_scan(rules)
 end
 
 local function count_chest_state(enemies)
@@ -585,6 +610,11 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
   local commands = ab_state.commands or {}
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
+  -- Lane B544: the walk steps with the index (lib/ruleindex.lua) and looks only at the rules that are the actor's
+  -- or "any"'s, in profile order; without one it steps to the next rule and looks at every rule, as before.
+  local advance = step_next
+  local looked = 0 -- rules looked at so far: a slice (DECIDE_A_SLICE) is so many of them
+  if Index then advance = Index.advancer(M, rules, actor) end
   local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
 
   local ctx = {
@@ -688,10 +718,11 @@ local function decide_inner(rules, ab_state, state_battlers, enemies, actor_turn
         if why then note_skip(ctx, r.id, why) end
       end
     end
-    i = i + 1
-    -- The decide may end after a slice (DECIDE_A_SLICE rules): in a task a slice is a resume. False from the
-    -- pause function ends it without a decision (see app:release_turn in main.lua).
-    if pause and i <= #rules and (i - 1) % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
+    i = advance(i)
+    looked = looked + 1
+    -- The decide may end after a slice (DECIDE_A_SLICE rules looked at): in a task a slice is a resume. False from
+    -- the pause function ends it without a decision (see app:release_turn in main.lua).
+    if pause and i <= #rules and looked % M.DECIDE_A_SLICE == 0 and not pause() then return nil end
   end
 
   -- Final safety check: if chest protection is enabled and a chest is stealable, never let
@@ -739,8 +770,13 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
   -- lane B464: which rule decided (1-based), for the live rule-flow chart; the chest-guard
   -- returns carry their rule's id with a ":..." suffix, the after-loop ones do not
   local base = tostring(d.rule_id or ""):match("^[^:]+")
-  for i = 1, #rules do
-    if rules[i].id == base then d.rule_index = i break end
+  if Index then
+    local at = Index.rule_position(rules, base)
+    if at then d.rule_index = at end
+  else
+    for i = 1, #rules do
+      if rules[i].id == base then d.rule_index = i break end
+    end
   end
   if d.rule_id == "chest_guard" or d.rule_id == "chest_avoid" then d.chest_guard = true end
   if d.mode == "fallback" and not d.rule_index then d.fallback = true end
