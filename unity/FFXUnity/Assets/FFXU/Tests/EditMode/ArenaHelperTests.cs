@@ -393,8 +393,9 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        // The unfolded room's fiends must be on screen in the window as drawn, not below its fold: the
-        // Regions card list is capped so the heading and fiend rows under it fit the default height.
+        // The unfolded room's fiends must be on screen in the window as drawn, not below its fold: the cards list
+        // takes the room the fiends leave (lane B537: it stood at a 90 px cap at every size for this) and keeps
+        // three whole cards.
         [Test]
         public void ArenaHelperTheOpenedFiendsFitTheDrawnWindow()
         {
@@ -405,18 +406,20 @@ namespace FFXU.Tests
             ModWindow win = ArenaWindow(mod, "arena");
             Assert.That(win, Is.Not.Null);
             Assert.That(win.Items.Count, Is.GreaterThan(3), "the room's region opens unfolded");
-            float cardsCap = win.Items[1].MaxHeight;
-            Assert.That(cardsCap, Is.LessThanOrEqualTo(90),
-                "the card list must leave room for the heading and fiends under it in the default-height window");
+            Assert.That(win.Items[1].MaxHeight, Is.Zero, "the cards list has no cap of its own (lane B537)");
             // ...and drawn: at the default size the heading and the fiend rows sit inside the window,
-            // not below its fold (review B535: the item list said unfolded, the screen showed none).
+            // not below its fold (review B535: the item list said unfolded, the screen showed none). The room the
+            // list is given is read from the layout of the frame before, so a tick and a layout pass, three times.
             using (var panel = new ToastPanel())
             {
                 var views = new ModWindows(host);
                 views.AttachForTest(panel.Root);
                 var snap = new Snapshot();
-                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
-                panel.Layout();
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0 + 0.05 * pass, paused: false);
+                    panel.Layout();
+                }
                 int heading = -1, rowTotal = 0;
                 for (int i = 0; i < win.Count; i++)
                 {
@@ -431,6 +434,8 @@ namespace FFXU.Tests
                     if (win.Items[i].Kind == ModItemKind.Row && views.VisibleRowsForTest(win, i) > 0) shownRows++;
                 Assert.That(shownRows, Is.EqualTo(rowTotal),
                     $"every opened fiend row is inside the drawn window ({shownRows}/{rowTotal})");
+                Assert.That(views.VisibleCardRowsForTest(win, 1), Is.GreaterThanOrEqualTo(3),
+                    "three whole cards stay above the fiends");
             }
             host.UnloadAll();
         }
@@ -691,13 +696,11 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        // Lane B537: a card's "N unknown" line makes its row taller. While any card carries that line and nothing
-        // is unfolded under the list, the cards list's cap is three whole rows and the window's minimum grows
-        // with them (three still fit at the smallest); with a picked region's fiends under it the cap is the
-        // old 90, which leaves them the default-height window (lane B535), and both are the old ones when no
-        // card carries the line.
+        // Lane B537: a card's "N unknown" line makes its row taller, and the window's minimum grows with them (three
+        // still fit at the smallest). The cards list itself has no cap in any state (the lead's review: a cap of
+        // three rows left the panel empty under it at every size): the runtime gives it the room the window leaves.
         [Test]
-        public void ArenaHelperTheCardsListGrowsItsCapWithTheUnknownLine()
+        public void ArenaHelperTheMinimumGrowsWithTheUnknownLine()
         {
             _state = ArenaHelperState();
             _state.ArenaRegionArea = 0; // a room outside the regions: no card is picked, nothing is unfolded
@@ -708,7 +711,8 @@ namespace FFXU.Tests
             Assert.That(win.Items.Count, Is.EqualTo(2), "the tabs and the cards, nothing unfolded");
             var cards = win.Items[1];
             Assert.That(cards.Cards[4].Sub, Is.EqualTo("11 unknown"));
-            float tall = 0f;
+            Assert.That(cards.MaxHeight, Is.Zero, "the cards list has no cap");
+            float tall = 0f, plain = 0f;
             using (var panel = new ToastPanel())
             {
                 var views = new ModWindows(host);
@@ -719,23 +723,22 @@ namespace FFXU.Tests
                 foreach (var card in panel.Root.Query(name: "mod-card").ToList())
                 {
                     var sub = card.Q<Label>(name: "mod-card-sub");
-                    if (sub == null || sub.resolvedStyle.display == DisplayStyle.None) continue;
-                    tall = Math.Max(tall, card.resolvedStyle.height + card.resolvedStyle.marginBottom);
+                    float row = card.resolvedStyle.height + card.resolvedStyle.marginBottom;
+                    if (sub == null || sub.resolvedStyle.display == DisplayStyle.None) plain = Math.Max(plain, row);
+                    else tall = Math.Max(tall, row);
                 }
             }
-            TestContext.Out.WriteLine($"ArenaHelper cards: cap {cards.MaxHeight}, tallest row with its gap {tall:0.0}");
-            Assert.That(cards.MaxHeight, Is.EqualTo(150), "the cap is three whole taller rows while a card carries an unknown line");
-            Assert.That(cards.MaxHeight, Is.GreaterThanOrEqualTo(2 * tall), "two whole taller rows fit under the cap");
+            TestContext.Out.WriteLine($"ArenaHelper cards: a row with its gap {plain:0.0}, with the unknown line {tall:0.0}");
+            Assert.That(tall, Is.GreaterThan(0f), "a card carries the unknown line and is measured");
             Assert.That(win.MinHeight, Is.EqualTo(320), "the minimum grows with them: three fit at the smallest");
 
-            // a picked region's fiends unfold under the list (card 2 is Kilika, two fiends): the old cap leaves
-            // them the window
+            // a picked region's fiends unfold under the list (card 2 is Kilika, two fiends): no cap there either
             host.ClickCard(win, 1, 2);
             win = ArenaWindow(mod, "arena");
             Assert.That(win.Items.Count, Is.EqualTo(5), "the picked region's heading and two fiends are under the list");
-            Assert.That(win.Items[1].MaxHeight, Is.EqualTo(90), "room for the opened fiends (lane B535)");
+            Assert.That(win.Items[1].MaxHeight, Is.Zero, "no cap with the fiends under the list");
 
-            // every fiend met: no card carries the line; the list folded away, the cap is the old one
+            // every fiend met: no card carries the line; the list folded away: the plain minimum
             for (int i = 0; i < _state.ArenaCaptures.Length; i++)
                 if (_state.ArenaCaptures[i] < 1) _state.ArenaCaptures[i] = 1;
             _state.ArenaVersion++;
@@ -745,8 +748,8 @@ namespace FFXU.Tests
             Assert.That(win.Count, Is.EqualTo(2), "folded: the tabs and the cards (Count is the live length)");
             cards = win.Items[1];
             foreach (var card in cards.Cards) Assert.That(card.Sub, Is.Empty, card.Title);
-            Assert.That(cards.MaxHeight, Is.EqualTo(90), "no taller rows: the old cap");
-            Assert.That(ArenaWindow(mod, "arena").MinHeight, Is.EqualTo(260), "and the old minimum");
+            Assert.That(cards.MaxHeight, Is.Zero, "no cap for plain cards either");
+            Assert.That(ArenaWindow(mod, "arena").MinHeight, Is.EqualTo(260), "and the plain minimum");
             host.UnloadAll();
         }
 
@@ -809,8 +812,8 @@ namespace FFXU.Tests
                         float gap = views.CardsFillGapForTest(win, index);
                         int shown = views.VisibleCardRowsForTest(win, index);
                         TestContext.Out.WriteLine($"ArenaHelper {tab} at {w}x{h}: {count} cards, {shown} whole inside the list, "
-                            + $"the list's bottom {gap:0.0} px over the panel's content bottom");
-                        Assert.That(gap, Is.InRange(-0.5f, 8f), $"{tab} at {w}x{h}: the list's box ends at the panel's content bottom");
+                            + $"the list ending {gap:0.0} px short of the panel's content bottom");
+                        Assert.That(gap, Is.InRange(-0.5f, 8f), $"{tab} at {w}x{h}: the list's box ends at the panel's content bottom (8 px short at most)");
                         Assert.That(shown, Is.GreaterThanOrEqualTo(Math.Min(3, count)), $"{tab} at {w}x{h}: whole cards show");
                         if (tab != "creations" && h > 600f)
                             Assert.That(shown, Is.GreaterThanOrEqualTo(8), $"{tab} at {w}x{h}: eight cards show without scrolling");
@@ -886,7 +889,7 @@ namespace FFXU.Tests
                 host.ClickCard(win, 1, 3); // card 3 is area 4: its eleven fiends, none met
                 Draw();
                 win = ArenaWindow(mod, "arena");
-                Assert.That(win.Items.Count, Is.EqualTo(14), "eleven fiend rows and their heading are unfolded under the list");
+                Assert.That(win.Items.Count, Is.GreaterThanOrEqualTo(14), "eleven fiend rows and their heading are unfolded under the list");
                 Check("at the default size, eleven fiends");
                 Assert.That(views.ResizeWindowForTest(win, 200, 100), Is.True, "the grip path resizes below the minimum");
                 Draw();

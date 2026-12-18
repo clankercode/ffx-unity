@@ -7,14 +7,18 @@
 // <list type="bullet">
 // <item><c>window</c>: turns "Arena window" on, warps to the Monster Arena (map 307 — the proven
 // hop of the <c>--selftest-arena</c> checks) and checks the resizable window: drawn at its
-// remembered place, resized through the host (460x420, then 220x120, which clamps to its 200x260
-// minimum, 200x320 while a card carries an "N unknown" line, with three full card rows inside), that a fold at a size the player left is the title bar alone
-// (it comes back folded from a close and expands to that size; lane B538), the Species and Creations tabs
-// switching (each Active after its click), every Regions card at once in a window as tall as the screen
-// (lane B537: the three census names are among them and no row is cut off), and the first Regions card
-// opening a fiend list. Pictures
-// <c>TAG-window-small</c>, <c>-large</c>, <c>-small2</c>, <c>-open</c>, <c>-collapsed</c>, <c>-reopened</c>,
-// <c>-expanded</c>, <c>-regions</c>, <c>-species</c>, <c>-creations</c>, <c>-region</c>.</item>
+// remembered place, its cards lists filling the room the window leaves under the tabs at every size
+// (lane B537: the list's box ends at the panel's content bottom and its cards are whole inside it; the
+// list scrolled to its end shows the last area; Species and Creations the same), resized through the
+// host (460x420, then 220x120, which clamps to its 200x260 minimum, 200x320 while a card carries an
+// "N unknown" line, with three full card rows inside), the Species and Creations tabs switching (each
+// Active after its click), every Regions card at once in a window as tall as the screen (lane B537:
+// the three census names are among them and no row is cut off), that a fold at a size the player left
+// is the title bar alone (it comes back folded from a close and expands to that size; lane B538), and
+// the first Regions card opening a fiend list at the minimum with three whole cards kept above it.
+// Pictures <c>TAG-window-regions-default</c>, <c>-regions-bottom</c>, <c>-large</c>, <c>-small2</c>,
+// <c>-open</c>, <c>-collapsed</c>, <c>-reopened</c>, <c>-expanded</c>, <c>-regions</c>, <c>-species</c>,
+// <c>-creations</c>, <c>-region</c>.</item>
 // <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
 // room — hidden where the room lies outside the Area Conquest regions, else drawn with the
 // region's game name (keeper screens or room census) and its count by the completion rule
@@ -385,7 +389,11 @@ namespace FFXU.Modding
             if (win == null) { Finish(false, "the window object is gone: " + Describe(mods)); yield break; }
             float w0 = win.CurrentWidth, h0 = win.CurrentHeight, x0 = win.X, y0 = win.Y;
             Debug.Log($"ffx selftest arena-helper: window drawn '{mods.DrawnTitle(ModId, WindowId)}' {w0:F0}x{h0:F0} at {x0:F0},{y0:F0} rows {win.Count}");
-            yield return Shot(Tag + "-window-small");
+            // Lane B537 (the lead's review of the stills): at the default size the Regions list fills the panel under
+            // the tabs, and scrolled to its end it shows the last area
+            yield return FillLeg(mods, 260, 420, "window-regions-default", "Regions", 6, true);
+            if (_finish) yield break;
+            yield return BottomLeg(mods);
             if (_finish) yield break;
 
             if (_costSeconds > 0)
@@ -398,11 +406,10 @@ namespace FFXU.Modding
             // which must clamp to the window's own minimum and still fit three full card rows.
             yield return Resize(mods, 460, 420);
             if (_finish) yield break;
+            yield return Settle(mods);
             yield return Shot(Tag + "-window-large");
             if (_finish) yield break;
             yield return ResizeClamped(mods, 220, 120);
-            if (_finish) yield break;
-            yield return Shot(Tag + "-window-small2");
             if (_finish) yield break;
 
             // Lane B538 (the owner, build 243): a window with a height of its own (the spec's 420, or a size the player
@@ -411,110 +418,231 @@ namespace FFXU.Modding
             // the player left.
             yield return FoldLeg(mods, 380, 520);
             if (_finish) yield break;
-            // Lane B537: every region card at once, the three census names among them
-            yield return AllRegionsLeg(mods);
+            // Lane B537: every region card at once in a window as tall as the screen, the three census names among
+            // them; Species and Creations fill the same
+            yield return FillLeg(mods, 380, 820, "window-regions", "Regions", 8, true);
             if (_finish) yield break;
-            // back at the minimum for the tab shots below
+            yield return TabsLeg(mods);
+            if (_finish) yield break;
+            // back at the minimum for the opened fiend list below
             yield return ResizeClamped(mods, 220, 120);
             if (_finish) yield break;
 
-            // Tab switches (host clicks, like Settings › Mods rows): Species, then Creations.
+            // Back on Regions (TabsLeg left it there): open the first area's card (row 1, like the EditMode tests). At
+            // the minimum too, three whole cards stay above the fiends.
             win = mods.Window(ModId, WindowId);
-            if (win == null || win.Count < 1 || win.Items[0].Kind != ModItemKind.Tabs)
-            { Finish(false, "the window has no tabs item first: " + Describe(mods)); yield break; }
-            mods.Host.ClickTab(win, 0, "species");
-            yield return null;
-            if (win.Items[0].Tabs[1].Id != "species" || !win.Items[0].Tabs[1].Active)
-            { Finish(false, "the Species tab is not active after its click: " + Describe(mods)); yield break; }
-            if (mods.ScreenPoint(win, 0, 1, out var at))
-                Debug.Log($"ffx selftest arena-helper: species tab at {at} picked '{mods.PickedAt(at)}'");
-            yield return Shot(Tag + "-window-species");
-            if (_finish) yield break;
-            mods.Host.ClickTab(win, 0, "creations");
-            yield return null;
-            if (!win.Items[0].Tabs[2].Active)
-            { Finish(false, "the Creations tab is not active after its click: " + Describe(mods)); yield break; }
-            yield return Shot(Tag + "-window-creations");
-            if (_finish) yield break;
-
-            // Back to Regions and open the first area's card (row 1, like the EditMode tests).
-            mods.Host.ClickTab(win, 0, "regions");
-            yield return null;
+            if (win == null) { Finish(false, "the window object is gone before the card click: " + Describe(mods)); yield break; }
             mods.Host.ClickCard(win, 1, 1);
-            yield return null;
+            yield return Settle(mods);
+            win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window object is gone after the card click: " + Describe(mods)); yield break; }
             int fiends = 0;
             for (int i = 0; i < win.Count; i++)
-                if (win.Items[i].Id is { Length: > 0 } id && id.StartsWith("fiend", StringComparison.Ordinal)) fiends++;
+                if (win.Items[i].Id is { Length: >0 } id && id.StartsWith("fiend", StringComparison.Ordinal)) fiends++;
             if (fiends == 0)
             { Finish(false, $"the first region card's fiend list never opened ({win.Count} rows): " + Describe(mods)); yield break; }
-            Debug.Log($"ffx selftest arena-helper: region card opened, {fiends} fiend rows: {Describe(mods)}");
+            int above = mods.VisibleCardRows(win, 1);
+            string minimum = $"{win.CurrentWidth:F0}x{win.CurrentHeight:F0}";
+            Debug.Log($"ffx selftest arena-helper: region card opened at {minimum}, {fiends} fiend rows, {above} cards whole above them: {Describe(mods)}");
             yield return Shot(Tag + "-window-region");
             if (_finish) yield break;
+            if (above < 3)
+            { Finish(false, $"only {above} card rows stay whole above the opened fiend list at the minimum {minimum}: " + Describe(mods)); yield break; }
             var winMin = mods.Window(ModId, WindowId);
             Finish(true, $"window {w0:F0}x{h0:F0} → 460x420 → clamped 220x120 at ({x0:F0},{y0:F0}), "
                 + $"{minRows} card rows fit at the minimum {winMin?.MinWidth:F0}x{winMin?.MinHeight:F0}, "
-                + $"tabs species+creations active, first region card {fiends} fiend rows; {foldNote}; {regionsNote}");
+                + $"tabs species+creations active, first region card {fiends} fiend rows at the minimum with {above} whole cards above; "
+                + $"{foldNote}; {fillNote}; {bottomNote}; {tabsNote}");
         }
 
         private string foldNote = "fold not checked";
-        private string regionsNote = "all regions not checked";
+        private string fillNote = "the lists' fill not checked";
+        private string bottomNote = "the list's end not checked";
+        private string tabsNote = "the other tabs' lists not checked";
 
         /// <summary>The areas no keeper screen lists: only the room census names them (lane B537).</summary>
         private static readonly int[] CensusAreas = { 11, 13, 14 };
 
-        /// <summary>
-        /// Lane B537: a window as tall as the screen holds shows every Regions card at once, so the three areas only
-        /// the room census names are on screen with their completion-rule counts. Each of the three names must be read
-        /// from the game's data and carried by a card, and no card row may be cut off by the list.
-        /// Picture <c>TAG-window-regions</c>.
-        /// </summary>
-        private IEnumerator AllRegionsLeg(ModRuntime mods)
+        /// <summary>A gap in panel units as screen pixels: the panel maps onto the screen with a scale factor (its
+        /// visible height in panel units is the screen's height); NaN where neither is drawn.</summary>
+        private static float ScreenPx(ModRuntime mods, float panelUnits)
         {
-            const float tw = 380, th = 820;
-            var win = mods.Window(ModId, WindowId);
-            if (win == null) { Finish(false, "the window object is gone before the all-regions size: " + Describe(mods)); yield break; }
-            if (win.Count < 2 || win.Items[1].Kind != ModItemKind.Cards || win.Items[1].Cards.Count == 0)
-            { Finish(false, "the Regions tab's card list is not the window's second item: " + Describe(mods)); yield break; }
-            var cards = win.Items[1].Cards;
-            if (!mods.ResizeWindowForTest(ModId, WindowId, tw, th))
-            { Finish(false, $"ResizeWindowForTest({tw}x{th}) refused: {Describe(mods)}"); yield break; }
+            var vis = mods.DrawnVisibleBound(ModId, WindowId);
+            return vis is { } v && v.height > 1f && Screen.height > 0 ? panelUnits * Screen.height / v.height : float.NaN;
+        }
+
+        /// <summary>Waits until the window's size has stopped changing, then two frames more: the room a list is given is
+        /// read from the layout of the frame before (ModWindows.FitRoomItems).</summary>
+        private IEnumerator Settle(ModRuntime mods)
+        {
             double until = Time.realtimeSinceStartupAsDouble + 2;
-            float last = -1;
+            float last = -1f;
             while (Time.realtimeSinceStartupAsDouble < until)
             {
-                if (win == null) { Finish(false, "the window object is gone during the all-regions resize: " + Describe(mods)); yield break; }
-                if (Mathf.Abs(win.CurrentHeight - last) < 0.5f) break;
+                var win = mods.Window(ModId, WindowId);
+                if (win == null || Mathf.Abs(win.CurrentHeight - last) < 0.5f) break;
                 last = win.CurrentHeight;
                 yield return null;
             }
-            yield return null; // one frame for the layout to settle
-            // the picture first: a failed count below leaves the tall window to measure
-            yield return Shot(Tag + "-window-regions");
+            yield return null;
+            yield return null;
+        }
+
+        /// <summary>
+        /// Lane B537 (the lead's review of the stills): at a size the player drags the window to, its cards list takes
+        /// the room the window leaves under the tabs — the list's box ends at the panel's content bottom (8 screen px
+        /// at most short of it) and its cards are counted whole inside that box. A list three cards tall in a tall panel
+        /// once read as "13 of 13 cards show": the cards were inside the window, not inside the list. At least
+        /// <paramref name="least"/> cards show without scrolling. With <paramref name="census"/>, the three areas only the
+        /// room census names are on cards, each under the game's own name. Picture <c>TAG-<paramref name="shot"/></c>.
+        /// </summary>
+        private IEnumerator FillLeg(ModRuntime mods, float tw, float th, string shot, string tab, int least, bool census)
+        {
+            if (!mods.ResizeWindowForTest(ModId, WindowId, tw, th))
+            { Finish(false, $"ResizeWindowForTest({tw:F0}x{th:F0}) refused: {Describe(mods)}"); yield break; }
+            yield return Settle(mods);
+            // the picture first: a failed count below leaves the window at that size to measure
+            yield return Shot(Tag + "-" + shot);
             if (_finish) yield break;
-            win = mods.Window(ModId, WindowId);
-            if (win == null) { Finish(false, "the window object is gone at the all-regions size: " + Describe(mods)); yield break; }
+            var win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, $"the window object is gone at {shot}: {Describe(mods)}"); yield break; }
+            if (win.Count < 2 || win.Items[1].Kind != ModItemKind.Cards || win.Items[1].Cards.Count == 0)
+            { Finish(false, $"the {tab} tab's card list is not the window's second item: {Describe(mods)}"); yield break; }
+            var cards = win.Items[1].Cards;
             int shown = mods.VisibleCardRows(win, 1);
+            float gap = mods.CardsFillGap(win, 1);
+            string size = $"{win.CurrentWidth:F0}x{win.CurrentHeight:F0}";
+            string shortBy = $"{gap:F0} panel units ({ScreenPixels(mods, gap)})";
             var lines = new List<string>();
             foreach (var c in cards)
                 lines.Add(c.Title + " " + c.Badge + (string.IsNullOrEmpty(c.Sub) ? "" : " · " + c.Sub));
-            Debug.Log($"ffx selftest arena-helper: {shown} of {cards.Count} region cards show at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: "
-                + string.Join(" | ", lines));
-            string missing = "", named = "";
-            var names = mods.State.ArenaAreaNames;
-            foreach (int area in CensusAreas)
+            Debug.Log($"ffx selftest arena-helper: {tab} at {size}: {shown} of {cards.Count} cards whole inside the list, "
+                + $"the list ending {shortBy} short of the panel's content bottom: " + string.Join(" | ", lines));
+            string note = $"{tab} at {size}: {shown} of {cards.Count} cards whole, the list {shortBy} short of the panel's content bottom";
+            if (census)
             {
-                string name = area < names.Length ? names[area] : null;
-                if (string.IsNullOrEmpty(name)) { missing += $" area {area} (its name is not read)"; continue; }
-                bool has = false;
-                foreach (var c in cards) if (c.Title == name) { has = true; break; }
-                if (has) named += (named.Length > 0 ? ", " : "") + name;
-                else missing += $" area {area} ('{name}' has no card)";
+                string missing = "", named = "";
+                var names = mods.State.ArenaAreaNames;
+                foreach (int area in CensusAreas)
+                {
+                    string name = area < names.Length ? names[area] : null;
+                    if (string.IsNullOrEmpty(name)) { missing += $" area {area} (its name is not read)"; continue; }
+                    bool has = false;
+                    foreach (var c in cards) if (c.Title == name) { has = true; break; }
+                    if (has) named += (named.Length > 0 ? ", " : "") + name;
+                    else missing += $" area {area} ('{name}' has no card)";
+                }
+                if (missing.Length > 0)
+                { Finish(false, $"the census names are not all on the Regions tab —{missing}: {Describe(mods)}"); yield break; }
+                note += $", the census names {named} among them";
             }
-            if (missing.Length > 0)
-            { Finish(false, $"the census names are not all on the Regions tab —{missing}: {Describe(mods)}"); yield break; }
-            if (shown < cards.Count)
-            { Finish(false, $"only {shown} of {cards.Count} region cards show at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: {Describe(mods)}"); yield break; }
-            regionsNote = $"{shown} region cards show at once at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}, the census names {named} among them";
+            if (float.IsNaN(gap) || gap < -1f || ScreenPx(mods, gap) > 8f)
+            {
+                Finish(false, $"{tab} at {size}: the list ends {shortBy} short of the panel's content bottom (8 px at most): "
+                    + Describe(mods));
+                yield break;
+            }
+            if (shown < Math.Min(least, cards.Count))
+            {
+                Finish(false, $"{tab} at {size}: only {shown} of {cards.Count} cards show whole inside the list ({least} expected): "
+                    + Describe(mods));
+                yield break;
+            }
+            fillNote = (fillNote == "the lists' fill not checked" ? "" : fillNote + "; ") + note;
+        }
+
+        /// <summary>
+        /// Lane B537: the Regions list scrolled to its end (as the wheel scrolls it) stops there and shows its last
+        /// card whole — the last area's, under the name the room census gives it (area 14) — then goes back to its top.
+        /// Picture <c>TAG-window-regions-bottom</c>.
+        /// </summary>
+        private IEnumerator BottomLeg(ModRuntime mods)
+        {
+            var win = mods.Window(ModId, WindowId);
+            if (win == null || win.Count < 2 || win.Items[1].Kind != ModItemKind.Cards || win.Items[1].Cards.Count == 0)
+            { Finish(false, "the Regions tab's card list is not the window's second item: " + Describe(mods)); yield break; }
+            var cards = win.Items[1].Cards;
+            string last = cards[cards.Count - 1].Title;
+            var names = mods.State.ArenaAreaNames;
+            string named = 14 < names.Length ? names[14] : null;
+            if (!mods.ScrollCards(win, 1, 1e6f))
+            { Finish(false, "the Regions list does not scroll: " + Describe(mods)); yield break; }
+            yield return Settle(mods);
+            yield return Shot(Tag + "-window-regions-bottom");
+            if (_finish) yield break;
+            win = mods.Window(ModId, WindowId);
+            if (win == null) { Finish(false, "the window object is gone at the list's end: " + Describe(mods)); yield break; }
+            float left = mods.CardsScrollRemain(win, 1);
+            var titles = mods.VisibleCardTitles(win, 1) ?? new List<string>();
+            bool whole = titles.IndexOf(last) >= 0;
+            Debug.Log($"ffx selftest arena-helper: the Regions list scrolled to its end at {win.CurrentWidth:F0}x{win.CurrentHeight:F0}: "
+                + $"{left:F0} panel units left, showing " + string.Join(" | ", titles));
+            if (left > 1f || !whole || last != named)
+            {
+                Finish(false, $"scrolled to its end the Regions list has {left:F0} panel units left and shows "
+                    + $"'{string.Join("', '", titles)}' — its last card is '{last}' (the census names area 14 '{named}'), "
+                    + $"{(whole ? "whole" : "cut or gone")}: {Describe(mods)}");
+                yield break;
+            }
+            bottomNote = $"scrolled to its end at {win.CurrentWidth:F0}x{win.CurrentHeight:F0} the Regions list shows '{last}' whole, "
+                + $"{left:F0} panel units left";
+            if (!mods.ScrollCards(win, 1, -1e6f))
+            { Finish(false, "the Regions list does not scroll back: " + Describe(mods)); yield break; }
+            yield return null;
+        }
+
+        /// <summary>
+        /// Lane B537: Species and Creations share the Regions layout. Host clicks on the tabs (like Settings › Mods rows):
+        /// each is Active after its click, and its list fills the room at the size the window has — the list's box ends at
+        /// the panel's content bottom, its cards whole inside it, eight at least where it has them. Leaves Regions active.
+        /// Pictures <c>TAG-window-species</c>, <c>TAG-window-creations</c>.
+        /// </summary>
+        private IEnumerator TabsLeg(ModRuntime mods)
+        {
+            var notes = new List<string>();
+            foreach (var (tab, at) in new[] { ("species", 1), ("creations", 2) })
+            {
+                var win = mods.Window(ModId, WindowId);
+                if (win == null || win.Count < 1 || win.Items[0].Kind != ModItemKind.Tabs)
+                { Finish(false, "the window has no tabs item first: " + Describe(mods)); yield break; }
+                mods.Host.ClickTab(win, 0, tab);
+                yield return Settle(mods);
+                win = mods.Window(ModId, WindowId);
+                if (win == null || win.Items[0].Tabs[at].Id != tab || !win.Items[0].Tabs[at].Active)
+                { Finish(false, $"the {tab} tab is not active after its click: {Describe(mods)}"); yield break; }
+                if (mods.ScreenPoint(win, 0, at, out var point))
+                    Debug.Log($"ffx selftest arena-helper: {tab} tab at {point} picked '{mods.PickedAt(point)}'");
+                yield return Shot(Tag + "-window-" + tab);
+                if (_finish) yield break;
+                win = mods.Window(ModId, WindowId);
+                if (win == null) { Finish(false, $"the window object is gone on the {tab} tab: {Describe(mods)}"); yield break; }
+                if (win.Count < 2 || win.Items[1].Kind != ModItemKind.Cards || win.Items[1].Cards.Count == 0)
+                { Finish(false, $"the {tab} tab's card list is not the window's second item: {Describe(mods)}"); yield break; }
+                var cards = win.Items[1].Cards;
+                int shown = mods.VisibleCardRows(win, 1);
+                float gap = mods.CardsFillGap(win, 1);
+                string size = $"{win.CurrentWidth:F0}x{win.CurrentHeight:F0}";
+                string shortBy = $"{gap:F0} panel units ({ScreenPixels(mods, gap)})";
+                Debug.Log($"ffx selftest arena-helper: {tab} at {size}: {shown} of {cards.Count} cards whole inside the list, "
+                    + $"the list ending {shortBy} short of the panel's content bottom");
+                notes.Add($"{tab} {shown} of {cards.Count} cards whole, the list {shortBy} short of the panel's content bottom");
+                if (float.IsNaN(gap) || gap < -1f || ScreenPx(mods, gap) > 8f)
+                {
+                    Finish(false, $"{tab} at {size}: the list ends {shortBy} short of the panel's content bottom (8 px at most): "
+                        + Describe(mods));
+                    yield break;
+                }
+                if (shown < Math.Min(8, cards.Count))
+                {
+                    Finish(false, $"{tab} at {size}: only {shown} of {cards.Count} cards show whole inside the list: "
+                        + Describe(mods));
+                    yield break;
+                }
+            }
+            var back = mods.Window(ModId, WindowId);
+            if (back != null) mods.Host.ClickTab(back, 0, "regions");
+            yield return null;
+            tabsNote = $"the other lists fill the same ({string.Join("; ", notes)})";
         }
 
         /// <summary>
