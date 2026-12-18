@@ -106,11 +106,11 @@ pixels unchecked; writes while paused wait ~60 host frames; a 50 ms budget stops
 arrays past 64; BattleWinShortcut and StateOverlay still drain RequestResults() themselves. No owner check (dev tool).
   Lane B545 (lua-eval-followups) closed: paused writes (applied where the game parks, no update), the budget stop
   (within 5 ms; `over_ms` in the reply; an instruction-limit stop says so), session copies (whole to a 65536-byte cap,
-  a cut marker and a log line), the two callers' answer drain (`RequestAnswers`, one read a frame for every listener)
-  and the x-left ssh run. Still open: shot pixels unchecked; the self-tests and the room graph read the answer queue
-  themselves (`*SelfTest.cs`, `HostCostTest.cs`, `RoomGraphView.cs`), so a caller waiting beside one can lose its
-  answer; the call's own overhead around the slices (sandbox build, a few milliseconds, more when the garbage
-  collector runs) is outside the budget and shows in `ms`, not `over_ms`.
+  a cut marker and a log line), one answer drain for every caller (`RequestAnswers`: the shortcut, the F12 panel,
+  the room graph and the host listen, the self-tests `Take`; a test reads every source file for a caller that reads
+  the queue itself) and the x-left ssh run. Still open: shot pixels unchecked; answers carry no request id, so an
+  "err ..." refusal is taken by every caller that waits; the call's own overhead around the slices (sandbox build, a
+  few milliseconds, more when the garbage collector runs) is outside the budget and shows in `ms`, not `over_ms`.
 
 ## B512 battle-entry-effect: LANDED 40a881247 (lane 200efad82)
 Owner reports (build 229, airship): the story-battle entry effect drew an inset white panel. BattleEntry decodes the

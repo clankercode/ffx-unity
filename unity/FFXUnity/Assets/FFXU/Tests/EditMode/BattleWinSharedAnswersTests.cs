@@ -1,8 +1,9 @@
 // FFXU (lane B545): the game's request answers are read once a frame for every caller (RequestAnswers), so two
-// callers each get their own, and no caller reads the queue for itself any more.
+// callers each get their own, and no caller reads the queue for itself any more (a census test reads every source).
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using NUnit.Framework;
 using UnityEngine.TestTools;
@@ -126,6 +127,48 @@ namespace FFXU.Tests
                 Assert.That(source, Does.Not.Contain("RequestResults()"), file + ": nobody drains the queue for itself");
                 Assert.That(source, Does.Contain("RequestAnswers.Pump(game.RequestResults, Time.frameCount)"), file + ": the shared drain is pumped");
             }
+        }
+
+        [Test]
+        public void ATakeReadsNowAndStillHandsTheBatchToEveryListener()
+        {
+            var theirs = new List<string>();
+            Action<string[]> listener = a => theirs.AddRange(a);
+            RequestAnswers.Add(listener);
+            int reads = 0;
+            string[] queue = { "first" };
+            Func<string[]> drain = () => { reads++; var batch = queue; queue = new string[0]; return batch; };
+
+            Assert.That(RequestAnswers.Pump(drain, 10), Is.EqualTo(new[] { "first" }));
+            Assert.That(RequestAnswers.Pump(drain, 10), Is.Empty, "the frame was read already");
+
+            queue = new[] { "second" };
+            Assert.That(RequestAnswers.Take(drain), Is.EqualTo(new[] { "second" }), "a take reads in the same frame");
+            Assert.That(reads, Is.EqualTo(2));
+            Assert.That(theirs, Is.EqualTo(new[] { "first", "second" }), "the listener lost nothing");
+
+            RequestAnswers.Remove(listener);
+            queue = new[] { "third" };
+            Assert.That(RequestAnswers.Take(drain), Is.EqualTo(new[] { "third" }), "with nobody listening: the plain read");
+            Assert.That(RequestAnswers.Take(drain), Is.Empty, "and nothing left in the queue");
+            Assert.That(reads, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void NothingInTheGameReadsTheQueueForItself()
+        {
+            // A call with brackets is a read; the bracket-less name handed to Pump or Take is the queue itself.
+            var read = new Regex(@"\.\s*RequestResults\s*\(\s*\)");
+            string runtime = Path.Combine(UnityEngine.Application.dataPath, "FFXU/Runtime");
+            int files = 0;
+            foreach (string file in Directory.EnumerateFiles(runtime, "*.cs", SearchOption.AllDirectories))
+            {
+                files++;
+                string source = File.ReadAllText(file);
+                Assert.That(read.IsMatch(source), Is.False,
+                    file + ": the game's answer queue is read only through RequestAnswers (Pump, or Take on a self-test's own schedule)");
+            }
+            Assert.That(files, Is.GreaterThan(200), "the census saw the game's sources");
         }
     }
 }

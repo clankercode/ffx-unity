@@ -156,8 +156,9 @@ namespace FFXU.Runtime
                         yield break;
                     }
                     // The game thread answers a request in this queue (started, refused: a battle is running, or given up
-                    // after 600 updates): read what is there from before, so the wait logs only this request's answer.
-                    game.RequestResults();
+                    // after 600 updates): read what is there from before, so the wait logs only this request's answer
+                    // (lane B545: what was there goes to whoever asked for it, through the shared drain).
+                    RequestAnswers.Take(game.RequestResults);
                     if (!game.RequestBattle(field, group, formation)) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
                     double askedAt = Time.realtimeSinceStartupAsDouble;
                     nextTrace = askedAt + 2;
@@ -171,7 +172,7 @@ namespace FFXU.Runtime
                         yield return null;
                         // The game thread answers the request in this queue: a refusal, or a battle it gave up waiting for,
                         // ends the wait at once, with the game's state beside it (the stall used to sit out its whole 60 s).
-                        string[] read = game.RequestResults();
+                        string[] read = RequestAnswers.Take(game.RequestResults);
                         answers.AddRange(read);
                         answer = Refused(read);
                         if (answer.Length > 0) break;
