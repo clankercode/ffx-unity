@@ -178,7 +178,9 @@ namespace FFXU.Modding
         /// <summary>Lane B395: the title bar folds the body. A click overrides <see cref="Collapsed"/> until the mod
         /// passes a different value. Ignored when the window is bare or has no title.</summary>
         public bool Collapsible;
-        /// <summary>Lane B395: the body is hidden. The title stays, with a fold mark.</summary>
+        /// <summary>Lane B395: the body is hidden. The title stays, with a fold mark. Lane B538: the window is then its
+        /// title bar alone as drawn (its height comes back when it expands), and a window that remembers keeps the
+        /// player's fold across closes, as it keeps the place and the size.</summary>
         public bool Collapsed;
         /// <summary>The <c>collapsed</c> value last passed by the mod. A player click holds until this changes.</summary>
         internal bool CollapsedAsked;
