@@ -156,8 +156,9 @@ namespace FFXU.Runtime
                         yield break;
                     }
                     // The game thread answers a request in this queue (started, refused: a battle is running, or given up
-                    // after 600 updates): read what is there from before, so the wait logs only this request's answer.
-                    game.RequestResults();
+                    // after 600 updates): read what is there from before, so the wait logs only this request's answer
+                    // (lane B545: what was there goes to whoever asked for it, through the shared drain).
+                    RequestAnswers.Take(game.RequestResults);
                     if (!game.RequestBattle(field, group, formation)) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
                     double askedAt = Time.realtimeSinceStartupAsDouble;
                     nextTrace = askedAt + 2;
@@ -171,7 +172,7 @@ namespace FFXU.Runtime
                         yield return null;
                         // The game thread answers the request in this queue: a refusal, or a battle it gave up waiting for,
                         // ends the wait at once, with the game's state beside it (the stall used to sit out its whole 60 s).
-                        string[] read = game.RequestResults();
+                        string[] read = RequestAnswers.Take(game.RequestResults);
                         answers.AddRange(read);
                         answer = Refused(read);
                         if (answer.Length > 0) break;
@@ -213,13 +214,14 @@ namespace FFXU.Runtime
             StateView3D.Instance is { } view && view.MapLevel == s.World.Level && view.ModelsPending == 0;
 
         /// <summary>
-        /// Lane B456: the game thread's refusal among its answers to requests (<c>err ...</c>: a battle it refused or
-        /// gave up waiting for), or an empty string while it has none.
+        /// Lane B456, review B545: the game thread's refusal of <em>this</em> battle request among its answers
+        /// (<c>err ...</c>: a battle it refused or gave up waiting for), or an empty string while it has none: another
+        /// kind's refusal (a save, a warp) is not this wait's failure.
         /// </summary>
         internal static string Refused(string[] answers)
         {
-            foreach (string answer in answers)
-                if (answer.StartsWith("err ", StringComparison.Ordinal)) return answer;
+            foreach (string answer in RequestAnswers.ForKind(answers, StateOverlay.BattleKinds))
+                if (RequestAnswers.IsRefusal(answer)) return answer;
             return "";
         }
 

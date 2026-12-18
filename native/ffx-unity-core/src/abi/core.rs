@@ -309,9 +309,11 @@ pub unsafe extern "C" fn ffxu_eval_read(g: *mut Game, addr: u32, buf: *mut u8, c
     }
 }
 /// Lua eval (lane B530): queues a write of 1..4096 bytes at `addr` on the game thread
-/// at its frame boundary. Returns 1 when queued, 0 when refused now (dev eval off, the
-/// length, or the address outside the game image; see `ffxu_last_error`). The outcome,
-/// a refusal of an unmapped range included, is read with `ffxu_eval_write_result`.
+/// at its frame boundary; while a pause is asked for, the game thread applies it on the
+/// parked frame and no update runs for it (lane B545). Returns 1 when queued, 0 when
+/// refused now (dev eval off, the length, or the address outside the game image; see
+/// `ffxu_last_error`). The outcome, a refusal of an unmapped range included, is read with
+/// `ffxu_eval_write_result`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_eval_write(g: *mut Game, addr: u32, data: *const u8, len: u32) -> i32 {
     if g.is_null() || data.is_null() || (len as usize) > crate::game::EVAL_MAX_BYTES {
