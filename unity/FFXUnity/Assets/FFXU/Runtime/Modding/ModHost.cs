@@ -686,6 +686,7 @@ end";
             // window's items are read (ModHost.Api48.cs), as the table item (API 35) is.
             if (m.Manifest.Api >= 49) Api49(m, ffxu); // lane B400 (completionist: 47 B518, 48 B464; 39-46 are other lanes')
             if (m.Manifest.Api >= 51) Api51(m, ffxu); // lane B524 (auto-run-until: 50 is B506)
+            if (m.Manifest.Api >= 52) Api52(m, ffxu); // lane B537 (arena-region-counts)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

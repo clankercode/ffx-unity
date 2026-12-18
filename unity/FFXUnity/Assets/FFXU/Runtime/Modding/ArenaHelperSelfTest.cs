@@ -1,4 +1,6 @@
-// FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 50).
+// FFXU (lane B506, arena-helper): live self-check for the bundled arena-helper Lua mod (API 52: lane B537's
+// completion rule — a region is done only when every fiend is at the arena's max — and the names of the three
+// areas no keeper screen lists).
 // <c>--selftest-arena-helper=window|counter --devsave=82 --mods --assume-focus [--arena-shots=DIR]
 // [--arena-shot-tag=NAME] [--arena-classic] [--arena-cost=S]</c>: isolates the mod (copied with
 // <c>enabled = true</c>), starts on developer save 82 (the save B289's arena checks use), and:
@@ -12,8 +14,10 @@
 // <c>-region</c>.</item>
 // <item><c>counter</c>: turns "Region counter" on and checks the chip against the C# truth at each
 // room — hidden where the room lies outside the Area Conquest regions, else drawn with the
-// region's keeper-screen name: at the start room, at Mi'ihen Highroad (map 120, a region room),
-// and hidden again at the Monster Arena (map 307, outside the regions). Pictures
+// region's game name (keeper screens or room census) and its count by the completion rule
+// ("done/total", and " · N unknown" while fiends were never met): at the start room, at Mi'ihen
+// Highroad (map 120, a region room), and hidden again at the Monster Arena (map 307, outside the
+// regions). Pictures
 // <c>TAG-counter-start</c>, <c>-region</c>, <c>-agency</c>, <c>-arena</c>.</item>
 // <item><c>--arena-cost=S</c> (either mode, after the first room's checks): S seconds each of the
 // mode's setting off, on, off, on — main-thread work minus waits, render thread and GPU (mean,
@@ -225,17 +229,26 @@ namespace FFXU.Modding
 
         /// <summary>The chip must match the C# truth at the current room: hidden where the room lies
         /// outside the Area Conquest regions (or the arena list is unread), else drawn with the
-        /// region's keeper-screen name — the same rule counter.lua draws by.</summary>
+        /// region's game name and its completion-rule count — the same rules counter.lua draws by.</summary>
         private IEnumerator CheckCounter(ModRuntime mods, string where, string picture)
         {
             var st = mods.State;
-            string truth = st.ArenaKnown && st.ArenaRegionKnown && st.ArenaRegionArea >= 2
-                ? RegionName(st, st.ArenaRegionArea) : null;
+            int area = st.ArenaRegionArea;
+            string truth = st.ArenaKnown && st.ArenaRegionKnown && area >= 2 ? RegionName(st, area) : null;
             string drawn = mods.DrawnTitle(ModId, CounterId);
             if (truth == null && drawn != null)
             { Finish(false, $"the counter drew '{drawn}' {where} where the state has no region: {Describe(mods)}"); yield break; }
             if (truth != null && truth != drawn)
             { Finish(false, $"the counter shows '{drawn}' {where}, the state says '{truth}': {Describe(mods)}"); yield break; }
+            if (truth != null)
+            {
+                // Lane B537: the count under the name is the completion rule's, unknown fiends apart.
+                string want = CountText(st.AreaCompletion(area));
+                var texts = mods.DrawnRows(ModId, CounterId);
+                string got = texts is { Count: > 0 } ? texts[texts.Count - 1] : null;
+                if (got != want)
+                { Finish(false, $"the counter's count reads '{got}' {where}, the completion rule says '{want}': {Describe(mods)}"); yield break; }
+            }
             Debug.Log($"ffx selftest arena-helper: counter {where}: {(drawn ?? "hidden")} "
                 + $"(area {st.ArenaRegionArea}, region known {st.ArenaRegionKnown}): {Describe(mods)}");
             if (drawn != null)
@@ -246,12 +259,16 @@ namespace FFXU.Modding
             yield return Shot(picture);
         }
 
-        /// <summary>The area's keeper-screen name, or the mod's structural "Area N" — counter.lua's rule.</summary>
+        /// <summary>The area's game name, or the mod's structural "Area N" — counter.lua's rule.</summary>
         private static string RegionName(ModState st, int area)
         {
             string? n = area >= 0 && area < st.ArenaAreaNames.Length ? st.ArenaAreaNames[area] : null;
             return string.IsNullOrEmpty(n) ? $"Area {area}" : n;
         }
+
+        /// <summary>The count as counter.lua words it: "done/total", and " · N unknown" while some are.</summary>
+        private static string CountText((int Done, int Total, int Unknown) c) =>
+            c.Done + "/" + c.Total + (c.Unknown > 0 ? " · " + c.Unknown + " unknown" : "");
 
         private IEnumerator Run(GameHost host)
         {
@@ -316,7 +333,7 @@ namespace FFXU.Modding
                 if (_finish) yield break;
                 string atRegion = mods.DrawnTitle(ModId, CounterId) ?? "";
                 int regionArea = mods.State.ArenaRegionArea;
-                var (done, total) = mods.State.AreaProgress(regionArea);
+                var (done, total, unknown) = mods.State.AreaCompletion(regionArea);
                 if (string.Equals(atRegion, startState, StringComparison.Ordinal) && regionArea >= 2)
                 { Finish(false, $"the counter's title did not change across the warp ('{atRegion}' both): {Describe(mods)}"); yield break; }
 
@@ -345,7 +362,7 @@ namespace FFXU.Modding
                 yield return CheckCounter(mods, "at the Monster Arena", Tag + "-counter-arena");
                 if (_finish) yield break;
                 string arenaState = mods.DrawnTitle(ModId, CounterId) ?? "hidden";
-                Finish(true, $"counter '{startState}' at the start (map {startMap}), '{atRegion}' (area {regionArea}, {done}/{total}) "
+                Finish(true, $"counter '{startState}' at the start (map {startMap}), '{atRegion}' (area {regionArea}, {CountText((done, total, unknown))}) "
                     + $"at the region room (map {regionMap}), hidden at the agency (map 215 maca01), '{arenaState}' at the Monster Arena (map {ArenaMap}) — each matches the state");
                 yield break;
             }

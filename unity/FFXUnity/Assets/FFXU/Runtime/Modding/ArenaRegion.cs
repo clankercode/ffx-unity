@@ -219,8 +219,8 @@ namespace FFXU.Modding
         /// <summary>
         /// API 50 (lane B506): the Monster Arena keeper screens' area labels bound to capture rows — the name the
         /// keeper's own screen shows for each Area Conquest area it lists, with the arena list rows its screen
-        /// carries. The species and creation groups have no names in the help project (they are prerendered
-        /// pictures), so a label is always one of the game's ten areas; areas 11, 13 and 14 have no keeper screen.
+        /// carries. A label is always one of the game's ten listed areas; the three whose grid cells open no
+        /// screen (the game's ids 11, 13 and 14) come in <see cref="Areas"/> (lane B537).
         /// </summary>
         public sealed class ArenaAreaHelp
         {
@@ -228,6 +228,11 @@ namespace FFXU.Modding
             public string Title = "";
             /// <summary>One area label per keeper screen, in the keeper's own order.</summary>
             public readonly List<AreaLabel> Labels = new List<AreaLabel>();
+            /// <summary>
+            /// Lane B537: the areas no keeper screen lists, each with the game's own name the room census gives it
+            /// (its keeper grid cell's word where one names the same place, else the save screen's place name).
+            /// </summary>
+            public readonly List<AreaName> Areas = new List<AreaName>();
 
             public sealed class AreaLabel
             {
@@ -236,18 +241,37 @@ namespace FFXU.Modding
                 /// <summary>The arena list rows the keeper's screen lists for this area.</summary>
                 public int[] Rosters = new int[0];
             }
+
+            public sealed class AreaName
+            {
+                /// <summary>The Area Conquest area id (2..14).</summary>
+                public int Area;
+                /// <summary>The area's name in the player's language.</summary>
+                public string Name = "";
+            }
         }
 
         /// <summary>
         /// API 50 (lane B506): joins the keeper screens' labels into <paramref name="areaNames"/> (by Area Conquest
         /// area id) through the arena list's own areas: a label names the area its roster rows live in, and the
-        /// native tests prove every label's rows agree on one. Pure and allocation-free; true when a name changed.
-        /// Rows the list has not read have area 0 and are skipped, as are labels the help gives without rows.
+        /// native tests prove every label's rows agree on one. The room census's names (lane B537,
+        /// <see cref="ArenaAreaHelp.Areas"/>) go in first: a keeper label below always wins its own area, and the
+        /// census names follow a language change like the labels do. Pure and allocation-free; true when a name
+        /// changed. Rows the list has not read have area 0 and are skipped, as are labels the help gives
+        /// without rows.
         /// </summary>
         public static bool JoinAreaNames(IList<int>? arenaAreas, ArenaAreaHelp? help, string[] areaNames)
         {
             if (arenaAreas == null || help == null) return false;
             bool changed = false;
+            foreach (ArenaAreaHelp.AreaName named in help.Areas)
+            {
+                int namedArea = named.Area;
+                if (namedArea <= 0 || namedArea >= areaNames.Length || named.Name.Length == 0) continue;
+                if (areaNames[namedArea] == named.Name) continue;
+                areaNames[namedArea] = named.Name;
+                changed = true;
+            }
             foreach (ArenaAreaHelp.AreaLabel label in help.Labels)
             {
                 int area = 0;
@@ -669,6 +693,17 @@ namespace FFXU.Modding
                             area.Rosters = rows.ToArray();
                         }
                         if (area.Name.Length > 0 && area.Rosters.Length > 0) help.Labels.Add(area);
+                    }
+                // Lane B537: the areas no keeper screen lists, with the name the game's own rooms give them.
+                if (root["areas"] is JArray areas)
+                    foreach (JToken? a in areas)
+                    {
+                        if (!(a is JObject entry) || !(entry["name"] is JValue an) || an.Value is not string name) continue;
+                        name = name.Trim();
+                        int id = (int)Number(entry["area"]);
+                        if (name.Length == 0 || id <= 0 || id > ModState.ArenaAreaMax) continue;
+                        if (name.Length > NameMaxLength) name = name.Substring(0, NameMaxLength);
+                        help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = id, Name = name });
                     }
                 if (help.Labels.Count == 0) return null;
                 _help = help;

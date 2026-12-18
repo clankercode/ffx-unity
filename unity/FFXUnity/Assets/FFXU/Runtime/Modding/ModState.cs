@@ -234,10 +234,11 @@ namespace FFXU.Modding
         /// <summary>The highest Area Conquest area id the game gives (2..14; the arena's own groups start at 100).</summary>
         public const int ArenaAreaMax = 14;
         /// <summary>
-        /// API 50 (lane B506): the keeper screens' own names for the Area Conquest areas they show, by area id
-        /// (2..14; "" where the keeper has no screen — the game's ids 11, 13 and 14 have none). The names come from
-        /// the game's help project joined with the arena list's own areas. <see cref="ArenaAreaNamesVersion"/>
-        /// moves when a name changed.
+        /// API 50 (lane B506): the keeper screens' own names for the Area Conquest areas, by area id (2..14; ""
+        /// until the names are read). The names come from the game's help project joined with the arena list's own
+        /// areas: ten areas through the keeper's own fiend-list screens, the other three (the game's ids 11, 13 and
+        /// 14, whose grid cells open no screen) through the game's own room census (lane B537).
+        /// <see cref="ArenaAreaNamesVersion"/> moves when a name changed.
         /// </summary>
         public readonly string[] ArenaAreaNames = new string[ArenaAreaMax + 1];
         public int ArenaAreaNamesVersion;
@@ -306,6 +307,29 @@ namespace FFXU.Modding
                 if (ArenaCaptures[i] >= 1) done++;
             }
             return (done, total);
+        }
+
+        /// <summary>
+        /// Lane B537: an area by the completion rule (a region is done only when every fiend is at the arena's
+        /// max): the area's arena fiends at <see cref="FFXU.Interop.FfxGame.CaptureMax"/>, how many fiends the area
+        /// has, and how many of them were never captured (the unknown ones, which are not done). The arena's own
+        /// creations (rows from <see cref="FFXU.Runtime.UI.Arena.ArenaCapturesState.CapturableLen"/>) count by their beaten flag and are
+        /// never unknown. The game's own Area Conquest test stays <see cref="AreaProgress"/>.
+        /// </summary>
+        public (int Done, int Total, int Unknown) AreaCompletion(int area)
+        {
+            int done = 0, total = 0, unknown = 0;
+            if (!ArenaKnown || area < 1) return (0, 0, 0); // rows past the list read area 0
+            for (int i = 0; i < ArenaAreas.Length; i++)
+            {
+                if (ArenaAreas[i] != area) continue;
+                int n = ArenaCaptures[i];
+                total++;
+                if (i >= FFXU.Runtime.UI.Arena.ArenaCapturesState.CapturableLen) { if (n >= 1) done++; continue; }
+                if (n >= FFXU.Interop.FfxGame.CaptureMax) done++;
+                else if (n <= 0) unknown++;
+            }
+            return (done, total, unknown);
         }
     }
 }
