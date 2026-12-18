@@ -1,28 +1,26 @@
-ready dd5095df2
+ready 2494ad8f2
 
 # B537 arena-region-counts — report
 
-**Built**
-- One rule wherever a region's progress shows: done only when every fiend is at the arena max; badge `done/total`, plus `N unknown` while some fiends were never met. Cards dim only at `done = total`; the gold `0` only while every fiend is unknown. Places: Regions cards, counter chip.
-- Areas 11, 13, 14 named from the game's own data (keeper-grid cells bound through the room census), per language. English reads "Mt. Gagazet", "Inside Sin", "Omega Dungeon" — the game's label, not the owner's "Omega Ruins" (owner's call).
-- An unknown line makes a card taller: list cap three rows unfolded, minimum height 320 (else 260); 4 rows fit at the minimum.
-- Also fixed e0c142572: dangling `else` in `ModWindows.DrawnRows` (a text-only window read as no rows).
+**Fixed (the class).** `ModWindows.FitRoomItems` gives a `cards` list room as a `List`: in a resizable window the list takes the whole panel under the tabs at any size and scrolls inside it; what follows never takes the room of three rows; a mod's `max_height` stays its ceiling. arena-helper's `window.lua` drops its fixed cap (all three tabs share it). `docs/modding.md` says so.
 
-**Lua**: API 52 adds `ffxu.area_completion(area)` → `done, total, unknown`; `ffxu.state.arena.area_names` fills 11, 13, 14.
+**Red first** (`failfirst-layout.txt`, d9cd94484): 3 of 23 failed — the Regions list 178 px short of the panel's bottom at 260x420 (3 whole cards), 2 cards above unfolded fiends, 2 rows at the minimum size. Now `ArenaHelperTheCardsListFillsThePanelBelowTheTabs` holds at 260x420 and 380x820 on all three tabs: 2 px short (bound 8), 13 of 13 whole at 380x820, last card shown after a scroll. `CardsScrollRemain` is corrected.
 
-**Fail first** (`failfirst.txt`): new tests on ffxu-dev's Lua, `ArenaHelper`: 20 run, 3 failed — "8/10" expected, "10/10" drawn; "1/2" expected, "2/2" drawn twice; cap 135 expected, 90.
+**Checks on 2494ad8f2** (ffxu-dev ff435dbfc merged; filter and compile checks ok)
+- `unity.sh test EditMode "<lane filter, in chain13.sh>"`: 691 run, 690 passed, 0 failed, 1 game-dependent skip; lane tests 23/23. One run failed `B523WorstProfileOnABigBattleStaysWithinBudgetAndIsFast`, a wall-clock assert (59.6 ms on 50; 46.3 rerun).
+- Native untouched since 5a015b0cd (clippy clean, 1148 native tests passed, 0 failed).
+- Live, x-left, devsave 82, player 2494ad8f2 (`live/`): counter PASS; window PASS: Regions at 260x420 6 of 13 cards whole, 2 px short of the panel's content bottom; at 380x820 13 of 13; scrolled to its end, 'Omega Dungeon' whole, 0 left.
 
-**Checks** (248de6c2b; dd5095df2 differs only in docs)
-- `tools/unity.sh check`: compile ok.
-- `python3 -I tools/check-test-filter.py --base ffxu-dev`: ok.
-- `tools/unity.sh test EditMode "<filter>"` (ArenaHelper|ArenaRegion|CaptureHelper|CaptureFloat|AbilitiesUnlearn|Completion|Modding|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard): 537 run, 536 passed, 0 failed, 1 skipped; lane tests 21/21.
-- Native on 5a015b0cd (unchanged since): `tools/native.sh clippy` clean; `build linux`, `install-unity linux`, `test linux` 1148 passed, 0 failed, 4 ignored.
-- Live, x-left headless, devsave 82 (`live/`), player 248de6c2b. Counter PASS: "Calm Lands", "Mi'ihen Highroad" `0/8 · 8 unknown`, hidden at the agency and the Monster Arena. Window PASS: 4 rows at the minimum, fold and reopen, 13 of 13 region cards at 380x820, the census names among them.
+**Stills** (`stills/`; card rows measured by pixel)
+- `window-window-regions-default.png` (1280x720 default size, panel y 60–391): cards run from y 125 to the panel's bottom edge, six whole then 20 px of a seventh; nothing empty under the list.
+- `window-window-regions-bottom.png`: scrolled to its end; six whole cards, the last flush with the panel's bottom edge.
+- `window-window-regions.png` (380x820): 13 cards, y 126–614, then the list's empty 96 px to the panel's bottom.
+- `window-window-species.png`: 14 cards; `-creations.png`: 3; `-large.png`: as the default one.
 
-**Completionist (Sin report)**: no per-region arena count (three whole-game rows), so the condition was not met: "Left in Sin" is empty because no arena member has a region. Follow-up: a destination → arena-area map; `ffxu.area_completion` is ready.
+**Known.** Where every card fits, the panel under the last one is empty: the list fills it, its rows do not stretch. The rule applies to every mod's `cards` lists (their tests are in the filter). At 380x820 nothing scrolls.
 
-**Not verified**: the owner's save (their figures are EditMode cases); other languages live; conquest-group titles stay structural English.
+**Lua**: nothing new this round (API 52 stands). Completionist has no per-region arena count; its condition was not met.
 
-**Stills** (`stills/`): `window-window-regions.png`: 13 cards with names and `0/N · N unknown`, no row cut. `counter-counter-start.png`, `-region.png`: chip "Calm Lands" / "Mi'ihen Highroad" over its count; `-agency.png`, `-arena.png`: no chip. `window-window-small.png`: 3 whole rows; `-small2.png`: 4; `-expanded.png`: 9.
+**Not verified**: the owner's save; other languages live; the words on the stills.
 
-**.scratch** (26 MB): stills, live logs, failfirst.txt, chain logs, native-test6.log, PROMPT.md, this report.
+**.scratch** (29 MB): stills, live logs, fail-first files, `chain15.log`, `editmode15*.xml`, `native-test6.log`.
