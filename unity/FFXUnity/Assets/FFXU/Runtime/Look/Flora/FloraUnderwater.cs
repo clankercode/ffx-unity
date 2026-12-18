@@ -436,7 +436,7 @@ namespace FFXU.Runtime.Looks.Flora
                         var m = shared[s];
                         if (m == null || m.shader == null) continue;
                         string sn = m.shader.name;
-                        if (sn != "FFXU/Classic/Map" && sn != "FFXU/Flora/MossMap") continue;
+                        if (sn != "FFXU/Classic/Map" && sn != "FFXU/Flora/MossMap" && sn != "FFXU/Flora/LakeMap") continue;
                         if (m.IsKeywordEnabled("FFX_ALPHA_TEST") || m.GetFloat("_DstBlend") > .5f || m.GetFloat("_ZWrite") < .5f) continue;
                         ov ??= p.Mesh.vertices;
                         occ.AddMesh(ov, p.Mesh.GetTriangles(s), toWorld,
@@ -466,7 +466,7 @@ namespace FFXU.Runtime.Looks.Flora
                     var m = shared[s];
                     if (m == null || m.shader == null) continue;
                     string sn = m.shader.name;
-                    if (sn != "FFXU/Classic/Map" && sn != "FFXU/Flora/MossMap") continue;
+                    if (sn != "FFXU/Classic/Map" && sn != "FFXU/Flora/MossMap" && sn != "FFXU/Flora/LakeMap") continue;
                     if (m.IsKeywordEnabled("FFX_ALPHA_TEST") || m.GetFloat("_DstBlend") > .5f || m.GetFloat("_ZWrite") < .5f) continue;
                     verts ??= p.Mesh.vertices;
                     norms ??= p.Mesh.normals;

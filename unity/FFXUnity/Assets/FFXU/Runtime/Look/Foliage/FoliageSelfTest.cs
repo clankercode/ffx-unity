@@ -29,6 +29,7 @@ namespace FFXU.Runtime.Looks.Foliage
     /// each, two rounds (main-thread work, render thread, GPU). <c>--foliage-distance-scale=F</c> sets the scale for a run.</item>
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
     /// <item><c>--foliage-cam=@tag:...</c> (lane B401): a view whose eye and target are offsets from the party leader.</item>
+    /// <item><c>--foliage-cam-clip=S</c> (lane B548): S seconds of each <c>--foliage-cam</c> view at 60 fps, game running.</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
     /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
@@ -160,7 +161,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _report.AppendLine(
                     FormattableString.Invariant($"{room} ({foliage.RoomBiome}): {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
                     + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
-                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), crystal {foliage.CrystalCount} ({foliage.CrystalCountOf(FloraMacalania.Cover)}c/{foliage.CrystalCountOf(FloraMacalania.Spray)}s/{foliage.CrystalCountOf(FloraMacalania.Flower)}f/{foliage.CrystalCountOf(FloraMacalania.Shard)}sh/{foliage.CrystalCountOf(FloraMacalania.Mote)}m), passFrames {foliage.FloraPassFrames}], ")
+                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m ({foliage.SandMossRefused} sand refused), desert {foliage.RoomDesert} (sand {foliage.RoomSandGroundShare:F2}), sea {(foliage.SeaFloraRefused ? "refused" : "allowed")}, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), crystal {foliage.CrystalCount} ({foliage.CrystalCountOf(FloraMacalania.Cover)}c/{foliage.CrystalCountOf(FloraMacalania.Spray)}s/{foliage.CrystalCountOf(FloraMacalania.Flower)}f/{foliage.CrystalCountOf(FloraMacalania.Shard)}sh/{foliage.CrystalCountOf(FloraMacalania.Mote)}m), lake {foliage.LakeMaterials}m, passFrames {foliage.FloraPassFrames}], ")
                     + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
                     + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, {foliage.PathUniqueBaked} baked, scale {foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor {foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake {foliage.PathBakeMs:F1}ms), ")
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, worker {foliage.JointPlantsComputeMs:F2}ms, up {foliage.JointPlantsBuildMs:F2}ms), ")
@@ -439,6 +440,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 GameStateView.Frozen = false;
                 host.HoldPause(this, false);
                 for (int i = 0; i < 4; i++) yield return null;
+                // lane B548: --foliage-cam-clip=S records S seconds of the view at 60 fps with the game running (the wind)
+                if (GameSettings.Int("foliage-cam-clip", 0) is int camClip && camClip > 0)
+                    yield return Record(host, shot + "-clip", camClip, false, Late);
             }
             holder.Hold = null;
         }
@@ -1013,6 +1017,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 withCrystal[phases.Length] = ("+crystal", true, false, false, true, true, true, true, true, true);
                 phases = withCrystal;
             }
+            // Lane B548: a frozen-lake room (Macalania's lake look on its own ice and snow) measures the lake as one
+            // more phase, the lake off in every phase before it.
+            bool wLake = foliage.LakeOn;
+            bool lakePhase = !r12 && wLake && foliage.LakeMaterials > 0;
+            if (lakePhase)
+            {
+                var withLake = new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[phases.Length + 1];
+                Array.Copy(phases, withLake, phases.Length);
+                withLake[phases.Length] = ("+lake", true, false, false, true, true, true, true, true, true);
+                phases = withLake;
+            }
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -1029,7 +1044,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
-                    if (crystalPhase) foliage.CrystalOn = k == phases.Length - 1;
+                    if (crystalPhase) foliage.CrystalOn = lakePhase ? k >= phases.Length - 2 : k == phases.Length - 1;
+                    if (lakePhase) foliage.LakeOn = k == phases.Length - 1;
                     foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
@@ -1052,6 +1068,7 @@ namespace FFXU.Runtime.Looks.Foliage
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
             foliage.CrystalOn = wCrystal;
+            foliage.LakeOn = wLake;
             foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();

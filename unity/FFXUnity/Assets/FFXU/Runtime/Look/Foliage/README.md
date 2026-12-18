@@ -153,6 +153,36 @@ Dev flags: `--flora-crystal=off` (the set off for a before picture), `--flora-se
 in a region that has its own set; `auto` or nothing follows the region), `--flora-set-log` (one log line per
 material: kind, facts, pieces). `--foliage-cost` adds a last `+crystal` phase in a room with a region set.
 
+### Macalania's frozen lake (`Look/Flora/FloraLake.cs`, `FloraLakeMap.shader`, `FloraLakeSurface.hlsl`)
+
+Lane B548 (owner pick L3 "deep ice + wind", and "enhance the snow too"). A frozen-lake room is one of Macalania's set
+with at least 800 triangles of level ice (`SceneKind.GroundIce`) and no crystal-tree materials (`FloraLake.IsLakeRoom`):
+maca00 and maca02-maca05; the woods (`mcfr*`, crystal trees) and the temple road are not. In a lake room the
+scattered pieces above are gone (`FloraMacalania.RoomLook` gives `Lake`, the set places 0 pieces) and the room's own
+opaque ice, snow, bank, wall and cool-textured block materials are swapped for `FFXU/Flora/LakeMap` copies
+(`FloraLake.IsCandidate`; never water, sky, blends, glows, plants or warm props). The shader wraps
+`ClassicSurface.hlsl` untouched and changes only texels whose lit colour is the lake's: ice (saturated cool blue) or
+snow (pale, low saturation, cool), so soil, roots and wood in the same texture keep the game's colour.
+
+- **Deep ice** (cool ice or crystal ground, `IsDeepIce`; per texel only the lake's dark saturated blue): a broken
+  world-space fracture network (80-unit warped cells, long cracks on their own turned 190-unit axes, 26-unit small
+  plates) traced as vertical planes hanging into the ice; each crack is a thin bright line with a blue-green curtain
+  seen down into it by a refracted ray (parallax), frost fronds in stretches along it, and a sky sheen at grazing
+  angles. Faded on slopes (by the normal), with distance, and against the nearest walk floor (the moss's walk-mesh
+  field, uploaded for lake rooms too; `FloraLake.DeepFloorFade`): by height above it (whole to 1.5 m, none from 5 m)
+  and, the further from it, by flatness (within 10 m any level ice, from 40 m only ice within about 10 degrees of
+  level), so a snow mountain's faces and foot and the far drifts keep sheen and sparkle but no cracks.
+- **Snow**: grazing sparkle grains, a cold lift in the shade, a wind-scoured drift ratio (sastrugi) along the wind,
+  never a new palette.
+- **Wind**: thin streaks of snow snaking low along the room's wind direction (`_FoliageWind`) in gusts, and a light
+  distance haze, both on the surface itself (no extra overdraw). Every moving pattern moves whole periods per
+  1024 s wind clock, so the wrap is seamless.
+
+Switches: `--flora-lake=off|subtle|strong|ice|wind|snow|a,b,c` (deep ice, wind and snow strengths 0..2);
+`--crystal-look=current|frost|rooted|accents` forces an old look (pieces, no lake) for comparison, `lake` or nothing
+follows the room. Foliage Low draws the lake at 0.8. `--flora-set-log` prints one `ffx flora lake:` line per room
+with the kinds and triangles that got it.
+
 ## Settings and flags
 
 - "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.
