@@ -986,7 +986,8 @@ namespace FFXU.Tests.EditMode
                 }
                 TestContext.WriteLine($"deepest a skirt slot went into the leg: {with:F3} with its body, {without:F3} without (radius {cap.Radius:F2})");
                 Assert.That(without, Is.GreaterThan(0.5f * cap.Radius), "with no body the leg passes through the skirt");
-                Assert.That(with, Is.LessThan(0.3f * cap.Radius), "the skirt stays outside the swinging leg");
+                // the closing tether pass used to pull slots 0.14 of a radius back in; the body now wins last
+                Assert.That(with, Is.LessThan(0.02f * cap.Radius), "the skirt stays outside the swinging leg");
             }
             finally
             {

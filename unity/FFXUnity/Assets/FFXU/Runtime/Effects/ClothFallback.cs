@@ -1607,6 +1607,7 @@ namespace FFXU.Runtime.Effects
                 Collide(st);
                 Edges(st);
                 Tether(st, a);
+                Collide(st);   // lane B534: the body wins last (the job's twin does the same)
                 float invH = 1f / h;
                 for (int i = 0; i < n; i++)
                 {
