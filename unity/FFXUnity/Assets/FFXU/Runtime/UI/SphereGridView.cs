@@ -1522,7 +1522,12 @@ namespace FFXU.Runtime.UI
                     _lastInspMaxW = -1f;
                     _lastDockTop = -1f;
                     _lastHudBottom = -1f;
+                    // B540 review: the close path above hides _root, so the footer's GeometryChangedEvent
+                    // never fires to lower the reserve; without this the raised bottom from a tall footer
+                    // would survive into the next open until the footer re-lays out (a one-open dock lift).
                     _lastDockMinHeight = -1f;
+                    _hudColumn.style.bottom = StyleKeyword.Null;
+                    _dockArea.style.minHeight = StyleKeyword.Null;
                     _lastCanvasSize = Vector2.zero;
                     _hasVisualHash = false;
                     _lastMode = SphereGridMode.Closed;
@@ -1691,7 +1696,11 @@ namespace FFXU.Runtime.UI
             float bottom = Mathf.Max(HudBottomReserve, footerH + FooterBottomMargin + FooterDockGap);
             float topBarH = _topBar.layout.height;
             if (float.IsNaN(topBarH) || topBarH < 0f) topBarH = 0f;
-            float dockMin = Mathf.Clamp(area.height - HudTopMargin - bottom - topBarH - DockTopMargin, 0f, DockMinHeight);
+            // B540 review: the column height is area - top margin - bottom. The dock (flex-grow) plus the
+            // topbar must fit it; if the footer is taller than the window, a positive min-height would push
+            // the dock past the column bottom and into the footer again. Clamp to what actually remains.
+            float columnH = area.height - HudTopMargin - bottom;
+            float dockMin = Mathf.Clamp(columnH - topBarH - DockTopMargin, 0f, DockMinHeight);
             if (_lastHudBottom < 0f || Mathf.Abs(bottom - _lastHudBottom) > 0.5f)
             {
                 _lastHudBottom = bottom;
