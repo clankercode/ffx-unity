@@ -16,6 +16,34 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B552 remiem-door-emblems: LANDED 41b91353b (lane db901451c)
+The lit emblems are six effect draws of field program lmyt00-fp3 (three cards laid on the door, depth-tested, no
+depth write), cut off by a depth tie with the door in both looks. Every depth-tested, no-depth-write effect draw is now
+drawn nearer the camera by max(16 steps of a 24-bit depth buffer, 0.05 world units) as a share of its own distance,
+capped at 0.1% of the distance (review fix b2fbc73c9: uncapped it reached 12.5% at the far plane). Only the main
+colour pass; depth-writing, not-depth-tested, depth-clear and screen effects are not moved. Reached from developer
+save 104 with the new ViewShotSelfTest (--selftest-view-shot, dev builds only). OpenGL Core owner pose 34/95/38% lit
+-> 100% each; Vulkan whole before and after. MiniMax-M4 lane, muse-ember high review: land with follow-ups, 1 fix
+(the far cap). Batch 224 POSTLAND OK. Owner check 503. Follow-ups: (a) no live capture of a real occluder within the
+0.05-unit floor of an overlay (analytic bound only); (b) `EffectOverlay.Mode` re-parses the command line on every
+material creation (creation-time only); (c) `TheShaderPullsTheVertexByAShareOfItsDistance` is a shader-text test, the
+size is guarded only by `ThePullBeatsTheNoiseOfACoplanarSurface`; (d) the owner's exact clipping pattern and OpenGL at
+2574x1347 were not reproduced.
+
+## B537 arena-region-counts: LANDED 3c75e9eb1 (lane ae62a9de0)
+One region rule for Arena Helper (API 52 `ffxu.area_completion`): done only when every fiend is at the arena max
+(10/10); unknown fiends counted apart and never make a region look done; Regions cards, Creations cards, the dimmed
+state and the field counter all use it. Areas 11/13/14 named from the game's own text (keeper-grid cells bound to areas
+by a room census) in all 8 languages, no hand-made names. A `cards` list now fills the room its window leaves
+(`ModWindows.FitRoomItems`), `max_height` still a ceiling. glm54 lane (sent back twice for the clipped Regions list),
+muse-ember high review: land with follow-ups, no fixes; planted fixed-cap regression failed the layout test. Native
+1148/0/4, EditMode 689/691 (B523 wall-clock flake only). Batch 223 POSTLAND failed only on that flake (owned by B557).
+Owner check 502. Follow-ups: (a) no over-max (11/10) fixture in the AreaCompletion test; (b) mix-tracker and
+save-editor cards lists rest on their own tests, not a FitRoomItems layout assertion, and were not seen live; (c)
+Completionist's Api49 keeps a parallel `count>=10` tally over raw save bytes; (d) FitRoomItems per-tick allocation
+(a possible `Fitted` closure) not measured; (e) ArenaHelperSelfTest is not on SelfTestSteps.Start; (f) languages other
+than English not checked live (the native test covers all 8).
+
 ## B544 autobattle-editor-followups: LANDED a71e93bcc (lane 053da79fe)
 B464 follow-ups (d, f, i): Smarter Autobattle rules indexed by character and "any" (same decisions as the scan: 120
 seeded profiles, 1,440 turns, 0 mismatches; Auron on 119 rules not his 125 resumes -> 7); a budget stop is one whole
