@@ -263,6 +263,11 @@ namespace FFXU.Runtime.RoomMap
         private bool _fogWallsReady;
         /// <summary>For the checks' before-and-after clips: skip the Remastered fog reveal fade (instant pop, pre-B397).</summary>
         internal static bool InstantFogForChecks { get; set; }
+        /// <summary>Lane B539 (map-fog-angles): B501's box volume (a top quad over the room and walls down every
+        /// revealed/unrevealed cell edge) read as a slab with stair-stepped sides from any angle but the top. It is
+        /// off: unexplored space is now drawn by the surfaces themselves (relief under a ground mist, MapCommon.hlsl).
+        /// Kept switchable for before/after comparison only; while off it is neither rebuilt nor drawn.</summary>
+        internal static bool DrawFogVolume { get; set; }
         /// <summary>Lane B501 census (--map-fog-walls): while on, the room draws every fragment and marks the
         /// unrevealed ones magenta (the shaders' <c>_MapFogCensus</c>), so the fog census can count what the fog
         /// must hide. The base is invalidated so the next draw takes the new mode. Off in normal play.</summary>
@@ -875,7 +880,8 @@ namespace FFXU.Runtime.RoomMap
             if (bitmapChanged) { _fogClassicReady = false; _fogSmoothReady = false; }
             bool needBuild = classicLook ? !_fogClassicReady : !_fogSmoothReady;
             bool stateChanged = !_fogActive || _fogClassicLook != classicLook || _fogRect != rect;
-            bool wallsStale = !_fogWallsReady || _fogWallsRect != rect || bitmapChanged;
+            // lane B539: the volume is off by default, so its walls are never stale (and never rebuilt) while off
+            bool wallsStale = DrawFogVolume && (!_fogWallsReady || _fogWallsRect != rect || bitmapChanged);
             if (!stateChanged && !needBuild && !wallsStale) return false;
 
             bool invalidate = stateChanged;
@@ -1269,7 +1275,7 @@ namespace FFXU.Runtime.RoomMap
             }
             // lane B501: the fog volume — walls down the revealed/unrevealed cell edges and the room-top quad,
             // after the room's surfaces and layers so it can depth-hide the unrevealed geometry behind them
-            if (fogDraw && !_fogCensus)
+            if (fogDraw && !_fogCensus && DrawFogVolume)
             {
                 if (_fogWallMesh != null && _fogWall != null) cmd.DrawMesh(_fogWallMesh, Matrix4x4.identity, _fogWall);
                 if (_fogTopMesh != null && _fogTop != null) cmd.DrawMesh(_fogTopMesh, Matrix4x4.identity, _fogTop);

@@ -1454,9 +1454,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>Tests (lane B258): stages a pre-instantiated member into cell 0 so Tick exercises detail sync.</summary>
-        internal void StageMemberForTest(string modelName, ClassicLibrary.Instance instance)
+        internal void StageMemberForTest(string modelName, ClassicLibrary.Instance instance, ReserveIdle.Clip? clip = null)
         {
             var m = Keep(modelName, modelName);
+            m.Clip = clip;
             StageCore(m, instance);
             m.ClipKnown = true;
             m.Framed = true;
@@ -1558,7 +1559,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 ulong fieldCut = 0UL, present = 0UL;
                 if (same) CutModelsOf(field!, out present, out fieldCut);
                 CutModelsOf(m.Instance, out _, out ulong figureCut);
-                if (MenuFigure.PartsAgree(game, m.GameModel, m.Model, m.ClawOn, m.HiddenApplied, figureCut, same, fieldCut, present))
+                bool? pose = MenuFigure.PoseOf(m.Clip);
+                if (MenuFigure.PartsAgree(game, m.GameModel, m.Model, m.ClawOn, m.HiddenApplied, figureCut, same, fieldCut, present, pose))
                 {
                     agree++;
                     continue;
@@ -1567,7 +1569,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!string.Equals(m.GameModel, m.Model, StringComparison.OrdinalIgnoreCase)) sb.Append('>').Append(m.Model);
                 sb.Append(" figure ").Append(HiddenParts.Describe(m.HiddenApplied)).Append(" cut ").Append(HiddenParts.Describe(figureCut));
                 if (game.HasValue) sb.Append(" field ").Append(HiddenParts.Describe(game.Value)).Append(" cut ").Append(HiddenParts.Describe(fieldCut));
-                else sb.Append(" menu rule ").Append(HiddenParts.Describe(MenuFigure.PartsMask(null, m.GameModel, m.Model, m.ClawOn)));
+                else sb.Append(" menu rule ").Append(HiddenParts.Describe(MenuFigure.PartsMask(null, m.GameModel, m.Model, m.ClawOn, pose)));
+                sb.Append(pose == null ? " rest pose" : pose.Value ? " battle pose" : " field pose");
             }
             return sb.ToString();
         }
@@ -2615,14 +2618,16 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>
         /// Lane B511: cuts away or shows <paramref name="m"/>'s models by the menus' one rule (<see cref="MenuFigure.PartsMask"/>):
         /// the game's hidden models of its character (as the field shows it while its actor is in the room, else as the game's
-        /// menus show it) and, while <paramref name="clawOn"/>, Rikku's (c007) part 1 forearm (FFX's <c>MsHideArm(6, 1)</c>).
+        /// menus show it), its pose-set parts as the game has them on the idle the figure plays (lane B542: Auron's free arm
+        /// on his battle idle) and, while <paramref name="clawOn"/>, Rikku's (c007) part 1 forearm (FFX's <c>MsHideArm(6, 1)</c>).
         /// The cut is the instance's state, so it is written again for a re-staged instance or new detail meshes.
         /// </summary>
         private void ApplyParts(Member m, bool clawOn)
         {
             if (m.Instance == null) return;
             m.ClawOn = clawOn;
-            ulong mask = MenuFigure.PartsMask(m.GameModel, m.Model, clawOn);
+            // lane B542: on the pose set the figure plays (its idle: Auron's free arm on a battle idle)
+            ulong mask = MenuFigure.PartsMask(m.GameModel, m.Model, clawOn, MenuFigure.PoseOf(m.Clip));
             m.HiddenApplied = _hidden.Apply(m.Instance, mask, m.PartsDirty ? ~mask : m.HiddenApplied);
             m.PartsDirty = false;
         }
