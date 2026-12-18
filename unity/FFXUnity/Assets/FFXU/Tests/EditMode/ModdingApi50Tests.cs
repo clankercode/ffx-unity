@@ -635,6 +635,48 @@ namespace FFXU.Tests
             Assert.That(tracker.TakePending(), Is.False, "a settled room is quiet");
         }
 
+        // Lane B537: the room census's names (the areas no keeper screen lists) join into the empty entries, a keeper
+        // label always wins its own area, another language's table replaces both kinds, and bad entries change nothing.
+        [Test]
+        public void Api52TheCensusNamesFillTheAreasNoKeeperScreenLists()
+        {
+            var state = Api41ArenaState();
+            var names = state.ArenaAreaNames;
+            var help = Api50Help();
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 11, Name = "High Peak" });
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 13, Name = "Inside It" });
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 14, Name = "Far Halls" });
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 0, Name = "Nowhere" }); // no area
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 99, Name = "Out of range" });
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 12, Name = "" }); // no name
+            help.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 4, Name = "Census says" }); // a keeper label's area
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, help, names), Is.True);
+            Assert.That(names[11], Is.EqualTo("High Peak"), "an area no keeper screen lists takes the census name");
+            Assert.That(names[13], Is.EqualTo("Inside It"));
+            Assert.That(names[14], Is.EqualTo("Far Halls"));
+            Assert.That(names[4], Is.EqualTo("Besaid"), "a keeper label wins its own area over a census name");
+            Assert.That(names[12], Is.Null, "no name, no change");
+            Assert.That(names[0], Is.Null, "area 0 is no area");
+            Assert.That(names[9], Is.EqualTo("Mid"));
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, help, names), Is.False, "again: nothing changed");
+
+            // a census name alone (a table with no labels) fills only its own areas
+            var only = new ArenaRegion.ArenaAreaHelp { Areas = { new ArenaRegion.ArenaAreaHelp.AreaName { Area = 12, Name = "Gorge" } } };
+            Assert.That(ArenaRegion.JoinAreaNames(null, only, names), Is.False, "no areas read, no join");
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, only, names), Is.True);
+            Assert.That(names[12], Is.EqualTo("Gorge"));
+            Assert.That(names[3], Is.EqualTo("Kilika"), "untouched elsewhere");
+
+            // another language's table replaces both kinds (the names follow the player's language)
+            var other = Api50Help();
+            other.Labels[0].Name = "Kilika-K";
+            other.Areas.Add(new ArenaRegion.ArenaAreaHelp.AreaName { Area = 11, Name = "Nordgipfel" });
+            Assert.That(ArenaRegion.JoinAreaNames(state.ArenaAreas, other, names), Is.True);
+            Assert.That(names[3], Is.EqualTo("Kilika-K"));
+            Assert.That(names[11], Is.EqualTo("Nordgipfel"), "the census name follows the language like the labels do");
+            Assert.That(names[13], Is.EqualTo("Inside It"), "not in the new table: kept");
+        }
+
         // ---- 10. ffxu.state.arena.area_names from Lua, API 50 only ---------------------------------------------------------
 
         [Test]

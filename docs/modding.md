@@ -91,7 +91,10 @@ Changed from plain Lua:
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
 them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops. The Mods page
 and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 23 wording, every mod), and the log keeps
-the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
+the detail ("update: over its 4 ms budget"). That toast is said once, whole, where nothing covers it: its own box top
+centre for 6 seconds (lane B544), on as many rows as the sentence takes. The pickup feed's row (one line, cut, and
+covered in a battle) says it only while the game's UI has no such box.
+Turning the mod on again from its row on the Mods page restarts it at once.
 A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
 a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
 to 50 ms of credit a call). Each host call still counts a few steps of the mod's own, so a loop that only calls host
@@ -143,7 +146,7 @@ progress", the game's own reason a save isn't allowed here, and so on.
 | `map_loaded` | 1 | map id, place name | a new map, once it has loaded |
 | `battle_start` | 1 | | a battle begins |
 | `battle_end` | 1 | its length in game seconds | the battle is over (at ×2, a 60 s battle takes 30 s of real time) |
-| `menu_opened` | 1 | `"pc"`, `"esc"` or `"main"` | FFXU's PC menu, the Esc menu or the game's main menu opens |
+| `menu_opened` | 1 | `"pc"`, `"esc"` or `"main"` | FFXU's PC menu, the Esc menu or the game's main menu opens (the battle results page is not counted: it is a battle's tail) |
 
 A handler added during an event runs from the next one. Handlers run on the game's main thread, after FFXU's UI has
 read the update. They never run during a reload or while another mod runs.
@@ -159,7 +162,7 @@ read the update. They never run during a reload or while another mod runs.
 | `game_time` | 1 | the game's clock, seconds |
 | `speed` | 1 | the game speed asked for (1 = normal) |
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
-| `menu`, `control` | 1 | true while a menu is open, or the player has the control |
+| `menu`, `control` | 1 | true while a menu is open, or the player has the control. The battle results page is not a menu to mods (it is a battle's tail, see `ffxu.loop`); a chest's gear exchange still is |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
 | `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
@@ -251,7 +254,10 @@ window's body scrolls for it, and the list keeps its share (45%). The pad's stic
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
 gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
 window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least. The words of a row wrap inside the list, at its spaces (a word too
+fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537), and in a window
+of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at every size the
+player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it never takes the
+room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too
 long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
 edge. A button's own label wraps the same way inside the button.
 
@@ -354,7 +360,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown; none for a number the last battle left listed, and none in a battle's first 30 game updates, which is one second of the game's at every speed) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
 | `look_changed` | `"classic"` or `"remastered"` | F7 or Settings switched the look |
-| `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes |
+| `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes (the battle results page is not counted: it is a battle's tail) |
 | `item_got` | text, count, kind | a pickup: `"gil"`, `"item"`, `"equipment"`, `"key_item"` |
 | `key` | the bind's name | a key the mod bound went down |
 
@@ -805,7 +811,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
   - `weapons[1..3]`: whether that member's weapon has Capture.
 - `done, total = ffxu.area_progress(area)`: the game's Area Conquest count for one area: the area's fiends captured
-  at least once, and how many the area has. This is the arena keeper's own test (one capture of each).
+  at least once, and how many the area has. This is the arena keeper's own test (one capture of each). For progress
+  toward a region that is fully captured use `ffxu.area_completion` ([API version 52](#api-version-52)).
 - On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `arena_id`, the enemy's arena list row (0-based),
   and `captures`, that fiend's count; both `nil` for enemies the arena doesn't list and for party members.
 - Event `captures_changed()`: a capture count, the first three or their Capture weapons changed. `enemies_changed`
@@ -2091,10 +2098,14 @@ The rules:
 
 - **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
   is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
-- **When.** While the player has control. When control goes (a talk, a chest, a lift ride) the walker stays: at
-  those beats the game hides the leader, so nothing shows but the walker waiting. Only a scripted scene — the leader
-  present, animated by its script (not its field moves) with a window up — puts the story's Tidus back, and control
-  back brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot,
+- **When.** While the player has control, and through every interaction that takes it (a talk, a chest, a save
+  sphere, a shop, a lift ride): the leader stays on its slot and plays the interaction, so the walker stays too.
+  Only a story scene — the script directs the shot, with a camera cut or a screen fade that lasts while the player
+  has no control — puts the story's Tidus back, half a second after it (a fade that merely ends is no scene), and
+  control back brings the walker back. A room
+  change keeps it (a walked exit's fade is no scene; in a new room cuts and fades count from the player's first
+  control there).
+  Battles, blitzball and the mini-games (the Jecht Shot,
   chocobo and other timed games, the conveyor) always draw the game's own party; the Thunder Plains lightning dodge
   is plain field walking, so the walker stays up there too. When the walker goes, it stays drawn until the story's
   Tidus is ready (a few frames at most), so the leader never vanishes.
@@ -2389,7 +2400,8 @@ end)
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
-  turning it off put Tidus back. Live: `--selftest-walk-model`.
+  turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
@@ -2815,7 +2827,9 @@ if nav then ffxu.log(nav.destination .. " " .. nav.region) end
 While the NavMap (the airship map, room `hi/hiku2100`) is open: `active`, `row`, `last_row`, `destination` (1..26),
 `map` (the room the script changes to), and `region` (a region key; "" for an id the list never shows — the script
 lists 25 ids, 26, 16, 1, 2, 19, 20, 22, 3, 4, 5, 23, 21, 24, 6, 7, 8, 9, 10, 11, 25, 18, 13, 17, 14, 15, and never
-12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Cached the same way;
+12). A row's `destination` is what names it: the cursor's `row` moves as destinations unlock. Destination 16 is
+its own region, `sin` (the row is the game's "Sin"); Bevelle's members (`region = "bevelle"`: Bahamut, its cloister
+treasure, Primer XXII) sit under destination 18 (Highbridge), the row a player picks for Bevelle. Cached the same way;
 `nil, why` while the NavMap is not open. The answer changes only when the cursor lands on another row.
 
 ## API version 50
@@ -2884,7 +2898,7 @@ end
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.state.arena.area_names[area]` | read-only: the name the Monster Arena keeper's own screens show for the Area Conquest area (`area_names[12]` is "Kilika"), keyed by area id (2..14); an area the keeper has no screen for (the game's ids 11, 13 and 14) has no key. Filled once the arena list was read (the game's own area table is what joins a keeper label to its id). |
+| `ffxu.state.arena.area_names[area]` | read-only: the name the Monster Arena keeper's own screens show for the Area Conquest area (`area_names[12]` is "Kilika"), keyed by area id (2..14); the three areas whose cells open no keeper page of their own (the game's ids 11, 13 and 14) had no key here until API 52's host, which names them from the keeper's grid and the game's own rooms ([API version 52](#api-version-52)). Filled once the arena list was read (the game's own area table is what joins a keeper label to its id). |
 
 The names come from the game's help project (`help/mon_boku`, the keeper screens' text) — never from FFXU's own
 labels — so they follow the player's text language like `names` does. When a name fills or changes, the
@@ -2902,11 +2916,13 @@ end
 
 `StreamingAssets/mods/arena-helper` is FFXU's Arena window and Region counter (off by default; Settings › Mods turns
 each part on). With *Arena window* on, a resizable draggable window in the field lists the monster arena by tab:
-Regions, the thirteen Area Conquest areas with the game's own captured/total counts (`ffxu.area_progress`), the
-region the room lies in first and marked, each area's fiends with their captures once you pick one; Species, the
-Species Conquest groups the same way; Creations, the arena's own three groups. With *Region counter* on, a small
-chip under the minimap names the region the room lies in with its count. Names are `area_names`' (API 50); areas
-the keeper screens do not name (11, 13, 14) and the creations keep structural FFXU labels. Both are event-driven
+Regions, the thirteen Area Conquest areas, each with its done/total count by the completion rule
+(`ffxu.area_completion`, API 52: a region is done only when every fiend has 10/10; "N unknown" under the count while
+some of its fiends were never met), the region the room lies in first and marked, each area's fiends with their
+captures once you pick one; Species, the Species Conquest fights; Creations, the arena's own three groups, won/total.
+With *Region counter* on, a small chip under the minimap names the region the room lies in with the same count. Names
+are `area_names`' (API 50, all thirteen since API 52); the creations groups keep structural FFXU labels. Both are
+event-driven
 (`arena_region_changed`, `captures_changed`) plus one draw as the mod loads: no update or frame handler. The
 window's `[×]` turns its setting off (`close_setting`); its size and its fold are saved with its place (resizable +
 `remember`; lane B538: folded, the window is its title bar alone, it comes back folded from a close, and it expands to
@@ -2929,12 +2945,19 @@ impossible.
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
+| `ffxu.loop.start(spec)` | starts your circle; `spec.radius` is the circle's radius in world units (default 60, clamped to 20..120; a non-number or NaN radius means the default). Returns `true`, or `false, why`: `"<owner> has the loop"` when another mod runs it, `"in battle"`, `"a menu or cutscene is open"`, `"in a cutscene"`, `"battle results are showing"`, `"no player control"`. One mod running it may re-call `start` to change the radius. |
 | `ffxu.loop.stop()` | ends your circle. Returns `true` (also when nothing runs); `false, why` when another mod's circle runs: `"<owner> has the loop"`. |
-| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle or a lost control holds the run still). |
-| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle or a lost control holds it still (past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
+| `ffxu.loop.state()` | a fresh table `{ running = bool, paused = bool, owner = mod id or nil, radius = number }` (radius 0 while nothing runs; `paused` is true while a battle, its results page or a lost control holds the run still). |
+| `ffxu.on('loop_changed', function(on, why) … end)` | fires only on a real transition: `on=true, why="started"`; while a run continues, `on=true, why="paused"` when a battle (its results page included) or a lost control holds it still (a lost control past a 30-update debounce) and `why="resumed"` when steering takes over again; `on=false` with why `"stopped"` (a mod's stop), `"menu"`, `"cutscene"`, `"no player control"`, `"room change"`, or a driver stop: `"no safe loop here"`, `"no path around the circle"`, `"stuck"`, `"player took over"`. |
 
-A battle **pauses** a run (the ring is kept; steering resumes after it). Losing player control also pauses it — a
+A battle **pauses** a run (the ring is kept; steering resumes after it), and the battle results page — the battle's
+tail, whose pages are message windows — **pauses** it the same way, whatever the results-skip setting (skipped or
+waited-for): it never ends the run as a cutscene, and the driver's stick stays still through it. A run a host or
+driver end stops is never silent: the mod gets a toast (`"<mod name>: auto-run: <why>"`, one row of the pickup
+feed: the reason whole, the name what gives when the row is short) and the log names the reason
+(`ffx auto-run: ended (<why>) for <mod id>`); a plain Stop press needs no toast. Each pause, each change
+of what holds the run and each resume is logged too (`ffx auto-run: paused (<battle|results|no player control>)`,
+`still paused (…)`, `resumed`). Losing player control also pauses it — a
 trigger zone can take control and the leader away for a scripted beat — and ends it only if control stays lost for
 about 900 game updates (~30 s). A scripted scene (messages up: talk, a chest dialogue, a cutscene beat), a menu or a room change **ends** it at once — the driver never steers through one. The driver also ends the run when no circle stays on the walk mesh clear of the exits here,
 when the leader is stuck twice running, or when the player takes the stick, keys or pad back; a click-to-move walk
@@ -2963,6 +2986,49 @@ rows, a Start/Stop button, and the stop condition — *None* (run forever) or *C
 capturable fiend of the room's region at the capture max). Any menu, a room change or F4 off stops it; the condition is
 checked on captures, region changes and battle end. The mod registers no `frame` or `update` handler (the 0 B/frame
 idle rule stands): the host drives the walking, and the mod hears only events.
+
+## API version 52
+
+`api = 52` in `mod.toml` (lane B537, arena-region-counts). Everything in API 1 to 51 stays; a mod at `api = 51` or
+lower sees none of the API 52 additions.
+
+### `ffxu.area_completion`: a region by the completion rule
+
+One rule for a capture region's progress, wherever a mod shows it: **done = the area's fiends at the arena's maximum
+(10 captures) over the fiends the area has**. A fiend caught once is known but not done, so an area with one fiend
+at 9/10 is not done. `ffxu.area_progress` (API 13) stays what it was: the keeper's own test (one capture of each).
+
+| Name | What it does |
+| --- | --- |
+| `done, total, unknown = ffxu.area_completion(area)` | `done`: the area's fiends at `arena.max` captures (a created fiend's 0/1 flag counts as done at 1, so the arena's own groups, areas 100 to 102, are never unknown); `total`: the fiends the area has; `unknown`: its fiends with no capture at all (never met), counted apart — an unknown fiend is not done and does not change `done`. `0, 0, 0` before the arena list was read and for an area the list has no fiend for. |
+
+```lua
+-- the room's region: "8/10", " · 2 unknown" while some of its fiends were never met, " (done)" at the max
+local r = ffxu.state.arena_region
+if r.known then
+  local done, total, unknown = ffxu.area_completion(r.area)
+  local text = done .. "/" .. total .. (unknown > 0 and " · " .. unknown .. " unknown" or "")
+  if total > 0 and done >= total then text = text .. " (done)" end
+  ffxu.log("region " .. r.area .. " " .. text)
+end
+```
+
+### `ffxu.state.arena.area_names`: all thirteen areas
+
+The three Area Conquest areas whose keeper cells open no page of their own (the game's ids 11, 13 and 14) are named
+too now, in the player's language and from the game's own data: the label the keeper's own grid shows for the area
+once it is unlocked, bound to its id through the game's rooms (the fiends each room rolls, the area they belong to,
+the save-screen place the room lies in) — or, where no label binds, the place name of the area's rooms. No text is
+copied into FFXU. The bundled Arena helper shows these names in its Regions tab and Region counter, and counts
+every region by the completion rule.
+
+```lua
+-- every Area Conquest area by name and completion
+for area = 2, 14 do
+  local done, total = ffxu.area_completion(area)
+  print(area .. " " .. (ffxu.state.arena.area_names[area] or ("Area " .. area)) .. " " .. done .. "/" .. total)
+end
+```
 
 ## Live reload
 
@@ -3012,13 +3078,24 @@ end)
 - EditMode `ModdingTests` (`ArenaHelperTests.cs`, API 50, lane B506, arena-helper): the bundled Arena helper — the
   Arena window opens only with its setting on and is field-only, draggable, remembered, closable and collapsible, no
   update or frame handler; the Regions tab (thirteen areas, the room's region first and marked, keeper names where
-  the keeper screens have them and structural ones where they do not, the game's own counts, the zero flag, no flag
-  and no dimming where the list has no fiends); picking an area lists its fiends with captures/arena-max (the full
-  one dimmed), picking again folds the list away with the pick still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list;
-  the Species tab groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter
-  chip under the minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's
-  Region window migrates to it once (the player's own arena-helper choice wins, nothing moves without the old
-  setting, the dead key leaves capture-helper's file).
+  the keeper screens have them, the zero flag, no flag and no dimming where the list has no fiends); picking an area
+  lists its fiends with captures/arena-max (the full one dimmed), picking again folds the list away with the pick
+  still marked; unread names fall back to "row N", N being the row's 1-based place in the arena list; the Species tab
+  groups the rows over 1001; the Creations tab counts the arena's own groups; the Region counter chip under the
+  minimap hides outside regions; the `[×]` turns the setting off and stays away; and capture-helper's Region window
+  migrates to it once (the player's own arena-helper choice wins, nothing moves without the old setting, the dead
+  key leaves capture-helper's file).
+- EditMode `ModdingTests` (`ModdingTests.cs`, `ArenaHelperTests.cs`, `ModdingApi50Tests.cs`, API 52, lane B537,
+  arena-region-counts): `ModState.AreaCompletion` on number-only rows (a region with one fiend at 9/10 is not done;
+  unknown fiends counted apart; created rows by their win flag; nothing before the list was read),
+  `ffxu.area_completion` from Lua (absent at API 51); the Arena helper's Regions tab and Region counter by the
+  completion rule ("8/10" with no dimming, "4/9 · 2 unknown", a done region dimmed, a never-met one flagged "0") and
+  the names of the areas no keeper page lists from `area_names`; `area_names` taking the names of areas 11, 13 and
+  14 under a keeper label's own name, following a language change. Native `arena_names` tests
+  (`tools/native.sh test arena_names`): the conditional-cell and name-branch rules on synthetic bytes, the
+  same-place rule on made-up names, and with the game: every language names areas 11, 13 and 14 by the keeper
+  grid's own label or its rooms' place name. Live: `--selftest-arena-helper=window` and `=counter` check the drawn
+  counts against the rule.
 - EditMode `ModdingTests` (`ModdingFoldViewTests.cs`, lane B538, mod-window-collapse): a folded framed window is its
   title bar alone, per window kind (a spec's `height`, a resizable player's size, a `max_height` cap, auto height, the
   Blitz style: 59 px and 44 px bars) and expands to its height again; the bundled Arena window's spec (420) and a
@@ -3042,7 +3119,8 @@ end)
   member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
   only `c001`/`c101` swapped, pool keys built once, the gate (control, a scripted scene, a room change, battle, the lightning dodge).
   The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
-  turning it off put Tidus back. Live: `--selftest-walk-model`.
+  turning it off put Tidus back. Live: `--selftest-walk-model`. Lane B541: a scene is a camera cut or a fade
+  without control (15 game updates); talks, chests, save spheres and shops keep the walker. Live: `census`, `sphere`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18

@@ -21,7 +21,9 @@ namespace FFXU.Runtime
     /// <summary>
     /// <c>--selftest-hd-sleeves --devsave=N --assume-focus --high-detail-field-models=on [--sleeves-dir=DIR]
     /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-cost-only=S [--sleeves-cost-camera=free]]
-    /// [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census]</c>:
+    /// [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census] [--sleeves-pictures-only] [--sleeves-cost-nobox]
+    /// [--sleeves-turns=35,-35] [--sleeves-clip-turn=35] [--sleeves-eye-distance=34] [--sleeves-eye-lift=4]
+    /// [--sleeves-speed=1]</c>:
     /// <list type="number">
     /// <item>Accuracy: every party member's cloth is given to the C# cloth (<see cref="ClothFallback.Forced"/>) while the
     /// game still simulates it, and each free slot is compared with the game's cloth (×1, ×2, ×4): the C# cloth must be
@@ -192,59 +194,67 @@ namespace FFXU.Runtime
             if (party.Count == 0) { Finish(false, "no party member"); yield break; }
 
             // ---- 1. own cameras first (walks can start a scene): characters the game hid for its camera ----
-            yield return ThirdPerson(CameraMode.Third);
-            if (_finish) yield break;
-            yield return ThirdPerson(CameraMode.Free);
-            if (_finish) yield break;
+            // Lane B551: --sleeves-pictures-only goes straight to the pictures (a repro run of one cloth piece).
+            bool picturesOnly = GameSettings.Flag("sleeves-pictures-only");
+            if (!picturesOnly)
+            {
+                yield return ThirdPerson(CameraMode.Third);
+                if (_finish) yield break;
+                yield return ThirdPerson(CameraMode.Free);
+                if (_finish) yield break;
+            }
 
             // ---- 2. accuracy against the game's own cloth, ×1 ×2 ×4 (before Pictures's long walks, which trigger kino07's scene event) ----
-            foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
-            foreach (double speed in new[] { 1.0, 2.0, 4.0 })
+            if (!picturesOnly)
             {
-                GameHost.Instance!.Game!.SetSpeed(speed);
-                yield return Seconds(1.2, $"accuracy ×{speed}: settling");
-                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear(); Cloth.DeviationBySurface.Clear();
-                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
-                // short symmetric walk (0.5 s game time right then back left) so the party stays clear of kino07's left-side scene trigger at every speed
-                _input.Press(Key.RightArrow);
-                yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking");
-                _input.Press(Key.LeftArrow);
-                yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking back");
-                _input.Press();
-                yield return Seconds(1.2, $"accuracy ×{speed}: standing");
-                float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
-                float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
-                float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
-                Log(string.Format(CultureInfo.InvariantCulture,
-                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
-                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s (against its pin {13:F0}); {8} surfaces; " +
-                    "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
-                    speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
-                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
-                    ClothFallback.MaxPinSpeedBind, Cloth.FallbackPeakSlip));
-                foreach (var kv in Cloth.DeviationByModel)
-                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
-                        speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
-                foreach (var kv in Cloth.DeviationBySurface)
-                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} surf {1} m{2}p{3}({4}): after mean {5:F2} (max {6:F2}), bind mean {7:F2} (max {8:F2}) ({9} samples)",
-                        speed, kv.Key.Model, kv.Key.Ps2Model, kv.Key.Ps2Piece, kv.Key.Count,
-                        kv.Value.After / kv.Value.Count, kv.Value.MaxAfter, kv.Value.Before / kv.Value.Count, kv.Value.MaxBefore, kv.Value.Count));
-                Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
-                // Slots near the pins barely move in either pose, so the median says little; the swinging tails
-                // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
-                // The C# solver is not the game's, so the mean is close; the swinging tails are where it must win.
-                Check(afterMean < 1.1f * beforeMean && after95 < 0.8f * before95,
-                    $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
-                Check(StretchedShare() < MaxStretchedShare, $"×{speed}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
-                Check(Cloth.FallbackPeakSlip < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
-            }
-            GameHost.Instance!.Game!.SetSpeed(1);
-            ClothFallback.Forced.Clear();
-            yield return Seconds(1, "back to the game's cloth");
+                foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
+                foreach (double speed in new[] { 1.0, 2.0, 4.0 })
+                {
+                    GameHost.Instance!.Game!.SetSpeed(speed);
+                    yield return Seconds(1.2, $"accuracy ×{speed}: settling");
+                    Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear(); Cloth.DeviationBySurface.Clear();
+                    Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+                    // short symmetric walk (0.5 s game time right then back left) so the party stays clear of kino07's left-side scene trigger at every speed
+                    _input.Press(Key.RightArrow);
+                    yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking");
+                    _input.Press(Key.LeftArrow);
+                    yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking back");
+                    _input.Press();
+                    yield return Seconds(1.2, $"accuracy ×{speed}: standing");
+                    float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
+                    float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
+                    float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
+                    Log(string.Format(CultureInfo.InvariantCulture,
+                        "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
+                        "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s (against its pin {13:F0}); {8} surfaces; " +
+                        "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
+                        speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
+                        Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
+                        ClothFallback.MaxPinSpeedBind, Cloth.FallbackPeakSlip));
+                    foreach (var kv in Cloth.DeviationByModel)
+                        Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
+                            speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
+                    foreach (var kv in Cloth.DeviationBySurface)
+                        Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} surf {1} m{2}p{3}({4}): after mean {5:F2} (max {6:F2}), bind mean {7:F2} (max {8:F2}) ({9} samples)",
+                            speed, kv.Key.Model, kv.Key.Ps2Model, kv.Key.Ps2Piece, kv.Key.Count,
+                            kv.Value.After / kv.Value.Count, kv.Value.MaxAfter, kv.Value.Before / kv.Value.Count, kv.Value.MaxBefore, kv.Value.Count));
+                    Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
+                    // Slots near the pins barely move in either pose, so the median says little; the swinging tails
+                    // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
+                    // The C# solver is not the game's, so the mean is close; the swinging tails are where it must win.
+                    Check(afterMean < 1.1f * beforeMean && after95 < 0.8f * before95,
+                        $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
+                    Check(StretchedShare() < MaxStretchedShare, $"×{speed}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
+                    Check(Cloth.FallbackPeakSlip < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
+                }
+                GameHost.Instance!.Game!.SetSpeed(1);
+                ClothFallback.Forced.Clear();
+                yield return Seconds(1, "back to the game's cloth");
 
-            // ---- 3. live switches (before Pictures's long walks) ----
-            yield return Switches();
-            if (_finish) yield break;
+                // ---- 3. live switches (before Pictures's long walks) ----
+                yield return Switches();
+                if (_finish) yield break;
+            }
 
             // ---- 4. pictures and clips ----
             var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -300,18 +310,34 @@ namespace FFXU.Runtime
                     }
                 return Vector3.forward;
             }
-            // three-quarter front, a little above: sleeves and skirt in view
-            Vector3 Eye(float turn) => Chest() + Quaternion.Euler(0, turn, 0) * Facing() * 34f + Vector3.up * 4f;
+            // three-quarter front, a little above: sleeves and skirt in view. Lane B551: --sleeves-turns=180,90 puts the
+            // eye behind and beside the character (the back of a shirt), --sleeves-eye-distance / --sleeves-eye-lift
+            // bring it closer, and --sleeves-speed runs the game at ×2 while the pictures are taken.
+            float distance = GameSettings.Float("sleeves-eye-distance", 34f);
+            float lift = GameSettings.Float("sleeves-eye-lift", 4f);
+            float speed = GameSettings.Float("sleeves-speed", 1f);
+            Vector3 Eye(float turn) => Chest() + Quaternion.Euler(0, turn, 0) * Facing() * distance + Vector3.up * lift;
+            var turns = new List<float>();
+            foreach (var t in (GameSettings.Arg("sleeves-turns") ?? "35,-35").Split(','))
+                if (float.TryParse(t.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float v)) turns.Add(v);
+            if (turns.Count == 0) turns.Add(35f);
+            float clipTurn = GameSettings.Float("sleeves-clip-turn", 35f);
+            // the B194 names stay for the B194 views
+            string Turn(float turn) => turn == 35f ? "right" : turn == -35f ? "left" : $"turn{turn.ToString("0;-0;0", CultureInfo.InvariantCulture)}";
+            string ClipName(string name) => clipTurn == 35f ? $"{tag}-walk-{name}" : $"{tag}-walk-{name}-t{Turn(clipTurn)}";
             world.CloseUpFov = 34f;
+            GameHost.Instance!.Game!.SetSpeed(speed);
             GameHost.Instance!.HoldPause(this, true);
             yield return Seconds(.3, $"{tag}: held");
             var shots = new (string Name, Action Set)[]
             {
-                ("game", () => { ClothFallback.Forced.Remove(model); ClothFallback.Enabled = true; }),
-                ("before", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = false; }),
-                ("after", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = true; }),
+                ("game", () => { ClothFallback.Forced.Remove(model); ClothFallback.Enabled = true; ClothFallback.BoxesEnabled = true; }),
+                ("before", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = false; ClothFallback.BoxesEnabled = true; }),
+                // lane B551: the C# cloth as it was without the box colliders (the owner's case), then with them
+                ("nobox", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = true; ClothFallback.BoxesEnabled = false; }),
+                ("after", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = true; ClothFallback.BoxesEnabled = true; }),
             };
-            foreach (float turn in new[] { 35f, -35f })
+            foreach (float turn in turns)
             {
                 foreach (var (name, set) in shots)
                 {
@@ -322,19 +348,17 @@ namespace FFXU.Runtime
                     yield return Seconds(.6, $"{tag}: {name} settling");
                     GameHost.Instance!.HoldPause(this, true);
                     yield return Seconds(.25, $"{tag}: {name}");
-                    yield return Shot($"{tag}-{(turn > 0 ? "right" : "left")}-{name}");
+                    yield return Shot($"{tag}-{Turn(turn)}-{name}");
                 }
             }
             GameHost.Instance!.HoldPause(this, false);
-            // a walk and a turn, every frame kept: with the fix, then with the bug
-            foreach (var (name, fix) in new[] { ("after", true), ("before", false) })
+            // a walk and a turn, every frame kept: as the game draws it, skinned, with the C# cloth before the box colliders, then with them
+            foreach (var (name, set) in shots)
             {
-                ClothFallback.Forced.Add(model);
-                ClothFallback.Enabled = fix;
-                world.CloseUp = (Eye(35f), Chest());
+                set();
+                world.CloseUp = (Eye(clipTurn), Chest());
                 yield return Seconds(.5, $"{tag}: clip {name} settling");
-                _clip?.Start($"{tag}-walk-{name}", 330);
-                Vector3 eyeOffset = Eye(35f) - Chest();
+                _clip?.Start(ClipName(name), 330);
                 double end = Time.realtimeSinceStartupAsDouble + 5.5;
                 int phase = -1;
                 while (Time.realtimeSinceStartupAsDouble < end && !_finish)
@@ -347,7 +371,9 @@ namespace FFXU.Runtime
                         // walk right first then back left (walking left first reaches kino07's scene trigger)
                         _input.Press(ph switch { 0 => new[] { Key.RightArrow }, 1 => new[] { Key.LeftArrow }, _ => Array.Empty<Key>() });
                     }
-                    world.CloseUp = (Chest() + eyeOffset, Chest());
+                    // lane B551: the eye keeps its place behind (or beside) the character as he turns, so the same view
+                    // is compared in the three clips
+                    world.CloseUp = (Eye(clipTurn), Chest());
                     Progress($"{tag}: clip {name}");
                     yield return null;
                 }
@@ -356,9 +382,11 @@ namespace FFXU.Runtime
             }
             ClothFallback.Forced.Remove(model);
             ClothFallback.Enabled = true;
+            ClothFallback.BoxesEnabled = true;
+            GameHost.Instance!.Game!.SetSpeed(1);
             world.CloseUp = null;
             yield return Seconds(.5, $"{tag}: done");
-            Log($"pictures {tag}: 6 stills and 2 clips in {_dir ?? "(none)"}");
+            Log($"pictures {tag}: {turns.Count * shots.Length} stills and {shots.Length} clips (turn {clipTurn.ToString("0;-0;0", CultureInfo.InvariantCulture)}, x{speed.ToString("0.##", CultureInfo.InvariantCulture)}) in {_dir ?? "(none)"}");
         }
 
         private IEnumerator ThirdPerson(CameraMode mode = CameraMode.Third, bool optional = false)
@@ -589,10 +617,18 @@ namespace FFXU.Runtime
             if (orbit) { var gf = modes!.GameForward; baseYaw = Mathf.Atan2(gf.x, gf.y) * Mathf.Rad2Deg; camera += " turning"; }
             try
             {
-                foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
+                // lane B551: --sleeves-cost-nobox adds the C# cloth without the box colliders beside each "on" (what the fix costs)
+                bool withNobox = GameSettings.Flag("sleeves-cost-nobox");
+                var phases = new List<(string Name, bool On, bool Boxes)>
+                {
+                    ("off-1", false, true), ("on-1", true, true), ("off-2", false, true), ("on-2", true, true),
+                };
+                if (withNobox) { phases.Insert(2, ("nobox-1", true, false)); phases.Add(("nobox-2", true, false)); }
+                foreach (var (name, on, boxes) in phases)
                 {
                     ClothFallback.Forced.Clear();
                     ClothFallback.Enabled = on;
+                    ClothFallback.BoxesEnabled = boxes;
                     yield return Seconds(1.5, $"cost {name}: warm");
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
                     var cloth = new List<double>(4096);
@@ -667,6 +703,7 @@ namespace FFXU.Runtime
                 if (gcRec.Valid) gcRec.Dispose();
                 ClothFallback.Forced.Clear();
                 ClothFallback.Enabled = true;
+                ClothFallback.BoxesEnabled = true;
                 Application.targetFrameRate = 60;
                 modes?.Ask(CameraMode.Game);
             }

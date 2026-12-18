@@ -70,12 +70,11 @@ for n = 1, 8 do ffxu.task(function() while true do ffxu.yield() end end) end
             host.SetEnabled("reloader", false);
             Assert.That(host.TasksRunning, Is.EqualTo(0), "a mod turned off keeps no task");
             host.ResumeTasks();
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            int alive = 0;
-            foreach (var w in old) if (w.IsAlive) alive++;
-            Assert.That(alive, Is.EqualTo(0), "no reloaded mod (and its tasks' scripts) is kept alive");
+            // Lane B543: a few rounds of collection, not one. Release 244's full run found one of the ten alive after one
+            // round; 240 runs under load and every run alone found none. What the editor's threads still name clears
+            // when they have run; a leak is alive after every round (see Garbage).
+            int alive = Garbage.AliveAfter(old, 4, out int rounds);
+            Assert.That(alive, Is.EqualTo(0), "no reloaded mod (and its tasks' scripts) is kept alive (" + rounds + " rounds of collection)");
         }
 
         [Test]
