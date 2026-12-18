@@ -325,6 +325,8 @@ namespace FFXU.Runtime.UI
         private float _lastFooterMaxAreaW = -1f;
         private float _lastInspMaxW = -1f;
         private float _lastDockTop = -1f;
+        private float _lastHudBottom = -1f;
+        private float _lastDockMinHeight = -1f;
         private int _topBarDensity = -1;
         internal const float CompactTopBarWidth = 1140f;
         internal const float TightTopBarWidth = 860f;
@@ -823,6 +825,7 @@ namespace FFXU.Runtime.UI
             _footerHints.AddToClassList("sg-footer-hints");
             _footerLeft.Add(_footerHints);
             _root.Add(_footerLeft);
+            _footerLeft.RegisterCallback<GeometryChangedEvent>(_ => SyncFooterReserve());
 
             // 10. Bottom-right unobtrusive zoom & view controls
             _toolbar = new VisualElement { name = "sphere-toolbar", pickingMode = PickingMode.Position };
@@ -1392,6 +1395,7 @@ namespace FFXU.Runtime.UI
                 _lastCanvasSize = area.size;
                 _hasVisualHash = false;
             }
+            SyncFooterReserve(area);
             bool dockMoved = SyncDockLayout(area);
             SyncFooterMaxWidth(area.width);
             RenderToolbar();
@@ -1517,6 +1521,13 @@ namespace FFXU.Runtime.UI
                     _lastFooterMaxAreaW = -1f;
                     _lastInspMaxW = -1f;
                     _lastDockTop = -1f;
+                    _lastHudBottom = -1f;
+                    // B540 review: the close path above hides _root, so the footer's GeometryChangedEvent
+                    // never fires to lower the reserve; without this the raised bottom from a tall footer
+                    // would survive into the next open until the footer re-lays out (a one-open dock lift).
+                    _lastDockMinHeight = -1f;
+                    _hudColumn.style.bottom = StyleKeyword.Null;
+                    _dockArea.style.minHeight = StyleKeyword.Null;
                     _lastCanvasSize = Vector2.zero;
                     _hasVisualHash = false;
                     _lastMode = SphereGridMode.Closed;
@@ -1662,6 +1673,45 @@ namespace FFXU.Runtime.UI
         }
 
         private bool SyncDockLayout(Rect area) => SyncDockLayout(area, _dockArea.worldBound.y);
+
+        // Lane B540: the dock's bottom follows the footer's measured height, so nothing docked at the bottom of the
+        // dock (the Grid Stats panel) ever overlaps the node info strip under it. The stylesheet's 114 px reserve
+        // fits a short footer; a taller one (long names, seven "Unlocked by" chips, a hint line wrapped over more
+        // lines on a narrow window) raises the dock by the difference.
+        private const float HudTopMargin = 14f;
+        private const float HudBottomReserve = 114f;
+        private const float FooterBottomMargin = 14f;
+        private const float FooterDockGap = 8f;
+        private const float DockTopMargin = 10f;
+        private const float DockMinHeight = 160f;
+
+        /// <summary>Raises the HUD column's bottom to the footer's measured top (less a gap) when the footer is
+        /// taller than the stylesheet's reserve, and keeps the dock's minimum height inside what the column has.</summary>
+        private void SyncFooterReserve() => SyncFooterReserve(_canvasEl.contentRect);
+
+        private void SyncFooterReserve(Rect area)
+        {
+            float footerH = _footerLeft.layout.height;
+            if (float.IsNaN(footerH) || footerH <= 1f || area.height <= 100f) return;
+            float bottom = Mathf.Max(HudBottomReserve, footerH + FooterBottomMargin + FooterDockGap);
+            float topBarH = _topBar.layout.height;
+            if (float.IsNaN(topBarH) || topBarH < 0f) topBarH = 0f;
+            // B540 review: the column height is area - top margin - bottom. The dock (flex-grow) plus the
+            // topbar must fit it; if the footer is taller than the window, a positive min-height would push
+            // the dock past the column bottom and into the footer again. Clamp to what actually remains.
+            float columnH = area.height - HudTopMargin - bottom;
+            float dockMin = Mathf.Clamp(columnH - topBarH - DockTopMargin, 0f, DockMinHeight);
+            if (_lastHudBottom < 0f || Mathf.Abs(bottom - _lastHudBottom) > 0.5f)
+            {
+                _lastHudBottom = bottom;
+                _hudColumn.style.bottom = bottom;
+            }
+            if (_lastDockMinHeight < 0f || Mathf.Abs(dockMin - _lastDockMinHeight) > 0.5f)
+            {
+                _lastDockMinHeight = dockMin;
+                _dockArea.style.minHeight = dockMin;
+            }
+        }
 
         private void SyncFooterMaxWidth(float areaWidth)
         {
