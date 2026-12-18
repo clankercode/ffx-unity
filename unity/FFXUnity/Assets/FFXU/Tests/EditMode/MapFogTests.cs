@@ -1086,9 +1086,26 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapSelfTest.JumpRefusalIsTemporary(FFXU.Interop.FfxGame.MapJumpPaused), Is.True);
             Assert.That(MapSelfTest.JumpRefusalIsTemporary(null), Is.False, "allowed: jump now");
             Assert.That(MapSelfTest.JumpRefusalIsTemporary("unknown map 0x999"), Is.False, "a real refusal fails at once");
+            Assert.That(MapSelfTest.JumpRefusalIsTemporary("a screen fade is in progress"), Is.True, "the cost run's refusal");
             // the paused text must match the native refusal word for word
             var rs = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/game.rs"));
             Assert.That(rs, Does.Contain($"\"{FFXU.Interop.FfxGame.MapJumpPaused}\""));
+            // every live-gate refusal (check_gate) waits; no target refusal (check_target) does
+            var mj = File.ReadAllText(Path.Combine(Application.dataPath, "../../../native/ffx-unity-core/src/map_jump.rs"));
+            string Body(string fn)
+            {
+                int at = mj.IndexOf("pub fn " + fn + "(", System.StringComparison.Ordinal);
+                Assert.That(at, Is.GreaterThanOrEqualTo(0), $"map_jump.rs must have {fn}");
+                int end = mj.IndexOf("\n}\n", at, System.StringComparison.Ordinal);
+                return mj.Substring(at, end - at);
+            }
+            var gate = System.Text.RegularExpressions.Regex.Matches(Body("check_gate"), @"Err\(""([^""]+)""\)");
+            Assert.That(gate.Count, Is.GreaterThanOrEqualTo(8), "check_gate's refusals were not found");
+            foreach (System.Text.RegularExpressions.Match m in gate)
+                Assert.That(FFXU.Interop.FfxGame.MapJumpLiveRefusals, Does.Contain(m.Groups[1].Value), "a live-gate refusal the map self-test would not wait on");
+            Assert.That(FFXU.Interop.FfxGame.MapJumpLiveRefusals.Length, Is.EqualTo(gate.Count), "a listed refusal check_gate no longer makes");
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(Body("check_target"), @"""([^""{]+)"))
+                Assert.That(MapSelfTest.JumpRefusalIsTemporary(m.Groups[1].Value), Is.False, $"target refusal '{m.Groups[1].Value}' must fail at once");
         }
 
         [Test]
