@@ -16,6 +16,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
 
 
 
+## B546 save-in-cutscene: LANDED 306820e7b (lane 07c10fa18)
+An Anywhere save made during an in-engine cutscene (save code 7) loads back to the same room, story and party at the
+room's entrance, where the scene replays once; F6, F12 Save now, Esc › Saves, the Quit page and mods' quick save all
+say so. glm54 lane, muse-ember review: land with follow-ups, 5 fixes (1dbceeead confirm dialog sizes to its note up
+to 380 px for every caller; 392926286 mods' quick save passes the movie test; 3b1fdbddd unknown codes answer "Not
+right now"; ce8e303c3 SceneHold holds code 7; e50bbc161 native rule tests for menus, airship, battle). Native
+1145/0/4, EditMode 168/168, x-left devsaves 6 and 22 PASS (3 ways each, scene replays, 0 s black). Batch 216.
+Owner check 497. Follow-ups: (a) F12 Save now asks the native pack directly with no C# SaveReason check: route it
+through the shared answer or reword docs/dev-tools.md's "same rule"; (b) the sphere return point, movies, blitzball
+and name entry are rule-tested only, never live; (c) a third live room (devsave 71 has no cutscene).
+
 ## B541 walk-model-save-sphere: LANDED e61090e8a (lane b7021e24e, hand merge)
 The walking model stays the walker through every event that takes control and is not a real scene (talks, chests, save
 spheres, shops, signposts, battles won) and hands back in real story scenes: the leader is found by its last slot when
