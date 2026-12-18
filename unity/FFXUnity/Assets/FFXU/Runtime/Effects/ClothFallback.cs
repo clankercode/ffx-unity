@@ -1225,10 +1225,12 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B551: each box's centre and half extents for this surface: every face that a free slot of the bind pose
-        /// lies inside comes in to 0.95 of that slot's distance from the centre (a hood modelled against the back is not
-        /// pushed off it, as a sleeve against its forearm is not); the box is dropped (zero half extents) when a half
-        /// extent would shrink below a fifth.
+        /// Lane B551: each box's centre and half extents for this surface. A free slot of the bind pose that lies inside
+        /// the box leaves through the face it is nearest to (in half extents, as the collision pushes it out through its
+        /// nearest face): that face comes in to 0.95 of the slot's distance from the centre, so no slot of the bind pose
+        /// is inside the box it collides with (a hood modelled against the back is not pushed off it, as a sleeve
+        /// against its forearm is not). Only that face moves: the far side of the body keeps its collider. The box is
+        /// dropped (zero half extents) when a half extent would shrink below a fifth.
         /// </summary>
         internal static (Vector3[] Centers, Vector3[] Halves) SurfaceBoxes(Topology t, Box[] boxes)
         {
@@ -1242,9 +1244,12 @@ namespace FFXU.Runtime.Effects
                 {
                     if (t.Rep[i] < 0 || t.Pinned[i]) continue;
                     Vector3 d = t.Rest[i] - box.Center;
-                    ShrinkFace(ref lo.x, ref hi.x, Vector3.Dot(d, box.U), box.Half.x);
-                    ShrinkFace(ref lo.y, ref hi.y, Vector3.Dot(d, box.V), box.Half.y);
-                    ShrinkFace(ref lo.z, ref hi.z, Vector3.Dot(d, box.W), box.Half.z);
+                    float x = Vector3.Dot(d, box.U), y = Vector3.Dot(d, box.V), z = Vector3.Dot(d, box.W);
+                    float ax = Mathf.Abs(x) / box.Half.x, ay = Mathf.Abs(y) / box.Half.y, az = Mathf.Abs(z) / box.Half.z;
+                    if (ax >= 1f || ay >= 1f || az >= 1f) continue; // outside the box: nothing to clear
+                    if (ax >= ay && ax >= az) { if (x >= 0f) hi.x = Mathf.Min(hi.x, 0.95f * x); else lo.x = Mathf.Max(lo.x, 0.95f * x); }
+                    else if (ay >= az) { if (y >= 0f) hi.y = Mathf.Min(hi.y, 0.95f * y); else lo.y = Mathf.Max(lo.y, 0.95f * y); }
+                    else { if (z >= 0f) hi.z = Mathf.Min(hi.z, 0.95f * z); else lo.z = Mathf.Max(lo.z, 0.95f * z); }
                 }
                 Vector3 h = 0.5f * (hi - lo);
                 bool keep = h.x >= 0.2f * box.Half.x && h.y >= 0.2f * box.Half.y && h.z >= 0.2f * box.Half.z;
@@ -1252,15 +1257,6 @@ namespace FFXU.Runtime.Effects
                 halves[c] = keep ? h : Vector3.zero;
             }
             return (centers, halves);
-        }
-
-        /// <summary>One face of a box, <paramref name="x"/> a slot's coordinate along the axis: the face on the slot's side comes in to 0.95 of its distance from the centre when the slot is inside that face (with the capsule's slack).</summary>
-        private static void ShrinkFace(ref float lo, ref float hi, float x, float half)
-        {
-            float reach = 0.95f * Mathf.Abs(x);
-            if (reach >= half / 0.95f) return;
-            if (x >= 0f) hi = Mathf.Min(hi, reach);
-            else lo = Mathf.Max(lo, -reach);
         }
 
         /// <summary>Lane B551: places this surface's boxes where the bones as drawn this frame put them.</summary>
