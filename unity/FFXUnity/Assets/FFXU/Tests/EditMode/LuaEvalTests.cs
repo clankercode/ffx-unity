@@ -482,9 +482,11 @@ namespace FFXU.Tests
             var syntax = session.Run("return 1 +", 200, 1000);
             Assert.That(syntax.Ok, Is.False);
             StringAssert.Contains("eval", syntax.Error);
-            string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms);
+            string json = EvalJson.WrapError(boom.Error, boom.Traceback, boom.Log, boom.Frames, boom.Ms, boom.OverMs);
             StringAssert.StartsWith("{\"ok\":false,\"error\":", json);
             StringAssert.Contains("\"traceback\":", json);
+            StringAssert.Contains("\"ms\":", json);
+            StringAssert.Contains("\"over_ms\":0}", json, "lane B545: how far past its budget a slice ran (here: no slice was stopped)");
 
             // The traceback is the Lua call stack the error was raised on (as debug.traceback prints it),
             // not the message twice: one line a frame, innermost first, the chunk included. A frame's line is
@@ -615,7 +617,9 @@ namespace FFXU.Tests
                 if (o is List<object> list) { int n = 1; foreach (object v in list) n += Count(v); return n; }
                 return 1;
             }
-            Assert.That(Count(EvalJson.ToObject(DynValue.NewTable(Tree(5)))), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes + 1));
+            // Each value of a copy weighs at least its entry's slot (24 bytes: EvalJson's count), so the walker's two a
+            // value stay under twice the cap's worth of slots.
+            Assert.That(Count(EvalJson.ToObject(DynValue.NewTable(Tree(5)))), Is.LessThanOrEqualTo(EvalJson.MaxSessionBytes / 12 + 1));
             Assert.That(EvalJson.ToJson(DynValue.NewTable(Tree(5)), script), Does.Contain("<truncated>"));
         }
 
@@ -640,7 +644,8 @@ namespace FFXU.Tests
                 "local n = 0\nlocal function walk(v)\nn = n + 1\nif type(v) == 'table' then\nfor _, x in pairs(v) do n = n + 1\nwalk(x)\nend\nend\nend\n" +
                 "walk(session)\nreturn n", 2000, 5000, sessionName: "tree");
             Assert.That(counted.Ok, Is.True, counted.Error);
-            Assert.That(int.Parse(counted.ValueJson), Is.LessThanOrEqualTo(EvalJson.MaxSessionNodes), "tables and values of the copy, all told");
+            Assert.That(int.Parse(counted.ValueJson), Is.LessThanOrEqualTo(EvalJson.MaxSessionBytes / 12 + 1), "tables and values of the copy, all told");
+            Assert.That(built.Log, Has.Some.Contains("cut"), "the reply said its session copy was cut at the byte cap");
 
             // Few by name: one more than the cap is refused, a name already in use still works.
             var many = NoMemory(Host());
@@ -654,6 +659,116 @@ namespace FFXU.Tests
             StringAssert.Contains("too many named sessions", extra.Error);
             var again = many.Run("return 'again'", 2000, 5000, sessionName: "s0");
             Assert.That(again.Ok, Is.True, again.Error);
+        }
+
+        // ---- lane B545: the budget's stop, the instruction limit, the session copy's byte cap -------------------------------
+
+        [Test]
+        public void TheBudgetStopsWithinFiveMsOfItsLimit()
+        {
+            // Whatever the script does (plain Lua, allocation, a host call each turn), the budget check must stop it
+            // within 5 ms of its limit (EvalResult.OverMs, the reply's over_ms). Best of three a script and a
+            // budget: a loaded box can hold any one run's clock. A host call gets no host credit in eval.
+            var session = new EvalSession(Host(), new EvalMemory((_, __) => new byte[64]));
+            string[] loops =
+            {
+                "while true do end",
+                "local t = {}\nwhile true do t[#t + 1] = 1 end",
+                "local t = {}\nwhile true do t[#t + 1] = {} end",
+                "while true do ffxu.dev.dump(0x1000, 64) end",
+                "while true do local _ = ffxu.state.map end",
+            };
+            foreach (string loop in loops)
+            foreach (int budget in new[] { 20, 50 })
+            {
+                double best = double.MaxValue;
+                for (int run = 0; run < 3; run++)
+                {
+                    var r = session.Run(loop, budget, 5000);
+                    Assert.That(r.Ok, Is.False, "the loop is stopped\n" + loop);
+                    StringAssert.Contains("ran longer than its", r.Error, "stopped for its time, not for its limit\n" + loop);
+                    Assert.That(r.Frames, Is.EqualTo(1), "stopped in the first slice");
+                    Assert.That(r.SliceMs, Is.GreaterThanOrEqualTo(budget), "the slice ran its budget's time\n" + loop);
+                    Assert.That(r.Ms, Is.GreaterThanOrEqualTo(r.SliceMs), "the call's time holds the slices'");
+                    Assert.That(r.OverMs, Is.GreaterThanOrEqualTo(0));
+                    if (r.OverMs < best) best = r.OverMs;
+                }
+                Assert.That(best, Is.LessThanOrEqualTo(5), "the stop came within 5 ms of the limit\n" + loop + " @" + budget + " ms");
+            }
+        }
+
+        [Test]
+        public void AnInstructionLimitStopSaysWhichLimitStoppedIt()
+        {
+            // Lane B545: an eval budget could run out of its instruction limit first (a tight loop reaches a mod's
+            // limit in about 0.7 s) and then said it had run out of time. The stop names its limit now.
+            var budget = new ModBudget();
+            var script = new Script();
+            script.AttachDebugger(budget);
+            budget.Begin(60_000, 2_000);
+            var byLimit = Assert.Throws<ScriptRuntimeException>(() => script.DoString("while true do end"));
+            Assert.That(byLimit, Is.Not.Null);
+            StringAssert.Contains("2,000-instruction limit", byLimit.Message);
+            StringAssert.Contains("60000 ms budget", byLimit.Message);
+            Assert.That(budget.Tripped && budget.TrippedByLimit, Is.True);
+            Assert.That(budget.OverrunMs, Is.EqualTo(0), "no time was over: the limit stopped it");
+            Assert.That(budget.Stop().Message, Is.EqualTo(byLimit.Message), "the same stop again");
+
+            budget.Begin(0, ModHost.EvalMostInstructions);
+            Assert.That(budget.Tripped || budget.TrippedByLimit, Is.False, "a new call starts clean");
+            var byTime = Assert.Throws<ScriptRuntimeException>(() => script.DoString("local n = 0\nwhile true do n = n + 1 end"));
+            Assert.That(byTime, Is.Not.Null);
+            StringAssert.Contains("ran longer than its 0 ms budget", byTime.Message);
+            Assert.That(budget.Tripped, Is.True);
+            Assert.That(budget.TrippedByLimit, Is.False);
+            Assert.That(budget.OverrunMs, Is.GreaterThan(0), "the lateness is measured");
+            budget.End();
+
+            // Eval's limit is a mod's, higher: its budgets run to 2000 ms (ModHost.EvalMaxBudgetMs).
+            Assert.That(ModHost.EvalMostInstructions, Is.GreaterThan(ModBudget.MostInstructions));
+        }
+
+        [Test]
+        public void SessionArraysAreCopiedWholeUpToTheByteCap()
+        {
+            // Lane B545: a named session's copy used to stop an array or a map at 64 entries whatever its size. Now
+            // it is copied whole as far as the byte cap holds (EvalJson.MaxSessionBytes), and the copy says where it cut.
+            var session = NoMemory(Host());
+            EvalResult Store(int n) => session.Run(
+                "session.a = {}\nfor i = 1, " + n + " do session.a[i] = i end\nreturn 'filled'", 2000, 5000, sessionName: "arrays");
+            string Shape() => session.Run("return #session.a .. ' ' .. tostring(session.a[#session.a])", 2000, 5000, sessionName: "arrays").ValueJson;
+
+            var small = Store(100);
+            Assert.That(small.Ok, Is.True, small.Error);
+            Assert.That(small.Log, Has.None.Contains("cut"), "100 numbers weigh little: the copy is whole");
+            Assert.That(Shape(), Is.EqualTo("\"100 100\""), "an array of 100 comes back whole (it used to stop at 64)");
+
+            Store(2000);
+            Assert.That(Shape(), Is.EqualTo("\"2000 2000\""), "2000 numbers (24 bytes and 32 a number) still whole");
+
+            var cut = Store(3000);
+            Assert.That(cut.Ok, Is.True, cut.Error);
+            Assert.That(Shape(), Is.EqualTo("\"2046 " + EvalJson.CutMarker + "\""),
+                "the session's 50 bytes (its table, the slot of 'a' and its key) and the array's 24, then 2045 numbers at 32");
+            Assert.That(cut.Log, Has.Exactly(1).EqualTo(EvalSession.SessionCutLine), "the reply's log says the copy was cut, once");
+
+            var map = session.Run("session.m = {}\nfor i = 1, 100 do session.m['k' .. i] = i end\nreturn 'mapped'", 2000, 5000, sessionName: "maps");
+            Assert.That(map.Ok, Is.True, map.Error);
+            Assert.That(session.Run("local n = 0\nfor _ in pairs(session.m) do n = n + 1 end\nreturn n", 2000, 5000, sessionName: "maps").ValueJson,
+                Is.EqualTo("100"), "a map of 100 comes back whole (it used to stop at 64)");
+
+            // The copy itself: the cap counts a table 24 and an entry 24 for its slot and 8 for its number.
+            var script = new Script();
+            var wide = new Table(script);
+            for (int i = 1; i <= 3000; i++) wide.Set(i, DynValue.NewNumber(i));
+            var copy = (List<object>)EvalJson.ToObject(DynValue.NewTable(wide), out bool wasCut);
+            Assert.That(wasCut, Is.True);
+            Assert.That(copy.Count, Is.EqualTo(2048), "24 + 2047 x 32 = 65528 bytes, then the cap refuses the next slot");
+            Assert.That(copy[2046], Is.EqualTo(2047.0));
+            Assert.That(copy[2047], Is.EqualTo(EvalJson.CutMarker));
+            Assert.That(EvalJson.ToObject(DynValue.NewTable(wide), out _), Is.InstanceOf<List<object>>(), "the one-argument copy still works");
+            Assert.That(EvalJson.ToObject(DynValue.NewNumber(1), out bool scalarCut), Is.EqualTo(1.0));
+            Assert.That(scalarCut, Is.False);
         }
     }
 
