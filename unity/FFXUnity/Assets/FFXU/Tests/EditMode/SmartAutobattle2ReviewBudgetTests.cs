@@ -87,5 +87,78 @@ namespace FFXU.Tests
                 + " (per turn the pick, then the steps of each resume:" + report + ")");
             Assert.That(worstMs, Is.LessThan(25.0), "the whole of the default profile's worst turn, in ms on this machine");
         }
+
+        // ---- B523 post-land (FIX-POSTLAND): the worst profile's resumes, measured one by one -----------------
+        // After the hand merge into ffxu-dev (ea4b40030) the lane's B523WorstProfile... test stopped the mod for
+        // its 4 ms budget on a loaded box and took 138 ms alone. Measured per resume (red first): the first
+        // resume of turn 1 was 20,501 steps / 4.09 ms -- the decide's gathering (enemy/command facts, the
+        // chest scan, the auto-revive routine) sharing one resume with the walk's first slice of 3 -- while
+        // every later slice was 3,496 steps. Better than 1 in 40 resumes over, and turn 2 was 17,573, so the
+        // stop is a coin toss under load, not a new cost: nothing in the host diff since the merge base
+        // (ModBudget, charges, BeginHost credits) touches a step count, and the Lua is the lane's own landed
+        // code. The fix yields before the gathering in release_turn, slices the gathering itself at pause
+        // checkpoints inside decide_inner, caches the chest-guard scan, and stops find_command rescanning
+        // the whole catalog on a miss the turn's maps already answer. This test pins the worst resume,
+        // over two turns, under the free step floor.
+
+        [Test]
+        public void B523PostlandWorstProfileResumesAreMeasured()
+        {
+            var services = new Sab2Services();
+            var host = SabHostOn(services, Path.Combine(_dir, "b523-postland-data"));
+            var mod = host.Find(Sab);
+            var text = new StringBuilder();
+            for (int i = 1; i <= 120; i++)
+                text.Append("on never").Append(i).Append(" | any | turn == 999 + enemy_weak:fire + cmd_available:Imaginary | cmd:Imaginary | first\n");
+            SabWriteProfile("worst", text.ToString());
+            SabOpenManager(host);
+            SabSelect(host, "profiles", "worst");
+            Sab2Seed(false,
+                (20, "Malboro", 5000), (21, "Demonolith", 4000), (22, "Qactuar", 300), (23, "Qactuar", 300),
+                (24, "Qactuar", 300), (25, "Dingo", 150), (26, "Condor", 120), (27, "Vouivre", 260));
+            for (int i = 0; i < 8; i++) Sab2Enemy(services, 20 + i, "x");
+            var cmds = new List<(int, int, string, bool, byte, int)> { C(0x3000, 0, "Attack", damaging: true) };
+            for (int i = 1; i < 40; i++) cmds.Add(C(0x3100 + i, 0, "Command" + i, damaging: true));
+            var report = new StringBuilder();
+            double worstMs = 0;
+            long worstSteps = 0;
+            for (uint turn = 1; turn <= 2; turn++)
+            {
+                services.FullTurn(turn, 0, cmds.ToArray());
+                var clock = Stopwatch.StartNew();
+                host.FireAutoBattleTurn(turn, 0);
+                var steps = new List<long> { mod.BudgetSteps };
+                var millis = new List<double> { 0 };
+                long last = clock.ElapsedTicks;
+                for (int i = 0; i < 400 && host.TasksRunning > 0; i++)
+                {
+                    host.ResumeTasks();
+                    steps.Add(mod.BudgetSteps);
+                    long now = clock.ElapsedTicks;
+                    millis.Add((now - last) * 1000.0 / Stopwatch.Frequency);
+                    last = now;
+                }
+                clock.Stop();
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    worstSteps = Math.Max(worstSteps, steps[i]);
+                    worstMs = Math.Max(worstMs, millis[i]);
+                }
+                TestContext.Out.WriteLine(
+                    $"B523 postland turn {turn}: {clock.Elapsed.TotalMilliseconds:0.0} ms, running={mod.Running} "
+                    + $"budgetStop={mod.StoppedForBudget} error='{mod.Error}' subs={services.Subs.Count} resumes=["
+                    + string.Join(", ", steps.ConvertAll(s => s.ToString())) + "] millis=["
+                    + string.Join(", ", millis.ConvertAll(m => m.ToString("0.00"))) + "]");
+                report.Append(clock.Elapsed.TotalMilliseconds.ToString("0.0")).Append(' ');
+                if (!mod.Running) break;
+            }
+            TestContext.Out.WriteLine(
+                $"B523 postland worst resume {worstSteps} steps of {ModBudget.FreeSteps}, worst resume ms {worstMs:0.00} (turn totals {report})");
+            Assert.That(mod.Running, Is.True, "the mod survives the worst profile's turns: " + mod.Error);
+            Assert.That(mod.StoppedForBudget, Is.False, "no resume of the worst profile's turn stops the mod for its budget");
+            Assert.That(worstSteps, Is.LessThan(ModBudget.FreeSteps),
+                "no resume passes the free step floor, where a loaded machine can stop the mod for its 4 ms (worst "
+                + worstSteps + " steps, worst resume " + worstMs.ToString("0.00") + " ms)");
+        }
     }
 }
