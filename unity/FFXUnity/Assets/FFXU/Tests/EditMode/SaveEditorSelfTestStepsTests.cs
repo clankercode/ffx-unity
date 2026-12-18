@@ -83,7 +83,7 @@ namespace FFXU.Tests
             Assert.That(stepper.Thrown, Is.Not.Null.And.TypeOf<NullReferenceException>());
             // (the runtime may fold Ready() into the wait's own frame: the line names whichever of the two threw)
             string where = SelfTestSteps.Where(stepper.Thrown);
-            Assert.That(where, Does.StartWith("at FFXU.Tests.SaveEditorSelfTestStepsTests."), "the frame that threw: " + where);
+            Assert.That(where, Does.StartWith("at FFXU.Tests.SaveEditorSelfTestStepsTests"), "the frame that threw (an iterator's frame is named Class+<Iterator>d__N)" + where);
             Assert.That(where, Does.Not.Contain("SelfTestStepper"), "not the stepper's frame: " + where);
         }
 
