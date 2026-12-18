@@ -23,7 +23,10 @@ namespace FFXU.Runtime
         private StringBuilder _text = new();
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
-        private bool _compact, _full, _held, _request, _battleAsked, _devSaveAsked, _automation;
+        private bool _compact, _full, _held, _request, _battleAsked, _devSaveAsked, _winAsked, _automation;
+        /// <summary>Lane B545: the answers the shared drain (<see cref="RequestAnswers"/>) handed over for the panel's
+        /// next poll (it polls four times a second; bounded).</summary>
+        private readonly List<string> _answers = new List<string>();
         /// <summary>F12's own hold on the game (lane B31): through <see cref="GameHost.HoldPause(object, bool)"/>, so
         /// releasing it never unpauses a hold of the Free camera, the operations menu's Pause row or the room map.</summary>
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("F12's Pause updates");
@@ -45,6 +48,7 @@ namespace FFXU.Runtime
         private void Awake()
         {
             _automation = GameSettings.Arg("bench") != null || GameSettings.Arg("shot") != null;
+            RequestAnswers.Add(OnAnswers); // lane B545: the panel's answers come through the shared drain
             // lane B44: F12's panel in the debug launcher (~)
             DebugTools.LauncherEntries.Add("developer", "Developer panel (F12)", "Actors, the snapshot, developer saves, battles and native speed.",
                 () => { if (GameHost.Instance is { } host && !_full) SetMode(host, false, true); },
@@ -68,9 +72,13 @@ namespace FFXU.Runtime
             _next = now + .25;
             if (_request)
             {
+                // Lane B545: a frame's answers come through the shared drain (the --battle-win shortcut and the host
+                // read the same one); only this panel's own are taken as its response.
+                RequestAnswers.Pump(game.RequestResults, Time.frameCount);
                 bool started = false;
-                foreach (var response in game.RequestResults())
+                foreach (var response in _answers)
                 {
+                    if (!OwnAnswer(response, _winAsked)) continue; // another caller's answer
                     if (_devSaveAsked && response.StartsWith("battle leave:", StringComparison.Ordinal))
                     {
                         SetStatus(response);
@@ -85,6 +93,7 @@ namespace FFXU.Runtime
                     }
                     started = _battleAsked && BattleStarted(response);
                 }
+                _answers.Clear();
                 if (_request && now > _requestDeadline)
                 {
                     _request = false;
@@ -238,7 +247,7 @@ namespace FFXU.Runtime
             if (BuildFlavor.IsDev)
             {
                 var winRow = new VisualElement(); winRow.style.flexDirection = FlexDirection.Row;
-                winRow.Add(new Button(() => Request(g => g.RequestBattleWin(), battle: true)) { text = "Win this battle" });
+                winRow.Add(new Button(() => Request(WinRequest, battle: true, win: true)) { text = "Win this battle" });
                 actions.Add(winRow);
             }
             var speed = new FloatField("Core speed (0.25–16×)") { value = (float)(GameHost.Instance?.Game?.Speed ?? 1) };
@@ -352,6 +361,10 @@ namespace FFXU.Runtime
             row.Add(new Button(action) { text = text }); parent.Add(row);
         }
 
+        /// <summary>The panel's forced win (its "Win this battle" button): named, so the panel knows a "battle win:"
+        /// answer from its own request (lane B545).</summary>
+        private static bool WinRequest(FfxGame game) => game.RequestBattleWin();
+
         /// <summary>Lane B148: the developer save waits in the save controller (a battle is left first); its reply comes
         /// through the request results as before, so the panel waits for it as for any request.</summary>
         private void DevSaveAsked(FfxGame game)
@@ -359,17 +372,21 @@ namespace FFXU.Runtime
             if (_request) return;
             if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
             _request = true; _battleAsked = false; _devSaveAsked = true;
+            _answers.Clear();
+            _winAsked = false;
             _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
             _requestDeadline = Time.realtimeSinceStartupAsDouble + 45; // a battle left first, then the load
             SetStatus(game.LoadAvailability == 3 ? "Leaving the battle, then loading…" : "Request queued");
         }
 
-        private void Request(Func<FfxGame, bool> send, bool battle = false)
+        private void Request(Func<FfxGame, bool> send, bool battle = false, bool win = false)
         {
             if (_request || GameHost.Instance?.Game is not { } game) return;
             if (!send(game)) { SetStatus(game.LastError); return; }
             if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
             _request = true; _battleAsked = battle; _devSaveAsked = false;
+            _answers.Clear();
+            _winAsked = win; // lane B545: a "battle win:" answer is then the panel's own, not the --battle-win shortcut's
             _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
             // the game answers a battle request within 600 of its updates (20 s at full speed)
             _requestDeadline = Time.realtimeSinceStartupAsDouble + (battle ? 30 : 10);
@@ -499,6 +516,33 @@ namespace FFXU.Runtime
             if (_layer != null) _layer.SetActive(false);
             _compact = _full = false; FullOpen = false;
         }
-        private void OnDestroy() { if (_panel != null) Destroy(_panel); }
+        private void OnDestroy()
+        {
+            RequestAnswers.Remove(OnAnswers);
+            if (_panel != null) Destroy(_panel);
+        }
+
+        /// <summary>
+        /// Lane B545: the panel keeps a frame's answers for its next poll. Only while it waits for a request;
+        /// otherwise they are not its to show.
+        /// </summary>
+        private void OnAnswers(string[] answers)
+        {
+            if (!_request) return;
+            foreach (string answer in answers)
+            {
+                if (_answers.Count >= 64) _answers.RemoveAt(0);
+                _answers.Add(answer);
+            }
+        }
+
+        /// <summary>
+        /// Lane B545: whether an answer from the shared queue is this panel's response. Answers carry no request id,
+        /// so they are known by their kind: a forced win's line ("battle win: ...") is the <c>--battle-win</c>
+        /// shortcut's unless the panel asked for the win itself (<paramref name="winAsked"/>); any other answer, a
+        /// refusal ("err ...") included, may answer any request, so every waiting caller takes it.
+        /// </summary>
+        internal static bool OwnAnswer(string answer, bool winAsked) =>
+            winAsked || !answer.StartsWith("battle win:", StringComparison.Ordinal);
     }
 }
