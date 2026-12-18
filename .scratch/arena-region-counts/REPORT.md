@@ -1,4 +1,4 @@
-ready 9510f3a90
+ready dd5095df2
 
 # B537 arena-region-counts — report
 
@@ -12,7 +12,7 @@ ready 9510f3a90
 
 **Fail first** (`failfirst.txt`): new tests on ffxu-dev's Lua, `ArenaHelper`: 20 run, 3 failed — "8/10" expected, "10/10" drawn; "1/2" expected, "2/2" drawn twice; cap 135 expected, 90.
 
-**Checks** (248de6c2b; 9510f3a90 adds docs only)
+**Checks** (248de6c2b; dd5095df2 differs only in docs)
 - `tools/unity.sh check`: compile ok.
 - `python3 -I tools/check-test-filter.py --base ffxu-dev`: ok.
 - `tools/unity.sh test EditMode "<filter>"` (ArenaHelper|ArenaRegion|CaptureHelper|CaptureFloat|AbilitiesUnlearn|Completion|Modding|AllocationWindowsRuleTests|UiOrderTests|QuitCodes|SelfTestRetapGuard|FloatSortGuard): 537 run, 536 passed, 0 failed, 1 skipped; lane tests 21/21.
