@@ -18,12 +18,17 @@ namespace FFXU.Runtime
     /// Finish(false, detail))</c> and starts no coroutine of its own: one started inside the steps runs outside this,
     /// and a throw in it would still stop it silently. Steps yield an iterator, or what Unity waits on (null, a
     /// <see cref="WaitForEndOfFrame"/>, a <see cref="WaitForSeconds"/>...). <paramref name="fail"/> is called at most
-    /// once; it must do nothing once the run has its verdict.
+    /// once; it must do nothing once the run has its verdict. Should it throw, the FAIL line is written here all the
+    /// same and the player quits with FAIL's code: nothing of this waits on the callback.
     /// </para>
     /// </summary>
     internal static class SelfTestSteps
     {
+        /// <summary>How a run ends when its fail callback has thrown: with FAIL's code (a seam for the EditMode tests).</summary>
+        internal static Action<int> Quit = SelfTestExit.Quit;
+
         /// <summary>
+        /// Runs <paramref name="steps"/> on <paramref name="host"/>
         /// Runs <paramref name="steps"/> on <paramref name="host"/> for at most <paramref name="seconds"/>: a throw, an
         /// end without a verdict or the time used up goes to <paramref name="fail"/> with a line that says which.
         /// </summary>
@@ -32,6 +37,11 @@ namespace FFXU.Runtime
             double until = Time.realtimeSinceStartupAsDouble + seconds;
             string time = "the steps used up the run's " + seconds.ToString("0") + " s";
             var verdict = new Verdict(fail);
+            if (host == null || !host.isActiveAndEnabled)
+            {
+                verdict.Fail("the host that would run the steps is not active");
+                return;
+            }
             host.StartCoroutine(Drive(new SelfTestStepper(steps), until, time, verdict));
             host.StartCoroutine(Watch(until, time, verdict));
         }
@@ -80,18 +90,31 @@ namespace FFXU.Runtime
         }
 
         /// <summary>One FAIL at the very most, for a run whose Finish ignores what comes after its verdict.</summary>
-        private sealed class Verdict
+        internal sealed class Verdict
         {
             private readonly Action<string> _fail;
             public bool Done { get; private set; }
 
             public Verdict(Action<string> fail) { _fail = fail; }
 
+            /// <summary>
+            /// Hands <paramref name="detail"/> to the fail callback once. Should the callback throw, the run still says
+            /// why it failed and ends: the line is written here and the player quits with FAIL's code.
+            /// </summary>
             public void Fail(string detail)
             {
                 if (Done) return;
                 Done = true;
-                _fail(detail);
+                try
+                {
+                    _fail(detail);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError("ffx self-test: FAIL (" + detail + ") -- its fail callback threw "
+                        + e.GetType().Name + ": " + e.Message + " -- " + SelfTestSteps.Where(e));
+                    Quit(1);
+                }
             }
         }
     }
