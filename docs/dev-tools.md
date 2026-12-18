@@ -1239,6 +1239,21 @@ writing), as before B479, for the "before" of a one-frame flash check (kami04's 
 quad batches that cross-fade by pairs, such as the Bevelle waterfall-foot splashes. For those effects, use
 `--falling-water-probe` with `--falling-water-warp`, `-probe-ids`, `-probe-trace`, `-probe-dump` and `-probe-clip`
 (see `Runtime/Look/FallingWater/README.md`).
+`--fx-overlay-pull=off|always|SHARE` (lane B552) is for a lit overlay the game lays exactly on a wall or door (the
+emblems on the Remiem temple door). Such an overlay is depth-tested and writes no depth, and the game puts it on the
+surface under it, so the two rasterise to depths that differ only by interpolation noise and the overlay is cut off
+along a ragged edge. It is therefore drawn nearer the camera by the larger of 16 steps of a 24-bit depth buffer and
+0.05 world units, so that it wins the tie: the shader slides the vertex along its own line to the camera by that
+distance turned into a share of its own distance (`steps * dist / (2^23 * |P[2][3]|)` for the steps, 0.062 units at
+the 180 units of the Remiem door, 0.034 % of the distance; the floor takes over below about 160 units, where a depth
+step has shrunk to nothing and the door and the card are no longer the same surface), which leaves the card where it
+is on screen. A draw that writes depth, or one that is not depth-tested, is not moved.
+`off` draws the overlays where the game puts them (the behaviour before B552) and `always` draws them without a depth
+test (what an overlay that nothing hides looks like), which gives the "before" and the "whole" of a cut-off overlay
+check; `SHARE` (a number, such as `5e-4`) draws them that fixed share of their distance nearer in place of the
+shipped rule.
+`--view-depth --view-depth-cards` (above) show what the rasteriser really put in the depth buffer under the overlay
+and at the overlay.
 
 ## Master and Background volume
 
