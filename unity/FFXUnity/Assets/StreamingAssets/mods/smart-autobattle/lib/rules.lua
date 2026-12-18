@@ -108,17 +108,14 @@ function M.parse_profile(text, pause)
   return rules, problems
 end
 
-local SPACES = string.rep(" ", 40)
+-- One rule's line, as string.format gives it: B464 found it the same text, line for line, as joins with a pad a
+-- column, and quicker joined (5 us a row against 35). But the joins were most of the work a click may do before
+-- the host holds it to its time (ModBudget.FreeSteps), and a click that changes one rule saves the whole profile
+-- in the click: on 119 rules that was the edge, and a loaded machine took the click over its 4 ms, which stopped
+-- the mod and took its windows with it (lane B544). The widths pad a column as the pads did: spaces behind a
+-- shorter value, a longer one left as it is.
+local LINE = "%s%-15s | %-5s | %-35s | %-11s | %s"
 
--- <v> followed by spaces up to <n> characters (as string.format's "%-<n>s"; never shorter than <v>).
-local function pad(v, n)
-  v = tostring(v)
-  if #v < n then return v .. SPACES:sub(1, n - #v) end
-  return v
-end
-
--- The same text as string.format gave, line for line: string.format is a slow call here (a 35 us row against
--- 5 us for joining, B464 review), and every edit saves the whole profile.
 function M.serialize_profile(name, rules)
   local out = {
     "# Smarter Autobattle profile: " .. tostring(name or "custom"),
@@ -126,12 +123,8 @@ function M.serialize_profile(name, rules)
   }
   for i = 1, #rules do
     local r = rules[i]
-    out[#out + 1] = (r.enabled and "on " or "off ")
-      .. pad(r.id or ("rule_" .. i), 15) .. " | "
-      .. pad(r.character or "any", 5) .. " | "
-      .. pad(r.when or "always", 35) .. " | "
-      .. pad(r.action or "fallback", 11) .. " | "
-      .. tostring(r.target or "default")
+    out[#out + 1] = string.format(LINE, r.enabled and "on " or "off ", r.id or ("rule_" .. i),
+      r.character or "any", r.when or "always", r.action or "fallback", r.target or "default")
   end
   return table.concat(out, "\n") .. "\n"
 end
