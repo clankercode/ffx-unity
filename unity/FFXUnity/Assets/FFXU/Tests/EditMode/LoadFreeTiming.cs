@@ -36,10 +36,19 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
+        /// As above, with each block made ready by <paramref name="prepare"/> just before it is timed. Work that
+        /// cannot be run twice as it is (a turn changes the host it ran on) gets a fresh host a block there: the
+        /// setup is outside the timed part and before the machine's reading of the block. The first use of a path is
+        /// still warmed by a block of its own: that one costs most, and is not kept.
+        /// </summary>
+        internal static Block Least(Action prepare, Action work, int blocks = 5) =>
+            Least(prepare, work, blocks, MachineMs);
+
+        /// <summary>
         /// Runs <paramref name="work"/> <paramref name="blocks"/> times and returns the block with the least ratio.
         /// Warm the work up first (the first Burst compile, the first use of a path); the loop warms itself.
         /// </summary>
-        internal static Block Least(Action work, int blocks = 5) => Least(work, blocks, MachineMs);
+        internal static Block Least(Action work, int blocks = 5) => Least(null, work, blocks, MachineMs);
 
         /// <summary>
         /// As above, with the machine's reading given by <paramref name="machineNow"/> (<see cref="MachineMs"/> in a
@@ -47,12 +56,20 @@ namespace FFXU.Tests.EditMode
         /// a stall in one reading of the loop alone then cannot make the work look cheap, while a stall in the work
         /// alone loses its block to a plainer one.
         /// </summary>
-        internal static Block Least(Action work, int blocks, Func<double> machineNow)
+        internal static Block Least(Action work, int blocks, Func<double> machineNow) =>
+            Least(null, work, blocks, machineNow);
+
+        /// <summary>
+        /// Both of the above at once, for a check: each block is made ready by <paramref name="prepare"/> (null for
+        /// none), timed beside the machine's reading from <paramref name="machineNow"/>.
+        /// </summary>
+        internal static Block Least(Action prepare, Action work, int blocks, Func<double> machineNow)
         {
             machineNow();
             Block least = new Block(double.MaxValue, 1);
             for (int b = 0; b < blocks; b++)
             {
+                prepare?.Invoke();
                 double before = machineNow();
                 var sw = Stopwatch.StartNew();
                 work();
