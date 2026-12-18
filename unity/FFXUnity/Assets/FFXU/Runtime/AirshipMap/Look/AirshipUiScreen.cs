@@ -44,7 +44,7 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         // motion (seconds): quick enough to follow the keys, slow enough to read as movement
         internal const float CursorMove = 0.16f, ScrollMove = 0.22f, ReticleMove = 0.30f, HoverIn = 0.22f, HoverOut = 0.30f;
-        internal const float ChooseIn = 0.34f, ChooseOut = 0.24f, NeedleMove = 0.55f, ReadoutIn = 0.26f;
+        internal const float ChooseIn = 0.34f, ChooseOut = 0.24f, NeedleMove = 0.55f, ReadoutIn = 0.26f, ReadoutFloor = 0.35f;
 
         public AirshipUiTake Take { get; private set; }
 
@@ -95,6 +95,9 @@ namespace FFXU.Runtime.AirshipMapLooks
         // ---- readout ----
         private VisualElement? _readBody, _readHeadIdle, _readHeadChosen, _readLamp;
         private Label? _readName, _readSub, _readAlt;
+        // the name's own size and the width it may take; a longer name is scaled down to fit (FitReadName)
+        private float _readNameSize, _readNameRoom;
+        private bool _readNameFit;
 
         // ---- map ----
         private sealed class Mark
@@ -325,6 +328,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (ReadDevices) ReadInput(now);
             PlaceOnMap(force: false);
             if (Cursor.Version != _seenVersion) Retarget(now, snap: false);
+            if (_readNameFit) FitReadName();
             if (_dirty || Moving(now)) Pose(now);
         }
 
@@ -419,7 +423,13 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
                 if (row != _shownRow) SetReadout(row);
                 _shownRow = row;
-                if (!snap) { _readFade.Snap(0f); _readFade.To(1f, now, ReadoutIn, LookCurve.OutCubic); }
+                // the new name comes in from a dim, never from nothing: from 0 every step blanked the readout for a
+                // frame, and stepping fast through the list made it blink
+                if (!snap)
+                {
+                    _readFade.Snap(Mathf.Min(_readFade.Value(now), ReadoutFloor));
+                    _readFade.To(1f, now, ReadoutIn, LookCurve.OutCubic);
+                }
             }
             foreach (var m in _marks)
             {
@@ -453,7 +463,34 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (_readName != null) _readName.text = r.Name;
             if (_readSub != null) _readSub.text = Sub(r);
             if (_readAlt != null) _readAlt.text = r.AlBhed;
+            _readNameFit = true;
+            FitReadName();
         }
+
+        /// <summary>The readout's place name scaled down, never up, to the width its take gives it ("Besaid -
+        /// Ancient Road #2" ran off the panel). Measured at the name's own size, so the answer never depends on the
+        /// scale it shows at; a scale moves no layout. Once per new name: until the label has its take's style
+        /// (the frame it is made in) it waits a frame.</summary>
+        private void FitReadName()
+        {
+            var l = _readName;
+            if (l == null || _readNameRoom <= 0f || _readNameSize <= 0f) { _readNameFit = false; return; }
+            if (l.panel == null || Mathf.Abs(l.resolvedStyle.fontSize - _readNameSize) > 0.01f) return;
+            float w = string.IsNullOrEmpty(l.text) ? 0f
+                : l.MeasureTextSize(l.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+            if (!float.IsFinite(w)) return;
+            float s = w > _readNameRoom ? Mathf.Max(0.5f, _readNameRoom / w) : 1f;
+            l.style.scale = new Scale(new Vector3(s, s, 1f));
+            ReadNameScale = s;
+            _readNameFit = false;
+        }
+
+        /// <summary>The readout name's scale and the width it was fitted to (self-test).</summary>
+        internal float ReadNameScale { get; private set; } = 1f;
+        internal float ReadNameRoom => _readNameRoom;
+        internal float ReadNameWidth => _readName == null || string.IsNullOrEmpty(_readName.text) ? 0f
+            : _readName.MeasureTextSize(_readName.text, 0f, VisualElement.MeasureMode.Undefined, 0f,
+                VisualElement.MeasureMode.Undefined).x * ReadNameScale;
 
         private string Sub(AirshipUiRow r)
         {
