@@ -17,33 +17,45 @@ float4 _FloraLakeParams;
 // network is one world-space field for the whole room, so it runs on across material and mesh seams)
 float4 _FloraLakeMat;
 // x: 1 draws the masks instead of the look (--flora-lake=masks: red ice, green snow, blue deep cracks); y: 1 when the
-// room's walk-mesh floor field is uploaded (_FloraWalkField, shared with the moss); zw unused
+// room's walk-mesh floor field is uploaded (_FloraWalkField, shared with the moss); z: 1 draws the place view
+// (--flora-lake=place: each deep-ice texel by its height above the floor, distance from it and tilt); w unused
 float4 _FloraLakeView;
 // the room's walk-mesh floor field (FloraMoss uploads it): r distance to the floor, g the nearest floor's height
 TEXTURE2D(_FloraWalkField); SAMPLER(sampler_FloraWalkField);
 float4 _FloraWalkRect;
 
-// Deep cracks lie in the lake's own level ice, at the height of the floor walked on: ground above the nearest walk
-// floor (a snow mountain's faces, a far ridge, a raised bank) keeps the sheen, sparkle and wind but no cracks. And the
-// further from the floor, the flatter the ice must lie: a frozen lake is level to a degree or two, a mountain's foot
-// or a far drift is not, though both sit at the floor's height. World units (10 = 1 m): full cracks up to 1.5 m above
-// the floor, none from 5 m; within 10 m of the floor any level ice may crack, from 40 m only ice within about 10
-// degrees of level (normal y .985). 1 when the room has no floor field.
-#define LAKE_DEEP_ABOVE_FULL 15.0
-#define LAKE_DEEP_ABOVE_NONE 50.0
-#define LAKE_DEEP_FLAT_NEAR 100.0
-#define LAKE_DEEP_FLAT_FAR 400.0
+// Deep cracks lie in the lake's own level ice, at the height of the floor walked on or below it: ground above the nearest
+// walk floor (a snow ridge across the lake, a mountain's faces, a raised bank, whose shaded faces paint the same dark blue as
+// the ice) keeps the sheen, sparkle and wind but no cracks. And the further from the floor, the flatter the ice must lie: a
+// frozen lake is level to a degree or two, a ridge's foot or a far drift is not, though both sit at the floor's height.
+// World units (10 = 1 m): full cracks up to .5 m above the floor, none from 2 m; within 6 m of the floor ice tilted up to
+// about 28 degrees (normal y .88) may crack, from 30 m only ice within about 10 degrees of level (.985). 1 when the room
+// has no floor field.
+#define LAKE_DEEP_ABOVE_FULL 5.0
+#define LAKE_DEEP_ABOVE_NONE 20.0
+#define LAKE_DEEP_FLAT_NEAR 60.0
+#define LAKE_DEEP_FLAT_FAR 300.0
+#define LAKE_DEEP_FLAT_NEAR_UP .88
 #define LAKE_DEEP_FLAT_UP .985
 
-float LakeFloorFade(float3 world, float up)
+// where a texel lies against the room's walk floor: x its height above the nearest floor, y its distance from the floor
+// on the ground (world units); z 1 when the room's floor field is uploaded
+float3 LakeFloorPlace(float3 world)
 {
-    if (_FloraLakeView.y < .5 || _FloraWalkRect.z <= 1 || _FloraWalkRect.w <= 1) return 1;
+    if (_FloraLakeView.y < .5 || _FloraWalkRect.z <= 1 || _FloraWalkRect.w <= 1) return 0;
     float2 lo = _FloraWalkRect.xy, hi = _FloraWalkRect.xy + _FloraWalkRect.zw;
     float2 f = SAMPLE_TEXTURE2D_LOD(_FloraWalkField, sampler_FloraWalkField, saturate((world.xz - lo) / _FloraWalkRect.zw), 0).rg;
     // beyond the field's rectangle the distance keeps growing
     float away = f.r + length(max(0, max(lo - world.xz, world.xz - hi)));
-    float height = 1 - smoothstep(LAKE_DEEP_ABOVE_FULL, LAKE_DEEP_ABOVE_NONE, world.y - f.g);
-    float need = lerp(.6, LAKE_DEEP_FLAT_UP, smoothstep(LAKE_DEEP_FLAT_NEAR, LAKE_DEEP_FLAT_FAR, away));
+    return float3(world.y - f.g, away, 1);
+}
+
+float LakeFloorFade(float3 world, float up)
+{
+    float3 place = LakeFloorPlace(world);
+    if (place.z < .5) return 1;
+    float height = 1 - smoothstep(LAKE_DEEP_ABOVE_FULL, LAKE_DEEP_ABOVE_NONE, place.x);
+    float need = lerp(LAKE_DEEP_FLAT_NEAR_UP, LAKE_DEEP_FLAT_UP, smoothstep(LAKE_DEEP_FLAT_NEAR, LAKE_DEEP_FLAT_FAR, place.y));
     return height * smoothstep(need - .02, need + .005, up);
 }
 
@@ -210,6 +222,20 @@ float4 LakeFrag(Varyings v) : SV_Target
     float crackable = level * _FloraLakeMat.x;
     UNITY_BRANCH
     if (crackable * iceW > .001) crackable *= LakeFloorFade(v.world, N.y);
+    UNITY_BRANCH
+    if (_FloraLakeView.z > .5)
+    {
+        // --flora-lake=place: on the texels deep cracks may reach (this material's level ice), red the height above the
+        // walk floor (0-5 m), green the distance from it (0-40 m), blue the tilt from level (0 flat, 1 at 37 degrees);
+        // the rest grey, and yellow where the room has no floor field
+        float3 m = luma * .3;
+        if (level * _FloraLakeMat.x * iceW > .05)
+        {
+            float3 place = LakeFloorPlace(v.world);
+            m = place.z < .5 ? float3(1, 1, 0) : float3(saturate(place.x / 50), saturate(place.y / 400), saturate((1 - N.y) / .2));
+        }
+        return float4(_ffx_linear_out > .5 ? SRGBToLinear(m) : m, colour.a);
+    }
     UNITY_BRANCH
     if (masks)
     {
