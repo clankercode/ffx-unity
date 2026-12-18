@@ -251,5 +251,92 @@ namespace FFXU.Tests
             Assert.That(AirshipLookSelfTest.Looks("nope").Count, Is.EqualTo(0));
             Assert.That(AirshipLookSelfTest.Looks(null).Count, Is.EqualTo(LookDesign.All().Length));
         }
+
+        // ---------- the looks on the core's seam ----------
+
+        [Test]
+        public void SeamLabelStylesReadAsTheCoreDrawsThem()
+        {
+            // catches: a seam style that passes on paper but fades below 4.5:1 (or idle/locked below 3:1) once the core
+            // multiplies its patch and opacity by Alpha; a locked place louder than an idle one
+            foreach (var d in LookDesign.All())
+            {
+                var look = LookSeam.For(d);
+                float Seen(FFXU.Runtime.AirshipMap.AirshipLabelStyle s)
+                {
+                    LookSeam.Seen(s, d.Ground, out Color text, out Color behind);
+                    return LookColour.Contrast(text, behind);
+                }
+                Assert.That(Seen(look.Hover), Is.GreaterThanOrEqualTo(4.5f), d.Id + " hover");
+                Assert.That(Seen(look.Active), Is.GreaterThanOrEqualTo(4.5f), d.Id + " active");
+                Assert.That(Seen(look.Selected), Is.GreaterThanOrEqualTo(4.5f), d.Id + " selected");
+                float idle = Seen(look.Idle), locked = Seen(look.Locked);
+                Assert.That(idle, Is.GreaterThanOrEqualTo(3f), d.Id + " idle reads");
+                Assert.That(locked, Is.GreaterThanOrEqualTo(3f), d.Id + " locked reads");
+                Assert.That(locked, Is.LessThan(idle), d.Id + " locked quieter than idle");
+                Assert.That(look.Locked.SizePx, Is.LessThan(look.Idle.SizePx), d.Id + " locked smaller");
+                Assert.That(look.Idle.SizePx, Is.LessThan(look.Selected.SizePx), d.Id + " selected larger");
+                Assert.That(look.Sky, Is.EqualTo(d.Clear), d.Id + " sky");
+            }
+        }
+
+        [Test]
+        public void SeamPinTargetsFollowTheCoreStates()
+        {
+            // catches: a hover that does not lift the pin, a selected pin not chosen, a found place left greyed
+            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Idle, true, out float deco, out float sel, out float locked);
+            Assert.That((deco, sel, locked), Is.EqualTo((0f, 0f, 0f)));
+            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Hover, true, out deco, out sel, out locked);
+            Assert.That((deco, sel, locked), Is.EqualTo((1f, 0f, 0f)));
+            LookSeam.PinTargets(FFXU.Runtime.AirshipMap.AirshipLabelState.Selected, false, out deco, out sel, out locked);
+            Assert.That((deco, sel, locked), Is.EqualTo((1f, 1f, 1f)));
+            LookSeam.Timing(FFXU.Runtime.AirshipMap.AirshipLabelState.Selected, out float t, out LookCurve c);
+            Assert.That(t, Is.EqualTo(LookDesign.SelectIn));
+            Assert.That(c, Is.Not.EqualTo(LookCurve.OutBack), "the select's own curve; the pin's settle adds the overshoot");
+            LookSeam.Timing(FFXU.Runtime.AirshipMap.AirshipLabelState.Idle, out t, out _);
+            Assert.That(t, Is.EqualTo(LookDesign.HoverOut));
+        }
+
+        [Test]
+        public void SeamRouteEndsOnItsPlacesAndItsTubeFacesOut()
+        {
+            // catches: a route drawn from the wrong corner (uv not mapped through the stage), a lift lost at the ends,
+            // a tube wound inward (culled from outside), dashes that do not leave gaps
+            Vector2 from = new Vector2(0.2f, 0.3f), to = new Vector2(0.8f, 0.6f);
+            var path = LookSeam.RoutePath(from, to, uv => 1f, 0.5f, 3f, 32);
+            Assert.That(path.Length, Is.EqualTo(33));
+            Assert.That(Vector3.Distance(path[0], LookField.Stage(from.x, from.y, 1.5f)), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(path[32], LookField.Stage(to.x, to.y, 1.5f)), Is.LessThan(1e-4f));
+            Assert.That(path[16].y, Is.EqualTo(4.5f).Within(1e-3f), "the arc peaks at its middle");
+
+            var solid = new Mesh();
+            var dashed = new Mesh();
+            LookSeamRoutes.Tube(solid, path, 0.1f, 0f, 0f);
+            LookSeamRoutes.Tube(dashed, path, 0.1f, 1.4f, 0.9f);
+            Assert.That(dashed.triangles.Length, Is.GreaterThan(0));
+            Assert.That(dashed.triangles.Length, Is.LessThan(solid.triangles.Length), "dashes leave gaps");
+            var v = solid.vertices;
+            var t = solid.triangles;
+            for (int i = 0; i < t.Length; i += 3)
+            {
+                Vector3 face = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
+                if (face.sqrMagnitude < 1e-12f) continue;
+                // outward from the path: away from the nearest centre-line point
+                Vector3 centre = (v[t[i]] + v[t[i + 1]] + v[t[i + 2]]) / 3f;
+                float best = float.MaxValue;
+                Vector3 near = path[0];
+                for (int k = 0; k + 1 < path.Length; k++)
+                {
+                    Vector3 ab = path[k + 1] - path[k];
+                    float h = Mathf.Clamp01(Vector3.Dot(centre - path[k], ab) / Mathf.Max(ab.sqrMagnitude, 1e-9f));
+                    Vector3 p = path[k] + ab * h;
+                    float dd = (centre - p).sqrMagnitude;
+                    if (dd < best) { best = dd; near = p; }
+                }
+                Assert.That(Vector3.Dot(face, centre - near), Is.GreaterThan(0f), "triangle " + i / 3);
+            }
+            Object.DestroyImmediate(solid);
+            Object.DestroyImmediate(dashed);
+        }
     }
 }

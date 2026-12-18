@@ -108,8 +108,9 @@ float3 StageLight(float3 n, float sunVisible, float contact)
 // Map pins' cast shadows, worked out on the surface that receives them (a shadow quad would float over the terraced
 // cards). Each pin is a needle from its foot to its head's centre; the part above the receiving point is projected along
 // the sun onto the point's own height, a sphere at the head. Penumbra grows with the caster's height (the sun's size).
-float4 _AirshipPinFoot[8];        // xyz world
-float4 _AirshipPinHead[8];        // xyz world: the head's centre
+// 12 slots (LookDiorama.MaxPins): the world has 9 places.
+float4 _AirshipPinFoot[12];       // xyz world
+float4 _AirshipPinHead[12];       // xyz world: the head's centre
 float _AirshipPinCount;
 float4 _AirshipPinShadow;         // x needle radius, y head radius, z strength (of the key light taken away)
 
@@ -129,7 +130,7 @@ float PinShadow(float3 p)
     float2 u = normalize(l.xz + float2(1e-5, 0.0));
     float2 v = float2(-u.y, u.x);
     float lit = 1.0;
-    [loop] for (int i = 0; i < 8; i++)
+    [loop] for (int i = 0; i < 12; i++)
     {
         if (i >= n) break;
         float3 f = _AirshipPinFoot[i].xyz, hd = _AirshipPinHead[i].xyz;
