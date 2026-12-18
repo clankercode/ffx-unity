@@ -44,7 +44,7 @@ namespace FFXU.Runtime.AirshipMapLooks
     /// mid-way starts from the current value, so a state change never jumps.</summary>
     internal struct LookTween
     {
-        private float _from, _to, _start, _duration;
+        private float _from, _to, _start, _end, _duration;
         private LookCurve _curve;
 
         public float Target => _to;
@@ -62,18 +62,21 @@ namespace FFXU.Runtime.AirshipMapLooks
             _to = target;
             _start = now;
             _duration = Mathf.Max(0f, duration);
+            _end = now + _duration;
             _curve = curve;
         }
 
+        // Both ask "has the clock reached the end time?" against one stored end, never "now - start >= duration": on
+        // a float clock 0.7f - 0.2f is 0.49999997, so a tween from 0.2 s for 0.5 s was not settled at 0.7 s (the
+        // EditMode test), and the stage kept drawing a frame longer than its labels moved.
         public float Value(float now)
         {
-            if (_duration <= 0f) return _to;
+            if (_duration <= 0f || now >= _end) return _to;
             float t = (now - _start) / _duration;
-            if (t >= 1f) return _to;
             return Mathf.LerpUnclamped(_from, _to, LookEase.Apply(_curve, t));
         }
 
-        public bool Settled(float now) => _duration <= 0f || now - _start >= _duration;
+        public bool Settled(float now) => _duration <= 0f || now >= _end;
     }
 
     internal static class LookColour
